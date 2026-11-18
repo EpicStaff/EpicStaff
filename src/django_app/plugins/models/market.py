@@ -1,0 +1,259 @@
+"""Plugin market sources: the markets a deployment reads plugin listings from.
+
+Deployment-wide, not organization-owned, like `Plugin`: only SuperAdmins see or change them.
+"""
+
+from collections.abc import Sequence
+from datetime import datetime
+
+from django.conf import settings
+from django.db import models
+from django.db.models import Count, Prefetch, Q
+from django.db.models.functions import Lower
+from epicstaff_plugin.contracts.market import MarketIndex, SkippedIndexEntry
+from epicstaff_plugin.market_signing import MAX_DETAILED_SKIPPED_ENTRIES, MAX_PROBLEMS_PER_ENTRY
+
+from plugins.models.enums import MarketFailureCode, MarketSourceKeyStatus, MarketSyncStatus
+
+# One upsert statement per this many listings: an index may list thousands of plugins.
+LISTING_UPSERT_BATCH_SIZE = 500
+# What the sync stores about a failure; longer messages are cut.
+MAX_SYNC_ERROR_MESSAGE_LENGTH = 2000
+# What the sync stores about the index entries it left out; `skipped_entry_count` counts them all.
+# The SDK already limits what it reports to these; the row is capped again so that it stays
+# bounded whatever the SDK hands over. The text comes from the market, so each piece is cut too.
+MAX_STORED_SKIPPED_ENTRIES = MAX_DETAILED_SKIPPED_ENTRIES
+# The SDK's problems, plus the `and <n> more` problem it adds after them to count the rest.
+MAX_STORED_PROBLEMS_PER_SKIPPED_ENTRY = MAX_PROBLEMS_PER_ENTRY + 1
+MAX_SKIPPED_PROBLEM_MESSAGE_LENGTH = 500
+# A plugin id, a version and a problem's location.
+MAX_SKIPPED_ENTRY_LABEL_LENGTH = 200
+
+
+def store_listing_filter(prefix: str = "") -> Q:
+    """What makes a listing show in the store: listed, with a stable version."""
+    return Q(**{f"{prefix}listed": True, f"{prefix}latest_stable_version__isnull": False})
+
+
+class MarketSourceQuerySet(models.QuerySet):
+    def with_admin_details(self) -> "MarketSourceQuerySet":
+        """Load what the SuperAdmin's source list shows, in three queries for any number of sources.
+
+        Adds `pinned_key_list` (the pinned keys, oldest first) and `listing_count` (the
+        source's listings the store shows).
+        """
+        return (
+            self.select_related("created_by")
+            .annotate(listing_count=Count("listings", filter=store_listing_filter("listings__")))
+            .prefetch_related(
+                Prefetch(
+                    "keys",
+                    queryset=MarketSourceKey.objects.filter(
+                        status=MarketSourceKeyStatus.PINNED
+                    ).order_by("pinned_at", "id"),
+                    to_attr="pinned_key_list",
+                )
+            )
+        )
+
+
+class MarketSource(models.Model):
+    """A market the deployment reads plugin listings from, by its normalized base URL.
+
+    `market_document` is the `market.json` of the last good sync (or of the addition), as the
+    SDK's `MarketDocument` validated it. The `index_*`, `skipped_*` and `revocations_sequence`
+    columns describe the files the last good sync accepted; the `sync_*` columns the last attempt.
+    """
+
+    base_url = models.CharField(max_length=2048, unique=True)
+    name = models.CharField(max_length=64)
+    market_document = models.JSONField()
+    sync_status = models.CharField(
+        max_length=16, choices=MarketSyncStatus.choices, default=MarketSyncStatus.NEVER_SYNCED
+    )
+    last_sync_attempt_at = models.DateTimeField(null=True, blank=True)
+    last_sync_success_at = models.DateTimeField(null=True, blank=True)
+    # Set exactly while `sync_status` is failing.
+    sync_error_code = models.CharField(
+        max_length=32, choices=MarketFailureCode.choices, null=True, blank=True
+    )
+    sync_error_message = models.TextField(null=True, blank=True)
+    index_sequence = models.BigIntegerField(null=True, blank=True)
+    index_generated_at = models.DateTimeField(null=True, blank=True)
+    index_expires_at = models.DateTimeField(null=True, blank=True)
+    revocations_sequence = models.BigIntegerField(null=True, blank=True)
+    # The index entries the last good sync left out because this EpicStaff cannot read them:
+    # all of them counted, the first few kept as `remember_skipped_entries` stores them.
+    skipped_entry_count = models.PositiveIntegerField(default=0)
+    skipped_entries = models.JSONField(default=list)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    objects = MarketSourceQuerySet.as_manager()
+
+    def __str__(self) -> str:
+        return self.base_url
+
+    @property
+    def description(self) -> str | None:
+        return self.market_document.get("description")
+
+    @property
+    def homepage(self) -> str | None:
+        return self.market_document.get("homepage")
+
+    def remember_skipped_entries(self, count: int, skipped: Sequence[SkippedIndexEntry]) -> None:
+        """Set `skipped_entry_count` and `skipped_entries` from an index's `Verified`; not saved.
+
+        Args:
+            count: How many entries were skipped in all (`Verified.skipped_entry_count`); the
+                SDK details only the first ones, so this is not `len(skipped)`.
+            skipped: The detailed entries. Only the first `MAX_STORED_SKIPPED_ENTRIES` are kept,
+                each with its first `MAX_STORED_PROBLEMS_PER_SKIPPED_ENTRY` problems and every
+                text cut, so a market cannot grow the row without bound.
+        """
+        self.skipped_entry_count = count
+        self.skipped_entries = [
+            {
+                "plugin_id": _cut(entry.plugin_id, MAX_SKIPPED_ENTRY_LABEL_LENGTH),
+                "version": _cut(entry.version, MAX_SKIPPED_ENTRY_LABEL_LENGTH),
+                "whole_plugin": entry.whole_plugin,
+                "problems": [
+                    {
+                        "loc": _cut(problem.loc, MAX_SKIPPED_ENTRY_LABEL_LENGTH),
+                        "message": _cut(problem.message, MAX_SKIPPED_PROBLEM_MESSAGE_LENGTH),
+                    }
+                    for problem in entry.problems[:MAX_STORED_PROBLEMS_PER_SKIPPED_ENTRY]
+                ],
+            }
+            for entry in skipped[:MAX_STORED_SKIPPED_ENTRIES]
+        ]
+
+
+class MarketSourceKey(models.Model):
+    """A minisign public key a market source trusts.
+
+    A table of its own, not a column, so a market's key rotation adds rows instead of
+    migrating data. The fingerprint is never stored: it is computed from `public_key`.
+    """
+
+    source = models.ForeignKey(MarketSource, on_delete=models.CASCADE, related_name="keys")
+    key_id = models.CharField(max_length=16)
+    public_key = models.CharField(max_length=56)
+    status = models.CharField(
+        max_length=16, choices=MarketSourceKeyStatus.choices, default=MarketSourceKeyStatus.PINNED
+    )
+    pinned_at = models.DateTimeField(auto_now_add=True)
+    pinned_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["source", "public_key"], name="plugins_market_key_source_key_uniq"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.source_id}:{self.key_id}"
+
+
+class MarketListingQuerySet(models.QuerySet):
+    def replace_for_source(
+        self, source: MarketSource, index: MarketIndex, synced_at: datetime
+    ) -> None:
+        """Make the source's listings exactly the plugins of `index`.
+
+        Upserts one row per plugin and deletes the rows of plugins the index no longer lists.
+        Call it inside the transaction that records the sync, so a reader never sees half of it.
+        """
+        listings = [
+            MarketListing(
+                source=source,
+                plugin_identifier=plugin.id,
+                name=plugin.name,
+                summary=plugin.summary,
+                listed=plugin.listed,
+                latest_stable_version=(
+                    latest.version if (latest := plugin.latest_version("stable")) else None
+                ),
+                entry=plugin.model_dump(mode="json"),
+                synced_at=synced_at,
+            )
+            for plugin in index.plugins
+        ]
+        self.bulk_create(
+            listings,
+            batch_size=LISTING_UPSERT_BATCH_SIZE,
+            update_conflicts=True,
+            unique_fields=["source", "plugin_identifier"],
+            update_fields=[
+                "name",
+                "summary",
+                "listed",
+                "latest_stable_version",
+                "entry",
+                "synced_at",
+            ],
+        )
+        self.filter(source=source).exclude(
+            plugin_identifier__in=[plugin.id for plugin in index.plugins]
+        ).delete()
+
+    def store_listings(self) -> "MarketListingQuerySet":
+        """The listings the store shows: listed, with a stable version, by name."""
+        return (
+            self.filter(store_listing_filter())
+            .select_related("source")
+            .only(
+                "id",
+                "plugin_identifier",
+                "name",
+                "summary",
+                "latest_stable_version",
+                "source__id",
+                "source__name",
+            )
+            .order_by(Lower("name"), "plugin_identifier", "source_id")
+        )
+
+
+class MarketListing(models.Model):
+    """A plugin a market source lists, as the source's last good sync stored it.
+
+    `entry` is the whole validated index entry; the other columns are copied out of it for
+    the store's queries. `latest_stable_version` is the highest stable version in SemVer
+    order, or None when the plugin has only beta versions.
+    """
+
+    source = models.ForeignKey(MarketSource, on_delete=models.CASCADE, related_name="listings")
+    plugin_identifier = models.CharField(max_length=32)
+    name = models.CharField(max_length=64)
+    summary = models.CharField(max_length=160)
+    listed = models.BooleanField(default=True)
+    latest_stable_version = models.CharField(max_length=64, null=True, blank=True)
+    entry = models.JSONField()
+    synced_at = models.DateTimeField()
+
+    objects = MarketListingQuerySet.as_manager()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["source", "plugin_identifier"],
+                name="plugins_market_listing_source_plugin_uniq",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["plugin_identifier"], name="plugins_market_listing_plugin"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.source_id}:{self.plugin_identifier}"
+
+
+def _cut(text: str | None, length: int) -> str | None:
+    return None if text is None else text[:length]

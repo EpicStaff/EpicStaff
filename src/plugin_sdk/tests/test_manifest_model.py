@@ -644,7 +644,9 @@ def test_several_problems_are_reported_together(manifest_document):
         (b'{"id": "a", "id": "b"}', "more than once"),
         (b'{"manifest_version": NaN}', "not valid JSON"),
         (b"{", "not valid JSON"),
+        (b'{"spa": ' + b"[" * 100_000 + b"]" * 100_000 + b"}", "nests values deeper"),
     ],
+    ids=["not UTF-8", "not an object", "repeated key", "NaN", "truncated", "nested too deep"],
 )
 def test_parse_manifest_refuses_bytes_that_are_not_one_strict_json_object(raw, message):
     with pytest.raises(PackageProblemsError) as raised:

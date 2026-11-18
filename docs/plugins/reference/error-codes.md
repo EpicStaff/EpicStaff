@@ -9,9 +9,9 @@ Every error EpicStaff's plugin API returns uses EpicStaff's error envelope:
 
 `code` is stable; `message` is for people and may change. `errors` is present on codes that list
 problems; each `loc` is a dotted path with list indexes, prefixed by the part it refers to
-(`package.`, `contents.`, `signature.`, `manifest.`, `plugins[…]`, `values.`, `overrides.`,
-`report.`), or the name of a login parameter or body field. A submitted value is never echoed
-back.
+(`package.`, `contents.`, `signature.`, `manifest.`, `market.`, `index.`, `revocations.`,
+`plugins[…]`, `values.`, `overrides.`, `report.`), or the name of a login parameter or body
+field. A submitted value is never echoed back.
 
 ## Plugin API codes
 
@@ -81,6 +81,25 @@ back.
 | `hook_job_not_claimable` | 409 | A plugin node claims a hook job that is not waiting or not due yet, or that its kind's rules do not let run now: an install hook whose plugin is not running or whose grant is gone or has moved on; an upgrade hook whose plugin is not running or whose grant is not upgrading; an organization removed hook whose plugin is not running, uninstalled or being deleted, or whose grant is neither gone nor being deleted |
 | `hook_job_not_running` | 409 | A plugin node reports the result of a hook job that is not running, or of another attempt than the running one |
 | `invalid_hook_result` | 400 | A plugin node's hook result that does not follow the result format. `loc` is under `result` |
+
+## Plugin market codes
+
+What adding, previewing and syncing a [market source](../operator/add-a-market-source.md)
+answers with. A sync always answers `200` with the source: a refused sync is shown as its
+`sync.status` `failing`, with the same code (without the status) in `sync.error_code`, and the
+source keeps its last good listing.
+
+| Code | Status | When |
+|---|---|---|
+| `market_url_refused` | 400 | The address is not an `https://` URL, has a user name, password, query or fragment, or is longer than 2048 characters. Plain HTTP only in plugin development mode |
+| `market_unreachable` | 502 | The market could not be read: the address resolves to a loopback, private, link-local or reserved address; the connection failed; the answer was not `200`; it was a redirect (the message names its target; EpicStaff follows none); it was compressed (a `Content-Encoding` other than `identity`); or a time limit passed: a step that did not answer in time, a file that took longer than 20 seconds, or an operation that took longer than 45 seconds in all ([Fetching](market-protocol.md#fetching)) |
+| `market_file_too_large` | 502 | A file is larger than its cap ([Layout](market-protocol.md#layout)), by its `Content-Length` or while it streams |
+| `market_invalid` | 502 | A file is not a JSON object or breaks the [market protocol](market-protocol.md), or `index.json` or `revocations.json` names another market than `market.json`. `errors` lists each problem, `loc` starting with the file's kind (`market.`, `index.`, `revocations.`) |
+| `market_signature_invalid` | 502 | A signature is malformed, does not verify, its trusted comment does not name its file, or it was made with a key that is not pinned (on preview: a key `market.json` does not list as active) |
+| `market_private_unsupported` | 400 | Adding a market whose `market.json` says `"access": "token"`: only holders of its read token may read it, and this version of EpicStaff cannot send one. Nothing is saved. Previewing such a market still answers, with `access` `token` |
+| `market_key_changed` | 409 | Confirming a source whose `market.json` is no longer signed with the key the preview showed. Nothing is saved; preview again |
+| `market_source_exists` | 409 | Adding an address that is already a source (compared after normalizing: lower-case host, trailing `/`) |
+| `market_source_not_found` | 404 | No source with this id |
 
 ## Gateway codes
 

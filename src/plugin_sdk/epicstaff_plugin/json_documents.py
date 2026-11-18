@@ -43,6 +43,11 @@ def load_json_object(raw: bytes, loc: str, file_name: str) -> dict[str, Any]:
         raise PackageProblemsError(
             [Problem(loc, f"{file_name} is not valid JSON: {error}")]
         ) from None
+    except RecursionError:
+        # The parser recurses once per level of nesting; no document of ours nests this deep.
+        raise PackageProblemsError(
+            [Problem(loc, f"{file_name} nests values deeper than a JSON reader follows")]
+        ) from None
     if not isinstance(document, dict):
         raise PackageProblemsError([Problem(loc, f"{file_name} must hold a JSON object")])
     return document

@@ -73,15 +73,35 @@ export const PLUGIN_ERROR_MESSAGES: Readonly<Record<PluginErrorCode, string>> = 
     invalid_restore_phrase: 'The confirmation text does not match. Type it exactly as shown.',
     plugin_development_mode_off: 'Plugin development mode is off on this deployment.',
     throttled: 'Too many requests. Wait a moment and try again.',
+    // Shown only when the server sends no message of its own (see SERVER_MESSAGE_CODES).
+    market_url_refused:
+        'This address cannot be used for a market. Use an https address of a public host, without a query or fragment.',
+    // Shown only when the server sends no message of its own (see SERVER_MESSAGE_CODES).
+    market_unreachable: "EpicStaff couldn't reach the market. Check the address and try again.",
+    market_file_too_large: 'A market file is larger than EpicStaff accepts.',
+    market_invalid: "The market's files do not follow the market protocol.",
+    market_signature_invalid:
+        "A market file's signature does not verify with the market's key. The file may have been changed after it " +
+        'was signed.',
+    market_key_changed:
+        "The market's signing key changed since you checked its fingerprint. Check the market again and compare the " +
+        'new fingerprint.',
+    market_source_exists: 'This market is already added.',
+    market_source_not_found: 'This market source no longer exists. Reload the list.',
+    market_private_unsupported:
+        'This market is private: only holders of its read token may read it. ' +
+        "EpicStaff can't read private markets yet, so it can't be added.",
 };
 
 /**
- * Codes whose server message is what the UI shows, because it names what only the server knows: the plugin, or the
- * versions it compared.
+ * Codes whose server message is what the UI shows, because it names what only the server knows: the plugin, the
+ * versions it compared, the rule a market address breaks, or where the market redirected to.
  */
 const SERVER_MESSAGE_CODES: ReadonlySet<PluginErrorCode> = new Set<PluginErrorCode>([
     'plugin_suspended',
     'plugin_version_not_newer',
+    'market_url_refused',
+    'market_unreachable',
 ]);
 
 function isPluginErrorCode(code: unknown): code is PluginErrorCode {
@@ -102,10 +122,20 @@ function toErrorItems(errors: unknown): PluginErrorItem[] {
 }
 
 /**
- * Turns a failed plugin request into what the UI shows: the message for a known `code` (the server's own for a code
- * whose message names the plugin), the server's own message for an unknown code, else `fallback`; and the `errors[]`
- * items of a refused package. Any 413 is `package_too_large`, because nginx may refuse an oversized upload before
- * Django, with an HTML body.
+ * What the UI says for an error `code` and the server's message about it: the message for a known code (the server's
+ * own for a code whose message names what only the server knows), the server's own message for an unknown code, else
+ * `fallback`. Without a server message it is the code's own text.
+ */
+export function pluginErrorMessage(code: unknown, serverMessage: string | null, fallback: string): string {
+    const message = serverMessage || null;
+    if (!isPluginErrorCode(code)) return message ?? fallback;
+    return SERVER_MESSAGE_CODES.has(code) && message ? message : PLUGIN_ERROR_MESSAGES[code];
+}
+
+/**
+ * Turns a failed plugin request into what the UI shows: the message of `pluginErrorMessage`, and the `errors[]` items
+ * of a refused package or an invalid market. Any 413 is `package_too_large`, because nginx may refuse an oversized
+ * upload before Django, with an HTML body.
  */
 export function toPluginErrorView(error: unknown, fallback: string): PluginErrorView {
     if (!(error instanceof HttpErrorResponse)) return { code: null, message: fallback, items: [] };
@@ -117,10 +147,7 @@ export function toPluginErrorView(error: unknown, fallback: string): PluginError
     const items = toErrorItems(body['errors']);
     const code = body['code'];
     const rawMessage = body['message'];
-    const serverMessage = typeof rawMessage === 'string' && rawMessage ? rawMessage : null;
-    if (isPluginErrorCode(code)) {
-        const message = SERVER_MESSAGE_CODES.has(code) && serverMessage ? serverMessage : PLUGIN_ERROR_MESSAGES[code];
-        return { code, message, items };
-    }
-    return { code: null, message: serverMessage ?? fallback, items };
+    const serverMessage = typeof rawMessage === 'string' ? rawMessage : null;
+    const message = pluginErrorMessage(code, serverMessage, fallback);
+    return { code: isPluginErrorCode(code) ? code : null, message, items };
 }

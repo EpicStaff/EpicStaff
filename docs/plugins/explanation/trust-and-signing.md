@@ -78,12 +78,39 @@ Only pre-hashed signatures (the default of minisign 0.10 and later) are accepted
 - **A key id is 16 hexadecimal digits** (`41B1052724E3F245`), shown as minisign shows it. The
   review shows it for every signed package, so a SuperAdmin can compare it with the id your
   public key file names.
+- **A key id is not a fingerprint.** minisign picks the key id at random when it makes a key; it
+  is not derived from the key, so anyone can make another key with the same id. What identifies a
+  key is its **fingerprint**: `SHA256:` and the unpadded base64 of the SHA-256 of the whole public
+  key (`SHA256:+lmGXuwD9D/dmLItAd1vobhZIHB4A68ekbPsZ2ukbk0`). EpicStaff and `epicstaff-plugin`
+  always show the two side by side; when someone has to recognize your key, give them both and
+  ask them to compare the fingerprint.
 - **Rotating a key:** create a new one, ask operators to add it next to the old one, sign new
   packages with it, then ask them to remove the old one. Packages already approved stay
   installed; the label matters at review time.
 - **A leaked key:** ask operators to remove it from `PLUGINS_TRUSTED_SIGNING_KEYS` at once. From
   then on, packages signed with it install as Untrusted, including uploads still waiting for
   approval.
+
+## Markets
+
+A [market](../reference/market-protocol.md) signs with a key of its own. Its `market.json`,
+`index.json` and `revocations.json` each carry a minisign signature whose trusted comment names
+the file (and, for the index and the revocations, their sequence and SHA-256), and every package
+it publishes is re-signed with the market's key, with the same trusted comment as any package
+signature.
+
+Trust in a market is decided once, when a SuperAdmin adds it. EpicStaff shows the key that signed
+the market's `market.json`, with its key id and fingerprint, and the SuperAdmin compares them
+with what the market's operator published through a channel they trust. Confirming pins that key
+for the source. From then on, a sync is accepted only when every file verifies with a pinned key;
+a key the market lists later but the SuperAdmin has not confirmed is ignored. Showing a market's
+own key before it is pinned proves only that the market is consistent with itself, not who runs
+it: that is why the fingerprint check is the SuperAdmin's.
+
+A market key and `PLUGINS_TRUSTED_SIGNING_KEYS` are separate: pinning a market's key does not
+make it trusted for packages uploaded directly, and listing a key there does not add a market.
+
+## The trusted keys setting
 
 For operators, `PLUGINS_TRUSTED_SIGNING_KEYS` is a comma-separated list of `<name>:<public key>`
 entries (`none` lists no key). A name is 1–64 letters, digits, `.`, `_` or `-`; names and keys

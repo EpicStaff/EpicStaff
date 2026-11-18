@@ -72,8 +72,8 @@ You need Python 3.12 or 3.13 with [uv](https://docs.astral.sh/uv/), and Node.js 
 | [External callbacks](how-to/external-callbacks.md) | Connecting an outside service (OAuth in a popup) and getting its answer back to the page |
 | [Local development](how-to/local-development.md) | Running EpicStaff on your machine in plugin development mode, your backend and your page's development server against it, a local database, the browser tests and the stack run |
 | [Sign and package a plugin](how-to/sign-and-package.md) | `epicstaff-plugin validate`, `keygen`, `pack` (with wheels for a backend), `sign`, `verify`, keeping secrets out of a package, shipping a new version |
-| [Command-line tool](reference/cli.md) | Every `epicstaff-plugin` command, option, exit code and output, `dev` included |
-| [Trust and signing](explanation/trust-and-signing.md) | What Trusted and Untrusted mean, and how signatures are checked |
+| [Command-line tool](reference/cli.md) | Every `epicstaff-plugin` command, option, exit code and output, `dev` and `market` included |
+| [Trust and signing](explanation/trust-and-signing.md) | What Trusted and Untrusted mean, how signatures are checked, key ids and fingerprints, market keys |
 | [Give people permissions](how-to/user-permissions.md) | `user_permissions`, built-in role defaults, custom roles in the Roles matrix and their ceiling |
 | [Python SDK](reference/python-sdk.md) | `epicstaff-plugin` for backends: serving, the context check, the runtime configuration, testing |
 | [Runtime](reference/runtime.md) | How a backend runs: environment, runtime file, file system, what other plugins can see |
@@ -98,6 +98,14 @@ You need Python 3.12 or 3.13 with [uv](https://docs.astral.sh/uv/), and Node.js 
 | [Limits](reference/limits.md) | Memory, CPU, the request rate and the other limits, the platform maximums, what is enforced |
 | [Error codes](reference/error-codes.md) | Every code the plugin API, the login and the gateway answer with |
 
+## Publish plugins in a market
+
+| Page | What it covers |
+|---|---|
+| [Publish a market](how-to/publish-a-market.md) | A market's key, `epicstaff-plugin market init`, `add` and `check`, hosting the folder, publishing again |
+| [Market protocol](reference/market-protocol.md) | The market's files, every field and rule, signatures and trusted comments, fingerprints, what EpicStaff checks and how it fetches |
+| [`market.schema.json`](reference/market/market.schema.json), [`index.schema.json`](reference/market/index.schema.json), [`revocations.schema.json`](reference/market/revocations.schema.json) | The market files as JSON Schema |
+
 The sample plugin `plugin-samples/weather/` has a vanilla TypeScript app using the JS SDK
 (`plugin-sdk/`) and a FastAPI backend using the Python SDK (`src/plugin_sdk/`).
 
@@ -106,6 +114,7 @@ The sample plugin `plugin-samples/weather/` has a vanilla TypeScript app using t
 | Page | What it covers |
 |---|---|
 | [Enable the plugin platform](operator/enable-plugins.md) | HTTPS, wildcard DNS and certificate, the plugin node, settings, start-up checks, trusted signing keys |
+| [Add a market source](operator/add-a-market-source.md) | Comparing a market's key fingerprint, pinning it, syncing, what a failing sync means, removing a source |
 
 ## Compatibility
 
@@ -124,6 +133,7 @@ EpicStaff supports:
 | Hook request body (`format`) | 1 | Supported |
 | Backend Python (`backend.python`) | 3.12, 3.13 | Supported |
 | Package signature | minisign, pre-hashed Ed25519 | Supported |
+| Market protocol (`protocol` in `market.json`, `index.json`, `revocations.json`) | 1 | Supported, for public markets |
 
 A plugin is upgraded to a newer version of itself when a SuperAdmin approves it; the database is
 backed up before its migrations run. See [compatibility and versioning](reference/compatibility-and-versioning.md).

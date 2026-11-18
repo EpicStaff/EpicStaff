@@ -112,3 +112,32 @@ class ServiceAccountKeyPurpose(models.TextChoices):
 
     NODE = "node"
     DEVELOPMENT = "development"
+
+
+class MarketSyncStatus(models.TextChoices):
+    """`never_synced` until a source's first sync; then the outcome of its last one."""
+
+    NEVER_SYNCED = "never_synced"
+    OK = "ok"
+    FAILING = "failing"
+
+
+class MarketSourceKeyStatus(models.TextChoices):
+    """Whether a market source trusts a key. Every file of the market must verify with a
+    pinned key; later statuses (a key waiting for confirmation) come with key rotation."""
+
+    PINNED = "pinned"
+
+
+class MarketFailureCode(models.TextChoices):
+    """Why a market request or sync failed: the API error code, and `sync_error_code`."""
+
+    URL_REFUSED = "market_url_refused"
+    UNREACHABLE = "market_unreachable"
+    FILE_TOO_LARGE = "market_file_too_large"
+    INVALID = "market_invalid"
+    SIGNATURE_INVALID = "market_signature_invalid"
+    KEY_CHANGED = "market_key_changed"
+    PRIVATE_UNSUPPORTED = "market_private_unsupported"
+    SOURCE_EXISTS = "market_source_exists"
+    SOURCE_NOT_FOUND = "market_source_not_found"

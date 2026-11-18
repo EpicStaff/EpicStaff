@@ -55,5 +55,11 @@ export class OverviewComponent {
             label: 'Plugins',
             isPermitted: () => this.configService.isPluginsEnabled && this.permissionsService.isSuperadmin,
         },
+        {
+            routerLink: 'plugin-market',
+            iconClass: 'ti ti-building-store',
+            label: 'Plugin market',
+            isPermitted: () => this.configService.isPluginsEnabled && this.permissionsService.isSuperadmin,
+        },
     ];
 }

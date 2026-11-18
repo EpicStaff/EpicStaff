@@ -1,0 +1,153 @@
+<div class="toolbar">
+    <span class="count-label">{{ countLabel() }}</span>
+    <div class="toolbar-actions">
+        <app-button
+            type="primary"
+            leftIcon="plus"
+            (click)="addSource()"
+        >
+            Add source
+        </app-button>
+    </div>
+</div>
+
+@if (loadError(); as message) {
+    <div
+        class="sources__error text-body"
+        role="alert"
+    >
+        <span>{{ message }}</span>
+        <app-button
+            type="outline-primary"
+            mod="small"
+            (click)="load()"
+        >
+            Retry
+        </app-button>
+    </div>
+}
+
+<app-table
+    [columns]="columns"
+    [data]="rows()"
+    rowId="id"
+>
+    <ng-template
+        appTableCell="market"
+        let-row
+    >
+        @if (entryOf(row); as entry) {
+            <div class="sources__stack">
+                <span
+                    class="sources__text sources__text--strong sources__name"
+                    appTooltipOnOverflow
+                    [matTooltip]="entry.name"
+                >
+                    {{ entry.name }}
+                </span>
+                <code
+                    class="sources__text sources__text--muted sources__url"
+                    appTooltipOnOverflow
+                    [matTooltip]="entry.url"
+                    >{{ entry.url }}</code
+                >
+            </div>
+        }
+    </ng-template>
+    <ng-template
+        appTableCell="status"
+        let-row
+    >
+        @if (entryOf(row); as entry) {
+            <div class="sources__stack">
+                <app-plugin-badge
+                    class="sources__status"
+                    aria-live="polite"
+                    [label]="entry.statusLabel"
+                    [tone]="entry.statusTone"
+                />
+                @if (entry.failure; as failure) {
+                    <span class="sources__failure text-body-small">{{ failure }}</span>
+                }
+                @if (entry.skippedEntryCount > 0) {
+                    <app-market-skipped-entries
+                        [totalCount]="entry.skippedEntryCount"
+                        [entries]="entry.skippedEntries"
+                    />
+                }
+            </div>
+        }
+    </ng-template>
+    <ng-template
+        appTableCell="lastSync"
+        let-row
+    >
+        @if (entryOf(row); as entry) {
+            <div class="sources__stack">
+                @if (entry.lastAttemptAt) {
+                    <span
+                        class="sources__text"
+                        tabindex="0"
+                        [matTooltip]="(entry.lastAttemptAt | date: 'medium') ?? ''"
+                        matTooltipPosition="above"
+                    >
+                        {{ entry.lastAttempt }}
+                    </span>
+                } @else {
+                    <span class="sources__text sources__text--muted">Never</span>
+                }
+                @if (entry.lastSuccess) {
+                    <span class="sources__text sources__text--muted sources__last-success">{{
+                        entry.lastSuccess
+                    }}</span>
+                }
+            </div>
+        }
+    </ng-template>
+    <ng-template
+        appTableCell="listings"
+        let-row
+    >
+        @if (entryOf(row); as entry) {
+            <span class="sources__text sources__listings">{{ entry.listingCount }}</span>
+        }
+    </ng-template>
+    <ng-template
+        appTableCell="actions"
+        let-row
+    >
+        @if (entryOf(row); as entry) {
+            <div class="sources__actions">
+                <app-button
+                    type="outline-primary"
+                    mod="small"
+                    [ariaLabel]="syncLabel(entry)"
+                    [disabled]="isBusy(entry)"
+                    (click)="syncSource(entry)"
+                >
+                    Sync now
+                </app-button>
+                <app-button
+                    type="outline-danger"
+                    mod="small"
+                    [ariaLabel]="removeLabel(entry)"
+                    [disabled]="isBusy(entry)"
+                    (click)="removeSource(entry)"
+                >
+                    Remove
+                </app-button>
+            </div>
+        }
+    </ng-template>
+
+    <div tableEmpty>
+        @if (isLoading()) {
+            <app-loading-spinner size="sm" />
+        } @else if (!loadError()) {
+            <h4 class="sources__empty-title">No market sources yet</h4>
+            <p class="sources__empty-subtitle text-body">
+                Add a market by its address to list its plugins in the Store.
+            </p>
+        }
+    </div>
+</app-table>

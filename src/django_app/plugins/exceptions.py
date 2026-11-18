@@ -3,12 +3,13 @@
 from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
+from epicstaff_plugin.market_signing import MarketFileError
 from epicstaff_plugin.problems import Problem
 from rest_framework.exceptions import AuthenticationFailed
 from tables.services.run_admission import RunAdmissionRefusedError
 from utils.exceptions import CustomAPIExeption
 
-from plugins.models.enums import GrantState
+from plugins.models.enums import GrantState, MarketFailureCode
 
 if TYPE_CHECKING:
     from plugins.runs.owned_resource_index import BlockingOwner
@@ -526,3 +527,72 @@ class OrgRemovedHookNotSkippableError(CustomAPIExeption):
     status_code = 409
     default_detail = "Only a waiting or failed data removal can be skipped."
     default_code = "org_removed_hook_not_skippable"
+
+
+_MARKET_FAILURE_STATUS = {
+    MarketFailureCode.URL_REFUSED: 400,
+    MarketFailureCode.UNREACHABLE: 502,
+    MarketFailureCode.FILE_TOO_LARGE: 502,
+    MarketFailureCode.INVALID: 502,
+    MarketFailureCode.SIGNATURE_INVALID: 502,
+    MarketFailureCode.KEY_CHANGED: 409,
+    MarketFailureCode.PRIVATE_UNSUPPORTED: 400,
+    MarketFailureCode.SOURCE_EXISTS: 409,
+    MarketFailureCode.SOURCE_NOT_FOUND: 404,
+}
+# How many of an invalid file's problems a stored sync failure names.
+_DESCRIBED_PROBLEMS = 5
+
+
+class MarketError(CustomAPIExeption):
+    """A market source request or sync that failed; `failure_code` says why.
+
+    One type for every market failure, so a sync can record any of them under the same code
+    the API answers with. `market_invalid` carries `errors`, one `{loc, message}` per problem,
+    `loc` starting with the file's kind (`index.plugins[0].summary`).
+    """
+
+    def __init__(
+        self, failure_code: MarketFailureCode, message: str, problems: Iterable[Problem] = ()
+    ):
+        self.failure_code = failure_code
+        self.status_code = _MARKET_FAILURE_STATUS[failure_code]
+        self.default_code = failure_code.value
+        self.message = message
+        self.problems = tuple(problems)
+        if failure_code == MarketFailureCode.INVALID:
+            self.errors = [problem.as_dict() for problem in self.problems]
+        super().__init__(detail=message)
+
+    @classmethod
+    def from_market_file_error(cls, error: MarketFileError) -> "MarketError":
+        """Translate the SDK's refusal of a market file: a bad signature and a key that is not
+        trusted are both `market_signature_invalid`; anything else is `market_invalid`."""
+        code = (
+            MarketFailureCode.INVALID
+            if error.code == "invalid"
+            else MarketFailureCode.SIGNATURE_INVALID
+        )
+        return cls(code, _sentence(error.message), error.problems)
+
+    def describe(self) -> str:
+        """The message with the first problems spelled out, for a sync failure's stored message."""
+        if not self.problems:
+            return self.message
+        described = "; ".join(
+            f"{problem.loc}: {problem.message}" for problem in self.problems[:_DESCRIBED_PROBLEMS]
+        )
+        more = len(self.problems) - _DESCRIBED_PROBLEMS
+        return f"{self.message} {described}" + (f"; and {more} more." if more > 0 else ".")
+
+
+def _sentence(text: str) -> str:
+    """`text` as a sentence, for the admin page that shows the message as it stands.
+
+    The SDK words some messages as clauses (`the signature of index.json does not verify`).
+    A first word that is a file name (`index.json is signed with ...`) keeps its case.
+    """
+    first_word = text.split(" ", 1)[0]
+    if "." not in first_word:
+        text = text[:1].upper() + text[1:]
+    return text if text.endswith(".") else f"{text}."

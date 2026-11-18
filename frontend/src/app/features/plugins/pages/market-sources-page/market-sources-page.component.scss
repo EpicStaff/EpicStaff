@@ -1,0 +1,65 @@
+@use '../../../role-base-access/pages/overview-page/tab-shared' as shared;
+@use '../../components/plugin-dialog' as plugin-dialog;
+
+@include shared.tab-base;
+
+.sources__error {
+    @include plugin-dialog.plugin-load-error;
+}
+
+.sources__stack {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    min-width: 0;
+    padding: 6px 0;
+}
+
+.sources__text {
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--color-text-primary);
+    font-size: var(--text-body-size);
+    font-weight: var(--text-body-weight);
+    line-height: var(--text-body-line-height);
+
+    &--strong {
+        font-weight: var(--text-body-medium-weight);
+    }
+
+    &--muted {
+        color: var(--color-text-secondary);
+        font-size: var(--text-body-small-size);
+        font-weight: var(--text-body-small-weight);
+        line-height: var(--text-body-small-line-height);
+    }
+}
+
+// The reason wraps: it is the one thing a SuperAdmin needs to read in full to fix the source.
+.sources__failure {
+    color: var(--color-status-error);
+    overflow-wrap: anywhere;
+}
+
+.sources__actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 6px 0;
+}
+
+.sources__empty-title {
+    margin: 0;
+    color: var(--color-text-primary);
+}
+
+.sources__empty-subtitle {
+    margin: 0;
+    color: var(--color-text-secondary);
+}

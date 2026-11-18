@@ -1,0 +1,99 @@
+<div class="toolbar">
+    <span class="count-label">{{ countLabel() }}</span>
+</div>
+
+@if (loadError(); as message) {
+    <div
+        class="store__error text-body"
+        role="alert"
+    >
+        <span>{{ message }}</span>
+        <app-button
+            type="outline-primary"
+            mod="small"
+            (click)="retry()"
+        >
+            Retry
+        </app-button>
+    </div>
+}
+
+<app-table
+    class="store__table"
+    [columns]="columns"
+    [data]="rows()"
+    rowId="id"
+>
+    <ng-template
+        appTableCell="name"
+        let-row
+    >
+        @if (listingOf(row); as listing) {
+            <div class="store__plugin">
+                <span
+                    class="store__text store__text--strong"
+                    appTooltipOnOverflow
+                    [matTooltip]="listing.name"
+                >
+                    {{ listing.name }}
+                </span>
+                @if (listing.summary) {
+                    <span
+                        class="store__text store__text--muted"
+                        appTooltipOnOverflow
+                        [matTooltip]="listing.summary"
+                    >
+                        {{ listing.summary }}
+                    </span>
+                }
+            </div>
+        }
+    </ng-template>
+    <ng-template
+        appTableCell="version"
+        let-row
+    >
+        @if (listingOf(row); as listing) {
+            <span class="store__text store__version">{{ listing.version }}</span>
+        }
+    </ng-template>
+    <ng-template
+        appTableCell="source"
+        let-row
+    >
+        @if (listingOf(row); as listing) {
+            <span
+                class="store__text store__source"
+                appTooltipOnOverflow
+                [matTooltip]="listing.source.name"
+            >
+                {{ listing.source.name }}
+            </span>
+        }
+    </ng-template>
+
+    <div tableEmpty>
+        @if (isLoading()) {
+            <app-loading-spinner size="sm" />
+        } @else if (!loadError()) {
+            <h4 class="store__empty-title">No plugins in the Store yet</h4>
+            <p class="store__empty-subtitle text-body">
+                <a
+                    class="store__link"
+                    routerLink="../sources"
+                    >Add a market source</a
+                >
+                and sync it to see its plugins here.
+            </p>
+        }
+    </div>
+</app-table>
+
+@if (count() > pageSize) {
+    <app-pagination-controls
+        [pageSize]="pageSize"
+        [totalCount]="count()"
+        [currentPage]="page()"
+        (pageChange)="onPageChange($event)"
+    />
+}

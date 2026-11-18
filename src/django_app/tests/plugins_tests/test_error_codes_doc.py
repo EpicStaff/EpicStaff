@@ -5,7 +5,9 @@ import re
 from pathlib import Path
 
 from plugins import exceptions
+from plugins.exceptions import MarketError
 from plugins.identity.login_protocol import CALLBACK_ERRORS
+from plugins.models import MarketFailureCode
 from utils.exceptions import CustomAPIExeption
 
 ERROR_CODES_DOC = Path(__file__).resolve().parents[4] / "docs" / "plugins" / "reference" / "error-codes.md"
@@ -64,3 +66,16 @@ def test_no_code_is_documented_both_as_a_plugin_code_and_as_an_epicstaff_code():
 
 def test_every_login_callback_error_is_documented():
     assert tuple(_documented("Login callback errors")) == CALLBACK_ERRORS
+
+
+_CODE_AND_STATUS = re.compile(r"^\| `([a-z_]+)` \| (\d{3}) \|", re.MULTILINE)
+
+
+def test_every_market_code_is_documented_once_with_the_status_it_answers_with():
+    documented = _CODE_AND_STATUS.findall(_section("Plugin market codes"))
+    answered = {
+        code.value: str(MarketError(code, "message").status_code) for code in MarketFailureCode
+    }
+
+    assert len(documented) == len({code for code, _ in documented})
+    assert dict(documented) == answered

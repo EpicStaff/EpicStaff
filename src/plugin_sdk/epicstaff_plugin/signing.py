@@ -48,6 +48,7 @@ UNTRUSTED_COMMENT_PREFIX = "untrusted comment: "
 TRUSTED_COMMENT_PREFIX = "trusted comment: "
 PACKAGE_SIGNATURE_COMMENT = "signature from epicstaff-plugin"
 MAX_COMMENT_LENGTH = 1024
+FINGERPRINT_PREFIX = "SHA256:"
 
 TRUSTED_KEY_NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
@@ -93,6 +94,17 @@ class PublicKey:
     @property
     def display_id(self) -> str:
         return display_key_id(self.key_id)
+
+    @property
+    def fingerprint(self) -> str:
+        """Return what identifies this key to a person: `SHA256:<unpadded base64>`.
+
+        The digest is over the whole decoded public key (`"Ed" | key id | Ed25519 key`), so two
+        keys that share a key id still have different fingerprints. The key id is chosen at
+        random, not derived from the key, so it never stands in for a fingerprint; show both.
+        """
+        digest = hashlib.sha256(KEY_ALGORITHM + self.key_id + self.key).digest()
+        return FINGERPRINT_PREFIX + base64.b64encode(digest).decode("ascii").rstrip("=")
 
     def to_text(self) -> str:
         """Return the key in its one-line form (`RW...`)."""

@@ -35,6 +35,9 @@ dev = [
     # against a real PostgreSQL, with the driver and pool django_app ships.
     "psycopg[binary,pool]==3.3.4",
     "psycopg-pool==3.3.3",
+    # The market tests check the files `epicstaff-plugin market` writes against the published
+    # JSON Schemas, with the validator django_app ships.
+    "jsonschema==4.25.1",
 ]
 # The versions django_app ships, transitive ones included. A newer version in this lock would
 # raise the shared dependency floor (.github/dependency-floor.toml) for django_app and add a

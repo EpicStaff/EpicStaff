@@ -1,0 +1,699 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "AccessDeclaration": {
+      "additionalProperties": false,
+      "description": "What the plugin may do in EpicStaff, in the terms of EpicStaff's permission catalog.",
+      "properties": {
+        "resource_type": {
+          "pattern": "^[a-z][a-z0-9_]{0,63}$",
+          "title": "Resource Type",
+          "type": "string"
+        },
+        "actions": {
+          "items": {
+            "enum": [
+              "read",
+              "create",
+              "update",
+              "delete",
+              "export",
+              "use"
+            ],
+            "type": "string"
+          },
+          "maxItems": 6,
+          "minItems": 1,
+          "title": "Actions",
+          "type": "array",
+          "uniqueItems": true
+        },
+        "reason": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "resource_type",
+        "actions",
+        "reason"
+      ],
+      "title": "AccessDeclaration",
+      "type": "object"
+    },
+    "Checks": {
+      "description": "The outcome of the market's automatic checks.",
+      "properties": {
+        "passed": {
+          "title": "Passed",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "passed"
+      ],
+      "title": "Checks",
+      "type": "object"
+    },
+    "Database": {
+      "additionalProperties": false,
+      "description": "Present when the plugin needs its own database; migrations are under `database/migrations/`.",
+      "properties": {},
+      "title": "Database",
+      "type": "object"
+    },
+    "Deprecation": {
+      "description": "Why a version should no longer be installed.",
+      "properties": {
+        "message": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Message",
+          "type": "string"
+        }
+      },
+      "required": [
+        "message"
+      ],
+      "title": "Deprecation",
+      "type": "object"
+    },
+    "IndexPlugin": {
+      "description": "A plugin the market lists, with every version it publishes.",
+      "properties": {
+        "id": {
+          "pattern": "^[a-z][a-z0-9-]{0,30}[a-z0-9]$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "summary": {
+          "description": "One line for the store; shorter than the description.",
+          "maxLength": 160,
+          "minLength": 1,
+          "title": "Summary",
+          "type": "string"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "maxLength": 20000,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Markdown.",
+          "title": "Description"
+        },
+        "publisher": {
+          "$ref": "#/$defs/IndexPublisher"
+        },
+        "categories": {
+          "items": {
+            "pattern": "^[a-z0-9][a-z0-9-]{0,31}$",
+            "type": "string"
+          },
+          "maxItems": 5,
+          "title": "Categories",
+          "type": "array"
+        },
+        "tags": {
+          "items": {
+            "pattern": "^[a-z0-9][a-z0-9-]{0,31}$",
+            "type": "string"
+          },
+          "maxItems": 20,
+          "title": "Tags",
+          "type": "array"
+        },
+        "icon": {
+          "anyOf": [
+            {
+              "maxLength": 1024,
+              "pattern": "^[A-Za-z0-9._~+-]+(?:/[A-Za-z0-9._~+-]+)*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Icon"
+        },
+        "screenshots": {
+          "items": {
+            "maxLength": 1024,
+            "pattern": "^[A-Za-z0-9._~+-]+(?:/[A-Za-z0-9._~+-]+)*$",
+            "type": "string"
+          },
+          "maxItems": 10,
+          "title": "Screenshots",
+          "type": "array"
+        },
+        "homepage": {
+          "anyOf": [
+            {
+              "maxLength": 2048,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Homepage"
+        },
+        "support_url": {
+          "anyOf": [
+            {
+              "maxLength": 2048,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Support Url"
+        },
+        "privacy_policy_url": {
+          "anyOf": [
+            {
+              "maxLength": 2048,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Privacy Policy Url"
+        },
+        "data_disclosure": {
+          "anyOf": [
+            {
+              "maxLength": 5000,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Markdown.",
+          "title": "Data Disclosure"
+        },
+        "repository": {
+          "anyOf": [
+            {
+              "maxLength": 2048,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Repository"
+        },
+        "listed": {
+          "default": true,
+          "description": "`false` keeps the plugin out of the store.",
+          "title": "Listed",
+          "type": "boolean"
+        },
+        "versions": {
+          "items": {
+            "$ref": "#/$defs/IndexVersion"
+          },
+          "minItems": 1,
+          "title": "Versions",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "summary",
+        "publisher",
+        "versions"
+      ],
+      "title": "IndexPlugin",
+      "type": "object"
+    },
+    "IndexPublisher": {
+      "description": "Who publishes a plugin, as the market shows it.",
+      "properties": {
+        "name": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "url": {
+          "anyOf": [
+            {
+              "maxLength": 2048,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Url"
+        },
+        "git_account": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Git Account"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "IndexPublisher",
+      "type": "object"
+    },
+    "IndexVersion": {
+      "description": "One published version of a plugin.",
+      "properties": {
+        "version": {
+          "maxLength": 64,
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-((?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?$",
+          "title": "Version",
+          "type": "string"
+        },
+        "channel": {
+          "default": "stable",
+          "enum": [
+            "stable",
+            "beta"
+          ],
+          "title": "Channel",
+          "type": "string"
+        },
+        "released_at": {
+          "format": "date-time",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:[0-9]{2})$",
+          "title": "Released At",
+          "type": "string"
+        },
+        "package": {
+          "$ref": "#/$defs/PackageReference"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VersionSource"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "platform": {
+          "$ref": "#/$defs/Platform"
+        },
+        "access": {
+          "items": {
+            "$ref": "#/$defs/AccessDeclaration"
+          },
+          "maxItems": 100,
+          "title": "Access",
+          "type": "array"
+        },
+        "user_permissions": {
+          "items": {
+            "$ref": "#/$defs/UserPermission"
+          },
+          "maxItems": 6,
+          "minItems": 1,
+          "title": "User Permissions",
+          "type": "array"
+        },
+        "outbound_hosts": {
+          "items": {
+            "$ref": "#/$defs/OutboundHost"
+          },
+          "maxItems": 100,
+          "title": "Outbound Hosts",
+          "type": "array"
+        },
+        "database": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Database"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "changelog": {
+          "anyOf": [
+            {
+              "maxLength": 20000,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Changelog"
+        },
+        "deprecated": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Deprecation"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "review": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Review"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "checks": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Checks"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "version",
+        "released_at",
+        "package",
+        "platform",
+        "user_permissions"
+      ],
+      "title": "IndexVersion",
+      "type": "object"
+    },
+    "OutboundHost": {
+      "additionalProperties": false,
+      "description": "A host the backend may call over HTTPS (port 443).",
+      "properties": {
+        "host": {
+          "maxLength": 255,
+          "pattern": "^(?:\\*\\.)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$",
+          "title": "Host",
+          "type": "string"
+        },
+        "reason": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "host",
+        "reason"
+      ],
+      "title": "OutboundHost",
+      "type": "object"
+    },
+    "PackageReference": {
+      "description": "Where a version's package is, and what its bytes must hash to.",
+      "properties": {
+        "path": {
+          "maxLength": 1024,
+          "pattern": "^[A-Za-z0-9._~+-]+(?:/[A-Za-z0-9._~+-]+)*$",
+          "title": "Path",
+          "type": "string"
+        },
+        "sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        },
+        "size": {
+          "maximum": 9223372036854775807,
+          "minimum": 1,
+          "title": "Size",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path",
+        "sha256",
+        "size"
+      ],
+      "title": "PackageReference",
+      "type": "object"
+    },
+    "Platform": {
+      "additionalProperties": false,
+      "description": "The versions of the platform contracts the plugin is written against.",
+      "properties": {
+        "frame_protocol": {
+          "const": 1,
+          "title": "Frame Protocol",
+          "type": "integer"
+        },
+        "gateway_context": {
+          "const": 1,
+          "title": "Gateway Context",
+          "type": "integer"
+        },
+        "hook_api": {
+          "const": 1,
+          "title": "Hook Api",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "frame_protocol",
+        "gateway_context",
+        "hook_api"
+      ],
+      "title": "Platform",
+      "type": "object"
+    },
+    "Review": {
+      "description": "How the market reviewed a version.",
+      "properties": {
+        "mode": {
+          "enum": [
+            "automatic",
+            "human"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "reviewed_at": {
+          "format": "date-time",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:[0-9]{2})$",
+          "title": "Reviewed At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "mode",
+        "reviewed_at"
+      ],
+      "title": "Review",
+      "type": "object"
+    },
+    "UserPermission": {
+      "additionalProperties": false,
+      "description": "One action people can be given on the plugin, and what it means inside the plugin.",
+      "properties": {
+        "action": {
+          "enum": [
+            "read",
+            "create",
+            "update",
+            "delete",
+            "export",
+            "use"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "description": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Description",
+          "type": "string"
+        },
+        "defaults": {
+          "$ref": "#/$defs/UserPermissionDefaults"
+        }
+      },
+      "required": [
+        "action",
+        "description",
+        "defaults"
+      ],
+      "title": "UserPermission",
+      "type": "object"
+    },
+    "UserPermissionDefaults": {
+      "additionalProperties": false,
+      "description": "Whether each built-in role gets the action. Custom roles start with nothing.\n\nThe built-in roles build on each other: Viewer gets only what Member gets, and Member only\nwhat Org Admin gets. Assigning a role checks its plugin actions against the assigner's\nown, so an Org Admin could not assign a Member who holds an action Org Admin lacks.",
+      "properties": {
+        "org_admin": {
+          "title": "Org Admin",
+          "type": "boolean"
+        },
+        "member": {
+          "title": "Member",
+          "type": "boolean"
+        },
+        "viewer": {
+          "title": "Viewer",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "org_admin",
+        "member",
+        "viewer"
+      ],
+      "title": "UserPermissionDefaults",
+      "type": "object"
+    },
+    "VersionSource": {
+      "description": "The commit a version was built from.",
+      "properties": {
+        "repository": {
+          "maxLength": 2048,
+          "title": "Repository",
+          "type": "string"
+        },
+        "commit": {
+          "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$",
+          "title": "Commit",
+          "type": "string"
+        },
+        "tag": {
+          "anyOf": [
+            {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tag"
+        },
+        "tag_signed_by": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tag Signed By"
+        }
+      },
+      "required": [
+        "repository",
+        "commit"
+      ],
+      "title": "VersionSource",
+      "type": "object"
+    }
+  },
+  "description": "`index.json`: what the market offers.",
+  "properties": {
+    "protocol": {
+      "const": 1,
+      "title": "Protocol",
+      "type": "integer"
+    },
+    "market": {
+      "description": "The `name` of the market's market.json.",
+      "maxLength": 64,
+      "minLength": 1,
+      "title": "Market",
+      "type": "string"
+    },
+    "generated_at": {
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:[0-9]{2})$",
+      "title": "Generated At",
+      "type": "string"
+    },
+    "expires_at": {
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:[0-9]{2})$",
+      "title": "Expires At",
+      "type": "string"
+    },
+    "sequence": {
+      "description": "Grows with every publication; never goes down.",
+      "maximum": 9223372036854775807,
+      "minimum": 1,
+      "title": "Sequence",
+      "type": "integer"
+    },
+    "plugins": {
+      "items": {
+        "$ref": "#/$defs/IndexPlugin"
+      },
+      "title": "Plugins",
+      "type": "array"
+    }
+  },
+  "required": [
+    "protocol",
+    "market",
+    "generated_at",
+    "expires_at",
+    "sequence"
+  ],
+  "title": "EpicStaff market index, protocol 1",
+  "type": "object"
+}

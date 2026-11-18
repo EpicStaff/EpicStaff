@@ -2,11 +2,14 @@
 
 Every line names the acting user by e-mail and id. `utils.logger` keeps only the first 200
 characters of a message, so a package's SHA-256 (64 hex digits) goes on a second line of its
-own, tied to the first by the package id. Nothing secret and no file content is ever logged.
+own, tied to the first by the package id; a market source's key fingerprints and its URL go on
+lines of their own the same way. Nothing secret and no file content is ever logged.
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 
+from epicstaff_plugin.signing import PublicKey
 from utils.logger import logger
 
 from plugins.models import PluginGrant, PluginPackage
@@ -585,3 +588,119 @@ def log_development_runtime_file_issued(actor, *, identifier: str, organizations
 
 def log_development_host_unresolved(host: str) -> None:
     logger.warning("plugins.development.host_unresolved host={host}", host=host)
+
+
+# Market sources: three lines per decision, so neither the fingerprint (51 characters) nor the
+# URL pushes the actor out of the logger's 200 characters. The URL lines are audit records,
+# which the logger never cuts: a market URL is at most 2048 characters (MarketUrl), and a sync
+# failure's message at most MAX_SYNC_ERROR_MESSAGE_LENGTH. A preview saves no source, so its
+# lines are tied by the key id instead.
+_audit_logger = logger.bind(audit=True)
+
+
+def log_market_source_previewed(actor, *, url: str, key: PublicKey) -> None:
+    logger.info(
+        "plugins.market.source_previewed actor={actor} key_id={key_id}",
+        actor=actor_label(actor),
+        key_id=key.display_id,
+    )
+    logger.info(
+        "plugins.market.source_previewed key_id={key_id} fingerprint={fingerprint}",
+        key_id=key.display_id,
+        fingerprint=key.fingerprint,
+    )
+    _audit_logger.info(
+        "plugins.market.source_previewed key_id={key_id} url={url}", key_id=key.display_id, url=url
+    )
+
+
+def log_market_source_added(actor, *, source_id: int, name: str, url: str, key: PublicKey) -> None:
+    logger.info(
+        "plugins.market.source_added actor={actor} source={source_id} name={name!r}",
+        actor=actor_label(actor),
+        source_id=source_id,
+        name=name,
+    )
+    _log_market_source_keys("source_added", source_id, [key])
+    _log_market_source_url("source_added", source_id, url)
+
+
+def log_market_source_removed(
+    actor, *, source_id: int, name: str, url: str, keys: Iterable[PublicKey]
+) -> None:
+    logger.info(
+        "plugins.market.source_removed actor={actor} source={source_id} name={name!r}",
+        actor=actor_label(actor),
+        source_id=source_id,
+        name=name,
+    )
+    _log_market_source_keys("source_removed", source_id, keys)
+    _log_market_source_url("source_removed", source_id, url)
+
+
+def log_market_sync(
+    actor,
+    *,
+    source_id: int,
+    failure_code: str | None = None,
+    failure_message: str | None = None,
+    index_sequence: int | None = None,
+    listings: int | None = None,
+    skipped_entry_count: int | None = None,
+    previous_name: str | None = None,
+    name: str | None = None,
+) -> None:
+    """Log one sync of a market source: its outcome, as a warning when it was refused, and a
+    change of the market's name that the verified files brought.
+
+    `skipped_entry_count` counts the index entries a successful sync left out as unreadable.
+    """
+    if failure_code is None:
+        logger.info(
+            "plugins.market.synced actor={actor} source={source_id} index_sequence={sequence} "
+            "listings={listings} skipped_entry_count={skipped_entry_count}",
+            actor=actor_label(actor),
+            source_id=source_id,
+            sequence=index_sequence,
+            listings=listings,
+            skipped_entry_count=skipped_entry_count,
+        )
+        if previous_name != name:
+            _audit_logger.info(
+                "plugins.market.renamed source={source_id} from={previous_name!r} to={name!r}",
+                source_id=source_id,
+                previous_name=previous_name,
+                name=name,
+            )
+        return
+    logger.warning(
+        "plugins.market.sync_failed actor={actor} source={source_id} code={code}",
+        actor=actor_label(actor),
+        source_id=source_id,
+        code=failure_code,
+    )
+    _audit_logger.warning(
+        "plugins.market.sync_failed source={source_id} message={message}",
+        source_id=source_id,
+        message=failure_message,
+    )
+
+
+def _log_market_source_keys(event: str, source_id: int, keys: Iterable[PublicKey]) -> None:
+    for key in keys:
+        logger.info(
+            "plugins.market.{event} source={source_id} key_id={key_id} fingerprint={fingerprint}",
+            event=event,
+            source_id=source_id,
+            key_id=key.display_id,
+            fingerprint=key.fingerprint,
+        )
+
+
+def _log_market_source_url(event: str, source_id: int, url: str) -> None:
+    _audit_logger.info(
+        "plugins.market.{event} source={source_id} url={url}",
+        event=event,
+        source_id=source_id,
+        url=url,
+    )

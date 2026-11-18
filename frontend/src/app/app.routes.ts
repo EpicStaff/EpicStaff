@@ -513,6 +513,32 @@ export const routes: Routes = [
                                     },
                                 ],
                             },
+                            {
+                                // Not under `plugins/`: there a segment is a plugin identifier.
+                                path: 'plugin-market',
+                                canActivate: [pluginsEnabledGuard, superAdminGuard],
+                                loadComponent: () =>
+                                    import('./features/plugins/pages/plugin-market-page/plugin-market-page.component').then(
+                                        (m) => m.PluginMarketPageComponent
+                                    ),
+                                children: [
+                                    { path: '', redirectTo: 'store', pathMatch: 'full' },
+                                    {
+                                        path: 'store',
+                                        loadComponent: () =>
+                                            import('./features/plugins/pages/plugin-store-page/plugin-store-page.component').then(
+                                                (m) => m.PluginStorePageComponent
+                                            ),
+                                    },
+                                    {
+                                        path: 'sources',
+                                        loadComponent: () =>
+                                            import('./features/plugins/pages/market-sources-page/market-sources-page.component').then(
+                                                (m) => m.MarketSourcesPageComponent
+                                            ),
+                                    },
+                                ],
+                            },
                         ],
                     },
                     {

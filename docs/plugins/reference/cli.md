@@ -1,7 +1,7 @@
 # Command-line tool (`epicstaff-plugin`)
 
-`epicstaff-plugin` checks, packs and signs plugins, and runs a plugin's backend on your machine
-against a local EpicStaff. It is part of the [Python SDK](python-sdk.md), in the EpicStaff
+`epicstaff-plugin` checks, packs and signs plugins, runs a plugin's backend on your machine
+against a local EpicStaff, and builds a plugin market. It is part of the [Python SDK](python-sdk.md), in the EpicStaff
 repository at `src/plugin_sdk` (Python 3.12 or 3.13), and is not on an index yet:
 [Get the tools](../README.md#get-the-tools) says how to get it.
 
@@ -25,6 +25,10 @@ own virtual environment, where your backend's lock is installed
 | [`sign`](#epicstaff-plugin-sign) | Adds or replaces a package's signature |
 | [`verify`](#epicstaff-plugin-verify) | Says whether a package installs as Trusted or Untrusted |
 | [`schema`](#epicstaff-plugin-schema) | Writes the manifest's JSON Schema |
+| [`market init`](#epicstaff-plugin-market-init) | Creates a market folder signed with your key |
+| [`market add`](#epicstaff-plugin-market-add) | Publishes a package in a market, re-signed with the market's key |
+| [`market check`](#epicstaff-plugin-market-check) | Checks a market folder as EpicStaff would, packages included |
+| [`market schema`](#epicstaff-plugin-market-schema) | Writes the JSON Schemas of the market files |
 | [`dev`](#epicstaff-plugin-dev) | Runs your plugin's backend on your machine, for an EpicStaff in development mode |
 
 ## Exit codes and output
@@ -117,6 +121,7 @@ epicstaff-plugin keygen --out ~/keys/acme-plugins
 
 ```
 key id: 41B1052724E3F245
+fingerprint: SHA256:+lmGXuwD9D/dmLItAd1vobhZIHB4A68ekbPsZ2ukbk0
 secret key: /home/you/keys/acme-plugins.key (unencrypted; keep it private)
 public key: /home/you/keys/acme-plugins.pub
 PLUGINS_TRUSTED_SIGNING_KEYS entry: acme-plugins:RWRF8uMkJwWxQWjHvGCM65zBNxFclRsPWqGCgGZJfcTC4RCg+93o19KJ
@@ -125,6 +130,10 @@ PLUGINS_TRUSTED_SIGNING_KEYS entry: acme-plugins:RWRF8uMkJwWxQWjHvGCM65zBNxFclRs
 The files are minisign keys. The name in the last line is the prefix's file name, with any
 character but letters, digits, `.`, `_` and `-` turned into `-`, at most 64 characters; it is
 only a label, and operators may choose their own.
+
+The fingerprint is `SHA256:` and the unpadded base64 of the SHA-256 of the public key. The key id
+is chosen at random, so only the fingerprint identifies the key: when someone has to recognize
+your key, give them both ([Keys](../explanation/trust-and-signing.md#keys)).
 
 ## `epicstaff-plugin sign`
 
@@ -180,6 +189,101 @@ uv run --frozen --project src/plugin_sdk epicstaff-plugin schema --out docs/plug
 ```
 
 It prints `wrote <file>`. [`manifest.schema.json`](manifest.schema.json) is generated this way.
+
+## `epicstaff-plugin market init`
+
+Usage: `epicstaff-plugin market init <directory> --key <secret key> --name <name> [--description <text>] [--homepage <url>] [--contact <address>]`
+
+| Argument | Meaning |
+|---|---|
+| `<directory>` | The market folder, made if missing. Exit `2` when it already holds a market file |
+| `--key <secret key>` | Required. The market's unencrypted minisign secret key, listed as its active signing key |
+| `--name <name>` | Required. The market's name, 1–64 characters, shown in EpicStaff |
+| `--description <text>` | One paragraph about the market, 1–500 characters |
+| `--homepage <url>` | The market's web page, an `https://` URL |
+| `--contact <address>` | An e-mail address or URL to reach the market's operator |
+
+```bash
+epicstaff-plugin market init acme-market --key ~/keys/acme-market.key --name "Acme plugins" --contact plugins@acme.example
+```
+
+It writes `market.json`, an empty `index.json` (sequence 1, valid for 30 days) and an empty
+`revocations.json` (sequence 1), each with its `.minisig`, and prints
+`initialised market '<name>' in <directory>`, `key id: <key id>` and
+`fingerprint: <fingerprint>`. A value the [market protocol](market-protocol.md#marketjson)
+refuses is printed as `loc: message` lines, exit `1`, and nothing is written.
+
+## `epicstaff-plugin market add`
+
+Usage: `epicstaff-plugin market add <directory> <package> --key <secret key> [--summary <text>] [--channel stable|beta] [--changelog <file>] [--repository <url>] [--commit <commit>] [--tag <tag>] [--valid-for-days <days>]`
+
+| Argument | Meaning |
+|---|---|
+| `<directory>` | The market folder. Exit `2` when it is not a market |
+| `<package>` | The `.esplugin` file to publish. A signature it carries is replaced |
+| `--key <secret key>` | Required. An active signing key of the market (exit `2` otherwise) |
+| `--summary <text>` | One line for the store, 1–160 characters. Default: the summary already listed, else the manifest's description shortened to 160 characters |
+| `--channel stable` or `--channel beta` | The release channel. Default `stable` |
+| `--changelog <file>` | A UTF-8 Markdown file with this version's changes |
+| `--repository <url>` | The plugin's repository, an `https://` URL |
+| `--commit <commit>` | The commit the package was built from, 40 or 64 lower-case hexadecimal digits. Needs `--repository` (exit `2` otherwise); both become the version's `source` |
+| `--tag <tag>` | The tag of that commit. Needs `--commit` (exit `2` otherwise) |
+| `--valid-for-days <days>` | Days until the index expires, 1–365. Default `30` |
+
+```bash
+epicstaff-plugin market add acme-market weather-0.7.0.esplugin --key ~/keys/acme-market.key --channel beta --valid-for-days 14
+```
+
+It reads the package with the rules EpicStaff applies at upload, writes it to
+`packages/<id>/<version>.esplugin` signed with the market's key, lists the version in
+`index.json` with what the manifest says and the written file's SHA-256 and size, raises the
+index's sequence by one and sets a new `generated_at` and `expires_at`. The plugin's name,
+description and publisher are taken from the manifest when this is its newest version. It prints
+`added <id> <version> as <path> (index sequence <n>)`, `key id: <key id>` and
+`fingerprint: <fingerprint>`.
+
+Nothing is written when it refuses: a version already listed (build metadata aside) or a package
+file already there is exit `2`; a package that breaks a rule or declares more than 100 `access`
+resource types, or options the index refuses, are `loc: message` lines, exit `1`.
+
+## `epicstaff-plugin market check`
+
+Usage: `epicstaff-plugin market check <directory> [--public-key <public key>]`
+
+| Argument | Meaning |
+|---|---|
+| `<directory>` | The market folder |
+| `--public-key <public key>` | The market key EpicStaff pinned, in its one-line form (`RW…`). Without it, `market.json` must verify with an active key it lists itself. A malformed key is exit `2` |
+
+```bash
+epicstaff-plugin market check acme-market --public-key RWRF8uMkJwWxQWjHvGCM65zBNxFclRsPWqGCgGZJfcTC4RCg+93o19KJ
+```
+
+It checks the three files and their signatures as EpicStaff does on a sync
+([What EpicStaff checks](market-protocol.md#what-epicstaff-checks)), and every package the index
+lists: present, with the listed SHA-256 and size, the listed plugin and version, and signed with a
+market key. It is stricter than a sync in one way: an index entry this SDK cannot read, which
+EpicStaff would skip ([Versioning](market-protocol.md#versioning)), is a problem.
+
+| Output | Exit | Meaning |
+|---|---|---|
+| `valid: market '<name>', index sequence <n> (<p> plugins, <v> versions), revocations sequence <m>`, `key id: <key id>`, `fingerprint: <fingerprint>` | `0` | Every check passed; the key is the one that signed `market.json` |
+| `invalid`, then `loc: message` lines | `1` | A check failed. `loc` is a file (`index.json.minisig` for its signature), a rule in a file (`index.plugins[0].summary`), or a package's path |
+
+## `epicstaff-plugin market schema`
+
+Usage: `epicstaff-plugin market schema --out-dir <directory>`
+
+| Argument | Meaning |
+|---|---|
+| `--out-dir <directory>` | Required. Where to write `market.schema.json`, `index.schema.json` and `revocations.schema.json`; made if missing. Exit `2` when it cannot be written |
+
+```bash
+uv run --frozen --project src/plugin_sdk epicstaff-plugin market schema --out-dir docs/plugins/reference/market
+```
+
+It prints `wrote <file>` for each. The [published schemas](market-protocol.md) are generated this
+way.
 
 ## `epicstaff-plugin dev`
 

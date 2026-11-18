@@ -22,6 +22,12 @@ from plugins.views.admin_grant_lifecycle import (
     PluginGrantSuspendPreviewView,
     PluginGrantSuspendView,
 )
+from plugins.views.admin_market_sources import (
+    MarketSourceDetailView,
+    MarketSourceListView,
+    MarketSourcePreviewView,
+    MarketSourceSyncView,
+)
 from plugins.views.admin_org_removed_jobs import (
     OrgRemovedJobRetryView,
     OrgRemovedJobSkipView,
@@ -35,6 +41,7 @@ from plugins.views.admin_plugin_lifecycle import (
     PluginRetryRemovalView,
     PluginUninstallView,
 )
+from plugins.views.admin_plugin_store import PluginStoreView
 from plugins.views.admin_plugins import (
     PluginDetailView,
     PluginGrantListView,
@@ -246,6 +253,27 @@ urlpatterns = [
         role_plugin_permissions,
         name="admin-plugin-role-permissions",
     ),
+    path(
+        "api/admin/plugin-market-sources/",
+        MarketSourceListView.as_view(),
+        name="admin-plugin-market-sources",
+    ),
+    path(
+        "api/admin/plugin-market-sources/preview/",
+        MarketSourcePreviewView.as_view(),
+        name="admin-plugin-market-source-preview",
+    ),
+    path(
+        "api/admin/plugin-market-sources/<int:source_id>/",
+        MarketSourceDetailView.as_view(),
+        name="admin-plugin-market-source-detail",
+    ),
+    path(
+        "api/admin/plugin-market-sources/<int:source_id>/sync/",
+        MarketSourceSyncView.as_view(),
+        name="admin-plugin-market-source-sync",
+    ),
+    path("api/admin/plugin-store/", PluginStoreView.as_view(), name="admin-plugin-store"),
     path("api/plugins/available/", AvailablePluginsView.as_view(), name="plugins-available"),
     path("api/plugins/activity/", plugin_activity_list, name="plugin-activity-list"),
     path(

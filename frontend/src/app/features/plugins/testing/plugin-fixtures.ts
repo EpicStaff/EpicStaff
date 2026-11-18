@@ -1,4 +1,5 @@
 import { AvailablePlugin, AvailablePluginNavigationItem } from '../models/available-plugin.model';
+import { MarketSource, MarketSourcePreview, MarketSourceSync, PluginStoreListing } from '../models/market.model';
 import { OrganizationServiceAccount, PluginActivityEvent } from '../models/plugin-activity.model';
 import {
     PackageReview,
@@ -721,6 +722,74 @@ export function buildUpgradeHook(overrides: Partial<PluginUpgradeHook> = {}): Pl
         started_at: '2026-10-21T10:03:50Z',
         finished_at: null,
         error: 'Weather answered HTTP 500.',
+        ...overrides,
+    };
+}
+
+/** What the Acme market says about itself, signed by its active key. */
+export function buildMarketSourcePreview(overrides: Partial<MarketSourcePreview> = {}): MarketSourcePreview {
+    return {
+        url: 'https://market.acme.example/',
+        name: 'Acme market',
+        description: 'Plugins reviewed by Acme.',
+        homepage: 'https://acme.example/market',
+        contact: 'market@acme.example',
+        access: 'public',
+        signing_key: {
+            key_id: 'A1B2C3D4E5F60718',
+            public_key: 'RWQBAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIw==',
+            fingerprint: 'SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU',
+        },
+        ...overrides,
+    };
+}
+
+/** A sync that has not run yet. */
+export function buildMarketSourceSync(overrides: Partial<MarketSourceSync> = {}): MarketSourceSync {
+    return {
+        status: 'never_synced',
+        last_attempt_at: null,
+        last_success_at: null,
+        error_code: null,
+        error_message: null,
+        index_sequence: null,
+        skipped_entry_count: 0,
+        skipped_entries: [],
+        ...overrides,
+    };
+}
+
+/** The Acme market, added and never synced. */
+export function buildMarketSource(overrides: Partial<MarketSource> = {}): MarketSource {
+    return {
+        id: 4,
+        url: 'https://market.acme.example/',
+        name: 'Acme market',
+        description: 'Plugins reviewed by Acme.',
+        homepage: 'https://acme.example/market',
+        pinned_keys: [
+            {
+                key_id: 'A1B2C3D4E5F60718',
+                fingerprint: 'SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU',
+                pinned_at: '2026-11-17T09:00:00Z',
+            },
+        ],
+        sync: buildMarketSourceSync(),
+        listing_count: 0,
+        created_at: '2026-11-17T09:00:00Z',
+        created_by: { id: 1, email: 'admin@example.com' },
+        ...overrides,
+    };
+}
+
+/** The Weather sample as the Acme market lists it. */
+export function buildStoreListing(overrides: Partial<PluginStoreListing> = {}): PluginStoreListing {
+    return {
+        source: { id: 4, name: 'Acme market' },
+        plugin_identifier: 'weather',
+        name: 'Weather',
+        summary: 'Forecasts for the places your organization cares about.',
+        version: '1.2.0',
         ...overrides,
     };
 }

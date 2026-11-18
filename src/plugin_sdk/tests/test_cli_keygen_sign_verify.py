@@ -38,6 +38,7 @@ def test_keygen_writes_a_private_secret_key_and_prints_the_trusted_key_entry(tmp
     public_key = PublicKey.from_text((tmp_path / "release.pub").read_text())
     assert stat.S_IMODE((tmp_path / "release.key").stat().st_mode) == 0o600
     assert f"key id: {public_key.display_id}" in output
+    assert f"fingerprint: {public_key.fingerprint}" in output
     assert f"PLUGINS_TRUSTED_SIGNING_KEYS entry: release:{public_key.to_text()}" in output
 
 

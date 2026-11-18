@@ -1,7 +1,7 @@
 import { HttpErrorResponse } from '@angular/common/http';
 
 import { PluginErrorCode } from '../models/plugin-error.model';
-import { PLUGIN_ERROR_MESSAGES, toPluginErrorView } from './plugin-error-message.util';
+import { PLUGIN_ERROR_MESSAGES, pluginErrorMessage, toPluginErrorView } from './plugin-error-message.util';
 
 function failure(status: number, body: unknown): HttpErrorResponse {
     return new HttpErrorResponse({ status, error: body });
@@ -61,10 +61,24 @@ const ENDPOINT_CODES: PluginErrorCode[] = [
     'invalid_restore_phrase',
     'plugin_development_mode_off',
     'throttled',
+    'market_url_refused',
+    'market_unreachable',
+    'market_file_too_large',
+    'market_invalid',
+    'market_signature_invalid',
+    'market_key_changed',
+    'market_source_exists',
+    'market_source_not_found',
+    'market_private_unsupported',
 ];
 
 /** Codes the UI shows with the server's own message. */
-const SERVER_MESSAGE_CODES: PluginErrorCode[] = ['plugin_suspended', 'plugin_version_not_newer'];
+const SERVER_MESSAGE_CODES: PluginErrorCode[] = [
+    'plugin_suspended',
+    'plugin_version_not_newer',
+    'market_url_refused',
+    'market_unreachable',
+];
 
 describe('toPluginErrorView', () => {
     it('has a message for every code the plugin endpoints answer with, and no other', () => {
@@ -210,6 +224,34 @@ describe('toPluginErrorView', () => {
         );
     });
 
+    it.each([
+        [
+            'market_unreachable',
+            502,
+            'The market redirected to https://market.example.com/v2/; add that address instead.',
+        ],
+        ['market_url_refused', 400, 'Only https addresses can be added.'],
+    ])("shows the server's sentence for %s, which names what only the server saw", (code, status, message) => {
+        const view = toPluginErrorView(failure(status, { status_code: status, code, message }), 'fallback');
+
+        expect(view).toEqual({ code, message, items: [] });
+    });
+
+    it('lists why the market files are not valid', () => {
+        const view = toPluginErrorView(
+            failure(502, {
+                status_code: 502,
+                code: 'market_invalid',
+                message: 'Invalid market.',
+                errors: [{ loc: 'market.json.protocol', message: 'Input should be 1' }],
+            }),
+            'fallback'
+        );
+
+        expect(view.message).toBe("The market's files do not follow the market protocol.");
+        expect(view.items).toEqual([{ loc: 'market.json.protocol', message: 'Input should be 1' }]);
+    });
+
     it('no longer knows the code for a package needing a feature this version lacks', () => {
         const view = toPluginErrorView(
             failure(400, { status_code: 400, code: 'plugin_feature_unavailable', message: 'Server text.' }),
@@ -258,5 +300,21 @@ describe('toPluginErrorView', () => {
             items: [],
         });
         expect(toPluginErrorView(new Error('not http'), 'fallback').message).toBe('fallback');
+    });
+});
+
+describe('pluginErrorMessage', () => {
+    it.each([
+        // A stored sync failure whose code names a fixed reason.
+        ['market_signature_invalid', 'Signature mismatch.', PLUGIN_ERROR_MESSAGES.market_signature_invalid],
+        // A stored sync failure whose server sentence names what only the server saw.
+        ['market_unreachable', 'Timed out after 10 s.', 'Timed out after 10 s.'],
+        ['market_unreachable', null, PLUGIN_ERROR_MESSAGES.market_unreachable],
+        ['market_unreachable', '', PLUGIN_ERROR_MESSAGES.market_unreachable],
+        // A code this version does not know yet.
+        ['market_expired', 'The index expired.', 'The index expired.'],
+        [null, null, 'fallback'],
+    ])('says, for code %s and server message %s, %s', (code, serverMessage, expected) => {
+        expect(pluginErrorMessage(code, serverMessage, 'fallback')).toBe(expected);
     });
 });

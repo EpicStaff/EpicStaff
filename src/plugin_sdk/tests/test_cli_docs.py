@@ -1,7 +1,8 @@
 """The command-line reference and every command the docs show agree with the parser.
 
-`docs/plugins/reference/cli.md` has one `## \\`epicstaff-plugin <command>\\`` section per command,
-naming each of its options and arguments in backticks. Every `epicstaff-plugin ...` line in a
+`docs/plugins/reference/cli.md` has one `## \\`epicstaff-plugin <command>\\`` section per command
+(`## \\`epicstaff-plugin market <command>\\`` for each command of a group), naming each of its
+options and arguments in backticks. Every `epicstaff-plugin ...` line in a
 code block of the plugin docs or the sample's README must parse: lines ending in a backslash are
 joined, the command runs from the first `epicstaff-plugin` word up to `|`, `&&`, `;`, `>` or `#`,
 each `<...>` is a placeholder, and `--help` is valid.
@@ -21,7 +22,7 @@ from epicstaff_plugin.cli.main import build_parser
 
 DOCS = REPO_ROOT / "docs" / "plugins"
 CLI_REFERENCE = DOCS / "reference" / "cli.md"
-COMMAND_HEADING = re.compile(r"^## `epicstaff-plugin ([a-z-]+)`\s*$", re.MULTILINE)
+COMMAND_HEADING = re.compile(r"^## `epicstaff-plugin ([a-z-]+(?: [a-z-]+)?)`\s*$", re.MULTILINE)
 SECTION_END = re.compile(r"^## ", re.MULTILINE)
 CODE_SPAN = re.compile(r"`([^`\n]+)`")
 FENCE = re.compile(r"^\s*(```|~~~)")
@@ -30,13 +31,24 @@ PLACEHOLDER = re.compile(r"<[^<>\n]*>")
 SHELL_END = re.compile(r"\||&&|;|>|#")
 PLACEHOLDER_TOKEN = "PLACEHOLDER"
 # A placeholder after one of these options stands for a value its type accepts.
-PLACEHOLDER_VALUES = {"--port": "8001", "--host": "127.0.0.1"}
+PLACEHOLDER_VALUES = {"--port": "8001", "--host": "127.0.0.1", "--valid-for-days": "30"}
+
+
+def _subcommands(parser: argparse.ArgumentParser) -> dict[str, argparse.ArgumentParser] | None:
+    action = next((action for action in parser._actions if isinstance(action, argparse._SubParsersAction)), None)
+    return dict(action.choices) if action else None
 
 
 def _commands() -> dict[str, argparse.ArgumentParser]:
-    parser = build_parser()
-    subcommands = next(action for action in parser._actions if isinstance(action, argparse._SubParsersAction))
-    return dict(subcommands.choices)
+    """Every command, a group's commands as `<group> <command>` (the group itself has no section)."""
+    commands = {}
+    for name, command in (_subcommands(build_parser()) or {}).items():
+        group = _subcommands(command)
+        if group is None:
+            commands[name] = command
+        else:
+            commands.update({f"{name} {child}": child_command for child, child_command in group.items()})
+    return commands
 
 
 def _names(command: argparse.ArgumentParser) -> list[str]:
@@ -111,6 +123,11 @@ def test_the_reference_documents_every_command_and_nothing_else():
     assert sorted(_sections()) == sorted(_commands())
 
 
+def test_a_group_s_commands_are_documented_one_by_one():
+    assert {"market init", "market add", "market check", "market schema"} <= set(_commands())
+    assert "market" not in _commands()
+
+
 @pytest.mark.parametrize("command", sorted(_commands()))
 def test_the_reference_names_every_option_and_argument_of_a_command(command):
     assert CLI_REFERENCE.is_file(), f"{CLI_REFERENCE.relative_to(REPO_ROOT)} is missing"
@@ -153,8 +170,9 @@ def test_every_command_the_docs_show_parses(location, command_text):
         (" keygen --out <prefix>.key # then keep the key", ["keygen", "--out", "PLACEHOLDER.key"]),
         (" validate weather.esplugin && echo ok", ["validate", "weather.esplugin"]),
         (" schema --out schema.json > /dev/null", ["schema", "--out", "schema.json"]),
+        (" market add <folder> <package> --key <key> --valid-for-days <days>", ["market", "add", "PLACEHOLDER", "PLACEHOLDER", "--key", "PLACEHOLDER", "--valid-for-days", "30"]),
     ],
-    ids=["placeholders with spaces", "placeholder in a word and a comment", "and", "redirect"],
+    ids=["placeholders with spaces", "placeholder in a word and a comment", "and", "redirect", "a group's command"],
 )
 def test_a_documented_command_is_read_as_a_shell_would(command_text, expected):
     assert _arguments(command_text) == expected

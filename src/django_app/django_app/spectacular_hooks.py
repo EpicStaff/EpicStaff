@@ -125,6 +125,8 @@ TAG_MAP = [
     ("api/plugin-runtime", "Plugins"),
     ("api/admin/plugins", "Plugins"),
     ("api/admin/plugin-role-permissions", "Plugins"),
+    ("api/admin/plugin-market-sources", "Plugins"),
+    ("api/admin/plugin-store", "Plugins"),
     # Notifications
     ("api/notify", "Notifications"),
     # Transfer jobs

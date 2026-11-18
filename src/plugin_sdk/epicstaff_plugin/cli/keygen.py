@@ -23,6 +23,7 @@ def keygen(prefix: Path) -> int:
     _write_new_file(secret_path, secret_key.to_file_text(), mode=0o600)
     _write_new_file(public_path, public_key.to_file_text(), mode=0o644)
     print(f"key id: {public_key.display_id}")
+    print(f"fingerprint: {public_key.fingerprint}")
     print(f"secret key: {secret_path} (unencrypted; keep it private)")
     print(f"public key: {public_path}")
     print(f"PLUGINS_TRUSTED_SIGNING_KEYS entry: {_key_name(prefix)}:{public_key.to_text()}")

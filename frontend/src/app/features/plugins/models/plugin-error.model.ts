@@ -1,3 +1,5 @@
+import { MarketFailureCode } from './market.model';
+
 /** Every `code` the plugin endpoints answer with, and the generic ones the frontend may meet on them. */
 export type PluginErrorCode =
     | 'not_authenticated'
@@ -51,7 +53,8 @@ export type PluginErrorCode =
     | 'restore_not_allowed'
     | 'invalid_restore_phrase'
     | 'plugin_development_mode_off'
-    | 'throttled';
+    | 'throttled'
+    | MarketFailureCode;
 
 /** One problem in a refused package: `loc` is a dotted path such as `manifest.user_permissions[1].action`. */
 export interface PluginErrorItem {

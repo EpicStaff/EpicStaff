@@ -3,6 +3,10 @@ import { inject, Injectable } from '@angular/core';
 import { map, Observable } from 'rxjs';
 
 import {
+    MARKET_SOURCE_ADD_DIALOG_TITLE_ID,
+    MarketSourceAddDialogComponent,
+} from '../components/market-source-add-dialog/market-source-add-dialog.component';
+import {
     PLUGIN_GRANT_DIALOG_TITLE_ID,
     PluginGrantDialogComponent,
     PluginGrantDialogData,
@@ -40,6 +44,7 @@ import {
     PLUGIN_UPLOAD_DIALOG_TITLE_ID,
     PluginUploadDialogComponent,
 } from '../components/plugin-upload-dialog/plugin-upload-dialog.component';
+import { MarketSource } from '../models/market.model';
 import { PackageReview, PluginDetail, PluginGrant, PluginRestore } from '../models/plugin-admin.model';
 
 /** Opens the SuperAdmin plugin dialogs; each observable emits the dialog's result, or `undefined` when dismissed. */
@@ -107,6 +112,14 @@ export class PluginDialogsService {
             ariaLabelledBy: PLUGIN_RESTORE_DIALOG_TITLE_ID,
             disableClose: true,
             data,
+        }).closed;
+    }
+
+    /** Emits the added market source; closes as the suspend dialog does. */
+    openAddMarketSource(): Observable<MarketSource | undefined> {
+        return this.dialog.open<MarketSource>(MarketSourceAddDialogComponent, {
+            ariaLabelledBy: MARKET_SOURCE_ADD_DIALOG_TITLE_ID,
+            disableClose: true,
         }).closed;
     }
 

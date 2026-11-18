@@ -1,0 +1,512 @@
+"""Fetching market files: addresses checked when the socket connects, TLS on the host name, no
+redirects, no proxy, size caps by header and while streaming, time limits."""
+
+import ipaddress
+import socket
+import threading
+
+import httpcore
+import httpx
+import pytest
+from plugins.exceptions import MarketError
+from plugins.market.market_fetcher import (
+    FetchBudget,
+    MarketFetcher,
+    PublicAddressNetworkBackend,
+    PublicAddressTransport,
+)
+
+PUBLIC_ADDRESS = "93.184.215.14"
+CANNED_RESPONSE = b"HTTP/1.1 200 OK\r\nContent-Length: 13\r\nConnection: close\r\n\r\n{\"ok\": true}\n"
+
+
+class FakeResolver:
+    """`socket.getaddrinfo` answering `addresses` for every name, recording each name asked."""
+
+    def __init__(self, *addresses: str):
+        self.addresses = addresses
+        self.names: list[str] = []
+
+    def __call__(self, host, port, family=0, type=0, *args):
+        self.names.append(host)
+        return [
+            (socket.AF_INET6 if ":" in address else socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, port))
+            for address in self.addresses
+        ]
+
+
+class RecordedStream(httpcore.NetworkStream):
+    """A connection that answers `CANNED_RESPONSE` and records the TLS handshake it was asked for."""
+
+    def __init__(self):
+        self.server_hostname = None
+        self._unread = CANNED_RESPONSE
+
+    def read(self, max_bytes, timeout=None):
+        data, self._unread = self._unread[:max_bytes], self._unread[max_bytes:]
+        return data
+
+    def write(self, buffer, timeout=None):
+        pass
+
+    def close(self):
+        pass
+
+    def start_tls(self, ssl_context, server_hostname=None, timeout=None):
+        self.server_hostname = server_hostname
+        return self
+
+    def get_extra_info(self, info):
+        return None
+
+
+class RecordingConnector(httpcore.NetworkBackend):
+    """Stands in for the socket layer: records where it was asked to connect."""
+
+    def __init__(self):
+        self.connections: list[tuple[str, int]] = []
+        self.stream = RecordedStream()
+
+    def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
+        self.connections.append((host, port))
+        return self.stream
+
+
+def _guarded_fetcher(resolver, *, allow_private_addresses=False, connector=None, budget=None):
+    connector = connector or RecordingConnector()
+    budget = budget or FetchBudget()
+    backend = PublicAddressNetworkBackend(
+        budget=budget, allow_private_addresses=allow_private_addresses, resolver=resolver, connector=connector
+    )
+    return MarketFetcher(PublicAddressTransport(backend), budget=budget), connector
+
+
+def _failure(fetcher, url="https://market.example/market.json", max_bytes=1024) -> MarketError:
+    with pytest.raises(MarketError) as raised, fetcher:
+        fetcher.fetch(url, max_bytes)
+    return raised.value
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "127.0.0.1",
+        "10.1.2.3",
+        "172.16.0.1",
+        "172.31.255.254",
+        "192.168.1.1",
+        "169.254.169.254",
+        "100.64.0.1",
+        "0.0.0.0",
+        "224.0.0.1",
+        "240.0.0.1",
+        "::1",
+        "fc00::1",
+        "fe80::1",
+        "fec0::1",
+        "::ffff:127.0.0.1",
+        "::ffff:10.0.0.1",
+    ],
+)
+def test_a_name_resolving_to_a_non_public_address_is_refused_before_any_socket_opens(address):
+    resolver = FakeResolver(address)
+    fetcher, connector = _guarded_fetcher(resolver)
+
+    failure = _failure(fetcher)
+
+    assert failure.default_code == "market_unreachable"
+    assert failure.status_code == 502
+    assert f"market.example resolves to {ipaddress.ip_address(address)}," in failure.message
+    assert "not a public internet address" in failure.message
+    assert resolver.names == ["market.example"]
+    assert connector.connections == []
+
+
+def test_a_name_with_one_private_address_among_public_ones_is_refused_whole():
+    fetcher, connector = _guarded_fetcher(FakeResolver(PUBLIC_ADDRESS, "10.0.0.7"))
+
+    failure = _failure(fetcher)
+
+    assert "resolves to 10.0.0.7" in failure.message
+    assert connector.connections == []
+
+
+def test_the_socket_connects_to_the_checked_address_and_tls_runs_on_the_host_name():
+    fetcher, connector = _guarded_fetcher(FakeResolver(PUBLIC_ADDRESS))
+
+    with fetcher:
+        body = fetcher.fetch("https://market.example/market.json", 1024)
+
+    assert body == b'{"ok": true}\n'
+    assert connector.connections == [(PUBLIC_ADDRESS, 443)]
+    assert connector.stream.server_hostname == "market.example"
+
+
+def test_development_mode_lets_the_fetch_reach_a_private_address():
+    fetcher, connector = _guarded_fetcher(FakeResolver("127.0.0.1"), allow_private_addresses=True)
+
+    with fetcher:
+        fetcher.fetch("https://market.localhost/market.json", 1024)
+
+    assert connector.connections == [("127.0.0.1", 443)]
+
+
+def test_a_name_that_does_not_resolve_is_unreachable():
+    def no_such_name(*args, **kwargs):
+        raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+
+    fetcher, connector = _guarded_fetcher(no_such_name)
+
+    assert "market.example does not resolve to an address" in _failure(fetcher).message
+    assert connector.connections == []
+
+
+def test_the_default_transport_refuses_a_loopback_literal_without_connecting(settings):
+    settings.PLUGINS_DEV_MODE = False
+
+    failure = _failure(MarketFetcher(), url="https://127.0.0.1:9/market.json")
+
+    assert failure.message == (
+        "EpicStaff could not read https://127.0.0.1:9/market.json: 127.0.0.1 resolves to 127.0.0.1, "
+        "which is not a public internet address."
+    )
+
+
+def test_the_default_transport_in_development_mode_connects_to_a_loopback_address(settings):
+    settings.PLUGINS_DEV_MODE = True
+
+    failure = _failure(MarketFetcher(), url="http://127.0.0.1:9/market.json")
+
+    # Port 9 (discard) has no listener: the socket was really opened, and refused by the host.
+    assert failure.default_code == "market_unreachable"
+    assert "not a public internet address" not in failure.message
+
+
+# ---- what a market may answer ----
+
+
+def _mock_fetcher(handler, budget=None):
+    return MarketFetcher(httpx.MockTransport(handler), budget=budget)
+
+
+def test_a_redirect_is_never_followed_and_its_target_is_named():
+    requests = []
+
+    def handler(request):
+        requests.append(str(request.url))
+        return httpx.Response(302, headers={"Location": "https://moved.example/market.json"})
+
+    failure = _failure(_mock_fetcher(handler))
+
+    assert failure.default_code == "market_unreachable"
+    assert failure.message == (
+        "https://market.example/market.json redirects to https://moved.example/market.json. "
+        "EpicStaff follows no redirects: if the market moved, add its new address instead."
+    )
+    assert requests == ["https://market.example/market.json"]
+
+
+def test_a_redirect_target_is_shown_without_control_characters_and_cut_short():
+    location = "https://moved.example/" + "a" * 500 + "\x1b[31m"
+    failure = _failure(_mock_fetcher(lambda request: httpx.Response(301, headers={"Location": location})))
+
+    assert "\x1b" not in failure.message
+    assert "a" * 300 not in failure.message
+
+
+@pytest.mark.parametrize("status", [404, 401, 500, 204])
+def test_an_answer_other_than_200_is_unreachable(status):
+    failure = _failure(_mock_fetcher(lambda request: httpx.Response(status)))
+
+    assert failure.message == f"https://market.example/market.json answered HTTP {status} instead of 200."
+
+
+def test_a_body_at_the_cap_is_read_and_one_byte_more_is_too_large():
+    at_cap = _mock_fetcher(lambda request: httpx.Response(200, content=b"x" * 1024))
+    over_cap = _mock_fetcher(lambda request: httpx.Response(200, content=b"x" * 1025))
+
+    with at_cap:
+        assert len(at_cap.fetch("https://market.example/market.json", 1024)) == 1024
+    failure = _failure(over_cap)
+
+    assert failure.default_code == "market_file_too_large"
+    assert failure.status_code == 502
+    assert failure.message == (
+        "https://market.example/market.json is larger than 1024 bytes, the most EpicStaff reads for this file."
+    )
+
+
+def test_a_content_length_over_the_cap_is_refused_before_the_body_is_read():
+    chunks_read = []
+
+    def body():
+        chunks_read.append(1)
+        yield b"x"
+
+    failure = _failure(
+        _mock_fetcher(lambda request: httpx.Response(200, headers={"Content-Length": "999999"}, content=body()))
+    )
+
+    assert failure.default_code == "market_file_too_large"
+    assert chunks_read == []
+
+
+def test_a_body_streaming_past_the_cap_without_a_content_length_stops_at_the_cap():
+    chunks_read = []
+
+    def endless():
+        while True:
+            chunks_read.append(1)
+            yield b"x" * 512
+
+    failure = _failure(_mock_fetcher(lambda request: httpx.Response(200, content=endless())))
+
+    assert failure.default_code == "market_file_too_large"
+    assert len(chunks_read) == 3
+
+
+def test_a_compressed_answer_is_refused():
+    failure = _failure(
+        _mock_fetcher(lambda request: httpx.Response(200, headers={"Content-Encoding": "gzip"}, content=b"x"))
+    )
+
+    assert failure.default_code == "market_unreachable"
+    assert "answered compressed (gzip)" in failure.message
+
+
+def test_the_request_asks_for_the_file_as_it_is():
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, content=b"{}")
+
+    with _mock_fetcher(handler) as fetcher:
+        fetcher.fetch("https://market.example/market.json", 1024)
+
+    assert requests[0].headers["Accept-Encoding"] == "identity"
+
+
+def test_no_proxy_from_the_environment_is_used(monkeypatch):
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.invalid:3128")
+    monkeypatch.setenv("ALL_PROXY", "http://proxy.invalid:3128")
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, content=b"{}")
+
+    with _mock_fetcher(handler) as fetcher:
+        fetcher.fetch("https://market.example/market.json", 1024)
+
+    assert len(requests) == 1
+
+
+@pytest.mark.parametrize(
+    "error",
+    [httpx.ConnectTimeout("timed out"), httpx.ReadTimeout("timed out"), httpx.PoolTimeout("timed out")],
+)
+def test_a_timeout_is_unreachable(error):
+    def handler(request):
+        raise error
+
+    failure = _failure(_mock_fetcher(handler))
+
+    assert failure.message == "https://market.example/market.json did not answer in time (timed out)."
+
+
+def test_a_failed_connection_is_unreachable_with_its_reason():
+    def handler(request):
+        raise httpx.ConnectError("[Errno 61] Connection refused")
+
+    failure = _failure(_mock_fetcher(handler))
+
+    assert failure.message == (
+        "EpicStaff could not read https://market.example/market.json: [Errno 61] Connection refused."
+    )
+
+
+# ---- time budgets, enforced at the socket ----
+
+
+class FakeClock:
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+
+MAX_SCRIPTED_READS = 50
+
+
+class ScriptedStream(httpcore.NetworkStream):
+    """A connection answering each read with `next_chunk()`, `seconds_per_read` later on `clock`.
+
+    Records the timeout each operation was given, so a test sees the budget cut them.
+    """
+
+    def __init__(self, clock, next_chunk, seconds_per_read=0.0, handshake_seconds=0.0):
+        self.clock = clock
+        self.next_chunk = next_chunk
+        self.seconds_per_read = seconds_per_read
+        self.handshake_seconds = handshake_seconds
+        self.read_timeouts: list[float] = []
+        self.handshake_timeouts: list[float] = []
+
+    def read(self, max_bytes, timeout=None):
+        self.read_timeouts.append(timeout)
+        # Without a budget a flood never ends: fail instead of hanging the test run.
+        assert len(self.read_timeouts) <= MAX_SCRIPTED_READS, "nothing stopped the reads"
+        self.clock.now += self.seconds_per_read
+        return self.next_chunk()
+
+    def write(self, buffer, timeout=None):
+        pass
+
+    def close(self):
+        pass
+
+    def start_tls(self, ssl_context, server_hostname=None, timeout=None):
+        self.handshake_timeouts.append(timeout)
+        self.clock.now += self.handshake_seconds
+        return self
+
+    def get_extra_info(self, info):
+        return None
+
+
+class ScriptedConnector(httpcore.NetworkBackend):
+    """Fails the first `failures` connect attempts, each taking `seconds_per_failure`, then
+    connects to `stream`; records each attempt's timeout."""
+
+    def __init__(self, clock, stream, failures=0, seconds_per_failure=0.0):
+        self.clock = clock
+        self.stream = stream
+        self.failures = failures
+        self.seconds_per_failure = seconds_per_failure
+        self.attempt_timeouts: list[float] = []
+        self.connections: list[tuple[str, int]] = []
+
+    def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
+        self.attempt_timeouts.append(timeout)
+        self.connections.append((host, port))
+        if len(self.attempt_timeouts) <= self.failures:
+            self.clock.now += self.seconds_per_failure
+            raise httpcore.ConnectTimeout("timed out")
+        return self.stream
+
+
+def _scripted_fetcher(stream, clock, resolver=None, **connector_options):
+    connector = ScriptedConnector(clock, stream, **connector_options)
+    fetcher, _ = _guarded_fetcher(
+        resolver or FakeResolver(PUBLIC_ADDRESS), connector=connector, budget=FetchBudget(clock=clock)
+    )
+    return fetcher, connector
+
+
+def test_an_endless_flood_of_1xx_answers_is_cut_off_at_the_file_deadline():
+    clock = FakeClock()
+    stream = ScriptedStream(clock, lambda: b"HTTP/1.1 102 Processing\r\n\r\n", seconds_per_read=9)
+    fetcher, _ = _scripted_fetcher(stream, clock)
+
+    failure = _failure(fetcher)
+
+    assert failure.message == "https://market.example/market.json took longer than 20 seconds to download."
+    assert stream.read_timeouts == [10, 10, 2]
+
+
+def test_headers_dripped_a_byte_at_a_time_are_cut_off_at_the_file_deadline():
+    clock = FakeClock()
+    answer = iter(CANNED_RESPONSE)
+    stream = ScriptedStream(clock, lambda: bytes([next(answer)]), seconds_per_read=9)
+    fetcher, _ = _scripted_fetcher(stream, clock)
+
+    failure = _failure(fetcher)
+
+    assert failure.message == "https://market.example/market.json took longer than 20 seconds to download."
+    assert stream.read_timeouts == [10, 10, 2]
+
+
+def test_a_tls_handshake_gets_at_most_the_connect_timeout_and_nothing_after_the_deadline():
+    clock = FakeClock()
+    stream = ScriptedStream(clock, lambda: CANNED_RESPONSE, handshake_seconds=25)
+    fetcher, _ = _scripted_fetcher(stream, clock)
+
+    failure = _failure(fetcher)
+
+    assert stream.handshake_timeouts == [5]
+    assert stream.read_timeouts == []
+    assert failure.message == "https://market.example/market.json took longer than 20 seconds to download."
+
+
+def test_each_connect_attempt_gets_only_what_is_left_of_the_file_deadline():
+    clock = FakeClock()
+    unread = [CANNED_RESPONSE]
+    stream = ScriptedStream(clock, lambda: unread.pop() if unread else b"")
+    fetcher, connector = _scripted_fetcher(
+        stream, clock, resolver=FakeResolver(PUBLIC_ADDRESS, "93.184.215.15"), failures=1, seconds_per_failure=18
+    )
+
+    with fetcher:
+        body = fetcher.fetch("https://market.example/market.json", 1024)
+
+    assert body == b'{"ok": true}\n'
+    assert connector.attempt_timeouts == [5, 2]
+    assert stream.handshake_timeouts == [2]
+    assert connector.connections == [(PUBLIC_ADDRESS, 443), ("93.184.215.15", 443)]
+
+
+def test_a_resolution_that_hangs_is_given_up_after_the_resolve_timeout(monkeypatch):
+    monkeypatch.setattr("plugins.market.market_fetcher.RESOLVE_TIMEOUT_SECONDS", 0.2)
+    released = threading.Event()
+
+    def hanging_resolver(*args, **kwargs):
+        released.wait(10)
+        return []
+
+    fetcher, connector = _guarded_fetcher(hanging_resolver)
+    try:
+        failure = _failure(fetcher)
+    finally:
+        released.set()
+
+    assert failure.message == (
+        "https://market.example/market.json did not answer in time "
+        "(market.example did not resolve within 0.2 seconds)."
+    )
+    assert connector.connections == []
+
+
+def test_the_files_of_one_operation_share_its_deadline():
+    clock = FakeClock()
+    requests = []
+
+    def slow_market(request):
+        requests.append(str(request.url))
+        clock.now += 30
+        return httpx.Response(200, content=b"{}")
+
+    fetcher = _mock_fetcher(slow_market, budget=FetchBudget(clock=clock))
+
+    with fetcher:
+        fetcher.fetch("https://market.example/market.json", 1024)
+        fetcher.fetch("https://market.example/market.json.minisig", 1024)
+        with pytest.raises(MarketError) as raised:
+            fetcher.fetch("https://market.example/index.json", 1024)
+
+    assert raised.value.message == (
+        "Reading the market took longer than 45 seconds in all; EpicStaff stopped at "
+        "https://market.example/index.json."
+    )
+    assert len(requests) == 2
+
+
+def test_the_operation_deadline_cuts_a_file_s_own_budget():
+    clock = FakeClock()
+    budget = FetchBudget(clock=clock)
+    clock.now = 40
+
+    budget.start_file()
+
+    assert budget.remaining() == 5

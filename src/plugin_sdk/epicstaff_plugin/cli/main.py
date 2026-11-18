@@ -18,18 +18,30 @@ from epicstaff_plugin.cli.development import (
     development_port,
 )
 from epicstaff_plugin.cli.keygen import keygen
+from epicstaff_plugin.cli.market import (
+    market_add,
+    market_check,
+    market_init,
+    market_schema,
+    valid_for_days,
+)
 from epicstaff_plugin.cli.output import EXIT_USAGE, UsageError, print_error
 from epicstaff_plugin.cli.pack import pack
 from epicstaff_plugin.cli.schema import schema
 from epicstaff_plugin.cli.sign import sign
 from epicstaff_plugin.cli.validate import validate
 from epicstaff_plugin.cli.verify import verify
+from epicstaff_plugin.contracts.market import CHANNELS
+from epicstaff_plugin.market_folder import DEFAULT_VALID_FOR_DAYS, MarketMetadata
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="epicstaff-plugin",
-        description="Validate, package and sign EpicStaff plugins, and run a backend for development.",
+        description=(
+            "Validate, package and sign EpicStaff plugins, run a backend for development, "
+            "and publish plugins in a market."
+        ),
     )
     commands = parser.add_subparsers(dest="command", required=True, metavar="command")
 
@@ -100,6 +112,8 @@ def build_parser() -> argparse.ArgumentParser:
     schema_command = commands.add_parser("schema", help="write the manifest JSON Schema")
     schema_command.add_argument("--out", type=Path, required=True, help="file to write")
 
+    _add_market_commands(commands)
+
     dev_command = commands.add_parser(
         "dev",
         help="serve a plugin's backend from its source, for EpicStaff's plugin development mode",
@@ -145,6 +159,107 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _add_market_commands(commands: argparse._SubParsersAction) -> None:
+    market_command = commands.add_parser(
+        "market", help="create, fill and check a plugin market folder"
+    )
+    market_commands = market_command.add_subparsers(
+        dest="market_command", required=True, metavar="command"
+    )
+
+    init_command = market_commands.add_parser(
+        "init", help="create a market folder signed with your key"
+    )
+    init_command.add_argument("directory", type=Path, help="the market folder (made if missing)")
+    init_command.add_argument(
+        "--key", type=Path, required=True, help="unencrypted minisign secret key of the market"
+    )
+    init_command.add_argument("--name", required=True, help="the market's name, shown in EpicStaff")
+    init_command.add_argument("--description", help="one paragraph about the market")
+    init_command.add_argument("--homepage", help="https:// address of the market's web page")
+    init_command.add_argument("--contact", help="an e-mail address or URL to reach the market")
+
+    add_command = market_commands.add_parser(
+        "add", help="publish a package in the market, re-signed with the market's key"
+    )
+    add_command.add_argument("directory", type=Path, help="the market folder")
+    add_command.add_argument("package", type=Path, help=".esplugin file to publish")
+    add_command.add_argument(
+        "--key", type=Path, required=True, help="unencrypted minisign secret key of the market"
+    )
+    add_command.add_argument(
+        "--summary", help="one line for the store (default: from the manifest's description)"
+    )
+    add_command.add_argument(
+        "--channel", choices=CHANNELS, default="stable", help="release channel (default: stable)"
+    )
+    add_command.add_argument(
+        "--changelog", type=Path, metavar="FILE", help="Markdown file with this version's changes"
+    )
+    add_command.add_argument("--repository", help="https:// address of the plugin's repository")
+    add_command.add_argument(
+        "--commit", help="the commit the package was built from (needs --repository)"
+    )
+    add_command.add_argument("--tag", help="the tag of that commit (needs --commit)")
+    add_command.add_argument(
+        "--valid-for-days",
+        type=valid_for_days,
+        metavar="DAYS",
+        default=DEFAULT_VALID_FOR_DAYS,
+        help=f"days until the index expires (default: {DEFAULT_VALID_FOR_DAYS})",
+    )
+
+    check_command = market_commands.add_parser(
+        "check", help="check a market folder as EpicStaff would, packages included"
+    )
+    check_command.add_argument("directory", type=Path, help="the market folder")
+    check_command.add_argument(
+        "--public-key",
+        metavar="PUBLIC_KEY",
+        help="the market key (RW...) EpicStaff pinned; without it, the key market.json lists",
+    )
+
+    schema_command = market_commands.add_parser(
+        "schema", help="write the JSON Schemas of the market files"
+    )
+    schema_command.add_argument(
+        "--out-dir", type=Path, required=True, help="directory to write the three schemas to"
+    )
+
+
+def _run_market(arguments: argparse.Namespace) -> int:
+    match arguments.market_command:
+        case "init":
+            return market_init(
+                arguments.directory,
+                arguments.key,
+                MarketMetadata(
+                    name=arguments.name,
+                    description=arguments.description,
+                    homepage=arguments.homepage,
+                    contact=arguments.contact,
+                ),
+            )
+        case "add":
+            return market_add(
+                arguments.directory,
+                arguments.package,
+                arguments.key,
+                summary=arguments.summary,
+                channel=arguments.channel,
+                changelog_path=arguments.changelog,
+                repository=arguments.repository,
+                commit=arguments.commit,
+                tag=arguments.tag,
+                valid_for_days=arguments.valid_for_days,
+            )
+        case "check":
+            return market_check(arguments.directory, arguments.public_key)
+        case "schema":
+            return market_schema(arguments.out_dir)
+    raise AssertionError(f"unhandled market command {arguments.market_command}")
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run one command and return its exit code (argparse exits with 2 on bad usage itself)."""
     arguments = build_parser().parse_args(argv)
@@ -170,6 +285,8 @@ def main(argv: list[str] | None = None) -> int:
                 return verify(arguments.package, arguments.trusted_key)
             case "schema":
                 return schema(arguments.out)
+            case "market":
+                return _run_market(arguments)
             case "dev":
                 return develop(
                     arguments.source,
