@@ -71,9 +71,10 @@ names the sequence of the folder's `revocations.json`, and it is valid for 30 mo
 (`--valid-for-days` changes that). Every option is in the
 [command-line reference](../reference/cli.md#epicstaff-plugin-market-add).
 
-The plugin's name, description and publisher come from the manifest of its newest version. The
-summary is the one you give, else the one already listed, else the manifest's description
-shortened to 160 characters.
+The plugin's name and publisher come from the manifest of its newest version. The summary is the
+one you give, else the one already listed, else the manifest's description shortened to 160
+characters. The description follows the newest version's manifest until you set one with
+`market listing` (next step); after that, adding a version keeps yours.
 
 `market add` refuses, and changes nothing, when the version is already listed, when the package
 breaks a rule or declares more than 100 `access` resource types (the most a market lists), when
@@ -81,7 +82,46 @@ the index lists an entry this SDK cannot read, when the index names a newer `rev
 than the folder holds (copy the market's current one in first), or when the key is not an
 active signing key of the market.
 
-## 4. Check the folder
+## 4. Describe the plugin for the Store
+
+The Store shows more than the manifest says: a Markdown description, links, categories, an icon
+and screenshots. Set them with `market listing`, once a version of the plugin is listed:
+
+```bash
+epicstaff-plugin market listing acme-market weather --key ~/keys/acme-market.key --description DESCRIPTION.md --data-disclosure DATA.md --category productivity --tag forecast --homepage https://weather.acme.example --support-url https://weather.acme.example/help --privacy-policy-url https://weather.acme.example/privacy --icon icon.svg --screenshot forecast.png "The week ahead for every place you follow" --screenshot radar.webp "Rain radar"
+```
+
+```
+copied packages/weather/media/5c1e…9a0f.svg
+copied packages/weather/media/0b7d…41c2.png
+copied packages/weather/media/e93a…7d15.webp
+updated the listing of weather (index sequence 3)
+key id: 41B1052724E3F245
+fingerprint: SHA256:+lmGXuwD9D/dmLItAd1vobhZIHB4A68ekbPsZ2ukbk0
+```
+
+Each image is checked as EpicStaff checks it, then copied into the market under its SHA-256
+(`packages/<id>/media/<sha256>.<extension>`) and named in the index with its hash and size, so the
+index's signature covers the image too:
+
+| Image | Format | At most |
+|---|---|---|
+| `--icon` | PNG, or an SVG with no script, event handler, outside reference, animation or DOCTYPE | 64 KiB |
+| `--screenshot`, up to 10 | PNG, JPEG or WebP; the first bytes must match the extension | 1 MiB each |
+
+Write the description and the data disclosure for the people who will read them in the Store,
+which shows Markdown with a few rules ([What the Store shows](../reference/market-protocol.md#what-the-store-shows)):
+no raw HTML, no images inside the text (show them as screenshots), and only `https://` and
+`mailto:` links.
+
+Run it again whenever the listing changes. A field you leave out keeps what the listing holds;
+`--category`, `--tag` and `--screenshot` replace the whole list when given; `--clear <field>`
+removes one, such as `--clear screenshots`. Every run publishes a new index, like `market add`.
+Images the listing no longer names stay in the folder, since a deployment still syncing the
+previous index may download them; delete them once you no longer serve that index. Every option
+is in the [command-line reference](../reference/cli.md#epicstaff-plugin-market-listing).
+
+## 5. Check the folder
 
 ```bash
 epicstaff-plugin market check acme-market
@@ -93,8 +133,9 @@ key id: 41B1052724E3F245
 fingerprint: SHA256:+lmGXuwD9D/dmLItAd1vobhZIHB4A68ekbPsZ2ukbk0
 ```
 
-It checks the folder the way EpicStaff checks a market, and every package it lists: present,
-with the listed SHA-256 and size, the listed plugin and version, signed with a market key. It
+It checks the folder the way EpicStaff checks a market, every package it lists (present, with
+the listed SHA-256 and size, the listed plugin and version, signed with a market key) and every
+image (present, with the listed SHA-256 and size, and following the image rules). It
 also compares the index's `revocations_sequence` with the folder's `revocations.json`: an older
 list than the index names is refused, as EpicStaff refuses it, and an index that names an older
 list than the folder holds is a problem too, since that index was signed before the current
@@ -103,7 +144,7 @@ skip it ([Versioning](../reference/market-protocol.md#versioning)). Give
 `--public-key` with your public key to check against that key alone, as a deployment that pinned
 it does. A problem is printed as a `loc: message` line, and the command exits `1`.
 
-## 5. Publish the folder
+## 6. Publish the folder
 
 Copy the whole folder to an HTTPS address that serves the files byte for byte: a static web
 server, a bucket, or a Git hosting service's raw file address. Then check what deployments will
@@ -124,9 +165,10 @@ market ([Add a market source](../operator/add-a-market-source.md)).
 
 ## Publish again
 
-Publish a new version with `market add` and copy the folder again, in this order:
+Publish a new version with `market add`, or a new listing with `market listing`, and copy the
+folder again, in this order:
 
-1. the packages, before the index that lists them;
+1. the packages and images, before the index that lists them;
 2. `revocations.json` and its signature, before the index that names it;
 3. `index.json` and its signature, together.
 

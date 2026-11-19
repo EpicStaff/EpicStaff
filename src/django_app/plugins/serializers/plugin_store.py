@@ -1,0 +1,365 @@
+"""The Store as every signed-in person sees it: the list, its filters and a plugin's page.
+
+Text from the market (name, summary, Markdown fields, reasons) is passed as the index holds it:
+the client shows plain fields as text and renders Markdown with its own sanitizer.
+"""
+
+from drf_spectacular.utils import extend_schema_field
+from epicstaff_plugin.contracts.market import SLUG_PATTERN
+from rest_framework import serializers
+
+from plugins.market.store_catalogue import StoreFilters, StorePluginPage, StoreRelease
+from plugins.models import PluginState
+from plugins.packages.review import access_warnings, action_label, resource_label
+
+MAX_STORE_QUERY_LENGTH = 100
+ORGANIZATION_STATUS_ADDED = "added"
+ORGANIZATION_STATUS_NOT_ADDED = "not_added"
+
+
+def market_media_url(sha256: str) -> str:
+    """Where EpicStaff serves a stored market image; the hash names its bytes, so it never
+    changes."""
+    return f"/api/plugin-store/media/{sha256}/"
+
+
+class StoreQuerySerializer(serializers.Serializer):
+    q = serializers.CharField(
+        max_length=MAX_STORE_QUERY_LENGTH,
+        required=False,
+        allow_blank=True,
+        default="",
+        help_text="Matched in the name, summary, plugin id and publisher, in any case.",
+    )
+    source = serializers.IntegerField(min_value=1, required=False, default=None)
+    category = serializers.RegexField(SLUG_PATTERN, required=False, default=None)
+    installed = serializers.BooleanField(
+        default=None,
+        allow_null=True,
+        help_text="true: installed here from the listing's source; false: the others.",
+    )
+    in_my_org = serializers.BooleanField(
+        default=None,
+        allow_null=True,
+        help_text="true: in the active organization's Apps list, installed from the listing's "
+        "source; false: the others. Needs X-Organization-Id.",
+    )
+
+    def validate_in_my_org(self, value: bool | None) -> bool | None:
+        if value is not None and self.context.get("org_id") is None:
+            raise serializers.ValidationError(
+                "Needs an active organization: send X-Organization-Id."
+            )
+        return value
+
+    def filters(self) -> StoreFilters:
+        data = self.validated_data
+        return StoreFilters(
+            text=data["q"],
+            source_id=data["source"],
+            category=data["category"],
+            installed=data["installed"],
+            in_my_org=data["in_my_org"],
+        )
+
+
+class StoreSourceSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    name = serializers.CharField()
+
+
+class StoreInstalledSerializer(serializers.Serializer):
+    version = serializers.CharField(help_text="The installed (approved) version.")
+    market_source_id = serializers.IntegerField(
+        allow_null=True,
+        help_text="The source the plugin is bound to; null when it was installed from an upload "
+        "or its source was removed.",
+    )
+    state = serializers.ChoiceField(
+        choices=PluginState.choices,
+        help_text="The plugin's state. `uninstalling`: uninstalled, its data kept until it is "
+        "deleted; `purging`: being deleted. Either way the identifier is still taken, so it "
+        "cannot be installed from the Store.",
+    )
+
+
+def _installed(listing) -> dict | None:
+    if listing.installed_version is None:
+        return None
+    return {
+        "version": listing.installed_version,
+        "market_source_id": listing.installed_market_source_id,
+        "state": listing.installed_state,
+    }
+
+
+def _organization_status(listing) -> str | None:
+    if listing.in_organization is None:
+        return None
+    return ORGANIZATION_STATUS_ADDED if listing.in_organization else ORGANIZATION_STATUS_NOT_ADDED
+
+
+ORGANIZATION_STATUS_FIELD_HELP = (
+    "`added`: the active organization has the plugin in its Apps list, installed from this "
+    "listing's source. Computed for the active organization only; null without "
+    "X-Organization-Id."
+)
+INSTALLED_FIELD_HELP = (
+    "The plugin with this identifier as installed here, from any origin; null unless a version "
+    "of it was approved."
+)
+
+
+class StoreListingSerializer(serializers.Serializer):
+    """A row of the Store: a plugin a source lists, at its highest stable version."""
+
+    source = StoreSourceSerializer()
+    plugin_identifier = serializers.CharField()
+    name = serializers.CharField()
+    summary = serializers.CharField()
+    publisher_name = serializers.CharField()
+    categories = serializers.ListField(child=serializers.CharField())
+    version = serializers.CharField(source="latest_stable_version")
+    icon_url = serializers.SerializerMethodField()
+    installed = serializers.SerializerMethodField(help_text=INSTALLED_FIELD_HELP)
+    organization_status = serializers.SerializerMethodField(
+        help_text=ORGANIZATION_STATUS_FIELD_HELP
+    )
+
+    def get_icon_url(self, listing) -> str | None:
+        """Null until the icon is downloaded and checked, or when it was refused."""
+        return market_media_url(listing.icon_sha256) if listing.icon_ready else None
+
+    @extend_schema_field(StoreInstalledSerializer(allow_null=True))
+    def get_installed(self, listing) -> dict | None:
+        return _installed(listing)
+
+    @extend_schema_field(
+        serializers.ChoiceField(
+            choices=[ORGANIZATION_STATUS_ADDED, ORGANIZATION_STATUS_NOT_ADDED], allow_null=True
+        )
+    )
+    def get_organization_status(self, listing) -> str | None:
+        return _organization_status(listing)
+
+
+class StoreFacetSourceSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    name = serializers.CharField()
+    listing_count = serializers.IntegerField()
+
+
+class StoreFacetCategorySerializer(serializers.Serializer):
+    slug = serializers.CharField()
+    listing_count = serializers.IntegerField()
+
+
+class StoreFacetsSerializer(serializers.Serializer):
+    sources = StoreFacetSourceSerializer(many=True)
+    categories = StoreFacetCategorySerializer(many=True)
+
+
+class StorePageSourceSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    name = serializers.CharField()
+    homepage = serializers.CharField(allow_null=True)
+
+
+class StorePublisherSerializer(serializers.Serializer):
+    name = serializers.CharField()
+    url = serializers.CharField(allow_null=True)
+    git_account = serializers.CharField(allow_null=True)
+
+
+class StoreScreenshotSerializer(serializers.Serializer):
+    url = serializers.CharField()
+    caption = serializers.CharField(allow_null=True)
+
+
+class StoreUserPermissionSerializer(serializers.Serializer):
+    action = serializers.CharField()
+    label = serializers.CharField(help_text="The action's name in the permission matrix.")
+    description = serializers.CharField()
+
+
+class StoreActionSerializer(serializers.Serializer):
+    code = serializers.CharField()
+    label = serializers.CharField()
+
+
+class StoreAccessSerializer(serializers.Serializer):
+    resource_type = serializers.CharField()
+    resource_label = serializers.CharField()
+    actions = StoreActionSerializer(many=True)
+    reason = serializers.CharField()
+
+
+class StoreOutboundHostSerializer(serializers.Serializer):
+    host = serializers.CharField()
+    reason = serializers.CharField()
+
+
+class StoreWarningSerializer(serializers.Serializer):
+    code = serializers.CharField()
+    message = serializers.CharField()
+
+
+class StoreChecksSerializer(serializers.Serializer):
+    passed = serializers.BooleanField()
+
+
+class StoreReviewSerializer(serializers.Serializer):
+    mode = serializers.ChoiceField(choices=["automatic", "human"])
+    reviewed_at = serializers.DateTimeField()
+
+
+class StoreBuildSourceSerializer(serializers.Serializer):
+    repository = serializers.CharField()
+    commit = serializers.CharField()
+    tag = serializers.CharField(allow_null=True)
+    tag_signed_by = serializers.CharField(allow_null=True)
+
+
+class StoreRevocationSerializer(serializers.Serializer):
+    reason = serializers.CharField()
+    replacement_version = serializers.CharField(allow_null=True)
+
+
+class StoreReleaseSerializer(serializers.Serializer):
+    """The release the page offers: what installing it lets the plugin do."""
+
+    version = serializers.CharField(source="entry.version")
+    released_at = serializers.DateTimeField(source="entry.released_at")
+    user_permissions = serializers.SerializerMethodField()
+    access = serializers.SerializerMethodField()
+    outbound_hosts = StoreOutboundHostSerializer(source="entry.outbound_hosts", many=True)
+    uses_database = serializers.SerializerMethodField()
+    warnings = serializers.SerializerMethodField()
+    checks = StoreChecksSerializer(source="entry.checks", allow_null=True)
+    review = StoreReviewSerializer(source="entry.review", allow_null=True)
+    build_source = StoreBuildSourceSerializer(source="entry.source", allow_null=True)
+    deprecated = serializers.CharField(
+        source="entry.deprecated.message",
+        allow_null=True,
+        help_text="Why the market says not to install it any more; null when it does not.",
+    )
+    revoked = serializers.BooleanField(help_text="The source revoked it: it cannot be installed.")
+
+    @extend_schema_field(StoreUserPermissionSerializer(many=True))
+    def get_user_permissions(self, release: StoreRelease) -> list[dict]:
+        return [
+            {
+                "action": permission.action,
+                "label": action_label(permission.action),
+                "description": permission.description,
+            }
+            for permission in release.entry.user_permissions
+        ]
+
+    @extend_schema_field(StoreAccessSerializer(many=True))
+    def get_access(self, release: StoreRelease) -> list[dict]:
+        return [
+            {
+                "resource_type": declaration.resource_type,
+                "resource_label": resource_label(declaration.resource_type),
+                "actions": [
+                    {"code": action, "label": action_label(action)}
+                    for action in declaration.actions
+                ],
+                "reason": declaration.reason,
+            }
+            for declaration in release.entry.access
+        ]
+
+    def get_uses_database(self, release: StoreRelease) -> bool:
+        return release.entry.database is not None
+
+    @extend_schema_field(StoreWarningSerializer(many=True))
+    def get_warnings(self, release: StoreRelease) -> list[dict]:
+        return access_warnings(release.entry.access, release.entry.outbound_hosts)
+
+
+class StoreVersionSerializer(serializers.Serializer):
+    version = serializers.CharField(source="entry.version")
+    released_at = serializers.DateTimeField(source="entry.released_at")
+    changelog = serializers.CharField(source="entry.changelog", allow_null=True)
+    deprecated = serializers.CharField(source="entry.deprecated.message", allow_null=True)
+    revoked = StoreRevocationSerializer(source="revocation", allow_null=True)
+
+
+class StoreUpdateSerializer(serializers.Serializer):
+    version = serializers.CharField()
+    index_expired = serializers.BooleanField(
+        help_text="The source's index has expired: installing the update is refused until the "
+        "source syncs a fresh one."
+    )
+
+
+class StorePluginPageSerializer(serializers.Serializer):
+    """A plugin's page: the row's fields, the listing's details, the release it offers and its
+    stable versions, newest first."""
+
+    source = StorePageSourceSerializer(source="listing.source")
+    plugin_identifier = serializers.CharField(source="listing.plugin_identifier")
+    name = serializers.CharField(source="listing.name")
+    summary = serializers.CharField(source="listing.summary")
+    publisher_name = serializers.CharField(source="listing.publisher_name")
+    categories = serializers.ListField(child=serializers.CharField(), source="plugin.categories")
+    version = serializers.CharField(source="listing.latest_stable_version")
+    icon_url = serializers.SerializerMethodField()
+    installed = serializers.SerializerMethodField(help_text=INSTALLED_FIELD_HELP)
+    organization_status = serializers.SerializerMethodField(
+        help_text=ORGANIZATION_STATUS_FIELD_HELP
+    )
+    description = serializers.CharField(
+        source="plugin.description", allow_null=True, help_text="Markdown."
+    )
+    data_disclosure = serializers.CharField(
+        source="plugin.data_disclosure", allow_null=True, help_text="Markdown."
+    )
+    publisher = StorePublisherSerializer(source="plugin.publisher")
+    tags = serializers.ListField(child=serializers.CharField(), source="plugin.tags")
+    homepage = serializers.CharField(source="plugin.homepage", allow_null=True)
+    support_url = serializers.CharField(source="plugin.support_url", allow_null=True)
+    privacy_policy_url = serializers.CharField(source="plugin.privacy_policy_url", allow_null=True)
+    repository = serializers.CharField(source="plugin.repository", allow_null=True)
+    screenshots = serializers.SerializerMethodField()
+    synced_at = serializers.DateTimeField(source="listing.synced_at")
+    installable_version = serializers.CharField(
+        source="installable.entry.version",
+        allow_null=True,
+        help_text="The newest stable version the source has not revoked; null when it revoked "
+        "them all.",
+    )
+    release = StoreReleaseSerializer(
+        help_text="The installable version; the newest stable one (revoked) when none is."
+    )
+    versions = StoreVersionSerializer(source="releases", many=True)
+    update = StoreUpdateSerializer(
+        allow_null=True,
+        help_text="For a SuperAdmin, the newer version this source offers for the plugin "
+        "installed from it; null otherwise, and for everyone else.",
+    )
+
+    def get_icon_url(self, page: StorePluginPage) -> str | None:
+        return market_media_url(page.icon.sha256) if page.icon is not None else None
+
+    @extend_schema_field(StoreInstalledSerializer(allow_null=True))
+    def get_installed(self, page: StorePluginPage) -> dict | None:
+        return _installed(page.listing)
+
+    @extend_schema_field(
+        serializers.ChoiceField(
+            choices=[ORGANIZATION_STATUS_ADDED, ORGANIZATION_STATUS_NOT_ADDED], allow_null=True
+        )
+    )
+    def get_organization_status(self, page: StorePluginPage) -> str | None:
+        return _organization_status(page.listing)
+
+    @extend_schema_field(StoreScreenshotSerializer(many=True))
+    def get_screenshots(self, page: StorePluginPage) -> list[dict]:
+        """The stored screenshots, in the market's order; one not stored is left out."""
+        return [
+            {"url": market_media_url(screenshot.sha256), "caption": screenshot.caption}
+            for screenshot in page.screenshots
+        ]

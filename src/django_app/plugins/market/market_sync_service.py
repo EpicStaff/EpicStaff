@@ -1,5 +1,7 @@
-"""Syncing a market source: read its three files, verify them with the pinned keys, store."""
+"""Syncing a market source: read its three files, verify them with the pinned keys, store; then
+download the images the listings name that are not stored yet."""
 
+import time
 from dataclasses import dataclass
 
 from django.db import transaction
@@ -15,11 +17,13 @@ from epicstaff_plugin.contracts.market import (
 from epicstaff_plugin.market_signing import MarketFileError, Verified, read_market_file
 from epicstaff_plugin.problems import Problem
 from epicstaff_plugin.signing import PublicKey
+from utils.logger import logger
 
 from plugins.audit import log_market_sync
 from plugins.development.development_mode import development_mode_on
 from plugins.exceptions import MarketError, source_not_found
 from plugins.market.market_fetcher import MarketFetcher
+from plugins.market.market_media_service import MEDIA_REFRESH_ERRORS, MarketMediaService
 from plugins.market.market_url import MarketUrl
 from plugins.models import (
     MarketFailureCode,
@@ -30,13 +34,20 @@ from plugins.models import (
 )
 from plugins.models.market import MAX_SYNC_ERROR_MESSAGE_LENGTH
 
+# A sync answers within this, counted from its start, so the request stays under the 60 seconds
+# nginx waits for `/api/` by default: the three files take at most OPERATION_DEADLINE_SECONDS,
+# and the images get what is left, at most MAX_MEDIA_SECONDS_PER_SYNC.
+SYNC_CEILING_SECONDS = 50.0
+MAX_MEDIA_SECONDS_PER_SYNC = 10.0
+
 
 @dataclass(frozen=True)
 class AcceptedMarket:
     """A market's three files, each verified with a pinned key and consistent with each other.
 
     `index` holds only the entries this EpicStaff can read; `skipped_entry_count` counts the ones
-    left out, and `skipped_entries` details the first of them.
+    left out, and `skipped_entries` details the first of them. `dropped_image_count` counts the
+    icon and screenshot references left out of plugins that are listed without them.
     """
 
     market: MarketDocument
@@ -44,13 +55,22 @@ class AcceptedMarket:
     skipped_entry_count: int
     skipped_entries: tuple[SkippedIndexEntry, ...]
     revocations: RevocationList
+    dropped_image_count: int = 0
 
 
 class MarketSyncService:
     """Replace a source's listings with what its market publishes now, if it all verifies.
 
     Takes no request, so a periodic job can run it as well as the SuperAdmin's Sync now.
+
+    Args:
+        media: Downloads the listings' images after a good sync.
+        clock: What `SYNC_CEILING_SECONDS` is counted on.
     """
+
+    def __init__(self, media: MarketMediaService | None = None, clock=time.monotonic):
+        self._media = media or MarketMediaService()
+        self._clock = clock
 
     def sync(self, source: MarketSource, actor) -> None:
         """Sync `source` and record the outcome on it.
@@ -69,10 +89,14 @@ class MarketSyncService:
         Any failure is recorded as the source's `failing` status and code, its listings and
         last good files untouched; it is not raised. The network reads happen before any
         transaction, so a slow market holds no lock.
+        After a good sync, the images the listings name that are not stored yet are downloaded
+        in the time left (`MarketMediaService.fetch_missing`), and the images no listing names
+        any more are deleted. An image that fails never fails the sync.
 
         Raises:
             MarketError: `market_source_not_found`: the source was removed during the sync.
         """
+        started = self._clock()
         attempted_at = timezone.now()
         try:
             accepted = self._fetch_and_verify(source)
@@ -86,6 +110,35 @@ class MarketSyncService:
             if failure.failure_code != MarketFailureCode.ROLLED_BACK:
                 raise
             self._record_failure(source, failure, attempted_at, actor)
+            return
+        self._refresh_media(source, started)
+
+    def _refresh_media(self, source: MarketSource, started: float) -> None:
+        seconds = min(MAX_MEDIA_SECONDS_PER_SYNC, SYNC_CEILING_SECONDS - (self._clock() - started))
+        # The listings are committed and the sync is recorded as good: an image is extra, so a
+        # failure of the bucket, the database or the source's address must not turn the answer
+        # into an error. What was not downloaded is tried again by the next sync; cleanup runs
+        # whether the downloads failed or not.
+        if seconds > 0:
+            try:
+                run = self._media.fetch_missing(source, seconds)
+            except MEDIA_REFRESH_ERRORS:
+                logger.exception(
+                    "Market source {}: downloading the listings' images failed", source.pk
+                )
+            else:
+                if run.stored or run.refused or run.left:
+                    logger.info(
+                        "Market source {}: {} images stored, {} refused, {} left for the next sync",
+                        source.pk,
+                        run.stored,
+                        run.refused,
+                        run.left,
+                    )
+        try:
+            self._media.collect_unreferenced()
+        except MEDIA_REFRESH_ERRORS:
+            logger.exception("Market source {}: deleting unused images failed", source.pk)
 
     def _fetch_and_verify(self, source: MarketSource) -> AcceptedMarket:
         # Parsed again rather than trusted as stored: a plain http source stops syncing once
@@ -153,6 +206,14 @@ class MarketSyncService:
             previous_name=previous_name,
             name=accepted.market.name,
         )
+        if accepted.dropped_image_count:
+            logger.warning(
+                "Market source {} ({}): {} image references left out, as this EpicStaff cannot "
+                "use them; their plugins are listed without them",
+                source.pk,
+                accepted.market.name,
+                accepted.dropped_image_count,
+            )
 
     def _record_failure(self, source: MarketSource, failure: MarketError, attempted_at, actor):
         message = failure.describe()[:MAX_SYNC_ERROR_MESSAGE_LENGTH]
@@ -212,6 +273,7 @@ def verify_index_and_revocations(
         skipped_entry_count=verified_index.skipped_entry_count,
         skipped_entries=verified_index.skipped_entries,
         revocations=revocations,
+        dropped_image_count=verified_index.dropped_image_count,
     )
 
 

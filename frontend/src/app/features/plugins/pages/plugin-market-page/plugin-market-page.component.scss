@@ -11,11 +11,30 @@
     flex-shrink: 0;
 }
 
-// Each tab scrolls its own table rows; the content itself doesn't scroll.
+// The Sources tab scrolls its own table rows; the content itself doesn't scroll.
 .market__content {
     display: flex;
     flex-direction: column;
     flex: 1;
     min-height: 0;
     overflow: hidden;
+}
+
+// At the end of the tab strip: it leaves this page for the Store, so it reads as a link, not a tab.
+.market__store-link {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-sm);
+    padding: var(--space-sm);
+    color: var(--accent-color);
+    text-decoration: none;
+
+    &:is(:hover, :focus-visible) {
+        color: var(--accent-color-hover);
+    }
+
+    i {
+        font-size: 1.125rem;
+        line-height: 1;
+    }
 }

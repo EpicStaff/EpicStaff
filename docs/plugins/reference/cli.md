@@ -27,7 +27,8 @@ own virtual environment, where your backend's lock is installed
 | [`schema`](#epicstaff-plugin-schema) | Writes the manifest's JSON Schema |
 | [`market init`](#epicstaff-plugin-market-init) | Creates a market folder signed with your key |
 | [`market add`](#epicstaff-plugin-market-add) | Publishes a package in a market, re-signed with the market's key |
-| [`market check`](#epicstaff-plugin-market-check) | Checks a market folder as EpicStaff would, packages included |
+| [`market listing`](#epicstaff-plugin-market-listing) | Sets what the Store shows about a listed plugin: description, links, icon and screenshots |
+| [`market check`](#epicstaff-plugin-market-check) | Checks a market folder as EpicStaff would, packages and images included |
 | [`market schema`](#epicstaff-plugin-market-schema) | Writes the JSON Schemas of the market files |
 | [`dev`](#epicstaff-plugin-dev) | Runs your plugin's backend on your machine, for an EpicStaff in development mode |
 
@@ -238,8 +239,11 @@ It reads the package with the rules EpicStaff applies at upload, writes it to
 `packages/<id>/<version>.esplugin` signed with the market's key, lists the version in
 `index.json` with what the manifest says and the written file's SHA-256 and size, raises the
 index's sequence by one, sets its `revocations_sequence` to the sequence of the folder's
-`revocations.json`, and sets a new `generated_at` and `expires_at`. The plugin's name,
-description and publisher are taken from the manifest when this is its newest version. It prints
+`revocations.json`, and sets a new `generated_at` and `expires_at`. The plugin's name and
+publisher are taken from the manifest when this is its newest version, and so is its
+description, unless the listed description differs from the previous newest version's manifest:
+a Markdown description set with [`market listing`](#epicstaff-plugin-market-listing) stays. It
+prints
 `added <id> <version> as <path> (index sequence <n>)`, `key id: <key id>` and
 `fingerprint: <fingerprint>`.
 
@@ -247,6 +251,47 @@ Nothing is written when it refuses: a version already listed (build metadata asi
 file already there, or an index that names a newer `revocations.json` than the folder holds is
 exit `2`; a package that breaks a rule or declares more than 100 `access`
 resource types, or options the index refuses, are `loc: message` lines, exit `1`.
+
+## `epicstaff-plugin market listing`
+
+Usage: `epicstaff-plugin market listing <directory> <plugin> --key <secret key> [--summary <text>] [--description <file>] [--data-disclosure <file>] [--category <slug>]... [--tag <slug>]... [--homepage <url>] [--support-url <url>] [--privacy-policy-url <url>] [--repository <url>] [--icon <file>] [--screenshot <file> [<caption>]]... [--clear <field>]... [--valid-for-days <days>]`
+
+| Argument | Meaning |
+|---|---|
+| `<directory>` | The market folder. Exit `2` when it is not a market |
+| `<plugin>` | The id of a plugin the market lists. Exit `2` when it lists no version of it yet: publish one with [`market add`](#epicstaff-plugin-market-add) first |
+| `--key <secret key>` | Required. An active signing key of the market (exit `2` otherwise) |
+| `--summary <text>` | One line for the Store, 1–160 characters |
+| `--description <file>` | A UTF-8 Markdown file describing the plugin, at most 20000 characters |
+| `--data-disclosure <file>` | A UTF-8 Markdown file saying what data the plugin sends where, at most 5000 characters |
+| `--category <slug>` | A category, repeated for each, at most 5. Replaces the listed categories |
+| `--tag <slug>` | A tag, repeated for each, at most 20. Replaces the listed tags |
+| `--homepage <url>`, `--support-url <url>`, `--privacy-policy-url <url>`, `--repository <url>` | The plugin's web page, where its users get help, its privacy policy and its repository, each an `https://` URL |
+| `--icon <file>` | A PNG or SVG file of at most 64 KiB. An SVG must be inert, as a package icon must ([Manifest](manifest.md)) |
+| `--screenshot <file> [<caption>]` | A PNG, JPEG or WebP file of at most 1 MiB, and an optional caption of 1–160 characters on one line. Repeat it for each screenshot, at most 10, in the order the Store shows them. Replaces the listed screenshots |
+| `--clear <field>` | Removes a field from the listing, repeated for each: `description`, `data_disclosure`, `categories`, `tags`, `homepage`, `support_url`, `privacy_policy_url`, `repository`, `icon` or `screenshots`. A field both given and cleared is exit `2` |
+| `--valid-for-days <days>` | Days until the index expires, 1–365. Default `30` |
+
+```bash
+epicstaff-plugin market listing acme-market weather --key ~/keys/acme-market.key --description DESCRIPTION.md --category productivity --icon icon.svg --screenshot forecast.png "The week ahead" --screenshot radar.webp
+```
+
+A field you do not give keeps what the listing holds. Each image is checked as EpicStaff checks
+it when it syncs ([Images](market-protocol.md#images)): its extension, its size, and that its
+first bytes are the format the extension names. It is then copied to
+`packages/<plugin>/media/<sha256><extension>`, with the extension in lower case, and named in the
+index by path, SHA-256 and size; an image the folder already holds under that name is not copied
+again. Images the listing no longer names stay in the folder. The index's sequence goes up by one,
+its `revocations_sequence` becomes the sequence of the folder's `revocations.json`, and it gets a
+new `generated_at` and `expires_at`. It prints `copied <path>` for each image written, then
+`updated the listing of <plugin> (index sequence <n>)`, `key id: <key id>` and
+`fingerprint: <fingerprint>`.
+
+Nothing is written when it refuses. An image that is missing, of a format its kind does not
+allow, over its cap or not the format its extension names, a field both given and cleared, or
+an index that names a newer `revocations.json` than the folder holds is exit `2`. A value the
+index refuses (a category that is not a slug, an `http://` URL, a caption on two lines) is
+printed as `loc: message` lines, exit `1`.
 
 ## `epicstaff-plugin market check`
 
@@ -262,18 +307,20 @@ epicstaff-plugin market check acme-market --public-key RWRF8uMkJwWxQWjHvGCM65zBN
 ```
 
 It checks the three files and their signatures as EpicStaff does on a sync
-([What EpicStaff checks](market-protocol.md#what-epicstaff-checks)), and every package the index
+([What EpicStaff checks](market-protocol.md#what-epicstaff-checks)), every package the index
 lists: present, with the listed SHA-256 and size, the listed plugin and version, and signed with a
-market key. A `revocations.json` older than the index's `revocations_sequence` is a problem, as
-EpicStaff refuses it. It is stricter than a sync in two ways: an index entry this SDK cannot
-read, which EpicStaff would skip ([Versioning](market-protocol.md#versioning)), is a problem, and
-so is an index whose `revocations_sequence` is lower than the folder's `revocations.json`: it was
-signed before the current revocations.
+market key, and every image the index lists: present, with the listed SHA-256 and size, and
+following the [image rules](market-protocol.md#images). A `revocations.json` older than the index's `revocations_sequence` is a problem, as
+EpicStaff refuses it. It is stricter than a sync in three ways: an index entry this SDK cannot
+read, which EpicStaff would skip ([Versioning](market-protocol.md#versioning)), is a problem; so
+is an image reference it cannot use, which EpicStaff would leave out
+([Images](market-protocol.md#images)); and so is an index whose `revocations_sequence` is lower
+than the folder's `revocations.json`: it was signed before the current revocations.
 
 | Output | Exit | Meaning |
 |---|---|---|
 | `valid: market '<name>', index sequence <n> (<p> plugins, <v> versions), revocations sequence <m>`, `key id: <key id>`, `fingerprint: <fingerprint>` | `0` | Every check passed; the key is the one that signed `market.json` |
-| `invalid`, then `loc: message` lines | `1` | A check failed. `loc` is a file (`index.json.minisig` for its signature), a rule in a file (`index.plugins[0].summary`), or a package's path |
+| `invalid`, then `loc: message` lines | `1` | A check failed. `loc` is a file (`index.json.minisig` for its signature), a rule in a file (`index.plugins[0].summary`), or a package's or an image's path |
 
 ## `epicstaff-plugin market schema`
 

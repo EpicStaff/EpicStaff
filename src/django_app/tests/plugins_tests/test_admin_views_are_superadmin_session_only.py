@@ -34,9 +34,15 @@ def test_the_market_views_are_among_the_admin_views_checked():
         "api/admin/plugin-market-sources/preview/",
         "api/admin/plugin-market-sources/<int:source_id>/",
         "api/admin/plugin-market-sources/<int:source_id>/sync/",
-        "api/admin/plugin-store/",
         "api/admin/plugin-store/install/",
     } <= routes
+
+
+def test_the_store_list_is_no_admin_route():
+    routes = {view.route for view in drf_views()}
+
+    assert "api/admin/plugin-store/" not in routes
+    assert "api/plugin-store/" in routes
 
 
 def test_every_exemption_names_a_routed_admin_view():

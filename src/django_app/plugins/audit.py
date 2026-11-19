@@ -700,16 +700,20 @@ def log_market_install(
     index_sequence: int | None,
     sha256: str,
     url: str,
+    upgrade_from: str | None,
 ) -> None:
     """Log a package downloaded from a market source and put up for review: who, from which
-    source and index, which package; then its SHA-256, then the URL it was downloaded from."""
+    source and index, which package, and the installed version it would upgrade (`none` for a
+    first install); then its SHA-256, then the URL it was downloaded from."""
     logger.info(
         "plugins.market.installed actor={actor} source={source_id} plugin={plugin} "
-        "version={version} package={package_id} index_sequence={index_sequence}",
+        "version={version} upgrade_from={upgrade_from} package={package_id} "
+        "index_sequence={index_sequence}",
         actor=actor_label(actor),
         source_id=source_id,
         plugin=plugin,
         version=version,
+        upgrade_from=upgrade_from or "none",
         package_id=package_id,
         index_sequence=index_sequence,
     )

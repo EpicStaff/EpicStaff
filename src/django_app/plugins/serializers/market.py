@@ -1,10 +1,10 @@
-"""Market sources and the plugin store, as the SuperAdmin's pages show them.
+"""Market sources, and the request that installs from the Store, as the SuperAdmin's pages show
+them.
 
 A key's fingerprint is always computed from the key through the SDK, never stored, so the
 fingerprint EpicStaff shows is the one `epicstaff-plugin` prints.
 """
 
-from drf_spectacular.utils import extend_schema_field
 from epicstaff_plugin.contracts.manifest import Identifier, Version
 from epicstaff_plugin.contracts.market import PUBLIC_KEY_PATTERN
 from epicstaff_plugin.market_signing import MAX_PROBLEMS_PER_ENTRY
@@ -12,7 +12,7 @@ from epicstaff_plugin.signing import PublicKey, SignatureFormatError
 from pydantic import TypeAdapter, ValidationError
 from rest_framework import serializers
 
-from plugins.models import MarketFailureCode, MarketSyncStatus, PluginState
+from plugins.models import MarketFailureCode, MarketSyncStatus
 from plugins.models.market import MAX_STORED_SKIPPED_ENTRIES
 from plugins.serializers.common import UserRefSerializer
 
@@ -144,50 +144,6 @@ class MarketSourceSerializer(serializers.Serializer):
     )
     created_at = serializers.DateTimeField()
     created_by = UserRefSerializer(allow_null=True)
-
-
-class StoreListingSourceSerializer(serializers.Serializer):
-    id = serializers.IntegerField()
-    name = serializers.CharField()
-
-
-class StoreListingInstalledSerializer(serializers.Serializer):
-    version = serializers.CharField(help_text="The installed (approved) version.")
-    market_source_id = serializers.IntegerField(
-        allow_null=True,
-        help_text="The source the plugin is bound to; null when it was installed from an upload "
-        "or its source was removed.",
-    )
-    state = serializers.ChoiceField(
-        choices=PluginState.choices,
-        help_text="The plugin's state. `uninstalling`: uninstalled, its data kept until it is "
-        "deleted, and it can be reinstalled; `purging`: being deleted. Either way the identifier "
-        "is still taken, so it cannot be installed from the Store.",
-    )
-
-
-class StoreListingSerializer(serializers.Serializer):
-    """A plugin a source lists, at its highest stable version; a row of
-    `MarketListing.objects.store_listings()`."""
-
-    source = StoreListingSourceSerializer()
-    plugin_identifier = serializers.CharField()
-    name = serializers.CharField()
-    summary = serializers.CharField()
-    version = serializers.CharField(source="latest_stable_version")
-    installed = serializers.SerializerMethodField()
-
-    @extend_schema_field(StoreListingInstalledSerializer(allow_null=True))
-    def get_installed(self, listing) -> dict | None:
-        """The plugin with this identifier as installed here, from any origin; null unless a
-        version of it was approved."""
-        if listing.installed_version is None:
-            return None
-        return {
-            "version": listing.installed_version,
-            "market_source_id": listing.installed_market_source_id,
-            "state": listing.installed_state,
-        }
 
 
 _IDENTIFIER = TypeAdapter(Identifier)

@@ -7,7 +7,8 @@ must be on ([Enable the plugin platform](enable-plugins.md)).
 
 Market sources are deployment-wide, like installed plugins: every SuperAdmin sees the same ones,
 and organizations do not have their own. Only SuperAdmins see or change them, and only signed in
-to EpicStaff: API keys are refused, a SuperAdmin's included.
+to EpicStaff: API keys are refused, a SuperAdmin's included. Everyone in an organization can
+browse what the sources list ([Browse the Store](#browse-the-store)); only a SuperAdmin installs.
 
 ## Before you add a market
 
@@ -37,8 +38,8 @@ with the same id, but not one with the same fingerprint. A market operator gets 
    list, checks them with that key, and remembers how recent they are: every later sync must be
    at least as recent. If either is refused, nothing is saved.
 
-Then sync the source to load its listing. The **Store** tab lists the plugins of every source:
-their name, latest stable version and source.
+Then sync the source to load its listing. The [Store](#browse-the-store) lists the plugins of
+every source.
 
 ### Private markets
 
@@ -103,10 +104,52 @@ fixes it ([Versioning](../reference/market-protocol.md#versioning)).
 Not yet: a revoked release you already installed isn't marked, and an expired source isn't marked
 stale or announced. A later version of EpicStaff is planned to do both.
 
+## Browse the Store
+
+The **Plugin store** lists the plugins of every source. Members find it through **Browse
+plugins** in the Apps list; SuperAdmins also from **Plugin market**, next to **Sources**.
+
+**Who may browse.** Everyone signed in to EpicStaff who belongs to an organization: Viewers,
+Members and Org Admins, and SuperAdmins, also outside any organization. The catalogue is the same
+for everyone. The only thing that depends on who looks is whether the plugin is added to the
+organization they are working in; nobody sees another organization's plugins. API keys, a
+SuperAdmin's included, and plugins' own credentials are refused: the Store is a page for people.
+Only a SuperAdmin sees **Install**.
+
+**What it shows.** Search by name, summary, plugin id or publisher; filter by source, category,
+**Installed** (installed on this deployment from that source) and **In my organization** (added
+to the organization you are working in). A plugin installed from an upload is not shown as
+installed in the Store, since it did not come from a source. Each plugin has a page with its
+description, screenshots, what it asks for in plain words (permissions, access to EpicStaff,
+outbound hosts, a database of its own), the review warnings, the market's checks and review, the
+commit it was built from, its stable versions with their changelogs (revoked versions marked),
+what data it sends where, and its links. Beta versions are not shown. Market text is shown with
+the rules in [What the Store shows](../reference/market-protocol.md#what-the-store-shows): no raw
+HTML, no images inside the text, links only to `https://` and `mailto:` addresses, opening in a
+new tab.
+
+**Images.** Icons and screenshots are downloaded after each sync and served from EpicStaff
+itself, never loaded from the market by someone browsing. EpicStaff keeps an image only when it
+is the exact size and SHA-256 the signed index lists and follows the [image
+rules](../reference/market-protocol.md#images): an icon is a PNG or an inert SVG of at most
+64 KiB; a screenshot a PNG, JPEG or WebP of at most 1 MiB, at most 10 per plugin. A sync spends at
+most 10 seconds on images, 32 MiB and 200 files, and EpicStaff stores at most 256 MiB of images per
+source; the next sync downloads the rest. An image that fails is skipped and logged as a warning,
+never fails the sync, and is retried at most once a day; until then the Store shows a placeholder
+icon or leaves the screenshot out. An image the market describes in a way this version of
+EpicStaff does not know, a newer format for example, is left out the same way, and the plugin is
+still listed. A stored image is reachable without signing in by its address,
+which contains its SHA-256 ([Accepted
+risks](../explanation/accepted-risks.md#store-images-are-reachable-by-their-hash)).
+
+**When a market is down.** Browsing reads only what EpicStaff stored at the last good sync, so
+the Store, the plugin pages and the images keep working while a market cannot be reached.
+Installing needs the market, since the package is downloaded then.
+
 ## Install a plugin from the Store
 
-The **Store** tab shows, for each plugin, whether it is installed, and otherwise an **Install**
-button for its latest stable version. Choosing it downloads the package from the source and, when
+A SuperAdmin sees, for each plugin in the Store, whether it is installed, and otherwise an
+**Install** button for its latest stable version. Choosing it downloads the package from the source and, when
 every check passes, opens the same review as an uploaded package: what the plugin asks for, its
 signature, and the source it comes from. Approving and rejecting it work as for an upload. The
 Store runs one install at a time.
@@ -144,15 +187,68 @@ source waiting for review is replaced, as a new upload replaces one.
 When you approve, the signature is checked again with the keys the source pins at that moment.
 If the key that signed the package is no longer pinned, approving is refused with
 `market_package_untrusted`; if the source was removed in the meantime, with
-`market_source_removed`. Reject the package.
+`market_source_removed`. Approving an update also checks again that the package comes from the
+source the plugin is bound to (`plugin_identifier_taken` if not). Reject the package.
 
 ### The source a plugin is bound to
 
 An approved plugin remembers the source it was installed from. The review and the plugin's page
-show it. Updating a plugin from its market comes in a later version of EpicStaff. Until then a
-plugin installed from a source cannot be changed by uploading a package (`plugin_bound_to_market`):
-to install another version, [delete the plugin](../explanation/lifecycle.md#deleting-a-plugin),
+show it. From then on it is updated from that source only, signed with that source's keys
+([Update a plugin from its source](#update-a-plugin-from-its-source)).
+
+Uploading a package of it is refused with `plugin_bound_to_market`, since an upload would bypass
+both the source and its key. While the source exists, the message says to update the plugin from
+its market source on the plugin's page.
+
+When the source is removed, the plugin keeps running and shows **Source removed: updates
+unavailable**. It is not offered updates from any source, and adding a source with the same
+address again does not bind it again: whoever holds that address later, a new owner of an
+expired domain for example, would otherwise become the plugin's update channel. An upload is
+still refused, and the message says the source was removed, so the plugin cannot be updated. To
+move it to another version, [delete it permanently](../explanation/lifecycle.md#deleting-a-plugin),
 which also deletes its data, and install it again.
+
+## Update a plugin from its source
+
+**When an update is offered.** The plugins list marks a plugin **Update available** with the
+version, and its page shows **Version X is available from** the source, with **Review update**,
+when all of these hold:
+
+- the plugin is installed from a source that still exists;
+- that source's listing of the plugin is listed and has a stable version;
+- one of its stable versions is newer than the installed version, or than the version an upgrade
+  in progress moves to (SemVer order, build metadata aside: `0.1.0+2` is not newer than
+  `0.1.0`), and the source has not revoked it.
+
+The newest such version is offered. A revoked version is never offered: if the newest is
+revoked, the next newer one that is not is offered, or none. Beta versions are not offered, nor
+is anything for a plugin the source no longer lists. Only the bound source is read: another
+source listing the same plugin id with a higher version offers nothing, and installing from it is
+refused with `plugin_identifier_taken`.
+
+**Installing it.** **Review update** installs that version from the source exactly as a first
+install does ([What is checked before the review](#what-is-checked-before-the-review)), and
+opens the upgrade review of an uploaded new version: what the plugin asks for beyond the
+installed version (new access, outbound hosts and public paths) is marked there and must be
+acknowledged before you approve. The package must be signed with a key the bound source pins;
+keys in `PLUGINS_TRUSTED_SIGNING_KEYS` do not count. A version that is not newer is refused with
+`plugin_version_not_newer` before anything is downloaded.
+
+The button is disabled, with the reason, when the source's index has expired, when an upgrade is
+in progress, or when a version already waits for review. **The index must not have expired**: an
+expired index still shows the update, marked as expired, but installing it is refused with
+`market_index_expired` until a sync accepts a fresh index.
+
+**Approving it** checks again that the package comes from the plugin's source, with the keys the
+source pins at that moment and its revocations: a version revoked since the download is refused
+(`market_release_revoked`), one whose key is no longer pinned too (`market_package_untrusted`),
+and so is one whose source was removed (`market_source_removed`). Then the upgrade runs as for an
+uploaded new version: the plugin's database is backed up before its migrations, and the plugin's
+`upgrade` hook runs.
+
+**Every organization moves to the new version.** A deployment runs one version of a plugin, so
+the update applies to every organization that has the plugin added, at once. The plugin stays
+bound to the same source.
 
 ### How long a download may take
 
@@ -165,8 +261,10 @@ keeps one of EpicStaff's API workers busy for as long as it runs.
 
 ## Remove it
 
-Removing a source deletes it, its pinned key and its listing. Plugins already installed from it
-stay installed and keep running; they still show the source's address, marked as removed. A
+Removing a source deletes it, its pinned key, its listing and the images no other source's
+listing uses. Plugins already installed from it stay installed and keep running; they still show
+the source's address, marked as removed, and get no more updates ([The source a plugin is bound
+to](#the-source-a-plugin-is-bound-to)). A
 package from the source still waiting for review can no longer be approved
 (`market_source_removed`): reject it. A source removed while one of its packages downloads ends
 that install with `market_source_not_found`, and nothing is stored.
@@ -174,8 +272,9 @@ that install with `market_source_not_found`, and nothing is stored.
 ## What EpicStaff fetches, and from where
 
 EpicStaff fetches the three JSON files and their signatures from the market's address (two files
-when you check a market before adding it, six when you add it and on a sync), and one package for each install from
-the Store. It fetches only from addresses on the public internet: an address that resolves to a
+when you check a market before adding it, six when you add it and on a sync), the images of the
+listing after a sync ([Browse the Store](#browse-the-store)), and one package for each install or
+update from the Store. It fetches only from addresses on the public internet: an address that resolves to a
 loopback, private or link-local network is refused, as is plain HTTP. It follows no redirect,
 refuses a compressed answer, and uses no proxy from its environment, so a deployment that reaches
 the internet only through a proxy cannot use markets yet.

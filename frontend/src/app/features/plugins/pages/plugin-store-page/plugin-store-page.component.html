@@ -1,169 +1,189 @@
-<div class="toolbar">
-    <span class="count-label">{{ countLabel() }}</span>
-    <!-- Always in the page, empty while nothing downloads, so its text is read out when it appears. -->
-    <span
-        class="store__status text-body-small"
-        role="status"
-        appTooltipOnOverflow
-        [matTooltip]="installStatus()"
-        >{{ installStatus() }}</span
-    >
-</div>
+<div class="store-page">
+    <header class="header">
+        <div class="header-titles">
+            <h1 class="title">Plugin store</h1>
+        </div>
+    </header>
 
-@if (awaitingReview(); as pending) {
-    <p class="store__notice text-body">
-        {{ pending.name }} {{ pending.version }} waits for review.
-        <a
-            class="store__link"
-            [routerLink]="[pluginsRoute, pending.plugin_identifier]"
-            >Review it on its page in Plugins</a
-        >, without downloading it again.
-    </p>
-}
+    <div class="store">
+        <div
+            class="store__filters"
+            role="search"
+            aria-label="Find plugins"
+        >
+            <app-search
+                class="store__search"
+                appearance="toolbar"
+                iconSize="16px"
+                placeholder="Search plugins"
+                ariaLabel="Search plugins"
+                hint="Name, summary, plugin id or publisher"
+                [(searchTerm)]="searchText"
+            />
+            <app-select
+                appearance="toolbar"
+                tooltip="Source"
+                placeholder="All sources"
+                [items]="sourceItems()"
+                [selectedValue]="source()"
+                (changed)="onSourceChange($event)"
+            />
+            <app-select
+                appearance="toolbar"
+                tooltip="Category"
+                placeholder="All categories"
+                [items]="categoryItems()"
+                [selectedValue]="category()"
+                (changed)="onCategoryChange($event)"
+            />
+            <label class="store__toggle text-body">
+                <app-checkbox
+                    [checked]="installedOnly()"
+                    (changed)="installedOnly.set($event)"
+                />
+                <span>Installed</span>
+            </label>
+            @if (hasOrganization()) {
+                <label class="store__toggle text-body">
+                    <app-checkbox
+                        [checked]="inMyOrgOnly()"
+                        (changed)="inMyOrgOnly.set($event)"
+                    />
+                    <span>In my organization</span>
+                </label>
+            }
+        </div>
 
-@if (installError(); as failure) {
-    <div
-        class="store__install-error text-body"
-        role="alert"
-    >
-        <span>{{ failure.message }}</span>
-        @if (failure.items.length > 0) {
-            <ul class="store__install-error-items">
-                @for (item of failure.items; track $index) {
-                    <li>
-                        <code>{{ item.loc }}</code
-                        >: {{ item.message }}
+        <div class="store__summary">
+            <span class="store__count text-body-small">{{ countLabel() }}</span>
+            <!-- Always in the page, empty while nothing downloads, so its text is read out when it appears. -->
+            <span
+                class="store__status text-body-small"
+                role="status"
+                appTooltipOnOverflow
+                [matTooltip]="flow.installStatus()"
+                >{{ flow.installStatus() }}</span
+            >
+        </div>
+
+        <app-plugin-store-install-feedback />
+
+        @if (loadError(); as message) {
+            <div
+                class="store__error text-body"
+                role="alert"
+            >
+                <span>{{ message }}</span>
+                <app-button
+                    type="outline-primary"
+                    mod="small"
+                    (click)="retry()"
+                >
+                    Retry
+                </app-button>
+            </div>
+        }
+
+        @if (isLoading() && cards().length === 0) {
+            <app-loading-spinner size="sm" />
+        } @else if (cards().length > 0) {
+            <ul
+                class="store__grid"
+                aria-label="Plugins"
+                [attr.aria-busy]="isLoading()"
+            >
+                @for (card of cards(); track card.key) {
+                    <li class="store-card">
+                        <app-plugin-icon
+                            [src]="card.iconUrl"
+                            size="40px"
+                        />
+                        <div class="store-card__body">
+                            <h2 class="store-card__name text-body-bold">
+                                <!-- Stretched over the whole card, under its action, so the card opens the page. -->
+                                <a
+                                    class="store-card__link"
+                                    [routerLink]="card.link"
+                                    [state]="cardLinkState()"
+                                    >{{ card.listing.name }}</a
+                                >
+                            </h2>
+                            <p class="store-card__meta text-body-small">
+                                <!-- No overflow tooltips: the stretched link covers the card; its page shows them whole. -->
+                                <span class="store-card__meta-part">{{ card.listing.publisher_name }}</span>
+                                <span class="store-card__separator"> · </span>
+                                <span class="store-card__meta-part store-card__source">{{
+                                    card.listing.source.name
+                                }}</span>
+                                <span class="store-card__separator"> · </span>
+                                <span class="store-card__version">{{ card.listing.version }}</span>
+                            </p>
+                            @if (card.listing.summary) {
+                                <p class="store-card__summary text-body-small">{{ card.listing.summary }}</p>
+                            }
+                            <div class="store-card__footer">
+                                <div class="store-card__badges">
+                                    @if (card.installedLabel; as label) {
+                                        <app-plugin-badge [label]="label" />
+                                    }
+                                    @if (card.isInMyOrg) {
+                                        <app-plugin-badge
+                                            label="In my organization"
+                                            tone="success"
+                                        />
+                                    }
+                                </div>
+                                @if (canInstall()) {
+                                    <app-plugin-store-install-action
+                                        class="store-card__action"
+                                        [target]="card.listing"
+                                        [installed]="card.listing.installed"
+                                        (installRequested)="install(card.listing)"
+                                    />
+                                }
+                            </div>
+                        </div>
                     </li>
                 }
             </ul>
-        }
-    </div>
-}
-
-@if (loadError(); as message) {
-    <div
-        class="store__error text-body"
-        role="alert"
-    >
-        <span>{{ message }}</span>
-        <app-button
-            type="outline-primary"
-            mod="small"
-            (click)="retry()"
-        >
-            Retry
-        </app-button>
-    </div>
-}
-
-<app-table
-    class="store__table"
-    [columns]="columns"
-    [data]="rows()"
-    rowId="id"
->
-    <ng-template
-        appTableCell="name"
-        let-row
-    >
-        @if (listingOf(row); as listing) {
-            <div class="store__plugin">
-                <span
-                    class="store__text store__text--strong"
-                    appTooltipOnOverflow
-                    [matTooltip]="listing.name"
-                >
-                    {{ listing.name }}
-                </span>
-                @if (listing.summary) {
-                    <span
-                        class="store__text store__text--muted"
-                        appTooltipOnOverflow
-                        [matTooltip]="listing.summary"
-                    >
-                        {{ listing.summary }}
-                    </span>
-                }
-            </div>
-        }
-    </ng-template>
-    <ng-template
-        appTableCell="version"
-        let-row
-    >
-        @if (listingOf(row); as listing) {
-            <span class="store__text store__version">{{ listing.version }}</span>
-        }
-    </ng-template>
-    <ng-template
-        appTableCell="source"
-        let-row
-    >
-        @if (listingOf(row); as listing) {
-            <span
-                class="store__text store__source"
-                appTooltipOnOverflow
-                [matTooltip]="listing.source.name"
-            >
-                {{ listing.source.name }}
-            </span>
-        }
-    </ng-template>
-    <ng-template
-        appTableCell="action"
-        let-row
-    >
-        @if (listingOf(row); as listing) {
-            <div class="store__action">
-                @if (installedOf(listing); as installed) {
-                    @if (isUninstalled(installed)) {
-                        <a
-                            class="store__link store__installed"
-                            [routerLink]="[pluginsRoute, listing.plugin_identifier]"
-                            [attr.aria-label]="uninstalledLinkLabel(listing)"
-                            >Uninstalled — data kept</a
-                        >
-                    } @else {
-                        <span class="store__installed">{{ installedLabel(listing, installed) }}</span>
-                    }
-                } @else {
+        } @else if (!loadError()) {
+            <div class="store__empty">
+                @if (hasFilters()) {
+                    <h2 class="store__empty-title text-h4">No plugins match</h2>
                     <app-button
                         type="outline-primary"
                         mod="small"
-                        [ariaLabel]="installLabel(listing)"
-                        [ariaDisabled]="installing() !== null"
-                        [tooltip]="installTooltip(listing)"
-                        (click)="install(listing)"
+                        (click)="clearFilters()"
                     >
-                        {{ isInstalling(listing) ? 'Downloading…' : 'Install' }}
+                        Clear filters
                     </app-button>
+                } @else {
+                    <h2 class="store__empty-title text-h4">No plugins in the Plugin store yet</h2>
+                    @if (canInstall()) {
+                        <p class="store__empty-subtitle text-body">
+                            <a
+                                class="store__link"
+                                [routerLink]="marketSourcesUrl"
+                                >Add a market source</a
+                            >
+                            and sync it to see its plugins here.
+                        </p>
+                    } @else {
+                        <p class="store__empty-subtitle text-body">
+                            Plugins show here once a SuperAdmin adds a market source.
+                        </p>
+                    }
                 }
             </div>
         }
-    </ng-template>
 
-    <div tableEmpty>
-        @if (isLoading()) {
-            <app-loading-spinner size="sm" />
-        } @else if (!loadError()) {
-            <h4 class="store__empty-title">No plugins in the Store yet</h4>
-            <p class="store__empty-subtitle text-body">
-                <a
-                    class="store__link"
-                    routerLink="../sources"
-                    >Add a market source</a
-                >
-                and sync it to see its plugins here.
-            </p>
+        @if (count() > pageSize) {
+            <app-pagination-controls
+                [pageSize]="pageSize"
+                [totalCount]="count()"
+                [currentPage]="page()"
+                (pageChange)="onPageChange($event)"
+            />
         }
     </div>
-</app-table>
-
-@if (count() > pageSize) {
-    <app-pagination-controls
-        [pageSize]="pageSize"
-        [totalCount]="count()"
-        [currentPage]="page()"
-        (pageChange)="onPageChange($event)"
-    />
-}
+</div>

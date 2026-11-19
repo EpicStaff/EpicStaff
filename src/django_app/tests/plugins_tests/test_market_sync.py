@@ -19,16 +19,21 @@ from tests.plugins_tests.market_helpers import (  # noqa: F401
     MARKET_NAME,
     MarketFolder,
     flip_one_byte,
+    jpeg_image,
     market,
     market_key,
     market_server,
+    media_store,
+    png_image,
     revoke,
+    webp_image,
 )
+from tests.plugins_tests.package_builder import sample_manifest
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("plugins_enabled")]
 
 SOURCES_URL = "/api/admin/plugin-market-sources/"
-STORE_URL = "/api/admin/plugin-store/"
+STORE_URL = "/api/plugin-store/"
 # `market add` without --summary lists the manifest's description.
 SUMMARY = "Forecasts for the places your organization cares about."
 
@@ -119,16 +124,24 @@ def test_a_good_sync_fills_the_store_with_listed_plugins_at_their_highest_stable
             "plugin_identifier": "radar",
             "name": "Radar",
             "summary": SUMMARY,
+            "publisher_name": "EpicStaff",
+            "categories": [],
             "version": "1.0.0",
+            "icon_url": None,
             "installed": None,
+            "organization_status": None,
         },
         {
             "source": {"id": source_id, "name": MARKET_NAME},
             "plugin_identifier": "weather",
             "name": "Weather",
             "summary": SUMMARY,
+            "publisher_name": "EpicStaff",
+            "categories": [],
             "version": "0.2.0",
+            "icon_url": None,
             "installed": None,
+            "organization_status": None,
         },
     ]
     assert MarketListing.objects.count() == 4
@@ -310,6 +323,46 @@ def test_a_newer_version_replaces_the_listed_one(superadmin_client, market, sour
     listing = MarketListing.objects.get()
     assert (listing.pk, listing.latest_stable_version) == (listing_id, "0.2.0")
     assert {version["version"] for version in listing.entry["versions"]} == {"0.1.0", "0.2.0"}
+
+
+def _store_columns(plugin_identifier):
+    return MarketListing.objects.values_list(
+        "categories", "publisher_name", "icon_sha256", "screenshot_sha256s"
+    ).get(plugin_identifier=plugin_identifier)
+
+
+def test_a_sync_copies_the_categories_publisher_and_image_hashes_out_of_each_entry(
+    superadmin_client, market, source_id, media_store
+):
+    market.publish("weather", manifest=sample_manifest(id="weather", publisher={"name": "Open Skies"}))
+    market.set_listing(
+        "weather",
+        categories=("forecasts", "maps"),
+        icon=png_image("weather icon"),
+        screenshots=[jpeg_image("first"), webp_image("second")],
+    )
+    market.publish("radar", "1.0.0")
+
+    _sync(superadmin_client, source_id)
+
+    assert _store_columns("weather") == (
+        ["forecasts", "maps"],
+        "Open Skies",
+        market.image_reference("weather", "icon")["sha256"],
+        [market.image_reference("weather", "screenshot", position)["sha256"] for position in (0, 1)],
+    )
+    assert _store_columns("radar") == ([], "EpicStaff", None, [])
+
+
+def test_the_next_sync_replaces_the_copied_columns(superadmin_client, market, source_id, media_store):
+    market.publish("weather", "0.1.0")
+    market.set_listing("weather", categories=("forecasts",), icon=png_image("weather icon"))
+    _sync(superadmin_client, source_id)
+
+    market.set_listing("weather", categories=("maps",), clear=frozenset({"icon"}))
+    _sync(superadmin_client, source_id)
+
+    assert _store_columns("weather") == (["maps"], "EpicStaff", None, [])
 
 
 def test_a_market_that_stops_answering_fails_the_sync_and_keeps_the_listings(

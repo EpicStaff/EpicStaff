@@ -426,3 +426,73 @@ def test_every_list_in_the_market_files_is_capped_but_the_ones_read_entry_by_ent
     uncapped = [found for schema in market_json_schemas().values() for found in _uncapped_lists(schema)]
 
     assert sorted(uncapped) == sorted(UNCAPPED_LISTS)
+
+
+ICON = {"path": "packages/weather/media/icon.svg", "sha256": "b" * 64, "size": 100}
+SCREENSHOT = {"path": "packages/weather/media/forecast.png", "sha256": "c" * 64, "size": 100, "caption": "The forecast."}
+
+
+def _index_with_plugin(**changes):
+    document = copy.deepcopy(INDEX)
+    document["plugins"][0].update(changes)
+    return document
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("icon", {**ICON, "path": "packages/weather/media/icon.png"}),
+        ("icon", {**ICON, "size": 64 * 1024}),
+        ("screenshots", [{**SCREENSHOT, "path": f"packages/weather/media/shot{extension}"} for extension in (".png", ".jpg", ".jpeg", ".webp")]),
+        ("screenshots", [{**SCREENSHOT, "size": 1024 * 1024}]),
+        ("screenshots", [SCREENSHOT] * 10),
+    ],
+    ids=["png icon", "icon at its cap", "every screenshot format", "screenshot at its cap", "ten screenshots"],
+)
+def test_images_within_their_kind_s_rules_are_accepted(field, value):
+    plugin = MarketIndex.model_validate(_index_with_plugin(**{field: value})).plugins[0]
+
+    assert getattr(plugin, field) is not None
+
+
+@pytest.mark.parametrize(
+    ("changes", "location"),
+    [
+        ({"icon": {**ICON, "path": "packages/weather/media/icon.jpg"}}, "plugins.0.icon"),
+        ({"icon": {**ICON, "path": "packages/weather/media/icon.SVG"}}, "plugins.0.icon"),
+        ({"icon": {**ICON, "path": "packages/weather/media/icon"}}, "plugins.0.icon"),
+        ({"icon": {**ICON, "size": 64 * 1024 + 1}}, "plugins.0.icon"),
+        ({"icon": {**ICON, "size": 0}}, "plugins.0.icon.size"),
+        ({"icon": {**ICON, "path": "../icon.svg"}}, "plugins.0.icon.path"),
+        ({"icon": {**ICON, "sha256": "B" * 64}}, "plugins.0.icon.sha256"),
+        ({"icon": "packages/weather/media/icon.svg"}, "plugins.0.icon"),
+        ({"screenshots": [{**SCREENSHOT, "path": "packages/weather/media/shot.svg"}]}, "plugins.0.screenshots.0"),
+        ({"screenshots": [{**SCREENSHOT, "path": "packages/weather/media/shot.gif"}]}, "plugins.0.screenshots.0"),
+        ({"screenshots": [{**SCREENSHOT, "size": 1024 * 1024 + 1}]}, "plugins.0.screenshots.0"),
+        ({"screenshots": [{**SCREENSHOT, "path": "packages/../media/shot.png"}]}, "plugins.0.screenshots.0.path"),
+        ({"screenshots": [{**SCREENSHOT, "caption": "x" * 161}]}, "plugins.0.screenshots.0.caption"),
+        ({"screenshots": [{**SCREENSHOT, "caption": "two\nlines"}]}, "plugins.0.screenshots.0.caption"),
+        ({"screenshots": [SCREENSHOT] * 11}, "plugins.0.screenshots"),
+        ({"screenshots": ["packages/weather/media/forecast.png"]}, "plugins.0.screenshots.0"),
+    ],
+    ids=[
+        "icon of a screenshot format",
+        "icon extension in upper case",
+        "icon without an extension",
+        "icon over 64 KiB",
+        "empty icon",
+        "icon outside the market",
+        "icon sha256 in upper case",
+        "icon as a bare path",
+        "svg screenshot",
+        "gif screenshot",
+        "screenshot over 1 MiB",
+        "screenshot outside the market",
+        "caption over 160 characters",
+        "caption of two lines",
+        "eleven screenshots",
+        "screenshot as a bare path",
+    ],
+)
+def test_an_image_breaking_its_kind_s_rules_is_refused(changes, location):
+    assert location in _refused(MarketIndex, _index_with_plugin(**changes))

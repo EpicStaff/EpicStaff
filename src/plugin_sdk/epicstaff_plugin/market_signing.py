@@ -19,6 +19,12 @@ need what was accepted before (a sequence that must not go down, pinned keys) ar
 It reads `index.json` entry by entry, so one plugin or version made for a newer EpicStaff does not
 stop an older one from reading the rest: such an entry is left out and reported in
 `Verified.skipped_entries`. A market's own tools treat a skipped entry as a problem.
+
+Images are the one part of an entry read in part: an icon or screenshot reference this EpicStaff
+cannot use (a format it does not know, over its cap, not a reference) is left out of its plugin,
+which stays listed, and counted in `Verified.dropped_image_count`. An image shows nothing about
+what a plugin may do, so leaving one out hides nothing a SuperAdmin approves. The market's own
+tools refuse such a reference.
 """
 
 import hashlib
@@ -28,13 +34,15 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any, Literal, cast, overload
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from epicstaff_plugin.contracts.market import (
     MARKET_FILES,
     MARKET_MODELS,
     MARKET_PROTOCOL_VERSION,
     MAX_MARKET_SIGNATURE_BYTES,
+    MAX_SCREENSHOTS,
+    IconReference,
     IndexPlugin,
     IndexPluginDetails,
     IndexVersion,
@@ -43,6 +51,7 @@ from epicstaff_plugin.contracts.market import (
     MarketIndex,
     MarketModel,
     RevocationList,
+    ScreenshotReference,
     SkippedIndexEntry,
 )
 from epicstaff_plugin.contracts.versions import version_key
@@ -97,6 +106,8 @@ Each unreadable entry costs a validation, so an index made mostly of entries thi
 cannot read (or of junk) is refused early rather than read to the end; the deployment keeps its
 last good copy. An unreadable version counts as soon as it is read, even when its plugin is
 then left out whole, so one plugin with millions of versions is refused early too."""
+_ICON_REFERENCE: TypeAdapter[Any] = TypeAdapter(IconReference)
+_SCREENSHOT_REFERENCE: TypeAdapter[Any] = TypeAdapter(ScreenshotReference)
 # Past this many errors, pydantic's `errors()` alone takes seconds and hundreds of megabytes; such
 # an error is reported by its count.
 _MAX_ERRORS_TO_LIST = 1000
@@ -161,6 +172,10 @@ class Verified[DocumentT: MarketModel]:
     skipped_entry_count: int = 0
     """How many `index` entries were left out in all; `len(skipped_entries)` when that is no more
     than `MAX_DETAILED_SKIPPED_ENTRIES`. Always 0 for the others."""
+    dropped_image_count: int = 0
+    """How many icon and screenshot references of the plugins in `document` were left out because
+    this EpicStaff cannot use them; their plugins are listed without them. Always 0 for the
+    others."""
 
 
 @dataclass(frozen=True)
@@ -305,6 +320,8 @@ class _SkippedEntries:
 
     detailed: list[SkippedIndexEntry] = field(default_factory=list)
     count: int = 0
+    dropped_images: int = 0
+    """Image references left out of the plugins that were read."""
 
     def wants_details(self, pending: int = 0) -> bool:
         """Whether details of one more entry are kept, after `pending` not yet added."""
@@ -388,6 +405,7 @@ def _read_index_plugin(location: str, entry: Any, skipped: _SkippedEntries) -> I
     Each part is validated once: the plugin's own fields, then each version on its own.
     """
     plugin_id = _text(entry, "id")
+    entry, dropped_images = _with_usable_images(entry)
     # Every problem of the plugin, its own fields first: what it is skipped with, if it is.
     plugin_report = _ProblemReport(
         location, MAX_PROBLEMS_PER_ENTRY if skipped.wants_details() else 0
@@ -431,10 +449,48 @@ def _read_index_plugin(location: str, entry: Any, skipped: _SkippedEntries) -> I
         plugin = _validate(IndexPlugin, {**entry, "versions": readable})
         if not isinstance(plugin, ValidationError):
             skipped.add(version_details, skipped_versions)
+            skipped.dropped_images += dropped_images
             return plugin
         plugin_report.add_error(location, plugin)
     skipped.add(_skipped_plugin(plugin_id, plugin_report, skipped), 1)
     return None
+
+
+def _with_usable_images(entry: Any) -> tuple[Any, int]:
+    """Return the entry without the image references this EpicStaff cannot use, and how many
+    were left out.
+
+    Only the first `MAX_SCREENSHOTS` screenshots are looked at, so a long list costs no more than
+    a full one; the rest are left out. An entry that is not an object is returned as it is.
+    """
+    if not isinstance(entry, dict):
+        return entry, 0
+    usable = dict(entry)
+    dropped = 0
+    icon = entry.get("icon")
+    if icon is not None and isinstance(_validate_as(_ICON_REFERENCE, icon), ValidationError):
+        del usable["icon"]
+        dropped += 1
+    if "screenshots" in entry:
+        screenshots = entry["screenshots"]
+        if isinstance(screenshots, list):
+            usable["screenshots"] = [
+                screenshot
+                for screenshot in screenshots[:MAX_SCREENSHOTS]
+                if not isinstance(_validate_as(_SCREENSHOT_REFERENCE, screenshot), ValidationError)
+            ]
+            dropped += len(screenshots) - len(usable["screenshots"])
+        else:
+            del usable["screenshots"]
+            dropped += 1
+    return usable, dropped
+
+
+def _validate_as(adapter: TypeAdapter[Any], value: Any) -> Any:
+    try:
+        return adapter.validate_python(value)
+    except ValidationError as error:
+        return error
 
 
 def _skipped_plugin(
@@ -559,7 +615,8 @@ def read_market_file(
 
     `market` and `revocations` are read whole or refused. An `index` plugin or version entry that
     breaks a rule is left out of the document and listed in `skipped_entries`; a plugin with no
-    readable version is left out whole. A rule of the whole index (its top-level fields, `plugins`
+    readable version is left out whole. An icon or screenshot reference this EpicStaff cannot use
+    is left out of its plugin, which is kept, and counted in `dropped_image_count`. A rule of the whole index (its top-level fields, `plugins`
     a list, ids and versions each listed once) still refuses the file.
 
     Raises:
@@ -588,6 +645,7 @@ def read_market_file(
         sha256=hashlib.sha256(raw).hexdigest(),
         skipped_entries=tuple(skipped.detailed),
         skipped_entry_count=skipped.count,
+        dropped_image_count=skipped.dropped_images,
     )
 
 

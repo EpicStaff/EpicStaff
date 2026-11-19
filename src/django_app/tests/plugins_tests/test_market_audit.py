@@ -218,7 +218,7 @@ def test_an_install_names_the_superadmin_the_source_the_index_and_the_package_th
     lines = _lines(log_messages, "plugins.market.installed")
     assert lines == [
         f"plugins.market.installed {_actor(superadmin_user)} source={weather_listed} plugin=weather version=0.1.0 "
-        f"package={review['id']} index_sequence={sequence}",
+        f"upgrade_from=none package={review['id']} index_sequence={sequence}",
         f"plugins.market.installed package={review['id']} sha256={review['sha256']}",
         f"plugins.market.installed package={review['id']} url={MARKET_URL}packages/weather/0.1.0.esplugin",
     ]
@@ -264,3 +264,31 @@ def test_approving_a_market_package_names_its_source_and_removing_the_source_cou
     assert approve_line.endswith(f"untrusted_acknowledged=False market_source={weather_listed}")
     [removed_line] = _lines(log_messages, f"plugins.market.source_removed {_actor(superadmin_user)}")
     assert removed_line.endswith("bound_plugins=1")
+
+
+@pytest.mark.usefixtures("package_store", "spa_root")
+def test_an_update_names_the_version_it_upgrades_and_a_refused_one_its_code(
+    superadmin_client, superadmin_user, weather_listed, market, log_messages, django_capture_on_commit_callbacks
+):
+    review = _install(superadmin_client, weather_listed).json()
+    with django_capture_on_commit_callbacks(execute=True):
+        superadmin_client.post(f"{PACKAGES_URL}{review['id']}/approve/", {}, format="json")
+    market.publish("weather", "0.2.0")
+    assert superadmin_client.post(f"{SOURCES_URL}{weather_listed}/sync/").json()["sync"]["status"] == "ok"
+
+    update = _install(superadmin_client, weather_listed, version="0.2.0").json()
+    _install(superadmin_client, weather_listed, version="0.1.0")
+
+    sequence = json.loads(market.read("index.json"))["sequence"]
+    installed = _lines(log_messages, f"plugins.market.installed {_actor(superadmin_user)}")
+    assert installed[-1] == (
+        f"plugins.market.installed {_actor(superadmin_user)} source={weather_listed} plugin=weather version=0.2.0 "
+        f"upgrade_from=0.1.0 package={update['id']} index_sequence={sequence}"
+    )
+    assert len(installed[-1]) <= MAX_MESSAGE_LENGTH
+    assert _lines(log_messages, "plugins.market.install_refused") == [
+        f"plugins.market.install_refused {_actor(superadmin_user)} source={weather_listed} plugin='weather' "
+        "version='0.1.0' code=plugin_version_not_newer",
+        f"plugins.market.install_refused source={weather_listed} plugin='weather' code=plugin_version_not_newer "
+        "message=0.1.0 is not newer than the installed 0.1.0",
+    ]

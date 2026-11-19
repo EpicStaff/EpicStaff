@@ -22,7 +22,10 @@ from epicstaff_plugin.cli.market import (
     market_add,
     market_check,
     market_init,
+    market_listing,
     market_schema,
+    read_markdown,
+    screenshots,
     valid_for_days,
 )
 from epicstaff_plugin.cli.output import EXIT_USAGE, UsageError, print_error
@@ -32,7 +35,12 @@ from epicstaff_plugin.cli.sign import sign
 from epicstaff_plugin.cli.validate import validate
 from epicstaff_plugin.cli.verify import verify
 from epicstaff_plugin.contracts.market import CHANNELS
-from epicstaff_plugin.market_folder import DEFAULT_VALID_FOR_DAYS, MarketMetadata
+from epicstaff_plugin.market_folder import (
+    DEFAULT_VALID_FOR_DAYS,
+    LISTING_FIELDS,
+    ListingDetails,
+    MarketMetadata,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -209,8 +217,10 @@ def _add_market_commands(commands: argparse._SubParsersAction) -> None:
         help=f"days until the index expires (default: {DEFAULT_VALID_FOR_DAYS})",
     )
 
+    _add_listing_command(market_commands)
+
     check_command = market_commands.add_parser(
-        "check", help="check a market folder as EpicStaff would, packages included"
+        "check", help="check a market folder as EpicStaff would, packages and images included"
     )
     check_command.add_argument("directory", type=Path, help="the market folder")
     check_command.add_argument(
@@ -224,6 +234,93 @@ def _add_market_commands(commands: argparse._SubParsersAction) -> None:
     )
     schema_command.add_argument(
         "--out-dir", type=Path, required=True, help="directory to write the three schemas to"
+    )
+
+
+def _add_listing_command(market_commands: argparse._SubParsersAction) -> None:
+    listing_command = market_commands.add_parser(
+        "listing",
+        help="set what the store shows about a listed plugin: description, links and images",
+    )
+    listing_command.add_argument("directory", type=Path, help="the market folder")
+    listing_command.add_argument("plugin", help="the id of the listed plugin")
+    listing_command.add_argument(
+        "--key", type=Path, required=True, help="unencrypted minisign secret key of the market"
+    )
+    listing_command.add_argument("--summary", help="one line for the store")
+    listing_command.add_argument(
+        "--description", type=Path, metavar="FILE", help="Markdown file describing the plugin"
+    )
+    listing_command.add_argument(
+        "--data-disclosure",
+        type=Path,
+        metavar="FILE",
+        help="Markdown file saying what data the plugin collects and where it sends it",
+    )
+    listing_command.add_argument(
+        "--category",
+        action="append",
+        metavar="SLUG",
+        help="a category, repeated for each (replaces the listed ones; at most 5)",
+    )
+    listing_command.add_argument(
+        "--tag",
+        action="append",
+        metavar="SLUG",
+        help="a tag, repeated for each (replaces the listed ones; at most 20)",
+    )
+    listing_command.add_argument("--homepage", help="https:// address of the plugin's web page")
+    listing_command.add_argument("--support-url", help="https:// address where users get help")
+    listing_command.add_argument(
+        "--privacy-policy-url", help="https:// address of the plugin's privacy policy"
+    )
+    listing_command.add_argument("--repository", help="https:// address of the plugin's repository")
+    listing_command.add_argument(
+        "--icon", type=Path, metavar="FILE", help="PNG or SVG icon of at most 64 KiB"
+    )
+    listing_command.add_argument(
+        "--screenshot",
+        action="append",
+        nargs="+",
+        metavar=("FILE", "CAPTION"),
+        help=(
+            "PNG, JPEG or WebP image of at most 1 MiB and an optional caption, repeated for each "
+            "in the order shown (replaces the listed ones; at most 10)"
+        ),
+    )
+    listing_command.add_argument(
+        "--clear",
+        action="append",
+        choices=[field for field in LISTING_FIELDS if field != "summary"],
+        default=[],
+        metavar="FIELD",
+        help="remove a field from the listing, repeated for each: "
+        + ", ".join(field for field in LISTING_FIELDS if field != "summary"),
+    )
+    listing_command.add_argument(
+        "--valid-for-days",
+        type=valid_for_days,
+        metavar="DAYS",
+        default=DEFAULT_VALID_FOR_DAYS,
+        help=f"days until the index expires (default: {DEFAULT_VALID_FOR_DAYS})",
+    )
+
+
+def _listing_details(arguments: argparse.Namespace) -> ListingDetails:
+    return ListingDetails(
+        summary=arguments.summary,
+        description=read_markdown(arguments.description, "description"),
+        data_disclosure=read_markdown(arguments.data_disclosure, "data disclosure"),
+        categories=tuple(arguments.category) if arguments.category is not None else None,
+        tags=tuple(arguments.tag) if arguments.tag is not None else None,
+        homepage=arguments.homepage,
+        support_url=arguments.support_url,
+        privacy_policy_url=arguments.privacy_policy_url,
+        repository=arguments.repository,
+        icon=arguments.icon,
+        screenshots=screenshots(arguments.screenshot),
+        clear=frozenset(arguments.clear),
+        valid_for_days=arguments.valid_for_days,
     )
 
 
@@ -252,6 +349,13 @@ def _run_market(arguments: argparse.Namespace) -> int:
                 commit=arguments.commit,
                 tag=arguments.tag,
                 valid_for_days=arguments.valid_for_days,
+            )
+        case "listing":
+            return market_listing(
+                arguments.directory,
+                arguments.plugin,
+                arguments.key,
+                _listing_details(arguments),
             )
         case "check":
             return market_check(arguments.directory, arguments.public_key)

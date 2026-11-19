@@ -31,11 +31,36 @@ What limits it:
 - **The baseline is taken when the source is added,** not at its first sync. The window is the
   moment of adding, and every later sync must be at least as new as what was accepted then, its
   revocation list at least as new as the one its index names.
-- **Installed plugins are not affected.** A plugin installed from a source is bound to it by the
-  market's address; a listing accepted later, after re-adding the source included, does not change
-  what is installed.
+- **Installed plugins are not affected.** A plugin installed from a source is bound to that source,
+  and a removed source added again is a new source the plugin is not bound to: a listing accepted
+  then neither changes nor updates what is installed.
 
 See [Expiry and replay](../reference/market-protocol.md#expiry-and-replay).
+
+## Store images are reachable by their hash
+
+The Store's images, a plugin's icon and screenshots, are served by EpicStaff without signing in,
+because a browser's `<img>` sends no login. Anyone who knows an image's address, which holds its
+SHA-256, can fetch it, signed in or not. The address cannot be guessed, and only images a market
+publishes for everyone to see are stored, so this shows nothing that market does not already
+show. A later version of EpicStaff that reads private markets is planned to revisit this, since a
+private market's images are then protected only by their hash being unknown.
+
+What limits it: EpicStaff serves only images it downloaded and checked against the signed index
+(size, SHA-256, format, and an inert SVG), with the content type it stored, never guessed,
+`X-Content-Type-Options: nosniff`, a sandboxing `Content-Security-Policy` and
+`Cross-Origin-Resource-Policy: same-origin`.
+
+## Links in market text lead to outside sites
+
+A plugin's description, data disclosure and changelogs are written by the market, and the Store
+shows their links, as it shows the plugin's homepage, support, privacy policy and repository
+addresses. A link leads wherever the market chose, outside EpicStaff. EpicStaff keeps only
+`https://` and `mailto:` links, opens them in a new tab without telling the target where the
+person came from (`noopener noreferrer`), and marks them `nofollow ugc`; it never loads an image
+from market text ([What the Store shows](../reference/market-protocol.md#what-the-store-shows)).
+It does not judge where a link goes: treat it as you would a link in an e-mail from the market's
+operator.
 
 ## Plugins on one node share a container
 

@@ -132,8 +132,13 @@ package must have exactly the size and SHA-256 the source's index lists, and its
 listing's plugin id and version ([Downloading a
 package](../reference/market-protocol.md#downloading-a-package)).
 
-An approved plugin remembers the source it was installed from. Removing the source later does
-not change the plugin: it keeps running, and still shows the source's address.
+An approved plugin remembers the source it was installed from, and is updated from that source
+only: an update is judged with the keys that source pins, like the first install, and a package
+uploaded by hand is refused (`plugin_bound_to_market`). Removing the source later does not change
+the plugin: it keeps running, still shows the source's address, and gets no more updates. Adding
+a source with the same address again does not bind it again, since the key behind an address can
+change hands ([Update a plugin from its
+source](../operator/add-a-market-source.md#update-a-plugin-from-its-source)).
 
 ## The trusted keys setting
 

@@ -20,13 +20,16 @@ source](../operator/add-a-market-source.md).
 ├── market.json            market.json.minisig
 ├── index.json             index.json.minisig
 ├── revocations.json       revocations.json.minisig
-└── packages/<plugin id>/<version>.esplugin
+└── packages/<plugin id>/
+    ├── <version>.esplugin
+    └── media/<sha256>.<png|svg|jpg|jpeg|webp>
 ```
 
 The market address is an `https://` URL without user name, password, query or fragment, at most
 2048 characters. EpicStaff reads the three JSON files and their signatures from that address
 with these fixed names; every other path (packages, icons, screenshots) comes from `index.json`
-and is relative to the address.
+and is relative to the address. The `packages/` layout above is what `epicstaff-plugin market`
+writes; a market may put packages and images at any path the index names.
 
 | File | At most | What it holds |
 |---|---|---|
@@ -53,6 +56,9 @@ cap. Every file is UTF-8 JSON holding one object, with no key repeated and no `N
   `_`, `~`, `+` and `-`, without a `.` or `..` segment, a leading `/`, a scheme, a query, a
   fragment or a `%` escape.
 - A **sha256** is 64 lower-case hexadecimal digits.
+- A **media reference** is `{path, sha256, size, caption?}`: where an image is, the SHA-256 and
+  byte size it must have (`size` at least 1), and, for a screenshot, a caption of 1–160
+  characters on one line ([Images](#images)).
 - A **sequence** is a whole number from 1 to 2^63 − 1.
 - An **https URL** starts with `https://`, has a host and no user name or password, at most 2048
   characters.
@@ -99,7 +105,8 @@ A plugin:
 | `description` | no | Markdown, at most 20000 characters |
 | `publisher` | yes | `{name, url?, git_account?}`: who publishes it, as the market shows it |
 | `categories`, `tags` | no | At most 5 and 20 distinct names of lower-case letters, digits and `-` (1–32 characters) |
-| `icon`, `screenshots` | no | Paths to image files; at most 10 screenshots |
+| `icon` | no | A media reference to a PNG or SVG of at most 64 KiB ([Images](#images)) |
+| `screenshots` | no | At most 10 media references to PNG, JPEG or WebP images of at most 1 MiB each, in the order the Store shows them ([Images](#images)) |
 | `homepage`, `support_url`, `privacy_policy_url`, `repository` | no | https URLs |
 | `data_disclosure` | no | Markdown, at most 5000 characters: what data the plugin sends where |
 | `listed` | no | `true` (default). `false` keeps the plugin out of the store |
@@ -133,6 +140,74 @@ The latest version of a plugin on a channel is its highest version in SemVer ord
 | `generated_at` | yes | When it was written |
 | `sequence` | yes | Grows with every publication and never goes down. EpicStaff refuses one lower than the last it accepted, or lower than the `revocations_sequence` of the index it reads with it ([Expiry and replay](#expiry-and-replay)) |
 | `revocations` | no | At most 10000, each `{plugin_id, versions, reason, revoked_at, replacement_version?}`. `versions` is a list of 1–1000 versions, or `"*"` for every version; `reason` is 1–200 characters |
+
+## Images
+
+A plugin's `icon` and `screenshots` are media references. Their path, SHA-256 and size are in the
+signed index, so whoever controls the market's host without its key cannot swap an image: a byte
+changed is a different hash.
+
+| Image | Path ends in | At most | How many |
+|---|---|---|---|
+| `icon` | `.png` or `.svg` | 64 KiB, as a package icon | 1 |
+| `screenshots` | `.png`, `.jpg`, `.jpeg` or `.webp` | 1 MiB each | 10 |
+
+The extension is lower case, and says what the file must be: its first bytes must be those of a
+PNG, a JPEG or a WebP image. An SVG is accepted for the icon only, and must be inert, as a
+package icon must: no script, no event handler, no reference outside the file, no animation and
+no DOCTYPE ([Manifest](manifest.md)). GIF, AVIF and SVG screenshots are refused.
+
+A reference that breaks one of these rules (a `.gif` screenshot, a `size` over the cap, a bare
+path instead of a reference, a caption on two lines) is left out by EpicStaff, and the plugin is
+listed without that image: an image says nothing about what a plugin may do, so a later version
+of the protocol may add a format or raise a cap without hiding the plugin from older
+deployments. Only the first 10 screenshots are read; the rest are left out too. A sync does not
+report a left-out image as a skipped entry. `epicstaff-plugin market listing`, `market check`
+and signing a market file refuse such a reference, so a market built with the SDK never
+publishes one.
+
+**How EpicStaff uses them.** After a sync accepts the index, EpicStaff downloads the images it
+does not hold yet, from the market, with the rules of [Fetching](#fetching): HTTPS and public
+addresses only, no redirect followed, no compressed answer, no proxy. It keeps an image only
+when the download is exactly `size` bytes, hashes to `sha256`, and follows the rules above; it
+never decodes an image. Images are stored once by SHA-256, so an image two sources or two
+plugins share is downloaded once, and one a later sync still names is not downloaded again.
+Images no listing names any more are deleted.
+
+The Store shows only those stored images, served from EpicStaff's own address. A person
+browsing the Store never loads anything from the market, so the market cannot see who looks at
+what, and an image cannot be used as a tracking pixel.
+
+**Limits.** One sync downloads images for at most 10 seconds, within 50 seconds for the whole
+sync, and at most 32 MiB and 200 files; icons come first. EpicStaff stores at most 256 MiB of
+images for one source. What does not fit is downloaded by the next sync.
+
+**When an image fails.** An image that cannot be downloaded or is refused never fails the sync:
+the listing is accepted, and the Store shows the plugin with a placeholder icon, or without that
+screenshot. EpicStaff logs a warning with the source, the SHA-256 and the reason, and tries a
+refused image again at most once a day.
+
+## What the Store shows
+
+The Store shows a plugin's listing to every member of the deployment's organizations, so it
+shows the text a market writes as text:
+
+- `name`, `summary`, a caption, the publisher and every other plain field is shown as plain text.
+- `description`, `data_disclosure` and a version's `changelog` are Markdown, rendered with these
+  rules:
+  - raw HTML is shown as text, never as HTML;
+  - an image in the Markdown (`![alt](url)`) is never loaded, nor made a link: its alt text is
+    shown instead;
+  - a link keeps its address only when it starts with `https://` or `mailto:`; any other link
+    (`http:`, a relative or `//` address, `javascript:`, `data:`) is shown as its text alone;
+  - a link opens in a new tab, with `rel="noopener noreferrer nofollow ugc"`;
+  - a level 1 or 2 heading is shown as a level 3 heading, so market text cannot look like
+    EpicStaff's own page.
+- `homepage`, `support_url`, `privacy_policy_url`, `repository` and the publisher's `url` are
+  https URLs ([Rules for every file](#rules-for-every-file)) and open the same way.
+
+Only `stable` versions are shown, newest first; a version the market revoked is marked. Beta
+versions are not shown.
 
 ## Signatures
 
@@ -185,8 +260,11 @@ One exception: a plugin or version in `index.json` that this EpicStaff cannot re
 refuse the sync. It is skipped and reported, and the rest of the index is accepted
 ([Versioning](#versioning)). `revocations.json` and `market.json` are never read in part.
 
-When a SuperAdmin installs a plugin from the Store, EpicStaff downloads its package and checks it
-against the listing before anyone reviews it ([Downloading a package](#downloading-a-package)).
+When a SuperAdmin installs a plugin from the Store, or updates one installed from the source,
+EpicStaff downloads its package and checks it against the listing before anyone reviews it
+([Downloading a package](#downloading-a-package), [Updating an installed
+plugin](#updating-an-installed-plugin)). Images are downloaded after a sync
+([Images](#images)).
 
 The [error codes](error-codes.md#plugin-market-codes) say what a refusal looks like.
 
@@ -204,6 +282,9 @@ it, with the problems found:
 - a version that breaks a rule is skipped, and the plugin is listed with its other versions;
 - a plugin whose own fields break a rule, or none of whose versions can be read, is skipped with
   every version;
+- an `icon` or `screenshots` reference this EpicStaff cannot use is left out alone, and the plugin
+  is listed without it ([Images](#images)): images are the one part of an entry read in part,
+  since leaving one out hides nothing the plugin asks for;
 - an entry that is not an object is skipped.
 
 So one market can list plugins for several versions of EpicStaff, and each deployment lists what
@@ -226,8 +307,8 @@ with its first 10 problems, and how many entries were skipped in all; for a refu
 first 50 problems. The rest is counted in a last problem, `and <n> more`. An entry that breaks
 more than 1000 rules is reported as `breaks <n> rules, too many to list`.
 
-`epicstaff-plugin market add` and `market check` are stricter than EpicStaff: an entry the SDK they
-run with cannot read is a problem. Check a market with an SDK that knows every entry you publish;
+`epicstaff-plugin market add`, `market listing` and `market check` are stricter than EpicStaff: an
+entry or an image reference the SDK they run with cannot read is a problem. Check a market with an SDK that knows every entry you publish;
 deployments on an older EpicStaff skip what they cannot read.
 
 ### Expiry and replay
@@ -336,3 +417,30 @@ EpicStaff then checks the following, and stores nothing unless every check passe
 A package that passes waits for a SuperAdmin's review as an uploaded one does, shown as Trusted
 through the source's key. Approving it checks the signature again with the keys the source pins
 at that moment. See [Trust and signing](../explanation/trust-and-signing.md#markets).
+
+## Updating an installed plugin
+
+A plugin installed from a source is bound to that source, and is updated from it only:
+
+- EpicStaff offers an update when the plugin is installed (not uninstalled or being deleted), its
+  source still exists, the source's listing of the plugin is listed, and that listing has a
+  `stable` version the source has not revoked that is newer in SemVer order (build metadata
+  aside) than the installed version, or than the version an upgrade in progress moves to. The
+  newest such version is offered. An unlisted plugin is offered no update. Another source's
+  listing of the same `id` is never read, so it can never offer an update, however high its
+  version.
+- The update is downloaded and checked like a first install ([Downloading a
+  package](#downloading-a-package)): the package must be signed with a key pinned for the bound
+  source, and only those keys count. A version that is not newer than the installed one is
+  refused with `plugin_version_not_newer` before anything is downloaded; one from another
+  source, with `plugin_identifier_taken`.
+- An index past its `expires_at` still shows the update, marked as expired, and installing it is
+  refused with `market_index_expired` until a sync accepts a fresh index.
+- The update then goes through the review of any new version, which shows what the plugin asks
+  for beyond the installed version, and approving it checks again that the package comes from the
+  bound source, with the keys and revocations the source has at that moment.
+
+A package uploaded by hand never updates a plugin bound to a source (`plugin_bound_to_market`).
+A plugin whose source was removed is updated no more: adding a source with the same address
+again does not bind the plugin to it, since whoever holds that address later could then publish
+its updates.

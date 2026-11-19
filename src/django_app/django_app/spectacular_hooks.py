@@ -123,6 +123,7 @@ TAG_MAP = [
     ("api/plugin-nodes", "Plugins"),
     ("api/plugin-public", "Plugins"),
     ("api/plugin-runtime", "Plugins"),
+    ("api/plugin-store", "Plugins"),
     ("api/admin/plugins", "Plugins"),
     ("api/admin/plugin-role-permissions", "Plugins"),
     ("api/admin/plugin-market-sources", "Plugins"),

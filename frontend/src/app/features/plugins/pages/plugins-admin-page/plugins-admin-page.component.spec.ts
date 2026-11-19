@@ -7,7 +7,7 @@ import { ToastService } from '../../../../services/notifications';
 import { PluginSummary } from '../../models/plugin-admin.model';
 import { PluginDialogsService } from '../../services/plugin-dialogs.service';
 import { PluginsAdminStorageService } from '../../services/plugins-admin-storage.service';
-import { buildPluginSummary } from '../../testing/plugin-fixtures';
+import { buildPluginMarketSourceRef, buildPluginMarketUpdate, buildPluginSummary } from '../../testing/plugin-fixtures';
 import { PluginsAdminPageComponent } from './plugins-admin-page.component';
 
 class ResizeObserverStub {
@@ -116,5 +116,28 @@ describe('PluginsAdminPageComponent', () => {
         expect(stateBadges('Comet')).toEqual(['Maintenance', 'Upgrade failed', 'Needs attention']);
         expect(stateBadges('Delta')).toEqual(['Running', 'Upgrading to 2.0.0']);
         expect(stateBadges('Echo')).toEqual(['Awaiting review']);
+    });
+
+    it('marks a plugin whose market source offers a newer version, naming the version', () => {
+        render([
+            buildPluginSummary({
+                identifier: 'atlas',
+                name: 'Atlas',
+                market_source: buildPluginMarketSourceRef(),
+                market_update: buildPluginMarketUpdate({ version: '0.2.0' }),
+            }),
+            buildPluginSummary({
+                identifier: 'beacon',
+                name: 'Beacon',
+                market_source: buildPluginMarketSourceRef(),
+                market_update: buildPluginMarketUpdate({ version: '1.4.0', index_expired: true }),
+            }),
+            buildPluginSummary({ identifier: 'comet', name: 'Comet', market_source: buildPluginMarketSourceRef() }),
+        ]);
+
+        expect(stateBadges('Atlas')).toEqual(['Running', 'Update available · 0.2.0']);
+        // Offered while the index has expired too; the plugin's page says why it cannot be installed yet.
+        expect(stateBadges('Beacon')).toEqual(['Running', 'Update available · 1.4.0']);
+        expect(stateBadges('Comet')).toEqual(['Running']);
     });
 });

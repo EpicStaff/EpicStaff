@@ -1,10 +1,68 @@
-@use '../../../role-base-access/pages/overview-page/tab-shared' as shared;
+@use '../../../../../styles/header-layout' as header;
 @use '../../components/plugin-dialog' as plugin-dialog;
 
-@include shared.tab-base;
+:host {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+}
 
-.store__error {
-    @include plugin-dialog.plugin-load-error;
+.store-page {
+    @include header.headerLayout();
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    background-color: var(--color-background-body);
+
+    // the shared 80px header, so its bottom line meets the one under the sidebar logo
+    .header {
+        @include header.pageHeader();
+    }
+}
+
+.store {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    gap: var(--space-lg);
+    min-height: 0;
+    padding: var(--space-lg) var(--space-2xl) var(--space-2xl) header.$page-inset-left;
+    overflow-y: auto;
+}
+
+.store__filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-md);
+}
+
+.store__search {
+    flex: 1 1 240px;
+    max-width: 360px;
+}
+
+.store__toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-sm);
+    color: var(--color-text-primary);
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.store__summary {
+    display: flex;
+    align-items: center;
+    gap: var(--space-lg);
+    min-width: 0;
+}
+
+.store__count {
+    flex-shrink: 0;
+    color: var(--color-text-secondary);
 }
 
 .store__status {
@@ -15,67 +73,147 @@
     color: var(--color-text-secondary);
 }
 
-@include plugin-dialog.plugin-refusal(store__install-error);
+.store__error {
+    @include plugin-dialog.plugin-load-error;
+}
 
-.store__notice {
+.store__grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+    gap: var(--space-lg);
     margin: 0;
-    padding: 12px 16px;
-    border-radius: 8px;
-    background: var(--color-ghost-btn-hover);
-    color: var(--color-text-primary);
+    padding: 0;
+    list-style: none;
 }
 
-.store__action {
+.store-card {
+    position: relative;
     display: flex;
-    justify-content: flex-end;
+    align-items: flex-start;
+    gap: var(--space-md);
     min-width: 0;
+    padding: var(--space-lg);
+    border: 1px solid var(--color-divider-subtle);
+    border-radius: 10px;
+    background: var(--color-surface-card);
+    transition: border-color 0.2s ease-out;
+
+    &:hover,
+    &:focus-within {
+        border-color: var(--accent-color);
+    }
 }
 
-.store__installed {
-    color: var(--color-text-secondary);
-    font-size: var(--text-body-small-size);
-    font-weight: var(--text-body-small-weight);
-    line-height: var(--text-body-small-line-height);
-    white-space: nowrap;
-}
-
-.store__plugin {
+.store-card__body {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    flex: 1;
+    gap: var(--space-2xs);
     min-width: 0;
-    padding: 6px 0;
 }
 
-.store__text {
+.store-card__name {
+    margin: 0;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    color: var(--color-text-primary);
-    font-size: var(--text-body-size);
-    font-weight: var(--text-body-weight);
-    line-height: var(--text-body-line-height);
+}
 
-    &--strong {
-        font-weight: var(--text-body-medium-weight);
+.store-card__link {
+    color: var(--color-text-primary);
+    text-decoration: none;
+
+    &:focus-visible {
+        outline: none;
     }
 
-    &--muted {
-        color: var(--color-text-secondary);
-        font-size: var(--text-body-small-size);
-        font-weight: var(--text-body-small-weight);
-        line-height: var(--text-body-small-line-height);
+    // The whole card is the link's target; the action sits above it.
+    &::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        border-radius: inherit;
     }
 }
 
-.store__empty-title {
+.store-card:has(.store-card__link:focus-visible) {
+    outline: 2px solid var(--accent-color);
+    outline-offset: 2px;
+}
+
+.store-card__meta {
+    display: flex;
+    gap: var(--space-xs);
+    min-width: 0;
     margin: 0;
+    color: var(--color-text-secondary);
+}
+
+.store-card__meta-part {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.store-card__separator,
+.store-card__version {
+    flex-shrink: 0;
+}
+
+.store-card__summary {
+    display: -webkit-box;
+    margin: 0;
+    overflow: hidden;
+    color: var(--color-text-primary);
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+}
+
+.store-card__footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-sm);
+    min-height: 28px;
+    margin-top: var(--space-xs);
+}
+
+.store-card__badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-xs);
+    min-width: 0;
+}
+
+// Above the stretched link, so it takes its own clicks.
+.store-card__action {
+    position: relative;
+    z-index: 1;
+    flex-shrink: 0;
+}
+
+.store__empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--space-md);
+    padding: var(--space-4xl) 0;
+    text-align: center;
+}
+
+.store__empty-title,
+.store__empty-subtitle {
+    margin: 0;
+}
+
+.store__empty-title {
     color: var(--color-text-primary);
 }
 
 .store__empty-subtitle {
-    margin: 0;
     color: var(--color-text-secondary);
 }
 

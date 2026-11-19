@@ -1,5 +1,5 @@
 import { AvailablePlugin, AvailablePluginNavigationItem } from '../models/available-plugin.model';
-import { MarketSource, MarketSourcePreview, MarketSourceSync, PluginStoreListing } from '../models/market.model';
+import { MarketSource, MarketSourcePreview, MarketSourceSync } from '../models/market.model';
 import { OrganizationServiceAccount, PluginActivityEvent } from '../models/plugin-activity.model';
 import {
     PackageReview,
@@ -9,6 +9,7 @@ import {
     PluginDetail,
     PluginGrant,
     PluginMarketSourceRef,
+    PluginMarketUpdate,
     PluginOrgRemovedJob,
     PluginPurgeProgress,
     PluginRestore,
@@ -118,8 +119,14 @@ export function buildPluginSummary(overrides: Partial<PluginSummary> = {}): Plug
         upgrade: null,
         development: null,
         market_source: null,
+        market_update: null,
         ...overrides,
     };
+}
+
+/** Version 0.2.0 of Weather, released by its bound source on 1 November, the source's index still valid. */
+export function buildPluginMarketUpdate(overrides: Partial<PluginMarketUpdate> = {}): PluginMarketUpdate {
+    return { version: '0.2.0', released_at: '2026-11-01T09:00:00Z', index_expired: false, ...overrides };
 }
 
 export function buildPluginDetail(overrides: Partial<PluginDetail> = {}): PluginDetail {
@@ -781,19 +788,6 @@ export function buildMarketSource(overrides: Partial<MarketSource> = {}): Market
         listing_count: 0,
         created_at: '2026-11-17T09:00:00Z',
         created_by: { id: 1, email: 'admin@example.com' },
-        ...overrides,
-    };
-}
-
-/** The Weather sample as the Acme market lists it. */
-export function buildStoreListing(overrides: Partial<PluginStoreListing> = {}): PluginStoreListing {
-    return {
-        source: { id: 4, name: 'Acme market' },
-        plugin_identifier: 'weather',
-        name: 'Weather',
-        summary: 'Forecasts for the places your organization cares about.',
-        version: '1.2.0',
-        installed: null,
         ...overrides,
     };
 }

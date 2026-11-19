@@ -78,6 +78,13 @@
                         [tone]="upgrade.tone"
                     />
                 }
+                @if (marketUpdateLabel(plugin); as update) {
+                    <app-plugin-badge
+                        class="market-update"
+                        [label]="update"
+                        tone="success"
+                    />
+                }
                 @if (plugin.development) {
                     <app-plugin-badge
                         class="development"

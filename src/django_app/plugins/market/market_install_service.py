@@ -1,9 +1,14 @@
-"""Installing a plugin from the Store: download a listed release and put it up for review.
+"""Installing or updating a plugin from a market source: download a listed release and put it
+up for review.
 
 The market adds one step in front of the upload pipeline: resolve the release in the source's
 stored listing, download its package under the fetcher's guarantees, check the size and SHA-256
 the index lists, and hand the file to `PluginInstallationService.upload` with its provenance.
 Approval, the review and the plugin node then treat it as any package.
+
+The same path updates a plugin installed from that source: a newer release becomes its package
+pending review, and approving it starts the upgrade, as for an uploaded newer version. Only the
+plugin's bound source may update it (`PackageProvenance.check_may_register`).
 """
 
 import hashlib
@@ -13,6 +18,7 @@ from typing import BinaryIO
 
 from django.utils import timezone
 from epicstaff_plugin.contracts.market import IndexPlugin
+from epicstaff_plugin.contracts.versions import is_newer
 from epicstaff_plugin.problems import Problem, format_loc
 from pydantic import ValidationError
 from utils.exceptions import CustomAPIExeption
@@ -27,16 +33,18 @@ from plugins.exceptions import (
     MarketPackageMismatchError,
     MarketReleaseRevokedError,
     PackageTooLargeError,
+    PluginVersionNotNewerError,
     source_not_found,
 )
 from plugins.lifecycle.installation_service import PluginInstallationService, max_package_bytes
+from plugins.lifecycle.open_upgrades import latest_approved_package, open_upgrade_of
 from plugins.market.market_fetcher import (
     PACKAGE_DOWNLOAD_DEADLINE_SECONDS,
     FetchBudget,
     MarketFetcher,
 )
 from plugins.market.market_url import MarketUrl
-from plugins.models import MarketFailureCode, MarketListing, MarketSource, PluginPackage
+from plugins.models import MarketFailureCode, MarketListing, MarketSource, Plugin, PluginPackage
 from plugins.models.market import store_listing_filter
 from plugins.packages.package_provenance import (
     MarketRelease,
@@ -50,7 +58,8 @@ MAX_LISTING_PROBLEMS = 20
 
 
 class MarketInstallService:
-    """Install a plugin from a market source the deployment has added. The caller is a SuperAdmin.
+    """Install a plugin from a market source the deployment has added, or update one installed
+    from it. The caller is a SuperAdmin.
 
     Every refusal before the download downloads nothing, nothing is stored after any refused
     check, and every refusal is audited with its code.
@@ -66,6 +75,9 @@ class MarketInstallService:
     def install(self, source_id: int, plugin_identifier: str, version: str, actor) -> PluginPackage:
         """Download `version` of `plugin_identifier` from the source and keep it pending review.
 
+        For a plugin installed from this source, `version` must be newer than its latest
+        approved version; the package then waits for review as its upgrade.
+
         Holds the request for as long as the download takes, up to
         `PACKAGE_DOWNLOAD_DEADLINE_SECONDS`; no database transaction is open meanwhile.
 
@@ -80,15 +92,19 @@ class MarketInstallService:
             MarketListingChangedError: The version is not a stable version of the listing.
             MarketReleaseRevokedError: The source's last accepted revocations.json withdrew
                 the version.
-            PluginIdentifierTakenError: The identifier is installed, or waits for review from
-                elsewhere.
+            PluginIdentifierTakenError: The identifier is installed from elsewhere (an upload,
+                another source, or a source since removed), or waits for review from elsewhere.
+            PluginVersionNotNewerError: The plugin is installed from this source and `version`
+                is not newer than its latest approved version; nothing is downloaded.
             PackageTooLargeError: The index lists a size above PLUGINS_MAX_PACKAGE_MB.
             MarketPackageMismatchError: The download is not the package the index lists.
             MarketPackageUntrustedError: It is not signed with a key the source pins.
             And every refusal of `PluginInstallationService.upload`.
         """
         try:
-            release, package, url = self._install(source_id, plugin_identifier, version, actor)
+            release, package, url, upgrade_from = self._install(
+                source_id, plugin_identifier, version, actor
+            )
         except CustomAPIExeption as refusal:
             log_market_install_refused(
                 actor,
@@ -108,12 +124,15 @@ class MarketInstallService:
             index_sequence=release.index_sequence,
             sha256=package.sha256,
             url=url,
+            upgrade_from=upgrade_from,
         )
         return package
 
     def _install(
         self, source_id: int, plugin_identifier: str, version: str, actor
-    ) -> tuple[MarketRelease, PluginPackage, str]:
+    ) -> tuple[MarketRelease, PluginPackage, str, str | None]:
+        """The release, the package pending review, the URL it came from, and the version it
+        upgrades (None for a first install)."""
         # The revocations are read; the other large columns are not.
         source = (
             MarketSource.objects.defer("market_document", "skipped_entries")
@@ -126,7 +145,10 @@ class MarketInstallService:
             raise MarketIndexExpiredError()
         release = _resolve_release(source, plugin_identifier, version)
         provenance = PackageProvenance.from_market_release(release, pinned_source_keys(source.pk))
-        PluginInstallationService.assert_may_register(release.plugin_identifier, provenance)
+        existing = PluginInstallationService.assert_may_register(
+            release.plugin_identifier, provenance
+        )
+        upgrade_from = _assert_newer_than_installed(existing, release.version)
         if release.size > max_package_bytes():
             raise PackageTooLargeError(
                 detail=(
@@ -142,7 +164,7 @@ class MarketInstallService:
         with tempfile.TemporaryFile() as download:
             self._download(url, download, release)
             package = self._installation.upload(download, release.size, actor, provenance)
-        return release, package, url
+        return release, package, url, upgrade_from
 
     def _download(self, url: str, destination: BinaryIO, release: MarketRelease) -> None:
         """Download the package into `destination` and check it is exactly the listed file.
@@ -229,6 +251,25 @@ def _resolve_release(source: MarketSource, plugin_identifier: str, version: str)
         size=entry.package.size,
         index_sequence=source.index_sequence,
     )
+
+
+def _assert_newer_than_installed(existing: Plugin | None, version: str) -> str | None:
+    """Refuse an update that is not newer before its package is downloaded; `upload` checks
+    the version again with the other upgrade rules, which need the package. Returns the
+    installed version, None when the plugin is not installed.
+
+    Raises:
+        PluginVersionNotNewerError: `version` is not newer than the latest approved version.
+    """
+    if existing is None or existing.current_package_id is None:
+        return None
+    installed = existing.current_package.version
+    latest = latest_approved_package(existing, open_upgrade_of(existing)).version
+    if not is_newer(version, latest):
+        raise PluginVersionNotNewerError(
+            version, installed_version=installed, latest_version=latest
+        )
+    return installed
 
 
 def _mismatch(problem: str) -> MarketPackageMismatchError:

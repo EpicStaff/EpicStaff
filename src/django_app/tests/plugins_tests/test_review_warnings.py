@@ -1,8 +1,10 @@
 """The warnings next to a package's review, on a first install and on an upgrade alike."""
 
 import pytest
+from epicstaff_plugin.contracts.manifest import PluginManifest
 from plugins.access.declared_access import NON_DECLARABLE_RESOURCE_TYPES
-from plugins.packages.review import ACTIONS_THAT_RUN_CODE
+from plugins.models import Trust
+from plugins.packages.review import ACTIONS_THAT_RUN_CODE, access_warnings, review_warnings
 from rbac.access.catalog import RESOURCE_TYPE_METADATA
 
 from tests.plugins_tests.conftest import mark_running, upload_file
@@ -124,3 +126,25 @@ def test_an_upgrade_review_carries_the_warning_too(backend_plugin, superadmin_cl
     assert _warnings(review) == expected
     again = superadmin_client.get(f"{PACKAGES_URL}{review['id']}/review/").json()
     assert _warnings(again) == expected
+
+
+WILDCARD_HOST = {"host": "*.open-meteo.com", "reason": "Fetches forecasts."}
+WILDCARD_WARNING = {"code": "wildcard_outbound_host", "message": "The plugin may call every subdomain of open-meteo.com."}
+
+
+@pytest.mark.parametrize(
+    ("access", "hosts", "expected"),
+    [
+        (_flows("create", "update"), [], [THROUGH_FLOWS, FLOWS_USE_MISSING]),
+        ([*_flows("use"), *_tools("create")], [WILDCARD_HOST], [THROUGH_FLOWS_AND_TOOLS, WILDCARD_WARNING]),
+        (_flows(), [WILDCARD_HOST], [WILDCARD_WARNING]),
+        ([], [], []),
+    ],
+    ids=["flows_without_use", "flows_tools_and_wildcard", "wildcard_only", "nothing"],
+)
+def test_the_access_warnings_are_the_review_s_warnings_without_the_trust_one(access, hosts, expected):
+    manifest = PluginManifest.model_validate(backend_manifest(access=access, outbound_hosts=hosts))
+
+    assert access_warnings(manifest.access, manifest.outbound_hosts) == expected
+    assert review_warnings(manifest, Trust.TRUSTED) == expected
+    assert review_warnings(manifest, Trust.UNTRUSTED)[1:] == expected

@@ -245,6 +245,11 @@ describe('LeftSidebarComponent', () => {
         return Array.from(container.querySelectorAll<HTMLAnchorElement>('a.apps-list__item'));
     }
 
+    /** The links under an apps list, in order. */
+    function footerLinks(container: ParentNode): HTMLAnchorElement[] {
+        return Array.from(container.querySelectorAll<HTMLAnchorElement>('.apps-list-footer-link'));
+    }
+
     function hrefs(links: HTMLAnchorElement[]): (string | null)[] {
         return links.map((link) => link.getAttribute('href'));
     }
@@ -490,7 +495,7 @@ describe('LeftSidebarComponent', () => {
             expect(appsItem.nextElementSibling).toBeNull();
         });
 
-        it('is absent, divider and all, when no app is available (platform off, no organization, none granted)', () => {
+        it('is absent, divider and all, while no list is known (platform off, no organization, not loaded yet)', () => {
             render(EXPANDED_WIDTH);
 
             expect(listRow('Apps')).toBeUndefined();
@@ -502,11 +507,43 @@ describe('LeftSidebarComponent', () => {
             showPlugins([WEATHER]);
             expect(listRow('Apps')).toBeDefined();
 
-            showPlugins([]);
+            // What the storage does on an org switch: the list and its organization cleared until the new one lands.
+            availablePlugins.set([]);
+            loadedOrgId.set(null);
+            fixture.detectChanges();
             expect(listRow('Apps')).toBeUndefined();
 
             showPlugins([ATLAS]);
             expect(listRow('Apps')).toBeDefined();
+        });
+
+        it('shows with no app granted, so its list can still lead to the Plugin store', async () => {
+            render(EXPANDED_WIDTH);
+            showPlugins([]);
+
+            await open(listRow('Apps')!);
+
+            expect(popover()!.querySelector('.apps-list__empty')!.textContent!.trim()).toBe(
+                'No apps in this organization'
+            );
+            const browse = popover()!.querySelector<HTMLAnchorElement>('.apps-list-footer-link')!;
+            expect(browse.textContent!.trim()).toBe('Browse plugins');
+            expect(browse.getAttribute('href')).toBe('/plugin-store');
+        });
+
+        it('closes its popover when "Browse plugins" is followed', async () => {
+            render(EXPANDED_WIDTH);
+            showPlugins([WEATHER]);
+            await open(listRow('Apps')!);
+
+            footerLinks(popover()!)
+                .find((link) => link.textContent!.trim() === 'Browse plugins')!
+                .click();
+            await fixture.whenStable();
+            fixture.detectChanges();
+
+            expect(TestBed.inject(Router).url).toBe('/plugin-store');
+            expect(popover()).toBeNull();
         });
 
         it('opens a popover of the apps, headed with the organization, focused on the first app', async () => {
@@ -571,22 +608,22 @@ describe('LeftSidebarComponent', () => {
         });
 
         it.each([
-            { superadmin: true, shown: true },
-            { superadmin: false, shown: false },
-        ])('offers "Manage apps" to a SuperAdmin only ($superadmin)', async ({ superadmin, shown }) => {
-            isSuperadmin = superadmin;
-            render(EXPANDED_WIDTH);
-            showPlugins([WEATHER]);
+            { superadmin: true, links: ['Browse plugins /plugin-store', 'Manage apps /workspace/plugins'] },
+            { superadmin: false, links: ['Browse plugins /plugin-store'] },
+        ])(
+            'offers "Browse plugins" to everyone, "Manage apps" to a SuperAdmin only ($superadmin)',
+            async ({ superadmin, links }) => {
+                isSuperadmin = superadmin;
+                render(EXPANDED_WIDTH);
+                showPlugins([WEATHER]);
 
-            await open(listRow('Apps')!);
+                await open(listRow('Apps')!);
 
-            const manage = popover()!.querySelector<HTMLAnchorElement>('.apps-list-footer-link');
-            expect(manage !== null).toBe(shown);
-            if (manage) {
-                expect(manage.textContent!.trim()).toBe('Manage apps');
-                expect(manage.getAttribute('href')).toBe('/workspace/plugins');
+                expect(
+                    footerLinks(popover()!).map((link) => `${link.textContent!.trim()} ${link.getAttribute('href')}`)
+                ).toEqual(links);
             }
-        });
+        );
 
         it('marks a newly granted app: a dot on the row until the list opens, a tag while it is open', async () => {
             render(EXPANDED_WIDTH);
@@ -624,7 +661,10 @@ describe('LeftSidebarComponent', () => {
             expect(inline.previousElementSibling).toBe(row.closest('li'));
             expect(hrefs(appLinks(inline))).toEqual(['/plugins/atlas', '/plugins/weather']);
             expect(inline.querySelector('app-search')).toBeNull();
-            expect(inline.querySelector('.apps-list-footer-link')!.textContent!.trim()).toBe('Manage apps');
+            expect(footerLinks(inline).map((link) => link.textContent!.trim())).toEqual([
+                'Browse plugins',
+                'Manage apps',
+            ]);
         });
 
         it('opens a popover from a collapsed drawer, where names do not fit under the row', async () => {

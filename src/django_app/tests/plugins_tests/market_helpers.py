@@ -15,15 +15,33 @@ import httpx
 import pytest
 from epicstaff_plugin import market_folder
 from epicstaff_plugin.contracts.market import MARKET_FILES, MarketFileKind
-from epicstaff_plugin.market_folder import ListingOptions, MarketMetadata
+from epicstaff_plugin.market_folder import ListingDetails, ListingOptions, MarketMetadata, Screenshot
 from epicstaff_plugin.market_signing import index_trusted_comment, sign_market_file
 from epicstaff_plugin.signing import SecretKey, generate_secret_key, sign
 
+from tests.plugins_tests.conftest import InMemoryPackageStore
 from tests.plugins_tests.package_builder import build_package, sample_manifest
 
 MARKET_HOST = "market.example"
 MARKET_URL = f"https://{MARKET_HOST}/epicstaff/"
 MARKET_NAME = "Example market"
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+INERT_SVG = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8"/></svg>'
+
+
+def png_image(seed: str, size: int = 64) -> bytes:
+    """A PNG by its first bytes (images are never decoded), distinct for each `seed`, `size` bytes."""
+    body = (seed.encode("utf-8") * size)[: size - len(PNG_SIGNATURE)]
+    return PNG_SIGNATURE + body.ljust(size - len(PNG_SIGNATURE), b"\x00")
+
+
+def jpeg_image(seed: str) -> bytes:
+    return b"\xff\xd8\xff\xe0" + seed.encode("utf-8") * 8
+
+
+def webp_image(seed: str) -> bytes:
+    body = b"VP8 " + seed.encode("utf-8") * 8
+    return b"RIFF" + (len(body) + 4).to_bytes(4, "little") + b"WEBP" + body
 
 
 class MarketFolder:
@@ -52,6 +70,38 @@ class MarketFolder:
         package_path = self.directory.parent / f"{manifest['id']}-{manifest['version']}.esplugin"
         package_path.write_bytes(build_package(manifest=manifest))
         market_folder.add_package(self.directory, package_path, self.secret_key, ListingOptions(**options))
+
+    def set_listing(self, plugin_id: str = "weather", **details) -> None:
+        """Set what the store shows about a listed plugin, as `market listing` does: `details` are
+        `ListingDetails` fields, `icon` the bytes of an image file and `screenshots` a list of
+        bytes or of `(bytes, caption)` pairs."""
+        if "icon" in details:
+            details["icon"] = self.image_file(details["icon"], f"{plugin_id}-icon")
+        if "screenshots" in details:
+            details["screenshots"] = tuple(
+                Screenshot(self.image_file(data, f"{plugin_id}-screenshot-{position}"), caption)
+                for position, (data, caption) in enumerate(
+                    shot if isinstance(shot, tuple) else (shot, None) for shot in details["screenshots"]
+                )
+            )
+        market_folder.set_listing(self.directory, plugin_id, self.secret_key, ListingDetails(**details))
+
+    def image_file(self, data: bytes, stem: str) -> Path:
+        """`data` written outside the market folder, named by its format, for `set_listing`."""
+        extension = (
+            ".svg" if data.lstrip().startswith(b"<") else ".jpg" if data.startswith(b"\xff\xd8") else ".webp"
+            if data.startswith(b"RIFF") else ".png"
+        )
+        images = self.directory.parent / "images"
+        images.mkdir(exist_ok=True)
+        path = images / f"{stem}{extension}"
+        path.write_bytes(data)
+        return path
+
+    def image_reference(self, plugin_id: str = "weather", kind: str = "icon", position: int = 0) -> dict:
+        """The index's reference to the plugin's icon, or to its screenshot at `position`."""
+        plugin = next(plugin for plugin in json.loads(self.read("index.json"))["plugins"] if plugin["id"] == plugin_id)
+        return plugin["icon"] if kind == "icon" else plugin["screenshots"][position]
 
     def replace_package(self, data: bytes, plugin_id: str = "weather", version: str = "0.1.0") -> None:
         """Serve `data` as the package of `plugin_id` at `version`, the index listing its SHA-256
@@ -168,6 +218,19 @@ class MarketServer:
         return [str(request.url).removeprefix(self.base_url) for request in self.requests]
 
 
+def serve_markets(monkeypatch, *servers: MarketServer) -> None:
+    """Send every market fetch to whichever of `servers` serves its URL; 404 for any other URL."""
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        server = next((server for server in servers if url.startswith(server.base_url)), None)
+        if server is None:
+            return httpx.Response(404)
+        return server.handle(request)
+
+    monkeypatch.setattr("plugins.market.market_fetcher.market_transport", lambda budget=None: httpx.MockTransport(handle))
+
+
 def revoke(
     plugin_id: str, versions: list[str] | str, reason: str = "A flaw lets it read other organizations' data.",
     replacement_version: str | None = None,
@@ -210,6 +273,14 @@ def market_key() -> SecretKey:
 def market(tmp_path_factory, market_key) -> MarketFolder:
     """An empty market, signed with `market_key`, in a directory of its own."""
     return MarketFolder(tmp_path_factory.mktemp("market-source") / "market", market_key)
+
+
+@pytest.fixture
+def media_store(monkeypatch) -> InMemoryPackageStore:
+    """Stands in for the package bucket the listings' images are stored in."""
+    store = InMemoryPackageStore()
+    monkeypatch.setattr("plugins.market.market_media_service.get_package_store", lambda: store)
+    return store
 
 
 @pytest.fixture

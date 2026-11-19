@@ -216,9 +216,15 @@ class PackageProvenance:
         """Whether this package may become `plugin`'s package pending review.
 
         An upload may not replace a plugin bound to a market (installed from one, its source
-        removed or not). A market package needs the identifier free: not installed from
-        anywhere, and no package of it waiting for review unless one from the same source,
-        which it replaces as an upload replaces one.
+        removed or not). A market package of an installed plugin is an update, allowed only
+        from the source the plugin is bound to, while that source exists: updates come from
+        the bound source with its keys, never from another market that lists the same
+        identifier. A market package of a plugin not installed needs the identifier free. In
+        both cases a package of it waiting for review blocks it unless it came from the same
+        source, which it replaces as an upload replaces one.
+
+        Also called at approval, with `pending` None, to check again under the plugin's lock
+        that the package still comes from the plugin's bound source.
 
         Raises:
             PluginBoundToMarketError: An upload for a plugin installed from a market source.
@@ -231,7 +237,7 @@ class PackageProvenance:
             if plugin.market_source_url is not None:
                 raise PluginBoundToMarketError(detail=_bound_message(plugin))
             return
-        if plugin.current_package_id is not None:
+        if plugin.current_package_id is not None and not self._updates(plugin):
             raise _identifier_taken(plugin.identifier, f"it is installed from {_origin_of(plugin)}")
         if pending is None:
             return
@@ -244,6 +250,13 @@ class PackageProvenance:
                 plugin.identifier,
                 f"a package of it from {_origin_of(pending)} is waiting for review",
             )
+
+    def _updates(self, plugin: Plugin) -> bool:
+        """Whether this market package comes from the source `plugin` is bound to. A plugin
+        whose source was removed is bound to nothing any more, so nothing updates it."""
+        return plugin.market_source_id is not None and (
+            plugin.market_source_id == self.market.source_id
+        )
 
     def package_fields(self) -> dict:
         """The `PluginPackage` columns that record where the package came from."""
@@ -305,9 +318,14 @@ def _identifier_taken(identifier: str, cause: str) -> PluginIdentifierTakenError
 
 
 def _bound_message(plugin: Plugin) -> str:
-    return (
+    refusal = (
         f"{plugin.name} was installed from {_origin_of(plugin)}, so it cannot be changed by "
-        "uploading a package. Updating a plugin from its market comes in a later version of "
-        "EpicStaff. Until then, to install another version, delete the plugin permanently "
-        "(Delete permanently, which also deletes its data), then install it again."
+        "uploading a package."
+    )
+    if plugin.market_source_id is not None:
+        return f"{refusal} Update it from its market source on the plugin's page."
+    return (
+        f"{refusal} Its source was removed, so it cannot be updated. To install another "
+        "version, delete the plugin permanently (Delete permanently, which also deletes its "
+        "data), then install it again."
     )

@@ -102,8 +102,8 @@ You need Python 3.12 or 3.13 with [uv](https://docs.astral.sh/uv/), and Node.js 
 
 | Page | What it covers |
 |---|---|
-| [Publish a market](how-to/publish-a-market.md) | A market's key, `epicstaff-plugin market init`, `add` and `check`, hosting the folder, publishing again |
-| [Market protocol](reference/market-protocol.md) | The market's files, every field and rule, signatures and trusted comments, fingerprints, what EpicStaff checks and how it fetches |
+| [Publish a market](how-to/publish-a-market.md) | A market's key, `epicstaff-plugin market init`, `add`, `listing` and `check`, a plugin's description and images for the Store, hosting the folder, publishing again |
+| [Market protocol](reference/market-protocol.md) | The market's files, every field and rule, images, what the Store shows, signatures and trusted comments, fingerprints, what EpicStaff checks and how it fetches, updates from a plugin's source |
 | [`market.schema.json`](reference/market/market.schema.json), [`index.schema.json`](reference/market/index.schema.json), [`revocations.schema.json`](reference/market/revocations.schema.json) | The market files as JSON Schema |
 
 The sample plugin `plugin-samples/weather/` has a vanilla TypeScript app using the JS SDK
@@ -114,7 +114,7 @@ The sample plugin `plugin-samples/weather/` has a vanilla TypeScript app using t
 | Page | What it covers |
 |---|---|
 | [Enable the plugin platform](operator/enable-plugins.md) | HTTPS, wildcard DNS and certificate, the plugin node, settings, start-up checks, trusted signing keys |
-| [Add a market source](operator/add-a-market-source.md) | Comparing a market's key fingerprint, pinning it, syncing, what a failing sync means, removing a source |
+| [Add a market source](operator/add-a-market-source.md) | Comparing a market's key fingerprint, pinning it, syncing, what a failing sync means, who may browse the Store, installing and updating plugins from a source, removing a source |
 
 ## Compatibility
 

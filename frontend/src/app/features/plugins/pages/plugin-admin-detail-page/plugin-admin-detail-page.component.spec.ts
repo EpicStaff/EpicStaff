@@ -1,18 +1,24 @@
-import { HttpErrorResponse } from '@angular/common/http';
+import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { provideRouter, Router } from '@angular/router';
 import { ConfirmationDialogData, ConfirmationDialogService, SelectComponent } from '@shared/components';
 import { GetOrganizationResponse } from '@shared/models';
-import { Observable, of, throwError } from 'rxjs';
+import { Observable, of, Subject, throwError } from 'rxjs';
 import type { Mock } from 'vitest';
 
 import { ApiGetRequest } from '../../../../core/models/api-request.model';
+import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
 import { AdminOrganizationsService } from '../../../role-base-access/services/admin/organizations.service';
 import { PluginAdminActivityComponent } from '../../components/plugin-admin-activity/plugin-admin-activity.component';
 import { PluginDevelopmentPanelComponent } from '../../components/plugin-development-panel/plugin-development-panel.component';
 import { PluginPurgeTarget } from '../../components/plugin-purge-dialog/plugin-purge-dialog.component';
+import {
+    PluginReviewDialogData,
+    PluginReviewDialogResult,
+} from '../../components/plugin-review-dialog/plugin-review-dialog.component';
 import { PluginUninstallDialogData } from '../../components/plugin-uninstall-dialog/plugin-uninstall-dialog.component';
 import { PluginActivityEvent, PluginAdminActivityQuery } from '../../models/plugin-activity.model';
 import { PluginDetail } from '../../models/plugin-admin.model';
@@ -20,6 +26,7 @@ import { PluginRuntimeResponse } from '../../models/plugin-backend.model';
 import { PluginDevelopment, PluginDevelopmentUpdate } from '../../models/plugin-development.model';
 import { PluginActivityApiService } from '../../services/plugin-activity-api.service';
 import { PluginDialogsService } from '../../services/plugin-dialogs.service';
+import { PluginStoreApiService } from '../../services/plugin-store-api.service';
 import { PluginsAdminStorageService } from '../../services/plugins-admin-storage.service';
 import {
     buildFailedMigrationUpgrade,
@@ -31,12 +38,14 @@ import {
     buildPluginDevelopment,
     buildPluginDevelopmentTarget,
     buildPluginMarketSourceRef,
+    buildPluginMarketUpdate,
     buildPluginPurgeProgress,
     buildPluginRestore,
     buildPluginRuntime,
     buildPluginRuntimeDatabase,
     buildPluginUpgrade,
     buildRemovedMarketSourceRef,
+    buildUpgradePackageReview,
 } from '../../testing/plugin-fixtures';
 import { PLUGIN_ERROR_MESSAGES } from '../../utils/plugin-error-message.util';
 import { PLUGIN_DETAIL_POLL_MS, PluginAdminDetailPageComponent } from './plugin-admin-detail-page.component';
@@ -71,6 +80,7 @@ describe('PluginAdminDetailPageComponent tabs', () => {
                 provideRouter([]),
                 { provide: PluginsAdminStorageService, useValue: { getPlugin: () => of(plugin) } },
                 { provide: PluginDialogsService, useValue: {} },
+                { provide: PluginStoreApiService, useValue: {} },
                 { provide: PluginActivityApiService, useValue: { listPluginActivity } },
                 {
                     provide: AdminOrganizationsService,
@@ -168,6 +178,7 @@ describe('PluginAdminDetailPageComponent source of the plugin', () => {
                 provideRouter([]),
                 { provide: PluginsAdminStorageService, useValue: { getPlugin: () => of(plugin) } },
                 { provide: PluginDialogsService, useValue: {} },
+                { provide: PluginStoreApiService, useValue: {} },
             ],
         });
         const fixture = TestBed.createComponent(PluginAdminDetailPageComponent);
@@ -199,7 +210,7 @@ describe('PluginAdminDetailPageComponent source of the plugin', () => {
     it('keeps the address of a removed source, without a link', () => {
         render(buildPluginDetail({ market_source: buildRemovedMarketSourceRef() }));
 
-        expect(sourceLine()).toBe('Installed from https://market.acme.example/ (source removed)');
+        expect(sourceLine()).toBe('Installed from https://market.acme.example/ · Source removed: updates unavailable');
         expect(element.querySelector('.detail__source a')).toBeNull();
     });
 
@@ -308,6 +319,7 @@ describe('PluginAdminDetailPageComponent uninstall, reinstall and deletion', () 
                 provideRouter([]),
                 { provide: PluginsAdminStorageService, useValue: storage },
                 { provide: PluginDialogsService, useValue: dialogs },
+                { provide: PluginStoreApiService, useValue: {} },
                 { provide: ConfirmationDialogService, useValue: { confirm } },
                 { provide: ToastService, useValue: toast },
             ],
@@ -646,6 +658,7 @@ describe('PluginAdminDetailPageComponent upgrades', () => {
                 provideRouter([]),
                 { provide: PluginsAdminStorageService, useValue: storage },
                 { provide: PluginDialogsService, useValue: { openReview } },
+                { provide: PluginStoreApiService, useValue: {} },
                 { provide: ConfirmationDialogService, useValue: { confirm } },
                 { provide: ToastService, useValue: toast },
             ],
@@ -952,6 +965,7 @@ describe('PluginAdminDetailPageComponent development', () => {
                 provideRouter([]),
                 { provide: PluginsAdminStorageService, useValue: storage },
                 { provide: PluginDialogsService, useValue: {} },
+                { provide: PluginStoreApiService, useValue: {} },
                 { provide: ConfirmationDialogService, useValue: { confirm: vi.fn() } },
                 { provide: ToastService, useValue: { success: vi.fn(), error: vi.fn() } },
             ],
@@ -1022,5 +1036,290 @@ describe('PluginAdminDetailPageComponent development', () => {
         expect(element.querySelector('.runtime__development')?.textContent?.trim()).toBe(
             'Requests go to the development backend at host.docker.internal:8001; the installed process still runs hooks.'
         );
+    });
+});
+
+/** The review dialog: records what it was opened with; the test closes it as the SuperAdmin would. */
+class FakePluginDialogs {
+    readonly opened: PluginReviewDialogData[] = [];
+    private closed = new Subject<PluginReviewDialogResult | undefined>();
+
+    openReview(data: PluginReviewDialogData): Subject<PluginReviewDialogResult | undefined> {
+        this.opened.push(data);
+        this.closed = new Subject<PluginReviewDialogResult | undefined>();
+        return this.closed;
+    }
+
+    close(result: PluginReviewDialogResult | undefined): void {
+        this.closed.next(result);
+        this.closed.complete();
+    }
+}
+
+describe('PluginAdminDetailPageComponent update from the market source', () => {
+    const INSTALL_URL = '/api/admin/plugin-store/install/';
+    /** Weather 0.1.0 from the Beacon market, which offers 0.2.0. */
+    const UPDATABLE = buildPluginDetail({
+        market_source: buildPluginMarketSourceRef({ id: 9, name: 'Beacon market', url: 'https://beacon.example/' }),
+        market_update: buildPluginMarketUpdate(),
+    });
+
+    let fixture: ComponentFixture<PluginAdminDetailPageComponent>;
+    let element: HTMLElement;
+    let http: HttpTestingController;
+    let dialogs: FakePluginDialogs;
+    let getPlugin: Mock<(identifier: string) => Observable<PluginDetail>>;
+
+    function render(plugin: PluginDetail): void {
+        getPlugin.mockReturnValue(of(plugin));
+        fixture = TestBed.createComponent(PluginAdminDetailPageComponent);
+        element = fixture.nativeElement as HTMLElement;
+        fixture.componentRef.setInput('identifier', plugin.identifier);
+        refresh();
+    }
+
+    function refresh(): void {
+        fixture.detectChanges();
+        TestBed.tick();
+        fixture.detectChanges();
+    }
+
+    function text(node: Element | null | undefined): string {
+        return node?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+    }
+
+    function updateBanner(): HTMLElement | null {
+        return element.querySelector('.update');
+    }
+
+    function updateButton(): HTMLButtonElement {
+        return updateBanner()!.querySelector<HTMLButtonElement>('app-button button')!;
+    }
+
+    function blockedReason(): string {
+        return text(updateBanner()?.querySelector('.update__blocked'));
+    }
+
+    function clickReviewUpdate(): void {
+        updateButton().click();
+        refresh();
+    }
+
+    function expectInstall(): TestRequest {
+        return http.expectOne((request) => request.method === 'POST' && request.url === INSTALL_URL);
+    }
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date('2026-11-19T10:00:00Z'));
+        vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+        getPlugin = vi.fn();
+        dialogs = new FakePluginDialogs();
+        TestBed.configureTestingModule({
+            imports: [PluginAdminDetailPageComponent],
+            providers: [
+                provideRouter([]),
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                { provide: ConfigService, useValue: { apiUrl: '/api/' } },
+                { provide: PluginsAdminStorageService, useValue: { getPlugin } },
+                { provide: PluginDialogsService, useValue: dialogs },
+                { provide: ConfirmationDialogService, useValue: { confirm: vi.fn() } },
+                { provide: ToastService, useValue: { success: vi.fn(), warning: vi.fn(), error: vi.fn() } },
+            ],
+        });
+        http = TestBed.inject(HttpTestingController);
+    });
+
+    // No test may leave a request unanswered or send one it did not expect: a waiting button sends nothing.
+    afterEach(() => {
+        vi.useRealTimers();
+        vi.unstubAllGlobals();
+        try {
+            http.verify();
+        } finally {
+            TestBed.resetTestingModule();
+        }
+    });
+
+    it('names the version the source offers, the source and the release date, with Review update', () => {
+        render(UPDATABLE);
+
+        expect(text(updateBanner()?.querySelector('.update__line'))).toBe(
+            "Version 0.2.0 is available from Beacon market · released Nov 1, 2026 · See what's new Review update"
+        );
+        expect(updateButton().disabled).toBe(false);
+        expect(updateBanner()!.querySelector('.update__blocked')).toBeNull();
+    });
+
+    it("links See what's new to the plugin's page in the Store, where its changelog is", () => {
+        render(UPDATABLE);
+
+        const link = Array.from(updateBanner()!.querySelectorAll('a')).find(
+            (candidate) => text(candidate) === "See what's new"
+        )!;
+        expect(link.getAttribute('href')).toBe('/plugin-store/9/weather');
+    });
+
+    it.each([
+        ['an uploaded plugin', buildPluginDetail({ market_source: null, market_update: null })],
+        [
+            'a plugin its source offers nothing newer',
+            buildPluginDetail({ market_source: buildPluginMarketSourceRef() }),
+        ],
+        [
+            'a plugin whose source was removed',
+            buildPluginDetail({
+                market_source: buildRemovedMarketSourceRef(),
+                market_update: buildPluginMarketUpdate(),
+            }),
+        ],
+    ])('offers no update for %s', (_case, plugin) => {
+        render(plugin);
+
+        expect(updateBanner()).toBeNull();
+    });
+
+    it('downloads the offered version from the bound source, then opens its upgrade review and shows the upgrade', () => {
+        render(UPDATABLE);
+
+        clickReviewUpdate();
+        const install = expectInstall();
+        expect(install.request.body).toEqual({ source_id: 9, plugin_identifier: 'weather', version: '0.2.0' });
+        expect(text(updateButton())).toBe('Downloading…');
+        expect(updateButton().getAttribute('aria-disabled')).toBe('true');
+        expect(text(element.querySelector('.update [role="status"]'))).toBe(
+            'Downloading version 0.2.0 from Beacon market…'
+        );
+
+        // A second click while it downloads sends nothing.
+        clickReviewUpdate();
+
+        const review = buildUpgradePackageReview({ version: '0.2.0', current_version: '0.1.0' });
+        install.flush(review);
+        refresh();
+        expect(dialogs.opened).toEqual([{ review }]);
+        expect(text(updateButton())).toBe('Review update');
+
+        const upgrading = buildPluginDetail({
+            open_upgrade: buildPluginUpgrade({ from_version: '0.1.0', to_version: '0.2.0' }),
+            upgrade: { to_version: '0.2.0', stage: 'preparing', failed: false },
+        });
+        getPlugin.mockReturnValue(of(upgrading));
+        dialogs.close({ kind: 'approved', plugin: upgrading });
+        refresh();
+
+        expect(updateBanner()).toBeNull();
+        expect(text(element.querySelector('app-plugin-lifecycle-banner .banner'))).toContain('Preparing 0.2.0');
+    });
+
+    it('shows the version waiting for review once its review is closed, and why the button then waits', () => {
+        render(UPDATABLE);
+        clickReviewUpdate();
+        expectInstall().flush(buildUpgradePackageReview({ id: 14, version: '0.2.0', current_version: '0.1.0' }));
+        refresh();
+        const loads = getPlugin.mock.calls.length;
+        getPlugin.mockReturnValue(
+            of({ ...UPDATABLE, pending_package: { id: 14, version: '0.2.0', trust: 'trusted' } })
+        );
+
+        dialogs.close(undefined);
+        refresh();
+
+        expect(getPlugin).toHaveBeenCalledTimes(loads + 1);
+        expect(text(element.querySelector('.detail__pending'))).toContain('Version 0.2.0 is waiting for review.');
+        expect(updateButton().disabled).toBe(true);
+        expect(blockedReason()).toBe('Version 0.2.0 is already waiting for review. Approve or reject it first.');
+    });
+
+    it.each([
+        [
+            'a version is waiting for review',
+            { pending_package: { id: 14, version: '0.1.5', trust: 'trusted' as const } },
+            'Version 0.1.5 is already waiting for review. Approve or reject it first.',
+        ],
+        [
+            'an upgrade is under way',
+            {
+                open_upgrade: buildPluginUpgrade({ from_version: '0.1.0', to_version: '0.1.5' }),
+                upgrade: { to_version: '0.1.5', stage: 'preparing' as const, failed: false },
+            },
+            'The upgrade to 0.1.5 is under way. Review the update once it has finished.',
+        ],
+        [
+            "the source's index has expired",
+            { market_update: buildPluginMarketUpdate({ index_expired: true }) },
+            'The plugin list of Beacon market has expired, so the update cannot be downloaded until the source ' +
+                'syncs a fresh one. Go to market sources',
+        ],
+    ])('waits, saying why, while %s', (_case, overrides: Partial<PluginDetail>, reason) => {
+        render({ ...UPDATABLE, ...overrides });
+
+        expect(updateButton().disabled).toBe(true);
+        expect(blockedReason()).toBe(reason);
+        expect(updateButton().getAttribute('aria-describedby')).toBe(
+            updateBanner()!.querySelector('.update__blocked')!.id
+        );
+    });
+
+    it('links an expired index to the market sources, where the source is synced', () => {
+        render({ ...UPDATABLE, market_update: buildPluginMarketUpdate({ index_expired: true }) });
+
+        expect(updateBanner()!.querySelector('.update__blocked a')!.getAttribute('href')).toBe(
+            '/workspace/plugin-market/sources'
+        );
+    });
+
+    it('offers the update again once the open upgrade has failed, as a newer version can replace it', () => {
+        render({
+            ...UPDATABLE,
+            open_upgrade: buildFailedMigrationUpgrade({ from_version: '0.1.0', to_version: '0.1.5' }),
+            upgrade: { to_version: '0.1.5', stage: 'migrating', failed: true },
+        });
+
+        expect(updateButton().disabled).toBe(false);
+        expect(updateBanner()!.querySelector('.update__blocked')).toBeNull();
+    });
+
+    it.each([
+        ['market_release_revoked', 'Beacon market revoked 0.2.0: it leaks the API key.'],
+        ['plugin_version_not_newer', 'weather 0.2.0 is not newer than the installed 0.2.0.'],
+    ])('keeps the reason for a %s refusal on screen once the reload withdraws the offer', (code, message) => {
+        render(UPDATABLE);
+        clickReviewUpdate();
+        getPlugin.mockReturnValue(of({ ...UPDATABLE, market_update: null }));
+
+        expectInstall().flush({ status_code: 409, code, message }, { status: 409, statusText: 'Conflict' });
+        refresh();
+
+        expect(updateBanner()).toBeNull();
+        expect(text(element.querySelector('.update__error[role="alert"]'))).toBe(message);
+    });
+
+    it("says why a download was refused, in the server's words, and shows the plugin as it is now", () => {
+        render(UPDATABLE);
+        clickReviewUpdate();
+        const loads = getPlugin.mock.calls.length;
+        getPlugin.mockReturnValue(
+            of({ ...UPDATABLE, market_update: buildPluginMarketUpdate({ index_expired: true }) })
+        );
+
+        expectInstall().flush(
+            {
+                status_code: 409,
+                code: 'market_index_expired',
+                message:
+                    "Beacon market's index expired on 2026-11-18; sync again once the market publishes a fresh one.",
+            },
+            { status: 409, statusText: 'Conflict' }
+        );
+        refresh();
+
+        expect(dialogs.opened).toEqual([]);
+        expect(text(element.querySelector('.update__error[role="alert"]'))).toBe(
+            "Beacon market's index expired on 2026-11-18; sync again once the market publishes a fresh one."
+        );
+        expect(getPlugin).toHaveBeenCalledTimes(loads + 1);
+        expect(updateButton().disabled).toBe(true);
     });
 });

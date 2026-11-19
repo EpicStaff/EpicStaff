@@ -1,20 +1,23 @@
 import { Component } from '@angular/core';
-import { RouterOutlet } from '@angular/router';
+import { RouterLink, RouterOutlet } from '@angular/router';
 import { RouteTab, RouteTabsComponent } from '@shared/components';
 
+import { PLUGIN_STORE_URL } from '../../constants/plugin-store.constants';
+
 /**
- * `/workspace/plugin-market`: the plugins the market sources list (Store) and the sources themselves (Sources).
+ * `/workspace/plugin-market`: the market sources the deployment reads plugins from (Sources), and the way to the
+ * Plugin store, which lists their plugins for everyone in an organization and lives outside the administration.
  * SuperAdmin only; the route guards it, so each tab is permitted to whoever reaches the page.
  */
 @Component({
     selector: 'app-plugin-market-page',
-    imports: [RouterOutlet, RouteTabsComponent],
+    imports: [RouterLink, RouterOutlet, RouteTabsComponent],
     templateUrl: './plugin-market-page.component.html',
     styleUrl: './plugin-market-page.component.scss',
 })
 export class PluginMarketPageComponent {
     protected readonly tabs: RouteTab[] = [
-        { routerLink: 'store', iconClass: 'ti ti-apps', label: 'Store', isPermitted: () => true },
         { routerLink: 'sources', iconClass: 'ti ti-world-download', label: 'Sources', isPermitted: () => true },
     ];
+    protected readonly pluginStoreUrl = PLUGIN_STORE_URL;
 }

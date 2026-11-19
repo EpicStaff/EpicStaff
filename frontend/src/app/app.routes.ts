@@ -436,6 +436,27 @@ export const routes: Routes = [
                             ),
                     },
                     {
+                        // The plugins the market sources list: anyone in an organization browses, a SuperAdmin installs.
+                        path: 'plugin-store',
+                        canActivate: [pluginsEnabledGuard],
+                        children: [
+                            {
+                                path: '',
+                                loadComponent: () =>
+                                    import('./features/plugins/pages/plugin-store-page/plugin-store-page.component').then(
+                                        (m) => m.PluginStorePageComponent
+                                    ),
+                            },
+                            {
+                                path: ':sourceId/:identifier',
+                                loadComponent: () =>
+                                    import('./features/plugins/pages/plugin-store-plugin-page/plugin-store-plugin-page.component').then(
+                                        (m) => m.PluginStorePluginPageComponent
+                                    ),
+                            },
+                        ],
+                    },
+                    {
                         path: 'workspace',
                         loadComponent: () =>
                             import('./features/role-base-access/pages/overview-page/overview.component').then(
@@ -522,14 +543,9 @@ export const routes: Routes = [
                                         (m) => m.PluginMarketPageComponent
                                     ),
                                 children: [
-                                    { path: '', redirectTo: 'store', pathMatch: 'full' },
-                                    {
-                                        path: 'store',
-                                        loadComponent: () =>
-                                            import('./features/plugins/pages/plugin-store-page/plugin-store-page.component').then(
-                                                (m) => m.PluginStorePageComponent
-                                            ),
-                                    },
+                                    { path: '', redirectTo: 'sources', pathMatch: 'full' },
+                                    // The Store moved out of the administration, for everyone in an organization.
+                                    { path: 'store', redirectTo: '/plugin-store', pathMatch: 'full' },
                                     {
                                         path: 'sources',
                                         loadComponent: () =>

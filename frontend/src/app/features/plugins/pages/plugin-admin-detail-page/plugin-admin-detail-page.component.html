@@ -34,7 +34,7 @@
                                 >{{ source.name }}</a
                             >
                         } @else {
-                            {{ source.url }} (source removed)
+                            {{ source.url }} · Source removed: updates unavailable
                         }
                     </span>
                 }
@@ -69,6 +69,82 @@
             [plugin]="current"
             [pollError]="pollError()"
         />
+
+        @if (marketUpdate(); as offer) {
+            <section
+                class="update text-body"
+                aria-label="Update from the market source"
+            >
+                <div class="update__line">
+                    <span class="update__text">
+                        Version {{ offer.update.version }} is available from {{ offer.sourceName }}
+                        <span class="update__released">
+                            · released {{ offer.update.released_at | date: 'mediumDate' }}</span
+                        >
+                        <!-- The plugin's page in the Store shows the changelog of every version. -->
+                        <span class="update__released"> · </span>
+                        <a
+                            class="detail__source-link"
+                            [routerLink]="[pluginStoreUrl, offer.sourceId, current.identifier]"
+                            >See what's new</a
+                        >
+                    </span>
+                    <app-button
+                        type="primary"
+                        mod="small"
+                        [disabled]="offer.block !== null"
+                        [ariaDisabled]="isDownloadingUpdate()"
+                        [ariaDescribedby]="offer.block ? updateBlockId : null"
+                        (click)="reviewMarketUpdate()"
+                    >
+                        {{ isDownloadingUpdate() ? 'Downloading…' : 'Review update' }}
+                    </app-button>
+                </div>
+                @if (offer.block; as block) {
+                    <p
+                        class="update__blocked text-body-small"
+                        [id]="updateBlockId"
+                    >
+                        {{ block.text }}
+                        @if (block.reason === 'index_expired') {
+                            <a
+                                class="detail__source-link"
+                                [routerLink]="marketSourcesRoute"
+                                >Go to market sources</a
+                            >
+                        }
+                    </p>
+                }
+                <!-- Always in the page, empty while nothing downloads, so its text is read out when it appears; the
+                     button shows the download to sighted users. -->
+                <span
+                    class="visually-hidden"
+                    role="status"
+                    >{{ updateStatus() }}</span
+                >
+            </section>
+        }
+
+        <!-- Outside the offer: the reload after a refusal (a revoked version, one not newer) can withdraw the offer, and
+             the reason must stay on screen. -->
+        @if (updateError(); as failure) {
+            <div
+                class="update__error"
+                role="alert"
+            >
+                <span>{{ failure.message }}</span>
+                @if (failure.items.length > 0) {
+                    <ul class="update__error-items">
+                        @for (item of failure.items; track $index) {
+                            <li>
+                                <code>{{ item.loc }}</code
+                                >: {{ item.message }}
+                            </li>
+                        }
+                    </ul>
+                }
+            </div>
+        }
 
         <div
             class="detail__tabs"

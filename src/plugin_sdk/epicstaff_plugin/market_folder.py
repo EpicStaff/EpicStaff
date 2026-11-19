@@ -23,7 +23,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast, get_args
 
 from epicstaff_plugin.contracts.manifest import PluginManifest
 from epicstaff_plugin.contracts.market import (
@@ -33,17 +33,22 @@ from epicstaff_plugin.contracts.market import (
     MARKET_PROTOCOL_VERSION,
     MAX_ACCESS_DECLARATIONS,
     MAX_SUMMARY_LENGTH,
+    MEDIA_KINDS,
     PACKAGES_DIRECTORY,
     Channel,
+    IndexPlugin,
     MarketDocument,
     MarketFileKind,
     MarketIndex,
+    MediaKind,
+    MediaReference,
     PackageReference,
     RevocationList,
     format_timestamp,
 )
 from epicstaff_plugin.contracts.versions import version_key
 from epicstaff_plugin.json_documents import load_json_object
+from epicstaff_plugin.market_media import media_problem
 from epicstaff_plugin.market_signing import (
     MarketFileError,
     Verified,
@@ -71,6 +76,24 @@ FIRST_SEQUENCE = 1
 _ELLIPSIS = "\N{HORIZONTAL ELLIPSIS}"
 _HASH_CHUNK_BYTES = 1024 * 1024
 _MARKET_KEY_NAME = "market"
+MEDIA_DIRECTORY = "media/"
+
+ListingField = Literal[
+    "summary",
+    "description",
+    "data_disclosure",
+    "categories",
+    "tags",
+    "homepage",
+    "support_url",
+    "privacy_policy_url",
+    "repository",
+    "icon",
+    "screenshots",
+]
+LISTING_FIELDS: tuple[ListingField, ...] = get_args(ListingField)
+# The fields a listing needs, which `clear` may not remove.
+_REQUIRED_LISTING_FIELDS = frozenset({"summary"})
 
 
 class MarketFolderError(Exception):
@@ -104,6 +127,50 @@ class ListingOptions:
     commit: str | None = None
     tag: str | None = None
     valid_for_days: int = DEFAULT_VALID_FOR_DAYS
+
+
+@dataclass(frozen=True)
+class Screenshot:
+    """An image file to show as a screenshot, and its optional caption."""
+
+    path: Path
+    caption: str | None = None
+
+
+@dataclass(frozen=True)
+class ListingDetails:
+    """What `set_listing` writes into a plugin's index entry.
+
+    A field left at None (or an empty tuple for `screenshots`) keeps what the entry holds; a
+    given one replaces it, a list as a whole. `clear` names fields to remove from the entry
+    (any of `LISTING_FIELDS` but `summary`). `description` and `data_disclosure` are Markdown
+    text; `icon` and each screenshot are image files, copied into the market by hash.
+    """
+
+    summary: str | None = None
+    description: str | None = None
+    data_disclosure: str | None = None
+    categories: tuple[str, ...] | None = None
+    tags: tuple[str, ...] | None = None
+    homepage: str | None = None
+    support_url: str | None = None
+    privacy_policy_url: str | None = None
+    repository: str | None = None
+    icon: Path | None = None
+    screenshots: tuple[Screenshot, ...] = ()
+    clear: frozenset[ListingField] = frozenset()
+    valid_for_days: int = DEFAULT_VALID_FOR_DAYS
+
+
+@dataclass(frozen=True)
+class UpdatedListing:
+    """A listing `set_listing` published."""
+
+    plugin_id: str
+    index_sequence: int
+    copied_images: tuple[str, ...]
+    """The image files written into the market, relative to its folder, as the index names
+    them. An image the folder already held under its hash is not copied again."""
 
 
 @dataclass(frozen=True)
@@ -210,8 +277,10 @@ def add_package(
     The package is read with the rules EpicStaff applies at upload (a signature it carries is
     replaced), written to `packages/<id>/<version>.esplugin` signed with `secret_key`, and its
     version entry, copied from the manifest, is added to `index.json` with the final file's
-    `sha256` and `size`. The plugin's name, description and publisher are refreshed from the
-    manifest when this is its newest version. The index's `sequence` goes up by one, its
+    `sha256` and `size`. The plugin's name and publisher are refreshed from the manifest when
+    this is its newest version, and so is its description while the listed one is the previous
+    newest version's manifest description: a Markdown description set with `set_listing` stays.
+    The index's `sequence` goes up by one, its
     `revocations_sequence` becomes the sequence of the folder's `revocations.json`, and
     `generated_at` and `expires_at` (`listing_options.valid_for_days` from now) are set anew.
 
@@ -225,17 +294,7 @@ def add_package(
             entries than a market lists (`MAX_ACCESS_DECLARATIONS`).
     """
     options = listing_options or ListingOptions()
-    if not 1 <= options.valid_for_days <= MAX_VALID_FOR_DAYS:
-        raise MarketFolderError(f"valid_for_days must be 1 to {MAX_VALID_FOR_DAYS}")
-    public_key = secret_key.public_key
-    market = _read_own_market(directory, public_key)
-    keys = _listed_keys(market)
-    index_raw, verified_index = _read_refusing_skipped_entries(directory, "index", keys)
-    index = load_json_object(index_raw, "index", INDEX_FILE_NAME)
-    revocations = _read_refusing_skipped_entries(directory, "revocations", keys)[1].document
-    if revocations.rolled_back_for(verified_index.document):
-        # Listing a version under this index would publish a pair EpicStaff refuses.
-        raise MarketFolderError(_older_revocations(verified_index.document, revocations))
+    index, revocations = _read_for_publishing(directory, secret_key, options.valid_for_days)
 
     package = read_package_file(package_path, ignore_signature=True)
     manifest = package.manifest
@@ -262,9 +321,22 @@ def add_package(
         raise MarketFolderError(f"{relative_path} already exists")
 
     now = _now()
+    listed_description_from_manifest = _description_came_from_a_manifest(
+        directory, entry, manifest.version
+    )
     # Checked once with a stand-in for the package's hash and size, to refuse options the index
     # cannot hold before a large package is copied. A failure later still writes nothing.
-    _updated_index(index, revocations, manifest, options, relative_path, "0" * 64, 1, now)
+    _updated_index(
+        index,
+        revocations,
+        manifest,
+        options,
+        relative_path,
+        "0" * 64,
+        1,
+        now,
+        refresh_description=listed_description_from_manifest,
+    )
 
     with _created_directories(target.parent) as created:
         staged = target.with_name(f".{target.name}.{secrets.token_hex(4)}.pending")
@@ -273,7 +345,15 @@ def add_package(
             write_signed_copy(package_path, package, signature, staged)
             sha256, size = _hash_file(staged)
             updated = _updated_index(
-                index, revocations, manifest, options, relative_path, sha256, size, now
+                index,
+                revocations,
+                manifest,
+                options,
+                relative_path,
+                sha256,
+                size,
+                now,
+                refresh_description=listed_description_from_manifest,
             )
             index_files = _signed_publication(secret_key, updated)
             os.replace(staged, target)
@@ -296,6 +376,168 @@ def add_package(
         )
 
 
+def set_listing(
+    directory: Path, plugin_id: str, secret_key: SecretKey, details: ListingDetails
+) -> UpdatedListing:
+    """Set what the store shows about a listed plugin, and publish the index.
+
+    The fields `details` gives replace the entry's, the ones it clears are removed, and the rest
+    stay. The icon and each screenshot are checked with the rules EpicStaff applies when it
+    downloads them (`market_media.media_problem`), then copied to
+    `packages/<id>/media/<sha256><extension>` and named in the index by path, `sha256` and
+    `size`. Image files the entry no longer names stay in the folder: an EpicStaff still
+    syncing the previous index may yet download them. The index's `sequence` goes up by one, its
+    `revocations_sequence` becomes the sequence of the folder's `revocations.json`, and
+    `generated_at` and `expires_at` (`details.valid_for_days` from now) are set anew.
+
+    Raises:
+        MarketFolderError: `directory` is not a market, `secret_key` is not one of its active
+            signing keys, the plugin is not listed, a field is both given and cleared or is
+            `summary` cleared, an image file cannot be read or breaks an image rule,
+            `valid_for_days` is out of range, or the index names a newer `revocations.json`
+            than the folder holds.
+        MarketFileError: A market file of the folder does not verify, or the new index breaks a
+            protocol rule (`invalid`, with problems; `details` most likely).
+    """
+    index, revocations = _read_for_publishing(directory, secret_key, details.valid_for_days)
+    _check_cleared_fields(details)
+    if _entry(index, plugin_id) is None:
+        raise MarketFolderError(
+            f"{plugin_id} is not listed in this market; publish a version with market add first"
+        )
+    media_directory = f"{PACKAGES_DIRECTORY}{plugin_id}/{MEDIA_DIRECTORY}"
+    images: dict[str, bytes] = {}
+    icon = None
+    if details.icon is not None:
+        icon = _media_reference("icon", details.icon, None, media_directory, images)
+    screenshots = [
+        _media_reference("screenshot", shot.path, shot.caption, media_directory, images)
+        for shot in details.screenshots
+    ]
+
+    given = _given_fields(details)
+    if icon is not None:
+        given["icon"] = icon
+    if screenshots:
+        given["screenshots"] = screenshots
+
+    updated = json.loads(json.dumps(index))
+    entry = _entry(updated, plugin_id)
+    if entry is None:
+        raise AssertionError("the entry was found in the index this is a copy of")
+    versions = entry.pop("versions")
+    for name in details.clear:
+        entry.pop(name, None)
+    entry.update(given)
+    # Put back last, so a plugin's own fields come before its versions.
+    entry["versions"] = versions
+    _advance_index(updated, revocations.sequence, _now(), details.valid_for_days)
+    validate_market_document("index", _serialise(updated))
+
+    new_images = {path: data for path, data in images.items() if not _holds(directory / path, data)}
+    with _created_directories(directory / media_directory) as created:
+        written: list[Path] = []
+        try:
+            for path, data in new_images.items():
+                _write_replacing(directory / path, data)
+                written.append(directory / path)
+            _replace_all(directory, _signed_publication(secret_key, updated))
+        except BaseException:
+            for path in written:
+                path.unlink(missing_ok=True)
+            raise
+        if new_images:
+            created.clear()
+    return UpdatedListing(
+        plugin_id=plugin_id,
+        index_sequence=updated["sequence"],
+        copied_images=tuple(new_images),
+    )
+
+
+def _given_fields(details: ListingDetails) -> dict[str, Any]:
+    """The listing fields `details` gives, as the index writes them; the icon and screenshots
+    are still the files given."""
+    return _present(
+        summary=details.summary,
+        description=details.description,
+        data_disclosure=details.data_disclosure,
+        categories=list(details.categories) if details.categories is not None else None,
+        tags=list(details.tags) if details.tags is not None else None,
+        homepage=details.homepage,
+        support_url=details.support_url,
+        privacy_policy_url=details.privacy_policy_url,
+        repository=details.repository,
+        icon=details.icon,
+        screenshots=list(details.screenshots) or None,
+    )
+
+
+def _check_cleared_fields(details: ListingDetails) -> None:
+    unknown = sorted(set(details.clear) - set(LISTING_FIELDS))
+    if unknown:
+        raise MarketFolderError(f"cannot clear {', '.join(unknown)}: not a listing field")
+    required = sorted(set(details.clear) & _REQUIRED_LISTING_FIELDS)
+    if required:
+        raise MarketFolderError(f"cannot clear {', '.join(required)}: a listing needs it")
+    both = sorted(set(details.clear) & set(_given_fields(details)))
+    if both:
+        raise MarketFolderError(f"{', '.join(both)} is both given and cleared")
+
+
+def _holds(path: Path, data: bytes) -> bool:
+    """Whether `path` is a regular file of exactly `data`, so it need not be written again."""
+    return path.is_file() and not path.is_symlink() and path.read_bytes() == data
+
+
+def _media_reference(
+    kind: MediaKind,
+    source: Path,
+    caption: str | None,
+    media_directory: str,
+    images: dict[str, bytes],
+) -> dict[str, Any]:
+    """Read an image file, check it as EpicStaff will, and return its index reference.
+
+    Its bytes are added to `images` under the path the index names.
+    """
+    rules = MEDIA_KINDS[kind]
+    extension = source.suffix.lower()
+    if extension not in rules.media_types:
+        raise MarketFolderError(
+            f"{source}: is not an allowed {kind} format ({', '.join(rules.extensions)})"
+        )
+    try:
+        if not source.is_file():
+            raise MarketFolderError(f"{source}: is missing or not a regular file")
+        if source.stat().st_size > rules.max_bytes:
+            raise MarketFolderError(
+                f"{source}: is larger than {rules.max_bytes} bytes, the cap on a {kind}"
+            )
+        data = source.read_bytes()
+    except OSError as error:
+        raise MarketFolderError(f"{source}: cannot be read: {error}") from None
+    if not data:
+        raise MarketFolderError(f"{source}: is empty")
+    sha256 = hashlib.sha256(data).hexdigest()
+    path = f"{media_directory}{sha256}{extension}"
+    reference = MediaReference(path=path, sha256=sha256, size=len(data))
+    if problem := media_problem(kind, reference, data):
+        raise MarketFolderError(f"{source}: {problem}")
+    images[path] = data
+    # The caption is checked with the whole index, as every other listing field is.
+    return {"path": path, "sha256": sha256, "size": len(data), **_present(caption=caption)}
+
+
+def _write_replacing(target: Path, data: bytes) -> None:
+    staged = target.with_name(f".{target.name}.{secrets.token_hex(4)}.pending")
+    try:
+        staged.write_bytes(data)
+        os.replace(staged, target)
+    finally:
+        staged.unlink(missing_ok=True)
+
+
 def check(directory: Path, public_key: PublicKey | None = None) -> MarketCheck:
     """Check a market folder the way EpicStaff checks a market, and every package it lists.
 
@@ -304,7 +546,8 @@ def check(directory: Path, public_key: PublicKey | None = None) -> MarketCheck:
     with the same key set and name the market (`market`), `revocations.json` must not be older
     than the one the index names (`revocations_sequence`), and every listed package must exist
     with the index's `sha256` and `size`, be the plugin and version the index says, and be
-    signed with a market key. Stricter than EpicStaff in two ways: an index entry this SDK
+    signed with a market key. Every image the index names must exist and pass the checks
+    EpicStaff applies when it downloads it (`market_media.media_problem`). Stricter than EpicStaff in two ways: an index entry this SDK
     cannot read, which EpicStaff would leave out, is a problem, and so is an index that names an
     older `revocations.json` than the folder holds (published before the current revocations).
     """
@@ -335,6 +578,7 @@ def check(directory: Path, public_key: PublicKey | None = None) -> MarketCheck:
         problems.extend(_revocations_sequence_problems(index, revocations))
     if isinstance(index, MarketIndex):
         for plugin in index.plugins:
+            problems.extend(_image_problems(directory, plugin))
             for version in plugin.versions:
                 problems.extend(
                     _package_problems(directory, plugin.id, version.version, version.package, keys)
@@ -386,6 +630,28 @@ def _older_revocations(index: MarketIndex, revocations: RevocationList) -> str:
     )
 
 
+def _image_problems(directory: Path, plugin: IndexPlugin) -> list[Problem]:
+    named: list[tuple[MediaKind, MediaReference]] = [
+        *((("icon", plugin.icon),) if plugin.icon is not None else ()),
+        *(("screenshot", screenshot) for screenshot in plugin.screenshots),
+    ]
+    problems = []
+    for kind, reference in named:
+        path = directory / reference.path
+        if path.is_symlink() or not path.is_file():
+            problems.append(Problem(reference.path, "is missing or not a regular file"))
+            continue
+        size = path.stat().st_size
+        if size != reference.size:
+            # Not read: the index caps `size`, not the file.
+            problems.append(
+                Problem(reference.path, f"is {size} bytes, but the index lists {reference.size}")
+            )
+        elif problem := media_problem(kind, reference, path.read_bytes()):
+            problems.append(Problem(reference.path, problem))
+    return problems
+
+
 def _package_problems(
     directory: Path,
     plugin_id: str,
@@ -432,6 +698,29 @@ def _file_problems(kind: MarketFileKind, error: MarketFileError) -> tuple[Proble
     return (Problem(loc, error.message),)
 
 
+def _read_for_publishing(
+    directory: Path, secret_key: SecretKey, valid_for_days: int
+) -> tuple[dict[str, Any], RevocationList]:
+    """Read the folder a publication will change: the raw index, and the revocations.
+
+    Raises:
+        MarketFolderError: `valid_for_days` is out of range, `directory` is not a market,
+            `secret_key` is not one of its active signing keys, or the index names a newer
+            `revocations.json` than the folder holds.
+        MarketFileError: A market file does not verify, or lists an entry this SDK cannot read.
+    """
+    if not 1 <= valid_for_days <= MAX_VALID_FOR_DAYS:
+        raise MarketFolderError(f"valid_for_days must be 1 to {MAX_VALID_FOR_DAYS}")
+    market = _read_own_market(directory, secret_key.public_key)
+    keys = _listed_keys(market)
+    index_raw, verified_index = _read_refusing_skipped_entries(directory, "index", keys)
+    revocations = _read_refusing_skipped_entries(directory, "revocations", keys)[1].document
+    if revocations.rolled_back_for(verified_index.document):
+        # Publishing under this index would publish a pair EpicStaff refuses.
+        raise MarketFolderError(_older_revocations(verified_index.document, revocations))
+    return load_json_object(index_raw, "index", INDEX_FILE_NAME), revocations
+
+
 def _read_own_market(directory: Path, public_key: PublicKey) -> MarketDocument:
     raw, signature = _read_pair(directory, "market")
     market = read_market_self_signed(raw, signature).document
@@ -445,7 +734,8 @@ def _read_own_market(directory: Path, public_key: PublicKey) -> MarketDocument:
 def _read_refusing_skipped_entries(
     directory: Path, kind: MarketFileKind, keys: Iterable[PublicKey]
 ) -> tuple[bytes, Verified[Any]]:
-    """Read a market file as EpicStaff does, refusing an index entry EpicStaff would leave out.
+    """Read a market file as EpicStaff does, refusing an index entry or an image reference
+    EpicStaff would leave out.
 
     A market checks what it publishes against the SDK it builds with: an entry that SDK cannot
     read would be missing for every deployment of the same EpicStaff version.
@@ -463,6 +753,11 @@ def _read_refusing_skipped_entries(
             "cannot read.",
             problems,
         )
+    if verified.dropped_image_count:
+        # EpicStaff would list those plugins without the images; a market publishes none such.
+        # The strict read locates each one.
+        validate_market_document(kind, raw)
+        raise AssertionError("the strict read refuses every image reference a reader drops")
     return raw, verified
 
 
@@ -496,8 +791,14 @@ def _updated_index(
     sha256: str,
     size: int,
     now: datetime,
+    *,
+    refresh_description: bool,
 ) -> dict[str, Any]:
     """Return a copy of `index` with the version listed, validated against the protocol.
+
+    When the version is the plugin's newest, its name and publisher are taken from `manifest`,
+    and so is its description when `refresh_description` says the listed one came from a
+    manifest. An entry without a description takes the manifest's.
 
     The raw document is edited rather than rebuilt from the models, so fields this SDK does not
     know (written by hand or by a newer tool) survive.
@@ -530,13 +831,15 @@ def _updated_index(
     )
     if newest:
         entry["name"] = manifest.name
-        entry["description"] = manifest.description
+        if refresh_description:
+            entry["description"] = manifest.description
         publisher = entry.setdefault("publisher", {})
         publisher["name"] = manifest.publisher.name
         if manifest.publisher.url is not None:
             publisher["url"] = manifest.publisher.url
         else:
             publisher.pop("url", None)
+    entry.setdefault("description", manifest.description)
     entry["summary"] = (
         options.summary
         or entry.get("summary")
@@ -550,6 +853,29 @@ def _updated_index(
     _advance_index(updated, revocations.sequence, now, options.valid_for_days)
     validate_market_document("index", _serialise(updated))
     return updated
+
+
+def _description_came_from_a_manifest(
+    directory: Path, entry: dict[str, Any] | None, adding: str
+) -> bool:
+    """Whether the entry's description is its newest version's manifest description, so the
+    manifest of `adding`, a newer version, may replace it; one set with `set_listing` differs
+    from it and stays.
+
+    True for an entry without a description. False when `adding` is not newer than every listed
+    version (only the newest version's manifest counts), or when the newest listed package
+    cannot be read: the description might be the market's own, so it is kept.
+    """
+    if entry is None or "description" not in entry:
+        return True
+    newest = max(entry["versions"], key=lambda version: version_key(version["version"]))
+    if version_key(adding) <= version_key(newest["version"]):
+        return False
+    try:
+        package = read_package_file(directory / newest["package"]["path"], ignore_signature=True)
+    except (OSError, PackageProblemsError):
+        return False
+    return bool(entry["description"] == package.manifest.description)
 
 
 def _advance_index(

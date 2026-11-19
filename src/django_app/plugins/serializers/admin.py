@@ -16,6 +16,7 @@ from plugins.lifecycle.plugin_actions import (
     allowed_plugin_actions,
 )
 from plugins.lifecycle.plugin_purge_service import purge_progress
+from plugins.market.market_updates import MarketUpdate, market_update_of
 from plugins.models import (
     GrantState,
     Plugin,
@@ -315,8 +316,25 @@ class PackageReviewSerializer(serializers.ModelSerializer):
         return self._reviews[package.pk]
 
 
+class MarketUpdateSerializer(serializers.Serializer):
+    """The newer version a plugin's bound market source offers (`market_updates`)."""
+
+    version = serializers.CharField()
+    released_at = serializers.DateTimeField()
+    index_expired = serializers.BooleanField(
+        help_text=(
+            "The source's index has expired: the install refuses the update until the source "
+            "syncs a fresh index."
+        )
+    )
+
+
 class PluginSummarySerializer(serializers.ModelSerializer):
-    """A plugin in the SuperAdmin list; expects a `Plugin.objects.with_summary()` row."""
+    """A plugin in the SuperAdmin list; expects a `Plugin.objects.with_summary()` row.
+
+    A list passes `market_updates` (`market_updates_for`, by plugin id) in the context, so
+    `market_update` costs no query per plugin; without it each plugin computes its own.
+    """
 
     trust = serializers.SerializerMethodField()
     current_version = serializers.SerializerMethodField()
@@ -335,6 +353,7 @@ class PluginSummarySerializer(serializers.ModelSerializer):
     upgrade = serializers.SerializerMethodField()
     development = serializers.SerializerMethodField()
     market_source = serializers.SerializerMethodField()
+    market_update = serializers.SerializerMethodField()
 
     class Meta:
         model = Plugin
@@ -354,9 +373,20 @@ class PluginSummarySerializer(serializers.ModelSerializer):
             "upgrade",
             "development",
             "market_source",
+            "market_update",
             "created_at",
         ]
         read_only_fields = fields
+
+    @extend_schema_field(MarketUpdateSerializer(allow_null=True))
+    def get_market_update(self, plugin: Plugin) -> dict | None:
+        """The newer version the plugin's bound market source offers; null when it offers
+        none, or the plugin came from an upload or its source was removed."""
+        updates = self.context.get("market_updates")
+        update: MarketUpdate | None = (
+            updates[plugin.pk] if updates is not None else market_update_of(plugin)
+        )
+        return MarketUpdateSerializer(update).data if update is not None else None
 
     @extend_schema_field(MarketSourceRefSerializer(allow_null=True))
     def get_market_source(self, plugin: Plugin) -> dict | None:

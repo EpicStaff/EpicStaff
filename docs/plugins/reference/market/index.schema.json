@@ -140,22 +140,19 @@
         "icon": {
           "anyOf": [
             {
-              "maxLength": 1024,
-              "pattern": "^[A-Za-z0-9._~+-]+(?:/[A-Za-z0-9._~+-]+)*$",
-              "type": "string"
+              "$ref": "#/$defs/MediaReference"
             },
             {
               "type": "null"
             }
           ],
           "default": null,
-          "title": "Icon"
+          "description": "A PNG or SVG of at most 64 KiB; an SVG must be inert."
         },
         "screenshots": {
+          "description": "PNG, JPEG or WebP images of at most 1 MiB each, in the order shown.",
           "items": {
-            "maxLength": 1024,
-            "pattern": "^[A-Za-z0-9._~+-]+(?:/[A-Za-z0-9._~+-]+)*$",
-            "type": "string"
+            "$ref": "#/$defs/MediaReference"
           },
           "maxItems": 10,
           "title": "Screenshots",
@@ -429,6 +426,50 @@
         "user_permissions"
       ],
       "title": "IndexVersion",
+      "type": "object"
+    },
+    "MediaReference": {
+      "description": "An image of a plugin: where it is in the market, and what its bytes must hash to.\n\nIts kind is the field that names it, `icon` or `screenshots`, and that kind's rules limit the\nfile extension of `path` and `size`. EpicStaff downloads the image when it syncs the index\nand uses it only if its bytes are exactly `size`, hash to `sha256` and are in that format.",
+      "properties": {
+        "path": {
+          "maxLength": 1024,
+          "pattern": "^[A-Za-z0-9._~+-]+(?:/[A-Za-z0-9._~+-]+)*$",
+          "title": "Path",
+          "type": "string"
+        },
+        "sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        },
+        "size": {
+          "maximum": 9223372036854775807,
+          "minimum": 1,
+          "title": "Size",
+          "type": "integer"
+        },
+        "caption": {
+          "anyOf": [
+            {
+              "maxLength": 160,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Shown with a screenshot; not shown for the icon.",
+          "title": "Caption"
+        }
+      },
+      "required": [
+        "path",
+        "sha256",
+        "size"
+      ],
+      "title": "MediaReference",
       "type": "object"
     },
     "OutboundHost": {

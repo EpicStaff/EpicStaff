@@ -1,4 +1,4 @@
-import { DOCUMENT } from '@angular/common';
+import { DatePipe, DOCUMENT } from '@angular/common';
 import { HttpErrorResponse, HttpStatusCode } from '@angular/common/http';
 import { Component, computed, DestroyRef, inject, input, signal } from '@angular/core';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
@@ -23,12 +23,15 @@ import { PluginGrantsTableComponent } from '../../components/plugin-grants-table
 import { PluginIconComponent } from '../../components/plugin-icon/plugin-icon.component';
 import { PluginLifecycleBannerComponent } from '../../components/plugin-lifecycle-banner/plugin-lifecycle-banner.component';
 import { PluginLimitsFormComponent } from '../../components/plugin-limits-form/plugin-limits-form.component';
+import { PluginReviewDialogResult } from '../../components/plugin-review-dialog/plugin-review-dialog.component';
 import { PluginReviewPanelComponent } from '../../components/plugin-review-panel/plugin-review-panel.component';
 import { PluginRuntimePanelComponent } from '../../components/plugin-runtime-panel/plugin-runtime-panel.component';
 import { PluginSettingsFormComponent } from '../../components/plugin-settings-form/plugin-settings-form.component';
-import { PluginDetail, PluginLifecycleAction } from '../../models/plugin-admin.model';
+import { MARKET_SOURCES_URL, PLUGIN_STORE_URL } from '../../constants/plugin-store.constants';
+import { PluginDetail, PluginLifecycleAction, PluginMarketUpdate } from '../../models/plugin-admin.model';
 import { PluginErrorView } from '../../models/plugin-error.model';
 import { PluginDialogsService } from '../../services/plugin-dialogs.service';
+import { PluginStoreApiService } from '../../services/plugin-store-api.service';
 import { PluginsAdminStorageService } from '../../services/plugins-admin-storage.service';
 import {
     PLUGIN_LIFECYCLE_ACTION_LABELS,
@@ -55,9 +58,6 @@ const BACKEND_TABS: readonly PluginDetailTab[] = ['settings', 'limits', 'runtime
 /** The plugin list's address. */
 const PLUGINS_LIST_ROUTE = '/workspace/plugins';
 
-/** The market sources' address, where the source a plugin was installed from is listed. */
-const MARKET_SOURCES_ROUTE = '/workspace/plugin-market/sources';
-
 /** How often the page asks again while the plugin is being deleted or upgraded. */
 export const PLUGIN_DETAIL_POLL_MS = 5000;
 
@@ -66,6 +66,21 @@ interface LifecycleActionButton {
     action: PluginLifecycleAction;
     label: string;
     type: 'outline-primary' | 'outline-danger';
+}
+
+/** Why "Review update" waits; `index_expired` comes with a link to the market sources, where the source is synced. */
+interface MarketUpdateBlock {
+    reason: 'pending_package' | 'upgrade_under_way' | 'index_expired';
+    text: string;
+}
+
+/** The newer version the plugin's bound market source offers, and whether it can be reviewed now. */
+interface MarketUpdateOffer {
+    update: PluginMarketUpdate;
+    sourceId: number;
+    sourceName: string;
+    /** `null` when "Review update" can run. */
+    block: MarketUpdateBlock | null;
 }
 
 const LIFECYCLE_ACTION_BUTTON_TYPES: Readonly<Record<PluginLifecycleAction, LifecycleActionButton['type']>> = {
@@ -83,7 +98,12 @@ const LIFECYCLE_ACTION_BUTTON_TYPES: Readonly<Record<PluginLifecycleAction, Life
  * `/workspace/plugins/:identifier`: one plugin's approved package, the organizations it is granted to (with the data
  * removals of deleted organizations) and its activity; for a plugin with a backend also its settings, limits and
  * runtime; while the deployment runs in plugin development mode, its Development tab. A plugin installed from a market
- * source names that source in the header, also after the source was removed.
+ * source names that source in the header, also after the source was removed, when it can no longer be updated.
+ *
+ * When the plugin's own source offers a newer version, a banner names it with "Review update": it downloads that
+ * version from the source, as the Store's Install does, and opens its upgrade review; nothing changes until the review
+ * is approved. The button waits, saying why, while another version waits for review, while an upgrade is under way
+ * (not once it failed) and while the source's index has expired. No other source is ever offered.
  *
  * The header's buttons are exactly the plugin's `allowed_actions`: "Uninstall…" and "Delete permanently…" open their
  * previews, "Upgrade to <version>…" the pending package's review, "Restore backup…" the Runtime tab's backups;
@@ -98,6 +118,7 @@ const LIFECYCLE_ACTION_BUTTON_TYPES: Readonly<Record<PluginLifecycleAction, Life
     imports: [
         AppSvgIconComponent,
         ButtonComponent,
+        DatePipe,
         FetchErrorStateComponent,
         LoadingSpinnerComponent,
         PluginAdminActivityComponent,
@@ -174,6 +195,18 @@ export class PluginAdminDetailPageComponent {
             type: LIFECYCLE_ACTION_BUTTON_TYPES[action],
         }));
     });
+    /** The update the plugin's bound source offers; `null` without one, and for a plugin whose source was removed. */
+    protected readonly marketUpdate = computed(() => marketUpdateOffer(this.plugin()));
+    /** The update's package is downloading from the market; it can take minutes for a large one. */
+    protected readonly isDownloadingUpdate = signal(false);
+    /** Why the last "Review update" was refused; cleared by the next one. */
+    protected readonly updateError = signal<PluginErrorView | null>(null);
+    /** Read out by the status region while the update downloads. */
+    protected readonly updateStatus = computed(() => {
+        const offer = this.marketUpdate();
+        if (!this.isDownloadingUpdate() || !offer) return '';
+        return `Downloading version ${offer.update.version} from ${offer.sourceName}…`;
+    });
     protected readonly errorTitle = computed(() =>
         this.loadError()?.code === 'plugin_not_found' ? 'Plugin not found' : "Couldn't load the plugin"
     );
@@ -181,10 +214,13 @@ export class PluginAdminDetailPageComponent {
     private readonly request = computed(() => ({ identifier: this.identifier(), reload: this.reloads() }));
 
     protected readonly listRoute = PLUGINS_LIST_ROUTE;
-    protected readonly marketSourcesRoute = MARKET_SOURCES_ROUTE;
+    protected readonly marketSourcesRoute = MARKET_SOURCES_URL;
+    protected readonly pluginStoreUrl = PLUGIN_STORE_URL;
+    protected readonly updateBlockId = 'plugin-update-blocked-reason';
 
     private readonly storage = inject(PluginsAdminStorageService);
     private readonly dialogs = inject(PluginDialogsService);
+    private readonly storeApi = inject(PluginStoreApiService);
     private readonly confirmation = inject(ConfirmationDialogService);
     private readonly toast = inject(ToastService);
     private readonly router = inject(Router);
@@ -270,14 +306,46 @@ export class PluginAdminDetailPageComponent {
             .openReview({ packageId: pending.id })
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((result) => {
-                if (result?.kind === 'approved') {
-                    this.plugin.set(result.plugin);
-                    // Restarts the polling, which follows an upgrade the approval started.
-                    this.reload();
-                } else if (result?.kind === 'rejected') {
-                    this.reloadOrLeave();
-                }
+                if (result) this.afterReview(result);
             });
+    }
+
+    /**
+     * Downloads the offered version from the plugin's own source and opens its upgrade review, which shows what the
+     * version adds. A closed review leaves the package waiting for review, which the page then shows; a refusal says
+     * why and shows the plugin as it is now, as the offer may have changed (a revoked version, an expired index).
+     */
+    protected reviewMarketUpdate(): void {
+        const plugin = this.plugin();
+        const offer = this.marketUpdate();
+        if (!plugin || !offer || offer.block || this.isDownloadingUpdate()) return;
+        const version = offer.update.version;
+        this.isDownloadingUpdate.set(true);
+        this.updateError.set(null);
+        this.storeApi
+            .install({ source_id: offer.sourceId, plugin_identifier: plugin.identifier, version })
+            .pipe(
+                finalize(() => this.isDownloadingUpdate.set(false)),
+                switchMap((review) => this.dialogs.openReview({ review })),
+                takeUntilDestroyed(this.destroyRef)
+            )
+            .subscribe({
+                next: (result) => (result ? this.afterReview(result) : this.reload()),
+                error: (error: unknown) => {
+                    this.updateError.set(toPluginErrorView(error, `Couldn't download version ${version}.`));
+                    this.reload();
+                },
+            });
+    }
+
+    private afterReview(result: PluginReviewDialogResult): void {
+        if (result.kind === 'approved') {
+            this.plugin.set(result.plugin);
+            // Restarts the polling, which follows an upgrade the approval started.
+            this.reload();
+        } else {
+            this.reloadOrLeave();
+        }
     }
 
     private openUninstall(plugin: PluginDetail): void {
@@ -452,6 +520,42 @@ function cancelUpgradeText(plugin: PluginDetail): string {
         `Cancel the upgrade of ${plugin.name} to ${upgrade.to_version}? ${upgrade.to_version} is deleted, and ` +
         `${plugin.name} goes on with ${upgrade.from_version}.${offline}`
     );
+}
+
+function marketUpdateOffer(plugin: PluginDetail | null): MarketUpdateOffer | null {
+    const update = plugin?.market_update;
+    const source = plugin?.market_source;
+    if (!plugin || !update || !source || source.id === null) return null;
+    const sourceName = source.name ?? source.url;
+    return { update, sourceId: source.id, sourceName, block: marketUpdateBlock(plugin, update, sourceName) };
+}
+
+/** The first reason the update cannot be reviewed now, in the order the SuperAdmin can resolve them. */
+function marketUpdateBlock(
+    plugin: PluginDetail,
+    update: PluginMarketUpdate,
+    sourceName: string
+): MarketUpdateBlock | null {
+    if (plugin.pending_package) {
+        return {
+            reason: 'pending_package',
+            text: `Version ${plugin.pending_package.version} is already waiting for review. Approve or reject it first.`,
+        };
+    }
+    const upgrade = plugin.open_upgrade;
+    if (upgrade && !upgrade.failed) {
+        return {
+            reason: 'upgrade_under_way',
+            text: `The upgrade to ${upgrade.to_version} is under way. Review the update once it has finished.`,
+        };
+    }
+    if (update.index_expired) {
+        return {
+            reason: 'index_expired',
+            text: `The plugin list of ${sourceName} has expired, so the update cannot be downloaded until the source syncs a fresh one.`,
+        };
+    }
+    return null;
 }
 
 /** The server finishes these on its own: a deletion, an open upgrade (and its restore), organizations upgrading. */

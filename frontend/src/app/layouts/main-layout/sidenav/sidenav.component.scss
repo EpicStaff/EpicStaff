@@ -363,7 +363,7 @@ $logo-padding-bottom: 0.75rem;
     box-shadow: var(--shadow-panel-elevated);
 }
 
-// Manage apps, Open in a new tab: under the list, quieter than the apps.
+// Browse plugins, Manage apps, Open in a new tab: under the list, quieter than the apps.
 .apps-list-footer-link {
     display: flex;
     align-items: center;
@@ -390,8 +390,15 @@ $logo-padding-bottom: 0.75rem;
     }
 
     // Icons of different sizes in one 16px box, so the labels line up.
-    app-svg-icon {
+    app-svg-icon,
+    .apps-list-footer-font-icon {
         width: 1rem;
+    }
+
+    .apps-list-footer-font-icon {
+        font-size: 1rem;
+        line-height: 1;
+        text-align: center;
     }
 }
 

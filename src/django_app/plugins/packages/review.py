@@ -1,9 +1,14 @@
 """What a SuperAdmin is warned about when reviewing a package."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from types import MappingProxyType
 
-from epicstaff_plugin.contracts.manifest import WILDCARD_HOST_PREFIX, PluginManifest
+from epicstaff_plugin.contracts.manifest import (
+    WILDCARD_HOST_PREFIX,
+    AccessDeclaration,
+    OutboundHost,
+    PluginManifest,
+)
 from rbac.access.catalog import ACTION_METADATA, RESOURCE_TYPE_METADATA
 from rbac.models.enums import ResourceType
 
@@ -54,9 +59,20 @@ def review_warnings(manifest: PluginManifest, trust: str) -> list[dict[str, str]
                 ),
             }
         )
-    declared = {
-        declaration.resource_type: frozenset(declaration.actions) for declaration in manifest.access
-    }
+    warnings.extend(access_warnings(manifest.access, manifest.outbound_hosts))
+    return warnings
+
+
+def access_warnings(
+    access: Sequence[AccessDeclaration], outbound_hosts: Sequence[OutboundHost]
+) -> list[dict[str, str]]:
+    """Return the warnings about what a plugin's declared access and hosts let it do.
+
+    What a package's review shows apart from its trust, and what the Store shows for a release
+    from what the market's index declares for it.
+    """
+    warnings = []
+    declared = {declaration.resource_type: frozenset(declaration.actions) for declaration in access}
     running_code = [
         resource_label(resource_type).lower()
         for resource_type, actions in ACTIONS_THAT_RUN_CODE.items()
@@ -91,7 +107,7 @@ def review_warnings(manifest: PluginManifest, trust: str) -> list[dict[str, str]
             "code": WILDCARD_OUTBOUND_HOST,
             "message": f"The plugin may call every subdomain of {outbound.host.removeprefix(WILDCARD_HOST_PREFIX)}.",
         }
-        for outbound in manifest.outbound_hosts
+        for outbound in outbound_hosts
         if outbound.host.startswith(WILDCARD_HOST_PREFIX)
     )
     return warnings

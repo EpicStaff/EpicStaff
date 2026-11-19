@@ -20,6 +20,7 @@ from plugins.lifecycle.grant_service import PluginGrantService
 from plugins.lifecycle.hook_job_service import HookJobService
 from plugins.lifecycle.installation_service import PluginInstallationService, max_package_bytes
 from plugins.lifecycle.plugin_purge_service import PluginPurgeService
+from plugins.market.market_updates import market_updates_for
 from plugins.models import Plugin, PluginGrant, PluginPackage
 from plugins.models.plugin import MARKET_SOURCE_DETAIL_FIELDS
 from plugins.ownership.owned_resource_summary import with_owned_resource_counts
@@ -162,9 +163,14 @@ class PluginListView(APIView):
     authentication_classes = ADMIN_AUTHENTICATION
     permission_classes = ADMIN_PERMISSIONS
 
+    @extend_schema(responses=PluginSummarySerializer(many=True))
     def get(self, request):
-        plugins = Plugin.objects.with_summary().order_by(Lower("name"), "identifier")
-        return Response(PluginSummarySerializer(plugins, many=True).data)
+        plugins = list(Plugin.objects.with_summary().order_by(Lower("name"), "identifier"))
+        return Response(
+            PluginSummarySerializer(
+                plugins, many=True, context={"market_updates": market_updates_for(plugins)}
+            ).data
+        )
 
 
 class PluginDetailView(APIView):

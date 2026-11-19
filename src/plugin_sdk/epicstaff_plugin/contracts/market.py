@@ -20,6 +20,10 @@ Those rules are not loosened for an older reader: a plugin or version entry of `
 for a newer EpicStaff (`hook_api: 2`, a new field in an `access` item) is either read in full or
 left out, never read in part, so nobody is shown less than the plugin asks for. EpicStaff leaves
 such an entry out and reports it as a `SkippedIndexEntry`; a market's own tools refuse it.
+Images are the exception: an icon or screenshot reference a reader cannot use (a newer format, a
+larger cap) is left out of the plugin, which stays listed, since an image says nothing about what
+the plugin may do. These models stay strict, for a market's own tools; the lenient reading is in
+`epicstaff_plugin.market_signing`.
 """
 
 import json
@@ -28,6 +32,7 @@ import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import PurePosixPath
 from types import MappingProxyType
 from typing import Annotated, Any, Literal, get_args
 
@@ -63,7 +68,7 @@ from epicstaff_plugin.contracts.manifest import (
     plain_text,
 )
 from epicstaff_plugin.contracts.versions import version_key
-from epicstaff_plugin.package_layout import MAX_SIGNATURE_BYTES
+from epicstaff_plugin.package_layout import MAX_ICON_BYTES, MAX_SIGNATURE_BYTES
 from epicstaff_plugin.paths import path_problem
 from epicstaff_plugin.problems import Problem
 from epicstaff_plugin.signing import PublicKey, SignatureFormatError
@@ -95,6 +100,10 @@ MAX_CONTACT_LENGTH = 254
 MAX_CATEGORIES = 5
 MAX_TAGS = 20
 MAX_SCREENSHOTS = 10
+# Images are never decoded by EpicStaff or the SDK; these caps bound what a sync downloads and
+# stores. The icon cap is a package icon's.
+MAX_MARKET_ICON_BYTES = MAX_ICON_BYTES
+MAX_SCREENSHOT_BYTES = 1024 * 1024
 MAX_TAG_NAME_LENGTH = 255
 # Every list a reader validates is capped, so a list of a million items costs one `too_long`
 # problem rather than a million. The parts copied from a manifest take the manifest's caps where
@@ -135,6 +144,7 @@ Channel = Literal["stable", "beta"]
 CHANNELS: tuple[str, ...] = get_args(Channel)
 ReviewMode = Literal["automatic", "human"]
 ALL_VERSIONS = "*"
+MediaKind = Literal["icon", "screenshot"]
 
 
 @dataclass(frozen=True)
@@ -152,6 +162,52 @@ class MarketFile:
     @property
     def schema_file_name(self) -> str:
         return f"{self.kind}.schema.json"
+
+
+@dataclass(frozen=True)
+class MediaKindRules:
+    """What an image of one kind may be: its formats, by file extension, and its caps."""
+
+    kind: MediaKind
+    media_types: Mapping[str, str]
+    """The media type of each allowed file extension (lower case, with the dot)."""
+    max_bytes: int
+    max_count: int
+
+    @property
+    def extensions(self) -> tuple[str, ...]:
+        return tuple(self.media_types)
+
+    def media_type_of(self, path: str) -> str | None:
+        """Return the media type of `path` by its extension, or None if this kind refuses it."""
+        return self.media_types.get(PurePosixPath(path).suffix)
+
+
+MEDIA_KINDS: Mapping[MediaKind, MediaKindRules] = MappingProxyType(
+    {
+        "icon": MediaKindRules(
+            "icon",
+            MappingProxyType({".png": "image/png", ".svg": "image/svg+xml"}),
+            MAX_MARKET_ICON_BYTES,
+            1,
+        ),
+        "screenshot": MediaKindRules(
+            "screenshot",
+            MappingProxyType(
+                {
+                    ".png": "image/png",
+                    ".jpg": "image/jpeg",
+                    ".jpeg": "image/jpeg",
+                    ".webp": "image/webp",
+                }
+            ),
+            MAX_SCREENSHOT_BYTES,
+            MAX_SCREENSHOTS,
+        ),
+    }
+)
+"""The rules of each kind of image a plugin entry names. A fixed table, read by the index models,
+`epicstaff_plugin.market_media` (the bytes) and the market folder tools."""
 
 
 MARKET_FILES: Mapping[MarketFileKind, MarketFile] = MappingProxyType(
@@ -332,6 +388,49 @@ class PackageReference(_MarketPart):
     size: Annotated[int, Field(ge=1, le=MAX_SEQUENCE)]
 
 
+class MediaReference(_MarketPart):
+    """An image of a plugin: where it is in the market, and what its bytes must hash to.
+
+    Its kind is the field that names it, `icon` or `screenshots`, and that kind's rules limit the
+    file extension of `path` and `size`. EpicStaff downloads the image when it syncs the index
+    and uses it only if its bytes are exactly `size`, hash to `sha256` and are in that format.
+    """
+
+    path: MarketPath
+    sha256: Sha256
+    size: Annotated[int, Field(ge=1, le=MAX_SEQUENCE)]
+    caption: Summary | None = Field(
+        default=None, description="Shown with a screenshot; not shown for the icon."
+    )
+
+
+def _media_of_kind(kind: MediaKind) -> Any:
+    rules = MEDIA_KINDS[kind]
+
+    def check(reference: MediaReference) -> MediaReference:
+        if rules.media_type_of(reference.path) is None:
+            raise _rule_error(
+                "media_format",
+                "path must end in {extensions} for a {kind}",
+                extensions=", ".join(rules.extensions),
+                kind=kind,
+            )
+        if reference.size > rules.max_bytes:
+            raise _rule_error(
+                "media_too_large",
+                "size must be at most {max_bytes} bytes for a {kind}",
+                max_bytes=rules.max_bytes,
+                kind=kind,
+            )
+        return reference
+
+    return Annotated[MediaReference, AfterValidator(check)]
+
+
+IconReference = _media_of_kind("icon")
+ScreenshotReference = _media_of_kind("screenshot")
+
+
 class VersionSource(_MarketPart):
     """The commit a version was built from."""
 
@@ -408,9 +507,12 @@ class IndexPluginDetails(_MarketPart):
         default_factory=list
     )
     tags: Annotated[list[Slug], Field(max_length=MAX_TAGS)] = Field(default_factory=list)
-    icon: MarketPath | None = None
-    screenshots: Annotated[list[MarketPath], Field(max_length=MAX_SCREENSHOTS)] = Field(
-        default_factory=list
+    icon: IconReference | None = Field(
+        default=None, description="A PNG or SVG of at most 64 KiB; an SVG must be inert."
+    )
+    screenshots: Annotated[list[ScreenshotReference], Field(max_length=MAX_SCREENSHOTS)] = Field(
+        default_factory=list,
+        description="PNG, JPEG or WebP images of at most 1 MiB each, in the order shown.",
     )
     homepage: HttpsUrl | None = None
     support_url: HttpsUrl | None = None

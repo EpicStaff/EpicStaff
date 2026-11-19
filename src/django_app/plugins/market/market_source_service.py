@@ -6,6 +6,7 @@ from django.db import IntegrityError, transaction
 from epicstaff_plugin.contracts.market import MARKET_FILES, MarketDocument
 from epicstaff_plugin.market_signing import MarketFileError, read_market_self_signed
 from epicstaff_plugin.signing import PublicKey
+from utils.logger import logger
 
 from plugins.audit import (
     log_market_source_added,
@@ -15,6 +16,7 @@ from plugins.audit import (
 from plugins.development.development_mode import development_mode_on
 from plugins.exceptions import MarketError, source_not_found
 from plugins.market.market_fetcher import MarketFetcher
+from plugins.market.market_media_service import MEDIA_REFRESH_ERRORS, MarketMediaService
 from plugins.market.market_sync_service import verify_index_and_revocations
 from plugins.market.market_url import MarketUrl
 from plugins.models import MarketFailureCode, MarketSource, MarketSourceKey
@@ -36,7 +38,13 @@ class MarketSourceService:
     Adding is two stateless steps: `preview` reads the market and shows its signing key,
     `add` reads it again and pins that key only if it still signs the market. Network reads
     happen before any transaction.
+
+    Args:
+        media: Deletes the images a removed source's listings alone named.
     """
+
+    def __init__(self, media: MarketMediaService | None = None):
+        self._media = media or MarketMediaService()
 
     def preview(self, url_text: str, actor) -> MarketPreview:
         """Read the market at `url_text` and say who it claims to be. Saves nothing.
@@ -122,7 +130,8 @@ class MarketSourceService:
 
         Plugins installed from it keep running: they lose the link to the source and keep its
         URL, so they still show where they came from and stay bound to that market. A package
-        from it waiting for review keeps the URL too, and can no longer be approved.
+        from it waiting for review keeps the URL too, and can no longer be approved. Once the
+        removal is committed, the images no other source's listing names are deleted.
 
         Raises:
             MarketError: `market_source_not_found`.
@@ -146,6 +155,13 @@ class MarketSourceService:
         log_market_source_removed(
             actor, source_id=source_id, name=name, url=url, keys=keys, bound_plugins=bound_plugins
         )
+        # The source is gone whatever happens to its images: a bucket or database failure must
+        # not answer the removal with an error. A row is deleted only once its file is, so the
+        # next sync or removal collects whatever is left.
+        try:
+            self._media.collect_unreferenced()
+        except MEDIA_REFRESH_ERRORS:
+            logger.exception("Deleting the images of removed market source {} failed", source_id)
 
     def _read_market(self, fetcher: MarketFetcher, url: MarketUrl) -> MarketPreview:
         raw, signature = fetcher.fetch_market_file(url, MARKET_FILES["market"])

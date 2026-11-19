@@ -25,7 +25,9 @@ pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("plugins_enabled")]
 
 SOURCES_URL = "/api/admin/plugin-market-sources/"
 PREVIEW_URL = f"{SOURCES_URL}preview/"
-STORE_URL = "/api/admin/plugin-store/"
+# Browsing is for every signed-in person (test_plugin_store_api); it is mounted only with the
+# platform on, like the admin routes.
+STORE_URL = "/api/plugin-store/"
 
 
 def _preview(client, url=MARKET_URL):
@@ -370,7 +372,6 @@ ADMIN_MARKET_ENDPOINTS = [
     ("get", f"{SOURCES_URL}1/"),
     ("delete", f"{SOURCES_URL}1/"),
     ("post", f"{SOURCES_URL}1/sync/"),
-    ("get", STORE_URL),
 ]
 
 

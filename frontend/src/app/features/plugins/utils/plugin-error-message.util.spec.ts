@@ -266,11 +266,6 @@ describe('toPluginErrorView', () => {
             'The package is signed by key 0011223344556677, which Acme market no longer pins.',
         ],
         ['plugin_identifier_taken', 409, 'A plugin with the id weather is already installed from upload.'],
-        [
-            'plugin_bound_to_market',
-            409,
-            'Weather was installed from Acme market; updating it from the market comes in a later version.',
-        ],
         // Refused at download, or at approval once the market revoked the version meanwhile.
         ['market_release_revoked', 409, 'Acme market revoked Weather 1.2.0: it leaks the API key.'],
         [
@@ -284,14 +279,38 @@ describe('toPluginErrorView', () => {
         expect(view).toEqual({ code, message, items: [] });
     });
 
-    it('says, for a plugin bound to a market and no server message, how to replace it until market updates come', () => {
+    // Only the server knows whether the plugin's source is still there, so its sentence is shown as it is.
+    it.each([
+        [
+            'source kept',
+            'Weather was installed from Acme market, so it cannot be changed by uploading a package. Update it from ' +
+                "its market source on the plugin's page.",
+        ],
+        [
+            'source removed',
+            'Weather was installed from https://market.acme.example/, so it cannot be changed by uploading a ' +
+                'package. Its source was removed, so it cannot be updated. To install another version, delete the ' +
+                'plugin permanently (Delete permanently, which also deletes its data), then install it again.',
+        ],
+    ])("shows the server's sentence for an upload over a bound plugin, %s", (_case, message) => {
+        const view = toPluginErrorView(
+            failure(409, { status_code: 409, code: 'plugin_bound_to_market', message }),
+            'fallback'
+        );
+
+        expect(view).toEqual({ code: 'plugin_bound_to_market', message, items: [] });
+    });
+
+    it('says, for a plugin bound to a market and no server message, to update it from its source or replace it', () => {
         const view = toPluginErrorView(failure(409, { status_code: 409, code: 'plugin_bound_to_market' }), 'fallback');
 
+        expect(view.message).toContain("Update it from its market source on the plugin's page.");
+        expect(view.message).toContain('If its source was removed, it cannot be updated');
         // Not "uninstall and reinstall": an uninstalled plugin refuses every new package.
-        expect(view.message).toContain('comes in a later version');
         expect(view.message).toContain('"Delete permanently"');
         expect(view.message).toContain('deletes its data');
         expect(view.message).not.toMatch(/uninstall/i);
+        expect(view.message).not.toContain('later version');
     });
 
     it('lists why the market files are not valid', () => {

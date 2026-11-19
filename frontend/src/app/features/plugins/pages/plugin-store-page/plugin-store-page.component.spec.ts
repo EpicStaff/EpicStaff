@@ -1,31 +1,33 @@
-import { provideHttpClient } from '@angular/common/http';
+import { OverlayContainer } from '@angular/cdk/overlay';
+import { Location } from '@angular/common';
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
 import { Component } from '@angular/core';
-import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { TestBed } from '@angular/core/testing';
 import { MatTooltip } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
 import { provideRouter, Router } from '@angular/router';
+import { RouterTestingHarness } from '@angular/router/testing';
 import { Subject } from 'rxjs';
 
+import { activeOrgInterceptor } from '../../../../core/interceptors/active-org.interceptor';
 import { ApiGetRequest } from '../../../../core/models/api-request.model';
+import { ActiveOrgService } from '../../../../services/auth/active-org.service';
+import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ConfigService } from '../../../../services/config';
 import {
     PluginReviewDialogData,
     PluginReviewDialogResult,
 } from '../../components/plugin-review-dialog/plugin-review-dialog.component';
-import { PluginStoreInstalled, PluginStoreListing } from '../../models/market.model';
+import { PluginStoreListing } from '../../models/plugin-store.model';
 import { PluginDialogsService } from '../../services/plugin-dialogs.service';
-import {
-    buildPackageReview,
-    buildPluginDetail,
-    buildPluginMarketSourceRef,
-    buildStoreListing,
-} from '../../testing/plugin-fixtures';
-import { PluginStorePageComponent } from './plugin-store-page.component';
+import { buildPackageReview, buildPluginDetail, buildPluginMarketSourceRef } from '../../testing/plugin-fixtures';
+import { buildStoreFacets, buildStoreInstalled, buildStoreListing } from '../../testing/plugin-store-fixtures';
+import { PLUGIN_STORE_SEARCH_DEBOUNCE_MS, PluginStorePageComponent } from './plugin-store-page.component';
 
-/** Stands in for the plugin's page, so a navigation to it has somewhere to land. */
+/** Stands in for the pages the Store links to, so a navigation to them has somewhere to land. */
 @Component({ template: '' })
-class PluginPageStubComponent {}
+class StubPageComponent {}
 
 /** The review dialog: records what it was opened with; the test closes it as the SuperAdmin would. */
 class FakePluginDialogs {
@@ -50,114 +52,193 @@ class ResizeObserverStub {
     disconnect(): void {}
 }
 
-const STORE_URL = '/api/admin/plugin-store/';
+const STORE_URL = '/api/plugin-store/';
+const FACETS_URL = '/api/plugin-store/facets/';
 const INSTALL_URL = '/api/admin/plugin-store/install/';
+/** Long enough for the search to stop waiting for more keystrokes. */
+const AFTER_DEBOUNCE_MS = PLUGIN_STORE_SEARCH_DEBOUNCE_MS + 50;
 
 function storePage(listings: PluginStoreListing[], count = listings.length): ApiGetRequest<PluginStoreListing> {
     return { count, next: null, previous: null, results: listings };
 }
 
+function wait(milliseconds: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
 describe('PluginStorePageComponent', () => {
-    let fixture: ComponentFixture<PluginStorePageComponent>;
-    let element: HTMLElement;
+    let harness: RouterTestingHarness;
     let http: HttpTestingController;
     let dialogs: FakePluginDialogs;
+    let isSuperadmin: boolean;
+
+    function element(): HTMLElement {
+        return harness.routeNativeElement!;
+    }
 
     function text(node: Element | null | undefined): string {
         return node?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+    }
+
+    function detectChanges(): void {
+        harness.fixture.detectChanges();
     }
 
     function expectStoreRequest(): TestRequest {
         return http.expectOne((candidate) => candidate.url === STORE_URL);
     }
 
-    /** Each row as "name | version | source". */
-    function rows(): string[] {
-        return Array.from(element.querySelectorAll('.table-body .table-row')).map((row) =>
+    /** The list request's query, as `name=value` pairs. */
+    function queryOf(request: TestRequest): string {
+        return request.request.params.toString();
+    }
+
+    /** Opens the Store at `url` and answers the facets; the list request is left to the test. */
+    async function open(url = '/plugin-store'): Promise<void> {
+        harness = await RouterTestingHarness.create(url);
+        detectChanges();
+        http.expectOne(FACETS_URL).flush(buildStoreFacets());
+        detectChanges();
+    }
+
+    /** Opens the Store and answers its first list request with the listings given. */
+    async function render(listings: PluginStoreListing[], count = listings.length): Promise<void> {
+        await open();
+        expectStoreRequest().flush(storePage(listings, count));
+        detectChanges();
+    }
+
+    function respond(request: TestRequest, listings: PluginStoreListing[], count = listings.length): void {
+        request.flush(storePage(listings, count));
+        detectChanges();
+    }
+
+    /** Each card as "name | publisher · source · version | summary". */
+    function cards(): string[] {
+        return Array.from(element().querySelectorAll('.store-card')).map((card) =>
             [
-                text(row.querySelector('.store__text--strong')),
-                text(row.querySelector('.store__version')),
-                text(row.querySelector('.store__source')),
+                text(card.querySelector('.store-card__name')),
+                text(card.querySelector('.store-card__meta')),
+                text(card.querySelector('.store-card__summary')),
             ].join(' | ')
         );
     }
 
-    function render(): void {
-        fixture = TestBed.createComponent(PluginStorePageComponent);
-        element = fixture.nativeElement as HTMLElement;
-        fixture.detectChanges();
+    function badges(): string[][] {
+        return Array.from(element().querySelectorAll('.store-card')).map((card) =>
+            Array.from(card.querySelectorAll('app-plugin-badge')).map((badge) => text(badge))
+        );
+    }
+
+    function actions(): string[] {
+        return Array.from(element().querySelectorAll('.store-card')).map((card) =>
+            text(card.querySelector('app-plugin-store-install-action'))
+        );
+    }
+
+    function installButton(name: string): HTMLButtonElement | undefined {
+        return Array.from(element().querySelectorAll<HTMLButtonElement>('.store-card__action button')).find((button) =>
+            button.getAttribute('aria-label')?.includes(name)
+        );
+    }
+
+    /** The tooltip the named Install button shows on hover and focus; empty for none. */
+    function tooltipOf(name: string): string {
+        const button = harness.fixture.debugElement
+            .queryAll(By.css('.store-card__action button'))
+            .find((candidate) => candidate.attributes['aria-label']?.includes(name))!;
+        return button.injector.get(MatTooltip).message;
+    }
+
+    function status(): string {
+        return text(element().querySelector('[role="status"]'));
+    }
+
+    function installError(): HTMLElement | null {
+        return element().querySelector('.install-feedback__error');
     }
 
     function expectInstallRequest(): TestRequest {
         return http.expectOne((candidate) => candidate.url === INSTALL_URL);
     }
 
-    function installButton(name: string): HTMLButtonElement | undefined {
-        return Array.from(element.querySelectorAll<HTMLButtonElement>('.store__action button')).find((button) =>
-            button.getAttribute('aria-label')?.includes(name)
-        );
+    function type(value: string): void {
+        const input = element().querySelector<HTMLInputElement>('app-search input')!;
+        input.value = value;
+        input.dispatchEvent(new Event('input'));
+        detectChanges();
     }
 
-    function actions(): string[] {
-        return Array.from(element.querySelectorAll('.table-body .table-row')).map((row) =>
-            text(row.querySelector('.store__action'))
-        );
+    function toggle(label: string): void {
+        const toggleLabel = Array.from(element().querySelectorAll<HTMLLabelElement>('.store__toggle')).find(
+            (candidate) => text(candidate) === label
+        )!;
+        toggleLabel.querySelector<HTMLInputElement>('input')!.click();
+        detectChanges();
     }
 
-    /** The tooltip the named Install button shows on hover and focus; empty for none. */
-    function tooltipOf(name: string): string {
-        const button = fixture.debugElement
-            .queryAll(By.css('.store__action button'))
-            .find((candidate) => candidate.attributes['aria-label']?.includes(name))!;
-        return button.injector.get(MatTooltip).message;
-    }
-
-    function installed(overrides: Partial<PluginStoreInstalled> = {}): PluginStoreInstalled {
-        return { version: '1.2.0', market_source_id: 4, state: 'running', ...overrides };
-    }
-
-    function status(): string {
-        return text(element.querySelector('[role="status"]'));
-    }
-
-    function installError(): HTMLElement | null {
-        return element.querySelector('.store__install-error');
+    /** Opens the select that shows `current` and picks `option` in its panel. */
+    function choose(current: string, option: string): void {
+        const trigger = Array.from(element().querySelectorAll<HTMLButtonElement>('app-select button')).find(
+            (button) => text(button) === current
+        )!;
+        trigger.click();
+        detectChanges();
+        const panel = TestBed.inject(OverlayContainer).getContainerElement();
+        Array.from(panel.querySelectorAll<HTMLButtonElement>('.selector__option'))
+            .find((candidate) => text(candidate.querySelector('.selector__text')) === option)!
+            .click();
+        detectChanges();
     }
 
     /** Renders the Store with the listings given, then clicks Install on the named one. */
-    function startInstall(listings: PluginStoreListing[], name: string): TestRequest {
-        render();
-        expectStoreRequest().flush(storePage(listings));
-        fixture.detectChanges();
+    async function startInstall(listings: PluginStoreListing[], name: string): Promise<TestRequest> {
+        await render(listings);
         installButton(name)!.click();
-        fixture.detectChanges();
+        detectChanges();
         return expectInstallRequest();
     }
 
     function refused(request: TestRequest, statusCode: number, body: Record<string, unknown>): void {
         request.flush({ status_code: statusCode, ...body }, { status: statusCode, statusText: 'Refused' });
-        fixture.detectChanges();
+        detectChanges();
     }
 
     beforeEach(() => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
         dialogs = new FakePluginDialogs();
+        isSuperadmin = true;
         TestBed.configureTestingModule({
-            imports: [PluginStorePageComponent],
             providers: [
-                provideRouter([{ path: 'workspace/plugins/:identifier', component: PluginPageStubComponent }]),
-                provideHttpClient(),
+                provideRouter([
+                    { path: 'plugin-store', component: PluginStorePageComponent },
+                    { path: 'plugin-store/:sourceId/:identifier', component: StubPageComponent },
+                    { path: 'workspace/plugins/:identifier', component: StubPageComponent },
+                    { path: 'workspace/plugin-market/sources', component: StubPageComponent },
+                ]),
+                // The app's own interceptor, so the tests see which organization a request names, if any.
+                provideHttpClient(withInterceptors([activeOrgInterceptor])),
                 provideHttpClientTesting(),
                 { provide: ConfigService, useValue: { apiUrl: '/api/' } },
                 { provide: PluginDialogsService, useValue: dialogs },
+                {
+                    provide: PermissionsService,
+                    useValue: {
+                        get isSuperadmin(): boolean {
+                            return isSuperadmin;
+                        },
+                    },
+                },
             ],
         });
         http = TestBed.inject(HttpTestingController);
+        TestBed.inject(ActiveOrgService).set(1);
     });
 
     // No test may leave a request unanswered or send one it did not expect.
     afterEach(() => {
         vi.unstubAllGlobals();
+        localStorage.clear();
         try {
             http.verify();
         } finally {
@@ -166,146 +247,387 @@ describe('PluginStorePageComponent', () => {
         }
     });
 
-    it('lists each plugin with its version and source, once per source that lists it', () => {
-        render();
-        const request = expectStoreRequest();
-        request.flush(
-            storePage([
+    describe('browsing', () => {
+        it('shows each plugin as a card, once per source that lists it, asking for the first page unfiltered', async () => {
+            await open();
+            const request = expectStoreRequest();
+            respond(request, [
                 buildStoreListing(),
-                buildStoreListing({ source: { id: 5, name: 'Beacon market' }, version: '1.3.0-rc.1' }),
-                buildStoreListing({ plugin_identifier: 'atlas', name: 'Atlas', summary: '', version: '0.4.2' }),
-            ])
-        );
-        fixture.detectChanges();
+                buildStoreListing({ source: { id: 5, name: 'Beacon market' }, version: '1.3.0' }),
+                buildStoreListing({
+                    plugin_identifier: 'atlas',
+                    name: 'Atlas',
+                    summary: '',
+                    publisher_name: 'Atlas Co',
+                }),
+            ]);
 
-        expect(request.request.method).toBe('GET');
-        expect(request.request.params.get('page')).toBe('1');
-        expect(request.request.params.get('page_size')).toBe('50');
-        expect(rows()).toEqual([
-            'Weather | 1.2.0 | Acme market',
-            'Weather | 1.3.0-rc.1 | Beacon market',
-            'Atlas | 0.4.2 | Acme market',
-        ]);
-        expect(text(element.querySelector('.count-label'))).toBe('3 plugins');
-    });
+            expect(request.request.method).toBe('GET');
+            expect(request.request.headers.get('X-Organization-Id')).toBe('1');
+            expect(queryOf(request)).toBe('page=1&page_size=24');
+            expect(cards()).toEqual([
+                'Weather | Acme Labs · Acme market · 1.2.0 | Forecasts for the places your organization cares about.',
+                'Weather | Acme Labs · Beacon market · 1.3.0 | Forecasts for the places your organization cares about.',
+                'Atlas | Atlas Co · Acme market · 1.2.0 | ',
+            ]);
+            expect(text(element().querySelector('.store__count'))).toBe('3 plugins');
+        });
 
-    it('asks for the page chosen', () => {
-        render();
-        expectStoreRequest().flush(storePage([buildStoreListing()], 120));
-        fixture.detectChanges();
+        it("opens the plugin's page from its card", async () => {
+            await render([buildStoreListing({ source: { id: 5, name: 'Beacon market' } })]);
 
-        element.querySelector<HTMLButtonElement>('button[aria-label="Page 2"]')!.click();
-        fixture.detectChanges();
-        const second = expectStoreRequest();
-        second.flush(storePage([buildStoreListing({ plugin_identifier: 'atlas', name: 'Atlas' })], 120));
-        fixture.detectChanges();
+            const link = element().querySelector<HTMLAnchorElement>('.store-card__link')!;
+            expect(link.getAttribute('href')).toBe('/plugin-store/5/weather');
 
-        expect(second.request.params.get('page')).toBe('2');
-        expect(rows()).toEqual(['Atlas | 1.2.0 | Acme market']);
-    });
-
-    it.each([
-        [50, false],
-        [51, true],
-    ])('with %i plugins in all, shows pagination: %s', (count, shown) => {
-        render();
-        expectStoreRequest().flush(storePage([buildStoreListing()], count));
-        fixture.detectChanges();
-
-        expect(element.querySelector('app-pagination-controls') !== null).toBe(shown);
-    });
-
-    it('goes back to the first page on Retry after a later page failed to load', () => {
-        render();
-        expectStoreRequest().flush(storePage([buildStoreListing()], 120));
-        fixture.detectChanges();
-        element.querySelector<HTMLButtonElement>('button[aria-label="Page 3"]')!.click();
-        fixture.detectChanges();
-        expectStoreRequest().flush('Bad gateway', { status: 502, statusText: 'Bad Gateway' });
-        fixture.detectChanges();
-
-        element.querySelector<HTMLButtonElement>('[role="alert"] button')!.click();
-        fixture.detectChanges();
-        const retried = expectStoreRequest();
-        retried.flush(storePage([buildStoreListing()], 40));
-        fixture.detectChanges();
-
-        expect(retried.request.params.get('page')).toBe('1');
-        expect(rows()).toEqual(['Weather | 1.2.0 | Acme market']);
-    });
-
-    it('points to the sources while no source lists a plugin', () => {
-        render();
-        expectStoreRequest().flush(storePage([]));
-        fixture.detectChanges();
-
-        expect(text(element.querySelector('.store__empty-title'))).toBe('No plugins in the Store yet');
-        expect(element.querySelector('a.store__link')!.getAttribute('href')).toBe('/sources');
-    });
-
-    it('says the Store could not load, and loads it again on Retry', () => {
-        render();
-        expectStoreRequest().flush('Bad gateway', { status: 502, statusText: 'Bad Gateway' });
-        fixture.detectChanges();
-
-        expect(text(element.querySelector('[role="alert"] span'))).toBe("Couldn't load the Store.");
-        expect(element.querySelector('.store__empty-title')).toBeNull();
-
-        element.querySelector<HTMLButtonElement>('[role="alert"] button')!.click();
-        fixture.detectChanges();
-        expectStoreRequest().flush(storePage([buildStoreListing()]));
-        fixture.detectChanges();
-
-        expect(element.querySelector('[role="alert"]')).toBeNull();
-        expect(rows()).toEqual(['Weather | 1.2.0 | Acme market']);
-    });
-    describe('installing', () => {
-        const atlas = buildStoreListing({ plugin_identifier: 'atlas', name: 'Atlas', version: '0.4.2' });
-
-        it('offers Install, named after the plugin, its version and source, for a plugin not on the deployment', () => {
-            render();
-            expectStoreRequest().flush(storePage([buildStoreListing()]));
-            fixture.detectChanges();
-
-            expect(actions()).toEqual(['Install']);
-            expect(installButton('Weather')!.getAttribute('aria-label')).toBe('Install Weather 1.2.0 from Acme market');
+            link.click();
+            await harness.fixture.whenStable();
+            expect(TestBed.inject(Router).url).toBe('/plugin-store/5/weather');
         });
 
         it.each([
-            ['from this source, at the listed version', installed(), 'Installed'],
-            ['from this source, at another version', installed({ version: '1.1.0' }), 'Installed 1.1.0'],
-            ['from another source', installed({ market_source_id: 9 }), 'Installed from another source'],
+            ['not on the deployment, not in the organization', {}, []],
+            ['installed from this source', { installed: buildStoreInstalled() }, ['Installed']],
             [
-                'by upload, or from a removed source',
-                installed({ market_source_id: null }),
-                'Installed from another source',
+                'installed from this source at another version',
+                { installed: buildStoreInstalled({ version: '1.1.0' }) },
+                ['Installed 1.1.0'],
             ],
-            ['and failing', installed({ state: 'failed' }), 'Installed'],
-        ])('says a plugin is installed %s, and offers no Install', (_case, plugin, expected) => {
-            render();
-            expectStoreRequest().flush(storePage([buildStoreListing({ installed: plugin })]));
-            fixture.detectChanges();
+            [
+                'installed from another source',
+                { installed: buildStoreInstalled({ market_source_id: 9 }) },
+                ['Installed from another source'],
+            ],
+            ['uninstalled, its data kept', { installed: buildStoreInstalled({ state: 'uninstalling' }) }, []],
+            [
+                'installed and added to my organization',
+                { installed: buildStoreInstalled(), organization_status: 'added' as const },
+                ['Installed', 'In my organization'],
+            ],
+        ])('badges a plugin %s', async (_case, overrides, expected) => {
+            await render([buildStoreListing(overrides)]);
 
-            expect(actions()).toEqual([expected]);
+            expect(badges()).toEqual([expected]);
+        });
+
+        it.each([
+            ["EpicStaff's own address", '/api/plugin-store/media/aa11/', true],
+            ['a market address', 'https://market.acme.example/icon.png', false],
+            ['no stored icon', null, false],
+        ])('shows the icon from %s: %s', async (_case, iconUrl, shown) => {
+            await render([buildStoreListing({ icon_url: iconUrl })]);
+
+            const card = element().querySelector('.store-card')!;
+            expect(card.querySelector('img')?.getAttribute('src') ?? null).toBe(shown ? iconUrl : null);
+            expect(card.querySelector('.plugin-icon--placeholder') !== null).toBe(!shown);
+        });
+
+        it('says the Store could not load, and loads it again on Retry', async () => {
+            await open();
+            expectStoreRequest().flush('Bad gateway', { status: 502, statusText: 'Bad Gateway' });
+            detectChanges();
+
+            expect(text(element().querySelector('[role="alert"] span'))).toBe("Couldn't load the Plugin store.");
+            expect(element().querySelector('.store__empty')).toBeNull();
+
+            element().querySelector<HTMLButtonElement>('[role="alert"] button')!.click();
+            detectChanges();
+            respond(expectStoreRequest(), [buildStoreListing()]);
+
+            expect(element().querySelector('[role="alert"]')).toBeNull();
+            expect(cards().length).toBe(1);
+        });
+
+        describe('outside any organization (a SuperAdmin without one)', () => {
+            beforeEach(() => TestBed.inject(ActiveOrgService).set(null));
+
+            it('browses without naming an organization, and badges no plugin as in one', async () => {
+                await open();
+                const request = expectStoreRequest();
+                respond(request, [buildStoreListing({ installed: buildStoreInstalled(), organization_status: null })]);
+
+                expect(request.request.headers.has('X-Organization-Id')).toBe(false);
+                expect(cards().length).toBe(1);
+                expect(badges()).toEqual([['Installed']]);
+            });
+
+            it('offers no In my organization filter, and never sends one an address carries', async () => {
+                await open('/plugin-store?in_my_org=true&installed=true');
+                const request = expectStoreRequest();
+                respond(request, [buildStoreListing({ organization_status: null })]);
+
+                expect(queryOf(request)).toBe('page=1&page_size=24&installed=true');
+                expect(Array.from(element().querySelectorAll('.store__toggle')).map((label) => text(label))).toEqual([
+                    'Installed',
+                ]);
+            });
+        });
+
+        it('still shows it loads while a newer filter change replaces a slow request', async () => {
+            await render([buildStoreListing()]);
+
+            toggle('Installed');
+            const replaced = expectStoreRequest();
+            toggle('In my organization');
+
+            expect(replaced.cancelled).toBe(true);
+            expect(element().querySelector('.store__grid')!.getAttribute('aria-busy')).toBe('true');
+            expect(element().querySelector('.store__empty')).toBeNull();
+
+            respond(expectStoreRequest(), [buildStoreListing()]);
+            expect(element().querySelector('.store__grid')!.getAttribute('aria-busy')).toBe('false');
+        });
+
+        it('loads again for the organization switched to: whether a plugin is in it depends on it', async () => {
+            await render([buildStoreListing({ organization_status: 'added' })]);
+
+            TestBed.inject(ActiveOrgService).set(2);
+            detectChanges();
+            respond(expectStoreRequest(), [buildStoreListing()]);
+
+            expect(badges()).toEqual([[]]);
+        });
+
+        it.each([
+            [24, false],
+            [25, true],
+        ])('with %i plugins in all, shows pagination: %s', async (count, shown) => {
+            await render([buildStoreListing()], count);
+
+            expect(element().querySelector('app-pagination-controls') !== null).toBe(shown);
+        });
+
+        it('asks for the page chosen, and keeps it in the address', async () => {
+            await render([buildStoreListing()], 60);
+
+            element().querySelector<HTMLButtonElement>('button[aria-label="Page 2"]')!.click();
+            detectChanges();
+            const second = expectStoreRequest();
+            respond(second, [buildStoreListing({ plugin_identifier: 'atlas', name: 'Atlas' })], 60);
+            await harness.fixture.whenStable();
+
+            expect(second.request.params.get('page')).toBe('2');
+            expect(TestBed.inject(Router).url).toBe('/plugin-store?page=2');
+        });
+    });
+
+    describe('searching and filtering', () => {
+        it('searches once typing pauses, trimmed, from the first page, and keeps the search in the address', async () => {
+            await open('/plugin-store?page=3');
+            expect(expectStoreRequest().request.params.get('page')).toBe('3');
+
+            type('ra');
+            type('  rain  ');
+            await wait(AFTER_DEBOUNCE_MS);
+            detectChanges();
+            const searched = expectStoreRequest();
+            respond(searched, [buildStoreListing()]);
+            await harness.fixture.whenStable();
+
+            expect(queryOf(searched)).toBe('page=1&page_size=24&q=rain');
+            expect(TestBed.inject(Router).url).toBe('/plugin-store?q=rain');
+        });
+
+        it.each([
+            ['the source', () => choose('All sources', 'Beacon market'), 'source=5'],
+            ['the category', () => choose('All categories', 'weather'), 'category=weather'],
+            ['Installed', () => toggle('Installed'), 'installed=true'],
+            ['In my organization', () => toggle('In my organization'), 'in_my_org=true'],
+        ])('filters by %s, from the first page', async (_case, act, expectedParameter) => {
+            await open('/plugin-store?page=2');
+            respond(expectStoreRequest(), [buildStoreListing()], 60);
+
+            act();
+            const filtered = expectStoreRequest();
+            respond(filtered, []);
+
+            expect(queryOf(filtered)).toBe(`page=1&page_size=24&${expectedParameter}`);
+        });
+
+        it('offers the sources and categories the Store lists, with how many plugins each has', async () => {
+            await render([buildStoreListing()]);
+
+            const sourceTrigger = Array.from(element().querySelectorAll<HTMLButtonElement>('app-select button')).find(
+                (button) => text(button) === 'All sources'
+            )!;
+            sourceTrigger.click();
+            detectChanges();
+            const options = Array.from(
+                TestBed.inject(OverlayContainer).getContainerElement().querySelectorAll('.selector__option')
+            ).map((option) =>
+                [text(option.querySelector('.selector__text')), text(option.querySelector('.selector__tip'))].join(' ')
+            );
+
+            expect(options).toEqual(['All sources ', 'Acme market 12', 'Beacon market 3']);
+        });
+
+        it('starts from the search, filters and page in the address, as Back from a plugin page finds them', async () => {
+            await open('/plugin-store?q=rain&source=5&category=weather&installed=true&in_my_org=true&page=2');
+            const request = expectStoreRequest();
+            respond(request, [buildStoreListing()], 60);
+
+            expect(queryOf(request)).toBe(
+                'page=2&page_size=24&q=rain&source=5&category=weather&installed=true&in_my_org=true'
+            );
+            expect(element().querySelector<HTMLInputElement>('app-search input')!.value).toBe('rain');
+            expect(
+                Array.from(element().querySelectorAll<HTMLInputElement>('.store__toggle input')).map(
+                    (box) => box.checked
+                )
+            ).toEqual([true, true]);
+        });
+
+        it('says no plugin matches, and Clear filters shows them all again', async () => {
+            await open('/plugin-store?installed=true');
+            respond(expectStoreRequest(), []);
+
+            expect(text(element().querySelector('.store__empty-title'))).toBe('No plugins match');
+
+            Array.from(element().querySelectorAll<HTMLButtonElement>('.store__empty button'))
+                .find((button) => text(button) === 'Clear filters')!
+                .click();
+            detectChanges();
+            const cleared = expectStoreRequest();
+            respond(cleared, [buildStoreListing()]);
+
+            expect(queryOf(cleared)).toBe('page=1&page_size=24');
+            expect(cards().length).toBe(1);
+        });
+
+        it('clears the search at once with Clear filters: one request, none after the typing pause', async () => {
+            await open('/plugin-store?q=rain&installed=true');
+            respond(expectStoreRequest(), []);
+
+            Array.from(element().querySelectorAll<HTMLButtonElement>('.store__empty button'))
+                .find((button) => text(button) === 'Clear filters')!
+                .click();
+            detectChanges();
+            const cleared = expectStoreRequest();
+            respond(cleared, [buildStoreListing()]);
+            await wait(AFTER_DEBOUNCE_MS);
+            detectChanges();
+
+            expect(queryOf(cleared)).toBe('page=1&page_size=24');
+            expect(element().querySelector<HTMLInputElement>('app-search input')!.value).toBe('');
+            // afterEach verifies that the pause sent no second request.
+        });
+
+        it('keeps the page an address asks for when its search has spaces around it', async () => {
+            await open('/plugin-store?q=%20weather%20&page=3');
+            const first = expectStoreRequest();
+            respond(first, [buildStoreListing()], 80);
+            await wait(AFTER_DEBOUNCE_MS);
+            detectChanges();
+            await harness.fixture.whenStable();
+
+            expect(queryOf(first)).toBe('page=3&page_size=24&q=weather');
+            expect(TestBed.inject(Router).url).toBe('/plugin-store?q=weather&page=3');
+            // afterEach verifies that the search settling sent no second request back to page 1.
+        });
+
+        it('follows the address: a link to the bare Store (Browse plugins) clears the search it shows', async () => {
+            await open('/plugin-store?q=weather');
+            respond(expectStoreRequest(), [buildStoreListing()]);
+
+            await TestBed.inject(Router).navigateByUrl('/plugin-store');
+            detectChanges();
+            const all = expectStoreRequest();
+            respond(all, [buildStoreListing(), buildStoreListing({ plugin_identifier: 'atlas', name: 'Atlas' })]);
+
+            // The search field's ngModel writes its value once the page settles.
+            await harness.fixture.whenStable();
+
+            expect(queryOf(all)).toBe('page=1&page_size=24');
+            expect(element().querySelector<HTMLInputElement>('app-search input')!.value).toBe('');
+            expect(TestBed.inject(Router).url).toBe('/plugin-store');
+        });
+
+        it('follows the address to the filters and page it names, keeping its page', async () => {
+            await render([buildStoreListing()]);
+
+            await TestBed.inject(Router).navigateByUrl('/plugin-store?installed=true&page=2');
+            detectChanges();
+            const followed = expectStoreRequest();
+            respond(followed, [buildStoreListing()], 60);
+
+            expect(queryOf(followed)).toBe('page=2&page_size=24&installed=true');
+            expect(element().querySelector<HTMLInputElement>('.store__toggle input')!.checked).toBe(true);
+        });
+
+        it.each([
+            [[buildStoreListing()], '1 plugin found'],
+            [[], 'No plugins match'],
+        ])('announces what a filter change found', async (listings, announcement) => {
+            await render([buildStoreListing(), buildStoreListing({ plugin_identifier: 'atlas', name: 'Atlas' })]);
+
+            toggle('Installed');
+            respond(expectStoreRequest(), listings);
+            await wait(150);
+
+            expect(text(document.querySelector('.cdk-live-announcer-element'))).toBe(announcement);
+        });
+
+        it('hands a plugin page the search, filters and page shown, for its way back', async () => {
+            await open('/plugin-store?q=rain&installed=true&page=2');
+            respond(expectStoreRequest(), [buildStoreListing()], 60);
+
+            element().querySelector<HTMLAnchorElement>('.store-card__link')!.click();
+            await harness.fixture.whenStable();
+
+            expect(TestBed.inject(Router).url).toBe('/plugin-store/4/weather');
+            expect(TestBed.inject(Location).getState()).toEqual(
+                expect.objectContaining({ pluginStoreQuery: { q: 'rain', installed: 'true', page: '2' } })
+            );
+        });
+
+        it.each([
+            [true, 'Add a market source and sync it to see its plugins here.', '/workspace/plugin-market/sources'],
+            [false, 'Plugins show here once a SuperAdmin adds a market source.', null],
+        ])(
+            'with no plugin in any source (SuperAdmin: %s), says how plugins get there',
+            async (superadmin, subtitle, link) => {
+                isSuperadmin = superadmin;
+                await render([]);
+
+                expect(text(element().querySelector('.store__empty-title'))).toBe('No plugins in the Plugin store yet');
+                expect(text(element().querySelector('.store__empty-subtitle'))).toBe(subtitle);
+                expect(element().querySelector('.store__empty a')?.getAttribute('href') ?? null).toBe(link);
+            }
+        );
+    });
+
+    describe('installing', () => {
+        const atlas = buildStoreListing({ plugin_identifier: 'atlas', name: 'Atlas', version: '0.4.2' });
+
+        it('offers Install to a SuperAdmin only', async () => {
+            isSuperadmin = false;
+            await render([buildStoreListing()]);
+
+            expect(element().querySelector('app-plugin-store-install-action')).toBeNull();
             expect(installButton('Weather')).toBeUndefined();
         });
 
-        it('links an uninstalled plugin, whose data is kept, to its page instead of offering Install', () => {
-            render();
-            expectStoreRequest().flush(
-                storePage([buildStoreListing({ installed: installed({ state: 'uninstalling' }) })])
-            );
-            fixture.detectChanges();
+        it('offers Install, named after the plugin, its version and source, for a plugin not on the deployment', async () => {
+            await render([
+                buildStoreListing(),
+                buildStoreListing({ installed: buildStoreInstalled({ version: '1.0.0' }) }),
+            ]);
 
-            const link = element.querySelector('.store__action a')!;
+            expect(actions()).toEqual(['Install', '']);
+            expect(installButton('Weather')!.getAttribute('aria-label')).toBe('Install Weather 1.2.0 from Acme market');
+        });
+
+        it('links an uninstalled plugin, whose data is kept, to its page instead of offering Install', async () => {
+            await render([buildStoreListing({ installed: buildStoreInstalled({ state: 'uninstalling' }) })]);
+
+            const link = element().querySelector('.store-card__action a')!;
             expect(actions()).toEqual(['Uninstalled — data kept']);
             expect(link.getAttribute('href')).toBe('/workspace/plugins/weather');
             expect(link.getAttribute('aria-label')).toBe('Uninstalled — data kept: open the page of Weather');
             expect(installButton('Weather')).toBeUndefined();
         });
 
-        it('asks for the release the row lists, and says it downloads while the request runs', () => {
-            const request = startInstall([buildStoreListing(), atlas], 'Weather');
+        it('asks for the release the card lists, and says it downloads while the request runs', async () => {
+            const request = await startInstall([buildStoreListing(), atlas], 'Weather');
 
             expect(request.request.method).toBe('POST');
             expect(request.request.body).toEqual({ source_id: 4, plugin_identifier: 'weather', version: '1.2.0' });
@@ -316,24 +638,24 @@ describe('PluginStorePageComponent', () => {
             request.flush(buildPackageReview());
         });
 
-        it('runs one install at a time: every Install waits while one downloads', () => {
-            const request = startInstall([buildStoreListing(), atlas], 'Weather');
+        it('runs one install at a time: every Install waits while one downloads', async () => {
+            const request = await startInstall([buildStoreListing(), atlas], 'Weather');
 
             expect(installButton('Weather')!.getAttribute('aria-disabled')).toBe('true');
             expect(installButton('Atlas')!.getAttribute('aria-disabled')).toBe('true');
             expect(tooltipOf('Atlas')).toBe('Another plugin is downloading');
             expect(tooltipOf('Weather')).toBe('');
             installButton('Atlas')!.click();
-            fixture.detectChanges();
+            detectChanges();
             // afterEach verifies that the click sent no second install request.
 
             request.flush(buildPackageReview());
         });
 
-        it('opens the review of the downloaded package, the one an upload opens', () => {
+        it('opens the review of the downloaded package, the one an upload opens', async () => {
             const review = buildPackageReview({ market_source: buildPluginMarketSourceRef() });
-            startInstall([buildStoreListing()], 'Weather').flush(review);
-            fixture.detectChanges();
+            (await startInstall([buildStoreListing()], 'Weather')).flush(review);
+            detectChanges();
 
             expect(dialogs.opened).toEqual([{ review }]);
             expect(actions()).toEqual(['Install']);
@@ -341,60 +663,58 @@ describe('PluginStorePageComponent', () => {
             expect(status()).toBe('');
         });
 
-        it("opens the plugin's page once the review is approved", async () => {
-            startInstall([buildStoreListing()], 'Weather').flush(buildPackageReview());
+        it("opens the plugin's page in Plugins once the review is approved", async () => {
+            (await startInstall([buildStoreListing()], 'Weather')).flush(buildPackageReview());
 
             dialogs.close({ kind: 'approved', plugin: buildPluginDetail() });
-            await fixture.whenStable();
+            await harness.fixture.whenStable();
 
             expect(TestBed.inject(Router).url).toBe('/workspace/plugins/weather');
         });
 
-        it('loads the Store again once the review is rejected', () => {
-            startInstall([buildStoreListing()], 'Weather').flush(buildPackageReview());
+        it('loads the Store again once the review is rejected', async () => {
+            (await startInstall([buildStoreListing()], 'Weather')).flush(buildPackageReview());
 
             dialogs.close({ kind: 'rejected' });
-            fixture.detectChanges();
-            expectStoreRequest().flush(storePage([buildStoreListing({ version: '1.3.0' })]));
-            fixture.detectChanges();
+            detectChanges();
+            respond(expectStoreRequest(), [buildStoreListing({ version: '1.3.0' })]);
 
-            expect(rows()).toEqual(['Weather | 1.3.0 | Acme market']);
-            expect(actions()).toEqual(['Install']);
-            expect(element.querySelector('.store__notice')).toBeNull();
-            expect(TestBed.inject(Router).url).toBe('/');
+            expect(cards()[0]).toContain('1.3.0');
+            expect(element().querySelector('.install-feedback__notice')).toBeNull();
         });
 
         it("points to the plugin's page once the review is closed, where the package waits for review", async () => {
-            startInstall([buildStoreListing()], 'Weather').flush(buildPackageReview());
+            (await startInstall([buildStoreListing()], 'Weather')).flush(buildPackageReview());
 
             dialogs.close(undefined);
-            fixture.detectChanges();
+            detectChanges();
             // A pending package is not an installed plugin, so the Store still offers Install.
-            expectStoreRequest().flush(storePage([buildStoreListing()]));
-            fixture.detectChanges();
+            respond(expectStoreRequest(), [buildStoreListing()]);
 
-            const notice = element.querySelector('.store__notice')!;
+            const notice = element().querySelector('.install-feedback__notice')!;
             expect(actions()).toEqual(['Install']);
             expect(text(notice)).toBe(
                 'Weather 1.2.0 waits for review. Review it on its page in Plugins, without downloading it again.'
             );
             expect(notice.querySelector('a')!.getAttribute('href')).toBe('/workspace/plugins/weather');
             // The focus goes back to the Install button, so the note is also read out.
-            await new Promise((resolve) => setTimeout(resolve, 150));
+            await wait(150);
             expect(text(document.querySelector('.cdk-live-announcer-element'))).toBe(
                 'Weather 1.2.0 waits for review on its page in Plugins.'
             );
-            expect(TestBed.inject(Router).url).toBe('/');
 
             installButton('Weather')!.click();
-            fixture.detectChanges();
-            expect(element.querySelector('.store__notice')).toBeNull();
+            detectChanges();
+            expect(element().querySelector('.install-feedback__notice')).toBeNull();
             expectInstallRequest().flush(buildPackageReview());
         });
 
-        it('says why the install was refused, opens no review, and lets the SuperAdmin try again', () => {
+        it('says why the install was refused, opens no review, and lets the SuperAdmin try again', async () => {
             const message = 'The package is signed by key 0011223344556677, which Acme market does not pin.';
-            refused(startInstall([buildStoreListing()], 'Weather'), 502, { code: 'market_package_untrusted', message });
+            refused(await startInstall([buildStoreListing()], 'Weather'), 502, {
+                code: 'market_package_untrusted',
+                message,
+            });
 
             expect(installError()!.getAttribute('role')).toBe('alert');
             expect(text(installError())).toBe(message);
@@ -403,8 +723,8 @@ describe('PluginStorePageComponent', () => {
             expect(installButton('Weather')!.hasAttribute('aria-disabled')).toBe(false);
         });
 
-        it('lists the problems of a refused package, and clears them on the next install', () => {
-            refused(startInstall([buildStoreListing()], 'Weather'), 400, {
+        it('lists the problems of a refused package, and clears them on the next install', async () => {
+            refused(await startInstall([buildStoreListing()], 'Weather'), 400, {
                 code: 'invalid_plugin',
                 message: 'Invalid plugin.',
                 errors: [{ loc: 'manifest.backend.image', message: 'Unknown base image.' }],
@@ -413,19 +733,18 @@ describe('PluginStorePageComponent', () => {
             expect(text(installError()!.querySelector('li'))).toBe('manifest.backend.image: Unknown base image.');
 
             installButton('Weather')!.click();
-            fixture.detectChanges();
+            detectChanges();
 
             expect(installError()).toBeNull();
             expectInstallRequest().flush(buildPackageReview());
         });
 
-        it("shows the server's sentence as text, never as markup", () => {
-            refused(startInstall([buildStoreListing()], 'Weather'), 409, {
+        it("shows the server's sentence as text, never as markup", async () => {
+            refused(await startInstall([buildStoreListing()], 'Weather'), 409, {
                 code: 'plugin_identifier_taken',
                 message: 'weather is already installed from <b>Beacon</b>.',
             });
-            expectStoreRequest().flush(storePage([buildStoreListing()]));
-            fixture.detectChanges();
+            respond(expectStoreRequest(), [buildStoreListing()]);
 
             expect(text(installError())).toBe('weather is already installed from <b>Beacon</b>.');
             expect(installError()!.querySelector('b')).toBeNull();
@@ -437,18 +756,20 @@ describe('PluginStorePageComponent', () => {
             ['market_source_not_found', 404],
             ['market_release_revoked', 409],
             ['market_index_expired', 409],
-        ])('loads the Store again after %s, keeping the reason shown', (code, statusCode) => {
-            refused(startInstall([buildStoreListing()], 'Weather'), statusCode, { code, message: 'Server text.' });
+        ])('loads the Store again after %s, keeping the reason shown', async (code, statusCode) => {
+            refused(await startInstall([buildStoreListing()], 'Weather'), statusCode, {
+                code,
+                message: 'Server text.',
+            });
 
-            expectStoreRequest().flush(storePage([buildStoreListing({ version: '1.3.0' })]));
-            fixture.detectChanges();
+            respond(expectStoreRequest(), [buildStoreListing({ version: '1.3.0' })]);
 
-            expect(rows()).toEqual(['Weather | 1.3.0 | Acme market']);
+            expect(cards()[0]).toContain('1.3.0');
             expect(installError()).not.toBeNull();
         });
 
-        it('names the plugin when the failure says nothing the Store knows', () => {
-            refused(startInstall([buildStoreListing()], 'Weather'), 502, {});
+        it('names the plugin when the failure says nothing the Store knows', async () => {
+            refused(await startInstall([buildStoreListing()], 'Weather'), 502, {});
 
             expect(text(installError())).toBe("Couldn't install Weather.");
         });

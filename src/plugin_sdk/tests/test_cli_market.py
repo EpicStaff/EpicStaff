@@ -10,7 +10,7 @@ import shutil
 import jsonschema
 import pytest
 
-from conftest import REPO_ROOT
+from conftest import ICON_SVG, REPO_ROOT
 from epicstaff_plugin.cli.main import main
 from epicstaff_plugin.market_signing import index_trusted_comment, sign_market_file
 from epicstaff_plugin.package_layout import read_package_file
@@ -541,3 +541,293 @@ def test_market_schema_writes_the_published_schemas(tmp_path, capsys):
 
     for name in ("market.schema.json", "index.schema.json", "revocations.schema.json"):
         assert (out_dir / name).read_text() == (SCHEMA_DIRECTORY / name).read_text()
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 24
+JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 24
+
+
+@pytest.fixture
+def listed(market, package, market_key, capsys):
+    """The market with weather 0.1.0 published."""
+    assert _add(market, package, market_key[0]) == 0
+    capsys.readouterr()
+    return market
+
+
+@pytest.fixture
+def images(tmp_path):
+    """An SVG icon and two screenshots on disk, as {name: path}."""
+    folder = tmp_path / "images"
+    folder.mkdir()
+    files = {"icon.svg": ICON_SVG, "forecast.png": PNG, "radar.JPG": JPEG}
+    for name, data in files.items():
+        (folder / name).write_bytes(data)
+    return {name: folder / name for name in files}
+
+
+def _listing(market, key_path, *options):
+    return main(["market", "listing", str(market), "weather", "--key", str(key_path), *options])
+
+
+def _sha256(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def test_listing_copies_images_by_hash_and_publishes_a_signed_index_epicstaff_accepts(
+    listed, market_key, images, tmp_path, capsys
+):
+    description = tmp_path / "DESCRIPTION.md"
+    description.write_text("# Weather\n\nForecasts **for your places**.\n")
+    disclosure = tmp_path / "DATA.md"
+    disclosure.write_text("Sends city names to the forecast provider.\n")
+
+    exit_code = _listing(
+        listed,
+        market_key[0],
+        "--description", str(description),
+        "--data-disclosure", str(disclosure),
+        "--category", "productivity",
+        "--category", "weather",
+        "--tag", "forecast",
+        "--homepage", "https://weather.example",
+        "--support-url", "https://weather.example/help",
+        "--privacy-policy-url", "https://weather.example/privacy",
+        "--repository", "https://github.com/acme/weather",
+        "--icon", str(images["icon.svg"]),
+        "--screenshot", str(images["forecast.png"]), "The forecast for a week",
+        "--screenshot", str(images["radar.JPG"]),
+    )  # fmt: skip
+
+    assert exit_code == 0
+    media = "packages/weather/media"
+    assert capsys.readouterr().out.splitlines()[:4] == [
+        f"copied {media}/{_sha256(ICON_SVG)}.svg",
+        f"copied {media}/{_sha256(PNG)}.png",
+        f"copied {media}/{_sha256(JPEG)}.jpg",
+        "updated the listing of weather (index sequence 3)",
+    ]
+    index = _index(listed)
+    plugin = index["plugins"][0]
+    assert index["sequence"] == 3
+    assert plugin["description"] == "# Weather\n\nForecasts **for your places**.\n"
+    assert plugin["data_disclosure"] == "Sends city names to the forecast provider.\n"
+    assert (plugin["categories"], plugin["tags"]) == (["productivity", "weather"], ["forecast"])
+    assert (plugin["homepage"], plugin["support_url"], plugin["privacy_policy_url"], plugin["repository"]) == (
+        "https://weather.example",
+        "https://weather.example/help",
+        "https://weather.example/privacy",
+        "https://github.com/acme/weather",
+    )
+    assert plugin["icon"] == {"path": f"{media}/{_sha256(ICON_SVG)}.svg", "sha256": _sha256(ICON_SVG), "size": len(ICON_SVG)}
+    assert plugin["screenshots"] == [
+        {"path": f"{media}/{_sha256(PNG)}.png", "sha256": _sha256(PNG), "size": len(PNG), "caption": "The forecast for a week"},
+        {"path": f"{media}/{_sha256(JPEG)}.jpg", "sha256": _sha256(JPEG), "size": len(JPEG)},
+    ]
+    assert (listed / media / f"{_sha256(PNG)}.png").read_bytes() == PNG
+    schema = json.loads((SCHEMA_DIRECTORY / "index.schema.json").read_text())
+    jsonschema.Draft202012Validator(schema).validate(index)
+    assert main(["market", "check", str(listed), "--public-key", market_key[1].to_text()]) == 0
+
+
+def test_listing_keeps_the_fields_it_is_not_given_and_replaces_a_list_as_a_whole(listed, market_key, images, capsys):
+    _listing(
+        listed,
+        market_key[0],
+        "--homepage", "https://weather.example",
+        "--category", "weather",
+        "--screenshot", str(images["forecast.png"]),
+        "--screenshot", str(images["radar.JPG"]),
+    )  # fmt: skip
+    capsys.readouterr()
+
+    assert _listing(listed, market_key[0], "--category", "productivity", "--screenshot", str(images["radar.JPG"])) == 0
+
+    plugin = _index(listed)["plugins"][0]
+    assert plugin["homepage"] == "https://weather.example"
+    assert plugin["categories"] == ["productivity"]
+    assert [screenshot["sha256"] for screenshot in plugin["screenshots"]] == [_sha256(JPEG)]
+    # The folder already held the image under its hash, so nothing was copied.
+    assert capsys.readouterr().out.splitlines()[0] == "updated the listing of weather (index sequence 4)"
+
+
+def test_listing_rewrites_an_image_file_that_holds_other_bytes_under_its_hash(listed, market_key, images, capsys):
+    path = listed / "packages" / "weather" / "media" / f"{_sha256(PNG)}.png"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"tampered")
+
+    assert _listing(listed, market_key[0], "--screenshot", str(images["forecast.png"])) == 0
+
+    assert path.read_bytes() == PNG
+    capsys.readouterr()
+    assert main(["market", "check", str(listed)]) == 0
+
+
+def test_listing_clears_the_fields_it_is_told_to(listed, market_key, images):
+    _listing(listed, market_key[0], "--homepage", "https://weather.example", "--icon", str(images["icon.svg"]))
+
+    assert _listing(listed, market_key[0], "--clear", "homepage", "--clear", "icon") == 0
+
+    plugin = _index(listed)["plugins"][0]
+    assert "homepage" not in plugin and "icon" not in plugin
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        (["--icon", "{images}/forecast.html"], "is not an allowed icon format (.png, .svg)"),
+        (["--icon", "{images}/fake.png"], "is not a PNG image"),
+        (["--icon", "{images}/scripted.svg"], "contains a <script> element"),
+        (["--screenshot", "{images}/icon.svg"], "is not an allowed screenshot format (.png, .jpg, .jpeg, .webp)"),
+        (["--screenshot", "{images}/big.png"], "is larger than 1048576 bytes, the cap on a screenshot"),
+        (["--screenshot", "{images}/missing.png"], "is missing or not a regular file"),
+        (["--screenshot", "{images}/forecast.png", "one", "two"], "--screenshot takes a file and at most one caption"),
+        (["--homepage", "https://weather.example", "--clear", "homepage"], "homepage is both given and cleared"),
+    ],
+    ids=["html icon", "html named .png", "scripted svg", "svg screenshot", "screenshot over 1 MiB", "missing file", "two captions", "given and cleared"],
+)
+def test_a_listing_refused_before_publishing_is_a_usage_error_and_writes_nothing(
+    listed, market_key, images, options, message, capsys
+):
+    folder = images["icon.svg"].parent
+    (folder / "forecast.html").write_bytes(b"<!doctype html>")
+    (folder / "fake.png").write_bytes(b"<!doctype html>")
+    (folder / "scripted.svg").write_bytes(b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')
+    (folder / "big.png").write_bytes(PNG + b"\x00" * (1024 * 1024))
+    before = _snapshot(listed)
+
+    assert _listing(listed, market_key[0], *[option.format(images=folder) for option in options]) == 2
+
+    assert message in capsys.readouterr().err
+    assert _snapshot(listed) == before
+
+
+@pytest.mark.parametrize(
+    ("options", "loc"),
+    [
+        (["--category", "Not A Slug"], "index.plugins[0].categories[0]"),
+        (["--homepage", "http://weather.example"], "index.plugins[0].homepage"),
+        (["--screenshot", "{images}/forecast.png", "two\nlines"], "index.plugins[0].screenshots[0].caption"),
+    ],
+    ids=["category", "plain http homepage", "caption of two lines"],
+)
+def test_a_listing_the_index_refuses_writes_nothing_not_even_its_images(listed, market_key, images, options, loc, capsys):
+    before = _snapshot(listed)
+
+    exit_code = _listing(listed, market_key[0], *[option.format(images=images["icon.svg"].parent) for option in options])
+
+    assert exit_code == 1
+    assert capsys.readouterr().out.startswith(f"{loc}: ")
+    assert _snapshot(listed) == before
+
+
+def test_listing_a_plugin_the_market_does_not_list_is_a_usage_error(market, market_key, capsys):
+    before = _snapshot(market)
+
+    assert _listing(market, market_key[0], "--homepage", "https://weather.example") == 2
+
+    assert "weather is not listed in this market; publish a version with market add first" in capsys.readouterr().err
+    assert _snapshot(market) == before
+
+
+def _pack_described(plugin_source, tmp_path, version, description):
+    source, _ = plugin_source
+    manifest = json.loads((source / "manifest.json").read_text())
+    manifest["description"] = description
+    (source / "manifest.json").write_text(json.dumps(manifest))
+    return _pack(plugin_source, tmp_path, version=version)
+
+
+def test_the_first_add_takes_the_description_from_the_manifest(listed):
+    assert _index(listed)["plugins"][0]["description"] == "Forecasts for the places your organization cares about."
+
+
+def test_a_newer_version_refreshes_a_description_that_came_from_the_manifest(plugin_source, listed, market_key, tmp_path):
+    newer = _pack_described(plugin_source, tmp_path, "0.2.0", "Forecasts and rain radar.")
+
+    assert _add(listed, newer, market_key[0]) == 0
+
+    assert _index(listed)["plugins"][0]["description"] == "Forecasts and rain radar."
+
+
+def test_a_newer_version_keeps_the_markdown_description_a_listing_set(plugin_source, listed, market_key, tmp_path):
+    description = tmp_path / "DESCRIPTION.md"
+    description.write_text("Forecasts, **in Markdown**.\n")
+    _listing(listed, market_key[0], "--description", str(description))
+    newer = _pack_described(plugin_source, tmp_path, "0.2.0", "Forecasts and rain radar.")
+
+    assert _add(listed, newer, market_key[0]) == 0
+
+    plugin = _index(listed)["plugins"][0]
+    assert plugin["description"] == "Forecasts, **in Markdown**.\n"
+    assert plugin["versions"][0]["version"] == "0.2.0"
+
+
+def test_an_older_version_leaves_the_description_as_it_is(plugin_source, market, market_key, tmp_path, capsys):
+    _add(market, _pack_described(plugin_source, tmp_path, "0.2.0", "Forecasts and rain radar."), market_key[0])
+
+    assert _add(market, _pack_described(plugin_source, tmp_path, "0.1.0", "Old forecasts."), market_key[0]) == 0
+
+    assert _index(market)["plugins"][0]["description"] == "Forecasts and rain radar."
+
+
+@pytest.mark.parametrize(
+    ("damage", "problem"),
+    [
+        (lambda path: path.unlink(), "is missing or not a regular file"),
+        (lambda path: path.write_bytes(path.read_bytes() + b"\x00"), f"is {len(PNG) + 1} bytes, but the index lists {len(PNG)}"),
+        (lambda path: path.write_bytes(b"\x00" + path.read_bytes()[1:]), "does not match the sha256 the index lists"),
+    ],
+    ids=["missing", "grown", "tampered"],
+)
+def test_check_reports_an_image_that_does_not_match_the_index(listed, market_key, images, damage, problem, capsys):
+    _listing(listed, market_key[0], "--screenshot", str(images["forecast.png"]))
+    path = f"packages/weather/media/{_sha256(PNG)}.png"
+    damage(listed / path)
+    capsys.readouterr()
+
+    assert main(["market", "check", str(listed)]) == 1
+
+    assert capsys.readouterr().out.splitlines() == ["invalid", f"{path}: {problem}"]
+
+
+def test_check_reports_an_image_that_breaks_a_format_rule_even_when_the_index_lists_its_hash(listed, market_key, capsys):
+    # Written by hand or by another tool: the hash matches, so only the format rule can tell.
+    scripted = b'<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>'
+    path = f"packages/weather/media/{_sha256(scripted)}.svg"
+    (listed / "packages" / "weather" / "media").mkdir()
+    (listed / path).write_bytes(scripted)
+    index = _index(listed)
+    index["plugins"][0]["icon"] = {"path": path, "sha256": _sha256(scripted), "size": len(scripted)}
+    index["sequence"] += 1
+    raw = (json.dumps(index, indent=2) + "\n").encode("utf-8")
+    (listed / "index.json").write_bytes(raw)
+    secret_key = SecretKey.from_file_text(market_key[0].read_text())
+    (listed / "index.json.minisig").write_text(sign_market_file("index", raw, secret_key))
+    capsys.readouterr()
+
+    assert main(["market", "check", str(listed)]) == 1
+
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "invalid"
+    assert lines[1].startswith(f"{path}: ") and "onload" in lines[1]
+
+
+def test_check_refuses_an_image_reference_epicstaff_would_drop(listed, market_key, capsys):
+    # Signed by hand as a newer tool would: EpicStaff lists the plugin without the screenshot,
+    # but a market checks what it publishes against its own SDK.
+    index = _index(listed)
+    index["plugins"][0]["screenshots"] = [{"path": "packages/weather/media/shot.avif", "sha256": "c" * 64, "size": 10}]
+    index["sequence"] += 1
+    raw = (json.dumps(index, indent=2) + "\n").encode("utf-8")
+    secret_key = SecretKey.from_file_text(market_key[0].read_text())
+    signature = sign(raw, secret_key, trusted_comment=index_trusted_comment(index["sequence"], raw), untrusted_comment="newer sdk")
+    (listed / "index.json").write_bytes(raw)
+    (listed / "index.json.minisig").write_text(signature)
+    capsys.readouterr()
+
+    assert main(["market", "check", str(listed)]) == 1
+
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "invalid"
+    assert [line.split(": ")[0] for line in lines[1:]] == ["index.plugins[0].screenshots[0]"]

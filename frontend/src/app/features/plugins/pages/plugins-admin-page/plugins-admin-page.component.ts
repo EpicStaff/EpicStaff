@@ -40,7 +40,10 @@ const COLUMNS: AppTableColumnDef[] = [
     { key: 'pending', label: 'Pending', width: 'minmax(150px, 1.5fr)' },
 ];
 
-/** `/workspace/plugins`: every plugin on the platform, and the upload that starts a new one. SuperAdmin only. */
+/**
+ * `/workspace/plugins`: every plugin on the platform, and the upload that starts a new one. A plugin whose market source
+ * offers a newer version says so on its row. SuperAdmin only.
+ */
 @Component({
     selector: 'app-plugins-admin-page',
     imports: [
@@ -111,6 +114,11 @@ export class PluginsAdminPageComponent implements OnInit {
     /** "Preparing 0.7.0", "Upgrading to 0.7.0" or "Upgrade failed" while an upgrade is open; else `null`. */
     protected upgradeBadge(plugin: PluginSummary): { label: string; tone: PluginBadgeTone } | null {
         return pluginUpgradeBadge(plugin);
+    }
+
+    /** "Update available · 0.2.0" when the plugin's own market source offers a newer version; else `null`. */
+    protected marketUpdateLabel(plugin: PluginSummary): string | null {
+        return plugin.market_update ? `Update available · ${plugin.market_update.version}` : null;
     }
 
     protected reviewLabel(plugin: PluginSummary, pending: PluginPendingPackage): string {

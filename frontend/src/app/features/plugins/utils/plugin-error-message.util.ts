@@ -90,11 +90,11 @@ export const PLUGIN_ERROR_MESSAGES: Readonly<Record<PluginErrorCode, string>> = 
     market_source_removed:
         'The market source this package came from was removed, so its keys can no longer be checked. Reject the ' +
         'package.',
-    // Shown only when the server sends no message of its own (see SERVER_MESSAGE_CODES).
+    // Shown only when the server sends no message of its own (see SERVER_MESSAGE_CODES), which says which case applies.
     plugin_bound_to_market:
-        'This plugin was installed from a market source, so an upload cannot replace it. Updating it from the market ' +
-        'comes in a later version of EpicStaff. Until then, to replace it, use "Delete permanently" on the plugin, ' +
-        'which deletes its data, and install it again.',
+        'This plugin was installed from a market source, so an upload cannot replace it. Update it from its market ' +
+        'source on the plugin\'s page. If its source was removed, it cannot be updated: use "Delete permanently" on ' +
+        'the plugin, which deletes its data, and install it again.',
     // Shown only when the server sends no message of its own (see SERVER_MESSAGE_CODES).
     market_release_revoked: 'The market revoked this version, so EpicStaff will not install it.',
     // Shown only when the server sends no message of its own (see SERVER_MESSAGE_CODES).

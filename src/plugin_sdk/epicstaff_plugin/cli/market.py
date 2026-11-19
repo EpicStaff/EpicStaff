@@ -8,12 +8,15 @@ from epicstaff_plugin.cli.output import EXIT_INVALID, EXIT_OK, UsageError, print
 from epicstaff_plugin.contracts.market import Channel, render_market_json_schemas
 from epicstaff_plugin.market_folder import (
     MAX_VALID_FOR_DAYS,
+    ListingDetails,
     ListingOptions,
     MarketFolderError,
     MarketMetadata,
+    Screenshot,
     add_package,
     check,
     initialise,
+    set_listing,
 )
 from epicstaff_plugin.market_signing import MarketFileError
 from epicstaff_plugin.problems import PackageProblemsError, Problem
@@ -68,7 +71,7 @@ def market_add(
     options = ListingOptions(
         summary=summary,
         channel=channel,
-        changelog=_read_changelog(changelog_path),
+        changelog=read_markdown(changelog_path, "changelog"),
         repository=repository,
         commit=commit,
         tag=tag,
@@ -90,6 +93,50 @@ def market_add(
     )
     _print_key(secret_key.public_key)
     return EXIT_OK
+
+
+def market_listing(
+    directory: Path,
+    plugin_id: str,
+    key_path: Path,
+    details: ListingDetails,
+) -> int:
+    secret_key = read_secret_key(key_path)
+    try:
+        updated = set_listing(directory, plugin_id, secret_key, details)
+    except MarketFolderError as error:
+        raise UsageError(str(error)) from None
+    except MarketFileError as error:
+        _print_file_error(error)
+        return EXIT_INVALID
+    for path in updated.copied_images:
+        print(f"copied {path}")
+    print(f"updated the listing of {updated.plugin_id} (index sequence {updated.index_sequence})")
+    _print_key(secret_key.public_key)
+    return EXIT_OK
+
+
+def screenshots(values: list[list[str]] | None) -> tuple[Screenshot, ...]:
+    """The `--screenshot FILE [CAPTION]` values, in the order given."""
+    found = []
+    for value in values or []:
+        if len(value) > 2:
+            raise UsageError(
+                f"--screenshot takes a file and at most one caption, not {len(value)} values "
+                "(quote a caption of several words)"
+            )
+        found.append(Screenshot(Path(value[0]), value[1] if len(value) == 2 else None))
+    return tuple(found)
+
+
+def read_markdown(path: Path | None, what: str) -> str | None:
+    """The text of a Markdown file an option names, or None when the option is not given."""
+    if path is None:
+        return None
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        raise UsageError(f"cannot read the {what} {path}: {error}") from None
 
 
 def market_check(directory: Path, public_key_text: str | None) -> int:
@@ -129,15 +176,6 @@ def market_schema(output_directory: Path) -> int:
     except OSError as error:
         raise UsageError(f"cannot write to {output_directory}: {error}") from None
     return EXIT_OK
-
-
-def _read_changelog(path: Path | None) -> str | None:
-    if path is None:
-        return None
-    try:
-        return path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as error:
-        raise UsageError(f"cannot read the changelog {path}: {error}") from None
 
 
 def _print_file_error(error: MarketFileError) -> None:

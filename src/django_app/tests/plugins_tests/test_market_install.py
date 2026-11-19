@@ -7,8 +7,6 @@ from datetime import timedelta
 
 import httpx
 import pytest
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
 from epicstaff_plugin.signing import generate_secret_key, sign_package
 from plugins.exceptions import MarketError
 from plugins.market.market_install_service import MarketInstallService
@@ -47,7 +45,7 @@ from tests.plugins_tests.package_builder import (
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("plugins_enabled", "package_store", "spa_root")]
 
 SOURCES_URL = "/api/admin/plugin-market-sources/"
-STORE_URL = "/api/admin/plugin-store/"
+STORE_URL = "/api/plugin-store/"
 INSTALL_URL = "/api/admin/plugin-store/install/"
 PACKAGES_URL = "/api/admin/plugins/packages/"
 PLUGINS_URL = "/api/admin/plugins/"
@@ -93,6 +91,12 @@ def _install(client, source_id, plugin_identifier="weather", version="0.1.0"):
         {"source_id": source_id, "plugin_identifier": plugin_identifier, "version": version},
         format="json",
     )
+
+
+def _store(client):
+    response = client.get(STORE_URL)
+    assert response.status_code == 200, response.content
+    return response.json()
 
 
 def _approve(client, package_id):
@@ -190,7 +194,7 @@ def test_a_package_signed_only_with_a_key_the_deployment_trusts_is_refused(
     assert response.json()["code"] == "market_package_untrusted"
     assert trusts_release_key.public_key.display_id in response.json()["message"]
     assert _nothing_stored(package_store)
-    assert superadmin_client.get(STORE_URL).json()["results"][0]["installed"] is None
+    assert _store(superadmin_client)["results"][0]["installed"] is None
 
 
 @pytest.mark.parametrize("signer", ["unsigned", "another key"])
@@ -574,7 +578,7 @@ def test_a_version_the_market_withdrew_is_refused_without_downloading(
     assert _package_requests(market_server) == 0
     assert _nothing_stored(package_store)
     assert any(line.endswith("code=market_release_revoked") for line in log_messages)
-    assert superadmin_client.get(STORE_URL).json()["count"] == 1
+    assert _store(superadmin_client)["count"] == 1
 
 
 def test_a_revocation_of_another_version_or_plugin_does_not_refuse(superadmin_client, weather_listed, market):
@@ -614,7 +618,7 @@ def test_an_install_from_an_expired_index_is_refused_without_downloading(
     assert _package_requests(market_server) == 0
     assert _nothing_stored(package_store)
     assert any(line.endswith("code=market_index_expired") for line in log_messages)
-    assert superadmin_client.get(STORE_URL).json()["count"] == 1
+    assert _store(superadmin_client)["count"] == 1
 
 
 def test_an_index_that_has_not_expired_yet_installs(superadmin_client, weather_listed):
@@ -808,9 +812,25 @@ def test_a_package_from_a_renamed_source_is_still_approved(
 # ---- a bound plugin is not changed by upload ----
 
 
-@pytest.mark.parametrize("source_removed", [False, True], ids=["source kept", "source removed"])
+@pytest.mark.parametrize(
+    ("source_removed", "expected"),
+    [
+        (
+            False,
+            f"Weather was installed from the market source {MARKET_NAME}, so it cannot be changed by uploading a "
+            "package. Update it from its market source on the plugin's page.",
+        ),
+        (
+            True,
+            f"Weather was installed from the removed market source {MARKET_URL}, so it cannot be changed by "
+            "uploading a package. Its source was removed, so it cannot be updated. To install another version, "
+            "delete the plugin permanently (Delete permanently, which also deletes its data), then install it again.",
+        ),
+    ],
+    ids=["source kept", "source removed"],
+)
 def test_uploading_a_package_of_a_plugin_installed_from_a_market_is_refused(
-    superadmin_client, weather_listed, django_capture_on_commit_callbacks, source_removed
+    superadmin_client, weather_listed, django_capture_on_commit_callbacks, source_removed, expected
 ):
     review = _install(superadmin_client, weather_listed).json()
     with django_capture_on_commit_callbacks(execute=True):
@@ -823,58 +843,8 @@ def test_uploading_a_package_of_a_plugin_installed_from_a_market_is_refused(
     )
 
     assert response.status_code == 409
-    body = response.json()
-    assert body["code"] == "plugin_bound_to_market"
-    assert ("removed market source " + MARKET_URL if source_removed else f"market source {MARKET_NAME}") in body["message"]
-    assert "Delete permanently" in body["message"]
+    assert response.json() == {"status_code": 409, "code": "plugin_bound_to_market", "message": expected}
     assert list(PluginPackage.objects.values_list("version", flat=True)) == ["0.1.0"]
-
-
-# ---- the store says what is installed ----
-
-
-def test_the_store_shows_the_installed_version_source_and_state_and_nothing_for_a_package_only_waiting(
-    superadmin_client, weather_listed, market, running_plugin, django_capture_on_commit_callbacks
-):
-    market.publish("radar", "1.0.0")
-    market.publish("nightly", "1.0.0")
-    _sync(superadmin_client, weather_listed)
-    weather = _install(superadmin_client, weather_listed).json()
-    with django_capture_on_commit_callbacks(execute=True):
-        _approve(superadmin_client, weather["id"])
-    _install(superadmin_client, weather_listed, "radar", "1.0.0")
-    nightly = running_plugin(id="nightly", version="0.5.0")
-    Plugin.objects.filter(pk=nightly.pk).update(state=PluginState.UNINSTALLING)
-
-    installed = {
-        listing["plugin_identifier"]: listing["installed"]
-        for listing in superadmin_client.get(STORE_URL).json()["results"]
-    }
-
-    assert installed == {
-        "weather": {"version": "0.1.0", "market_source_id": weather_listed, "state": "running"},
-        "radar": None,
-        "nightly": {"version": "0.5.0", "market_source_id": None, "state": "uninstalling"},
-    }
-
-
-def test_the_store_query_count_does_not_grow_with_installed_plugins(
-    superadmin_client, source_id, market, running_plugin
-):
-    market.publish("alpha", "1.0.0")
-    _sync(superadmin_client, source_id)
-    running_plugin(id="alpha")
-    with CaptureQueriesContext(connection) as one_listing:
-        superadmin_client.get(STORE_URL)
-    for plugin_id in ("bravo", "charlie"):
-        market.publish(plugin_id, "1.0.0")
-        running_plugin(id=plugin_id)
-    _sync(superadmin_client, source_id)
-
-    with CaptureQueriesContext(connection) as three_listings:
-        superadmin_client.get(STORE_URL)
-
-    assert len(three_listings) == len(one_listing)
 
 
 # ---- the gate ----

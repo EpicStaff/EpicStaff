@@ -27,7 +27,13 @@ from plugins.models.enums import (
 )
 from plugins.models.grant import PluginGrant
 from plugins.models.hook_job import HookJobKind, HookJobState, PluginHookJob
-from plugins.models.market import MarketListing, MarketSource, MarketSourceKey
+from plugins.models.market import (
+    MarketListing,
+    MarketMedia,
+    MarketMediaRefusal,
+    MarketSource,
+    MarketSourceKey,
+)
 from plugins.models.node import PluginNode, PluginPlacement
 from plugins.models.ownership import PluginOwnedResource
 from plugins.models.plugin import Plugin, PluginPackage, PluginPackageNavigationIcon
@@ -51,6 +57,8 @@ __all__ = [
     "HookJobState",
     "MarketFailureCode",
     "MarketListing",
+    "MarketMedia",
+    "MarketMediaRefusal",
     "MarketSource",
     "MarketSourceKey",
     "MarketSourceKeyStatus",

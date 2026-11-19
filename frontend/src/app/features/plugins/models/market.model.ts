@@ -1,4 +1,4 @@
-import { PluginState, PluginUserRef } from './plugin-admin.model';
+import { PluginUserRef } from './plugin-admin.model';
 
 /**
  * Why a market request or sync failed. The admin market endpoints answer with these codes, and a source's last failed
@@ -112,37 +112,9 @@ export interface MarketSource {
     created_by: PluginUserRef | null;
 }
 
-/**
- * The plugin of this identifier on this deployment, whichever way it came: from this source, another one or an upload.
- */
-export interface PluginStoreInstalled {
-    /** The version it runs. */
-    version: string;
-    /** The source it was installed from; `null` for an upload, or once that source was removed. */
-    market_source_id: number | null;
-    /** `uninstalling`: uninstalled, its data kept until it is reinstalled or deleted. */
-    state: PluginState;
-}
-
-/** A plugin a market source lists, at its highest stable version. The market's text is shown as text, never markup. */
-export interface PluginStoreListing {
-    source: { id: number; name: string };
-    plugin_identifier: string;
-    name: string;
-    summary: string;
-    version: string;
-    /** `null` while no plugin of this identifier is on the deployment. */
-    installed: PluginStoreInstalled | null;
-}
-
 /** Downloads a listed release and opens its review: the fields the Store shows identify it. */
 export interface PluginStoreInstallRequest {
     source_id: number;
     plugin_identifier: string;
     version: string;
-}
-
-export interface PluginStoreQuery {
-    page: number;
-    pageSize: number;
 }

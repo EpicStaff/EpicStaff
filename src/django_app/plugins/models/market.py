@@ -1,17 +1,22 @@
-"""Plugin market sources: the markets a deployment reads plugin listings from.
+"""Plugin market sources: the markets a deployment reads plugin listings from, the listings
+themselves and the images they show.
 
-Deployment-wide, not organization-owned, like `Plugin`: only SuperAdmins see or change them.
+Deployment-wide, not organization-owned, like `Plugin`: only SuperAdmins change them. Every
+signed-in person may browse the listings (the Store); what one organization has added is
+computed per request (`MarketListingQuerySet.with_organization_status`), never stored here.
 """
 
 from collections.abc import Sequence
 from datetime import datetime
 
 from django.conf import settings
+from django.contrib.postgres.fields import ArrayField
 from django.db import models
-from django.db.models import Count, OuterRef, Prefetch, Q, Subquery
+from django.db.models import Count, Exists, OuterRef, Prefetch, Q, Subquery
 from django.db.models.functions import Lower
 from epicstaff_plugin.contracts.market import (
     ALL_VERSIONS,
+    MEDIA_KINDS,
     MarketIndex,
     RevocationList,
     SkippedIndexEntry,
@@ -21,6 +26,7 @@ from epicstaff_plugin.contracts.versions import version_key
 from epicstaff_plugin.market_signing import MAX_DETAILED_SKIPPED_ENTRIES, MAX_PROBLEMS_PER_ENTRY
 
 from plugins.models.enums import MarketFailureCode, MarketSourceKeyStatus, MarketSyncStatus
+from plugins.models.grant import PluginGrant
 from plugins.models.plugin import Plugin
 
 # One upsert statement per this many listings: an index may list thousands of plugins.
@@ -223,6 +229,10 @@ class MarketListingQuerySet(models.QuerySet):
                 latest_stable_version=(
                     latest.version if (latest := plugin.latest_version("stable")) else None
                 ),
+                categories=list(plugin.categories),
+                publisher_name=plugin.publisher.name,
+                icon_sha256=plugin.icon.sha256 if plugin.icon is not None else None,
+                screenshot_sha256s=[screenshot.sha256 for screenshot in plugin.screenshots],
                 entry=plugin.model_dump(mode="json"),
                 synced_at=synced_at,
             )
@@ -238,6 +248,10 @@ class MarketListingQuerySet(models.QuerySet):
                 "summary",
                 "listed",
                 "latest_stable_version",
+                "categories",
+                "publisher_name",
+                "icon_sha256",
+                "screenshot_sha256s",
                 "entry",
                 "synced_at",
             ],
@@ -272,11 +286,79 @@ class MarketListingQuerySet(models.QuerySet):
                 "plugin_identifier",
                 "name",
                 "summary",
+                "publisher_name",
+                "categories",
+                "icon_sha256",
                 "latest_stable_version",
                 "source__id",
                 "source__name",
             )
             .order_by(Lower("name"), "plugin_identifier", "source_id")
+        )
+
+    def matching(self, text: str) -> "MarketListingQuerySet":
+        """Listings whose name, summary, plugin id or publisher contains `text`, in any case.
+
+        A substring match (`UPPER(...) LIKE`), with `%` and `_` in `text` taken literally.
+        """
+        return self.filter(
+            Q(name__icontains=text)
+            | Q(summary__icontains=text)
+            | Q(plugin_identifier__icontains=text)
+            | Q(publisher_name__icontains=text)
+        )
+
+    def in_category(self, slug: str) -> "MarketListingQuerySet":
+        return self.filter(categories__contains=[slug])
+
+    def from_source(self, source_id: int) -> "MarketListingQuerySet":
+        return self.filter(source_id=source_id)
+
+    def bound_installed(self, installed: bool = True) -> "MarketListingQuerySet":
+        """Listings whose plugin is installed here from this listing's source (`installed`), or
+        the others.
+
+        Installed means a version was approved; a plugin installed from an upload, or from
+        another source, is bound to no listing of this source and so never counts.
+        """
+        bound = Exists(
+            Plugin.objects.filter(
+                identifier=OuterRef("plugin_identifier"),
+                current_package__isnull=False,
+                market_source_id=OuterRef("source_id"),
+            )
+        )
+        return self.filter(bound) if installed else self.exclude(bound)
+
+    def with_organization_status(self, org_id: int) -> "MarketListingQuerySet":
+        """Add `in_organization`: whether organization `org_id` has this listing's plugin in its
+        Apps list, installed from this listing's source.
+
+        The grant must be one `PluginGrant.listed()` counts: active or upgrading, of a plugin
+        running or in maintenance. Only `org_id`'s grants are read, so no other organization's
+        grant can show through.
+        """
+        return self.annotate(
+            in_organization=Exists(
+                PluginGrant.objects.listed().filter(
+                    org_id=org_id,
+                    plugin__identifier=OuterRef("plugin_identifier"),
+                    plugin__market_source_id=OuterRef("source_id"),
+                )
+            )
+        )
+
+    def with_icon_ready(self) -> "MarketListingQuerySet":
+        """Add `icon_ready`: whether the listing's icon was downloaded, checked and stored, in a
+        format an icon may be. The same bytes may have been stored for another listing that
+        names them as a screenshot, checked under that kind's rules."""
+        return self.annotate(
+            icon_ready=Exists(
+                MarketMedia.objects.filter(
+                    sha256=OuterRef("icon_sha256"),
+                    media_type__in=list(MEDIA_KINDS["icon"].media_types.values()),
+                )
+            )
         )
 
 
@@ -285,7 +367,8 @@ class MarketListing(models.Model):
 
     `entry` is the whole validated index entry; the other columns are copied out of it for
     the store's queries. `latest_stable_version` is the highest stable version in SemVer
-    order, or None when the plugin has only beta versions.
+    order, or None when the plugin has only beta versions. `icon_sha256` and
+    `screenshot_sha256s` name the entry's images, which `MarketMedia` holds once downloaded.
     """
 
     source = models.ForeignKey(MarketSource, on_delete=models.CASCADE, related_name="listings")
@@ -294,6 +377,10 @@ class MarketListing(models.Model):
     summary = models.CharField(max_length=160)
     listed = models.BooleanField(default=True)
     latest_stable_version = models.CharField(max_length=64, null=True, blank=True)
+    categories = ArrayField(models.CharField(max_length=32), default=list, blank=True)
+    publisher_name = models.CharField(max_length=64)
+    icon_sha256 = models.CharField(max_length=64, null=True, blank=True)
+    screenshot_sha256s = ArrayField(models.CharField(max_length=64), default=list, blank=True)
     entry = models.JSONField()
     synced_at = models.DateTimeField()
 
@@ -312,6 +399,55 @@ class MarketListing(models.Model):
 
     def __str__(self) -> str:
         return f"{self.source_id}:{self.plugin_identifier}"
+
+
+# What a refusal stores of why the image was refused; the text names the market's URL.
+MAX_MEDIA_REFUSAL_REASON_LENGTH = 500
+
+
+class MarketMedia(models.Model):
+    """A stored image a listing names, by its SHA-256: downloaded once, whichever sources name
+    it.
+
+    The bytes passed the SDK's image rules and are in the package bucket under
+    `market-media/<sha256>`; `media_type` was checked against them. Content-addressed, so no
+    source's refusal of the same hash ever touches it (`MarketMediaRefusal`). A row no listing
+    names any more is deleted with its file.
+    """
+
+    sha256 = models.CharField(max_length=64, primary_key=True)
+    media_type = models.CharField(max_length=32)
+    size = models.PositiveIntegerField()
+    stored_at = models.DateTimeField()
+
+    def __str__(self) -> str:
+        return self.sha256
+
+
+class MarketMediaRefusal(models.Model):
+    """A source's last download of an image that failed or broke a rule.
+
+    Per source: a market can only hold back its own downloads, never another market's image of
+    the same hash. That source asks for it again a day after `attempted_at`. Deleted with the
+    source, and once the source's listings no longer name the hash.
+    """
+
+    source = models.ForeignKey(
+        MarketSource, on_delete=models.CASCADE, related_name="media_refusals"
+    )
+    sha256 = models.CharField(max_length=64)
+    reason = models.CharField(max_length=MAX_MEDIA_REFUSAL_REASON_LENGTH)
+    attempted_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["source", "sha256"], name="plugins_market_media_refusal_source_sha_uniq"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.source_id}:{self.sha256}"
 
 
 def _revocation_row(revocation) -> dict:

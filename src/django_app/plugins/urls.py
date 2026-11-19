@@ -41,7 +41,7 @@ from plugins.views.admin_plugin_lifecycle import (
     PluginRetryRemovalView,
     PluginUninstallView,
 )
-from plugins.views.admin_plugin_store import PluginStoreInstallView, PluginStoreView
+from plugins.views.admin_plugin_store import PluginStoreInstallView
 from plugins.views.admin_plugins import (
     PluginDetailView,
     PluginGrantListView,
@@ -71,6 +71,12 @@ from plugins.views.node_api import (
     NodeReportView,
     RuntimeCredentialsView,
     UpgradeAdvanceView,
+)
+from plugins.views.plugin_store import (
+    PluginStoreFacetsView,
+    PluginStoreListView,
+    PluginStoreMediaView,
+    PluginStorePluginView,
 )
 from plugins.views.public_config import (
     PluginIconView,
@@ -273,11 +279,22 @@ urlpatterns = [
         MarketSourceSyncView.as_view(),
         name="admin-plugin-market-source-sync",
     ),
-    path("api/admin/plugin-store/", PluginStoreView.as_view(), name="admin-plugin-store"),
     path(
         "api/admin/plugin-store/install/",
         PluginStoreInstallView.as_view(),
         name="admin-plugin-store-install",
+    ),
+    path("api/plugin-store/", PluginStoreListView.as_view(), name="plugin-store"),
+    path("api/plugin-store/facets/", PluginStoreFacetsView.as_view(), name="plugin-store-facets"),
+    path(
+        "api/plugin-store/media/<str:sha256>/",
+        PluginStoreMediaView.as_view(),
+        name="plugin-store-media",
+    ),
+    path(
+        "api/plugin-store/<int:source_id>/<str:plugin_identifier>/",
+        PluginStorePluginView.as_view(),
+        name="plugin-store-plugin",
     ),
     path("api/plugins/available/", AvailablePluginsView.as_view(), name="plugins-available"),
     path("api/plugins/activity/", plugin_activity_list, name="plugin-activity-list"),

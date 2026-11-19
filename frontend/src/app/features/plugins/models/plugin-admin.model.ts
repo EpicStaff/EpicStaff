@@ -350,6 +350,17 @@ export interface PluginDevelopmentPorts {
     spa_port: number | null;
 }
 
+/**
+ * A newer release the plugin's bound market source offers: the highest stable, not revoked version above the latest
+ * approved one. Another source is never consulted.
+ */
+export interface PluginMarketUpdate {
+    version: string;
+    released_at: string;
+    /** The source's index has expired: the update is shown, but installing it is refused until the source syncs. */
+    index_expired: boolean;
+}
+
 export interface PluginSummary {
     identifier: string;
     name: string;
@@ -382,6 +393,8 @@ export interface PluginSummary {
     development: PluginDevelopmentPorts | null;
     /** The source the plugin was installed from, set at its first approval; `null` for an uploaded plugin. */
     market_source: PluginMarketSourceRef | null;
+    /** `null` for an uploaded plugin, one whose source was removed, or when the source offers nothing newer. */
+    market_update: PluginMarketUpdate | null;
 }
 
 /** Where the plugin node is with removing a plugin being deleted; `not_needed` for a plugin without a placement. */

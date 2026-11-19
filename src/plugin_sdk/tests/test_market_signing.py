@@ -468,6 +468,90 @@ def test_one_unreadable_version_is_skipped_and_its_plugin_kept_with_the_others(u
     assert _locations(skipped.problems)[0].startswith("index.plugins[0].versions[1]")
 
 
+ICON = {"path": "packages/weather/media/icon.svg", "sha256": "b" * 64, "size": 100}
+
+
+def _screenshot(name, **changes):
+    return {"path": f"packages/weather/media/{name}", "sha256": "c" * 64, "size": 100, **changes}
+
+
+@pytest.mark.parametrize(
+    "icon",
+    [
+        {**ICON, "path": "packages/weather/media/icon.avif"},
+        {**ICON, "size": 64 * 1024 + 1},
+        "packages/weather/media/icon.svg",
+        {**ICON, "sha256": "not a hash"},
+    ],
+    ids=["a format this epicstaff does not know", "over the cap", "a bare path", "a broken reference"],
+)
+def test_an_icon_this_epicstaff_cannot_use_is_dropped_and_the_plugin_kept(icon, market_key):
+    raw = _listing(_plugin("weather", icon=icon), _plugin("radar"))
+
+    verified = _read_index_signed_by_hand(raw, market_key)
+
+    [weather, radar] = verified.document.plugins
+    assert (weather.id, weather.icon, radar.id) == ("weather", None, "radar")
+    assert (verified.skipped_entry_count, verified.dropped_image_count) == (0, 1)
+
+
+def test_only_the_screenshots_this_epicstaff_cannot_use_are_dropped_in_order(market_key):
+    screenshots = [
+        _screenshot("one.png", caption="First"),
+        _screenshot("two.avif"),
+        _screenshot("three.webp"),
+        _screenshot("four.png", size=1024 * 1024 + 1),
+        _screenshot("five.png", caption="x" * 161),
+    ]
+    raw = _listing(_plugin("weather", icon=ICON, screenshots=screenshots))
+
+    verified = _read_index_signed_by_hand(raw, market_key)
+
+    [weather] = verified.document.plugins
+    assert [(screenshot.path.rsplit("/", 1)[1], screenshot.caption) for screenshot in weather.screenshots] == [
+        ("one.png", "First"),
+        ("three.webp", None),
+    ]
+    assert weather.icon is not None
+    assert (verified.skipped_entry_count, verified.dropped_image_count) == (0, 3)
+
+
+@pytest.mark.parametrize(
+    ("screenshots", "kept", "dropped"),
+    [
+        ([_screenshot(f"{position}.png") for position in range(12)], 10, 2),
+        ({"first": _screenshot("one.png")}, 0, 1),
+        ([], 0, 0),
+    ],
+    ids=["more than ten", "not a list", "none"],
+)
+def test_screenshots_past_ten_or_not_in_a_list_are_dropped(screenshots, kept, dropped, market_key):
+    verified = _read_index_signed_by_hand(_listing(_plugin("weather", screenshots=screenshots)), market_key)
+
+    [weather] = verified.document.plugins
+    assert (len(weather.screenshots), verified.dropped_image_count) == (kept, dropped)
+
+
+def test_the_images_of_a_plugin_skipped_for_another_reason_are_not_counted(market_key):
+    broken = _plugin("newer", _version(platform=NEWER_PLATFORM), icon="packages/newer/icon.svg")
+
+    verified = _read_index_signed_by_hand(_listing(_plugin("weather"), broken), market_key)
+
+    [skipped] = verified.skipped_entries
+    assert skipped.plugin_id == "newer"
+    assert _locations(skipped.problems) == ["index.plugins[1].versions[0].platform.hook_api"]
+    assert verified.dropped_image_count == 0
+
+
+def test_a_market_cannot_sign_an_index_with_an_image_epicstaff_would_drop(market_key):
+    raw = _listing(_plugin("weather", screenshots=[_screenshot("shot.gif")]))
+
+    with pytest.raises(MarketFileError) as refused:
+        sign_market_file("index", raw, market_key)
+
+    assert _locations(refused.value.problems) == ["index.plugins[0].screenshots[0]"]
+
+
 def test_a_plugin_none_of_whose_versions_can_be_read_is_skipped_whole_with_every_version_s_problem(market_key):
     newer = _plugin("newer", _version("0.2.0", platform=NEWER_PLATFORM), _version("0.1.0", platform=NEWER_PLATFORM))
 

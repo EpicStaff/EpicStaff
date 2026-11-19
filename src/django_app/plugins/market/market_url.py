@@ -25,7 +25,7 @@ _DEFAULT_PORTS = {HTTPS: 443, HTTP: 80}
 # The path characters RFC 3986 allows, percent escapes as they are.
 _PATH = re.compile(r"[A-Za-z0-9\-._~!$&'()*+,;=:@%/]*")
 _MARKET_PATH = TypeAdapter(MarketPath)
-# A refused package path is the market's text: shown cut to this length.
+# A refused package or image path is the market's text: shown cut to this length.
 MAX_SHOWN_PATH_LENGTH = 200
 
 
@@ -105,14 +105,25 @@ class MarketUrl:
             MarketError: `market_invalid`: `path` breaks the `MarketPath` rule (a `..` or empty
                 segment, a leading `/`, or a character outside the path's alphabet).
         """
+        return self._path_url(path, "package", "index.package.path")
+
+    def media_url(self, path: str) -> str:
+        """The URL of a listing's image at `path`, relative to the base; `package_url`'s rule.
+
+        Raises:
+            MarketError: `market_invalid`: `path` breaks the `MarketPath` rule.
+        """
+        return self._path_url(path, "image", "index.media.path")
+
+    def _path_url(self, path: str, what: str, loc: str) -> str:
         try:
             _MARKET_PATH.validate_python(path)
         except ValidationError:
             raise MarketError(
                 MarketFailureCode.INVALID,
-                f"The market lists the package at {path[:MAX_SHOWN_PATH_LENGTH]!r}, which is not a "
+                f"The market lists the {what} at {path[:MAX_SHOWN_PATH_LENGTH]!r}, which is not a "
                 "path under the market's address. Nothing was downloaded.",
-                [Problem("index.package.path", MARKET_PATH_PROBLEM)],
+                [Problem(loc, MARKET_PATH_PROBLEM)],
             ) from None
         return self.base + path
 

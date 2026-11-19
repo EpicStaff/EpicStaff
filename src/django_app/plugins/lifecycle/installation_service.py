@@ -289,7 +289,9 @@ class PluginInstallationService:
         the package's provenance: PLUGINS_TRUSTED_SIGNING_KEYS for an upload, the keys its
         market source pins now for a package from a market, which must still make it Trusted.
         A changed verdict is saved even when the approval is then refused, so the review
-        shows it. A first install from a market binds the plugin to its source.
+        shows it. A first install from a market binds the plugin to its source, for good: a
+        later market package must come from that source (an update), and is checked again
+        under the plugin's lock to still come from it.
 
         A first approval installs the plugin: the SPA's files are written before the approval
         commits and served (`current` switched) only once it has; a failed approval leaves
@@ -312,6 +314,9 @@ class PluginInstallationService:
                 the key that signed it is not pinned any more.
             MarketReleaseRevokedError: A market package whose version its source has revoked
                 since the download.
+            PluginIdentifierTakenError: A market package of an installed plugin that does not
+                come from the source the plugin is bound to.
+            PluginBoundToMarketError: An uploaded package of a plugin bound to a market source.
             PluginUninstallingError: The plugin is uninstalled or being deleted.
             UntrustedNotAcknowledgedError: The package is untrusted now and the SuperAdmin did
                 not acknowledge it.
@@ -393,6 +398,9 @@ class PluginInstallationService:
                     raise MarketSourceRemovedError()
                 plugin, package = self._lock_pending(package_id)
                 assert_plugin_in_service(plugin)
+                # The binding as it is under the lock: the package must still come from the
+                # source an installed plugin is bound to.
+                provenance.check_may_register(plugin, None)
                 facts = PackageFacts.of(package)
                 # The verdict as `_record_verdict` stored it, read under the package's lock.
                 trust, signer_key_name = package.trust, package.signer_key_name
