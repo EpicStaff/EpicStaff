@@ -1,8 +1,9 @@
 """SuperAdmin market sources: preview a market, add it, list, show, sync and remove sources.
 
 Deployment-wide, like installed plugins, and JWT-only: the same gate as every plugin admin view.
-A sync answers 200 with the source whether the market's files were accepted or not; a refused
-sync shows as `sync.status` `failing`.
+Sync now only queues a sync for the background worker and answers 202 with the source, its
+`sync.activity` `queued` (or `running`, when one was already under way: nothing more is
+queued). The outcome shows later in `sync.status`; a refused sync as `failing`.
 """
 
 from django.db.models.functions import Lower
@@ -13,7 +14,7 @@ from rest_framework.views import APIView
 
 from plugins.exceptions import source_not_found
 from plugins.market.market_source_service import MarketSourceService
-from plugins.market.market_sync_service import MarketSyncService
+from plugins.market.market_sync_schedule import MarketSyncSchedule
 from plugins.models import MarketSource
 from plugins.serializers.market import (
     MarketPreviewRequestSerializer,
@@ -83,10 +84,8 @@ class MarketSourceSyncView(APIView):
     authentication_classes = ADMIN_AUTHENTICATION
     permission_classes = ADMIN_PERMISSIONS
 
-    @extend_schema(request=None, responses=MarketSourceSerializer)
+    @extend_schema(request=None, responses={202: MarketSourceSerializer})
     def post(self, request, source_id: int):
-        source = MarketSource.objects.filter(pk=source_id).first()
-        if source is None:
-            raise source_not_found()
-        MarketSyncService().sync(source, request.user)
-        return Response(market_source_details(source_id))
+        """Queue a sync of the source, unless one is queued or running; answer 202 either way."""
+        MarketSyncSchedule().request(source_id, request.user)
+        return Response(market_source_details(source_id), status=status.HTTP_202_ACCEPTED)

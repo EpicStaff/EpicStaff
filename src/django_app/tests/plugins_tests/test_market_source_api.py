@@ -1,15 +1,21 @@
-"""SuperAdmin market sources: preview, confirm, list, show, remove, and the gate on every route."""
+"""SuperAdmin market sources: preview, confirm, list, show, sync now, remove, and the gate on every
+route."""
 
 import json
+from datetime import timedelta
 
 import httpx
 import pytest
 from epicstaff_plugin.cli.main import main as plugin_cli
 from epicstaff_plugin.signing import SecretKey, generate_secret_key, sign
-from plugins.models import MarketListing, MarketSource, MarketSourceKey, Plugin
+from django.utils import timezone
+from epicstaff_plugin.market_signing import index_trusted_comment, market_trusted_comment
+from plugins.exceptions import MarketError
+from plugins.models import MarketFailureCode, MarketListing, MarketSource, MarketSourceKey, Plugin
 from rest_framework.test import APIClient
 
 from tests.plugins_tests.conftest import reload_root_urlconf
+from tests.plugins_tests.market_check_fakes import RefusingMarketCheck
 from tests.plugins_tests.market_helpers import (  # noqa: F401
     MARKET_NAME,
     MARKET_URL,
@@ -19,6 +25,9 @@ from tests.plugins_tests.market_helpers import (  # noqa: F401
     market_key,
     market_server,
     revoke,
+    run_sync,
+    sync_entries,
+    sync_stream,
 )
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("plugins_enabled")]
@@ -151,6 +160,11 @@ def test_confirming_saves_the_source_with_the_previewed_key_pinned(
         "index_sequence": 1,
         "skipped_entry_count": 0,
         "skipped_entries": [],
+        "activity": "queued",
+        "next_scheduled_at": None,
+        "overdue": False,
+        "stale": False,
+        "index_expires_at": None,
     }
     assert source["listing_count"] == 0
     assert source["created_by"] == {"id": superadmin_user.id, "email": superadmin_user.email}
@@ -290,7 +304,7 @@ def test_the_list_and_the_detail_show_what_the_last_sync_skipped(superadmin_clie
         index["plugins"][0]["versions"][0]["platform"]["hook_api"] = 2
 
     market.republish_unreadable_index(for_a_newer_hook_api)
-    assert superadmin_client.post(f"{SOURCES_URL}{source_id}/sync/").status_code == 200
+    run_sync(source_id)
 
     [listed] = superadmin_client.get(SOURCES_URL).json()
     detail = superadmin_client.get(f"{SOURCES_URL}{source_id}/").json()
@@ -327,7 +341,7 @@ def test_an_unknown_source_is_not_found(superadmin_client, method, suffix):
 def test_removing_a_source_deletes_its_keys_and_listings(superadmin_client, market_server, market_key):
     source_id = _add(superadmin_client, market_key.public_key.to_text()).json()["id"]
     market_server.folder.publish()
-    assert superadmin_client.post(f"{SOURCES_URL}{source_id}/sync/").status_code == 200
+    run_sync(source_id)
     assert MarketListing.objects.count() == 1
 
     response = superadmin_client.delete(f"{SOURCES_URL}{source_id}/")
@@ -343,7 +357,7 @@ def test_removing_a_source_leaves_its_installed_plugins_running_and_keeps_their_
 ):
     source_id = _add(superadmin_client, market_key.public_key.to_text()).json()["id"]
     market_server.folder.publish()
-    assert superadmin_client.post(f"{SOURCES_URL}{source_id}/sync/").status_code == 200
+    run_sync(source_id)
     review = superadmin_client.post(
         "/api/admin/plugin-store/install/",
         {"source_id": source_id, "plugin_identifier": "weather", "version": "0.1.0"},
@@ -363,6 +377,141 @@ def test_removing_a_source_leaves_its_installed_plugins_running_and_keeps_their_
     assert detail["market_source"] == {"id": None, "name": None, "url": MARKET_URL}
 
 
+# ---- sync now ----
+
+
+def test_adding_a_source_queues_its_first_sync_for_the_worker(
+    superadmin_client, superadmin_user, market_server, market_key, sync_stream, django_capture_on_commit_callbacks
+):
+    with django_capture_on_commit_callbacks(execute=True):
+        response = _add(superadmin_client, market_key.public_key.to_text())
+
+    source_id = response.json()["id"]
+    assert response.json()["sync"]["activity"] == "queued"
+    assert sync_entries(sync_stream) == [{"source_id": str(source_id), "requested_by": str(superadmin_user.id)}]
+
+
+def test_sync_now_queues_one_sync_and_answers_202_with_the_source(
+    superadmin_client, superadmin_user, existing_source, sync_stream, django_capture_on_commit_callbacks
+):
+    with django_capture_on_commit_callbacks(execute=True):
+        response = superadmin_client.post(f"{SOURCES_URL}{existing_source}/sync/")
+
+    assert response.status_code == 202
+    body = response.json()
+    assert body["id"] == existing_source
+    assert (body["sync"]["status"], body["sync"]["activity"]) == ("never_synced", "queued")
+    assert "next_scheduled_at" in body["sync"]
+    assert sync_entries(sync_stream) == [{"source_id": str(existing_source), "requested_by": str(superadmin_user.id)}]
+    assert MarketSource.objects.get(pk=existing_source).sync_queued_at is not None
+
+
+@pytest.mark.parametrize(
+    ("column", "activity"), [("sync_queued_at", "queued"), ("sync_started_at", "running")]
+)
+def test_sync_now_while_a_sync_is_queued_or_running_queues_nothing_more(
+    superadmin_client, existing_source, sync_stream, django_capture_on_commit_callbacks, column, activity
+):
+    moment = timezone.now()
+    MarketSource.objects.filter(pk=existing_source).update(**{column: moment})
+
+    with django_capture_on_commit_callbacks(execute=True):
+        first = superadmin_client.post(f"{SOURCES_URL}{existing_source}/sync/")
+        second = superadmin_client.post(f"{SOURCES_URL}{existing_source}/sync/")
+
+    assert (first.status_code, second.status_code) == (202, 202)
+    assert second.json()["sync"]["activity"] == activity
+    assert sync_entries(sync_stream) == []
+    assert MarketSource.objects.values_list(column, flat=True).get(pk=existing_source) == moment
+
+
+def test_the_worker_s_sync_shows_on_the_source_once_it_ran(superadmin_client, existing_source, market_server):
+    market_server.folder.publish()
+    superadmin_client.post(f"{SOURCES_URL}{existing_source}/sync/")
+
+    run_sync(existing_source)
+
+    sync = superadmin_client.get(f"{SOURCES_URL}{existing_source}/").json()["sync"]
+    assert (sync["status"], sync["activity"]) == ("ok", "idle")
+    assert sync["next_scheduled_at"] is not None and sync["overdue"] is False
+
+
+def test_a_scheduled_sync_more_than_fifteen_minutes_late_shows_as_overdue(superadmin_client, existing_source):
+    MarketSource.objects.filter(pk=existing_source).update(next_sync_at=timezone.now() - timedelta(minutes=16))
+    overdue = superadmin_client.get(f"{SOURCES_URL}{existing_source}/").json()["sync"]["overdue"]
+    MarketSource.objects.filter(pk=existing_source).update(next_sync_at=timezone.now() - timedelta(minutes=14))
+    on_time = superadmin_client.get(f"{SOURCES_URL}{existing_source}/").json()["sync"]["overdue"]
+
+    assert (overdue, on_time) == (True, False)
+
+
+# ---- what adding checks: the protocol and the limits ----
+
+
+def _sign_index_with_protocol(market, protocol):
+    document = json.loads(market.read("index.json"))
+    document["protocol"] = protocol
+    document["sequence"] += 1
+    raw = json.dumps(document).encode("utf-8")
+    market.write("index.json", raw)
+    market.write(
+        "index.json.minisig",
+        sign(raw, market.secret_key, trusted_comment=index_trusted_comment(document["sequence"], raw),
+             untrusted_comment="test").encode("ascii"),
+    )
+
+
+def test_adding_a_market_whose_index_uses_another_protocol_says_so_and_saves_nothing(
+    superadmin_client, market_server, market, market_key
+):
+    _sign_index_with_protocol(market, 2)
+
+    response = _add(superadmin_client, market_key.public_key.to_text())
+
+    assert response.status_code == 502
+    assert response.json()["code"] == "market_protocol_unsupported"
+    assert response.json()["message"] == (
+        "index.json uses market protocol 2; this reader supports protocol 1 only. "
+        "Update EpicStaff to read this market."
+    )
+    assert (MarketSource.objects.count(), MarketSourceKey.objects.count()) == (0, 0)
+
+
+def test_previewing_a_market_of_another_protocol_says_so(superadmin_client, market_server, market, market_key):
+    document = json.loads(market.read("market.json"))
+    document["protocol"] = 2
+    raw = json.dumps(document).encode("utf-8")
+    market_server.answers["market.json"] = _response(raw)
+    market_server.answers["market.json.minisig"] = _signature_response(raw, market_key, market_trusted_comment())
+
+    response = _preview(superadmin_client)
+
+    assert response.status_code == 502
+    assert response.json()["code"] == "market_protocol_unsupported"
+    assert "uses market protocol 2" in response.json()["message"]
+
+
+def test_adding_a_market_whose_files_go_over_the_check_s_limits_saves_nothing(
+    superadmin_client, market_server, market_key, monkeypatch
+):
+    failure = MarketError(
+        MarketFailureCode.OVER_LIMIT,
+        "Checking index.json used more than 30 seconds of CPU time, so EpicStaff stopped it.",
+    )
+    monkeypatch.setattr(
+        "plugins.market.market_source_service.IsolatedMarketCheck", lambda: RefusingMarketCheck(failure)
+    )
+
+    response = _add(superadmin_client, market_key.public_key.to_text())
+
+    assert response.status_code == 502
+    assert (response.json()["code"], response.json()["message"]) == (
+        "market_over_limit",
+        "Checking index.json used more than 30 seconds of CPU time, so EpicStaff stopped it.",
+    )
+    assert (MarketSource.objects.count(), MarketSourceKey.objects.count()) == (0, 0)
+
+
 # ---- the gate ----
 
 ADMIN_MARKET_ENDPOINTS = [
@@ -377,8 +526,15 @@ ADMIN_MARKET_ENDPOINTS = [
 
 @pytest.fixture
 def existing_source(superadmin_client, market_server, market_key):
-    """A source the refused calls below name, so a call that got through would change it."""
-    return _add(superadmin_client, market_key.public_key.to_text()).json()["id"]
+    """A source the refused calls below name, so a call that got through would change it: not
+    queued, so a Sync now that got through would queue it."""
+    source_id = _add(superadmin_client, market_key.public_key.to_text()).json()["id"]
+    MarketSource.objects.filter(pk=source_id).update(sync_queued_at=None)
+    return source_id
+
+
+def _untouched(source_id):
+    return MarketSource.objects.filter(pk=source_id, sync_queued_at__isnull=True).exists()
 
 
 def _route(url, source_id):
@@ -395,7 +551,7 @@ def test_an_org_admin_is_refused(client_as, admin_acme, acme, existing_source, m
 
     assert response.status_code == 403
     assert response.json()["code"] == "permission_denied"
-    assert MarketSource.objects.filter(pk=existing_source).exists()
+    assert _untouched(existing_source)
     assert len(market_server.requests) == requests_before
 
 
@@ -413,7 +569,7 @@ def test_api_keys_are_refused_even_a_superadmin_s(
 
     assert response.status_code == 403
     assert response.json()["code"] == "permission_denied"
-    assert MarketSource.objects.filter(pk=existing_source).exists()
+    assert _untouched(existing_source)
     assert len(market_server.requests) == requests_before
 
 
@@ -424,7 +580,7 @@ def test_a_plugin_service_account_key_gets_nothing(weather_client, existing_sour
     response = getattr(weather_client, method)(_route(url, existing_source), {"url": MARKET_URL}, format="json")
 
     assert response.status_code in (401, 403)
-    assert MarketSource.objects.count() == 1
+    assert MarketSource.objects.count() == 1 and _untouched(existing_source)
     assert len(market_server.requests) == requests_before
 
 

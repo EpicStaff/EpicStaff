@@ -1,0 +1,19 @@
+{% autoescape off %}The listing of the plugin market "{{ name }}" has expired.
+
+Market: {{ name }}
+Address: {{ url }}
+Listing expired: {{ expired_at }}
+Last good sync: {{ last_success_at }}
+Last sync error: {{ last_error_code }}
+
+EpicStaff keeps showing this market's plugins in the Store, but refuses to install or update them
+from it until a sync brings a current listing. The market's operator publishes a new listing; if
+syncs keep failing, check the source:
+
+{{ sources_link }}
+
+You get this email because you are a Superadmin of this EpicStaff. It is sent once each time a
+market's listing expires.
+
+— EpicStaff
+{% endautoescape %}

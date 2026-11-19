@@ -11,13 +11,20 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 
+from unittest.mock import patch
+
+import fakeredis
 import httpx
 import pytest
+from django.utils import timezone
 from epicstaff_plugin import market_folder
 from epicstaff_plugin.contracts.market import MARKET_FILES, MarketFileKind
 from epicstaff_plugin.market_folder import ListingDetails, ListingOptions, MarketMetadata, Screenshot
 from epicstaff_plugin.market_signing import index_trusted_comment, sign_market_file
 from epicstaff_plugin.signing import SecretKey, generate_secret_key, sign
+from plugins.market.market_sync_job import MarketSyncJob
+from plugins.models import MarketSource
+from tables.services.redis_service import RedisService
 
 from tests.plugins_tests.conftest import InMemoryPackageStore
 from tests.plugins_tests.package_builder import build_package, sample_manifest
@@ -231,6 +238,16 @@ def serve_markets(monkeypatch, *servers: MarketServer) -> None:
     monkeypatch.setattr("plugins.market.market_fetcher.market_transport", lambda budget=None: httpx.MockTransport(handle))
 
 
+def run_sync(source_id: int, requested_by: int | None = None, job: MarketSyncJob | None = None) -> None:
+    """Sync the source now, in this process, as the background worker does for its stream entry.
+
+    The source is marked queued first, as Sync now or a tick marks it; the job then claims it,
+    syncs, releases it and sends the stale alert if one is due.
+    """
+    MarketSource.objects.filter(pk=source_id, sync_started_at__isnull=True).update(sync_queued_at=timezone.now())
+    (job or MarketSyncJob()).run(source_id, requested_by=requested_by)
+
+
 def revoke(
     plugin_id: str, versions: list[str] | str, reason: str = "A flaw lets it read other organizations' data.",
     replacement_version: str | None = None,
@@ -262,6 +279,20 @@ def flip_one_byte(data: bytes, offset: int | None = None) -> bytes:
     changed = bytearray(data)
     changed[position] = ord("X") if changed[position] != ord("X") else ord("Y")
     return bytes(changed)
+
+
+@pytest.fixture
+def sync_stream():
+    """The Redis the sync entries go to, in memory: a `fakeredis` client whose
+    `plugin_market.sync_requests` entries `sync_entries` lists."""
+    client = fakeredis.FakeRedis(decode_responses=True)
+    with patch.object(RedisService(), "_redis_client", client):
+        yield client
+
+
+def sync_entries(client) -> list[dict]:
+    """The fields of every entry on the plugin market sync stream, oldest first."""
+    return [fields for _entry_id, fields in client.xrange("plugin_market.sync_requests")]
 
 
 @pytest.fixture

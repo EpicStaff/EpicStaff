@@ -12,9 +12,10 @@
         type="outline-primary"
         mod="small"
         [ariaLabel]="flow.installLabel(target())"
-        [ariaDisabled]="flow.installing() !== null"
-        [tooltip]="flow.installTooltip(target())"
-        (click)="installRequested.emit()"
+        [ariaDisabled]="blockedReason() !== null || flow.installing() !== null"
+        [ariaDescribedby]="blockedReasonId()"
+        [tooltip]="blockedReason() ?? flow.installTooltip(target())"
+        (click)="requestInstall()"
     >
         {{ flow.isInstalling(target()) ? 'Downloading…' : 'Install' }}
     </app-button>

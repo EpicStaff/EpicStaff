@@ -44,53 +44,67 @@ def _bytes(document):
     return (json.dumps(document, indent=2) + "\n").encode("utf-8")
 
 
-def market_json(*keys, statuses=None):
+_LEFT_OUT = object()
+
+
+def _with_protocol(protocol, document):
+    return document if protocol is _LEFT_OUT else {"protocol": protocol, **document}
+
+
+def market_json(*keys, statuses=None, protocol=1):
     statuses = statuses or ["active"] * len(keys)
     return _bytes(
-        {
-            "protocol": 1,
-            "name": "Acme market",
-            "signing_keys": [
-                {"key_id": key.public_key.display_id, "public_key": key.public_key.to_text(), "status": status}
-                for key, status in zip(keys, statuses, strict=True)
-            ],
-        }
+        _with_protocol(
+            protocol,
+            {
+                "name": "Acme market",
+                "signing_keys": [
+                    {"key_id": key.public_key.display_id, "public_key": key.public_key.to_text(), "status": status}
+                    for key, status in zip(keys, statuses, strict=True)
+                ],
+            },
+        )
     )
 
 
 def index_json(sequence=2, protocol=1):
     return _bytes(
-        {
-            "protocol": protocol,
-            "market": "Acme market",
-            "generated_at": "2026-11-17T10:00:00Z",
-            "expires_at": "2026-12-17T10:00:00Z",
-            "sequence": sequence,
-            "revocations_sequence": 1,
-            "plugins": [
-                {
-                    "id": "weather",
-                    "name": "Weather",
-                    "summary": "Forecasts.",
-                    "publisher": {"name": "Acme"},
-                    "versions": [
-                        {
-                            "version": "0.1.0",
-                            "released_at": "2026-11-17T10:00:00Z",
-                            "package": {"path": "packages/weather/0.1.0.esplugin", "sha256": "a" * 64, "size": 10},
-                            "platform": PLATFORM,
-                            "user_permissions": USER_PERMISSIONS,
-                        }
-                    ],
-                }
-            ],
-        }
+        _with_protocol(
+            protocol,
+            {
+                "market": "Acme market",
+                "generated_at": "2026-11-17T10:00:00Z",
+                "expires_at": "2026-12-17T10:00:00Z",
+                "sequence": sequence,
+                "revocations_sequence": 1,
+                "plugins": [
+                    {
+                        "id": "weather",
+                        "name": "Weather",
+                        "summary": "Forecasts.",
+                        "publisher": {"name": "Acme"},
+                        "versions": [
+                            {
+                                "version": "0.1.0",
+                                "released_at": "2026-11-17T10:00:00Z",
+                                "package": {"path": "packages/weather/0.1.0.esplugin", "sha256": "a" * 64, "size": 10},
+                                "platform": PLATFORM,
+                                "user_permissions": USER_PERMISSIONS,
+                            }
+                        ],
+                    }
+                ],
+            },
+        )
     )
 
 
-def revocations_json(sequence=1):
+def revocations_json(sequence=1, protocol=1):
     return _bytes(
-        {"protocol": 1, "market": "Acme market", "generated_at": "2026-11-17T10:00:00Z", "sequence": sequence, "revocations": []}
+        _with_protocol(
+            protocol,
+            {"market": "Acme market", "generated_at": "2026-11-17T10:00:00Z", "sequence": sequence, "revocations": []},
+        )
     )
 
 
@@ -198,9 +212,12 @@ def test_a_file_verifies_when_two_trusted_keys_share_its_key_id(market_key):
         ("revocations", "revocations sequence=1 sha256=" + "0" * 64),
         ("index", "revocations sequence=2 sha256={sha256}"),
         ("index", "market protocol=1"),
-        ("market", "market protocol=2"),
+        ("index", "market protocol=2"),
         ("market", "index sequence=1 sha256={sha256}"),
         ("index", "index sequence=02 sha256={sha256}"),
+        ("market", "market protocol=01"),
+        ("market", "market protocol=two"),
+        ("market", "market protocol=-2"),
     ],
     ids=[
         "index sequence differs",
@@ -209,9 +226,12 @@ def test_a_file_verifies_when_two_trusted_keys_share_its_key_id(market_key):
         "revocations sha256 differs",
         "index signed as revocations",
         "index signed as market",
-        "another market protocol",
+        "index signed as a market of another protocol",
         "market signed as index",
         "sequence with a leading zero",
+        "market protocol with a leading zero",
+        "market protocol not a number",
+        "market protocol negative",
     ],
 )
 def test_a_trusted_comment_that_does_not_name_the_file_is_refused(kind, comment, market_key):
@@ -233,15 +253,206 @@ def test_the_signature_of_an_older_index_does_not_cover_a_newer_one(market_key):
     assert refused.value.code == "signature_invalid"
 
 
-def test_a_validly_signed_file_that_breaks_the_protocol_is_invalid_with_its_problems(market_key):
-    raw = index_json(protocol=2)
-    signature = _signature_with_comment(raw, market_key, f"index sequence=2 sha256={hashlib.sha256(raw).hexdigest()}")
+def _file_of_protocol(kind, key, protocol):
+    return {
+        "market": lambda: market_json(key, protocol=protocol),
+        "index": lambda: index_json(protocol=protocol),
+        "revocations": lambda: revocations_json(protocol=protocol),
+    }[kind]()
+
+
+def _comment_for(kind, raw):
+    return {
+        "market": lambda: market_trusted_comment(),
+        "index": lambda: index_trusted_comment(2, raw),
+        "revocations": lambda: revocations_trusted_comment(1, raw),
+    }[kind]()
+
+
+@pytest.mark.parametrize(
+    ("kind", "protocol", "message", "problem"),
+    [
+        (
+            "index",
+            2,
+            "index.json uses market protocol 2; this reader supports protocol 1 only.",
+            "is 2; this reader supports protocol 1 only",
+        ),
+        (
+            "revocations",
+            2,
+            "revocations.json uses market protocol 2; this reader supports protocol 1 only.",
+            "is 2; this reader supports protocol 1 only",
+        ),
+        (
+            "market",
+            2,
+            "market.json uses market protocol 2; this reader supports protocol 1 only.",
+            "is 2; this reader supports protocol 1 only",
+        ),
+        (
+            "index",
+            0,
+            "index.json uses market protocol 0; this reader supports protocol 1 only.",
+            "is 0; this reader supports protocol 1 only",
+        ),
+        (
+            "index",
+            -1,
+            "index.json uses market protocol -1; this reader supports protocol 1 only.",
+            "is -1; this reader supports protocol 1 only",
+        ),
+        (
+            "index",
+            10**19 - 1,
+            "index.json uses market protocol 9999999999999999999; this reader supports protocol 1 only.",
+            "is 9999999999999999999; this reader supports protocol 1 only",
+        ),
+        (
+            "index",
+            10**19,
+            "index.json uses a market protocol number too large to show; this reader supports protocol 1 only.",
+            "is a number too large to show; this reader supports protocol 1 only",
+        ),
+        (
+            "index",
+            -(10**19),
+            "index.json uses a market protocol number too large to show; this reader supports protocol 1 only.",
+            "is a number too large to show; this reader supports protocol 1 only",
+        ),
+        (
+            "index",
+            10**4000,
+            "index.json uses a market protocol number too large to show; this reader supports protocol 1 only.",
+            "is a number too large to show; this reader supports protocol 1 only",
+        ),
+    ],
+    ids=[
+        "index 2",
+        "revocations 2",
+        "market 2",
+        "index 0",
+        "index negative",
+        "index of 19 digits",
+        "index of 20 digits",
+        "index of 20 digits negative",
+        "index of 4001 digits",
+    ],
+)
+def test_a_validly_signed_file_of_another_protocol_is_refused_as_unsupported(kind, protocol, message, problem, market_key):
+    raw = _file_of_protocol(kind, market_key, protocol)
+    signature = _signature_with_comment(raw, market_key, _comment_for(kind, raw))
+
+    with pytest.raises(MarketFileError) as refused:
+        read_market_file(kind, raw, signature, [market_key.public_key])
+
+    assert refused.value.code == "unsupported_protocol"
+    assert refused.value.message == message
+    assert refused.value.problems == (Problem(f"{kind}.protocol", problem),)
+
+
+@pytest.mark.parametrize(
+    ("comment", "message"),
+    [
+        ("market protocol=2", "market.json uses market protocol 2; this reader supports protocol 1 only."),
+        ("market protocol=0", "market.json uses market protocol 0; this reader supports protocol 1 only."),
+        (
+            "market protocol=" + "9" * 19,
+            "market.json uses market protocol 9999999999999999999; this reader supports protocol 1 only.",
+        ),
+        (
+            "market protocol=1" + "0" * 19,
+            "market.json uses a market protocol number too large to show; this reader supports protocol 1 only.",
+        ),
+    ],
+    ids=["2", "0", "19 digits", "20 digits"],
+)
+def test_a_market_signed_for_another_protocol_is_refused_as_unsupported(comment, message, market_key):
+    raw = market_json(market_key)
+
+    with pytest.raises(MarketFileError) as refused:
+        read_market_file("market", raw, _signature_with_comment(raw, market_key, comment), [market_key.public_key])
+
+    assert refused.value.code == "unsupported_protocol"
+    assert refused.value.message == message
+    assert refused.value.key_id == market_key.public_key.display_id
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_file_of_another_protocol_whose_signature_does_not_verify_is_signature_invalid(kind, market_key):
+    raw = _file_of_protocol(kind, market_key, 2)
+    signature = _signature_with_comment(raw, market_key, _comment_for(kind, raw))
+
+    with pytest.raises(MarketFileError) as refused:
+        read_market_file(kind, _flip_one_byte(raw), signature, [market_key.public_key])
+
+    assert refused.value.code == "signature_invalid"
+
+
+def test_a_market_signed_for_another_protocol_whose_signature_does_not_verify_is_signature_invalid(market_key):
+    raw = market_json(market_key)
+    signature = _signature_with_comment(raw, market_key, "market protocol=2")
+
+    with pytest.raises(MarketFileError) as refused:
+        read_market_file("market", _flip_one_byte(raw), signature, [market_key.public_key])
+
+    assert refused.value.code == "signature_invalid"
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize(
+    ("protocol", "problem"),
+    [
+        ("1", "Input should be 1"),
+        (True, "Input should be 1"),
+        (False, "Input should be 1"),
+        (2.0, "Input should be 1"),
+        (None, "Input should be 1"),
+        (_LEFT_OUT, "Field required"),
+    ],
+    ids=["text", "true", "false", "float", "null", "missing"],
+)
+def test_a_protocol_that_is_not_an_integer_is_invalid(kind, protocol, problem, market_key):
+    raw = _file_of_protocol(kind, market_key, protocol)
+    signature = _signature_with_comment(raw, market_key, _comment_for(kind, raw))
+
+    with pytest.raises(MarketFileError) as refused:
+        read_market_file(kind, raw, signature, [market_key.public_key])
+
+    assert refused.value.code == "invalid"
+    assert refused.value.problems == (Problem(f"{kind}.protocol", problem),)
+
+
+def test_a_protocol_of_more_digits_than_json_is_read_is_invalid(market_key):
+    raw = index_json().replace(b'"protocol": 1', b'"protocol": 1' + b"0" * 5000)
+    signature = _signature_with_comment(raw, market_key, index_trusted_comment(2, raw))
 
     with pytest.raises(MarketFileError) as refused:
         read_market_file("index", raw, signature, [market_key.public_key])
 
     assert refused.value.code == "invalid"
-    assert [problem.loc for problem in refused.value.problems] == ["index.protocol"]
+    assert refused.value.problems == (
+        Problem("index", "index.json has a number with more digits than a JSON reader accepts"),
+    )
+
+
+def test_a_self_signed_market_of_another_protocol_is_refused_as_unsupported(market_key):
+    raw = market_json(market_key, protocol=2)
+
+    with pytest.raises(MarketFileError) as refused:
+        read_market_self_signed(raw, _signature_with_comment(raw, market_key, market_trusted_comment()))
+
+    assert refused.value.code == "unsupported_protocol"
+    assert refused.value.message == "market.json uses market protocol 2; this reader supports protocol 1 only."
+
+
+def test_a_self_signed_market_signed_for_another_protocol_is_refused_as_unsupported(market_key):
+    raw = market_json(market_key)
+
+    with pytest.raises(MarketFileError) as refused:
+        read_market_self_signed(raw, _signature_with_comment(raw, market_key, "market protocol=2"))
+
+    assert refused.value.code == "unsupported_protocol"
 
 
 def test_a_file_that_is_not_json_is_invalid(market_key):
@@ -254,11 +465,14 @@ def test_a_file_that_is_not_json_is_invalid(market_key):
     assert refused.value.code == "invalid"
 
 
-def test_signing_refuses_a_file_that_breaks_the_protocol(market_key):
+@pytest.mark.parametrize(
+    ("protocol", "code"), [(2, "unsupported_protocol"), ("1", "invalid")], ids=["another protocol", "not an integer"]
+)
+def test_signing_refuses_a_file_that_breaks_the_protocol(protocol, code, market_key):
     with pytest.raises(MarketFileError) as refused:
-        sign_market_file("index", index_json(protocol=2), market_key)
+        sign_market_file("index", index_json(protocol=protocol), market_key)
 
-    assert refused.value.code == "invalid"
+    assert refused.value.code == code
 
 
 def test_a_file_over_its_cap_is_refused_before_its_signature_is_read(market_key):

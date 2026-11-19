@@ -122,6 +122,15 @@ class MarketSyncStatus(models.TextChoices):
     FAILING = "failing"
 
 
+class MarketSyncActivity(models.TextChoices):
+    """What a source's sync is doing now, apart from the outcome of its last one: `queued` until
+    a worker takes it, `running` while one syncs it, `idle` otherwise."""
+
+    IDLE = "idle"
+    QUEUED = "queued"
+    RUNNING = "running"
+
+
 class MarketSourceKeyStatus(models.TextChoices):
     """Whether a market source trusts a key. Every file of the market must verify with a
     pinned key; later statuses (a key waiting for confirmation) come with key rotation."""
@@ -142,3 +151,6 @@ class MarketFailureCode(models.TextChoices):
     SOURCE_EXISTS = "market_source_exists"
     SOURCE_NOT_FOUND = "market_source_not_found"
     ROLLED_BACK = "market_rolled_back"
+    PROTOCOL_UNSUPPORTED = "market_protocol_unsupported"
+    OVER_LIMIT = "market_over_limit"
+    SYNC_ERROR = "market_sync_error"

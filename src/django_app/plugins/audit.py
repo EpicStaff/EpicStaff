@@ -646,6 +646,7 @@ def log_market_sync(
     actor,
     *,
     source_id: int,
+    trigger: str,
     failure_code: str | None = None,
     failure_message: str | None = None,
     index_sequence: int | None = None,
@@ -657,14 +658,18 @@ def log_market_sync(
     """Log one sync of a market source: its outcome, as a warning when it was refused, and a
     change of the market's name that the verified files brought.
 
-    `skipped_entry_count` counts the index entries a successful sync left out as unreadable.
+    `trigger` is `scheduled` or `requested` (Sync now, or the source's addition); a sync the
+    background job runs logs the actor as `system`. `skipped_entry_count` counts the index
+    entries a successful sync left out as unreadable.
     """
     if failure_code is None:
         logger.info(
-            "plugins.market.synced actor={actor} source={source_id} index_sequence={sequence} "
-            "listings={listings} skipped_entry_count={skipped_entry_count}",
+            "plugins.market.synced actor={actor} source={source_id} trigger={trigger} "
+            "index_sequence={sequence} listings={listings} "
+            "skipped_entry_count={skipped_entry_count}",
             actor=actor_label(actor),
             source_id=source_id,
+            trigger=trigger,
             sequence=index_sequence,
             listings=listings,
             skipped_entry_count=skipped_entry_count,
@@ -678,15 +683,39 @@ def log_market_sync(
             )
         return
     logger.warning(
-        "plugins.market.sync_failed actor={actor} source={source_id} code={code}",
+        "plugins.market.sync_failed actor={actor} source={source_id} trigger={trigger} code={code}",
         actor=actor_label(actor),
         source_id=source_id,
+        trigger=trigger,
         code=failure_code,
     )
     _audit_logger.warning(
         "plugins.market.sync_failed source={source_id} message={message}",
         source_id=source_id,
         message=failure_message,
+    )
+
+
+def log_market_sync_requested(actor, *, source_id: int, queued: bool) -> None:
+    """Log a sync asked for by a SuperAdmin (Sync now, or adding the source); `queued` false: a
+    sync of the source was already queued or running, so nothing was added."""
+    logger.info(
+        "plugins.market.sync_requested actor={actor} source={source_id} queued={queued}",
+        actor=actor_label(actor),
+        source_id=source_id,
+        queued=str(queued).lower(),
+    )
+
+
+def log_market_stale_alert(*, source_id: int, expires_at: str, recipients: int, sent: bool) -> None:
+    """Log the stale-source email: how many Superadmins it went to, never who."""
+    logger.info(
+        "plugins.market.stale_alert source={source_id} expires_at={expires_at} "
+        "recipients={recipients} sent={sent}",
+        source_id=source_id,
+        expires_at=expires_at,
+        recipients=recipients,
+        sent=str(sent).lower(),
     )
 
 

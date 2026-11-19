@@ -95,7 +95,7 @@ You need Python 3.12 or 3.13 with [uv](https://docs.astral.sh/uv/), and Node.js 
 | [Security model](explanation/security-model.md) | What the platform protects and who it trusts with what, from trust labels to the browser, the network, data and development mode |
 | [Accepted risks](explanation/accepted-risks.md) | What installing a plugin means trusting, what isolation there is and is not, and what data deletion can leave behind |
 | [Hook API](reference/hook-api.md) | How EpicStaff calls a lifecycle hook: the signed assertion, the body, the answer |
-| [Limits](reference/limits.md) | Memory, CPU, the request rate and the other limits, the platform maximums, what is enforced |
+| [Limits](reference/limits.md) | Memory, CPU, the request rate and the other limits, the platform maximums, what is enforced, and what EpicStaff spends on a market source |
 | [Error codes](reference/error-codes.md) | Every code the plugin API, the login and the gateway answer with |
 
 ## Publish plugins in a market
@@ -114,7 +114,7 @@ The sample plugin `plugin-samples/weather/` has a vanilla TypeScript app using t
 | Page | What it covers |
 |---|---|
 | [Enable the plugin platform](operator/enable-plugins.md) | HTTPS, wildcard DNS and certificate, the plugin node, settings, start-up checks, trusted signing keys |
-| [Add a market source](operator/add-a-market-source.md) | Comparing a market's key fingerprint, pinning it, syncing, what a failing sync means, who may browse the Store, installing and updating plugins from a source, removing a source |
+| [Add a market source](operator/add-a-market-source.md) | Comparing a market's key fingerprint, pinning it, the sync schedule and Sync now, what a failing or stale source means and who is emailed, the check limits, who may browse the Store, installing and updating plugins from a source, removing a source |
 
 ## Compatibility
 

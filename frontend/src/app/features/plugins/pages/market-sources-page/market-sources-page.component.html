@@ -60,14 +60,40 @@
     >
         @if (entryOf(row); as entry) {
             <div class="sources__stack">
-                <app-plugin-badge
-                    class="sources__status"
+                <!-- Says how a sync ended, scheduled ones included, as the row changes. -->
+                <div
+                    class="sources__live"
                     aria-live="polite"
-                    [label]="entry.statusLabel"
-                    [tone]="entry.statusTone"
-                />
-                @if (entry.failure; as failure) {
-                    <span class="sources__failure text-body-small">{{ failure }}</span>
+                >
+                    <div class="sources__badges">
+                        <app-plugin-badge
+                            class="sources__status"
+                            [label]="entry.statusLabel"
+                            [tone]="entry.statusTone"
+                        />
+                        @if (entry.activityLabel; as activity) {
+                            <app-plugin-badge
+                                class="sources__activity"
+                                [label]="activity"
+                            />
+                        }
+                        @if (entry.staleSince) {
+                            <app-plugin-badge
+                                class="sources__stale-badge"
+                                label="Stale"
+                                tone="warning"
+                            />
+                        }
+                    </div>
+                    @if (entry.failure; as failure) {
+                        <span class="sources__failure text-body-small">{{ failure }}</span>
+                    }
+                </div>
+                @if (entry.staleSince; as staleSince) {
+                    <span class="sources__stale text-body-small">
+                        The market's listing expired on {{ staleSince | date: 'medium' }}. Plugins stay listed; installs
+                        and updates are refused until a sync brings a current listing.
+                    </span>
                 }
                 @if (entry.skippedEntryCount > 0) {
                     <app-market-skipped-entries
@@ -101,6 +127,17 @@
                         entry.lastSuccess
                     }}</span>
                 }
+                @if (entry.nextSync; as nextSync) {
+                    <span
+                        class="sources__text sources__text--muted sources__next-sync"
+                        [class.sources__next-sync--overdue]="entry.isOverdue"
+                        [attr.tabindex]="entry.isOverdue ? 0 : null"
+                        [matTooltip]="overdueTooltip"
+                        [matTooltipDisabled]="!entry.isOverdue"
+                        matTooltipPosition="above"
+                        >{{ nextSync }}</span
+                    >
+                }
             </div>
         }
     </ng-template>
@@ -122,7 +159,8 @@
                     type="outline-primary"
                     mod="small"
                     [ariaLabel]="syncLabel(entry)"
-                    [disabled]="isBusy(entry)"
+                    [tooltip]="syncTooltip(entry)"
+                    [ariaDisabled]="!canSync(entry)"
                     (click)="syncSource(entry)"
                 >
                     Sync now

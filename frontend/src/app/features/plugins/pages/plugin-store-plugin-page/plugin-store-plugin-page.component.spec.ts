@@ -2,6 +2,8 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { MatTooltip } from '@angular/material/tooltip';
+import { By } from '@angular/platform-browser';
 import { provideRouter, Router, withComponentInputBinding } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { Subject } from 'rxjs';
@@ -402,29 +404,97 @@ describe('PluginStorePluginPageComponent', () => {
                 expect(dialogs.opened).toEqual([{ review }]);
             });
 
-            it("says why the update waits while the source's plugin list has expired, and links to the sources", async () => {
-                isSuperadmin = true;
-                await render({ ...UPDATABLE, update: { version: '1.3.0', index_expired: true } });
-
-                const button = updateButton()!;
-                const reason = element().querySelector('.store-plugin__blocked')!;
-                expect(button.disabled).toBe(true);
-                expect(button.getAttribute('aria-describedby')).toBe(reason.id);
-                expect(text(reason)).toBe(
-                    'The plugin list of Acme market has expired, so the update cannot be downloaded until the source ' +
-                        'syncs a fresh one. Go to market sources'
-                );
-                expect(reason.querySelector('a')!.getAttribute('href')).toBe('/workspace/plugin-market/sources');
-
-                button.click();
-                detectChanges();
-                // afterEach verifies that the click sent no install request.
-            });
-
             it('offers no update to someone who is not a SuperAdmin', async () => {
                 await render(UPDATABLE);
 
                 expect(updateButton()).toBeUndefined();
+            });
+        });
+
+        describe("while the source's listing has expired", () => {
+            const EXPIRED_SOURCE = {
+                id: 4,
+                name: 'Acme market',
+                homepage: 'https://acme.example/market',
+                index_expired: true,
+                index_expires_at: '2026-11-16T12:00:00Z',
+            };
+
+            function notice(): HTMLElement | null {
+                return element().querySelector<HTMLElement>('.store-plugin__notice');
+            }
+
+            /** The tooltip of the action button whose text is `label`. */
+            function tooltipOf(label: string): string {
+                return harness.fixture.debugElement
+                    .queryAll(By.css('.store-plugin__actions button'))
+                    .find((button) => text(button.nativeElement as HTMLElement) === label)!
+                    .injector.get(MatTooltip).message;
+            }
+
+            it('tells anyone that the details may be out of date', async () => {
+                await render(buildStorePlugin({ source: EXPIRED_SOURCE }));
+
+                // The time of day is the browser's time zone's.
+                expect(text(notice())).toMatch(
+                    /^This market's listing expired on Nov 16, 2026, \d{1,2}:\d{2}:00 [AP]M; details may be out of date\.$/
+                );
+                expect(element().querySelector('app-plugin-store-install-action')).toBeNull();
+            });
+
+            it('disables Install for a SuperAdmin, saying why and linking to the sources', async () => {
+                isSuperadmin = true;
+                await render(buildStorePlugin({ source: EXPIRED_SOURCE }));
+
+                const install = element().querySelector<HTMLButtonElement>('app-plugin-store-install-action button')!;
+                // It keeps the focus, so its tooltip and the notice it points to stay reachable from the keyboard.
+                expect(install.disabled).toBe(false);
+                expect(install.getAttribute('aria-disabled')).toBe('true');
+                expect(tooltipOf('Install')).toBe("The market's listing expired; sync the source first");
+                // The tooltip adds its own description next to the notice.
+                expect(install.getAttribute('aria-describedby')!.split(' ')).toContain(notice()!.id);
+                expect(text(notice())).toContain(
+                    'Installs and updates from Acme market are refused until it syncs a current listing. Go to ' +
+                        'market sources'
+                );
+                expect(notice()!.querySelector('a')!.getAttribute('href')).toBe('/workspace/plugin-market/sources');
+
+                install.click();
+                detectChanges();
+                // afterEach verifies that the click sent no install request.
+            });
+
+            it('disables the update too', async () => {
+                isSuperadmin = true;
+                await render(
+                    buildStorePlugin({
+                        source: EXPIRED_SOURCE,
+                        installed: buildStoreInstalled(),
+                        update: { version: '1.3.0', index_expired: true },
+                    })
+                );
+
+                const update = Array.from(
+                    element().querySelectorAll<HTMLButtonElement>('.store-plugin__actions button')
+                ).find((button) => text(button) === 'Update to 1.3.0')!;
+                expect(update.getAttribute('aria-disabled')).toBe('true');
+                expect(tooltipOf('Update to 1.3.0')).toBe("The market's listing expired; sync the source first");
+                // The tooltip adds its own description next to the notice.
+                expect(update.getAttribute('aria-describedby')!.split(' ')).toContain(notice()!.id);
+
+                update.click();
+                detectChanges();
+                // afterEach verifies that the click sent no install request.
+            });
+
+            it('says nothing of it, and leaves Install enabled, while the listing is current', async () => {
+                isSuperadmin = true;
+                await render();
+
+                expect(notice()).toBeNull();
+                const install = element().querySelector<HTMLButtonElement>('app-plugin-store-install-action button')!;
+                expect(install.getAttribute('aria-disabled')).toBeNull();
+                expect(install.getAttribute('aria-describedby')).toBeNull();
             });
         });
 

@@ -1,13 +1,15 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { MatTooltip } from '@angular/material/tooltip';
+import { By } from '@angular/platform-browser';
 import { ConfirmationDialogData, ConfirmationDialogService, ConfirmationResult } from '@shared/components';
 import { Observable, of } from 'rxjs';
 import type { Mock } from 'vitest';
 
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
-import { MarketSkippedEntry, MarketSource } from '../../models/market.model';
+import { MarketSkippedEntry, MarketSource, MarketSourceSync, MarketSyncActivity } from '../../models/market.model';
 import { PluginDialogsService } from '../../services/plugin-dialogs.service';
 import { buildMarketSource, buildMarketSourceSync } from '../../testing/plugin-fixtures';
 import { PLUGIN_ERROR_MESSAGES } from '../../utils/plugin-error-message.util';
@@ -53,7 +55,7 @@ describe('MarketSourcesPageComponent', () => {
     let http: HttpTestingController;
     let confirm: Mock<(options: ConfirmationDialogData) => Observable<ConfirmationResult>>;
     let openAddMarketSource: Mock<() => Observable<MarketSource | undefined>>;
-    let toast: { success: Mock; warning: Mock; error: Mock };
+    let toast: { success: Mock; warning: Mock; error: Mock; info: Mock };
 
     function text(node: Element | null | undefined): string {
         return node?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
@@ -77,6 +79,29 @@ describe('MarketSourcesPageComponent', () => {
         return Array.from(element.querySelectorAll('.table-body .sources__name')).map((name) => text(name));
     }
 
+    function button(name: string, label: string): HTMLButtonElement {
+        return Array.from(row(name)!.querySelectorAll<HTMLButtonElement>('button')).find(
+            (candidate) => text(candidate) === label
+        )!;
+    }
+
+    /** The tooltip of the named row's Sync now button. */
+    function syncTooltip(name: string): string {
+        const target = row(name)!;
+        return fixture.debugElement
+            .queryAll(By.css('.table-body .table-row button'))
+            .find(
+                (candidate) =>
+                    target.contains(candidate.nativeElement as HTMLElement) &&
+                    text(candidate.nativeElement as HTMLElement) === 'Sync now'
+            )!
+            .injector.get(MatTooltip).message;
+    }
+
+    function badges(name: string): string[] {
+        return Array.from(row(name)!.querySelectorAll('app-plugin-badge')).map((badge) => text(badge));
+    }
+
     function clickInRow(name: string, label: string): void {
         const target = Array.from(row(name)!.querySelectorAll<HTMLButtonElement>('button')).find(
             (candidate) => text(candidate) === label
@@ -89,7 +114,7 @@ describe('MarketSourcesPageComponent', () => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
         confirm = vi.fn(() => of<ConfirmationResult>(true));
         openAddMarketSource = vi.fn(() => of<MarketSource | undefined>(undefined));
-        toast = { success: vi.fn(), warning: vi.fn(), error: vi.fn() };
+        toast = { success: vi.fn(), warning: vi.fn(), error: vi.fn(), info: vi.fn() };
         TestBed.configureTestingModule({
             imports: [MarketSourcesPageComponent],
             providers: [
@@ -106,6 +131,7 @@ describe('MarketSourcesPageComponent', () => {
 
     // No test may leave a request unanswered or send one it did not expect.
     afterEach(() => {
+        vi.useRealTimers();
         vi.unstubAllGlobals();
         try {
             http.verify();
@@ -160,59 +186,6 @@ describe('MarketSourcesPageComponent', () => {
         expect(text(row('Acme market')!.querySelector('.sources__failure'))).toBe(expected);
     });
 
-    it('shows the source as a sync left it', () => {
-        render([NEVER_SYNCED, SYNCED]);
-
-        clickInRow('Acme market', 'Sync now');
-        const sync = http.expectOne(`${SOURCES_URL}4/sync/`);
-        expect(sync.request.method).toBe('POST');
-        sync.flush(
-            buildMarketSource({
-                id: 4,
-                name: 'Acme market',
-                sync: buildMarketSourceSync({
-                    status: 'ok',
-                    last_attempt_at: '2026-11-17T10:00:00Z',
-                    last_success_at: '2026-11-17T10:00:00Z',
-                    index_sequence: 1,
-                }),
-                listing_count: 3,
-            })
-        );
-        fixture.detectChanges();
-
-        expect(text(row('Acme market')!.querySelector('app-plugin-badge'))).toBe('OK');
-        expect(text(row('Acme market')!.querySelector('.sources__listings'))).toBe('3');
-        expect(toast.success).toHaveBeenCalledWith('Acme market is synced: 3 plugins listed.');
-    });
-
-    it('says why a sync failed when the market fails: the server answers with the source failing, not an error', () => {
-        render([SYNCED]);
-
-        clickInRow('Beacon market', 'Sync now');
-        http.expectOne(`${SOURCES_URL}5/sync/`).flush({
-            ...SYNCED,
-            sync: {
-                ...SYNCED.sync,
-                status: 'failing',
-                last_attempt_at: '2026-11-17T10:00:00Z',
-                error_code: 'market_unreachable',
-                error_message: 'Timed out after 10 s reading index.json.',
-            },
-        });
-        fixture.detectChanges();
-
-        expect(text(row('Beacon market')!.querySelector('app-plugin-badge'))).toBe('Failing');
-        expect(text(row('Beacon market')!.querySelector('.sources__failure'))).toBe(
-            'Timed out after 10 s reading index.json.'
-        );
-        // The last good listings stay: the count is the one of the last good sync.
-        expect(text(row('Beacon market')!.querySelector('.sources__listings'))).toBe('7');
-        expect(toast.warning).toHaveBeenCalledWith(
-            "Couldn't sync Beacon market: Timed out after 10 s reading index.json."
-        );
-    });
-
     it('shows the list as it is now when the source to sync no longer exists', () => {
         render([NEVER_SYNCED, SYNCED]);
 
@@ -260,6 +233,47 @@ describe('MarketSourcesPageComponent', () => {
         http.expectOne(`${SOURCES_URL}4/`).flush(null, { status: 204, statusText: 'No Content' });
 
         expect(confirm.mock.calls[0][0].message).toContain('<strong>&lt;img src=x onerror=alert(1)&gt;</strong>');
+    });
+
+    it('says a source added is syncing now, and says how its first sync ended', () => {
+        vi.useFakeTimers();
+        openAddMarketSource.mockReturnValue(
+            of(
+                buildMarketSource({
+                    id: 9,
+                    name: 'Delta market',
+                    url: 'https://delta.example/',
+                    sync: buildMarketSourceSync({ activity: 'queued' }),
+                })
+            )
+        );
+        render([SYNCED]);
+
+        Array.from(element.querySelectorAll<HTMLButtonElement>('.toolbar button'))
+            .find((candidate) => text(candidate) === 'Add source')!
+            .click();
+        fixture.detectChanges();
+
+        expect(toast.success).toHaveBeenCalledWith(
+            'Delta market is added and syncing now. Its plugins show in the Store once it ends.'
+        );
+        expect(badges('Delta market')).toEqual(['Never synced', 'Waiting to sync']);
+
+        vi.advanceTimersByTime(3_000);
+        http.expectOne({ url: SOURCES_URL, method: 'GET' }).flush([
+            SYNCED,
+            buildMarketSource({
+                id: 9,
+                name: 'Delta market',
+                url: 'https://delta.example/',
+                sync: buildMarketSourceSync({ status: 'ok', last_attempt_at: '2026-11-17T10:00:00Z' }),
+                listing_count: 1,
+            }),
+        ]);
+        fixture.detectChanges();
+
+        expect(badges('Delta market')).toEqual(['OK']);
+        expect(toast.success).toHaveBeenLastCalledWith('Delta market is synced: 1 plugin listed.');
     });
 
     it.each([
@@ -458,6 +472,348 @@ describe('MarketSourcesPageComponent', () => {
 
             expect(itemTexts()).toEqual([`${markup} (all versions) | ${markup}: ${markup}`]);
             expect(details()!.querySelector('img')).toBeNull();
+        });
+    });
+
+    describe('a sync under way', () => {
+        const ACME_SYNC_URL = `${SOURCES_URL}4/sync/`;
+        const OK_AT_TEN = { status: 'ok', last_attempt_at: '2026-11-17T10:00:00Z' } as const;
+
+        function acme(activity: MarketSyncActivity, overrides: Partial<MarketSourceSync> = {}): MarketSource {
+            return buildMarketSource({ sync: buildMarketSourceSync({ activity, ...overrides }) });
+        }
+
+        function beacon(activity: MarketSyncActivity, overrides: Partial<MarketSourceSync> = {}): MarketSource {
+            return { ...SYNCED, sync: { ...SYNCED.sync, activity, ...overrides } };
+        }
+
+        /** Answers the list read the page sends once three more seconds pass. */
+        function answerNextRead(sources: MarketSource[]): void {
+            vi.advanceTimersByTime(3_000);
+            http.expectOne({ url: SOURCES_URL, method: 'GET' }).flush(sources);
+            fixture.detectChanges();
+        }
+
+        function syncNow(name: string, answer: MarketSource): void {
+            clickInRow(name, 'Sync now');
+            http.expectOne({ url: `${SOURCES_URL}${answer.id}/sync/`, method: 'POST' }).flush(answer, {
+                status: 202,
+                statusText: 'Accepted',
+            });
+            fixture.detectChanges();
+        }
+
+        beforeEach(() => vi.useFakeTimers());
+
+        it('queues a sync, reads the list every 3 seconds while it runs, and says how it ended', () => {
+            render([acme('idle')]);
+
+            syncNow('Acme market', acme('queued'));
+
+            expect(badges('Acme market')).toEqual(['Never synced', 'Waiting to sync']);
+            vi.advanceTimersByTime(2_999);
+            http.expectNone(SOURCES_URL);
+
+            answerNextRead([acme('running')]);
+            expect(badges('Acme market')).toEqual(['Never synced', 'Syncing…']);
+            expect(toast.success).not.toHaveBeenCalled();
+
+            answerNextRead([acme('idle', { ...OK_AT_TEN, last_success_at: '2026-11-17T10:00:00Z' })]);
+            expect(badges('Acme market')).toEqual(['OK']);
+            expect(toast.success).toHaveBeenCalledExactlyOnceWith('Acme market is synced: 0 plugins listed.');
+
+            vi.advanceTimersByTime(30_000);
+            http.expectNone(SOURCES_URL);
+        });
+
+        it('makes Sync now wait while a sync is under way, keeping the focus and saying why', () => {
+            render([acme('idle')]);
+            syncNow('Acme market', acme('running'));
+
+            const syncButton = button('Acme market', 'Sync now');
+            expect(syncButton.disabled).toBe(false);
+            expect(syncButton.getAttribute('aria-disabled')).toBe('true');
+            expect(syncTooltip('Acme market')).toBe('A sync of this source is already under way');
+            syncButton.click();
+            fixture.detectChanges();
+            http.expectNone(ACME_SYNC_URL);
+
+            answerNextRead([acme('idle', OK_AT_TEN)]);
+
+            expect(button('Acme market', 'Sync now').getAttribute('aria-disabled')).toBeNull();
+        });
+
+        it('says why the sync failed once it ends failing, keeping the last good listing', () => {
+            render([SYNCED]);
+
+            syncNow('Beacon market', beacon('running'));
+            answerNextRead([
+                beacon('idle', {
+                    status: 'failing',
+                    last_attempt_at: '2026-11-17T10:00:00Z',
+                    error_code: 'market_over_limit',
+                    error_message:
+                        'Checking index.json used more than 30 seconds of CPU time; EpicStaff stopped it. The last ' +
+                        'good listing is kept.',
+                }),
+            ]);
+
+            expect(badges('Beacon market')).toEqual(['Failing']);
+            expect(text(row('Beacon market')!.querySelector('.sources__listings'))).toBe('7');
+            expect(toast.warning).toHaveBeenCalledExactlyOnceWith(
+                "Couldn't sync Beacon market: Checking index.json used more than 30 seconds of CPU time; EpicStaff " +
+                    'stopped it. The last good listing is kept.'
+            );
+        });
+
+        it('follows a scheduled sync under way when the page opens, its row saying how it ended, with no toast', () => {
+            render([acme('running'), beacon('idle')]);
+
+            expect(badges('Acme market')).toEqual(['Never synced', 'Syncing…']);
+            expect(row('Acme market')!.querySelector('[aria-live="polite"] app-plugin-badge')).not.toBeNull();
+
+            answerNextRead([acme('idle', OK_AT_TEN), beacon('idle')]);
+
+            expect(badges('Acme market')).toEqual(['OK']);
+            expect(toast.success).not.toHaveBeenCalled();
+            vi.advanceTimersByTime(30_000);
+            http.expectNone(SOURCES_URL);
+        });
+
+        it('reads the list once per 3 seconds however many syncs are under way, and toasts only its own', () => {
+            render([acme('running'), beacon('idle'), buildMarketSource({ id: 6, name: 'Comet market' })]);
+            syncNow('Beacon market', beacon('queued'));
+
+            answerNextRead([acme('running'), beacon('running'), buildMarketSource({ id: 6, name: 'Comet market' })]);
+            answerNextRead([
+                acme('idle', OK_AT_TEN),
+                beacon('idle'),
+                buildMarketSource({ id: 6, name: 'Comet market' }),
+            ]);
+
+            expect(toast.success).toHaveBeenCalledExactlyOnceWith('Beacon market is synced: 7 plugins listed.');
+        });
+
+        // A list asked for before the sync ended, answered after a newer read, must not undo what that read showed.
+        it('keeps the newest read of a source when an older list answers late', () => {
+            render([acme('idle'), beacon('idle')]);
+            syncNow('Acme market', acme('running'));
+
+            clickInRow('Beacon market', 'Sync now');
+            http.expectOne(`${SOURCES_URL}5/sync/`).flush('Server error', {
+                status: 500,
+                statusText: 'Internal Server Error',
+            });
+            // The failed sync reloads the list; that answer is held back while the next read runs.
+            const lateList = http.expectOne({ url: SOURCES_URL, method: 'GET' });
+            vi.advanceTimersByTime(3_000);
+            const reads = http.match({ url: SOURCES_URL, method: 'GET' });
+            expect(reads).toHaveLength(1);
+            reads[0].flush([acme('idle', OK_AT_TEN), beacon('idle')]);
+            fixture.detectChanges();
+            lateList.flush([acme('running'), beacon('idle')]);
+            fixture.detectChanges();
+
+            expect(badges('Acme market')).toEqual(['OK']);
+            expect(toast.success).toHaveBeenCalledExactlyOnceWith('Acme market is synced: 0 plugins listed.');
+            vi.advanceTimersByTime(30_000);
+            http.expectNone(SOURCES_URL);
+        });
+
+        it.each<[string, MarketSyncActivity, string]>([
+            ['still running', 'running', 'Acme market is still syncing.'],
+            ['still queued', 'queued', 'Acme market is still waiting for the background worker.'],
+        ])('stops after 10 minutes with the sync %s, and says to refresh later', (_case, activity, expected) => {
+            render([acme('idle')]);
+            syncNow('Acme market', acme(activity));
+
+            // 199 reads, 3 seconds apart, the sync still under way.
+            for (let read = 1; read < 200; read++) answerNextRead([acme(activity)]);
+            vi.advanceTimersByTime(3_000);
+            // Whether the read due at 10 minutes goes out first is the timers' order; it changes nothing.
+            http.match(SOURCES_URL).forEach((request) => request.flush([acme(activity)]));
+
+            expect(toast.info).toHaveBeenCalledExactlyOnceWith(
+                `${expected} Refresh the page later to see how the sync ended.`
+            );
+            vi.advanceTimersByTime(60_000);
+            http.expectNone(SOURCES_URL);
+            expect(toast.success).not.toHaveBeenCalled();
+        });
+
+        it('stops reading once the page is left', () => {
+            render([acme('running')]);
+            answerNextRead([acme('running')]);
+
+            fixture.destroy();
+            vi.advanceTimersByTime(60_000);
+
+            http.expectNone(SOURCES_URL);
+        });
+
+        it('stops reading once the only source under way is removed', () => {
+            render([acme('running')]);
+
+            clickInRow('Acme market', 'Remove');
+            http.expectOne({ url: `${SOURCES_URL}4/`, method: 'DELETE' }).flush(null, {
+                status: 204,
+                statusText: 'No Content',
+            });
+            vi.advanceTimersByTime(60_000);
+
+            http.expectNone(SOURCES_URL);
+        });
+
+        it.each([
+            ['no answer', 0, 'Unknown Error'],
+            ['a server error', 502, 'Bad Gateway'],
+        ])('tries again at the next read when a read gets %s', (_case, status, statusText) => {
+            render([acme('idle')]);
+            syncNow('Acme market', acme('running'));
+
+            vi.advanceTimersByTime(3_000);
+            http.expectOne(SOURCES_URL).flush(null, { status, statusText });
+            answerNextRead([acme('idle', OK_AT_TEN)]);
+
+            expect(toast.error).not.toHaveBeenCalled();
+            expect(toast.success).toHaveBeenCalledExactlyOnceWith('Acme market is synced: 0 plugins listed.');
+        });
+
+        it('stops reading with one toast when a read is refused', () => {
+            render([acme('running'), beacon('running')]);
+
+            vi.advanceTimersByTime(3_000);
+            http.expectOne(SOURCES_URL).flush(
+                { status_code: 403, code: 'permission_denied', message: 'Forbidden.' },
+                { status: 403, statusText: 'Forbidden' }
+            );
+            vi.advanceTimersByTime(60_000);
+
+            http.expectNone(SOURCES_URL);
+            expect(toast.error).toHaveBeenCalledExactlyOnceWith(PLUGIN_ERROR_MESSAGES.permission_denied);
+        });
+    });
+
+    describe('schedule and expiry', () => {
+        beforeEach(() => {
+            vi.useFakeTimers();
+            vi.setSystemTime(new Date('2026-11-17T10:00:00Z'));
+        });
+
+        function lastSyncText(name: string): string | null {
+            const next = row(name)!.querySelector('.sources__next-sync');
+            return next ? text(next) : null;
+        }
+
+        it.each([
+            ['in 42 minutes', '2026-11-17T10:42:00Z', 'Next sync in 42 min'],
+            ['in under a minute', '2026-11-17T10:00:30Z', 'Next sync in 1 min'],
+            ['in 1 hour 30 minutes', '2026-11-17T11:30:00Z', 'Next sync in 1 h 30 min'],
+            ['in exactly 2 hours', '2026-11-17T12:00:00Z', 'Next sync in 2 h'],
+            ['a moment ago', '2026-11-17T09:59:00Z', 'Next sync due now'],
+        ])('says when the next scheduled sync is, %s', (_case, nextScheduledAt, expected) => {
+            render([
+                buildMarketSource({
+                    sync: buildMarketSourceSync({ status: 'ok', next_scheduled_at: nextScheduledAt }),
+                }),
+            ]);
+
+            expect(lastSyncText('Acme market')).toBe(expected);
+        });
+
+        it('says the scheduled sync is overdue, and why that may be', () => {
+            render([
+                buildMarketSource({
+                    sync: buildMarketSourceSync({
+                        status: 'ok',
+                        next_scheduled_at: '2026-11-17T09:30:00Z',
+                        overdue: true,
+                    }),
+                }),
+            ]);
+
+            expect(lastSyncText('Acme market')).toBe('Scheduled sync overdue');
+            expect(row('Acme market')!.querySelector('.sources__next-sync')!.getAttribute('tabindex')).toBe('0');
+        });
+
+        it('says the next sync is due now while no time is set for it', () => {
+            render([buildMarketSource({ sync: buildMarketSourceSync({ status: 'ok', next_scheduled_at: null }) })]);
+
+            expect(lastSyncText('Acme market')).toBe('Next sync due now');
+        });
+
+        it.each<[string, MarketSyncActivity]>([
+            ['queued', 'queued'],
+            ['running', 'running'],
+        ])('says nothing of the next sync while a sync is %s', (_case, activity) => {
+            render([
+                buildMarketSource({
+                    sync: buildMarketSourceSync({ activity, next_scheduled_at: '2026-11-17T10:42:00Z', overdue: true }),
+                }),
+            ]);
+
+            expect(lastSyncText('Acme market')).toBeNull();
+        });
+
+        it('counts down to the next sync on its own, then says it is due, then overdue', () => {
+            render([
+                buildMarketSource({
+                    sync: buildMarketSourceSync({ status: 'ok', next_scheduled_at: '2026-11-17T10:02:00Z' }),
+                }),
+            ]);
+            expect(lastSyncText('Acme market')).toBe('Next sync in 2 min');
+
+            vi.advanceTimersByTime(60_000);
+            fixture.detectChanges();
+            expect(lastSyncText('Acme market')).toBe('Next sync in 1 min');
+
+            vi.advanceTimersByTime(60_000);
+            fixture.detectChanges();
+            expect(lastSyncText('Acme market')).toBe('Next sync due now');
+
+            // 15 minutes late with nothing queued: the server's rule for overdue.
+            vi.advanceTimersByTime(15 * 60_000);
+            fixture.detectChanges();
+            expect(lastSyncText('Acme market')).toBe('Next sync due now');
+            vi.advanceTimersByTime(60_000);
+            fixture.detectChanges();
+            expect(lastSyncText('Acme market')).toBe('Scheduled sync overdue');
+            http.expectNone(SOURCES_URL);
+        });
+
+        it('badges a source whose listing expired, and says what that still allows', () => {
+            render([
+                buildMarketSource({
+                    sync: buildMarketSourceSync({
+                        status: 'ok',
+                        stale: true,
+                        index_expires_at: '2026-11-16T12:00:00Z',
+                    }),
+                }),
+            ]);
+
+            expect(badges('Acme market')).toEqual(['OK', 'Stale']);
+            expect(
+                row('Acme market')!.querySelectorAll('app-plugin-badge')[1].querySelector('.plugin-badge--warning')
+            ).not.toBeNull();
+            // The time of day is the browser's time zone's.
+            expect(text(row('Acme market')!.querySelector('.sources__stale'))).toMatch(
+                new RegExp(
+                    "^The market's listing expired on Nov 16, 2026, \\d{1,2}:\\d{2}:00 [AP]M\\. Plugins stay listed; " +
+                        'installs and updates are refused until a sync brings a current listing\\.$'
+                )
+            );
+        });
+
+        it('shows no Stale badge while the listing is current', () => {
+            render([
+                buildMarketSource({
+                    sync: buildMarketSourceSync({ status: 'ok', index_expires_at: '2026-12-16T08:00:00Z' }),
+                }),
+            ]);
+
+            expect(badges('Acme market')).toEqual(['OK']);
+            expect(row('Acme market')!.querySelector('.sources__stale')).toBeNull();
         });
     });
 

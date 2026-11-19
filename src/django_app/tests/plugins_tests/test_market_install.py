@@ -25,6 +25,7 @@ from rest_framework.test import APIClient
 
 from tests.plugins_tests.conftest import upload_file
 from tests.plugins_tests.market_helpers import (  # noqa: F401
+    run_sync,
     MARKET_NAME,
     MARKET_URL,
     flip_one_byte,
@@ -80,7 +81,8 @@ def other_source(db):
 
 
 def _sync(client, source_id):
-    response = client.post(f"{SOURCES_URL}{source_id}/sync/")
+    run_sync(source_id)
+    response = client.get(f"{SOURCES_URL}{source_id}/")
     assert response.status_code == 200
     assert response.json()["sync"]["status"] == "ok", response.json()["sync"]
 

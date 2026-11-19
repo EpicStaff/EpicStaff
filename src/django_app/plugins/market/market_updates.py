@@ -129,8 +129,7 @@ def newest_update(
     return MarketUpdate(
         version=offered.version,
         released_at=offered.released_at,
-        # The same rule the install refuses an expired index by.
-        index_expired=source.index_expires_at is not None and source.index_expires_at <= now,
+        index_expired=source.index_expired(now),
     )
 
 

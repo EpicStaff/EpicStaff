@@ -46,10 +46,11 @@ MEDIA_STORAGE_ERRORS = (BotoCoreError, ClientError, OSError)
 MEDIA_REFRESH_ERRORS = (*MEDIA_STORAGE_ERRORS, DatabaseError, MarketError)
 _MEBIBYTE = 1024 * 1024
 MEDIA_STORAGE_PREFIX = "market-media/"
-# What one run may download. A sync runs it within the time left of its own request, so what
-# does not fit is downloaded by the next sync.
-MAX_MEDIA_FILES_PER_RUN = 200
-MAX_MEDIA_BYTES_PER_RUN = 32 * _MEBIBYTE
+# What one run may download. A sync runs it within the background job, after the listings are
+# stored; what does not fit is downloaded by the next sync.
+MAX_MEDIA_SECONDS_PER_RUN = 120.0
+MAX_MEDIA_FILES_PER_RUN = 500
+MAX_MEDIA_BYTES_PER_RUN = 128 * _MEBIBYTE
 # What one source's images may take in the bucket, counted over the images its listings name.
 MAX_MEDIA_BYTES_PER_SOURCE = 256 * _MEBIBYTE
 # A refused image is not asked for again before this has passed.

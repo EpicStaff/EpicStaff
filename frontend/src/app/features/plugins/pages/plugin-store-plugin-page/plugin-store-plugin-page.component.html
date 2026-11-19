@@ -71,6 +71,8 @@
                             <app-plugin-store-install-action
                                 [target]="target"
                                 [installed]="shown.installed"
+                                [blockedReason]="isSourceExpired() ? expiredTooltip : null"
+                                [blockedReasonId]="blockedReasonId()"
                                 (installRequested)="install(target)"
                             />
                         }
@@ -78,27 +80,13 @@
                             <app-button
                                 type="primary"
                                 mod="small"
-                                [disabled]="isUpdateBlocked()"
-                                [ariaDisabled]="flow.installing() !== null"
-                                [ariaDescribedby]="isUpdateBlocked() ? updateBlockId : null"
+                                [ariaDisabled]="isSourceExpired() || flow.installing() !== null"
+                                [ariaDescribedby]="blockedReasonId()"
+                                [tooltip]="isSourceExpired() ? expiredTooltip : undefined"
                                 (click)="install(target)"
                             >
                                 {{ flow.isInstalling(target) ? 'Downloading…' : 'Update to ' + target.version }}
                             </app-button>
-                            @if (isUpdateBlocked()) {
-                                <p
-                                    class="store-plugin__blocked text-body-small"
-                                    [id]="updateBlockId"
-                                >
-                                    The plugin list of {{ shown.source.name }} has expired, so the update cannot be
-                                    downloaded until the source syncs a fresh one.
-                                    <a
-                                        class="store-plugin__link"
-                                        [routerLink]="marketSourcesUrl"
-                                        >Go to market sources</a
-                                    >
-                                </p>
-                            }
                         }
                         <!-- Always in the page, empty while nothing downloads, so its text is read out when it appears. -->
                         <span
@@ -112,6 +100,25 @@
                 </header>
 
                 <app-plugin-store-install-feedback />
+
+                @if (isSourceExpired()) {
+                    <p
+                        class="store-plugin__notice store-plugin__notice--warning text-body"
+                        [id]="expiredNoticeId"
+                    >
+                        This market's listing expired on {{ shown.source.index_expires_at | date: 'medium' }}; details
+                        may be out of date.
+                        @if (canInstall()) {
+                            Installs and updates from {{ shown.source.name }} are refused until it syncs a current
+                            listing.
+                            <a
+                                class="store-plugin__link"
+                                [routerLink]="marketSourcesUrl"
+                                >Go to market sources</a
+                            >
+                        }
+                    </p>
+                }
 
                 @if (!shown.installable_version) {
                     <p class="store-plugin__notice store-plugin__notice--warning text-body">

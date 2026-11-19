@@ -92,6 +92,11 @@ echo "Starting transfer job consumers..."
 DJANGO_DB_POOL_MIN_SIZE=1 DJANGO_DB_POOL_MAX_SIZE=2 python manage.py run_transfer_jobs --lane heavy &
 DJANGO_DB_POOL_MIN_SIZE=1 DJANGO_DB_POOL_MAX_SIZE=2 python manage.py run_transfer_jobs --lane light &
 
+# Start the plugin market sync worker in the background: manager ticks every 5 minutes, and a
+# SuperAdmin's Sync now adds its own entry. It exits at once while PLUGINS_ENABLED is false.
+echo "Starting plugin market sync worker..."
+DJANGO_DB_POOL_MIN_SIZE=1 DJANGO_DB_POOL_MAX_SIZE=2 python manage.py run_plugin_market_sync &
+
 # Start session callback sender in the background
 echo "Starting session callback sender..."
 python manage.py send_session_callbacks &

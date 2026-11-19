@@ -15,7 +15,7 @@ import { PluginBadgeComponent } from '../../components/plugin-badge/plugin-badge
 import { PluginIconComponent } from '../../components/plugin-icon/plugin-icon.component';
 import { PluginStoreInstallActionComponent } from '../../components/plugin-store-install-action/plugin-store-install-action.component';
 import { PluginStoreInstallFeedbackComponent } from '../../components/plugin-store-install-feedback/plugin-store-install-feedback.component';
-import { MARKET_SOURCES_URL, PLUGIN_STORE_URL } from '../../constants/plugin-store.constants';
+import { EXPIRED_LISTING_TOOLTIP, MARKET_SOURCES_URL, PLUGIN_STORE_URL } from '../../constants/plugin-store.constants';
 import {
     PluginStoreInstallTarget,
     PluginStorePlugin,
@@ -51,7 +51,8 @@ interface ShownVersion {
  * to EpicStaff, outbound hosts, a database of its own) with the review's warnings, the market's checks and review and
  * the commit it was built from, its stable versions with their changelogs, what data it sends where, and its links.
  * A SuperAdmin can install it from here, as from the Store, and update it to the newer version its own source offers
- * (the same download and review; the upgrade review then marks what the version adds).
+ * (the same download and review; the upgrade review then marks what the version adds). While the source's listing has
+ * expired, the page says so and both wait for a sync.
  *
  * The market's text is shown as text; its Markdown fields only through `renderMarketMarkdown`; its links only when
  * they are `https://`; its images only from EpicStaff's own origin.
@@ -119,8 +120,13 @@ export class PluginStorePluginPageComponent {
             version: plugin.update.version,
         };
     });
-    /** The source's plugin list expired: the update shows, but cannot be downloaded until the source syncs. */
-    protected readonly isUpdateBlocked = computed(() => this.plugin()?.update?.index_expired ?? false);
+    /**
+     * The source's last accepted listing has expired: the page still shows it, but it may be out of date, and installs
+     * and updates from the source are refused until it syncs a current one (`update.index_expired` says the same).
+     */
+    protected readonly isSourceExpired = computed(() => this.plugin()?.source.index_expired ?? false);
+    /** Install and Update wait for a sync while the listing has expired; the notice says why. */
+    protected readonly blockedReasonId = computed(() => (this.isSourceExpired() ? this.expiredNoticeId : null));
     protected readonly canInstall = computed(() => this.permissions.isSuperadmin);
     protected readonly publisherUrl = computed(() => httpsUrlOrNull(this.plugin()?.publisher.url));
     protected readonly descriptionHtml = computed(() => markdownOrNull(this.plugin()?.description));
@@ -161,7 +167,8 @@ export class PluginStorePluginPageComponent {
     /** The Store's search, filters and page when a card there opened this page, so the way back finds them again. */
     protected readonly storeQuery = pluginStoreReturnQueryFrom(inject(Location).getState());
     protected readonly marketSourcesUrl = MARKET_SOURCES_URL;
-    protected readonly updateBlockId = 'store-plugin-update-blocked-reason';
+    protected readonly expiredNoticeId = 'store-plugin-listing-expired';
+    protected readonly expiredTooltip = EXPIRED_LISTING_TOOLTIP;
     protected readonly linkTarget = MARKET_LINK_TARGET;
     protected readonly linkRel = MARKET_LINK_REL;
     protected readonly flow = inject(PluginStoreInstallFlowService);
@@ -205,7 +212,9 @@ export class PluginStorePluginPageComponent {
         this.reload();
     }
 
+    /** Install and Update both: neither runs while the source's listing has expired. */
     protected install(target: PluginStoreInstallTarget): void {
+        if (this.isSourceExpired()) return;
         this.flow.install(target, () => this.reload());
     }
 

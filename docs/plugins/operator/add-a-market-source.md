@@ -35,11 +35,12 @@ with the same id, but not one with the same fingerprint. A market operator gets 
 4. Choose **Add source**. EpicStaff reads the market again, pins the key you saw, and saves the
    source. If the market is signed by another key by then, it refuses (`market_key_changed`) and
    saves nothing; start again and compare again. It also reads the market's index and revocation
-   list, checks them with that key, and remembers how recent they are: every later sync must be
-   at least as recent. If either is refused, nothing is saved.
+   list, checks them with that key and within the [check limits](#check-limits), and remembers
+   how recent they are: every later sync must be at least as recent. If either is refused,
+   nothing is saved.
 
-Then sync the source to load its listing. The [Store](#browse-the-store) lists the plugins of
-every source.
+The new source's first sync is queued at once, and loads its listing in the background
+([Sync](#sync)). The [Store](#browse-the-store) lists the plugins of every source.
 
 ### Private markets
 
@@ -51,16 +52,44 @@ and nothing is saved.
 
 ## Sync
 
-**Sync now** reads the market's three files again. A sync replaces the source's listing only when
-every file verifies with the pinned key and follows the [market
+A sync reads the market's three files again. It replaces the source's listing only when every
+file verifies with the pinned key and follows the [market
 protocol](../reference/market-protocol.md#what-epicstaff-checks); otherwise the source keeps its
 last good listing and shows why the sync failed.
+
+**Syncs run in the background, on a schedule.** Each source is synced again
+`PLUGINS_MARKET_SYNC_INTERVAL_MINUTES` after its last sync ended, whether it succeeded or failed:
+every 60 minutes by default. The setting is a whole number from 5 to 1440 (one day), the same for
+every source, set in `src/.env` ([Enable the plugin platform](enable-plugins.md#3-settings));
+with plugins on, EpicStaff refuses to start with another value. EpicStaff's `manager` service
+looks for sources that are due every 5 minutes, so a sync can start up to 5 minutes after its
+time. A source you add is synced at once.
+
+**Sync now** queues a sync of the source right away and returns at once; the sync itself runs in
+the background, and the page follows it and shows its outcome when it ends. While a sync of the
+source is waiting or running, **Sync now** is disabled, and asking through the API queues no
+second one. Only one sync of a source runs at a time, and sources sync independently: a market
+that fails, or is slow, never holds up the others.
 
 | Status | Meaning |
 |---|---|
 | Never synced | Added, not synced yet |
 | OK | The last sync replaced the listing |
 | Failing | The last sync was refused; the reason and its [code](../reference/error-codes.md#plugin-market-codes) are shown. The listing is the last good one |
+
+Next to the status, the page shows what the source is doing:
+
+| Shown | Meaning |
+|---|---|
+| Waiting to sync | A sync is queued and starts as soon as EpicStaff's sync worker is free |
+| Syncing… | A sync is running |
+| Next sync in *n* min | Nothing is running; the next scheduled sync is due then |
+| Scheduled sync overdue | The next scheduled sync is more than 15 minutes late. Scheduled syncs are started by the `manager` service, so it is most likely not running: check `docker compose ps`. **Sync now** still works without it |
+| Stale | The listing's index is past its `expires_at`: nothing installs from the source until a sync accepts a fresh index ([Old, expired and revoked listings](#old-expired-and-revoked-listings)) |
+
+A sync that never finishes, because its container stopped for example, is recorded as failing
+with `market_sync_error` (`The last sync stopped before it finished`) 15 minutes after it
+started, and the source is synced again on schedule.
 
 Common reasons for a failing sync:
 
@@ -71,6 +100,12 @@ Common reasons for a failing sync:
   source and add the new address. A compressed answer means the market's server compresses files
   on the fly; its operator has to serve them as they are.
 - `market_invalid`: a file breaks the protocol; the problems are listed. Tell the market's operator.
+- `market_protocol_unsupported`: the market now publishes a newer version of the market protocol
+  than this version of EpicStaff reads. Update EpicStaff.
+- `market_over_limit`: checking the market's files went over a [check limit](#check-limits). Tell
+  the market's operator; a real market's files take a fraction of the limits.
+- `market_sync_error`: the sync stopped on an unexpected error. The message gives a reference to
+  look up in EpicStaff's log; the next scheduled sync tries again.
 
 A sync that succeeds can still report **entries skipped**: plugins or versions in the market's
 index that this version of EpicStaff cannot read, usually because they were made for a newer
@@ -83,6 +118,17 @@ cannot read fails the whole sync. So does an index with more than 1000 entries t
 cannot read: the sync fails with `market_invalid`, the source keeps its last good listing, and the
 first entry left out shows why. Most often the market now targets a newer EpicStaff; upgrading
 fixes it ([Versioning](../reference/market-protocol.md#versioning)).
+
+### Check limits
+
+EpicStaff checks a market's three signed JSON files in a separate process before it reads them
+itself, on every sync and when you add a source. That process has none of EpicStaff's
+credentials, and hard limits: **30 seconds of CPU time, 1 GiB of memory, and 60 seconds in all**.
+A real market's files take a fraction of that. Files that take more, even validly signed ones,
+are refused with `market_over_limit`, naming the limit and the file: a sync keeps the last good
+listing, and adding the source saves nothing. Downloading the files has limits of its own ([What
+EpicStaff fetches, and from where](#what-epicstaff-fetches-and-from-where)). See also
+[Limits](../reference/limits.md#market-sources).
 
 ### Old, expired and revoked listings
 
@@ -98,11 +144,23 @@ fixes it ([Versioning](../reference/market-protocol.md#versioning)).
   for the market's operator to publish again.
 - A version the market revoked can't be installed from the Store, and a package of it waiting for
   review can't be approved.
-- Past the index's expiry (`expires_at`) the plugins stay listed, but none installs from the source
-  until a sync accepts a fresh index.
+- Past the index's expiry (`expires_at`) the source is **Stale**. Its plugins stay listed, and
+  their Store pages say the listing expired on that date, but nothing installs or updates from
+  the source (`market_index_expired`) until a sync accepts a fresh index. Scheduled syncs go on,
+  so the source recovers by itself once the market publishes again.
+- When a source becomes stale, EpicStaff emails every active SuperAdmin who has an email
+  address, each in a message of their own: the source's name and address, when its index
+  expired, its last good sync and its last error code, with a link to **Sources**. It sends this
+  once for each expiry; a fresh index that expires in turn sends a new one. Nothing is sent when
+  the source recovers.
+- The email goes out only through a real SMTP relay, set with `DJANGO_EMAIL_HOST` and the other
+  `DJANGO_EMAIL_*` settings. Without one, EpicStaff sends nothing, since its fallback would write
+  every SuperAdmin's address to its log, and logs a warning, without addresses, at each sync of a
+  stale source. The email is sent at the first sync after a relay is set, if the source is still
+  stale.
 
-Not yet: a revoked release you already installed isn't marked, and an expired source isn't marked
-stale or announced. A later version of EpicStaff is planned to do both.
+Not yet: a revoked release you already installed isn't marked. A later version of EpicStaff is
+planned to do it.
 
 ## Browse the Store
 
@@ -133,8 +191,8 @@ itself, never loaded from the market by someone browsing. EpicStaff keeps an ima
 is the exact size and SHA-256 the signed index lists and follows the [image
 rules](../reference/market-protocol.md#images): an icon is a PNG or an inert SVG of at most
 64 KiB; a screenshot a PNG, JPEG or WebP of at most 1 MiB, at most 10 per plugin. A sync spends at
-most 10 seconds on images, 32 MiB and 200 files, and EpicStaff stores at most 256 MiB of images per
-source; the next sync downloads the rest. An image that fails is skipped and logged as a warning,
+most 120 seconds on images, 128 MiB and 500 files, each file at most 20 seconds, and EpicStaff
+stores at most 256 MiB of images per source; the next sync downloads the rest. An image that fails is skipped and logged as a warning,
 never fails the sync, and is retried at most once a day; until then the Store shows a placeholder
 icon or leaves the screenshot out. An image the market describes in a way this version of
 EpicStaff does not know, a newer format for example, is left out the same way, and the plugin is
@@ -280,8 +338,8 @@ refuses a compressed answer, and uses no proxy from its environment, so a deploy
 the internet only through a proxy cannot use markets yet.
 
 Each file has a size cap ([Layout](../reference/market-protocol.md#layout)) and 20 seconds from
-looking up the host to its last byte, and the whole check or sync has 45 seconds in all; each
-step within a file has a shorter limit of its own
+looking up the host to its last byte, and reading the files for a check or sync has 45 seconds in
+all; each step within a file has a shorter limit of its own
 ([Fetching](../reference/market-protocol.md#fetching)). A package has its listed size as its cap
 and 240 seconds ([How long a download may take](#how-long-a-download-may-take)). A request that
 passes a time limit stops and is reported as `market_unreachable`, naming the file.

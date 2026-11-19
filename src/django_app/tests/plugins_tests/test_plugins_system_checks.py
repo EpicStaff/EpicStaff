@@ -1,4 +1,4 @@
-"""Start-up checks plugins.E001-E013 and W001, which run only while the plugin platform is on."""
+"""Start-up checks plugins.E001-E014 and W001, which run only while the plugin platform is on."""
 
 import pytest
 from django.core.management import call_command
@@ -33,6 +33,7 @@ def valid_platform(settings):
     for setting, value in PLATFORM_MAXIMUMS.items():
         setattr(settings, setting, value)
     settings.PLUGINS_GRACE_PERIOD_DAYS = "30"
+    settings.PLUGINS_MARKET_SYNC_INTERVAL_MINUTES = "60"
     return settings
 
 
@@ -59,6 +60,7 @@ def test_nothing_is_checked_while_the_platform_is_off(valid_platform):
     valid_platform.FRONTEND_BASE_URL = "not a url"
     valid_platform.PLUGINS_TRUSTED_SIGNING_KEYS = ["broken"]
     valid_platform.PLUGINS_GRACE_PERIOD_DAYS = "abc"
+    valid_platform.PLUGINS_MARKET_SYNC_INTERVAL_MINUTES = "abc"
 
     assert _ids() == []
 
@@ -267,6 +269,23 @@ def test_e011_a_grace_period_outside_one_to_3650_days(valid_platform, value):
 @pytest.mark.parametrize("value", ["1", "30", "3650", " 7 "])
 def test_e011_accepts_one_to_3650_days(valid_platform, value):
     valid_platform.PLUGINS_GRACE_PERIOD_DAYS = value
+
+    assert _ids() == []
+
+
+@pytest.mark.parametrize("value", ["4", "0", "-5", "abc", "1441", "7.5", ""])
+def test_e014_a_market_sync_interval_outside_five_to_1440_minutes(valid_platform, value):
+    valid_platform.PLUGINS_MARKET_SYNC_INTERVAL_MINUTES = value
+
+    errors = check_plugin_platform_settings(None)
+
+    assert [error.id for error in errors] == ["plugins.E014"]
+    assert errors[0].msg == "PLUGINS_MARKET_SYNC_INTERVAL_MINUTES must be a whole number from 5 to 1440."
+
+
+@pytest.mark.parametrize("value", ["5", "60", "1440", " 30 "])
+def test_e014_accepts_five_to_1440_minutes(valid_platform, value):
+    valid_platform.PLUGINS_MARKET_SYNC_INTERVAL_MINUTES = value
 
     assert _ids() == []
 

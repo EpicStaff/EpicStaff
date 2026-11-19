@@ -19,11 +19,12 @@ import time
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeoutError
+from dataclasses import dataclass
 from typing import BinaryIO, Self
 
 import httpcore
 import httpx
-from epicstaff_plugin.contracts.market import MAX_MARKET_SIGNATURE_BYTES, MarketFile
+from epicstaff_plugin.contracts.market import MAX_MARKET_SIGNATURE_BYTES, MarketFile, MarketFileKind
 
 from plugins.development.development_mode import development_mode_on
 from plugins.exceptions import MarketError
@@ -52,6 +53,18 @@ Resolver = Callable[..., list[tuple]]
 # resolution that hangs keeps its worker until the system resolver gives up; the pool's size
 # caps how many can, and a fetch waiting behind them still stops at its own deadline.
 _resolver_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="market-resolve")
+
+
+@dataclass(frozen=True)
+class FetchedMarketFile:
+    """One of a market's JSON files and its signature, as downloaded: not verified yet."""
+
+    raw: bytes
+    signature: bytes
+
+
+# The files a sync or an addition downloaded, by kind, in the order they were downloaded.
+FetchedMarketFiles = dict[MarketFileKind, FetchedMarketFile]
 
 
 class FetchBudget:
@@ -299,7 +312,7 @@ class MarketFetcher:
 
     def fetch_market_file(
         self, market_url: MarketUrl, market_file: MarketFile
-    ) -> tuple[bytes, bytes]:
+    ) -> FetchedMarketFile:
         """Return one of the market's JSON files and its signature, each within its cap.
 
         Raises:
@@ -307,7 +320,7 @@ class MarketFetcher:
         """
         raw = self.fetch(market_url.file_url(market_file), market_file.max_bytes)
         signature = self.fetch(market_url.signature_url(market_file), MAX_MARKET_SIGNATURE_BYTES)
-        return raw, signature
+        return FetchedMarketFile(raw=raw, signature=signature)
 
     def fetch(self, url: str, max_bytes: int) -> bytes:
         """Return the body of `url`, at most `max_bytes` long.

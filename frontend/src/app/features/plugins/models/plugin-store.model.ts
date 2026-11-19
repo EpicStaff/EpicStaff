@@ -45,6 +45,8 @@ export interface PluginStoreListing {
     installed: PluginStoreInstalled | null;
     /** `null` outside any organization. */
     organization_status: PluginStoreOrganizationStatus | null;
+    /** The source's last accepted index has expired: the row may be out of date, and installing it is refused. */
+    index_expired: boolean;
 }
 
 /** What the Store lists: the search and filters, and the page. Empty or `false` filters are not sent. */
@@ -178,13 +180,22 @@ export interface PluginStoreVersion {
 /** A newer version the plugin's own source offers for the installed plugin (SuperAdmin only). */
 export interface PluginStoreUpdate {
     version: string;
-    /** The source's plugin list has expired: the update shows, but cannot be downloaded until a sync. */
+    /**
+     * The source's plugin list has expired: the update shows, but cannot be downloaded until a sync. The same as the
+     * page's `source.index_expired`.
+     */
     index_expired: boolean;
 }
 
 /** A plugin's page in the Store. */
-export interface PluginStorePlugin extends Omit<PluginStoreListing, 'source'> {
-    source: PluginStoreSourceRef & { homepage: string | null };
+export interface PluginStorePlugin extends Omit<PluginStoreListing, 'source' | 'index_expired'> {
+    source: PluginStoreSourceRef & {
+        homepage: string | null;
+        /** The source's last accepted index has expired: installs and updates from it are refused until it syncs. */
+        index_expired: boolean;
+        /** When that index expires or expired; set whenever `index_expired` is. */
+        index_expires_at: string | null;
+    };
     /** Markdown. */
     description: string | null;
     /** Markdown: what data the plugin sends where. */

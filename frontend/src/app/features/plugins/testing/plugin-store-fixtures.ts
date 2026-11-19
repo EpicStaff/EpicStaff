@@ -20,6 +20,7 @@ export function buildStoreListing(overrides: Partial<PluginStoreListing> = {}): 
         icon_url: '/api/plugin-store/media/aa11/',
         installed: null,
         organization_status: 'not_added',
+        index_expired: false,
         ...overrides,
     };
 }
@@ -95,7 +96,12 @@ export function buildStorePlugin(overrides: Partial<PluginStorePlugin> = {}): Pl
     const listing = buildStoreListing();
     return {
         ...listing,
-        source: { ...listing.source, homepage: 'https://acme.example/market' },
+        source: {
+            ...listing.source,
+            homepage: 'https://acme.example/market',
+            index_expired: false,
+            index_expires_at: '2026-12-18T08:00:00Z',
+        },
         description: 'Forecasts for **every** place you care about.',
         data_disclosure: 'Sends the place names to `api.weather.example`.',
         publisher: { name: 'Acme Labs', url: 'https://acme.example', git_account: 'acme' },

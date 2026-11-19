@@ -641,8 +641,12 @@ _MARKET_FAILURE_STATUS = {
     MarketFailureCode.PRIVATE_UNSUPPORTED: 400,
     MarketFailureCode.SOURCE_EXISTS: 409,
     MarketFailureCode.SOURCE_NOT_FOUND: 404,
-    # Only ever recorded by a sync, which answers 200 with the source as `failing`.
     MarketFailureCode.ROLLED_BACK: 502,
+    MarketFailureCode.PROTOCOL_UNSUPPORTED: 502,
+    MarketFailureCode.OVER_LIMIT: 502,
+    # A sync records it with a reference to the logged error; adding a source answers it when
+    # the check's child process ended unexpectedly, which a market's file may have caused.
+    MarketFailureCode.SYNC_ERROR: 502,
 }
 # How many of an invalid file's problems a stored sync failure names.
 _DESCRIBED_PROBLEMS = 5
@@ -670,8 +674,18 @@ class MarketError(CustomAPIExeption):
 
     @classmethod
     def from_market_file_error(cls, error: MarketFileError) -> "MarketError":
-        """Translate the SDK's refusal of a market file: a bad signature and a key that is not
-        trusted are both `market_signature_invalid`; anything else is `market_invalid`."""
+        """Translate the SDK's refusal of a market file: `invalid` is `market_invalid`, a file of
+        another market protocol `market_protocol_unsupported`, and a bad signature or a key that
+        is not trusted `market_signature_invalid`.
+
+        The protocol refusal keeps no problems: its one problem (`<kind>.protocol`) repeats the
+        message, which `describe` would then say twice.
+        """
+        if error.code == "unsupported_protocol":
+            return cls(
+                MarketFailureCode.PROTOCOL_UNSUPPORTED,
+                f"{_sentence(error.message)} Update EpicStaff to read this market.",
+            )
         code = (
             MarketFailureCode.INVALID
             if error.code == "invalid"

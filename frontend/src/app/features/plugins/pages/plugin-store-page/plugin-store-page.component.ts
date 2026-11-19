@@ -23,6 +23,7 @@ import { PluginIconComponent } from '../../components/plugin-icon/plugin-icon.co
 import { PluginStoreInstallActionComponent } from '../../components/plugin-store-install-action/plugin-store-install-action.component';
 import { PluginStoreInstallFeedbackComponent } from '../../components/plugin-store-install-feedback/plugin-store-install-feedback.component';
 import {
+    EXPIRED_LISTING_TOOLTIP,
     MARKET_SOURCES_URL,
     PLUGIN_STORE_QUERY_MAX_LENGTH,
     PLUGIN_STORE_URL,
@@ -189,6 +190,8 @@ export class PluginStorePageComponent {
 
     protected readonly pageSize = PLUGIN_STORE_PAGE_SIZE;
     protected readonly marketSourcesUrl = MARKET_SOURCES_URL;
+    /** Install waits on a row whose source's listing has expired. */
+    protected readonly expiredTooltip = EXPIRED_LISTING_TOOLTIP;
     protected readonly flow = inject(PluginStoreInstallFlowService);
 
     private readonly permissions = inject(PermissionsService);
@@ -290,6 +293,7 @@ export class PluginStorePageComponent {
     }
 
     protected install(listing: PluginStoreListing): void {
+        if (listing.index_expired) return;
         this.flow.install(listing, () => this.reload());
     }
 

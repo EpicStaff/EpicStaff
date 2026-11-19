@@ -27,6 +27,7 @@ from plugins.packages.package_provenance import MarketOrigin, PackageProvenance
 
 from tests.plugins_tests.conftest import mark_running
 from tests.plugins_tests.market_helpers import (  # noqa: F401 (fixtures)
+    run_sync,
     MARKET_NAME,
     MARKET_URL,
     market,
@@ -54,7 +55,8 @@ def _add_source(client, market_key, url=MARKET_URL):
 
 
 def _sync(client, source_id):
-    response = client.post(f"{SOURCES_URL}{source_id}/sync/")
+    run_sync(source_id)
+    response = client.get(f"{SOURCES_URL}{source_id}/")
     assert response.status_code == 200
     assert response.json()["sync"]["status"] == "ok", response.json()["sync"]
 

@@ -4,6 +4,7 @@ Text from the market (name, summary, Markdown fields, reasons) is passed as the 
 the client shows plain fields as text and renders Markdown with its own sanitizer.
 """
 
+from django.utils import timezone
 from drf_spectacular.utils import extend_schema_field
 from epicstaff_plugin.contracts.market import SLUG_PATTERN
 from rest_framework import serializers
@@ -125,6 +126,13 @@ class StoreListingSerializer(serializers.Serializer):
     organization_status = serializers.SerializerMethodField(
         help_text=ORGANIZATION_STATUS_FIELD_HELP
     )
+    index_expired = serializers.SerializerMethodField(
+        help_text="The listing's source's index has expired: the row may be out of date, and "
+        "installing from it is refused until the source syncs a current one."
+    )
+
+    def get_index_expired(self, listing) -> bool:
+        return listing.source.index_expired(timezone.now())
 
     def get_icon_url(self, listing) -> str | None:
         """Null until the icon is downloaded and checked, or when it was refused."""
@@ -163,6 +171,14 @@ class StorePageSourceSerializer(serializers.Serializer):
     id = serializers.IntegerField()
     name = serializers.CharField()
     homepage = serializers.CharField(allow_null=True)
+    index_expired = serializers.SerializerMethodField(
+        help_text="The source's last accepted index has expired: the page may be out of date, "
+        "and installing from it is refused until the source syncs a current one."
+    )
+    index_expires_at = serializers.DateTimeField(allow_null=True)
+
+    def get_index_expired(self, source) -> bool:
+        return source.index_expired(timezone.now())
 
 
 class StorePublisherSerializer(serializers.Serializer):

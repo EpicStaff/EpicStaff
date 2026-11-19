@@ -580,7 +580,7 @@ describe('PluginStorePageComponent', () => {
         });
 
         it.each([
-            [true, 'Add a market source and sync it to see its plugins here.', '/workspace/plugin-market/sources'],
+            [true, 'Add a market source to see its plugins here once it syncs.', '/workspace/plugin-market/sources'],
             [false, 'Plugins show here once a SuperAdmin adds a market source.', null],
         ])(
             'with no plugin in any source (SuperAdmin: %s), says how plugins get there',
@@ -650,6 +650,17 @@ describe('PluginStorePageComponent', () => {
             // afterEach verifies that the click sent no second install request.
 
             request.flush(buildPackageReview());
+        });
+
+        it("makes Install wait on a row whose source's listing expired, saying why, and leaves the others", async () => {
+            await render([buildStoreListing({ index_expired: true }), atlas]);
+
+            expect(installButton('Weather')!.getAttribute('aria-disabled')).toBe('true');
+            expect(tooltipOf('Weather')).toBe("The market's listing expired; sync the source first");
+            expect(installButton('Atlas')!.getAttribute('aria-disabled')).toBeNull();
+            installButton('Weather')!.click();
+            detectChanges();
+            // afterEach verifies that the click sent no install request.
         });
 
         it('opens the review of the downloaded package, the one an upload opens', async () => {

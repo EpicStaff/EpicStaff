@@ -25,7 +25,12 @@ from epicstaff_plugin.contracts.market import (
 from epicstaff_plugin.contracts.versions import version_key
 from epicstaff_plugin.market_signing import MAX_DETAILED_SKIPPED_ENTRIES, MAX_PROBLEMS_PER_ENTRY
 
-from plugins.models.enums import MarketFailureCode, MarketSourceKeyStatus, MarketSyncStatus
+from plugins.models.enums import (
+    MarketFailureCode,
+    MarketSourceKeyStatus,
+    MarketSyncActivity,
+    MarketSyncStatus,
+)
 from plugins.models.grant import PluginGrant
 from plugins.models.plugin import Plugin
 
@@ -80,6 +85,12 @@ class MarketSource(models.Model):
     `revocations` columns describe the files the last good sync accepted, except that the
     addition already sets `index_sequence` and `revocations_sequence` (the files it verified)
     as the baseline; the `sync_*` columns the last attempt.
+
+    The background sync keeps one sync per source with `sync_queued_at` (set while a sync waits
+    for a worker) and `sync_started_at` (set while a worker syncs it), each changed only by a
+    conditional update (`MarketSyncSchedule`, `MarketSyncJob`). `next_sync_at` is when the
+    schedule syncs it next, null for now. `stale_alert_expires_at` is the `index_expires_at`
+    the stale email last went out for, so it goes out once per expiry.
     """
 
     base_url = models.CharField(max_length=2048, unique=True)
@@ -110,6 +121,10 @@ class MarketSource(models.Model):
     # them; bounded by the SDK's caps on that file (MAX_REVOCATIONS, MAX_REVOKED_VERSIONS and
     # its 1 MiB size).
     revocations = models.JSONField(default=list)
+    sync_queued_at = models.DateTimeField(null=True, blank=True)
+    sync_started_at = models.DateTimeField(null=True, blank=True)
+    next_sync_at = models.DateTimeField(null=True, blank=True)
+    stale_alert_expires_at = models.DateTimeField(null=True, blank=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
@@ -123,6 +138,23 @@ class MarketSource(models.Model):
     @property
     def description(self) -> str | None:
         return self.market_document.get("description")
+
+    def index_expired(self, now: datetime) -> bool:
+        """Whether the last accepted index.json has expired at `now`: the source is stale.
+
+        Its plugins stay listed; installs and updates from it are refused until a sync brings
+        a current index. The one rule for it: the install, the update offer, the source page,
+        the plugin page and the stale email all ask here.
+        """
+        return self.index_expires_at is not None and self.index_expires_at <= now
+
+    @property
+    def sync_activity(self) -> MarketSyncActivity:
+        if self.sync_started_at is not None:
+            return MarketSyncActivity.RUNNING
+        if self.sync_queued_at is not None:
+            return MarketSyncActivity.QUEUED
+        return MarketSyncActivity.IDLE
 
     @property
     def homepage(self) -> str | None:
@@ -268,7 +300,7 @@ class MarketListingQuerySet(models.QuerySet):
         it is bound to and its state (an uninstalled plugin keeps its version until it is
         deleted), all None unless a version of it was approved (a package only waiting for
         review is not installed). In the same query, so the store's query count does not grow
-        with it.
+        with it. The source comes with its `index_expires_at`, for `MarketSource.index_expired`.
         """
         installed = Plugin.objects.filter(
             identifier=OuterRef("plugin_identifier"), current_package__isnull=False
@@ -292,6 +324,7 @@ class MarketListingQuerySet(models.QuerySet):
                 "latest_stable_version",
                 "source__id",
                 "source__name",
+                "source__index_expires_at",
             )
             .order_by(Lower("name"), "plugin_identifier", "source_id")
         )

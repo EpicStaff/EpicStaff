@@ -80,6 +80,9 @@ const ENDPOINT_CODES: PluginErrorCode[] = [
     'market_source_not_found',
     'market_private_unsupported',
     'market_rolled_back',
+    'market_protocol_unsupported',
+    'market_over_limit',
+    'market_sync_error',
 ];
 
 /** Codes the UI shows with the server's own message. */
@@ -94,6 +97,9 @@ const SERVER_MESSAGE_CODES: PluginErrorCode[] = [
     'plugin_bound_to_market',
     'market_release_revoked',
     'market_index_expired',
+    'market_protocol_unsupported',
+    'market_over_limit',
+    'market_sync_error',
 ];
 
 describe('toPluginErrorView', () => {
@@ -273,6 +279,13 @@ describe('toPluginErrorView', () => {
             409,
             "Acme market's index expired on 2026-11-18; sync again once the market publishes a fresh one.",
         ],
+        [
+            'market_protocol_unsupported',
+            502,
+            'index.json uses market protocol 2; this reader supports protocol 1 only. Update EpicStaff to read this ' +
+                'market.',
+        ],
+        ['market_over_limit', 502, 'Checking index.json used more than 30 seconds of CPU time; EpicStaff stopped it.'],
     ])("shows the server's sentence for %s, which names what only the server knows", (code, status, message) => {
         const view = toPluginErrorView(failure(status, { status_code: status, code, message }), 'fallback');
 
@@ -393,6 +406,29 @@ describe('pluginErrorMessage', () => {
         ['market_unreachable', 'Timed out after 10 s.', 'Timed out after 10 s.'],
         ['market_unreachable', null, PLUGIN_ERROR_MESSAGES.market_unreachable],
         ['market_unreachable', '', PLUGIN_ERROR_MESSAGES.market_unreachable],
+        // A stored sync failure whose server sentence names the file, the limit or the log reference.
+        [
+            'market_over_limit',
+            'Checking index.json used more than 1 GiB of memory; EpicStaff stopped it. The last good listing is kept.',
+            'Checking index.json used more than 1 GiB of memory; EpicStaff stopped it. The last good listing is kept.',
+        ],
+        [
+            'market_sync_error',
+            'An unexpected error stopped this sync (reference 7f3a); the last good listing is kept',
+            'An unexpected error stopped this sync (reference 7f3a); the last good listing is kept',
+        ],
+        [
+            'market_protocol_unsupported',
+            null,
+            'The market uses a version of the market protocol this EpicStaff cannot read. Update EpicStaff to read ' +
+                'this market.',
+        ],
+        [
+            'market_over_limit',
+            null,
+            'Checking a market file used more CPU time, memory or time than EpicStaff allows, so EpicStaff stopped it.',
+        ],
+        ['market_sync_error', '', 'An unexpected error stopped the sync. The last good listing is kept.'],
         // A code this version does not know yet.
         ['market_expired', 'The index expired.', 'The index expired.'],
         [null, null, 'fallback'],

@@ -13,6 +13,10 @@ PLUGINS_MAX_PACKAGE_MB = env.int("PLUGINS_MAX_PACKAGE_MB")
 # start-up check reports a value outside 1-3650, so a disabled platform never fails on one
 # (plugins.configuration.grace_period reads it as a number).
 PLUGINS_GRACE_PERIOD_DAYS = env.str("PLUGINS_GRACE_PERIOD_DAYS")
+# Minutes from the end of a market source's sync to its next one. Read as text: the plugins.E014
+# start-up check reports a value outside 5-1440, so a disabled platform never fails on one
+# (plugins.configuration.market_sync_interval reads it as a number).
+PLUGINS_MARKET_SYNC_INTERVAL_MINUTES = env.str("PLUGINS_MARKET_SYNC_INTERVAL_MINUTES")
 PLUGINS_STORAGE_BUCKET = env.str("PLUGINS_STORAGE_BUCKET")
 # The plugin_spa volume: written here, served read-only by nginx from the same path.
 PLUGINS_SPA_ROOT = Path("/srv/plugin-spa")

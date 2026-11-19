@@ -68,18 +68,23 @@ from epicstaff_plugin.signing import (
 
 MARKET_SIGNATURE_COMMENT = "signature from epicstaff-plugin market"
 
-MarketFileErrorCode = Literal["invalid", "signature_invalid", "unknown_key"]
+MarketFileErrorCode = Literal["invalid", "signature_invalid", "unknown_key", "unsupported_protocol"]
 """Why a market file was refused:
 
 - `invalid`: the file is too large, not a JSON object, or breaks a protocol rule; `problems`
   lists each rule, located under the file's kind (`index.plugins[0].summary`);
 - `signature_invalid`: the signature file is malformed, does not verify, or its trusted comment
   does not name this file;
-- `unknown_key`: the signature is by a key the caller does not trust (`key_id` names it).
+- `unknown_key`: the signature is by a key the caller does not trust (`key_id` names it);
+- `unsupported_protocol`: the file is written for a market protocol other than the one this SDK
+  reads (`MARKET_PROTOCOL_VERSION`): its `protocol` is another integer (`problems` names
+  `<kind>.protocol`), or the signed trusted comment of `market.json` names another protocol. A
+  newer reader may accept it. A `protocol` that is missing or not an integer is `invalid`.
 """
 
 _SEQUENCE = r"(0|[1-9][0-9]{0,18})"
 _SHA256 = r"([0-9a-f]{64})"
+_MARKET_COMMENT = re.compile(r"^market protocol=(0|[1-9][0-9]*)$")
 _SEQUENCED_COMMENT = {
     "index": re.compile(rf"^index sequence={_SEQUENCE} sha256={_SHA256}$"),
     "revocations": re.compile(rf"^revocations sequence={_SEQUENCE} sha256={_SHA256}$"),
@@ -202,16 +207,28 @@ def revocations_trusted_comment(sequence: int, raw: bytes) -> str:
     return f"revocations sequence={sequence} sha256={hashlib.sha256(raw).hexdigest()}"
 
 
+class _UnsupportedProtocolCommentError(ValueError):
+    """A `market.json` trusted comment of the right form that names another market protocol."""
+
+    def __init__(self, protocol: str):
+        super().__init__(f"names market protocol {protocol}")
+        self.protocol = protocol
+
+
 def parse_trusted_comment(kind: MarketFileKind, comment: str) -> TrustedComment:
     """Read a market file's trusted comment.
 
     Raises:
-        ValueError: The comment is not the form `kind` takes.
+        ValueError: The comment is not the form `kind` takes, or, for `market`, names a market
+            protocol other than `MARKET_PROTOCOL_VERSION`.
     """
     if kind == "market":
-        if comment != market_trusted_comment():
-            raise ValueError(f"is not {market_trusted_comment()!r}")
-        return TrustedComment(kind=kind, sequence=None, sha256=None)
+        if comment == market_trusted_comment():
+            return TrustedComment(kind=kind, sequence=None, sha256=None)
+        match = _MARKET_COMMENT.fullmatch(comment)
+        if match is not None:
+            raise _UnsupportedProtocolCommentError(match.group(1))
+        raise ValueError(f"is not {market_trusted_comment()!r}")
     match = _SEQUENCED_COMMENT[kind].fullmatch(comment)
     if match is None:
         raise ValueError(f"is not '{kind} sequence=<n> sha256=<hex>'")
@@ -226,10 +243,54 @@ def validate_market_document(kind: MarketFileKind, raw: bytes) -> MarketModel:
     `read_market_file`.
 
     Raises:
-        MarketFileError: `invalid`, with every problem located under `kind`.
+        MarketFileError: `invalid`, with every problem located under `kind`; or
+            `unsupported_protocol`, the document's `protocol` being another integer.
     """
     _check_size(kind, raw)
-    return _validated(kind, _decoded(kind, raw))
+    document = _decoded(kind, raw)
+    _check_protocol(kind, document)
+    return _validated(kind, document)
+
+
+_SUPPORTED = f"this reader supports protocol {MARKET_PROTOCOL_VERSION} only"
+_MAX_SHOWN_PROTOCOL_DIGITS = 19
+
+
+def _check_protocol(kind: MarketFileKind, document: dict[str, Any]) -> None:
+    """Refuse a document whose `protocol` is an integer other than the one this SDK reads, before
+    its other rules: those of another protocol are not this one's. A `protocol` that is missing
+    or not an integer is left to validation, which reports it as `invalid`."""
+    protocol = document.get("protocol")
+    if isinstance(protocol, bool) or not isinstance(protocol, int):
+        return
+    if protocol != MARKET_PROTOCOL_VERSION:
+        shown = _shown_protocol(protocol)
+        raise MarketFileError(
+            "unsupported_protocol",
+            _unsupported_protocol_message(kind, shown),
+            [
+                Problem(
+                    f"{kind}.protocol", f"is {shown or 'a number too large to show'}; {_SUPPORTED}"
+                )
+            ],
+        )
+
+
+def _shown_protocol(protocol: int | str) -> str | None:
+    """`protocol` written out, or None past `_MAX_SHOWN_PROTOCOL_DIGITS` digits: a refusal stays
+    short, and `str` of an integer over 4300 digits raises."""
+    if isinstance(protocol, int):
+        return str(protocol) if abs(protocol) < 10**_MAX_SHOWN_PROTOCOL_DIGITS else None
+    return protocol if len(protocol) <= _MAX_SHOWN_PROTOCOL_DIGITS else None
+
+
+def _unsupported_protocol_message(kind: MarketFileKind, shown: str | None) -> str:
+    protocol = (
+        f"market protocol {shown}"
+        if shown is not None
+        else "a market protocol number too large to show"
+    )
+    return f"{MARKET_FILES[kind].name} uses {protocol}; {_SUPPORTED}."
 
 
 def _decoded(kind: MarketFileKind, raw: bytes) -> dict[str, Any]:
@@ -305,6 +366,7 @@ class _ProblemReport:
 
 def _read_document(kind: MarketFileKind, raw: bytes) -> tuple[MarketModel, "_SkippedEntries"]:
     document = _decoded(kind, raw)
+    _check_protocol(kind, document)
     if kind == "index":
         return _read_index(document)
     # market.json and revocations.json are read whole or refused. Leaving out a revocation would
@@ -560,7 +622,8 @@ def sign_market_file(kind: MarketFileKind, raw: bytes, secret_key: SecretKey) ->
     """Return the `.minisig` text for a market file, after checking the file is valid.
 
     Raises:
-        MarketFileError: `invalid`: `raw` is not a valid file of this kind.
+        MarketFileError: `invalid`: `raw` is not a valid file of this kind;
+            `unsupported_protocol`: its `protocol` is not the one this SDK writes.
     """
     document = validate_market_document(kind, raw)
     return sign(
@@ -611,7 +674,8 @@ def read_market_file(
     In this order: the size cap; the signature file's form; a trusted key with the signature's key
     id (`unknown_key` otherwise); both signatures over `raw`; the trusted comment's form and, for
     `index` and `revocations`, its SHA-256 against `raw`; only then the JSON and the protocol
-    rules; last, the comment's sequence against the document's.
+    rules, the document's `protocol` (`unsupported_protocol`) first; last, the comment's sequence
+    against the document's.
 
     `market` and `revocations` are read whole or refused. An `index` plugin or version entry that
     breaks a rule is left out of the document and listed in `skipped_entries`; a plugin with no
@@ -657,8 +721,10 @@ def read_market_self_signed(raw: bytes, signature_text: str | bytes) -> Verified
     person decides to trust that key; once trusted, read every file with `read_market_file`.
 
     Raises:
-        MarketFileError: The file is invalid, or its signature is malformed, by a key the file
-            does not list as active (`unknown_key`), or does not verify.
+        MarketFileError: The file is invalid or of another market protocol
+            (`unsupported_protocol`, found before the signature is checked: this read trusts no
+            key yet), or its signature is malformed, by a key the file does not list as active
+            (`unknown_key`), or does not verify.
     """
     _check_size("market", raw)
     signature = _parse_signature("market", signature_text)
@@ -715,6 +781,12 @@ def _verified_comment(
         )
     try:
         comment = parse_trusted_comment(kind, signature.trusted_comment)
+    except _UnsupportedProtocolCommentError as error:
+        raise MarketFileError(
+            "unsupported_protocol",
+            _unsupported_protocol_message(kind, _shown_protocol(error.protocol)),
+            key_id=key_id,
+        ) from None
     except ValueError as error:
         raise MarketFileError(
             "signature_invalid", f"the trusted comment of {name} {error}", key_id=key_id

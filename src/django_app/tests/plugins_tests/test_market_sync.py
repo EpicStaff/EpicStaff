@@ -16,6 +16,7 @@ from plugins.market.market_sync_service import MarketSyncService
 from plugins.models import MarketListing, MarketSource
 
 from tests.plugins_tests.market_helpers import (  # noqa: F401
+    run_sync,
     MARKET_NAME,
     MarketFolder,
     flip_one_byte,
@@ -49,7 +50,8 @@ def source_id(superadmin_client, market_server, market_key):
 
 
 def _sync(client, source_id):
-    response = client.post(f"{SOURCES_URL}{source_id}/sync/")
+    run_sync(source_id)
+    response = client.get(f"{SOURCES_URL}{source_id}/")
     assert response.status_code == 200
     return response.json()
 
@@ -130,6 +132,7 @@ def test_a_good_sync_fills_the_store_with_listed_plugins_at_their_highest_stable
             "icon_url": None,
             "installed": None,
             "organization_status": None,
+            "index_expired": False,
         },
         {
             "source": {"id": source_id, "name": MARKET_NAME},
@@ -142,6 +145,7 @@ def test_a_good_sync_fills_the_store_with_listed_plugins_at_their_highest_stable
             "icon_url": None,
             "installed": None,
             "organization_status": None,
+            "index_expired": False,
         },
     ]
     assert MarketListing.objects.count() == 4
@@ -279,7 +283,12 @@ def test_revocations_naming_another_market_fail_the_sync_and_keep_the_listings(s
     assert _listing_rows() == rows_before
 
 
-def test_an_index_breaking_the_protocol_names_its_problems(superadmin_client, market, source_id):
+def test_an_index_of_another_protocol_is_refused_with_its_own_code_and_the_listing_kept(
+    superadmin_client, market, source_id
+):
+    market.publish("weather", "0.1.0")
+    _sync(superadmin_client, source_id)
+    rows_before = _listing_rows()
     document = json.loads(market.read("index.json"))
     document["protocol"] = 2
     document["sequence"] += 1
@@ -293,8 +302,13 @@ def test_an_index_breaking_the_protocol_names_its_problems(superadmin_client, ma
 
     failed = _sync(superadmin_client, source_id)
 
-    assert failed["sync"]["error_code"] == "market_invalid"
-    assert "index.protocol: " in failed["sync"]["error_message"]
+    assert (failed["sync"]["status"], failed["sync"]["error_code"]) == ("failing", "market_protocol_unsupported")
+    # Said once: the protocol problem is not repeated after the message.
+    assert failed["sync"]["error_message"] == (
+        "index.json uses market protocol 2; this reader supports protocol 1 only. "
+        "Update EpicStaff to read this market."
+    )
+    assert _listing_rows() == rows_before
 
 
 def test_a_plugin_the_index_drops_leaves_the_store_on_the_next_good_sync(superadmin_client, market, source_id):

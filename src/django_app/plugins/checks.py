@@ -17,6 +17,11 @@ from epicstaff_plugin.signing import SignatureFormatError, parse_trusted_keys
 
 from plugins.configuration.grace_period import MAX_GRACE_PERIOD_DAYS, grace_period_days
 from plugins.configuration.limits import MAXIMUM_SETTINGS, positive_integer
+from plugins.configuration.market_sync_interval import (
+    MAX_MARKET_SYNC_INTERVAL_MINUTES,
+    MIN_MARKET_SYNC_INTERVAL_MINUTES,
+    market_sync_interval_minutes,
+)
 from plugins.development.development_mode import (
     LOCALHOST_SUFFIX,
     development_mode_on,
@@ -38,6 +43,7 @@ EPICSTAFF_HOST_CHECK_ID = "plugins.E010"
 GRACE_PERIOD_CHECK_ID = "plugins.E011"
 DEVELOPMENT_MODE_CHECK_ID = "plugins.E012"
 DEVELOPMENT_API_PORT_CHECK_ID = "plugins.E013"
+MARKET_SYNC_INTERVAL_CHECK_ID = "plugins.E014"
 DEVELOPMENT_MODE_WARNING_ID = "plugins.W001"
 
 MIN_SHARED_SECRET_LENGTH = 32
@@ -84,6 +90,7 @@ def check_plugin_platform_settings(app_configs, **kwargs) -> list[checks.CheckMe
         *_uid_range_errors(),
         *_platform_maximum_errors(),
         *_grace_period_errors(),
+        *_market_sync_interval_errors(),
         *_development_mode_messages(),
     ]
 
@@ -355,5 +362,21 @@ def _grace_period_errors() -> list[checks.Error]:
                 "the default is 30."
             ),
             id=GRACE_PERIOD_CHECK_ID,
+        )
+    ]
+
+
+def _market_sync_interval_errors() -> list[checks.Error]:
+    if market_sync_interval_minutes(settings.PLUGINS_MARKET_SYNC_INTERVAL_MINUTES) is not None:
+        return []
+    return [
+        checks.Error(
+            "PLUGINS_MARKET_SYNC_INTERVAL_MINUTES must be a whole number from "
+            f"{MIN_MARKET_SYNC_INTERVAL_MINUTES} to {MAX_MARKET_SYNC_INTERVAL_MINUTES}.",
+            hint=(
+                "It is how many minutes pass between background syncs of each market source; "
+                "the default is 60."
+            ),
+            id=MARKET_SYNC_INTERVAL_CHECK_ID,
         )
     ]

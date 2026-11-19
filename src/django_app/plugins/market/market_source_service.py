@@ -16,8 +16,10 @@ from plugins.audit import (
 from plugins.development.development_mode import development_mode_on
 from plugins.exceptions import MarketError, source_not_found
 from plugins.market.market_fetcher import MarketFetcher
+from plugins.market.market_isolated_check import IsolatedMarketCheck
 from plugins.market.market_media_service import MEDIA_REFRESH_ERRORS, MarketMediaService
-from plugins.market.market_sync_service import verify_index_and_revocations
+from plugins.market.market_sync_schedule import MarketSyncSchedule
+from plugins.market.market_sync_service import fetch_market_files, verify_market_files
 from plugins.market.market_url import MarketUrl
 from plugins.models import MarketFailureCode, MarketSource, MarketSourceKey
 from plugins.models.plugin import MARKET_SOURCE_DETAIL_FIELDS
@@ -41,10 +43,20 @@ class MarketSourceService:
 
     Args:
         media: Deletes the images a removed source's listings alone named.
+        check: Checks that reading index.json and revocations.json stays within hard limits
+            before they are read here.
+        schedule: Queues the first sync of an added source.
     """
 
-    def __init__(self, media: MarketMediaService | None = None):
+    def __init__(
+        self,
+        media: MarketMediaService | None = None,
+        check: IsolatedMarketCheck | None = None,
+        schedule: MarketSyncSchedule | None = None,
+    ):
         self._media = media or MarketMediaService()
+        self._check = check or IsolatedMarketCheck()
+        self._schedule = schedule or MarketSyncSchedule()
 
     def preview(self, url_text: str, actor) -> MarketPreview:
         """Read the market at `url_text` and say who it claims to be. Saves nothing.
@@ -64,9 +76,10 @@ class MarketSourceService:
     def add(self, url_text: str, public_key: PublicKey, actor) -> MarketSource:
         """Add the market at `url_text`, pinning `public_key`, the key its preview showed.
 
-        index.json and revocations.json are verified with that key too, as a sync verifies them,
-        and their sequences are stored as the baseline no later sync may go below; their
-        listings and revocations are not stored until the first sync. Without that baseline the
+        index.json and revocations.json are verified with that key too, as a sync verifies them
+        (after the same check under hard limits in a child process), and their sequences are
+        stored as the baseline no later sync may go below; their listings and revocations are
+        not stored until the first sync, which is queued at once. Without that baseline the
         first sync would accept whatever older, still validly signed files the market's host
         served it.
 
@@ -76,8 +89,8 @@ class MarketSourceService:
                 token's holders may read; `market_key_changed` when `public_key` no longer
                 signs the market's `market.json`; any reading failure `preview` raises; and
                 any refusal of index.json or revocations.json a sync records
-                (`verify_index_and_revocations`), `market_rolled_back` included. Nothing is
-                saved on any of them.
+                (`verify_market_files`, and `market_over_limit` or `market_sync_error` from
+                the check), `market_rolled_back` included. Nothing is saved on any of them.
         """
         url = MarketUrl.parse(url_text, allow_http=development_mode_on())
         if MarketSource.objects.filter(base_url=url.base).exists():
@@ -99,8 +112,10 @@ class MarketSourceService:
                     f"({public_key.fingerprint}) you confirmed. Nothing was saved: preview the "
                     "market again and compare its key with what its operator gave you.",
                 )
-            # market.json verified with the confirmed key: the key now pinned.
-            accepted = verify_index_and_revocations(fetcher, url, preview.market, [public_key])
+            files = fetch_market_files(fetcher, url, ("index", "revocations"))
+        # market.json verified with the confirmed key: the key now pinned.
+        self._check.check(files, [public_key])
+        accepted = verify_market_files(files, preview.market, [public_key])
         try:
             with transaction.atomic():
                 source = MarketSource.objects.create(
@@ -123,6 +138,7 @@ class MarketSourceService:
         log_market_source_added(
             actor, source_id=source.pk, name=source.name, url=source.base_url, key=public_key
         )
+        self._schedule.request(source.pk, actor)
         return source
 
     def remove(self, source_id: int, actor) -> None:
@@ -164,9 +180,9 @@ class MarketSourceService:
             logger.exception("Deleting the images of removed market source {} failed", source_id)
 
     def _read_market(self, fetcher: MarketFetcher, url: MarketUrl) -> MarketPreview:
-        raw, signature = fetcher.fetch_market_file(url, MARKET_FILES["market"])
+        fetched = fetcher.fetch_market_file(url, MARKET_FILES["market"])
         try:
-            verified = read_market_self_signed(raw, signature)
+            verified = read_market_self_signed(fetched.raw, fetched.signature)
         except MarketFileError as error:
             raise MarketError.from_market_file_error(error) from None
         return MarketPreview(url=url, market=verified.document, signing_key=verified.signed_by)

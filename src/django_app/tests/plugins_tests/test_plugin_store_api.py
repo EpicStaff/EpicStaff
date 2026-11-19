@@ -21,6 +21,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.test import APIClient
 
 from tests.plugins_tests.market_helpers import (  # noqa: F401
+    run_sync,
     INERT_SVG,
     MARKET_NAME,
     MarketFolder,
@@ -54,7 +55,8 @@ def _page_url(source_id, plugin_identifier="weather"):
 
 
 def _sync(client, source_id):
-    response = client.post(f"{SOURCES_URL}{source_id}/sync/")
+    run_sync(source_id)
+    response = client.get(f"{SOURCES_URL}{source_id}/")
     assert response.status_code == 200
     assert response.json()["sync"]["status"] == "ok", response.json()["sync"]
 
@@ -249,6 +251,7 @@ def test_a_row_has_the_listing_s_fields_and_the_icon_once_it_is_stored(
         "icon_url": f"/api/plugin-store/media/{icon_sha256}/",
         "installed": None,
         "organization_status": "not_added",
+        "index_expired": False,
     }
     assert APIClient().get(row["icon_url"]).content == icon
 
@@ -591,7 +594,14 @@ def test_the_page_shows_the_listing_the_release_it_offers_and_the_stable_version
 
     assert response.status_code == 200
     page = response.json()
-    assert page["source"] == {"id": weather_releases, "name": MARKET_NAME, "homepage": "https://example.com/"}
+    assert page["source"] == {
+        "id": weather_releases,
+        "name": MARKET_NAME,
+        "homepage": "https://example.com/",
+        "index_expired": False,
+        "index_expires_at": page["source"]["index_expires_at"],
+    }
+    assert page["source"]["index_expires_at"] is not None
     assert page["description"] == "# Weather\n\n<script>alert(1)</script> **Forecasts** for [you](javascript:alert(1))."
     assert page["data_disclosure"] == "Stores *place names*."
     assert page["publisher"] == {"name": "Open Skies", "url": "https://open-skies.example/", "git_account": None}
@@ -764,6 +774,24 @@ def test_the_update_says_when_the_source_s_index_has_expired(client_as, superadm
     assert update == {"version": "0.2.0", "index_expired": True}
 
 
+@pytest.mark.parametrize(
+    ("seconds_from_now", "expired"), [(-1, True), (0, True), (60, False)], ids=["past", "now", "ahead"]
+)
+def test_a_stale_source_keeps_its_plugins_listed_and_its_page_says_its_index_expired(
+    member_client, weather_releases, seconds_from_now, expired
+):
+    MarketSource.objects.filter(pk=weather_releases).update(
+        index_expires_at=timezone.now() + timedelta(seconds=seconds_from_now)
+    )
+
+    listed = member_client.get(STORE_URL).json()
+    page = member_client.get(_page_url(weather_releases))
+
+    assert [row["plugin_identifier"] for row in listed["results"]] == ["weather"]
+    assert page.status_code == 200
+    assert page.json()["source"]["index_expired"] is expired
+
+
 @pytest.mark.parametrize("user", ["member_only", "admin_acme"])
 def test_nobody_but_a_superadmin_is_offered_the_update(request, client_as, acme, weather_update_offered, user):
     bound, _ = weather_update_offered
@@ -889,6 +917,24 @@ def test_the_list_query_count_does_not_grow_with_listings_sources_installs_or_gr
     assert filtered == one
     # Membership, the count and the page.
     assert one == 3
+
+
+def test_each_row_says_whether_its_source_s_index_expired_in_the_same_three_queries(
+    superadmin_client, member_client, market, other_market, source_id, market_key
+):
+    market.publish("alpha", "1.0.0")
+    other_market.publish("bravo", "1.0.0")
+    other_id = _add_source(superadmin_client, OTHER_MARKET_URL, market_key)
+    _sync(superadmin_client, source_id)
+    _sync(superadmin_client, other_id)
+    current = _queries(member_client, STORE_URL)
+    MarketSource.objects.filter(pk=source_id).update(index_expires_at=timezone.now())
+
+    with CaptureQueriesContext(connection) as captured:
+        rows = member_client.get(STORE_URL).json()["results"]
+
+    assert {row["plugin_identifier"]: row["index_expired"] for row in rows} == {"alpha": True, "bravo": False}
+    assert len(captured) == current == 3
 
 
 def test_the_list_query_count_does_not_grow_with_plugins_installed_from_uploads(

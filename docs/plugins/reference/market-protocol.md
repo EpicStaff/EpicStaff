@@ -44,7 +44,9 @@ cap. Every file is UTF-8 JSON holding one object, with no key repeated and no `N
 
 ## Rules for every file
 
-- `protocol` is `1`. EpicStaff refuses a file with any other `protocol`.
+- `protocol` is `1`, the number. EpicStaff refuses a file with any other `protocol`: another
+  whole number is `market_protocol_unsupported` ([Versioning](#versioning)); a missing one, or
+  one that is not a whole number (`"1"`, `true`), is `market_invalid`.
 - A field a version of EpicStaff does not know is ignored, at the top of a file and in every
   entry, so a newer market that only adds optional fields still reads. The parts copied from a
   plugin's manifest (`platform`, `access`, `user_permissions`, `outbound_hosts`, `database`) follow
@@ -90,7 +92,7 @@ A signing key:
 | `protocol` | yes | `1` |
 | `market` | yes | The `name` of the market's `market.json` |
 | `generated_at` | yes | When this index was written |
-| `expires_at` | yes | Until when it may be used; after `generated_at`. A market publishes again before then. Past it, EpicStaff still lists the plugins but installs none from the source ([Expiry and replay](#expiry-and-replay)) |
+| `expires_at` | yes | Until when it may be used; after `generated_at`. A market publishes again before then. Past it, EpicStaff still lists the plugins but installs none from the source, marks the source stale and emails its SuperAdmins ([Expiry and replay](#expiry-and-replay)). Make it many times a deployment's sync interval (an hour by default); the SDK's 30 days is fine |
 | `sequence` | yes | Grows with every publication and never goes down. EpicStaff refuses one lower than the last it accepted ([Expiry and replay](#expiry-and-replay)) |
 | `revocations_sequence` | yes | The `sequence` of the `revocations.json` the market had published when it signed this index. EpicStaff refuses a `revocations.json` with a lower `sequence` ([Expiry and replay](#expiry-and-replay)). Publishing a new `revocations.json` therefore means publishing a new index too |
 | `plugins` | no | The plugins, each listed once by `id` |
@@ -178,9 +180,9 @@ The Store shows only those stored images, served from EpicStaff's own address. A
 browsing the Store never loads anything from the market, so the market cannot see who looks at
 what, and an image cannot be used as a tracking pixel.
 
-**Limits.** One sync downloads images for at most 10 seconds, within 50 seconds for the whole
-sync, and at most 32 MiB and 200 files; icons come first. EpicStaff stores at most 256 MiB of
-images for one source. What does not fit is downloaded by the next sync.
+**Limits.** One sync downloads images for at most 120 seconds, each image for at most
+20 seconds, and at most 128 MiB and 500 files; icons come first. EpicStaff stores at most 256 MiB
+of images for one source. What does not fit is downloaded by the next sync.
 
 **When an image fails.** An image that cannot be downloaded or is refused never fails the sync:
 the listing is accepted, and the Store shows the plugin with a placeholder icon, or without that
@@ -223,6 +225,8 @@ signature cannot be moved onto another file or another publication:
 | `revocations.json` | `revocations sequence=<sequence> sha256=<SHA-256 of revocations.json>` |
 
 The sequence is written in decimal without leading zeros, and must be the file's `sequence`.
+A `market.json` signed with another protocol in its trusted comment (`market protocol=2`) is
+refused as `market_protocol_unsupported` once its signature verifies.
 
 Packages are signed with the market's key the way any package is signed: the signature over
 `CONTENTS.json`, with the trusted comment `plugin=<id> version=<version> contents_sha256=<hash>`
@@ -245,14 +249,20 @@ and stores their sequences with the source. Nothing is saved when one of them is
 sequences are the baseline the first sync is compared with ([Expiry and
 replay](#expiry-and-replay)).
 
-On every sync, EpicStaff reads the three files and their signatures, and keeps the last good
-listing unless all of these hold:
+EpicStaff syncs each source in the background, again a fixed time after its last sync ended
+(`PLUGINS_MARKET_SYNC_INTERVAL_MINUTES`, an hour by default), right after it is added, and when a
+SuperAdmin asks ([Sync](../operator/add-a-market-source.md#sync)). Only one sync of a source runs
+at a time. On every sync, EpicStaff reads the three files and their signatures, and keeps the
+last good listing unless all of these hold:
 
 - every file is within its cap and verifies with a **pinned** key; a key `market.json` lists but
   the deployment has not pinned is ignored;
 - each trusted comment names its file: kind, sequence and SHA-256;
-- every file follows the rules on this page, and the `market` of `index.json` and of
-  `revocations.json` is `market.json`'s `name`;
+- checking the files stays within 30 seconds of CPU time, 1 GiB of memory and 60 seconds in
+  all (`market_over_limit`). EpicStaff checks them in a separate process with these limits
+  before it reads them itself, so that no file, even a validly signed one, can tie it up;
+- every file is of protocol 1 and follows the rules on this page, and the `market` of
+  `index.json` and of `revocations.json` is `market.json`'s `name`;
 - neither `sequence` is lower than the last one accepted, and `revocations.json` is not older than
   the one `index.json` names (`revocations_sequence`).
 
@@ -272,6 +282,17 @@ The [error codes](error-codes.md#plugin-market-codes) say what a refusal looks l
 
 This page is version 1 of the protocol. A market keeps `protocol` at `1` as long as an older
 EpicStaff can still read it: new optional fields are ignored.
+
+A file of another protocol (its `protocol` another whole number, or `market.json` signed with
+`market protocol=<n>`) is refused before any other rule is checked, since those of another
+protocol are not this one's: `market_protocol_unsupported`, with a message such as `index.json
+uses market protocol 2; this reader supports protocol 1 only.` EpicStaff adds that it must be
+updated to read the market. A sync keeps the last good listing; adding the source saves nothing.
+`epicstaff-plugin market check` reports it as the problem `index.protocol: is 2; this reader
+supports protocol 1 only`. On a sync and when a source is added, a file whose signature does not
+verify with a pinned key is refused for that first, so only the market's key holder can make
+EpicStaff report another protocol. Checking a market before adding it trusts no key yet, and
+reads every rule of `market.json`, its `protocol` included, before the signature.
 
 A plugin or version in `index.json` may be made for a newer EpicStaff: it names a newer contract
 in `platform` (`"hook_api": 2`), or a field this EpicStaff's manifest does not have, in an `access`
@@ -335,14 +356,20 @@ deployments on an older EpicStaff skip what they cannot read.
   package of it that waits for review cannot be approved (`market_release_revoked`).
 - **Expiry.** An index past its `expires_at` is still accepted and its plugins stay listed, but
   nothing is installed from the source until a sync accepts a fresh index
-  (`market_index_expired`).
+  (`market_index_expired`). The source is shown as stale, and every active SuperAdmin with an
+  email address is emailed once for that expiry, through the deployment's SMTP relay; without a
+  relay, nothing is sent ([Old, expired and revoked
+  listings](../operator/add-a-market-source.md#old-expired-and-revoked-listings)).
 
 These rules leave one thing a host can do without the key: keep serving the publication a
 deployment last accepted, so that it does not learn of a newer one. The index's expiry bounds
-that: once it passes, nothing is installed from the source until a fresh index arrives.
+that: once it passes, nothing is installed from the source until a fresh index arrives, and the
+SuperAdmins are told. Since a deployment syncs on a schedule, `expires_at` should be many times
+its sync interval, so that a market that publishes on time is never seen stale. The default of
+`epicstaff-plugin market add` and `market listing`, 30 days, is.
 
-Not yet: a revoked release that is already installed is not marked, and an expired source is not
-marked stale or announced to the SuperAdmins. A later version of EpicStaff is planned to do both.
+Not yet: a revoked release that is already installed is not marked. A later version of EpicStaff
+is planned to do it.
 
 ## Fetching
 

@@ -7,13 +7,14 @@ from datetime import timedelta
 import httpx
 import pytest
 from django.utils import timezone
-from plugins.market import market_media_service
+from plugins.market import market_media_service, market_sync_service
 from plugins.market.market_media_service import MarketMediaService, media_storage_key
 from plugins.market.market_sync_service import MarketSyncService
 from plugins.models import MarketListing, MarketMedia, MarketMediaRefusal, MarketSource
 from rest_framework.test import APIClient
 
 from tests.plugins_tests.market_helpers import (  # noqa: F401
+    run_sync,
     INERT_SVG,
     MarketFolder,
     MarketServer,
@@ -50,7 +51,8 @@ def _add_source(client, url, key):
 
 
 def _sync(client, source_id):
-    response = client.post(f"{SOURCES_URL}{source_id}/sync/")
+    run_sync(source_id)
+    response = client.get(f"{SOURCES_URL}{source_id}/")
     assert response.status_code == 200
     assert response.json()["sync"]["status"] == "ok", response.json()["sync"]
 
@@ -166,9 +168,9 @@ def test_a_failed_sync_downloads_no_image(superadmin_client, weather_with_images
     market.write("index.json", market.read("index.json").replace(b'"weather"', b'"weathex"', 1))
     market_server.requests.clear()
 
-    response = superadmin_client.post(f"{SOURCES_URL}{weather_with_images}/sync/")
+    run_sync(weather_with_images)
 
-    assert response.json()["sync"]["status"] == "failing"
+    assert MarketSource.objects.get(pk=weather_with_images).sync_status == "failing"
     assert _image_requests(market_server) == []
     assert _sha256(ICON) in _refused() and _sha256(ICON) not in _stored()
 
@@ -401,11 +403,12 @@ def _three_icons(market):
 
 def _sync_listings_only(source_id):
     """A sync whose image run has no time, so the next run starts with every image missing."""
-    MarketSyncService(clock=_FrozenAfterStart()).sync(MarketSource.objects.get(pk=source_id), actor=None)
+    media = MarketMediaService(clock=_FrozenAfterStart())
+    MarketSyncService(media=media).sync(MarketSource.objects.get(pk=source_id), actor=None)
 
 
 class _FrozenAfterStart:
-    """A clock past the sync's ceiling from its second reading on: the images get no time."""
+    """A clock past any image run's time from its second reading on: the images get no time."""
 
     def __init__(self):
         self.calls = 0
@@ -467,6 +470,34 @@ def test_a_source_stops_at_its_storage_limit_until_its_images_shrink(
 
     assert len(_stored()) == 2
     assert (stuck.stored, stuck.left) == (0, 1)
+
+
+def test_a_sync_gives_its_image_run_two_minutes(market, market_server, source_id, media_store, monkeypatch):
+    market.publish("weather", "0.1.0")
+    market.set_listing("weather", icon=png_image("weather"))
+    given = []
+    original = MarketMediaService.fetch_missing
+
+    def recording(self, source, seconds):
+        given.append(seconds)
+        return original(self, source, seconds)
+
+    monkeypatch.setattr(MarketMediaService, "fetch_missing", recording)
+
+    run_sync(source_id)
+
+    assert given == [120.0]
+    assert _stored() == {_sha256(png_image("weather"))}
+
+
+def test_the_per_run_limits_are_500_files_and_128_mebibytes():
+    assert (market_media_service.MAX_MEDIA_FILES_PER_RUN, market_media_service.MAX_MEDIA_BYTES_PER_RUN) == (
+        500,
+        128 * 1024 * 1024,
+    )
+    assert market_media_service.MAX_MEDIA_BYTES_PER_SOURCE == 256 * 1024 * 1024
+    assert not hasattr(market_sync_service, "SYNC_CEILING_SECONDS")
+    assert not hasattr(market_sync_service, "MAX_MEDIA_SECONDS_PER_SYNC")
 
 
 def test_icons_are_downloaded_before_screenshots(market, market_server, source_id, media_store, monkeypatch):
@@ -568,8 +599,12 @@ def test_a_programming_error_while_refreshing_images_is_not_swallowed(
 
     monkeypatch.setattr(MarketMediaService, "fetch_missing", broken)
 
-    with pytest.raises(TypeError):
-        superadmin_client.post(f"{SOURCES_URL}{weather_with_images}/sync/")
+    run_sync(weather_with_images)
+
+    # Not one of the failures an image may have: the job records it as an unexpected error.
+    source = MarketSource.objects.get(pk=weather_with_images)
+    assert (source.sync_status, source.sync_error_code) == ("failing", "market_sync_error")
+    assert source.sync_error_message.startswith("An unexpected error stopped this sync (reference ")
 
 
 def test_image_references_the_index_reader_dropped_are_logged_once_per_sync(

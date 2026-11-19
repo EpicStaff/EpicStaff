@@ -645,8 +645,9 @@ def test_several_problems_are_reported_together(manifest_document):
         (b'{"manifest_version": NaN}', "not valid JSON"),
         (b"{", "not valid JSON"),
         (b'{"spa": ' + b"[" * 100_000 + b"]" * 100_000 + b"}", "nests values deeper"),
+        (b'{"manifest_version": 1' + b"0" * 5000 + b"}", "has a number with more digits than a JSON reader accepts"),
     ],
-    ids=["not UTF-8", "not an object", "repeated key", "NaN", "truncated", "nested too deep"],
+    ids=["not UTF-8", "not an object", "repeated key", "NaN", "truncated", "nested too deep", "number too long"],
 )
 def test_parse_manifest_refuses_bytes_that_are_not_one_strict_json_object(raw, message):
     with pytest.raises(PackageProblemsError) as raised:

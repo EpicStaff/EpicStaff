@@ -14,10 +14,19 @@ export type MarketFailureCode =
     | 'market_source_exists'
     | 'market_source_not_found'
     | 'market_private_unsupported'
-    | 'market_rolled_back';
+    | 'market_rolled_back'
+    | 'market_protocol_unsupported'
+    | 'market_over_limit'
+    | 'market_sync_error';
 
 /** `never_synced` until the first sync; then the result of the last one. */
 export type MarketSyncStatus = 'never_synced' | 'ok' | 'failing';
+
+/**
+ * What the source's background sync is doing now, apart from how the last one ended: `queued` waits for the worker,
+ * `running` is reading the market.
+ */
+export type MarketSyncActivity = 'idle' | 'queued' | 'running';
 
 /** Whether anyone may read the market, or only a holder of its read token. */
 export type MarketAccess = 'public' | 'token';
@@ -95,6 +104,19 @@ export interface MarketSourceSync {
     skipped_entry_count: number;
     /** Up to the first 50 of them, for display; `skipped_entry_count` can be higher. */
     skipped_entries: MarketSkippedEntry[];
+    /** Whether a sync is queued or running now; `status` keeps the outcome of the last one meanwhile. */
+    activity: MarketSyncActivity;
+    /** When the schedule syncs the source next; `null` while it is due now. */
+    next_scheduled_at: string | null;
+    /** The scheduled sync is well past due: the scheduler may not be running. */
+    overdue: boolean;
+    /**
+     * The last accepted index has expired: its plugins stay listed, but installs and updates from the source are
+     * refused until a sync brings a current one.
+     */
+    stale: boolean;
+    /** When the last accepted index expires; `null` before the first one. */
+    index_expires_at: string | null;
 }
 
 /** A market the deployment reads plugins from. */

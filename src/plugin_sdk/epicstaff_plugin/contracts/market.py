@@ -253,6 +253,14 @@ def _timestamp_text(value: Any) -> Any:
     return value
 
 
+def _not_a_boolean(value: Any) -> Any:
+    # pydantic matches `true` to `Literal[1]`, even in strict mode, since True == 1 in Python.
+    # JSON keeps booleans apart from numbers, and so does the published schema's `const`.
+    if isinstance(value, bool):
+        raise _rule_error("literal_error", f"Input should be {MARKET_PROTOCOL_VERSION}")
+    return value
+
+
 def _unique(values: list[Any], what: str) -> None:
     seen: set[Any] = set()
     for value in values:
@@ -281,6 +289,8 @@ Timestamp = Annotated[
     BeforeValidator(_timestamp_text),
     Field(json_schema_extra={"pattern": TIMESTAMP_PATTERN}),
 ]
+ProtocolNumber = Annotated[Literal[1], BeforeValidator(_not_a_boolean)]
+"""The `protocol` of each market file: 1, the number itself (not `true`)."""
 Sha256 = Annotated[str, StringConstraints(pattern=SHA256_PATTERN)]
 Sequence = Annotated[int, Field(ge=1, le=MAX_SEQUENCE)]
 Summary = Annotated[
@@ -336,7 +346,7 @@ class MarketDocument(_MarketPart):
 
     model_config = ConfigDict(title="EpicStaff market, protocol 1")
 
-    protocol: Literal[1]
+    protocol: ProtocolNumber
     name: ShortText
     description: LongText | None = None
     homepage: HttpsUrl | None = None
@@ -575,7 +585,7 @@ class MarketIndex(_MarketPart):
 
     model_config = ConfigDict(title="EpicStaff market index, protocol 1")
 
-    protocol: Literal[1]
+    protocol: ProtocolNumber
     market: ShortText = Field(description="The `name` of the market's market.json.")
     generated_at: Timestamp
     expires_at: Timestamp
@@ -644,7 +654,7 @@ class RevocationList(_MarketPart):
 
     model_config = ConfigDict(title="EpicStaff market revocations, protocol 1")
 
-    protocol: Literal[1]
+    protocol: ProtocolNumber
     market: ShortText = Field(
         description=(
             "The `name` of the market's market.json, so the list cannot be replayed onto another "

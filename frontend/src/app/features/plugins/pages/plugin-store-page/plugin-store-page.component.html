@@ -138,6 +138,7 @@
                                         class="store-card__action"
                                         [target]="card.listing"
                                         [installed]="card.listing.installed"
+                                        [blockedReason]="card.listing.index_expired ? expiredTooltip : null"
                                         (installRequested)="install(card.listing)"
                                     />
                                 }
@@ -166,7 +167,7 @@
                                 [routerLink]="marketSourcesUrl"
                                 >Add a market source</a
                             >
-                            and sync it to see its plugins here.
+                            to see its plugins here once it syncs.
                         </p>
                     } @else {
                         <p class="store__empty-subtitle text-body">

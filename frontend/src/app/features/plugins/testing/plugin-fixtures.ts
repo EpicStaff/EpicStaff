@@ -754,7 +754,7 @@ export function buildMarketSourcePreview(overrides: Partial<MarketSourcePreview>
     };
 }
 
-/** A sync that has not run yet. */
+/** A sync that has not run yet, and is not queued or running. */
 export function buildMarketSourceSync(overrides: Partial<MarketSourceSync> = {}): MarketSourceSync {
     return {
         status: 'never_synced',
@@ -765,6 +765,11 @@ export function buildMarketSourceSync(overrides: Partial<MarketSourceSync> = {})
         index_sequence: null,
         skipped_entry_count: 0,
         skipped_entries: [],
+        activity: 'idle',
+        next_scheduled_at: null,
+        overdue: false,
+        stale: false,
+        index_expires_at: null,
         ...overrides,
     };
 }

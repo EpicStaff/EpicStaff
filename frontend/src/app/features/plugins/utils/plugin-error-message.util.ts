@@ -122,13 +122,23 @@ export const PLUGIN_ERROR_MESSAGES: Readonly<Record<PluginErrorCode, string>> = 
     market_rolled_back:
         'The market served older files than the ones EpicStaff already has, so EpicStaff kept the last good copy. ' +
         "This can mean the market's host was tampered with.",
+    // Shown only when the server sends no message of its own (see SERVER_MESSAGE_CODES).
+    market_protocol_unsupported:
+        'The market uses a version of the market protocol this EpicStaff cannot read. Update EpicStaff to read this ' +
+        'market.',
+    // Shown only when the server sends no message of its own (see SERVER_MESSAGE_CODES).
+    market_over_limit:
+        'Checking a market file used more CPU time, memory or time than EpicStaff allows, so EpicStaff stopped it.',
+    // Shown only when the server sends no message of its own (see SERVER_MESSAGE_CODES).
+    market_sync_error: 'An unexpected error stopped the sync. The last good listing is kept.',
 };
 
 /**
  * Codes whose server message is what the UI shows, because it names what only the server knows: the plugin, the
  * versions it compared, the rule a market address breaks, where the market redirected to, which field of a market
  * package differs from its listing, which source and key a market package was judged against, where the plugin of a
- * taken identifier came from, or which market revoked a release and why.
+ * taken identifier came from, which market revoked a release and why, which file uses which market protocol, which
+ * file went over which check limit, or the reference an unexpected sync error is logged under.
  */
 const SERVER_MESSAGE_CODES: ReadonlySet<PluginErrorCode> = new Set<PluginErrorCode>([
     'plugin_suspended',
@@ -141,6 +151,9 @@ const SERVER_MESSAGE_CODES: ReadonlySet<PluginErrorCode> = new Set<PluginErrorCo
     'plugin_bound_to_market',
     'market_release_revoked',
     'market_index_expired',
+    'market_protocol_unsupported',
+    'market_over_limit',
+    'market_sync_error',
 ]);
 
 function isPluginErrorCode(code: unknown): code is PluginErrorCode {

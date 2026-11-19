@@ -1,7 +1,8 @@
-"""Syncing a market source: read its three files, verify them with the pinned keys, store; then
-download the images the listings name that are not stored yet."""
+"""Syncing a market source: download its three files, check that reading them stays within hard
+limits (in a child process), verify them with the pinned keys, store; then download the images
+the listings name that are not stored yet. Runs in the background worker (`MarketSyncJob`)."""
 
-import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from django.db import transaction
@@ -22,8 +23,13 @@ from utils.logger import logger
 from plugins.audit import log_market_sync
 from plugins.development.development_mode import development_mode_on
 from plugins.exceptions import MarketError, source_not_found
-from plugins.market.market_fetcher import MarketFetcher
-from plugins.market.market_media_service import MEDIA_REFRESH_ERRORS, MarketMediaService
+from plugins.market.market_fetcher import FetchedMarketFile, FetchedMarketFiles, MarketFetcher
+from plugins.market.market_isolated_check import IsolatedMarketCheck
+from plugins.market.market_media_service import (
+    MAX_MEDIA_SECONDS_PER_RUN,
+    MEDIA_REFRESH_ERRORS,
+    MarketMediaService,
+)
 from plugins.market.market_url import MarketUrl
 from plugins.models import (
     MarketFailureCode,
@@ -34,11 +40,10 @@ from plugins.models import (
 )
 from plugins.models.market import MAX_SYNC_ERROR_MESSAGE_LENGTH
 
-# A sync answers within this, counted from its start, so the request stays under the 60 seconds
-# nginx waits for `/api/` by default: the three files take at most OPERATION_DEADLINE_SECONDS,
-# and the images get what is left, at most MAX_MEDIA_SECONDS_PER_SYNC.
-SYNC_CEILING_SECONDS = 50.0
-MAX_MEDIA_SECONDS_PER_SYNC = 10.0
+# What started a sync, as the log line says: the schedule, or a SuperAdmin's Sync now (or the
+# addition of the source).
+SYNC_TRIGGER_SCHEDULED = "scheduled"
+SYNC_TRIGGER_REQUESTED = "requested"
 
 
 @dataclass(frozen=True)
@@ -61,18 +66,21 @@ class AcceptedMarket:
 class MarketSyncService:
     """Replace a source's listings with what its market publishes now, if it all verifies.
 
-    Takes no request, so a periodic job can run it as well as the SuperAdmin's Sync now.
+    Takes no request: the background job (`MarketSyncJob`) runs it, for the schedule and for a
+    SuperAdmin's Sync now alike.
 
     Args:
         media: Downloads the listings' images after a good sync.
-        clock: What `SYNC_CEILING_SECONDS` is counted on.
+        check: Checks that reading the files stays within hard limits before they are read here.
     """
 
-    def __init__(self, media: MarketMediaService | None = None, clock=time.monotonic):
+    def __init__(
+        self, media: MarketMediaService | None = None, check: IsolatedMarketCheck | None = None
+    ):
         self._media = media or MarketMediaService()
-        self._clock = clock
+        self._check = check or IsolatedMarketCheck()
 
-    def sync(self, source: MarketSource, actor) -> None:
+    def sync(self, source: MarketSource, actor, trigger: str = SYNC_TRIGGER_SCHEDULED) -> None:
         """Sync `source` and record the outcome on it.
 
         Every file must verify with a pinned key (a key `market.json` lists but the source has
@@ -86,55 +94,57 @@ class MarketSyncService:
         market's host could otherwise serve an older, still validly signed file that brings
         back a version the market withdrew since. The same sequence is accepted: the same file
         served again.
+        Before any file is read here, the same reading runs in a child process with hard CPU,
+        memory and time limits (`IsolatedMarketCheck`); a file over a limit is refused
+        (`market_over_limit`) without ever being parsed in this process.
         Any failure is recorded as the source's `failing` status and code, its listings and
         last good files untouched; it is not raised. The network reads happen before any
         transaction, so a slow market holds no lock.
-        After a good sync, the images the listings name that are not stored yet are downloaded
-        in the time left (`MarketMediaService.fetch_missing`), and the images no listing names
-        any more are deleted. An image that fails never fails the sync.
+        After a good sync, the images the listings name that are not stored yet are downloaded,
+        for at most `MAX_MEDIA_SECONDS_PER_RUN` (`MarketMediaService.fetch_missing`), and the
+        images no listing names any more are deleted. An image that fails never fails the sync.
+
+        Args:
+            actor: Who to log; None (the system) for the background job.
+            trigger: `scheduled` or `requested`, for the log.
 
         Raises:
             MarketError: `market_source_not_found`: the source was removed during the sync.
         """
-        started = self._clock()
         attempted_at = timezone.now()
         try:
             accepted = self._fetch_and_verify(source)
         except MarketError as failure:
-            self._record_failure(source, failure, attempted_at, actor)
+            self.record_failure(source.pk, failure, attempted_at, actor, trigger)
             return
         try:
-            self._record_success(source, accepted, attempted_at, actor)
+            self._record_success(source, accepted, attempted_at, actor, trigger)
         except MarketError as failure:
             # Only a rollback is a refused sync; a source removed meanwhile is raised.
             if failure.failure_code != MarketFailureCode.ROLLED_BACK:
                 raise
-            self._record_failure(source, failure, attempted_at, actor)
+            self.record_failure(source.pk, failure, attempted_at, actor, trigger)
             return
-        self._refresh_media(source, started)
+        self._refresh_media(source)
 
-    def _refresh_media(self, source: MarketSource, started: float) -> None:
-        seconds = min(MAX_MEDIA_SECONDS_PER_SYNC, SYNC_CEILING_SECONDS - (self._clock() - started))
+    def _refresh_media(self, source: MarketSource) -> None:
         # The listings are committed and the sync is recorded as good: an image is extra, so a
-        # failure of the bucket, the database or the source's address must not turn the answer
-        # into an error. What was not downloaded is tried again by the next sync; cleanup runs
-        # whether the downloads failed or not.
-        if seconds > 0:
-            try:
-                run = self._media.fetch_missing(source, seconds)
-            except MEDIA_REFRESH_ERRORS:
-                logger.exception(
-                    "Market source {}: downloading the listings' images failed", source.pk
+        # failure of the bucket, the database or the source's address must not fail the sync.
+        # What was not downloaded is tried again by the next sync; cleanup runs whether the
+        # downloads failed or not.
+        try:
+            run = self._media.fetch_missing(source, MAX_MEDIA_SECONDS_PER_RUN)
+        except MEDIA_REFRESH_ERRORS:
+            logger.exception("Market source {}: downloading the listings' images failed", source.pk)
+        else:
+            if run.stored or run.refused or run.left:
+                logger.info(
+                    "Market source {}: {} images stored, {} refused, {} left for the next sync",
+                    source.pk,
+                    run.stored,
+                    run.refused,
+                    run.left,
                 )
-            else:
-                if run.stored or run.refused or run.left:
-                    logger.info(
-                        "Market source {}: {} images stored, {} refused, {} left for the next sync",
-                        source.pk,
-                        run.stored,
-                        run.refused,
-                        run.left,
-                    )
         try:
             self._media.collect_unreferenced()
         except MEDIA_REFRESH_ERRORS:
@@ -149,17 +159,21 @@ class MarketSyncService:
             for key in source.keys.filter(status=MarketSourceKeyStatus.PINNED)
         ]
         with MarketFetcher() as fetcher:
-            market = _verified(fetcher, url, "market", pinned_keys).document
-            return verify_index_and_revocations(fetcher, url, market, pinned_keys)
+            files = fetch_market_files(fetcher, url, ("market", "index", "revocations"))
+        self._check.check(files, pinned_keys)
+        market = _verified(files["market"], "market", pinned_keys).document
+        return verify_market_files(files, market, pinned_keys)
 
-    def _record_success(self, source: MarketSource, accepted: AcceptedMarket, attempted_at, actor):
+    def _record_success(
+        self, source: MarketSource, accepted: AcceptedMarket, attempted_at, actor, trigger: str
+    ):
         with transaction.atomic():
             locked = MarketSource.objects.select_for_update().filter(pk=source.pk).first()
             if locked is None:
                 raise source_not_found()
             # Compared under the lock, so two syncs cannot each pass against the same old value.
             # `locked.revocations_sequence` is the last list accepted, not the one the index
-            # names (`MarketIndex.revocations_sequence`, checked by verify_index_and_revocations).
+            # names (`MarketIndex.revocations_sequence`, checked by verify_market_files).
             _assert_not_rolled_back("index.json", accepted.index.sequence, locked.index_sequence)
             _assert_not_rolled_back(
                 "revocations.json", accepted.revocations.sequence, locked.revocations_sequence
@@ -200,6 +214,7 @@ class MarketSyncService:
         log_market_sync(
             actor,
             source_id=source.pk,
+            trigger=trigger,
             index_sequence=accepted.index.sequence,
             listings=len(accepted.index.plugins),
             skipped_entry_count=accepted.skipped_entry_count,
@@ -215,9 +230,22 @@ class MarketSyncService:
                 accepted.dropped_image_count,
             )
 
-    def _record_failure(self, source: MarketSource, failure: MarketError, attempted_at, actor):
+    def record_failure(
+        self,
+        source_id: int,
+        failure: MarketError,
+        attempted_at,
+        actor,
+        trigger: str = SYNC_TRIGGER_SCHEDULED,
+    ) -> None:
+        """Record `failure` as the outcome of the sync attempted at `attempted_at`: `failing`,
+        with its code and message; the listings and the last good files stay.
+
+        Raises:
+            MarketError: `market_source_not_found`: the source is gone.
+        """
         message = failure.describe()[:MAX_SYNC_ERROR_MESSAGE_LENGTH]
-        updated = MarketSource.objects.filter(pk=source.pk).update(
+        updated = MarketSource.objects.filter(pk=source_id).update(
             sync_status=MarketSyncStatus.FAILING,
             last_sync_attempt_at=attempted_at,
             sync_error_code=failure.failure_code,
@@ -226,28 +254,44 @@ class MarketSyncService:
         if not updated:
             raise source_not_found()
         log_market_sync(
-            actor, source_id=source.pk, failure_code=failure.failure_code, failure_message=message
+            actor,
+            source_id=source_id,
+            trigger=trigger,
+            failure_code=failure.failure_code,
+            failure_message=message,
         )
 
 
-def verify_index_and_revocations(
-    fetcher: MarketFetcher, url: MarketUrl, market: MarketDocument, pinned_keys: list[PublicKey]
-) -> AcceptedMarket:
-    """Read index.json and revocations.json with `fetcher`, verify each with `pinned_keys`, and
-    check them against `market` (already verified) and against each other.
+def fetch_market_files(
+    fetcher: MarketFetcher, url: MarketUrl, kinds: Iterable[MarketFileKind]
+) -> FetchedMarketFiles:
+    """Download the market's files of `kinds` and their signatures, in that order; nothing is
+    verified or parsed.
 
-    A sync and the addition of a source verify these two files alike. An index entry this
+    Raises:
+        MarketError: `market_unreachable` or `market_file_too_large`.
+    """
+    return {kind: fetcher.fetch_market_file(url, MARKET_FILES[kind]) for kind in kinds}
+
+
+def verify_market_files(
+    files: FetchedMarketFiles, market: MarketDocument, pinned_keys: list[PublicKey]
+) -> AcceptedMarket:
+    """Verify the fetched index.json and revocations.json with `pinned_keys`, and check them
+    against `market` (already verified) and against each other.
+
+    A sync and the addition of a source verify these two files alike, each after
+    `IsolatedMarketCheck` showed reading them stays within its limits. An index entry this
     EpicStaff cannot read is left out (`AcceptedMarket.skipped_entries`), not refused.
 
     Raises:
-        MarketError: `market_unreachable`, `market_file_too_large`, `market_invalid` (also
-            either file naming another market than `market`), `market_signature_invalid`, or
-            `market_rolled_back`: the revocations.json served is older than the one the index
-            names (`MarketIndex.revocations_sequence`), an old list served next to a current
-            index.
+        MarketError: `market_invalid` (also either file naming another market than `market`),
+            `market_signature_invalid`, `market_protocol_unsupported`, or `market_rolled_back`:
+            the revocations.json served is older than the one the index names
+            (`MarketIndex.revocations_sequence`), an old list served next to a current index.
     """
-    verified_index = _verified(fetcher, url, "index", pinned_keys)
-    revocations = _verified(fetcher, url, "revocations", pinned_keys).document
+    verified_index = _verified(files["index"], "index", pinned_keys)
+    revocations = _verified(files["revocations"], "revocations", pinned_keys).document
     index = verified_index.document
     for file_name, kind, named in (
         ("index.json", "index", index.market),
@@ -289,10 +333,9 @@ def _assert_not_rolled_back(file_name: str, sequence: int, accepted_sequence: in
 
 
 def _verified(
-    fetcher: MarketFetcher, url: MarketUrl, kind: MarketFileKind, pinned_keys: list[PublicKey]
+    fetched: FetchedMarketFile, kind: MarketFileKind, pinned_keys: list[PublicKey]
 ) -> Verified:
-    raw, signature = fetcher.fetch_market_file(url, MARKET_FILES[kind])
     try:
-        return read_market_file(kind, raw, signature, pinned_keys)
+        return read_market_file(kind, fetched.raw, fetched.signature, pinned_keys)
     except MarketFileError as error:
         raise MarketError.from_market_file_error(error) from None

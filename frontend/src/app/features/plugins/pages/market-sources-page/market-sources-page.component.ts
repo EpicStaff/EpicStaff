@@ -1,4 +1,5 @@
 import { DatePipe } from '@angular/common';
+import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatTooltip } from '@angular/material/tooltip';
@@ -13,16 +14,38 @@ import {
 } from '@shared/components';
 import { TooltipOnOverflowDirective } from '@shared/directives';
 import { escapeHtml, getRelativeTime } from '@shared/utils';
-import { filter, finalize, switchMap } from 'rxjs';
+import {
+    catchError,
+    defer,
+    EMPTY,
+    exhaustMap,
+    filter,
+    finalize,
+    interval,
+    map,
+    Observable,
+    Subject,
+    switchMap,
+    takeUntil,
+    takeWhile,
+    timer,
+} from 'rxjs';
 
 import { ToastService } from '../../../../services/notifications';
 import { MarketSkippedEntriesComponent } from '../../components/market-skipped-entries/market-skipped-entries.component';
 import { PluginBadgeComponent } from '../../components/plugin-badge/plugin-badge.component';
-import { MarketSkippedEntry, MarketSource, MarketSourceSync, MarketSyncStatus } from '../../models/market.model';
+import {
+    MarketSkippedEntry,
+    MarketSource,
+    MarketSourceSync,
+    MarketSyncActivity,
+    MarketSyncStatus,
+} from '../../models/market.model';
 import { MarketSourcesApiService } from '../../services/market-sources-api.service';
 import { PluginDialogsService } from '../../services/plugin-dialogs.service';
 import { PluginBadgeTone } from '../../utils/plugin-display.util';
 import { pluginErrorMessage, toPluginErrorView } from '../../utils/plugin-error-message.util';
+import { MarketSourceBoard } from './market-source-board';
 
 const SYNC_STATUS_LABELS: Readonly<Record<MarketSyncStatus, string>> = {
     never_synced: 'Never synced',
@@ -35,6 +58,29 @@ const SYNC_STATUS_TONES: Readonly<Record<MarketSyncStatus, PluginBadgeTone>> = {
     ok: 'success',
     failing: 'danger',
 };
+
+/** What a source shows while its sync is under way; nothing while idle. */
+const SYNC_ACTIVITY_LABELS: Readonly<Record<MarketSyncActivity, string | null>> = {
+    idle: null,
+    queued: 'Waiting to sync',
+    running: 'Syncing…',
+};
+
+/** How often a source whose sync is queued or running is read again. */
+const SYNC_POLL_INTERVAL_MS = 3_000;
+/** How long the page reads the list for, from the last sync it asked for, before it says to refresh later. */
+const SYNC_POLL_LIMIT_MS = 10 * 60_000;
+/** How often "Next sync in N min" counts down. */
+const CLOCK_TICK_MS = 60_000;
+/**
+ * A scheduled sync this late, with nothing queued, means the scheduler or the worker is not running: the server's own
+ * rule for `sync.overdue`, applied here too so the text turns overdue without a new read.
+ */
+const OVERDUE_AFTER_MS = 15 * 60_000;
+
+const SYNC_UNDER_WAY_TOOLTIP = 'A sync of this source is already under way';
+/** The manager service starts the scheduled syncs; a sync long past due usually means it is not running. */
+const OVERDUE_TOOLTIP = 'The scheduled sync is late. Check that the manager service is running.';
 
 const COLUMNS: AppTableColumnDef[] = [
     { key: 'market', label: 'Market', width: 'minmax(220px, 2fr)' },
@@ -51,12 +97,20 @@ interface SourceEntry {
     url: string;
     statusLabel: string;
     statusTone: PluginBadgeTone;
+    /** "Waiting to sync" or "Syncing…" while a sync is queued or running; `null` while idle. */
+    activityLabel: string | null;
+    /** When the last accepted index expired, while it has; `null` while it is current. */
+    staleSince: string | null;
     /** Why the last sync failed, while the source is failing. */
     failure: string | null;
     lastAttemptAt: string | null;
     lastAttempt: string | null;
     /** When the last good sync was, shown while the source is failing. */
     lastSuccess: string | null;
+    /** When the schedule syncs next, or that it is overdue; `null` while a sync is under way. */
+    nextSync: string | null;
+    /** The scheduled sync is well past due: the scheduler may not be running. */
+    isOverdue: boolean;
     listingCount: number;
     /** What the last good sync left out of the index; still true while the source is failing. */
     skippedEntryCount: number;
@@ -64,8 +118,14 @@ interface SourceEntry {
 }
 
 /**
- * `/workspace/plugin-market/sources`: the markets the deployment reads plugins from, how their last sync went, and
- * Add source, Sync now and Remove. SuperAdmin only.
+ * `/workspace/plugin-market/sources`: the markets the deployment reads plugins from, how their last sync went, whether
+ * one is under way, when the next is due and whether a source's listing has expired, and Add source, Sync now and
+ * Remove. SuperAdmin only.
+ *
+ * A background worker syncs the sources, on a schedule or when asked. While any source's sync is queued or running the
+ * page reads the list again every few seconds, until none is, the page is left, or ten minutes pass from the last sync
+ * the page asked for. A toast says how each sync the page asked for (Sync now, Add source) ended, or that it is still
+ * under way when the page stops reading; each row's live region says how a scheduled one ended.
  */
 @Component({
     selector: 'app-market-sources-page',
@@ -84,7 +144,6 @@ interface SourceEntry {
     styleUrl: './market-sources-page.component.scss',
 })
 export class MarketSourcesPageComponent implements OnInit {
-    protected readonly sources = signal<MarketSource[]>([]);
     protected readonly isLoading = signal(true);
     protected readonly loadError = signal<string | null>(null);
     protected readonly countLabel = computed(() => {
@@ -93,33 +152,55 @@ export class MarketSourcesPageComponent implements OnInit {
     });
     protected readonly rows = computed<TableRow[]>(() => this.sources().map((source) => ({ id: source.id })));
     private readonly busyIds = signal<ReadonlySet<number>>(new Set());
-    private readonly entriesById = computed(
-        () => new Map(this.sources().map((source) => [source.id, toEntry(source)] as const))
-    );
+    /** Moves on every minute, so the next sync counts down and turns due or overdue without a new read. */
+    private readonly now = signal(Date.now());
+    private readonly entriesById = computed(() => {
+        const now = this.now();
+        return new Map(this.sources().map((source) => [source.id, toEntry(source, now)] as const));
+    });
+    private readonly hasSyncUnderWay = computed(() => this.sources().some((source) => source.sync.activity !== 'idle'));
 
     protected readonly columns = COLUMNS;
+    protected readonly overdueTooltip = OVERDUE_TOOLTIP;
 
+    private readonly board = new MarketSourceBoard();
+    private readonly sources = this.board.sources;
     private readonly api = inject(MarketSourcesApiService);
     private readonly dialogs = inject(PluginDialogsService);
     private readonly confirmation = inject(ConfirmationDialogService);
     private readonly toast = inject(ToastService);
     private readonly destroyRef = inject(DestroyRef);
+    /** The syncs this page asked for and has not said the end of yet. */
+    private readonly requestedIds = new Set<number>();
+    /** (Re)starts reading the list; the ten minutes count from here. */
+    private readonly pollStarts = new Subject<void>();
+    /** Stops reading the list after a refusal that will not change by itself. */
+    private readonly pollStops = new Subject<void>();
+    private isPolling = false;
 
     ngOnInit(): void {
+        interval(CLOCK_TICK_MS)
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe(() => this.now.set(Date.now()));
+        this.pollStarts
+            .pipe(
+                switchMap(() => this.pollList()),
+                takeUntilDestroyed(this.destroyRef)
+            )
+            .subscribe();
         this.load();
     }
 
     protected load(): void {
         this.isLoading.set(true);
         this.loadError.set(null);
-        this.api
-            .listSources()
+        this.readList()
             .pipe(
                 finalize(() => this.isLoading.set(false)),
                 takeUntilDestroyed(this.destroyRef)
             )
             .subscribe({
-                next: (sources) => this.sources.set(sources),
+                next: () => this.afterChange(),
                 error: (error: unknown) =>
                     this.loadError.set(toPluginErrorView(error, "Couldn't load the market sources.").message),
             });
@@ -131,6 +212,16 @@ export class MarketSourcesPageComponent implements OnInit {
 
     protected isBusy(entry: SourceEntry): boolean {
         return this.busyIds().has(entry.id);
+    }
+
+    /** A second sync waits until the one under way ends. */
+    protected canSync(entry: SourceEntry): boolean {
+        return !this.isBusy(entry) && entry.activityLabel === null;
+    }
+
+    /** Says why Sync now waits while a sync is under way; else none (its label shows). */
+    protected syncTooltip(entry: SourceEntry): string | undefined {
+        return entry.activityLabel === null ? undefined : SYNC_UNDER_WAY_TOOLTIP;
     }
 
     protected syncLabel(entry: SourceEntry): string {
@@ -149,14 +240,17 @@ export class MarketSourcesPageComponent implements OnInit {
                 takeUntilDestroyed(this.destroyRef)
             )
             .subscribe((source) => {
-                this.insertSource(source);
-                this.toast.success(`${source.name} is added. Sync it to list its plugins in the Store.`);
+                this.board.applySource(this.board.stamp(), source);
+                this.toast.success(
+                    `${source.name} is added and syncing now. Its plugins show in the Store once it ends.`
+                );
+                this.followRequested(source.id);
             });
     }
 
-    /** A market that fails still answers with the source, now failing: the row shows why. */
+    /** Queues a sync; the page reads the list until it ends and then says how. */
     protected syncSource(entry: SourceEntry): void {
-        if (this.isBusy(entry)) return;
+        if (!this.canSync(entry)) return;
         this.setBusy(entry.id, true);
         this.api
             .syncSource(entry.id)
@@ -166,13 +260,8 @@ export class MarketSourcesPageComponent implements OnInit {
             )
             .subscribe({
                 next: (source) => {
-                    this.replaceSource(source);
-                    const synced = toEntry(source);
-                    if (synced.failure !== null) {
-                        this.toast.warning(`Couldn't sync ${source.name}: ${synced.failure}`);
-                    } else {
-                        this.toast.success(`${source.name} is synced: ${pluralPlugins(source.listing_count)} listed.`);
-                    }
+                    this.board.applySource(this.board.stamp(), source);
+                    this.followRequested(source.id);
                 },
                 error: (error: unknown) => {
                     this.toast.error(toPluginErrorView(error, "Couldn't sync the market.").message);
@@ -204,7 +293,8 @@ export class MarketSourcesPageComponent implements OnInit {
             )
             .subscribe({
                 next: () => {
-                    this.sources.update((sources) => sources.filter((source) => source.id !== entry.id));
+                    this.requestedIds.delete(entry.id);
+                    this.board.applyRemoved(this.board.stamp(), entry.id);
                     this.toast.success(`${entry.name} is removed.`);
                 },
                 error: (error: unknown) => {
@@ -214,16 +304,89 @@ export class MarketSourcesPageComponent implements OnInit {
             });
     }
 
-    /** Where the server would list it: by name, ignoring case. */
-    private insertSource(added: MarketSource): void {
-        this.sources.update((sources) => {
-            const index = sources.findIndex((source) => compareByName(source, added) > 0);
-            return index === -1 ? [...sources, added] : [...sources.slice(0, index), added, ...sources.slice(index)];
+    /** Reads the whole list, stamped when asked for, so an older answer never overwrites a newer one. */
+    private readList(): Observable<void> {
+        return defer(() => {
+            const stamp = this.board.stamp();
+            return this.api.listSources().pipe(map((sources) => this.board.applyList(stamp, sources)));
         });
     }
 
-    private replaceSource(updated: MarketSource): void {
-        this.sources.update((sources) => sources.map((source) => (source.id === updated.id ? updated : source)));
+    /**
+     * Reads the list every few seconds while a sync is under way. A failed read the server or the network may recover
+     * from is tried again at the next one; any other stops the reading with one toast.
+     */
+    private pollList(): Observable<void> {
+        return defer(() => {
+            this.isPolling = true;
+            return timer(SYNC_POLL_INTERVAL_MS, SYNC_POLL_INTERVAL_MS);
+        }).pipe(
+            takeWhile(() => this.hasSyncUnderWay()),
+            exhaustMap(() =>
+                this.readList().pipe(
+                    catchError((error: unknown) => {
+                        if (!isTransient(error)) {
+                            this.toast.error(
+                                toPluginErrorView(error, "Couldn't check how the syncs are going.").message
+                            );
+                            this.pollStops.next();
+                        }
+                        return EMPTY;
+                    })
+                )
+            ),
+            map(() => this.afterChange()),
+            takeUntil(timer(SYNC_POLL_LIMIT_MS).pipe(map(() => this.sayStillUnderWay()))),
+            takeUntil(this.pollStops),
+            finalize(() => (this.isPolling = false))
+        );
+    }
+
+    /** A sync the page asked for: its end gets a toast, and the ten minutes start again. */
+    private followRequested(sourceId: number): void {
+        this.requestedIds.add(sourceId);
+        this.afterChange(true);
+    }
+
+    /**
+     * Says how each sync the page asked for ended, and reads the list while a sync is under way: from now on when
+     * `restartPolling`, else on from where the reading is.
+     */
+    private afterChange(restartPolling = false): void {
+        for (const sourceId of [...this.requestedIds]) {
+            const source = this.sources().find((listed) => listed.id === sourceId);
+            if (source?.sync.activity === 'idle') this.announceOutcome(source);
+            if (!source || source.sync.activity === 'idle') this.requestedIds.delete(sourceId);
+        }
+        if (this.hasSyncUnderWay() && (restartPolling || !this.isPolling)) this.pollStarts.next();
+    }
+
+    /** A market that fails leaves the source failing, not an HTTP error: the row and the toast say why. */
+    private announceOutcome(source: MarketSource): void {
+        const failure = storedFailureOf(source);
+        if (failure !== null) {
+            this.toast.warning(`Couldn't sync ${source.name}: ${failure}`);
+        } else {
+            this.toast.success(`${source.name} is synced: ${pluralPlugins(source.listing_count)} listed.`);
+        }
+    }
+
+    /** The page stops reading: one toast for the syncs it asked for that are still under way. */
+    private sayStillUnderWay(): void {
+        const underWay = this.sources().filter(
+            (source) => this.requestedIds.has(source.id) && source.sync.activity !== 'idle'
+        );
+        this.requestedIds.clear();
+        if (underWay.length === 1) {
+            const [source] = underWay;
+            const state =
+                source.sync.activity === 'queued' ? 'is still waiting for the background worker' : 'is still syncing';
+            this.toast.info(`${source.name} ${state}. Refresh the page later to see how the sync ended.`);
+        } else if (underWay.length > 1) {
+            this.toast.info(
+                `${underWay.length} sources are still syncing. Refresh the page later to see how their syncs ended.`
+            );
+        }
     }
 
     private setBusy(sourceId: number, busy: boolean): void {
@@ -236,19 +399,25 @@ export class MarketSourcesPageComponent implements OnInit {
     }
 }
 
-function toEntry(source: MarketSource): SourceEntry {
+function toEntry(source: MarketSource, now: number): SourceEntry {
     const { sync } = source;
     const isFailing = sync.status === 'failing';
+    const isOverdue = isScheduleOverdue(sync, now);
     return {
         id: source.id,
         name: source.name,
         url: source.url,
         statusLabel: SYNC_STATUS_LABELS[sync.status],
         statusTone: SYNC_STATUS_TONES[sync.status],
-        failure: isFailing ? storedFailureText(sync) : null,
+        activityLabel: SYNC_ACTIVITY_LABELS[sync.activity],
+        // `stale` is the server's own "expired by now"; it is never true without an expiry.
+        staleSince: sync.stale ? sync.index_expires_at : null,
+        failure: storedFailureOf(source),
         lastAttemptAt: sync.last_attempt_at,
         lastAttempt: sync.last_attempt_at ? getRelativeTime(sync.last_attempt_at) : null,
         lastSuccess: isFailing ? lastSuccessText(sync.last_success_at) : null,
+        nextSync: isOverdue ? 'Scheduled sync overdue' : nextSyncText(sync, now),
+        isOverdue,
         listingCount: source.listing_count,
         skippedEntryCount: sync.skipped_entry_count,
         skippedEntries: sync.skipped_entries,
@@ -256,19 +425,44 @@ function toEntry(source: MarketSource): SourceEntry {
 }
 
 /**
- * The server's own detail of a stored failure is the only record of what went wrong (the key that signed after a
- * rotation, the fields that are invalid), so it comes first; the code's text when there is none.
+ * Why the last sync failed, while the source is failing. The server's own detail of a stored failure is the only record
+ * of what went wrong (the key that signed after a rotation, the fields that are invalid), so it comes first; the code's
+ * text when there is none.
  */
-function storedFailureText(sync: MarketSourceSync): string {
+function storedFailureOf(source: MarketSource): string | null {
+    const { sync } = source;
+    if (sync.status !== 'failing') return null;
     return sync.error_message || pluginErrorMessage(sync.error_code, null, 'The last sync failed.');
-}
-
-function compareByName(first: MarketSource, second: MarketSource): number {
-    return first.name.toLowerCase().localeCompare(second.name.toLowerCase());
 }
 
 function lastSuccessText(lastSuccessAt: string | null): string {
     return lastSuccessAt ? `Last good sync ${getRelativeTime(lastSuccessAt)}` : 'No good sync yet';
+}
+
+/** Overdue only while nothing is queued or running: then a sync is under way after all. */
+function isScheduleOverdue(sync: MarketSourceSync, now: number): boolean {
+    if (sync.activity !== 'idle') return false;
+    if (sync.overdue) return true;
+    if (!sync.next_scheduled_at) return false;
+    return now - new Date(sync.next_scheduled_at).getTime() > OVERDUE_AFTER_MS;
+}
+
+/** When the schedule syncs next, while no sync is under way; a source with no time set is due now. */
+function nextSyncText(sync: MarketSourceSync, now: number): string | null {
+    if (sync.activity !== 'idle') return null;
+    if (!sync.next_scheduled_at) return 'Next sync due now';
+    const minutes = Math.ceil((new Date(sync.next_scheduled_at).getTime() - now) / 60_000);
+    if (Number.isNaN(minutes)) return null;
+    if (minutes <= 0) return 'Next sync due now';
+    if (minutes < 60) return `Next sync in ${minutes} min`;
+    const hours = Math.floor(minutes / 60);
+    const rest = minutes % 60;
+    return `Next sync in ${hours} h${rest > 0 ? ` ${rest} min` : ''}`;
+}
+
+/** No answer, or a server error: the next read may succeed. Any other refusal will not change by itself. */
+function isTransient(error: unknown): boolean {
+    return error instanceof HttpErrorResponse && (error.status === 0 || error.status >= 500);
 }
 
 function pluralPlugins(count: number): string {

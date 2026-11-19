@@ -13,6 +13,7 @@ from tests.plugins_tests.market_helpers import (  # noqa: F401
     market,
     market_key,
     market_server,
+    run_sync,
 )
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("plugins_enabled")]
@@ -86,17 +87,19 @@ def test_a_sync_logs_its_outcome_and_a_refused_one_as_a_warning(
     superadmin_client, superadmin_user, market_server, market_key, log_messages
 ):
     source_id = _add(superadmin_client, market_key)
-    superadmin_client.post(f"{SOURCES_URL}{source_id}/sync/")
+    run_sync(source_id)
     market_server.answers["index.json"] = httpx.Response(503)
 
-    superadmin_client.post(f"{SOURCES_URL}{source_id}/sync/")
+    run_sync(source_id, requested_by=superadmin_user.pk)
 
+    # The background job syncs as the system; who asked is on the sync_requested line.
     assert _lines(log_messages, "plugins.market.synced") == [
-        f"plugins.market.synced {_actor(superadmin_user)} source={source_id} index_sequence=1 listings=0 "
-        "skipped_entry_count=0"
+        f"plugins.market.synced actor=system (id None) source={source_id} trigger=scheduled index_sequence=1 "
+        "listings=0 skipped_entry_count=0"
     ]
     assert _lines(log_messages, "plugins.market.sync_failed") == [
-        f"plugins.market.sync_failed {_actor(superadmin_user)} source={source_id} code=market_unreachable",
+        f"plugins.market.sync_failed actor=system (id None) source={source_id} trigger=requested "
+        "code=market_unreachable",
         f"plugins.market.sync_failed source={source_id} message={MARKET_URL}index.json answered HTTP 503 instead of 200.",
     ]
 
@@ -114,13 +117,13 @@ def test_a_sync_logs_the_total_of_skipped_index_entries_not_only_the_detailed_on
 
     market.republish_unreadable_index(add_sixty_plugins_for_a_newer_hook_api)
 
-    superadmin_client.post(f"{SOURCES_URL}{source_id}/sync/")
+    run_sync(source_id)
 
     sequence = json.loads(market.read("index.json"))["sequence"]
     lines = _lines(log_messages, "plugins.market.synced")
     assert lines == [
-        f"plugins.market.synced {_actor(superadmin_user)} source={source_id} index_sequence={sequence} "
-        "listings=1 skipped_entry_count=60"
+        f"plugins.market.synced actor=system (id None) source={source_id} trigger=scheduled "
+        f"index_sequence={sequence} listings=1 skipped_entry_count=60"
     ]
     assert all(len(line) <= MAX_MESSAGE_LENGTH for line in lines)
 
@@ -129,7 +132,7 @@ def test_no_market_file_content_is_logged(superadmin_client, market_server, mark
     source_id = _add(superadmin_client, market_key)
     market.publish("weather", "0.1.0")
 
-    superadmin_client.post(f"{SOURCES_URL}{source_id}/sync/")
+    run_sync(source_id)
 
     assert not [message for message in log_messages if "Forecasts for the places" in message or "signing_keys" in message]
 
@@ -181,10 +184,24 @@ def test_a_sync_that_brings_a_new_market_name_logs_the_old_and_the_new(
     market.republish("market", rename)
     market.republish("index", lambda index: index.update(market="Renamed market"))
     market.republish("revocations", lambda revocations: revocations.update(market="Renamed market"))
-    superadmin_client.post(f"{SOURCES_URL}{source_id}/sync/")
+    run_sync(source_id)
 
     assert _lines(log_messages, "plugins.market.renamed") == [
         f"plugins.market.renamed source={source_id} from='Example market' to='Renamed market'"
+    ]
+
+
+def test_sync_now_names_the_superadmin_and_whether_it_queued_a_sync(
+    superadmin_client, superadmin_user, market_server, market_key, log_messages
+):
+    source_id = _add(superadmin_client, market_key)
+
+    superadmin_client.post(f"{SOURCES_URL}{source_id}/sync/")
+
+    # Adding queued the first sync, so the click found it queued.
+    assert _lines(log_messages, "plugins.market.sync_requested") == [
+        f"plugins.market.sync_requested {_actor(superadmin_user)} source={source_id} queued=true",
+        f"plugins.market.sync_requested {_actor(superadmin_user)} source={source_id} queued=false",
     ]
 
 
@@ -198,7 +215,8 @@ PACKAGES_URL = "/api/admin/plugins/packages/"
 def weather_listed(superadmin_client, market_server, market, market_key):
     source_id = _add(superadmin_client, market_key)
     market.publish("weather", "0.1.0")
-    assert superadmin_client.post(f"{SOURCES_URL}{source_id}/sync/").json()["sync"]["status"] == "ok"
+    run_sync(source_id)
+    assert superadmin_client.get(f"{SOURCES_URL}{source_id}/").json()["sync"]["status"] == "ok"
     return source_id
 
 
@@ -274,7 +292,8 @@ def test_an_update_names_the_version_it_upgrades_and_a_refused_one_its_code(
     with django_capture_on_commit_callbacks(execute=True):
         superadmin_client.post(f"{PACKAGES_URL}{review['id']}/approve/", {}, format="json")
     market.publish("weather", "0.2.0")
-    assert superadmin_client.post(f"{SOURCES_URL}{weather_listed}/sync/").json()["sync"]["status"] == "ok"
+    run_sync(weather_listed)
+    assert superadmin_client.get(f"{SOURCES_URL}{weather_listed}/").json()["sync"]["status"] == "ok"
 
     update = _install(superadmin_client, weather_listed, version="0.2.0").json()
     _install(superadmin_client, weather_listed, version="0.1.0")

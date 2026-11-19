@@ -22,14 +22,19 @@ export class MarketSourcesApiService {
         return this.http.get<MarketSource[]>(this.baseUrl);
     }
 
+    /** One source as it is now: how its sync is going is `sync.activity`. 404 `market_source_not_found` once removed. */
+    getSource(sourceId: number): Observable<MarketSource> {
+        return this.http.get<MarketSource>(this.sourceUrl(sourceId));
+    }
+
     /** Reads the market at `url` and says who it is and which key signed it. Saves nothing. */
     previewSource(url: string): Observable<MarketSourcePreview> {
         return this.http.post<MarketSourcePreview>(`${this.baseUrl}preview/`, { url });
     }
 
     /**
-     * Adds the market, pinning the previewed key; answers 201 with the source. 409 `market_key_changed` when the market
-     * no longer signs with that key.
+     * Adds the market, pinning the previewed key, and queues its first sync; answers 201 with the source. 409
+     * `market_key_changed` when the market no longer signs with that key.
      */
     createSource(request: MarketSourceCreateRequest): Observable<MarketSource> {
         return this.http.post<MarketSource>(this.baseUrl, request);
@@ -40,7 +45,11 @@ export class MarketSourcesApiService {
         return this.http.delete<void>(this.sourceUrl(sourceId));
     }
 
-    /** Reads the market again; a market that fails answers 200 with the source `failing`, not an HTTP error. */
+    /**
+     * Queues a sync and answers 202 with the source, its `sync.activity` `queued` or `running`; a background worker
+     * reads the market, so how it ended shows on the source later (`getSource`). Asking again while a sync is queued or
+     * running queues nothing more.
+     */
     syncSource(sourceId: number): Observable<MarketSource> {
         return this.http.post<MarketSource>(`${this.sourceUrl(sourceId)}sync/`, null);
     }

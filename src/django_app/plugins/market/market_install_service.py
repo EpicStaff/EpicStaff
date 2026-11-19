@@ -141,7 +141,7 @@ class MarketInstallService:
         )
         if source is None:
             raise source_not_found()
-        if source.index_expires_at is not None and source.index_expires_at <= timezone.now():
+        if source.index_expired(timezone.now()):
             raise MarketIndexExpiredError()
         release = _resolve_release(source, plugin_identifier, version)
         provenance = PackageProvenance.from_market_release(release, pinned_source_keys(source.pk))

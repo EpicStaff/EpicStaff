@@ -5,6 +5,7 @@ A key's fingerprint is always computed from the key through the SDK, never store
 fingerprint EpicStaff shows is the one `epicstaff-plugin` prints.
 """
 
+from django.utils import timezone
 from epicstaff_plugin.contracts.manifest import Identifier, Version
 from epicstaff_plugin.contracts.market import PUBLIC_KEY_PATTERN
 from epicstaff_plugin.market_signing import MAX_PROBLEMS_PER_ENTRY
@@ -12,7 +13,8 @@ from epicstaff_plugin.signing import PublicKey, SignatureFormatError
 from pydantic import TypeAdapter, ValidationError
 from rest_framework import serializers
 
-from plugins.models import MarketFailureCode, MarketSyncStatus
+from plugins.market.market_sync_schedule import LOST_SYNC_AFTER
+from plugins.models import MarketFailureCode, MarketSyncActivity, MarketSyncStatus
 from plugins.models.market import MAX_STORED_SKIPPED_ENTRIES
 from plugins.serializers.common import UserRefSerializer
 
@@ -127,6 +129,39 @@ class MarketSourceSyncSerializer(serializers.Serializer):
         "out, in file order; `skipped_entry_count` counts them all. A failed sync does not "
         "change it.",
     )
+    activity = serializers.ChoiceField(
+        choices=MarketSyncActivity.choices,
+        source="sync_activity",
+        help_text="`queued`: a sync waits for the background worker; `running`: it is syncing; "
+        "`idle`: neither. Sync now is refused (answered without queuing) unless `idle`.",
+    )
+    next_scheduled_at = serializers.DateTimeField(
+        source="next_sync_at",
+        allow_null=True,
+        help_text="When the schedule syncs the source next; null: as soon as it can.",
+    )
+    overdue = serializers.SerializerMethodField(
+        help_text=f"The scheduled sync is more than {int(LOST_SYNC_AFTER.total_seconds() // 60)} "
+        "minutes late while nothing is queued: the scheduler (manager) or the sync worker is not "
+        "running."
+    )
+    stale = serializers.SerializerMethodField(
+        help_text="The last accepted index.json has expired: plugins stay listed, installs and "
+        "updates from the source are refused until a sync brings a current one."
+    )
+    index_expires_at = serializers.DateTimeField(
+        allow_null=True, help_text="When the last accepted index.json expires."
+    )
+
+    def get_overdue(self, source) -> bool:
+        return (
+            source.sync_activity == MarketSyncActivity.IDLE
+            and source.next_sync_at is not None
+            and source.next_sync_at < timezone.now() - LOST_SYNC_AFTER
+        )
+
+    def get_stale(self, source) -> bool:
+        return source.index_expired(timezone.now())
 
 
 class MarketSourceSerializer(serializers.Serializer):

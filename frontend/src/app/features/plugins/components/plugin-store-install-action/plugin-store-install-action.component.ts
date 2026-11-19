@@ -8,7 +8,8 @@ import { PluginStoreInstallFlowService } from '../../services/plugin-store-insta
 /**
  * What a SuperAdmin can do about a Store listing: Install while no plugin of its identifier is on the deployment, a
  * link to the plugin's page while it is uninstalled with its data kept (its page offers Reinstall), and nothing while
- * it is installed (the listing's badge says so). Reads the install state of the page's
+ * it is installed (the listing's badge says so). Install waits, keeping the focus, while `blockedReason` says why.
+ * Reads the install state of the page's
  * {@link PluginStoreInstallFlowService}; the page runs the install on `installRequested`.
  */
 @Component({
@@ -20,6 +21,10 @@ import { PluginStoreInstallFlowService } from '../../services/plugin-store-insta
 export class PluginStoreInstallActionComponent {
     readonly target = input.required<PluginStoreInstallTarget>();
     readonly installed = input.required<PluginStoreInstalled | null>();
+    /** Why Install cannot run now, its tooltip; `null` while it can. */
+    readonly blockedReason = input<string | null>(null);
+    /** The id of a text on the page saying more about why; `null` for none. */
+    readonly blockedReasonId = input<string | null>(null);
     readonly installRequested = output<void>();
 
     protected readonly isUninstalled = computed(() => this.installed()?.state === 'uninstalling');
@@ -29,4 +34,8 @@ export class PluginStoreInstallActionComponent {
     );
 
     protected readonly flow = inject(PluginStoreInstallFlowService);
+
+    protected requestInstall(): void {
+        if (this.blockedReason() === null) this.installRequested.emit();
+    }
 }

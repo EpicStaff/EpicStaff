@@ -38,6 +38,7 @@ from plugins.packages.package_store import PackageFileMissingError
 from plugins.packages.spa_publisher import SpaPublisher
 from rest_framework.test import APIClient
 
+from tests.plugins_tests.market_check_fakes import PassingMarketCheck
 from tests.plugins_tests.package_builder import GEOCODING_HOST, backend_manifest, build_package, sample_manifest
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -111,6 +112,17 @@ def fresh_process_caches():
     development_host.forget()
     cached_signing_key.clear()
     package_declared_access_bits.clear()
+
+
+@pytest.fixture(autouse=True)
+def market_check_in_process(monkeypatch):
+    """Check market files with `PassingMarketCheck` instead of a child process.
+
+    The real check starts a Python process per sync (a few hundred milliseconds) and needs
+    Linux to set its memory limit; test_market_isolated_check runs it for real.
+    """
+    monkeypatch.setattr("plugins.market.market_sync_service.IsolatedMarketCheck", PassingMarketCheck)
+    monkeypatch.setattr("plugins.market.market_source_service.IsolatedMarketCheck", PassingMarketCheck)
 
 
 @pytest.fixture

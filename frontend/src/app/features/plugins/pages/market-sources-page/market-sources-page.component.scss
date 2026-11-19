@@ -39,10 +39,35 @@
     }
 }
 
+.sources__live {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    min-width: 0;
+}
+
+.sources__badges {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+}
+
 // The reason wraps: it is the one thing a SuperAdmin needs to read in full to fix the source.
 .sources__failure {
     color: var(--color-status-error);
     overflow-wrap: anywhere;
+}
+
+// Wraps like the failure: it says what an expired listing still allows.
+.sources__stale {
+    color: var(--color-text-secondary);
+    overflow-wrap: anywhere;
+}
+
+.sources__next-sync--overdue {
+    color: var(--color-warning);
 }
 
 .sources__actions {

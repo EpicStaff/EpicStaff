@@ -12,7 +12,7 @@ import pytest
 
 from conftest import ICON_SVG, REPO_ROOT
 from epicstaff_plugin.cli.main import main
-from epicstaff_plugin.market_signing import index_trusted_comment, sign_market_file
+from epicstaff_plugin.market_signing import index_trusted_comment, revocations_trusted_comment, sign_market_file
 from epicstaff_plugin.package_layout import read_package_file
 from epicstaff_plugin.signing import PublicKey, SecretKey, TrustedKey, evaluate_package_signature, sign
 
@@ -354,6 +354,29 @@ def test_check_fails_when_a_file_names_another_market(market, market_key, kind, 
     assert main(["market", "check", str(market)]) == 1
 
     assert f"{kind}.market: is 'Other market', but the market is 'Acme market'" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("kind", ["market", "index", "revocations"])
+def test_check_reports_a_file_of_another_market_protocol(market, market_key, kind, capsys):
+    # Signed by hand, as a newer SDK would sign it: this one refuses to sign another protocol.
+    document = json.loads((market / f"{kind}.json").read_text())
+    document["protocol"] = 2
+    raw = (json.dumps(document, indent=2) + "\n").encode("utf-8")
+    comment = {
+        "market": "market protocol=1",
+        "index": index_trusted_comment(document.get("sequence", 0), raw),
+        "revocations": revocations_trusted_comment(document.get("sequence", 0), raw),
+    }[kind]
+    secret_key = SecretKey.from_file_text(market_key[0].read_text())
+    (market / f"{kind}.json").write_bytes(raw)
+    (market / f"{kind}.json.minisig").write_text(sign(raw, secret_key, trusted_comment=comment, untrusted_comment="newer sdk"))
+    capsys.readouterr()
+
+    assert main(["market", "check", str(market)]) == 1
+
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "invalid"
+    assert f"{kind}.protocol: is 2; this reader supports protocol 1 only" in lines[1:]
 
 
 def _list_a_plugin_for_a_newer_epicstaff(market, market_key):
