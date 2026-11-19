@@ -55,6 +55,9 @@ const BACKEND_TABS: readonly PluginDetailTab[] = ['settings', 'limits', 'runtime
 /** The plugin list's address. */
 const PLUGINS_LIST_ROUTE = '/workspace/plugins';
 
+/** The market sources' address, where the source a plugin was installed from is listed. */
+const MARKET_SOURCES_ROUTE = '/workspace/plugin-market/sources';
+
 /** How often the page asks again while the plugin is being deleted or upgraded. */
 export const PLUGIN_DETAIL_POLL_MS = 5000;
 
@@ -79,7 +82,8 @@ const LIFECYCLE_ACTION_BUTTON_TYPES: Readonly<Record<PluginLifecycleAction, Life
 /**
  * `/workspace/plugins/:identifier`: one plugin's approved package, the organizations it is granted to (with the data
  * removals of deleted organizations) and its activity; for a plugin with a backend also its settings, limits and
- * runtime; while the deployment runs in plugin development mode, its Development tab.
+ * runtime; while the deployment runs in plugin development mode, its Development tab. A plugin installed from a market
+ * source names that source in the header, also after the source was removed.
  *
  * The header's buttons are exactly the plugin's `allowed_actions`: "Uninstall…" and "Delete permanently…" open their
  * previews, "Upgrade to <version>…" the pending package's review, "Restore backup…" the Runtime tab's backups;
@@ -177,6 +181,7 @@ export class PluginAdminDetailPageComponent {
     private readonly request = computed(() => ({ identifier: this.identifier(), reload: this.reloads() }));
 
     protected readonly listRoute = PLUGINS_LIST_ROUTE;
+    protected readonly marketSourcesRoute = MARKET_SOURCES_ROUTE;
 
     private readonly storage = inject(PluginsAdminStorageService);
     private readonly dialogs = inject(PluginDialogsService);

@@ -7,6 +7,38 @@
     @include plugin-dialog.plugin-load-error;
 }
 
+.store__status {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--color-text-secondary);
+}
+
+@include plugin-dialog.plugin-refusal(store__install-error);
+
+.store__notice {
+    margin: 0;
+    padding: 12px 16px;
+    border-radius: 8px;
+    background: var(--color-ghost-btn-hover);
+    color: var(--color-text-primary);
+}
+
+.store__action {
+    display: flex;
+    justify-content: flex-end;
+    min-width: 0;
+}
+
+.store__installed {
+    color: var(--color-text-secondary);
+    font-size: var(--text-body-small-size);
+    font-weight: var(--text-body-small-weight);
+    line-height: var(--text-body-small-line-height);
+    white-space: nowrap;
+}
+
 .store__plugin {
     display: flex;
     flex-direction: column;

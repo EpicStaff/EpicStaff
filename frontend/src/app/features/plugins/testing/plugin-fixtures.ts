@@ -8,6 +8,7 @@ import {
     PluginBackupList,
     PluginDetail,
     PluginGrant,
+    PluginMarketSourceRef,
     PluginOrgRemovedJob,
     PluginPurgeProgress,
     PluginRestore,
@@ -52,6 +53,7 @@ export function buildPackageReview(overrides: Partial<PackageReview> = {}): Pack
         uploaded_by: { id: 1, email: 'admin@example.com' },
         approved_at: null,
         approved_by: null,
+        market_source: null,
         is_upgrade: false,
         current_version: null,
         contents: {
@@ -115,6 +117,7 @@ export function buildPluginSummary(overrides: Partial<PluginSummary> = {}): Plug
         needs_attention: false,
         upgrade: null,
         development: null,
+        market_source: null,
         ...overrides,
     };
 }
@@ -790,6 +793,17 @@ export function buildStoreListing(overrides: Partial<PluginStoreListing> = {}): 
         name: 'Weather',
         summary: 'Forecasts for the places your organization cares about.',
         version: '1.2.0',
+        installed: null,
         ...overrides,
     };
+}
+
+/** The Acme market as a package or plugin installed from it names it. */
+export function buildPluginMarketSourceRef(overrides: Partial<PluginMarketSourceRef> = {}): PluginMarketSourceRef {
+    return { id: 4, name: 'Acme market', url: 'https://market.acme.example/', ...overrides };
+}
+
+/** The Acme market after it was removed: only the copy of its address is left. */
+export function buildRemovedMarketSourceRef(): PluginMarketSourceRef {
+    return buildPluginMarketSourceRef({ id: null, name: null });
 }

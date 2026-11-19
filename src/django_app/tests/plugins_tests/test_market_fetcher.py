@@ -10,6 +10,7 @@ import httpx
 import pytest
 from plugins.exceptions import MarketError
 from plugins.market.market_fetcher import (
+    PACKAGE_DOWNLOAD_DEADLINE_SECONDS,
     FetchBudget,
     MarketFetcher,
     PublicAddressNetworkBackend,
@@ -510,3 +511,78 @@ def test_the_operation_deadline_cuts_a_file_s_own_budget():
     budget.start_file()
 
     assert budget.remaining() == 5
+
+
+# ---- streaming into a file ----
+
+
+def test_fetch_into_streams_the_body_into_the_file_and_returns_its_length(tmp_path):
+    chunks = [b"a" * 700, b"b" * 700, b"c" * 100]
+    fetcher = _mock_fetcher(lambda request: httpx.Response(200, content=iter(chunks)))
+    target = tmp_path / "package"
+
+    with fetcher, target.open("wb") as destination:
+        received = fetcher.fetch_into("https://market.example/packages/p.esplugin", destination, 1500)
+
+    assert received == 1500
+    assert target.read_bytes() == b"".join(chunks)
+
+
+def test_fetch_into_writes_nothing_past_its_cap(tmp_path):
+    def endless():
+        while True:
+            yield b"x" * 512
+
+    fetcher = _mock_fetcher(lambda request: httpx.Response(200, content=endless()))
+    target = tmp_path / "package"
+
+    with pytest.raises(MarketError) as raised, fetcher, target.open("wb") as destination:
+        fetcher.fetch_into("https://market.example/packages/p.esplugin", destination, 1024)
+
+    assert raised.value.default_code == "market_file_too_large"
+    assert target.stat().st_size == 1024
+
+
+def test_fetch_into_refuses_a_content_length_over_its_cap_before_writing(tmp_path):
+    fetcher = _mock_fetcher(
+        lambda request: httpx.Response(200, headers={"Content-Length": "2048"}, content=iter([b"x" * 2048]))
+    )
+    target = tmp_path / "package"
+
+    with pytest.raises(MarketError) as raised, fetcher, target.open("wb") as destination:
+        fetcher.fetch_into("https://market.example/packages/p.esplugin", destination, 1024)
+
+    assert raised.value.default_code == "market_file_too_large"
+    assert target.stat().st_size == 0
+
+
+def test_a_file_budget_of_its_own_bounds_each_file():
+    clock = FakeClock()
+    budget = FetchBudget(file_seconds=5, clock=clock)
+    clock.now = 10
+
+    budget.start_file()
+
+    assert budget.remaining() == 5
+
+
+def test_a_one_file_budget_reports_running_out_as_that_file_s():
+    clock = FakeClock()
+
+    def slow_package(request):
+        clock.now += PACKAGE_DOWNLOAD_DEADLINE_SECONDS + 1
+        raise httpx.ReadTimeout("timed out")
+
+    fetcher = _mock_fetcher(
+        slow_package,
+        budget=FetchBudget(
+            operation_seconds=PACKAGE_DOWNLOAD_DEADLINE_SECONDS,
+            file_seconds=PACKAGE_DOWNLOAD_DEADLINE_SECONDS,
+            clock=clock,
+        ),
+    )
+
+    failure = _failure(fetcher, url="https://market.example/packages/p.esplugin")
+
+    assert failure.message == "https://market.example/packages/p.esplugin took longer than 240 seconds to download."
+

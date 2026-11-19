@@ -62,6 +62,16 @@ export interface PluginOrganizationRef {
     name: string;
 }
 
+/**
+ * The market source a package or plugin came from. `url` is a copy kept when the source is removed; `id` and `name`
+ * are then `null`. The name comes from the market: show it as text, never markup.
+ */
+export interface PluginMarketSourceRef {
+    id: number | null;
+    name: string | null;
+    url: string;
+}
+
 export interface PluginPackageContents {
     has_spa: boolean;
     has_backend: boolean;
@@ -227,6 +237,8 @@ export interface PackageReview {
     uploaded_by: PluginUserRef | null;
     approved_at: string | null;
     approved_by: PluginUserRef | null;
+    /** `null` for an uploaded package. */
+    market_source: PluginMarketSourceRef | null;
     is_upgrade: boolean;
     current_version: string | null;
     contents: PluginPackageContents;
@@ -368,6 +380,8 @@ export interface PluginSummary {
     upgrade: { to_version: string; stage: PluginUpgradeStage; failed: boolean } | null;
     /** The stored development target; `null` unless development mode is on and a target is stored. */
     development: PluginDevelopmentPorts | null;
+    /** The source the plugin was installed from, set at its first approval; `null` for an uploaded plugin. */
+    market_source: PluginMarketSourceRef | null;
 }
 
 /** Where the plugin node is with removing a plugin being deleted; `not_needed` for a plugin without a placement. */

@@ -6,6 +6,7 @@ it accepts what a market operator publishes. Only `sign_index_by_hand` (and
 EpicStaff cannot read, as a market's own tools must.
 """
 
+import hashlib
 import json
 from collections.abc import Callable
 from pathlib import Path
@@ -42,18 +43,43 @@ class MarketFolder:
             ),
         )
 
-    def publish(self, plugin_id: str = "weather", version: str = "0.1.0", **options) -> None:
-        """Add a package of `plugin_id` at `version` the way `market add` does."""
-        manifest = sample_manifest(id=plugin_id, version=version, name=plugin_id.capitalize())
-        package_path = self.directory.parent / f"{plugin_id}-{version}.esplugin"
+    def publish(
+        self, plugin_id: str = "weather", version: str = "0.1.0", manifest: dict | None = None, **options
+    ) -> None:
+        """Add a package of `plugin_id` at `version` the way `market add` does; of `manifest`
+        when given (its id and version win)."""
+        manifest = manifest or sample_manifest(id=plugin_id, version=version, name=plugin_id.capitalize())
+        package_path = self.directory.parent / f"{manifest['id']}-{manifest['version']}.esplugin"
         package_path.write_bytes(build_package(manifest=manifest))
         market_folder.add_package(self.directory, package_path, self.secret_key, ListingOptions(**options))
 
+    def replace_package(self, data: bytes, plugin_id: str = "weather", version: str = "0.1.0") -> None:
+        """Serve `data` as the package of `plugin_id` at `version`, the index listing its SHA-256
+        and size, as a market that published those bytes would."""
+        self.write(package_path(plugin_id, version), data)
+
+        def change(index):
+            plugin = next(plugin for plugin in index["plugins"] if plugin["id"] == plugin_id)
+            entry = next(entry for entry in plugin["versions"] if entry["version"] == version)
+            entry["package"]["sha256"] = hashlib.sha256(data).hexdigest()
+            entry["package"]["size"] = len(data)
+
+        self.republish("index", change)
+
     def republish(
-        self, kind: MarketFileKind, change: Callable[[dict], None], signed_with: SecretKey | None = None
+        self,
+        kind: MarketFileKind,
+        change: Callable[[dict], None],
+        signed_with: SecretKey | None = None,
+        index_names_it: bool = True,
     ) -> None:
         """Edit one JSON file as a market operator would, raise its sequence, and sign it with the
-        SDK (`signed_with`, else the market's key). `change` must leave the file valid."""
+        SDK (`signed_with`, else the market's key). `change` must leave the file valid.
+
+        A new revocations.json is followed, as a real market follows it, by a new index.json
+        that names it (`revocations_sequence`), signed with the market's key; `index_names_it`
+        False leaves the index as it was, naming the older list.
+        """
         market_file = MARKET_FILES[kind]
         document = json.loads(self.read(market_file.name))
         change(document)
@@ -63,6 +89,18 @@ class MarketFolder:
         signature = sign_market_file(kind, raw, signed_with or self.secret_key)
         self.write(market_file.name, raw)
         self.write(market_file.signature_name, signature.encode("utf-8"))
+        if kind == "revocations" and index_names_it:
+            self.republish("index", lambda index: index.update(revocations_sequence=document["sequence"]))
+
+    def snapshot(self, *kinds: MarketFileKind) -> dict[str, bytes]:
+        """The files of `kinds` and their signatures as they are now, for `restore`."""
+        names = [name for kind in kinds for name in (MARKET_FILES[kind].name, MARKET_FILES[kind].signature_name)]
+        return {name: self.read(name) for name in names}
+
+    def restore(self, snapshot: dict[str, bytes]) -> None:
+        """Serve the files of a `snapshot` again, as a host replaying older signed files would."""
+        for name, data in snapshot.items():
+            self.write(name, data)
 
     def republish_unreadable_index(self, change: Callable[[dict], None]) -> None:
         """Edit `index.json` so some entries break a rule (written for a newer EpicStaff, say),
@@ -128,6 +166,31 @@ class MarketServer:
     @property
     def requested_names(self) -> list[str]:
         return [str(request.url).removeprefix(self.base_url) for request in self.requests]
+
+
+def revoke(
+    plugin_id: str, versions: list[str] | str, reason: str = "A flaw lets it read other organizations' data.",
+    replacement_version: str | None = None,
+) -> Callable[[dict], None]:
+    """A change for `MarketFolder.republish("revocations", ...)` that withdraws `versions` (or `"*"`)."""
+
+    def change(document):
+        revocation = {
+            "plugin_id": plugin_id,
+            "versions": versions,
+            "reason": reason,
+            "revoked_at": "2026-11-01T12:00:00Z",
+        }
+        if replacement_version is not None:
+            revocation["replacement_version"] = replacement_version
+        document["revocations"].append(revocation)
+
+    return change
+
+
+def package_path(plugin_id: str = "weather", version: str = "0.1.0") -> str:
+    """Where `market add` puts a package, relative to the market's base URL."""
+    return f"packages/{plugin_id}/{version}.esplugin"
 
 
 def flip_one_byte(data: bytes, offset: int | None = None) -> bytes:

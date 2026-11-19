@@ -11,7 +11,8 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from plugins.market.market_source_service import MarketSourceService, source_not_found
+from plugins.exceptions import source_not_found
+from plugins.market.market_source_service import MarketSourceService
 from plugins.market.market_sync_service import MarketSyncService
 from plugins.models import MarketSource
 from plugins.serializers.market import (

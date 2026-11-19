@@ -443,6 +443,81 @@ def test_init_names_the_market_in_the_index_and_the_revocations(market):
     assert json.loads((market / "revocations.json").read_text())["market"] == "Acme market"
 
 
+def test_init_s_index_names_the_revocations_published_with_it(market):
+    assert _index(market)["revocations_sequence"] == json.loads((market / "revocations.json").read_text())["sequence"] == 1
+
+
+def _publish_revocations(market, market_key, sequence):
+    """Sign a revocations.json of `sequence` with the market's key and put it in the folder, leaving
+    the index as it is: a newer list not yet named by an index, or an older one copied back."""
+    document = json.loads((market / "revocations.json").read_text())
+    document["sequence"] = sequence
+    raw = (json.dumps(document, indent=2) + "\n").encode("utf-8")
+    secret_key = SecretKey.from_file_text(market_key[0].read_text())
+    (market / "revocations.json").write_bytes(raw)
+    (market / "revocations.json.minisig").write_text(sign_market_file("revocations", raw, secret_key))
+
+
+def _revocations_copied_back_under_a_newer_index(market, package, market_key):
+    """Publish revocations 2 and an index naming it, then copy revocations 1 back over it, as a
+    folder copied in the wrong order holds."""
+    old_revocations = {name: (market / name).read_bytes() for name in ("revocations.json", "revocations.json.minisig")}
+    _publish_revocations(market, market_key, 2)
+    assert _add(market, package, market_key[0]) == 0
+    for name, data in old_revocations.items():
+        (market / name).write_bytes(data)
+
+
+def test_add_names_the_folder_s_current_revocations(market, package, market_key, capsys):
+    _publish_revocations(market, market_key, 4)
+
+    assert _add(market, package, market_key[0]) == 0
+
+    assert _index(market)["revocations_sequence"] == 4
+    capsys.readouterr()
+    assert main(["market", "check", str(market)]) == 0
+
+
+def test_add_refuses_an_index_naming_newer_revocations_than_the_folder_holds_and_writes_nothing(
+    plugin_source, market, package, market_key, tmp_path, capsys
+):
+    _revocations_copied_back_under_a_newer_index(market, package, market_key)
+    newer_package = _pack(plugin_source, tmp_path, version="0.2.0")
+    before = _snapshot(market)
+    capsys.readouterr()
+
+    assert _add(market, newer_package, market_key[0]) == 2
+
+    assert "index.json names revocations sequence 2, but revocations.json is sequence 1" in capsys.readouterr().err
+    assert _snapshot(market) == before
+
+
+def test_check_refuses_revocations_older_than_the_index_names(market, package, market_key, capsys):
+    _revocations_copied_back_under_a_newer_index(market, package, market_key)
+    capsys.readouterr()
+
+    assert main(["market", "check", str(market)]) == 1
+
+    assert capsys.readouterr().out.splitlines() == [
+        "invalid",
+        "index.revocations_sequence: index.json names revocations sequence 2, but revocations.json is sequence 1: "
+        "EpicStaff refuses this revocations.json as rolled back. Copy in the revocations.json the index names",
+    ]
+
+
+def test_check_reports_an_index_signed_before_the_current_revocations(market, market_key, capsys):
+    _publish_revocations(market, market_key, 2)
+    capsys.readouterr()
+
+    assert main(["market", "check", str(market)]) == 1
+
+    assert capsys.readouterr().out.splitlines() == [
+        "invalid",
+        "index.revocations_sequence: is 1, but revocations.json is sequence 2: the index was signed before the "
+        "current revocations. Publish an index that names the current revocations.json",
+    ]
+
+
 def test_check_with_the_pinned_key_passes_and_with_another_key_fails(market, market_key, tmp_path, capsys):
     other = _keygen(tmp_path / "other", capsys)
 

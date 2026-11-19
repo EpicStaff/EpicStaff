@@ -8,12 +8,20 @@ from datetime import datetime
 
 from django.conf import settings
 from django.db import models
-from django.db.models import Count, Prefetch, Q
+from django.db.models import Count, OuterRef, Prefetch, Q, Subquery
 from django.db.models.functions import Lower
-from epicstaff_plugin.contracts.market import MarketIndex, SkippedIndexEntry
+from epicstaff_plugin.contracts.market import (
+    ALL_VERSIONS,
+    MarketIndex,
+    RevocationList,
+    SkippedIndexEntry,
+    format_timestamp,
+)
+from epicstaff_plugin.contracts.versions import version_key
 from epicstaff_plugin.market_signing import MAX_DETAILED_SKIPPED_ENTRIES, MAX_PROBLEMS_PER_ENTRY
 
 from plugins.models.enums import MarketFailureCode, MarketSourceKeyStatus, MarketSyncStatus
+from plugins.models.plugin import Plugin
 
 # One upsert statement per this many listings: an index may list thousands of plugins.
 LISTING_UPSERT_BATCH_SIZE = 500
@@ -44,6 +52,7 @@ class MarketSourceQuerySet(models.QuerySet):
         """
         return (
             self.select_related("created_by")
+            .defer("revocations")
             .annotate(listing_count=Count("listings", filter=store_listing_filter("listings__")))
             .prefetch_related(
                 Prefetch(
@@ -61,8 +70,10 @@ class MarketSource(models.Model):
     """A market the deployment reads plugin listings from, by its normalized base URL.
 
     `market_document` is the `market.json` of the last good sync (or of the addition), as the
-    SDK's `MarketDocument` validated it. The `index_*`, `skipped_*` and `revocations_sequence`
-    columns describe the files the last good sync accepted; the `sync_*` columns the last attempt.
+    SDK's `MarketDocument` validated it. The `index_*`, `skipped_*`, `revocations_sequence` and
+    `revocations` columns describe the files the last good sync accepted, except that the
+    addition already sets `index_sequence` and `revocations_sequence` (the files it verified)
+    as the baseline; the `sync_*` columns the last attempt.
     """
 
     base_url = models.CharField(max_length=2048, unique=True)
@@ -81,11 +92,18 @@ class MarketSource(models.Model):
     index_sequence = models.BigIntegerField(null=True, blank=True)
     index_generated_at = models.DateTimeField(null=True, blank=True)
     index_expires_at = models.DateTimeField(null=True, blank=True)
+    # The sequence of the last revocations.json accepted, by a sync or at the addition; not the
+    # one an index names (`MarketIndex.revocations_sequence`). With `index_sequence`, the
+    # baseline a later sync may not go below.
     revocations_sequence = models.BigIntegerField(null=True, blank=True)
     # The index entries the last good sync left out because this EpicStaff cannot read them:
     # all of them counted, the first few kept as `remember_skipped_entries` stores them.
     skipped_entry_count = models.PositiveIntegerField(default=0)
     skipped_entries = models.JSONField(default=list)
+    # The versions the last good revocations.json withdrew, as `remember_revocations` stores
+    # them; bounded by the SDK's caps on that file (MAX_REVOCATIONS, MAX_REVOKED_VERSIONS and
+    # its 1 MiB size).
+    revocations = models.JSONField(default=list)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
@@ -130,6 +148,31 @@ class MarketSource(models.Model):
             }
             for entry in skipped[:MAX_STORED_SKIPPED_ENTRIES]
         ]
+
+    def remember_revocations(self, revocations: RevocationList) -> None:
+        """Set `revocations` to the entries of a verified revocations.json, replacing the last
+        set; not saved. Each is `{plugin_id, versions, reason, revoked_at,
+        replacement_version}`, `versions` a list of versions or `"*"` for every version."""
+        self.revocations = [_revocation_row(revocation) for revocation in revocations.revocations]
+
+    def revocation_of(self, plugin_identifier: str, version: str) -> dict | None:
+        """The stored revocation that withdrew `version` of the plugin, if any.
+
+        Versions that differ only in build metadata are the same version, as in the index.
+        """
+        wanted = version_key(version)
+        return next(
+            (
+                revocation
+                for revocation in self.revocations
+                if revocation["plugin_id"] == plugin_identifier
+                and (
+                    revocation["versions"] == ALL_VERSIONS
+                    or any(version_key(revoked) == wanted for revoked in revocation["versions"])
+                )
+            ),
+            None,
+        )
 
 
 class MarketSourceKey(models.Model):
@@ -204,9 +247,25 @@ class MarketListingQuerySet(models.QuerySet):
         ).delete()
 
     def store_listings(self) -> "MarketListingQuerySet":
-        """The listings the store shows: listed, with a stable version, by name."""
+        """The listings the store shows: listed, with a stable version, by name.
+
+        Adds `installed_version`, `installed_market_source_id` and `installed_state`: the
+        version of the plugin with the listing's identifier that is installed here, the source
+        it is bound to and its state (an uninstalled plugin keeps its version until it is
+        deleted), all None unless a version of it was approved (a package only waiting for
+        review is not installed). In the same query, so the store's query count does not grow
+        with it.
+        """
+        installed = Plugin.objects.filter(
+            identifier=OuterRef("plugin_identifier"), current_package__isnull=False
+        )
         return (
             self.filter(store_listing_filter())
+            .annotate(
+                installed_version=Subquery(installed.values("current_package__version")[:1]),
+                installed_market_source_id=Subquery(installed.values("market_source_id")[:1]),
+                installed_state=Subquery(installed.values("state")[:1]),
+            )
             .select_related("source")
             .only(
                 "id",
@@ -253,6 +312,16 @@ class MarketListing(models.Model):
 
     def __str__(self) -> str:
         return f"{self.source_id}:{self.plugin_identifier}"
+
+
+def _revocation_row(revocation) -> dict:
+    return {
+        "plugin_id": revocation.plugin_id,
+        "versions": revocation.versions,
+        "reason": revocation.reason,
+        "revoked_at": format_timestamp(revocation.revoked_at),
+        "replacement_version": revocation.replacement_version,
+    }
 
 
 def _cut(text: str | None, length: int) -> str | None:

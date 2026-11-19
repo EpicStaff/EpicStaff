@@ -41,7 +41,7 @@ from plugins.views.admin_plugin_lifecycle import (
     PluginRetryRemovalView,
     PluginUninstallView,
 )
-from plugins.views.admin_plugin_store import PluginStoreView
+from plugins.views.admin_plugin_store import PluginStoreInstallView, PluginStoreView
 from plugins.views.admin_plugins import (
     PluginDetailView,
     PluginGrantListView,
@@ -274,6 +274,11 @@ urlpatterns = [
         name="admin-plugin-market-source-sync",
     ),
     path("api/admin/plugin-store/", PluginStoreView.as_view(), name="admin-plugin-store"),
+    path(
+        "api/admin/plugin-store/install/",
+        PluginStoreInstallView.as_view(),
+        name="admin-plugin-store-install",
+    ),
     path("api/plugins/available/", AvailablePluginsView.as_view(), name="plugins-available"),
     path("api/plugins/activity/", plugin_activity_list, name="plugin-activity-list"),
     path(

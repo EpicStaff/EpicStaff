@@ -452,6 +452,21 @@ class IndexPlugin(IndexPluginDetails):
         candidates = [entry for entry in self.versions if entry.channel == channel]
         return max(candidates, key=lambda entry: version_key(entry.version), default=None)
 
+    def find_version(self, version: str) -> IndexVersion | None:
+        """Return the published version that is `version`, build metadata aside, on any channel.
+
+        `1.0.0+2` finds the entry listed as `1.0.0`, as the index never lists both. The entry is
+        returned whatever its channel, so a caller that offers only stable versions checks
+        `channel` itself. Anything that is not a SemVer 2.0 version finds nothing.
+        """
+        try:
+            wanted = version_key(version)
+        except ValueError:
+            return None
+        return next(
+            (entry for entry in self.versions if version_key(entry.version) == wanted), None
+        )
+
 
 class MarketIndex(_MarketPart):
     """`index.json`: what the market offers."""
@@ -463,6 +478,13 @@ class MarketIndex(_MarketPart):
     generated_at: Timestamp
     expires_at: Timestamp
     sequence: Sequence = Field(description="Grows with every publication; never goes down.")
+    revocations_sequence: Sequence = Field(
+        description=(
+            "The `sequence` of the revocations.json the market had published when it signed this "
+            "index. EpicStaff refuses a revocations.json with a lower sequence, so an older list "
+            "cannot be served next to this index."
+        )
+    )
     plugins: list[IndexPlugin] = Field(default_factory=list)
 
     @field_validator("plugins")
@@ -532,6 +554,15 @@ class RevocationList(_MarketPart):
     revocations: Annotated[list[Revocation], Field(max_length=MAX_REVOCATIONS)] = Field(
         default_factory=list
     )
+
+    def rolled_back_for(self, index: MarketIndex) -> bool:
+        """Whether this list is older than the one `index` was signed with.
+
+        Such a list is an old copy served next to a current index, which would bring back a
+        version the market revoked since; a reader refuses it (`market_rolled_back`). A newer
+        list is not: a market publishes revocations.json before the index that names it.
+        """
+        return self.sequence < index.revocations_sequence
 
 
 MarketModel = MarketDocument | MarketIndex | RevocationList

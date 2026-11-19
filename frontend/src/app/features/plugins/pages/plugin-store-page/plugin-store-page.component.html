@@ -1,6 +1,44 @@
 <div class="toolbar">
     <span class="count-label">{{ countLabel() }}</span>
+    <!-- Always in the page, empty while nothing downloads, so its text is read out when it appears. -->
+    <span
+        class="store__status text-body-small"
+        role="status"
+        appTooltipOnOverflow
+        [matTooltip]="installStatus()"
+        >{{ installStatus() }}</span
+    >
 </div>
+
+@if (awaitingReview(); as pending) {
+    <p class="store__notice text-body">
+        {{ pending.name }} {{ pending.version }} waits for review.
+        <a
+            class="store__link"
+            [routerLink]="[pluginsRoute, pending.plugin_identifier]"
+            >Review it on its page in Plugins</a
+        >, without downloading it again.
+    </p>
+}
+
+@if (installError(); as failure) {
+    <div
+        class="store__install-error text-body"
+        role="alert"
+    >
+        <span>{{ failure.message }}</span>
+        @if (failure.items.length > 0) {
+            <ul class="store__install-error-items">
+                @for (item of failure.items; track $index) {
+                    <li>
+                        <code>{{ item.loc }}</code
+                        >: {{ item.message }}
+                    </li>
+                }
+            </ul>
+        }
+    </div>
+}
 
 @if (loadError(); as message) {
     <div
@@ -69,6 +107,38 @@
             >
                 {{ listing.source.name }}
             </span>
+        }
+    </ng-template>
+    <ng-template
+        appTableCell="action"
+        let-row
+    >
+        @if (listingOf(row); as listing) {
+            <div class="store__action">
+                @if (installedOf(listing); as installed) {
+                    @if (isUninstalled(installed)) {
+                        <a
+                            class="store__link store__installed"
+                            [routerLink]="[pluginsRoute, listing.plugin_identifier]"
+                            [attr.aria-label]="uninstalledLinkLabel(listing)"
+                            >Uninstalled — data kept</a
+                        >
+                    } @else {
+                        <span class="store__installed">{{ installedLabel(listing, installed) }}</span>
+                    }
+                } @else {
+                    <app-button
+                        type="outline-primary"
+                        mod="small"
+                        [ariaLabel]="installLabel(listing)"
+                        [ariaDisabled]="installing() !== null"
+                        [tooltip]="installTooltip(listing)"
+                        (click)="install(listing)"
+                    >
+                        {{ isInstalling(listing) ? 'Downloading…' : 'Install' }}
+                    </app-button>
+                }
+            </div>
         }
     </ng-template>
 

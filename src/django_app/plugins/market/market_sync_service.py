@@ -18,9 +18,8 @@ from epicstaff_plugin.signing import PublicKey
 
 from plugins.audit import log_market_sync
 from plugins.development.development_mode import development_mode_on
-from plugins.exceptions import MarketError
+from plugins.exceptions import MarketError, source_not_found
 from plugins.market.market_fetcher import MarketFetcher
-from plugins.market.market_source_service import source_not_found
 from plugins.market.market_url import MarketUrl
 from plugins.models import (
     MarketFailureCode,
@@ -61,6 +60,12 @@ class MarketSyncService:
         name the market `market.json` names. An index entry this EpicStaff cannot read is left
         out and recorded on the source rather than failing the sync. Then the listings are
         replaced in one transaction.
+        An index.json or revocations.json whose `sequence` is lower than the one last accepted
+        (at the last good sync, or when the source was added), and a revocations.json older
+        than the one the index names, are refused (`market_rolled_back`): whoever controls the
+        market's host could otherwise serve an older, still validly signed file that brings
+        back a version the market withdrew since. The same sequence is accepted: the same file
+        served again.
         Any failure is recorded as the source's `failing` status and code, its listings and
         last good files untouched; it is not raised. The network reads happen before any
         transaction, so a slow market holds no lock.
@@ -74,7 +79,13 @@ class MarketSyncService:
         except MarketError as failure:
             self._record_failure(source, failure, attempted_at, actor)
             return
-        self._record_success(source, accepted, attempted_at, actor)
+        try:
+            self._record_success(source, accepted, attempted_at, actor)
+        except MarketError as failure:
+            # Only a rollback is a refused sync; a source removed meanwhile is raised.
+            if failure.failure_code != MarketFailureCode.ROLLED_BACK:
+                raise
+            self._record_failure(source, failure, attempted_at, actor)
 
     def _fetch_and_verify(self, source: MarketSource) -> AcceptedMarket:
         # Parsed again rather than trusted as stored: a plain http source stops syncing once
@@ -86,45 +97,20 @@ class MarketSyncService:
         ]
         with MarketFetcher() as fetcher:
             market = _verified(fetcher, url, "market", pinned_keys).document
-            verified_index = _verified(fetcher, url, "index", pinned_keys)
-            revocations = _verified(fetcher, url, "revocations", pinned_keys).document
-        index = verified_index.document
-        if index.market != market.name:
-            raise MarketError(
-                MarketFailureCode.INVALID,
-                f"index.json names the market {index.market!r}, but market.json names it "
-                f"{market.name!r}.",
-                [
-                    Problem(
-                        "index.market", f"is {index.market!r}, but the market is {market.name!r}"
-                    )
-                ],
-            )
-        if revocations.market != market.name:
-            raise MarketError(
-                MarketFailureCode.INVALID,
-                f"revocations.json names the market {revocations.market!r}, but market.json names "
-                f"it {market.name!r}.",
-                [
-                    Problem(
-                        "revocations.market",
-                        f"is {revocations.market!r}, but the market is {market.name!r}",
-                    )
-                ],
-            )
-        return AcceptedMarket(
-            market=market,
-            index=index,
-            skipped_entry_count=verified_index.skipped_entry_count,
-            skipped_entries=verified_index.skipped_entries,
-            revocations=revocations,
-        )
+            return verify_index_and_revocations(fetcher, url, market, pinned_keys)
 
     def _record_success(self, source: MarketSource, accepted: AcceptedMarket, attempted_at, actor):
         with transaction.atomic():
             locked = MarketSource.objects.select_for_update().filter(pk=source.pk).first()
             if locked is None:
                 raise source_not_found()
+            # Compared under the lock, so two syncs cannot each pass against the same old value.
+            # `locked.revocations_sequence` is the last list accepted, not the one the index
+            # names (`MarketIndex.revocations_sequence`, checked by verify_index_and_revocations).
+            _assert_not_rolled_back("index.json", accepted.index.sequence, locked.index_sequence)
+            _assert_not_rolled_back(
+                "revocations.json", accepted.revocations.sequence, locked.revocations_sequence
+            )
             MarketListing.objects.replace_for_source(locked, accepted.index, attempted_at)
             previous_name = locked.name
             locked.name = accepted.market.name
@@ -139,6 +125,7 @@ class MarketSyncService:
             locked.index_expires_at = accepted.index.expires_at
             locked.revocations_sequence = accepted.revocations.sequence
             locked.remember_skipped_entries(accepted.skipped_entry_count, accepted.skipped_entries)
+            locked.remember_revocations(accepted.revocations)
             locked.save(
                 update_fields=[
                     "name",
@@ -154,6 +141,7 @@ class MarketSyncService:
                     "revocations_sequence",
                     "skipped_entry_count",
                     "skipped_entries",
+                    "revocations",
                 ]
             )
         log_market_sync(
@@ -178,6 +166,63 @@ class MarketSyncService:
             raise source_not_found()
         log_market_sync(
             actor, source_id=source.pk, failure_code=failure.failure_code, failure_message=message
+        )
+
+
+def verify_index_and_revocations(
+    fetcher: MarketFetcher, url: MarketUrl, market: MarketDocument, pinned_keys: list[PublicKey]
+) -> AcceptedMarket:
+    """Read index.json and revocations.json with `fetcher`, verify each with `pinned_keys`, and
+    check them against `market` (already verified) and against each other.
+
+    A sync and the addition of a source verify these two files alike. An index entry this
+    EpicStaff cannot read is left out (`AcceptedMarket.skipped_entries`), not refused.
+
+    Raises:
+        MarketError: `market_unreachable`, `market_file_too_large`, `market_invalid` (also
+            either file naming another market than `market`), `market_signature_invalid`, or
+            `market_rolled_back`: the revocations.json served is older than the one the index
+            names (`MarketIndex.revocations_sequence`), an old list served next to a current
+            index.
+    """
+    verified_index = _verified(fetcher, url, "index", pinned_keys)
+    revocations = _verified(fetcher, url, "revocations", pinned_keys).document
+    index = verified_index.document
+    for file_name, kind, named in (
+        ("index.json", "index", index.market),
+        ("revocations.json", "revocations", revocations.market),
+    ):
+        if named != market.name:
+            raise MarketError(
+                MarketFailureCode.INVALID,
+                f"{file_name} names the market {named!r}, but market.json names it "
+                f"{market.name!r}.",
+                [Problem(f"{kind}.market", f"is {named!r}, but the market is {market.name!r}")],
+            )
+    if revocations.rolled_back_for(index):
+        raise MarketError(
+            MarketFailureCode.ROLLED_BACK,
+            f"revocations.json sequence {revocations.sequence} is older than the "
+            f"{index.revocations_sequence} the index names: an old list served next to the "
+            "current index would bring back versions the market revoked since.",
+        )
+    return AcceptedMarket(
+        market=market,
+        index=index,
+        skipped_entry_count=verified_index.skipped_entry_count,
+        skipped_entries=verified_index.skipped_entries,
+        revocations=revocations,
+    )
+
+
+def _assert_not_rolled_back(file_name: str, sequence: int, accepted_sequence: int | None) -> None:
+    if accepted_sequence is not None and sequence < accepted_sequence:
+        raise MarketError(
+            MarketFailureCode.ROLLED_BACK,
+            f"The market served {file_name} with sequence {sequence}, lower than {accepted_sequence}, "
+            f"the sequence of the last {file_name} EpicStaff accepted from it. A market never "
+            "lowers it; an older file may be served to bring back versions the market withdrew. "
+            "The last good listing is kept.",
         )
 
 

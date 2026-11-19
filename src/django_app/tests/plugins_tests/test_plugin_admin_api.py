@@ -441,11 +441,12 @@ def test_the_list_is_sorted_by_name_and_summarises_each_plugin(superadmin_client
     assert set(zebra_summary) == {
         "identifier", "name", "description", "state", "trust", "current_version", "icon_url",
         "frame_origin", "grant_count", "pending_package", "purge_after", "needs_attention", "upgrade",
-        "development", "created_at",
+        "development", "market_source", "created_at",
     }
     assert (zebra_summary["purge_after"], zebra_summary["needs_attention"]) == (None, False)
     assert zebra_summary["upgrade"] is None
     assert zebra_summary["development"] is None
+    assert zebra_summary["market_source"] is None
 
 
 def test_the_list_runs_a_fixed_number_of_queries(superadmin_client, django_assert_max_num_queries):

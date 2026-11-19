@@ -48,6 +48,18 @@
         color: var(--color-text-secondary);
     }
 
+    &__source {
+        overflow-wrap: anywhere;
+    }
+
+    &__source-link {
+        color: var(--accent-color);
+
+        &:is(:hover, :focus-visible) {
+            color: var(--accent-color-hover);
+        }
+    }
+
     &__badges {
         display: flex;
         gap: 8px;

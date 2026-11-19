@@ -83,6 +83,16 @@
                     <code>{{ signer.key_id }}</code>
                 </dd>
             }
+            @if (reviewed.market_source; as source) {
+                <dt>Source</dt>
+                <dd class="review__source">
+                    @if (source.name) {
+                        {{ source.name }} · {{ source.url }}
+                    } @else {
+                        {{ source.url }} (source removed)
+                    }
+                </dd>
+            }
         </dl>
     </section>
 

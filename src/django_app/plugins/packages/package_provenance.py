@@ -1,0 +1,313 @@
+"""Where a package comes from, and the trust rules that follow from it.
+
+An uploaded package is judged with the deployment's PLUGINS_TRUSTED_SIGNING_KEYS. A package
+downloaded from a market source is judged with that source's pinned keys and nothing else, must
+be Trusted by one of them, and must be the release its listing describes. The rules are decided
+per package, never for the whole deployment, so one market's key never vouches for another
+market's listing, nor for a package uploaded by hand.
+"""
+
+from dataclasses import dataclass
+
+from epicstaff_plugin.contracts.manifest import PluginManifest
+from epicstaff_plugin.signing import PublicKey, SignatureVerdict, TrustedKey
+
+from plugins.exceptions import (
+    MarketPackageMismatchError,
+    MarketPackageUntrustedError,
+    MarketReleaseRevokedError,
+    MarketSourceRemovedError,
+    PluginBoundToMarketError,
+    PluginIdentifierTakenError,
+)
+from plugins.models import (
+    MarketSource,
+    MarketSourceKey,
+    MarketSourceKeyStatus,
+    Plugin,
+    PluginPackage,
+)
+from plugins.packages.signature_verifier import deployment_trusted_keys
+
+
+@dataclass(frozen=True)
+class MarketRelease:
+    """One version of a plugin as a source's stored listing described it when the install began.
+
+    Frozen at the click, so a sync running during the download cannot change what the package
+    is checked against.
+    """
+
+    source_id: int
+    source_name: str
+    source_url: str
+    plugin_identifier: str
+    version: str
+    path: str
+    sha256: str
+    size: int
+    index_sequence: int | None
+
+
+@dataclass(frozen=True)
+class Withdrawal:
+    """A source's revocation of a package's version, as it stands now."""
+
+    plugin_identifier: str
+    version: str
+    reason: str
+    replacement_version: str | None
+
+
+@dataclass(frozen=True)
+class MarketOrigin:
+    """The market part of a package's provenance.
+
+    `source_id` is None when the source was removed after the download: the URL copy remains,
+    the keys are gone. `release` is set only while the package is being downloaded;
+    `withdrawal` only for a stored package whose version the source has revoked since.
+    """
+
+    source_id: int | None
+    source_name: str | None
+    source_url: str
+    pinned_keys: tuple[TrustedKey, ...]
+    release: MarketRelease | None = None
+    withdrawal: Withdrawal | None = None
+
+    @property
+    def label(self) -> str:
+        return self.source_name or f"{self.source_url} (source removed)"
+
+
+@dataclass(frozen=True)
+class PackageProvenance:
+    """Where a package comes from: an upload (`market` None) or a market source.
+
+    Upload and market are the only origins (a bundle copied by hand is out of scope), so this is
+    one value with an optional market part rather than a family of classes.
+    """
+
+    market: MarketOrigin | None = None
+
+    @classmethod
+    def uploaded(cls) -> "PackageProvenance":
+        return cls()
+
+    @classmethod
+    def from_market_release(
+        cls, release: MarketRelease, pinned_keys: list[PublicKey]
+    ) -> "PackageProvenance":
+        """A package being downloaded for `release`, judged with the source's `pinned_keys`."""
+        return cls(
+            MarketOrigin(
+                source_id=release.source_id,
+                source_name=release.source_name,
+                source_url=release.source_url,
+                pinned_keys=_named_keys(release.source_name, pinned_keys),
+                release=release,
+            )
+        )
+
+    @classmethod
+    def of_package(cls, package: PluginPackage) -> "PackageProvenance":
+        """The provenance of a stored package, with its source's keys and revocations as they
+        are now.
+
+        One query for a market package whose source still exists (its pinned keys); the source
+        itself, with its revocations, is read through `package.market_source`, so select it
+        with the package.
+        """
+        if package.market_source_url is None:
+            return cls.uploaded()
+        source = package.market_source
+        if source is None:
+            return cls(
+                MarketOrigin(
+                    source_id=None,
+                    source_name=None,
+                    source_url=package.market_source_url,
+                    pinned_keys=(),
+                )
+            )
+        return cls(
+            MarketOrigin(
+                source_id=source.pk,
+                source_name=source.name,
+                source_url=package.market_source_url,
+                pinned_keys=_named_keys(source.name, pinned_source_keys(source.pk)),
+                withdrawal=_withdrawal(source, package),
+            )
+        )
+
+    def trusted_keys(self) -> list[TrustedKey]:
+        """The keys that may make this package Trusted: the source's pinned keys for a market
+        package, PLUGINS_TRUSTED_SIGNING_KEYS for an upload; never both."""
+        if self.market is None:
+            return deployment_trusted_keys()
+        return list(self.market.pinned_keys)
+
+    def check_manifest(self, manifest: PluginManifest) -> None:
+        """A downloaded package must be the release its listing names.
+
+        Raises:
+            MarketPackageMismatchError: The manifest's id or version is not the release's; the
+                message names the field.
+        """
+        release = self.market.release if self.market is not None else None
+        if release is None:
+            return
+        for field, found, expected in (
+            ("manifest.id", manifest.id, release.plugin_identifier),
+            ("manifest.version", manifest.version, release.version),
+        ):
+            if found != expected:
+                raise MarketPackageMismatchError(
+                    detail=(
+                        f"The downloaded package is not the one the market's index lists: its "
+                        f"{field} is {found!r}, not {expected!r}."
+                    )
+                )
+
+    def check_verdict(self, verdict: SignatureVerdict) -> None:
+        """A market package must be Trusted by its source's pinned keys.
+
+        Raises:
+            MarketSourceRemovedError: The source was removed after the download.
+            MarketPackageUntrustedError: The package is unsigned, or signed with a key the
+                source does not pin.
+        """
+        if self.market is None:
+            return
+        if self.market.source_id is None:
+            raise MarketSourceRemovedError()
+        if verdict.trust == "trusted":
+            return
+        signature = (
+            "is not signed"
+            if verdict.key_id is None
+            else f"is signed with key {verdict.key_id}, which is not pinned for that source"
+        )
+        raise MarketPackageUntrustedError(
+            detail=(
+                f"The package from the market source {self.market.label} {signature}. A package "
+                "from a market must be signed with a key pinned for its source."
+            )
+        )
+
+    def check_not_withdrawn(self) -> None:
+        """A stored market package whose version its source has revoked since may not install.
+
+        Raises:
+            MarketReleaseRevokedError: The source's revocations withdraw the version.
+        """
+        withdrawal = self.market.withdrawal if self.market is not None else None
+        if withdrawal is None:
+            return
+        raise MarketReleaseRevokedError(
+            self.market.label,
+            withdrawal.plugin_identifier,
+            withdrawal.version,
+            withdrawal.reason,
+            withdrawal.replacement_version,
+        )
+
+    def check_may_register(self, plugin: Plugin | None, pending: PluginPackage | None) -> None:
+        """Whether this package may become `plugin`'s package pending review.
+
+        An upload may not replace a plugin bound to a market (installed from one, its source
+        removed or not). A market package needs the identifier free: not installed from
+        anywhere, and no package of it waiting for review unless one from the same source,
+        which it replaces as an upload replaces one.
+
+        Raises:
+            PluginBoundToMarketError: An upload for a plugin installed from a market source.
+            PluginIdentifierTakenError: A market package whose identifier is taken; the message
+                says by what.
+        """
+        if plugin is None:
+            return
+        if self.market is None:
+            if plugin.market_source_url is not None:
+                raise PluginBoundToMarketError(detail=_bound_message(plugin))
+            return
+        if plugin.current_package_id is not None:
+            raise _identifier_taken(plugin.identifier, f"it is installed from {_origin_of(plugin)}")
+        if pending is None:
+            return
+        if pending.market_source_url is None:
+            raise _identifier_taken(
+                plugin.identifier, "a package of it uploaded by hand is waiting for review"
+            )
+        if pending.market_source_id != self.market.source_id:
+            raise _identifier_taken(
+                plugin.identifier,
+                f"a package of it from {_origin_of(pending)} is waiting for review",
+            )
+
+    def package_fields(self) -> dict:
+        """The `PluginPackage` columns that record where the package came from."""
+        if self.market is None:
+            return {"market_source_id": None, "market_source_url": None}
+        return {
+            "market_source_id": self.market.source_id,
+            "market_source_url": self.market.source_url,
+        }
+
+    @property
+    def market_source_id(self) -> int | None:
+        return self.market.source_id if self.market is not None else None
+
+
+def pinned_source_keys(source_id: int) -> list[PublicKey]:
+    """The keys a market source pins now, oldest first."""
+    return [
+        PublicKey.from_text(public_key)
+        for public_key in MarketSourceKey.objects.filter(
+            source_id=source_id, status=MarketSourceKeyStatus.PINNED
+        )
+        .order_by("pinned_at", "id")
+        .values_list("public_key", flat=True)
+    ]
+
+
+def _withdrawal(source: MarketSource, package: PluginPackage) -> Withdrawal | None:
+    revocation = source.revocation_of(package.plugin.identifier, package.version)
+    if revocation is None:
+        return None
+    return Withdrawal(
+        plugin_identifier=package.plugin.identifier,
+        version=package.version,
+        reason=revocation["reason"],
+        replacement_version=revocation["replacement_version"],
+    )
+
+
+def _named_keys(source_name: str, keys: list[PublicKey]) -> tuple[TrustedKey, ...]:
+    # The source's name is what the review shows as the signer: the SuperAdmin pinned the key
+    # for that market, and the market's own key list has no names.
+    return tuple(TrustedKey(name=source_name, public_key=key) for key in keys)
+
+
+def _origin_of(row: Plugin | PluginPackage) -> str:
+    """Where a plugin was installed from, or a pending package came from, in words."""
+    if row.market_source_url is None:
+        return "an upload"
+    if row.market_source is None:
+        return f"the removed market source {row.market_source_url}"
+    return f"the market source {row.market_source.name}"
+
+
+def _identifier_taken(identifier: str, cause: str) -> PluginIdentifierTakenError:
+    return PluginIdentifierTakenError(
+        detail=f"The plugin identifier {identifier!r} is taken: {cause}."
+    )
+
+
+def _bound_message(plugin: Plugin) -> str:
+    return (
+        f"{plugin.name} was installed from {_origin_of(plugin)}, so it cannot be changed by "
+        "uploading a package. Updating a plugin from its market comes in a later version of "
+        "EpicStaff. Until then, to install another version, delete the plugin permanently "
+        "(Delete permanently, which also deletes its data), then install it again."
+    )

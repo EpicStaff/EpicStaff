@@ -13,10 +13,12 @@ from plugins.audit import (
     log_market_source_removed,
 )
 from plugins.development.development_mode import development_mode_on
-from plugins.exceptions import MarketError
+from plugins.exceptions import MarketError, source_not_found
 from plugins.market.market_fetcher import MarketFetcher
+from plugins.market.market_sync_service import verify_index_and_revocations
 from plugins.market.market_url import MarketUrl
 from plugins.models import MarketFailureCode, MarketSource, MarketSourceKey
+from plugins.models.plugin import MARKET_SOURCE_DETAIL_FIELDS
 
 
 @dataclass(frozen=True)
@@ -26,10 +28,6 @@ class MarketPreview:
     url: MarketUrl
     market: MarketDocument
     signing_key: PublicKey
-
-
-def source_not_found() -> MarketError:
-    return MarketError(MarketFailureCode.SOURCE_NOT_FOUND, "Market source not found.")
 
 
 class MarketSourceService:
@@ -50,43 +48,59 @@ class MarketSourceService:
             MarketError: The address is refused, or the market cannot be read or verified.
         """
         url = MarketUrl.parse(url_text, allow_http=development_mode_on())
-        preview = self._read_market(url)
+        with MarketFetcher() as fetcher:
+            preview = self._read_market(fetcher, url)
         log_market_source_previewed(actor, url=url.base, key=preview.signing_key)
         return preview
 
     def add(self, url_text: str, public_key: PublicKey, actor) -> MarketSource:
         """Add the market at `url_text`, pinning `public_key`, the key its preview showed.
 
+        index.json and revocations.json are verified with that key too, as a sync verifies them,
+        and their sequences are stored as the baseline no later sync may go below; their
+        listings and revocations are not stored until the first sync. Without that baseline the
+        first sync would accept whatever older, still validly signed files the market's host
+        served it.
+
         Raises:
             MarketError: `market_source_exists` for an address already added (after
                 normalization); `market_private_unsupported` for a market only its read
                 token's holders may read; `market_key_changed` when `public_key` no longer
-                signs the market's `market.json`; any reading failure `preview` raises.
+                signs the market's `market.json`; any reading failure `preview` raises; and
+                any refusal of index.json or revocations.json a sync records
+                (`verify_index_and_revocations`), `market_rolled_back` included. Nothing is
+                saved on any of them.
         """
         url = MarketUrl.parse(url_text, allow_http=development_mode_on())
         if MarketSource.objects.filter(base_url=url.base).exists():
             raise _source_exists(url)
-        preview = self._read_market(url)
-        if preview.market.access == "token":
-            raise MarketError(
-                MarketFailureCode.PRIVATE_UNSUPPORTED,
-                "This market is private: only holders of its read token may read it. "
-                "EpicStaff can't read private markets yet.",
-            )
-        if preview.signing_key != public_key:
-            raise MarketError(
-                MarketFailureCode.KEY_CHANGED,
-                f"The market is now signed with key {preview.signing_key.display_id} "
-                f"({preview.signing_key.fingerprint}), not with key {public_key.display_id} "
-                f"({public_key.fingerprint}) you confirmed. Nothing was saved: preview the market "
-                "again and compare its key with what its operator gave you.",
-            )
+        # One fetcher, so the six files share one operation's time.
+        with MarketFetcher() as fetcher:
+            preview = self._read_market(fetcher, url)
+            if preview.market.access == "token":
+                raise MarketError(
+                    MarketFailureCode.PRIVATE_UNSUPPORTED,
+                    "This market is private: only holders of its read token may read it. "
+                    "EpicStaff can't read private markets yet.",
+                )
+            if preview.signing_key != public_key:
+                raise MarketError(
+                    MarketFailureCode.KEY_CHANGED,
+                    f"The market is now signed with key {preview.signing_key.display_id} "
+                    f"({preview.signing_key.fingerprint}), not with key {public_key.display_id} "
+                    f"({public_key.fingerprint}) you confirmed. Nothing was saved: preview the "
+                    "market again and compare its key with what its operator gave you.",
+                )
+            # market.json verified with the confirmed key: the key now pinned.
+            accepted = verify_index_and_revocations(fetcher, url, preview.market, [public_key])
         try:
             with transaction.atomic():
                 source = MarketSource.objects.create(
                     base_url=url.base,
                     name=preview.market.name,
                     market_document=preview.market.model_dump(mode="json"),
+                    index_sequence=accepted.index.sequence,
+                    revocations_sequence=accepted.revocations.sequence,
                     created_by=actor,
                 )
                 MarketSourceKey.objects.create(
@@ -104,22 +118,37 @@ class MarketSourceService:
         return source
 
     def remove(self, source_id: int, actor) -> None:
-        """Delete a source with its pinned keys and listings. Installed plugins are untouched.
+        """Delete a source with its pinned keys and listings.
+
+        Plugins installed from it keep running: they lose the link to the source and keep its
+        URL, so they still show where they came from and stay bound to that market. A package
+        from it waiting for review keeps the URL too, and can no longer be approved.
 
         Raises:
             MarketError: `market_source_not_found`.
         """
-        source = MarketSource.objects.prefetch_related("keys").filter(pk=source_id).first()
-        if source is None:
-            raise source_not_found()
-        keys = [PublicKey.from_text(key.public_key) for key in source.keys.all()]
-        name, url = source.name, source.base_url
-        source.delete()
-        log_market_source_removed(actor, source_id=source_id, name=name, url=url, keys=keys)
+        with transaction.atomic():
+            # The source row first, as an install and an approval take it: deleting the source
+            # then updates its plugins' and packages' rows (SET_NULL), and an install or
+            # approval waiting on this lock finds the source gone once this commits.
+            source = (
+                MarketSource.objects.select_for_update()
+                .defer(*MARKET_SOURCE_DETAIL_FIELDS)
+                .filter(pk=source_id)
+                .first()
+            )
+            if source is None:
+                raise source_not_found()
+            keys = [PublicKey.from_text(key.public_key) for key in source.keys.all()]
+            name, url = source.name, source.base_url
+            bound_plugins = source.installed_plugins.count()
+            source.delete()
+        log_market_source_removed(
+            actor, source_id=source_id, name=name, url=url, keys=keys, bound_plugins=bound_plugins
+        )
 
-    def _read_market(self, url: MarketUrl) -> MarketPreview:
-        with MarketFetcher() as fetcher:
-            raw, signature = fetcher.fetch_market_file(url, MARKET_FILES["market"])
+    def _read_market(self, fetcher: MarketFetcher, url: MarketUrl) -> MarketPreview:
+        raw, signature = fetcher.fetch_market_file(url, MARKET_FILES["market"])
         try:
             verified = read_market_self_signed(raw, signature)
         except MarketFileError as error:

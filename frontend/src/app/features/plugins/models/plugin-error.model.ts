@@ -54,6 +54,15 @@ export type PluginErrorCode =
     | 'invalid_restore_phrase'
     | 'plugin_development_mode_off'
     | 'throttled'
+    | 'market_listing_not_found'
+    | 'market_listing_changed'
+    | 'market_package_mismatch'
+    | 'market_package_untrusted'
+    | 'plugin_identifier_taken'
+    | 'market_source_removed'
+    | 'plugin_bound_to_market'
+    | 'market_release_revoked'
+    | 'market_index_expired'
     | MarketFailureCode;
 
 /** One problem in a refused package: `loc` is a dotted path such as `manifest.user_permissions[1].action`. */

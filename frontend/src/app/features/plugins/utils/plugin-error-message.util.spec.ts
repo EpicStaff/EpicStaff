@@ -61,6 +61,15 @@ const ENDPOINT_CODES: PluginErrorCode[] = [
     'invalid_restore_phrase',
     'plugin_development_mode_off',
     'throttled',
+    'market_listing_not_found',
+    'market_listing_changed',
+    'market_package_mismatch',
+    'market_package_untrusted',
+    'plugin_identifier_taken',
+    'market_source_removed',
+    'plugin_bound_to_market',
+    'market_release_revoked',
+    'market_index_expired',
     'market_url_refused',
     'market_unreachable',
     'market_file_too_large',
@@ -70,6 +79,7 @@ const ENDPOINT_CODES: PluginErrorCode[] = [
     'market_source_exists',
     'market_source_not_found',
     'market_private_unsupported',
+    'market_rolled_back',
 ];
 
 /** Codes the UI shows with the server's own message. */
@@ -78,6 +88,12 @@ const SERVER_MESSAGE_CODES: PluginErrorCode[] = [
     'plugin_version_not_newer',
     'market_url_refused',
     'market_unreachable',
+    'market_package_mismatch',
+    'market_package_untrusted',
+    'plugin_identifier_taken',
+    'plugin_bound_to_market',
+    'market_release_revoked',
+    'market_index_expired',
 ];
 
 describe('toPluginErrorView', () => {
@@ -237,6 +253,47 @@ describe('toPluginErrorView', () => {
         expect(view).toEqual({ code, message, items: [] });
     });
 
+    it.each([
+        [
+            'market_package_mismatch',
+            502,
+            "The package's version is 1.2.1, but the market lists it as 1.2.0. Nothing was stored.",
+        ],
+        // Refused at download, or at approval once the source no longer pins the key; the package then stays pending.
+        [
+            'market_package_untrusted',
+            409,
+            'The package is signed by key 0011223344556677, which Acme market no longer pins.',
+        ],
+        ['plugin_identifier_taken', 409, 'A plugin with the id weather is already installed from upload.'],
+        [
+            'plugin_bound_to_market',
+            409,
+            'Weather was installed from Acme market; updating it from the market comes in a later version.',
+        ],
+        // Refused at download, or at approval once the market revoked the version meanwhile.
+        ['market_release_revoked', 409, 'Acme market revoked Weather 1.2.0: it leaks the API key.'],
+        [
+            'market_index_expired',
+            409,
+            "Acme market's index expired on 2026-11-18; sync again once the market publishes a fresh one.",
+        ],
+    ])("shows the server's sentence for %s, which names what only the server knows", (code, status, message) => {
+        const view = toPluginErrorView(failure(status, { status_code: status, code, message }), 'fallback');
+
+        expect(view).toEqual({ code, message, items: [] });
+    });
+
+    it('says, for a plugin bound to a market and no server message, how to replace it until market updates come', () => {
+        const view = toPluginErrorView(failure(409, { status_code: 409, code: 'plugin_bound_to_market' }), 'fallback');
+
+        // Not "uninstall and reinstall": an uninstalled plugin refuses every new package.
+        expect(view.message).toContain('comes in a later version');
+        expect(view.message).toContain('"Delete permanently"');
+        expect(view.message).toContain('deletes its data');
+        expect(view.message).not.toMatch(/uninstall/i);
+    });
+
     it('lists why the market files are not valid', () => {
         const view = toPluginErrorView(
             failure(502, {
@@ -307,6 +364,12 @@ describe('pluginErrorMessage', () => {
     it.each([
         // A stored sync failure whose code names a fixed reason.
         ['market_signature_invalid', 'Signature mismatch.', PLUGIN_ERROR_MESSAGES.market_signature_invalid],
+        [
+            'market_rolled_back',
+            'Index sequence 41 is older than the accepted 42.',
+            'The market served older files than the ones EpicStaff already has, so EpicStaff kept the last good ' +
+                "copy. This can mean the market's host was tampered with.",
+        ],
         // A stored sync failure whose server sentence names what only the server saw.
         ['market_unreachable', 'Timed out after 10 s.', 'Timed out after 10 s.'],
         ['market_unreachable', null, PLUGIN_ERROR_MESSAGES.market_unreachable],

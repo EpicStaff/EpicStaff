@@ -43,8 +43,9 @@ key id: 41B1052724E3F245
 fingerprint: SHA256:+lmGXuwD9D/dmLItAd1vobhZIHB4A68ekbPsZ2ukbk0
 ```
 
-It writes `market.json` naming your key as the active signing key, an empty `index.json` and an
-empty `revocations.json`, each with its signature. The empty index is valid for 30 days.
+It writes `market.json` naming your key as the active signing key, an empty `revocations.json`
+and an empty `index.json` that names it (`revocations_sequence`), each with its signature. The
+empty index is valid for 30 days.
 
 ## 3. Add a package
 
@@ -65,8 +66,9 @@ fingerprint: SHA256:+lmGXuwD9D/dmLItAd1vobhZIHB4A68ekbPsZ2ukbk0
 `market add` reads the package with the rules EpicStaff applies at upload, writes it to
 `packages/<id>/<version>.esplugin` signed with the market's key, and lists the version in
 `index.json` with what its manifest says (the platform versions, access, permissions, outbound
-hosts and database) and the copy's SHA-256 and size. The index's sequence goes up by one and it
-is valid for 30 more days (`--valid-for-days` changes that). Every option is in the
+hosts and database) and the copy's SHA-256 and size. The index's sequence goes up by one, it
+names the sequence of the folder's `revocations.json`, and it is valid for 30 more days
+(`--valid-for-days` changes that). Every option is in the
 [command-line reference](../reference/cli.md#epicstaff-plugin-market-add).
 
 The plugin's name, description and publisher come from the manifest of its newest version. The
@@ -75,7 +77,8 @@ shortened to 160 characters.
 
 `market add` refuses, and changes nothing, when the version is already listed, when the package
 breaks a rule or declares more than 100 `access` resource types (the most a market lists), when
-the index lists an entry this SDK cannot read, or when the key is not an
+the index lists an entry this SDK cannot read, when the index names a newer `revocations.json`
+than the folder holds (copy the market's current one in first), or when the key is not an
 active signing key of the market.
 
 ## 4. Check the folder
@@ -91,9 +94,12 @@ fingerprint: SHA256:+lmGXuwD9D/dmLItAd1vobhZIHB4A68ekbPsZ2ukbk0
 ```
 
 It checks the folder the way EpicStaff checks a market, and every package it lists: present,
-with the listed SHA-256 and size, the listed plugin and version, signed with a market key. An
-index entry this SDK cannot read is a problem here, though EpicStaff would only skip it
-([Versioning](../reference/market-protocol.md#versioning)). Give
+with the listed SHA-256 and size, the listed plugin and version, signed with a market key. It
+also compares the index's `revocations_sequence` with the folder's `revocations.json`: an older
+list than the index names is refused, as EpicStaff refuses it, and an index that names an older
+list than the folder holds is a problem too, since that index was signed before the current
+revocations. An index entry this SDK cannot read is a problem here, though EpicStaff would only
+skip it ([Versioning](../reference/market-protocol.md#versioning)). Give
 `--public-key` with your public key to check against that key alone, as a deployment that pinned
 it does. A problem is printed as a `loc: message` line, and the command exits `1`.
 
@@ -118,12 +124,22 @@ market ([Add a market source](../operator/add-a-market-source.md)).
 
 ## Publish again
 
-Publish a new version with `market add` and copy the folder again. Copy `index.json` and its
-signature together, and the package before the index that lists it. Deployments refuse an index
-whose signature does not match it, and keep their last good listing until the pair is complete.
+Publish a new version with `market add` and copy the folder again, in this order:
 
-`index.json` expires: publish again before `expires_at`. EpicStaff records the expiry but does
-not act on it yet; a later version is planned to mark a market whose index has expired as stale
-and alert the deployment's SuperAdmins. Adding a version sets a new expiry.
+1. the packages, before the index that lists them;
+2. `revocations.json` and its signature, before the index that names it;
+3. `index.json` and its signature, together.
+
+Deployments refuse an index whose signature does not match it, and keep their last good listing
+until the pair is complete. They also refuse a `revocations.json` older than the one the index
+names (`market_rolled_back`): an index copied before its revocation list leaves every deployment
+that syncs in between failing until the list arrives. Check the folder with `market check` before
+you copy it: it reports an index and a revocation list that do not go together.
+
+`index.json` expires: publish again before `expires_at`. Past it, deployments still list your
+plugins but install none of them until they sync a fresh index. Adding a version sets a new
+expiry. Never serve an older index or revocation list again: deployments refuse a `sequence` lower
+than the last they accepted. A new `revocations.json` always comes with a new index that names
+it; publish both, the list first.
 
 Never edit the JSON files by hand after signing: any change breaks their signatures.

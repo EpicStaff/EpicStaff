@@ -21,6 +21,7 @@ from plugins.lifecycle.hook_job_service import HookJobService
 from plugins.lifecycle.installation_service import PluginInstallationService, max_package_bytes
 from plugins.lifecycle.plugin_purge_service import PluginPurgeService
 from plugins.models import Plugin, PluginGrant, PluginPackage
+from plugins.models.plugin import MARKET_SOURCE_DETAIL_FIELDS
 from plugins.ownership.owned_resource_summary import with_owned_resource_counts
 from plugins.serializers.admin import (
     GrantCreateSerializer,
@@ -47,9 +48,13 @@ def _plugin_or_404(identifier: str) -> Plugin:
     return plugin
 
 
-def _package_for_review(package_id: int) -> PluginPackage:
+def package_for_review(package_id: int) -> PluginPackage:
+    """A package with what `PackageReviewSerializer` reads, after an upload or a Store install."""
     package = (
-        PluginPackage.objects.select_related("plugin", "uploaded_by", "approved_by")
+        PluginPackage.objects.select_related(
+            "plugin", "uploaded_by", "approved_by", "market_source"
+        )
+        .defer(*(f"market_source__{field}" for field in MARKET_SOURCE_DETAIL_FIELDS))
         .filter(pk=package_id)
         .first()
     )
@@ -97,7 +102,7 @@ class PluginPackageUploadView(APIView):
         uploaded = serializer.validated_data["file"]
         package = PluginInstallationService().upload(uploaded, uploaded.size, request.user)
         return Response(
-            PackageReviewSerializer(_package_for_review(package.pk)).data,
+            PackageReviewSerializer(package_for_review(package.pk)).data,
             status=status.HTTP_201_CREATED,
         )
 
@@ -108,7 +113,7 @@ class PluginPackageReviewView(APIView):
 
     @extend_schema(responses=PackageReviewSerializer)
     def get(self, request, package_id: int):
-        return Response(PackageReviewSerializer(_package_for_review(package_id)).data)
+        return Response(PackageReviewSerializer(package_for_review(package_id)).data)
 
 
 class PluginPackageApproveView(APIView):

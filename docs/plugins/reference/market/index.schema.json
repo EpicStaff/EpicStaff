@@ -679,6 +679,13 @@
       "title": "Sequence",
       "type": "integer"
     },
+    "revocations_sequence": {
+      "description": "The `sequence` of the revocations.json the market had published when it signed this index. EpicStaff refuses a revocations.json with a lower sequence, so an older list cannot be served next to this index.",
+      "maximum": 9223372036854775807,
+      "minimum": 1,
+      "title": "Revocations Sequence",
+      "type": "integer"
+    },
     "plugins": {
       "items": {
         "$ref": "#/$defs/IndexPlugin"
@@ -692,7 +699,8 @@
     "market",
     "generated_at",
     "expires_at",
-    "sequence"
+    "sequence",
+    "revocations_sequence"
   ],
   "title": "EpicStaff market index, protocol 1",
   "type": "object"

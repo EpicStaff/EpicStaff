@@ -53,10 +53,11 @@ const DATABASE_ACCESS = "Only this plugin's backend can connect to it.";
 const ICON_DATA_URL_PREFIXES = ['data:image/svg+xml;base64,', 'data:image/png;base64,'];
 
 /**
- * Everything in a package a SuperAdmin decides on: identity and publisher, trust and signature, review warnings, the
- * access it declares to EpicStaff, the permissions it gives people (with the built-in role defaults), its app menu
- * (with who sees each item), public paths, outbound hosts, its database, settings, limits, hooks and the package itself. For a new version of an
- * installed plugin, first what upgrading to it means ({@link PluginUpgradeReviewComponent}) and the settings it needs.
+ * Everything in a package a SuperAdmin decides on: identity and publisher, trust, signature and the market source it
+ * came from, review warnings, the access it declares to EpicStaff, the permissions it gives people (with the built-in
+ * role defaults), its app menu (with who sees each item), public paths, outbound hosts, its database, settings, limits,
+ * hooks and the package itself. For a new version of an installed plugin, first what upgrading to it means
+ * ({@link PluginUpgradeReviewComponent}) and the settings it needs.
  *
  * For a pending package it offers Approve ("Upgrade to <version>" for a new version) and Reject. Approving needs
  * every box the server asks for ticked (an untrusted package, new access) and every needed setting filled; the boxes

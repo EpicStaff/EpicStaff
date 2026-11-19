@@ -626,13 +626,17 @@ def log_market_source_added(actor, *, source_id: int, name: str, url: str, key: 
 
 
 def log_market_source_removed(
-    actor, *, source_id: int, name: str, url: str, keys: Iterable[PublicKey]
+    actor, *, source_id: int, name: str, url: str, keys: Iterable[PublicKey], bound_plugins: int
 ) -> None:
+    """Log a source's removal; `bound_plugins` counts the plugins installed from it, which keep
+    running and keep its URL."""
     logger.info(
-        "plugins.market.source_removed actor={actor} source={source_id} name={name!r}",
+        "plugins.market.source_removed actor={actor} source={source_id} name={name!r} "
+        "bound_plugins={bound_plugins}",
         actor=actor_label(actor),
         source_id=source_id,
         name=name,
+        bound_plugins=bound_plugins,
     )
     _log_market_source_keys("source_removed", source_id, keys)
     _log_market_source_url("source_removed", source_id, url)
@@ -683,6 +687,64 @@ def log_market_sync(
         "plugins.market.sync_failed source={source_id} message={message}",
         source_id=source_id,
         message=failure_message,
+    )
+
+
+def log_market_install(
+    actor,
+    *,
+    source_id: int,
+    plugin: str,
+    version: str,
+    package_id: int,
+    index_sequence: int | None,
+    sha256: str,
+    url: str,
+) -> None:
+    """Log a package downloaded from a market source and put up for review: who, from which
+    source and index, which package; then its SHA-256, then the URL it was downloaded from."""
+    logger.info(
+        "plugins.market.installed actor={actor} source={source_id} plugin={plugin} "
+        "version={version} package={package_id} index_sequence={index_sequence}",
+        actor=actor_label(actor),
+        source_id=source_id,
+        plugin=plugin,
+        version=version,
+        package_id=package_id,
+        index_sequence=index_sequence,
+    )
+    logger.info(
+        "plugins.market.installed package={package_id} sha256={sha256}",
+        package_id=package_id,
+        sha256=sha256,
+    )
+    _audit_logger.info(
+        "plugins.market.installed package={package_id} url={url}", package_id=package_id, url=url
+    )
+
+
+def log_market_install_refused(
+    actor, *, source_id: int, plugin: str, version: str, code: str, message: str
+) -> None:
+    """Log a refused install from the Store as a warning: a refusal after the download can mean
+    the market was tampered with. The message, which may quote the market's URLs, goes on an
+    audit line of its own, which the logger never cuts."""
+    logger.warning(
+        "plugins.market.install_refused actor={actor} source={source_id} plugin={plugin!r} "
+        "version={version!r} code={code}",
+        actor=actor_label(actor),
+        source_id=source_id,
+        plugin=plugin,
+        version=version,
+        code=code,
+    )
+    _audit_logger.warning(
+        "plugins.market.install_refused source={source_id} plugin={plugin!r} code={code} "
+        "message={message}",
+        source_id=source_id,
+        plugin=plugin,
+        code=code,
+        message=message,
     )
 
 

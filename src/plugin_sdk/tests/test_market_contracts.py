@@ -40,6 +40,7 @@ INDEX = {
     "generated_at": "2026-11-17T10:00:00Z",
     "expires_at": "2026-12-17T10:00:00Z",
     "sequence": 2,
+    "revocations_sequence": 1,
     "plugins": [PLUGIN],
 }
 REVOCATIONS = {
@@ -169,9 +170,31 @@ def test_an_index_must_expire_after_it_was_generated(expires_at):
     assert _refused(MarketIndex, {**INDEX, "expires_at": expires_at}) == [""]
 
 
-@pytest.mark.parametrize("sequence", [0, -1, 2**63, True])
-def test_a_sequence_is_a_positive_64_bit_integer(sequence):
-    assert _refused(MarketIndex, {**INDEX, "sequence": sequence}) == ["sequence"]
+@pytest.mark.parametrize("field", ["sequence", "revocations_sequence"])
+@pytest.mark.parametrize("sequence", [0, -1, 2**63, True, "1"])
+def test_a_sequence_is_a_positive_64_bit_integer(field, sequence):
+    assert _refused(MarketIndex, {**INDEX, field: sequence}) == [field]
+
+
+def test_an_index_must_name_the_revocations_it_was_published_with():
+    without = {key: value for key, value in INDEX.items() if key != "revocations_sequence"}
+
+    assert _refused(MarketIndex, without) == ["revocations_sequence"]
+
+
+@pytest.mark.parametrize(
+    ("revocations_sequence", "named_by_index", "rolled_back"),
+    [(1, 2, True), (6, 7, True), (2, 2, False), (3, 2, False)],
+    ids=["one older", "older, higher numbers", "the one named", "newer than the one named"],
+)
+def test_a_revocation_list_older_than_the_one_the_index_names_is_rolled_back(
+    revocations_sequence, named_by_index, rolled_back
+):
+    # A market publishes revocations.json before the index naming it, so a newer list is fine.
+    index = MarketIndex.model_validate({**INDEX, "revocations_sequence": named_by_index})
+    revocations = RevocationList.model_validate({**REVOCATIONS, "sequence": revocations_sequence})
+
+    assert revocations.rolled_back_for(index) is rolled_back
 
 
 @pytest.mark.parametrize("second", ["0.1.0", "0.1.0+build.2"])
@@ -271,6 +294,59 @@ def test_the_latest_version_of_a_channel_is_the_highest_in_semver_order(versions
     latest = plugin.latest_version(channel)
 
     assert (latest.version if latest else None) == expected
+
+
+@pytest.mark.parametrize(
+    ("wanted", "expected"),
+    [
+        ("0.10.0", ("0.10.0", "packages/weather/0.10.0.esplugin")),
+        ("0.10.0+build.7", ("0.10.0", "packages/weather/0.10.0.esplugin")),
+        ("1.0.0+build.2", ("1.0.0+build.1", "packages/weather/1.0.0+build.1.esplugin")),
+        ("1.1.0-rc.1", ("1.1.0-rc.1", "packages/weather/1.1.0-rc.1.esplugin")),
+        ("0.9.0", None),
+        ("1.1.0", None),
+        ("0.1", None),
+        ("", None),
+        ("v0.10.0", None),
+    ],
+    ids=[
+        "exact",
+        "build metadata only in the request",
+        "build metadata differs",
+        "beta found, channel left to the caller",
+        "missing",
+        "the release of a listed pre-release",
+        "not semver",
+        "empty",
+        "prefixed",
+    ],
+)
+def test_a_version_is_found_by_semver_identity_build_metadata_aside(wanted, expected):
+    listed = [("0.10.0", "stable"), ("1.0.0+build.1", "stable"), ("1.1.0-rc.1", "beta")]
+    plugin = MarketIndex.model_validate(
+        {
+            **INDEX,
+            "plugins": [
+                {
+                    **PLUGIN,
+                    "versions": [
+                        {
+                            **VERSION,
+                            "version": version,
+                            "channel": channel,
+                            "package": {**VERSION["package"], "path": f"packages/weather/{version}.esplugin"},
+                        }
+                        for version, channel in listed
+                    ],
+                }
+            ],
+        }
+    ).plugins[0]
+
+    found = plugin.find_version(wanted)
+
+    assert ((found.version, found.package.path) if found else None) == expected
+
 
 
 PERMISSION = VERSION["user_permissions"][0]

@@ -141,3 +141,4 @@ class MarketFailureCode(models.TextChoices):
     PRIVATE_UNSUPPORTED = "market_private_unsupported"
     SOURCE_EXISTS = "market_source_exists"
     SOURCE_NOT_FOUND = "market_source_not_found"
+    ROLLED_BACK = "market_rolled_back"

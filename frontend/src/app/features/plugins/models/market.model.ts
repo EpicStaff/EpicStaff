@@ -1,4 +1,4 @@
-import { PluginUserRef } from './plugin-admin.model';
+import { PluginState, PluginUserRef } from './plugin-admin.model';
 
 /**
  * Why a market request or sync failed. The admin market endpoints answer with these codes, and a source's last failed
@@ -13,7 +13,8 @@ export type MarketFailureCode =
     | 'market_key_changed'
     | 'market_source_exists'
     | 'market_source_not_found'
-    | 'market_private_unsupported';
+    | 'market_private_unsupported'
+    | 'market_rolled_back';
 
 /** `never_synced` until the first sync; then the result of the last one. */
 export type MarketSyncStatus = 'never_synced' | 'ok' | 'failing';
@@ -88,7 +89,7 @@ export interface MarketSourceSync {
     /** Set while `status` is `failing`. */
     error_code: MarketFailureCode | null;
     error_message: string | null;
-    /** The `sequence` of the last accepted index. */
+    /** The `sequence` of the last accepted index; set when the source is added (the baseline), before the first sync. */
     index_sequence: number | null;
     /** How many index entries the last successful sync left out. A failed sync does not change it. */
     skipped_entry_count: number;
@@ -111,12 +112,33 @@ export interface MarketSource {
     created_by: PluginUserRef | null;
 }
 
-/** A plugin a market source lists, at its highest stable version. */
+/**
+ * The plugin of this identifier on this deployment, whichever way it came: from this source, another one or an upload.
+ */
+export interface PluginStoreInstalled {
+    /** The version it runs. */
+    version: string;
+    /** The source it was installed from; `null` for an upload, or once that source was removed. */
+    market_source_id: number | null;
+    /** `uninstalling`: uninstalled, its data kept until it is reinstalled or deleted. */
+    state: PluginState;
+}
+
+/** A plugin a market source lists, at its highest stable version. The market's text is shown as text, never markup. */
 export interface PluginStoreListing {
     source: { id: number; name: string };
     plugin_identifier: string;
     name: string;
     summary: string;
+    version: string;
+    /** `null` while no plugin of this identifier is on the deployment. */
+    installed: PluginStoreInstalled | null;
+}
+
+/** Downloads a listed release and opens its review: the fields the Store shows identify it. */
+export interface PluginStoreInstallRequest {
+    source_id: number;
+    plugin_identifier: string;
     version: string;
 }
 

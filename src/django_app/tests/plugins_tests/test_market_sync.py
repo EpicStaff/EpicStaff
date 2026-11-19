@@ -22,6 +22,7 @@ from tests.plugins_tests.market_helpers import (  # noqa: F401
     market,
     market_key,
     market_server,
+    revoke,
 )
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("plugins_enabled")]
@@ -119,6 +120,7 @@ def test_a_good_sync_fills_the_store_with_listed_plugins_at_their_highest_stable
             "name": "Radar",
             "summary": SUMMARY,
             "version": "1.0.0",
+            "installed": None,
         },
         {
             "source": {"id": source_id, "name": MARKET_NAME},
@@ -126,6 +128,7 @@ def test_a_good_sync_fills_the_store_with_listed_plugins_at_their_highest_stable
             "name": "Weather",
             "summary": SUMMARY,
             "version": "0.2.0",
+            "installed": None,
         },
     ]
     assert MarketListing.objects.count() == 4
@@ -618,3 +621,147 @@ def test_a_refusal_quoting_a_nul_from_the_index_is_stored_printable_and_answers_
     assert failed["sync"]["error_message"] == expected_message
     assert MarketSource.objects.get(pk=source_id).sync_error_message == expected_message
     assert failed["sync"]["index_sequence"] == good["sync"]["index_sequence"]
+
+
+# ---- an older file served again ----
+
+
+def test_an_older_index_served_again_fails_the_sync_and_keeps_the_last_good_listings(
+    superadmin_client, market, source_id, log_messages
+):
+    market.publish("weather", "0.1.0")
+    older = market.snapshot("index")
+    market.publish("weather", "0.2.0")
+    newer_sequence = _sync(superadmin_client, source_id)["sync"]["index_sequence"]
+    rows_before = _listing_rows()
+    market.restore(older)
+
+    failed = _sync(superadmin_client, source_id)
+
+    older_sequence = json.loads(older["index.json"])["sequence"]
+    assert failed["sync"]["status"] == "failing"
+    assert failed["sync"]["error_code"] == "market_rolled_back"
+    assert failed["sync"]["error_message"].startswith(
+        f"The market served index.json with sequence {older_sequence}, lower than {newer_sequence},"
+    )
+    assert failed["sync"]["index_sequence"] == newer_sequence
+    assert _listing_rows() == rows_before
+    assert _store(superadmin_client)["results"][0]["version"] == "0.2.0"
+    assert any(line.endswith("code=market_rolled_back") for line in log_messages)
+
+
+def test_revocations_older_than_the_index_names_fail_the_sync_and_keep_the_last_good_state(
+    superadmin_client, market, source_id, log_messages
+):
+    market.publish("weather", "0.1.0")
+    older = market.snapshot("revocations")
+    market.republish("revocations", revoke("weather", ["0.1.0"]))
+    _sync(superadmin_client, source_id)
+    stored = MarketSource.objects.values_list("index_sequence", "revocations_sequence", "revocations").get(
+        pk=source_id
+    )
+    rows_before = _listing_rows()
+    market.restore(older)
+
+    failed = _sync(superadmin_client, source_id)
+
+    assert failed["sync"]["status"] == "failing"
+    assert failed["sync"]["error_code"] == "market_rolled_back"
+    assert failed["sync"]["error_message"].startswith("revocations.json sequence 1 is older than the 2 the index names")
+    assert MarketSource.objects.values_list("index_sequence", "revocations_sequence", "revocations").get(
+        pk=source_id
+    ) == stored
+    assert _listing_rows() == rows_before
+    assert any(line.endswith("code=market_rolled_back") for line in log_messages)
+
+
+def test_revocations_older_than_the_last_accepted_fail_the_sync_even_when_the_index_names_them(
+    superadmin_client, market, source_id
+):
+    market.publish("weather", "0.1.0")
+    older = market.snapshot("revocations")
+    market.republish("revocations", revoke("weather", ["0.1.0"]))
+    _sync(superadmin_client, source_id)
+    stored = MarketSource.objects.values_list("revocations_sequence", "revocations").get(pk=source_id)
+    market.restore(older)
+    # A newer index, signed with the market's key, that names the older list.
+    market.republish("index", lambda index: index.update(revocations_sequence=1))
+
+    failed = _sync(superadmin_client, source_id)
+
+    assert failed["sync"]["error_code"] == "market_rolled_back"
+    assert "revocations.json with sequence 1, lower than 2" in failed["sync"]["error_message"]
+    assert MarketSource.objects.values_list("revocations_sequence", "revocations").get(pk=source_id) == stored
+
+
+def test_revocations_newer_than_the_index_names_are_accepted(superadmin_client, market, source_id):
+    market.publish("weather", "0.1.0")
+    market.republish("revocations", revoke("weather", ["0.1.0"]), index_names_it=False)
+
+    synced = _sync(superadmin_client, source_id)
+
+    assert synced["sync"]["status"] == "ok"
+    source = MarketSource.objects.get(pk=source_id)
+    assert source.revocations_sequence == 2
+    assert [revocation["plugin_id"] for revocation in source.revocations] == ["weather"]
+
+
+def test_a_first_sync_serving_an_older_index_than_the_one_verified_at_the_addition_is_refused(
+    superadmin_client, market, market_server, market_key
+):
+    market.publish("weather", "0.1.0")
+    older = market.snapshot("index")
+    market.publish("weather", "0.2.0")
+    response = superadmin_client.post(
+        SOURCES_URL, {"url": market_server.base_url, "public_key": market_key.public_key.to_text()}, format="json"
+    )
+    added_sequence = json.loads(market.read("index.json"))["sequence"]
+    market.restore(older)
+
+    failed = _sync(superadmin_client, response.json()["id"])
+
+    assert failed["sync"]["error_code"] == "market_rolled_back"
+    assert f"lower than {added_sequence}" in failed["sync"]["error_message"]
+    assert MarketListing.objects.count() == 0
+
+
+def test_the_same_files_served_again_sync_fine(superadmin_client, market, source_id):
+    market.publish("weather", "0.1.0")
+    first = _sync(superadmin_client, source_id)
+
+    again = _sync(superadmin_client, source_id)
+
+    assert again["sync"]["status"] == "ok"
+    assert again["sync"]["index_sequence"] == first["sync"]["index_sequence"]
+
+
+def test_a_sync_stores_the_market_s_revocations_and_the_next_one_replaces_them(superadmin_client, market, source_id):
+    market.publish("weather", "0.1.0")
+    market.republish("revocations", revoke("weather", ["0.1.0"], replacement_version="0.1.1"))
+    market.republish("revocations", revoke("radar", "*", reason="Discontinued."))
+    _sync(superadmin_client, source_id)
+
+    assert MarketSource.objects.get(pk=source_id).revocations == [
+        {
+            "plugin_id": "weather",
+            "versions": ["0.1.0"],
+            "reason": "A flaw lets it read other organizations' data.",
+            "revoked_at": "2026-11-01T12:00:00Z",
+            "replacement_version": "0.1.1",
+        },
+        {
+            "plugin_id": "radar",
+            "versions": "*",
+            "reason": "Discontinued.",
+            "revoked_at": "2026-11-01T12:00:00Z",
+            "replacement_version": None,
+        },
+    ]
+
+    def clear(document):
+        document["revocations"] = []
+
+    market.republish("revocations", clear)
+    _sync(superadmin_client, source_id)
+
+    assert MarketSource.objects.get(pk=source_id).revocations == []

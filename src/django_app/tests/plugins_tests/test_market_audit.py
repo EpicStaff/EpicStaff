@@ -75,7 +75,8 @@ def test_removing_names_the_superadmin_the_source_its_keys_and_its_url(
 
     key = market_key.public_key
     assert _lines(log_messages, "plugins.market.source_removed") == [
-        f"plugins.market.source_removed {_actor(superadmin_user)} source={source_id} name='Example market'",
+        f"plugins.market.source_removed {_actor(superadmin_user)} source={source_id} name='Example market' "
+        "bound_plugins=0",
         f"plugins.market.source_removed source={source_id} key_id={key.display_id} fingerprint={key.fingerprint}",
         f"plugins.market.source_removed source={source_id} url={MARKET_URL}",
     ]
@@ -135,10 +136,16 @@ def test_no_market_file_content_is_logged(superadmin_client, market_server, mark
 
 @pytest.fixture
 def log_records():
-    """`{message, extra}` of every log record written during the test, as a sink's filter sees it."""
+    """`{message, extra, level}` of every log record written during the test, as a sink's filter sees it."""
     records = []
     sink_id = loguru_logger.add(
-        lambda message: records.append({"message": message.record["message"], "extra": dict(message.record["extra"])}),
+        lambda message: records.append(
+            {
+                "message": message.record["message"],
+                "extra": dict(message.record["extra"]),
+                "level": message.record["level"].name,
+            }
+        ),
         level="INFO",
     )
     yield records
@@ -179,3 +186,81 @@ def test_a_sync_that_brings_a_new_market_name_logs_the_old_and_the_new(
     assert _lines(log_messages, "plugins.market.renamed") == [
         f"plugins.market.renamed source={source_id} from='Example market' to='Renamed market'"
     ]
+
+
+# ---- installs from the Store ----
+
+INSTALL_URL = "/api/admin/plugin-store/install/"
+PACKAGES_URL = "/api/admin/plugins/packages/"
+
+
+@pytest.fixture
+def weather_listed(superadmin_client, market_server, market, market_key):
+    source_id = _add(superadmin_client, market_key)
+    market.publish("weather", "0.1.0")
+    assert superadmin_client.post(f"{SOURCES_URL}{source_id}/sync/").json()["sync"]["status"] == "ok"
+    return source_id
+
+
+def _install(client, source_id, version="0.1.0"):
+    return client.post(
+        INSTALL_URL, {"source_id": source_id, "plugin_identifier": "weather", "version": version}, format="json"
+    )
+
+
+@pytest.mark.usefixtures("package_store", "spa_root")
+def test_an_install_names_the_superadmin_the_source_the_index_and_the_package_then_its_sha256_and_url(
+    superadmin_client, superadmin_user, weather_listed, market, log_messages
+):
+    review = _install(superadmin_client, weather_listed).json()
+
+    sequence = json.loads(market.read("index.json"))["sequence"]
+    lines = _lines(log_messages, "plugins.market.installed")
+    assert lines == [
+        f"plugins.market.installed {_actor(superadmin_user)} source={weather_listed} plugin=weather version=0.1.0 "
+        f"package={review['id']} index_sequence={sequence}",
+        f"plugins.market.installed package={review['id']} sha256={review['sha256']}",
+        f"plugins.market.installed package={review['id']} url={MARKET_URL}packages/weather/0.1.0.esplugin",
+    ]
+    assert all(len(line) <= MAX_MESSAGE_LENGTH for line in lines[:2])
+    [upload_line] = _lines(log_messages, "PluginInstallationService.upload actor=")
+    assert upload_line.endswith(f"trust=trusted signer=Example market market_source={weather_listed}")
+
+
+@pytest.mark.usefixtures("package_store", "spa_root")
+def test_a_refused_install_is_a_warning_with_its_code_and_its_message_on_an_audit_line(
+    superadmin_client, superadmin_user, weather_listed, log_records
+):
+    _install(superadmin_client, weather_listed, version="9.9.9")
+
+    refused = [record for record in log_records if record["message"].startswith("plugins.market.install_refused")]
+    assert [(record["level"], record["extra"].get("audit", False), record["message"]) for record in refused] == [
+        (
+            "WARNING",
+            False,
+            f"plugins.market.install_refused {_actor(superadmin_user)} source={weather_listed} plugin='weather' "
+            "version='9.9.9' code=market_listing_changed",
+        ),
+        (
+            "WARNING",
+            True,
+            f"plugins.market.install_refused source={weather_listed} plugin='weather' code=market_listing_changed "
+            "message=9.9.9 is not a stable version of weather in the market's listing any more. Load the Store again.",
+        ),
+    ]
+
+
+@pytest.mark.usefixtures("package_store", "spa_root")
+def test_approving_a_market_package_names_its_source_and_removing_the_source_counts_its_plugins(
+    superadmin_client, superadmin_user, weather_listed, log_messages, django_capture_on_commit_callbacks
+):
+    review = _install(superadmin_client, weather_listed).json()
+    with django_capture_on_commit_callbacks(execute=True):
+        superadmin_client.post(f"{PACKAGES_URL}{review['id']}/approve/", {}, format="json")
+
+    superadmin_client.delete(f"{SOURCES_URL}{weather_listed}/")
+
+    [approve_line] = _lines(log_messages, "PluginInstallationService.approve actor=")
+    assert approve_line.endswith(f"untrusted_acknowledged=False market_source={weather_listed}")
+    [removed_line] = _lines(log_messages, f"plugins.market.source_removed {_actor(superadmin_user)}")
+    assert removed_line.endswith("bound_plugins=1")

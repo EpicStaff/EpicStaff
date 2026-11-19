@@ -73,6 +73,34 @@ export const PLUGIN_ERROR_MESSAGES: Readonly<Record<PluginErrorCode, string>> = 
     invalid_restore_phrase: 'The confirmation text does not match. Type it exactly as shown.',
     plugin_development_mode_off: 'Plugin development mode is off on this deployment.',
     throttled: 'Too many requests. Wait a moment and try again.',
+    market_listing_not_found:
+        'The market source no longer lists this plugin, or no longer offers a stable version of it.',
+    market_listing_changed:
+        'The market no longer offers this version since the Store was loaded. Install the version the Store lists now.',
+    // Shown only when the server sends no message of its own (see SERVER_MESSAGE_CODES).
+    market_package_mismatch:
+        "The package the market sent does not match the market's listing of it, so EpicStaff refused it. Nothing was " +
+        'stored.',
+    // Shown only when the server sends no message of its own (see SERVER_MESSAGE_CODES).
+    market_package_untrusted:
+        'The package is not signed by a key its market source pins now, so EpicStaff will not install it.',
+    // Shown only when the server sends no message of its own (see SERVER_MESSAGE_CODES).
+    plugin_identifier_taken:
+        'A plugin with this identifier is already installed, or waiting for review, from an upload or another source.',
+    market_source_removed:
+        'The market source this package came from was removed, so its keys can no longer be checked. Reject the ' +
+        'package.',
+    // Shown only when the server sends no message of its own (see SERVER_MESSAGE_CODES).
+    plugin_bound_to_market:
+        'This plugin was installed from a market source, so an upload cannot replace it. Updating it from the market ' +
+        'comes in a later version of EpicStaff. Until then, to replace it, use "Delete permanently" on the plugin, ' +
+        'which deletes its data, and install it again.',
+    // Shown only when the server sends no message of its own (see SERVER_MESSAGE_CODES).
+    market_release_revoked: 'The market revoked this version, so EpicStaff will not install it.',
+    // Shown only when the server sends no message of its own (see SERVER_MESSAGE_CODES).
+    market_index_expired:
+        "This market source's list of plugins has expired. Sync the source again once the market publishes a fresh " +
+        'one.',
     // Shown only when the server sends no message of its own (see SERVER_MESSAGE_CODES).
     market_url_refused:
         'This address cannot be used for a market. Use an https address of a public host, without a query or fragment.',
@@ -91,17 +119,28 @@ export const PLUGIN_ERROR_MESSAGES: Readonly<Record<PluginErrorCode, string>> = 
     market_private_unsupported:
         'This market is private: only holders of its read token may read it. ' +
         "EpicStaff can't read private markets yet, so it can't be added.",
+    market_rolled_back:
+        'The market served older files than the ones EpicStaff already has, so EpicStaff kept the last good copy. ' +
+        "This can mean the market's host was tampered with.",
 };
 
 /**
  * Codes whose server message is what the UI shows, because it names what only the server knows: the plugin, the
- * versions it compared, the rule a market address breaks, or where the market redirected to.
+ * versions it compared, the rule a market address breaks, where the market redirected to, which field of a market
+ * package differs from its listing, which source and key a market package was judged against, where the plugin of a
+ * taken identifier came from, or which market revoked a release and why.
  */
 const SERVER_MESSAGE_CODES: ReadonlySet<PluginErrorCode> = new Set<PluginErrorCode>([
     'plugin_suspended',
     'plugin_version_not_newer',
     'market_url_refused',
     'market_unreachable',
+    'market_package_mismatch',
+    'market_package_untrusted',
+    'plugin_identifier_taken',
+    'plugin_bound_to_market',
+    'market_release_revoked',
+    'market_index_expired',
 ]);
 
 function isPluginErrorCode(code: unknown): code is PluginErrorCode {

@@ -207,8 +207,8 @@ Usage: `epicstaff-plugin market init <directory> --key <secret key> --name <name
 epicstaff-plugin market init acme-market --key ~/keys/acme-market.key --name "Acme plugins" --contact plugins@acme.example
 ```
 
-It writes `market.json`, an empty `index.json` (sequence 1, valid for 30 days) and an empty
-`revocations.json` (sequence 1), each with its `.minisig`, and prints
+It writes `market.json`, an empty `revocations.json` (sequence 1) and an empty `index.json`
+(sequence 1, `revocations_sequence` 1, valid for 30 days), each with its `.minisig`, and prints
 `initialised market '<name>' in <directory>`, `key id: <key id>` and
 `fingerprint: <fingerprint>`. A value the [market protocol](market-protocol.md#marketjson)
 refuses is printed as `loc: message` lines, exit `1`, and nothing is written.
@@ -237,13 +237,15 @@ epicstaff-plugin market add acme-market weather-0.7.0.esplugin --key ~/keys/acme
 It reads the package with the rules EpicStaff applies at upload, writes it to
 `packages/<id>/<version>.esplugin` signed with the market's key, lists the version in
 `index.json` with what the manifest says and the written file's SHA-256 and size, raises the
-index's sequence by one and sets a new `generated_at` and `expires_at`. The plugin's name,
+index's sequence by one, sets its `revocations_sequence` to the sequence of the folder's
+`revocations.json`, and sets a new `generated_at` and `expires_at`. The plugin's name,
 description and publisher are taken from the manifest when this is its newest version. It prints
 `added <id> <version> as <path> (index sequence <n>)`, `key id: <key id>` and
 `fingerprint: <fingerprint>`.
 
-Nothing is written when it refuses: a version already listed (build metadata aside) or a package
-file already there is exit `2`; a package that breaks a rule or declares more than 100 `access`
+Nothing is written when it refuses: a version already listed (build metadata aside), a package
+file already there, or an index that names a newer `revocations.json` than the folder holds is
+exit `2`; a package that breaks a rule or declares more than 100 `access`
 resource types, or options the index refuses, are `loc: message` lines, exit `1`.
 
 ## `epicstaff-plugin market check`
@@ -262,8 +264,11 @@ epicstaff-plugin market check acme-market --public-key RWRF8uMkJwWxQWjHvGCM65zBN
 It checks the three files and their signatures as EpicStaff does on a sync
 ([What EpicStaff checks](market-protocol.md#what-epicstaff-checks)), and every package the index
 lists: present, with the listed SHA-256 and size, the listed plugin and version, and signed with a
-market key. It is stricter than a sync in one way: an index entry this SDK cannot read, which
-EpicStaff would skip ([Versioning](market-protocol.md#versioning)), is a problem.
+market key. A `revocations.json` older than the index's `revocations_sequence` is a problem, as
+EpicStaff refuses it. It is stricter than a sync in two ways: an index entry this SDK cannot
+read, which EpicStaff would skip ([Versioning](market-protocol.md#versioning)), is a problem, and
+so is an index whose `revocations_sequence` is lower than the folder's `revocations.json`: it was
+signed before the current revocations.
 
 | Output | Exit | Meaning |
 |---|---|---|

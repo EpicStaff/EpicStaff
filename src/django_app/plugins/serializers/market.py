@@ -4,12 +4,15 @@ A key's fingerprint is always computed from the key through the SDK, never store
 fingerprint EpicStaff shows is the one `epicstaff-plugin` prints.
 """
 
+from drf_spectacular.utils import extend_schema_field
+from epicstaff_plugin.contracts.manifest import Identifier, Version
 from epicstaff_plugin.contracts.market import PUBLIC_KEY_PATTERN
 from epicstaff_plugin.market_signing import MAX_PROBLEMS_PER_ENTRY
 from epicstaff_plugin.signing import PublicKey, SignatureFormatError
+from pydantic import TypeAdapter, ValidationError
 from rest_framework import serializers
 
-from plugins.models import MarketFailureCode, MarketSyncStatus
+from plugins.models import MarketFailureCode, MarketSyncStatus, PluginState
 from plugins.models.market import MAX_STORED_SKIPPED_ENTRIES
 from plugins.serializers.common import UserRefSerializer
 
@@ -148,11 +151,71 @@ class StoreListingSourceSerializer(serializers.Serializer):
     name = serializers.CharField()
 
 
+class StoreListingInstalledSerializer(serializers.Serializer):
+    version = serializers.CharField(help_text="The installed (approved) version.")
+    market_source_id = serializers.IntegerField(
+        allow_null=True,
+        help_text="The source the plugin is bound to; null when it was installed from an upload "
+        "or its source was removed.",
+    )
+    state = serializers.ChoiceField(
+        choices=PluginState.choices,
+        help_text="The plugin's state. `uninstalling`: uninstalled, its data kept until it is "
+        "deleted, and it can be reinstalled; `purging`: being deleted. Either way the identifier "
+        "is still taken, so it cannot be installed from the Store.",
+    )
+
+
 class StoreListingSerializer(serializers.Serializer):
-    """A plugin a source lists, at its highest stable version."""
+    """A plugin a source lists, at its highest stable version; a row of
+    `MarketListing.objects.store_listings()`."""
 
     source = StoreListingSourceSerializer()
     plugin_identifier = serializers.CharField()
     name = serializers.CharField()
     summary = serializers.CharField()
     version = serializers.CharField(source="latest_stable_version")
+    installed = serializers.SerializerMethodField()
+
+    @extend_schema_field(StoreListingInstalledSerializer(allow_null=True))
+    def get_installed(self, listing) -> dict | None:
+        """The plugin with this identifier as installed here, from any origin; null unless a
+        version of it was approved."""
+        if listing.installed_version is None:
+            return None
+        return {
+            "version": listing.installed_version,
+            "market_source_id": listing.installed_market_source_id,
+            "state": listing.installed_state,
+        }
+
+
+_IDENTIFIER = TypeAdapter(Identifier)
+_VERSION = TypeAdapter(Version)
+
+
+class StoreInstallRequestSerializer(serializers.Serializer):
+    """Which release to install: the source, the plugin and the version the Store showed."""
+
+    source_id = serializers.IntegerField(min_value=1)
+    plugin_identifier = serializers.CharField(
+        max_length=32, help_text="The plugin's identifier, by the manifest's rule."
+    )
+    version = serializers.CharField(
+        max_length=64, help_text="A stable version the listing offers, in SemVer 2.0 form."
+    )
+
+    def validate_plugin_identifier(self, value: str) -> str:
+        return _manifest_value(_IDENTIFIER, value, "Not a plugin identifier")
+
+    def validate_version(self, value: str) -> str:
+        return _manifest_value(_VERSION, value, "Not a SemVer 2.0 version")
+
+
+def _manifest_value(adapter: TypeAdapter, value: str, problem: str) -> str:
+    # The manifest's own types, so the request accepts exactly what a package may declare.
+    try:
+        return adapter.validate_python(value)
+    except ValidationError as error:
+        reason = error.errors()[0]["msg"]
+        raise serializers.ValidationError(f"{problem}: {reason}.") from None

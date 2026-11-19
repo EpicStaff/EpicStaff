@@ -35,6 +35,7 @@ def test_the_market_views_are_among_the_admin_views_checked():
         "api/admin/plugin-market-sources/<int:source_id>/",
         "api/admin/plugin-market-sources/<int:source_id>/sync/",
         "api/admin/plugin-store/",
+        "api/admin/plugin-store/install/",
     } <= routes
 
 

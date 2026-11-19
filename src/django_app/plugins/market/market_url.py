@@ -6,7 +6,14 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 import idna
-from epicstaff_plugin.contracts.market import SIGNATURE_SUFFIX, MarketFile
+from epicstaff_plugin.contracts.market import (
+    MARKET_PATH_PROBLEM,
+    SIGNATURE_SUFFIX,
+    MarketFile,
+    MarketPath,
+)
+from epicstaff_plugin.problems import Problem
+from pydantic import TypeAdapter, ValidationError
 
 from plugins.exceptions import MarketError
 from plugins.models.enums import MarketFailureCode
@@ -17,6 +24,9 @@ HTTP = "http"
 _DEFAULT_PORTS = {HTTPS: 443, HTTP: 80}
 # The path characters RFC 3986 allows, percent escapes as they are.
 _PATH = re.compile(r"[A-Za-z0-9\-._~!$&'()*+,;=:@%/]*")
+_MARKET_PATH = TypeAdapter(MarketPath)
+# A refused package path is the market's text: shown cut to this length.
+MAX_SHOWN_PATH_LENGTH = 200
 
 
 @dataclass(frozen=True)
@@ -25,7 +35,8 @@ class MarketUrl:
 
     Two spellings of one market normalize to the same `base`: the host lower-case and in its
     IDNA (punycode) form, the scheme's default port dropped, the path ending in `/`. File URLs
-    are joined only from the protocol's fixed file names, never from text a market sent.
+    are joined from the protocol's fixed file names, and package URLs only from a path the
+    protocol's `MarketPath` rule accepts, so no URL built here leaves the market's base.
     """
 
     base: str
@@ -82,6 +93,28 @@ class MarketUrl:
 
     def signature_url(self, market_file: MarketFile) -> str:
         return self.base + market_file.name + SIGNATURE_SUFFIX
+
+    def package_url(self, path: str) -> str:
+        """The URL of a package at `path`, relative to the base, as `index.json` names it.
+
+        The listing was validated when it was synced; the rule is applied again here, where the
+        market's text becomes a URL to fetch, so that no path stored any other way can leave
+        the base.
+
+        Raises:
+            MarketError: `market_invalid`: `path` breaks the `MarketPath` rule (a `..` or empty
+                segment, a leading `/`, or a character outside the path's alphabet).
+        """
+        try:
+            _MARKET_PATH.validate_python(path)
+        except ValidationError:
+            raise MarketError(
+                MarketFailureCode.INVALID,
+                f"The market lists the package at {path[:MAX_SHOWN_PATH_LENGTH]!r}, which is not a "
+                "path under the market's address. Nothing was downloaded.",
+                [Problem("index.package.path", MARKET_PATH_PROBLEM)],
+            ) from None
+        return self.base + path
 
 
 def _normalized_host(hostname: str | None) -> str:

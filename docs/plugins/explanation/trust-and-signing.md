@@ -11,7 +11,8 @@ publish exactly these files?*
 
 - **Trusted:** the package is signed with a key listed in the deployment's
   `PLUGINS_TRUSTED_SIGNING_KEYS`, and the signature verifies. The review shows the key's name,
-  and the publisher shown in the manifest is backed by that key.
+  and the publisher shown in the manifest is backed by that key. A package installed from a
+  market source is judged by that source's pinned keys instead ([Markets](#markets)).
 - **Untrusted:** the package is unsigned, or signed with a key the deployment does not list. It
   can still be installed, but the review shows a warning, the publisher is shown as *claimed*,
   and approving needs an explicit acknowledgement that the package runs unverified code.
@@ -107,8 +108,32 @@ a key the market lists later but the SuperAdmin has not confirmed is ignored. Sh
 own key before it is pinned proves only that the market is consistent with itself, not who runs
 it: that is why the fingerprint check is the SuperAdmin's.
 
-A market key and `PLUGINS_TRUSTED_SIGNING_KEYS` are separate: pinning a market's key does not
-make it trusted for packages uploaded directly, and listing a key there does not add a market.
+### Packages installed from a market
+
+Trust in a market package is decided per package, by where it came from, never for the whole
+deployment:
+
+- **A package installed from the Store** is judged with the keys pinned for its source, and
+  only those. Signed with one of them and verifying, it is Trusted, shown with the source's name.
+  Unsigned, or signed with any other key, it is refused before review
+  (`market_package_untrusted`) rather than offered as Untrusted: a market signs every package it
+  lists, and a plugin installed from a source that no key vouches for would be bound to that
+  source for nothing. A key listed in `PLUGINS_TRUSTED_SIGNING_KEYS` does not count here, and
+  neither does another market's key, so one market cannot make another market's listing Trusted.
+- **A package uploaded by hand** is judged with `PLUGINS_TRUSTED_SIGNING_KEYS` only. A package
+  signed with a market's key is Untrusted when uploaded, signature *unknown key*, unless that key
+  is also listed there. Pinning a market's key never adds it to that setting.
+
+As for uploads, the decision is made again when the SuperAdmin approves, with the keys the
+source pins at that moment: a package whose key the source no longer pins is refused
+(`market_package_untrusted`), and one whose source was removed since the download cannot be
+approved (`market_source_removed`); reject it. Before anything is judged, the downloaded
+package must have exactly the size and SHA-256 the source's index lists, and its manifest the
+listing's plugin id and version ([Downloading a
+package](../reference/market-protocol.md#downloading-a-package)).
+
+An approved plugin remembers the source it was installed from. Removing the source later does
+not change the plugin: it keeps running, and still shows the source's address.
 
 ## The trusted keys setting
 

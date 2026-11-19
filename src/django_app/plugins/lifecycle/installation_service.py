@@ -10,7 +10,6 @@ from django.utils import timezone
 from epicstaff_plugin.contracts.manifest import PluginManifest
 from epicstaff_plugin.package_layout import PackageArchive, icon_media_type_of
 from epicstaff_plugin.problems import MANIFEST_LOC, Problem
-from epicstaff_plugin.signing import SignatureVerdict
 from utils.logger import logger
 
 from plugins.access.declared_access import declared_access_problems
@@ -20,16 +19,19 @@ from plugins.configuration.limits import PlatformMaximums, manifest_limit_proble
 from plugins.databases.database_records import PluginDatabaseRecords
 from plugins.exceptions import (
     InvalidPluginError,
+    MarketSourceRemovedError,
     PackageFileMismatchError,
     PackageNotPendingError,
     PackageTooLargeError,
     PluginPackageNotFoundError,
     UntrustedNotAcknowledgedError,
+    source_not_found,
 )
 from plugins.lifecycle.lifecycle_locks import lock_plugin
 from plugins.lifecycle.plugin_actions import assert_plugin_in_service
 from plugins.lifecycle.upgrade_service import ApprovalRequest, PluginUpgradeService
 from plugins.models import (
+    MarketSource,
     Plugin,
     PluginPackage,
     PluginPackageNavigationIcon,
@@ -37,7 +39,9 @@ from plugins.models import (
     ReviewState,
     Trust,
 )
+from plugins.models.plugin import MARKET_SOURCE_DETAIL_FIELDS
 from plugins.nodes.placement_service import PlacementService
+from plugins.packages.package_provenance import PackageProvenance
 from plugins.packages.package_reader import migration_files, read_uploaded_package
 from plugins.packages.package_store import (
     PackageFileMissingError,
@@ -45,10 +49,7 @@ from plugins.packages.package_store import (
     get_package_store,
     package_storage_key,
 )
-from plugins.packages.signature_verifier import (
-    trusted_signer_public_key,
-    verify_package_signature,
-)
+from plugins.packages.signature_verifier import SignatureJudgement, judge_package_signature
 from plugins.packages.spa_publisher import SpaPublisher
 from plugins.packages.version_rules import (
     UpgradeCandidate,
@@ -84,11 +85,19 @@ class PluginInstallationService:
         self._publisher = publisher or SpaPublisher()
         self._placements = placements or PlacementService()
 
-    def upload(self, file: BinaryIO, size: int, uploaded_by) -> PluginPackage:
-        """Check an uploaded package and keep it as the plugin's package pending review.
+    def upload(
+        self,
+        file: BinaryIO,
+        size: int,
+        uploaded_by,
+        provenance: PackageProvenance | None = None,
+    ) -> PluginPackage:
+        """Check a package and keep it as the plugin's package pending review.
 
         A new identifier creates its plugin in state `uploaded`. A pending package of the same
-        plugin is replaced, row and file.
+        plugin is replaced, row and file. `provenance` says where the package comes from (an
+        upload unless given): it decides the keys that may make it Trusted, the rules on its
+        manifest and on the plugin it may become pending for, and is stored with the package.
 
         Raises:
             PackageTooLargeError: Larger than PLUGINS_MAX_PACKAGE_MB.
@@ -100,28 +109,29 @@ class PluginInstallationService:
             PluginVersionNotNewerError: The plugin is installed and this version is not newer
                 than its latest approved one.
             PluginUpgradeUnavailableError: The package cannot upgrade the installed plugin.
+            PluginBoundToMarketError: An upload for a plugin installed from a market source.
+            MarketPackageMismatchError, MarketPackageUntrustedError,
+            PluginIdentifierTakenError: A market package's refusals (`PackageProvenance`).
+            MarketError: `market_source_not_found`: a market package's source was removed
+                while it was checked; nothing is stored.
         """
+        provenance = provenance or PackageProvenance.uploaded()
         if size > max_package_bytes():
             raise PackageTooLargeError()
         package = read_uploaded_package(file)
         manifest = package.manifest
+        provenance.check_manifest(manifest)
         if problems := declared_access_problems(manifest):
             raise InvalidPluginError(problems)
-        verdict = verify_package_signature(package)
+        judgement = judge_package_signature(package, provenance.trusted_keys())
+        provenance.check_verdict(judgement.verdict)
         _assert_installable(manifest)
         _assert_within_platform_maximums(manifest)
         candidate = UpgradeCandidate(manifest, migration_files(package))
-        existing = (
-            Plugin.objects.select_related("current_package")
-            .defer("current_package__icon_bytes")
-            .filter(identifier=manifest.id)
-            .first()
-        )
-        if existing is not None:
-            # Checked before the file is stored, and again under the plugin's lock.
-            assert_plugin_in_service(existing)
-            if existing.current_package_id is not None:
-                assert_upgrade_allowed(candidate, installed_version_of(existing))
+        # Checked before the file is stored, and again under the plugin's lock.
+        existing = self.assert_may_register(manifest.id, provenance)
+        if existing is not None and existing.current_package_id is not None:
+            assert_upgrade_allowed(candidate, installed_version_of(existing))
 
         sha256 = _sha256(file)
         storage_key = package_storage_key(manifest.id, manifest.version, sha256)
@@ -132,10 +142,11 @@ class PluginInstallationService:
                 pending, replaced = self._register_pending_package(
                     package,
                     candidate,
+                    provenance,
                     sha256=sha256,
                     size=size,
                     storage_key=storage_key,
-                    verdict=verdict,
+                    judgement=judgement,
                     uploaded_by=uploaded_by,
                 )
         except BaseException:
@@ -150,32 +161,74 @@ class PluginInstallationService:
             size=size,
             trust=pending.trust,
             signer=pending.signer_key_name or pending.signer_key_id or "none",
+            market_source=pending.market_source_id or "none",
         )
         return pending
+
+    @staticmethod
+    def assert_may_register(identifier: str, provenance: PackageProvenance) -> Plugin | None:
+        """Refuse a package of `identifier` that could not become its package pending review.
+
+        Read without a lock, to refuse early (before a file is stored, or downloaded); the
+        same checks run again under the plugin's lock. Returns the existing plugin, if any,
+        with its current package.
+
+        Raises:
+            PluginUninstallingError: The plugin is uninstalled or being deleted.
+            PluginBoundToMarketError, PluginIdentifierTakenError: `provenance`'s refusals
+                (`PackageProvenance.check_may_register`).
+        """
+        existing = (
+            Plugin.objects.select_related("current_package", "market_source")
+            .defer(
+                "current_package__icon_bytes",
+                *(f"market_source__{field}" for field in MARKET_SOURCE_DETAIL_FIELDS),
+            )
+            .filter(identifier=identifier)
+            .first()
+        )
+        if existing is None:
+            return None
+        assert_plugin_in_service(existing)
+        pending = (
+            existing.packages.filter(review_state=ReviewState.PENDING)
+            .select_related("market_source")
+            .only("id", "plugin_id", "market_source_id", "market_source_url", "market_source__name")
+            .first()
+        )
+        provenance.check_may_register(existing, pending)
+        return existing
 
     def _register_pending_package(
         self,
         package: PackageArchive,
         candidate: UpgradeCandidate,
+        provenance: PackageProvenance,
         *,
         sha256,
         size,
         storage_key,
-        verdict,
+        judgement: SignatureJudgement,
         uploaded_by,
     ) -> tuple[PluginPackage, list[PackageFacts]]:
         manifest = package.manifest
+        # The source row before the plugin's, in the order a removal takes them
+        # (`MarketSourceService.remove` locks the source, then its delete updates the plugins'
+        # and packages' rows): either order alone is safe, mixing them could deadlock.
+        if not _lock_market_source(provenance):
+            raise source_not_found()
         plugin, _ = Plugin.objects.select_for_update(no_key=True).get_or_create(
             identifier=manifest.id,
             defaults={"name": manifest.name, "description": manifest.description},
         )
         assert_plugin_in_service(plugin)
-        installed = plugin.current_package_id is not None
-        if installed:
-            assert_upgrade_allowed(candidate, installed_version_of(plugin))
         replaced = list(
             plugin.packages.select_for_update().filter(review_state=ReviewState.PENDING)
         )
+        provenance.check_may_register(plugin, replaced[0] if replaced else None)
+        installed = plugin.current_package_id is not None
+        if installed:
+            assert_upgrade_allowed(candidate, installed_version_of(plugin))
         replaced_keys = [old.storage_key for old in replaced if old.storage_key != storage_key]
         # Taken before the rows go, for the log written once this upload has committed.
         replaced_facts = [PackageFacts.of(old) for old in replaced]
@@ -193,11 +246,12 @@ class PluginInstallationService:
             size=size,
             storage_key=storage_key,
             manifest=manifest.model_dump(mode="json"),
-            trust=verdict.trust,
-            signature_status=verdict.signature,
-            signer_key_id=verdict.key_id,
-            signer_key_name=verdict.key_name,
-            signer_public_key=trusted_signer_public_key(verdict),
+            trust=judgement.verdict.trust,
+            signature_status=judgement.verdict.signature,
+            signer_key_id=judgement.verdict.key_id,
+            signer_key_name=judgement.verdict.key_name,
+            signer_public_key=judgement.signer_public_key,
+            **provenance.package_fields(),
             icon_bytes=package.icon,
             icon_media_type=package.icon_media_type,
             spa_file_count=package.summary.spa_file_count,
@@ -231,8 +285,11 @@ class PluginInstallationService:
 
         The stored file is checked again first: it must still be the reviewed file, and its
         signature is judged with the trusted keys as they are now, so a key the operator has
-        removed since the upload no longer makes the package Trusted. A changed verdict is
-        saved even when the approval is then refused, so the review shows it.
+        removed since the upload no longer makes the package Trusted. The keys are those of
+        the package's provenance: PLUGINS_TRUSTED_SIGNING_KEYS for an upload, the keys its
+        market source pins now for a package from a market, which must still make it Trusted.
+        A changed verdict is saved even when the approval is then refused, so the review
+        shows it. A first install from a market binds the plugin to its source.
 
         A first approval installs the plugin: the SPA's files are written before the approval
         commits and served (`current` switched) only once it has; a failed approval leaves
@@ -250,6 +307,11 @@ class PluginInstallationService:
             InvalidPluginError: The stored package breaks a package rule or asks for more than
                 today's platform maximums.
             InvalidSignatureError: Its signature does not verify with today's trusted keys.
+            MarketSourceRemovedError: A market package whose source was removed.
+            MarketPackageUntrustedError: A market package its source no longer vouches for:
+                the key that signed it is not pinned any more.
+            MarketReleaseRevokedError: A market package whose version its source has revoked
+                since the download.
             PluginUninstallingError: The plugin is uninstalled or being deleted.
             UntrustedNotAcknowledgedError: The package is untrusted now and the SuperAdmin did
                 not acknowledge it.
@@ -273,8 +335,14 @@ class PluginInstallationService:
             assert_plugin_in_service(pending.plugin)
             archive = self._reviewed_archive(pending, local_copy)
             _assert_within_platform_maximums(archive.manifest)
-            self._record_verdict(package_id, verify_package_signature(archive))
-            approved = self._approve_checked(package_id, approved_by, archive, local_copy, request)
+            provenance = PackageProvenance.of_package(pending)
+            judgement = judge_package_signature(archive, provenance.trusted_keys())
+            self._record_verdict(package_id, judgement)
+            provenance.check_verdict(judgement.verdict)
+            provenance.check_not_withdrawn()
+            approved = self._approve_checked(
+                package_id, approved_by, archive, local_copy, request, provenance
+            )
         log_package_action(
             "approve",
             approved_by,
@@ -282,6 +350,7 @@ class PluginInstallationService:
             trust=approved.trust,
             signer=approved.signer_key_name or "none",
             untrusted_acknowledged=untrusted_acknowledged,
+            market_source=provenance.market.source_id if provenance.market else "none",
         )
         return approved.plugin
 
@@ -292,6 +361,7 @@ class PluginInstallationService:
         archive: PackageArchive,
         local_copy: BinaryIO,
         request: ApprovalRequest,
+        provenance: PackageProvenance,
     ) -> "_Approval":
         manifest = archive.manifest
         version_written = False
@@ -317,6 +387,10 @@ class PluginInstallationService:
 
         try:
             with transaction.atomic():
+                # Before the plugin, as at upload. A source removed since the verdict was
+                # taken leaves nothing to bind the plugin to.
+                if not _lock_market_source(provenance):
+                    raise MarketSourceRemovedError()
                 plugin, package = self._lock_pending(package_id)
                 assert_plugin_in_service(plugin)
                 facts = PackageFacts.of(package)
@@ -345,7 +419,8 @@ class PluginInstallationService:
         )
 
     def _install(self, plugin: Plugin, package: PluginPackage, manifest, approved_by) -> None:
-        """A plugin's first approval: `package` becomes its current package."""
+        """A plugin's first approval: `package` becomes its current package, and the plugin is
+        bound to the market source the package came from, if any, for good."""
         package.review_state = ReviewState.APPROVED
         package.approved_by = approved_by
         package.approved_at = timezone.now()
@@ -358,7 +433,19 @@ class PluginInstallationService:
         plugin.state = PluginState.RUNNING if manifest.backend is None else PluginState.PROVISIONING
         plugin.name = manifest.name
         plugin.description = manifest.description
-        plugin.save(update_fields=["current_package", "state", "name", "description", "updated_at"])
+        plugin.market_source_id = package.market_source_id
+        plugin.market_source_url = package.market_source_url
+        plugin.save(
+            update_fields=[
+                "current_package",
+                "state",
+                "name",
+                "description",
+                "market_source",
+                "market_source_url",
+                "updated_at",
+            ]
+        )
         ActivityRecorder().package_approved(
             approved_by,
             identifier=plugin.identifier,
@@ -431,7 +518,13 @@ class PluginInstallationService:
 
     @staticmethod
     def _pending_package(package_id: int) -> PluginPackage:
-        package = PluginPackage.objects.select_related("plugin").filter(pk=package_id).first()
+        package = (
+            PluginPackage.objects.select_related("plugin", "market_source")
+            # The source's revocations are read: a version revoked since may not install.
+            .defer("market_source__market_document", "market_source__skipped_entries")
+            .filter(pk=package_id)
+            .first()
+        )
         if package is None:
             raise PluginPackageNotFoundError()
         if package.review_state != ReviewState.PENDING:
@@ -451,13 +544,14 @@ class PluginInstallationService:
             raise PackageFileMismatchError()
         return read_uploaded_package(local_copy)
 
-    def _record_verdict(self, package_id: int, verdict: SignatureVerdict) -> PluginPackage:
+    def _record_verdict(self, package_id: int, judgement: SignatureJudgement) -> PluginPackage:
+        verdict = judgement.verdict
         verdict_fields = {
             "trust": verdict.trust,
             "signature_status": verdict.signature,
             "signer_key_id": verdict.key_id,
             "signer_key_name": verdict.key_name,
-            "signer_public_key": trusted_signer_public_key(verdict),
+            "signer_public_key": judgement.signer_public_key,
         }
         with transaction.atomic():
             _, package = self._lock_pending(package_id)
@@ -468,6 +562,9 @@ class PluginInstallationService:
                 setattr(package, name, verdict_fields[name])
             if changed:
                 package.save(update_fields=changed)
+            # A market package's key is named after its source, so a sync that renamed the
+            # source changes only the name: saved, but the package was not judged otherwise.
+            if set(changed) & {"trust", "signature_status", "signer_public_key"}:
                 logger.info(
                     "Plugin package {package_id} judged {trust} at approval ({signature}); "
                     "it was judged otherwise at upload",
@@ -521,6 +618,19 @@ class _Approval:
     facts: PackageFacts
     trust: str
     signer_key_name: str | None
+
+
+def _lock_market_source(provenance: PackageProvenance) -> bool:
+    """Lock a market package's source row until the transaction ends, so the source cannot be
+    removed meanwhile; False when it is gone. True for an upload, which has no source."""
+    if provenance.market is None:
+        return True
+    source_id = provenance.market_source_id
+    if source_id is None:
+        return False
+    return bool(
+        MarketSource.objects.select_for_update().filter(pk=source_id).values_list("pk", flat=True)
+    )
 
 
 def _assert_installable(manifest: PluginManifest) -> None:

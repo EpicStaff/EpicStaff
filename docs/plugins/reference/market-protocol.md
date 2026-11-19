@@ -84,8 +84,9 @@ A signing key:
 | `protocol` | yes | `1` |
 | `market` | yes | The `name` of the market's `market.json` |
 | `generated_at` | yes | When this index was written |
-| `expires_at` | yes | Until when it may be used; after `generated_at`. A market publishes again before then. EpicStaff records it but does not act on it yet ([Not checked yet](#not-checked-yet)) |
-| `sequence` | yes | Grows with every publication and never goes down. EpicStaff records it but does not yet refuse one that went down |
+| `expires_at` | yes | Until when it may be used; after `generated_at`. A market publishes again before then. Past it, EpicStaff still lists the plugins but installs none from the source ([Expiry and replay](#expiry-and-replay)) |
+| `sequence` | yes | Grows with every publication and never goes down. EpicStaff refuses one lower than the last it accepted ([Expiry and replay](#expiry-and-replay)) |
+| `revocations_sequence` | yes | The `sequence` of the `revocations.json` the market had published when it signed this index. EpicStaff refuses a `revocations.json` with a lower `sequence` ([Expiry and replay](#expiry-and-replay)). Publishing a new `revocations.json` therefore means publishing a new index too |
 | `plugins` | no | The plugins, each listed once by `id` |
 
 A plugin:
@@ -130,7 +131,7 @@ The latest version of a plugin on a channel is its highest version in SemVer ord
 | `protocol` | yes | `1` |
 | `market` | yes | The `name` of the market's `market.json`, so a list signed with a key two markets share cannot be passed off as the other market's |
 | `generated_at` | yes | When it was written |
-| `sequence` | yes | Grows with every publication and never goes down. EpicStaff records it but does not yet refuse one that went down |
+| `sequence` | yes | Grows with every publication and never goes down. EpicStaff refuses one lower than the last it accepted, or lower than the `revocations_sequence` of the index it reads with it ([Expiry and replay](#expiry-and-replay)) |
 | `revocations` | no | At most 10000, each `{plugin_id, versions, reason, revoked_at, replacement_version?}`. `versions` is a list of 1–1000 versions, or `"*"` for every version; `reason` is 1–200 characters |
 
 ## Signatures
@@ -152,6 +153,9 @@ Packages are signed with the market's key the way any package is signed: the sig
 `CONTENTS.json`, with the trusted comment `plugin=<id> version=<version> contents_sha256=<hash>`
 ([What the signature covers](../explanation/trust-and-signing.md#what-the-signature-covers)). The
 package's `sha256` and `size` in `index.json` are those of the signed file a deployment downloads.
+Every package a market lists must be signed this way: EpicStaff installs a package from a market
+only when it is signed with a key pinned for that market ([Downloading a
+package](#downloading-a-package)).
 
 ## What EpicStaff checks
 
@@ -161,7 +165,10 @@ market's name with the key that signed it: its key id and its **fingerprint**,
 of `"Ed"`, the key id and the Ed25519 key). The key id is chosen at random, not derived from the
 key, so only the fingerprint identifies the key; `epicstaff-plugin keygen`, `market init`,
 `market add` and `market check` print both. Once the SuperAdmin confirms, EpicStaff pins that
-key.
+key, reads `index.json` and `revocations.json` with their signatures, checks them as a sync does,
+and stores their sequences with the source. Nothing is saved when one of them is refused. Those
+sequences are the baseline the first sync is compared with ([Expiry and
+replay](#expiry-and-replay)).
 
 On every sync, EpicStaff reads the three files and their signatures, and keeps the last good
 listing unless all of these hold:
@@ -170,11 +177,16 @@ listing unless all of these hold:
   the deployment has not pinned is ignored;
 - each trusted comment names its file: kind, sequence and SHA-256;
 - every file follows the rules on this page, and the `market` of `index.json` and of
-  `revocations.json` is `market.json`'s `name`.
+  `revocations.json` is `market.json`'s `name`;
+- neither `sequence` is lower than the last one accepted, and `revocations.json` is not older than
+  the one `index.json` names (`revocations_sequence`).
 
 One exception: a plugin or version in `index.json` that this EpicStaff cannot read does not
 refuse the sync. It is skipped and reported, and the rest of the index is accepted
 ([Versioning](#versioning)). `revocations.json` and `market.json` are never read in part.
+
+When a SuperAdmin installs a plugin from the Store, EpicStaff downloads its package and checks it
+against the listing before anyone reviews it ([Downloading a package](#downloading-a-package)).
 
 The [error codes](error-codes.md#plugin-market-codes) say what a refusal looks like.
 
@@ -218,19 +230,38 @@ more than 1000 rules is reported as `breaks <n> rules, too many to list`.
 run with cannot read is a problem. Check a market with an SDK that knows every entry you publish;
 deployments on an older EpicStaff skip what they cannot read.
 
-### Not checked yet
+### Expiry and replay
 
-This version of EpicStaff records the index's `expires_at` and both files' `sequence` with each
-accepted sync, but does not act on them:
+- **Sequence.** A sync refuses an `index.json` or a `revocations.json` whose `sequence` is lower
+  than the last one it accepted from the source (`market_rolled_back`), and keeps the last good
+  listing. The same sequence again is accepted: it is the same publication served again. This
+  stops an old, validly signed copy from bringing back a version the market withdrew.
+- **The revocations an index names.** A sync also refuses a `revocations.json` whose `sequence`
+  is lower than the `revocations_sequence` of the `index.json` it reads with it
+  (`market_rolled_back`), and keeps the last good listing. Without this rule, whoever controls the
+  market's host, without its signing key, could serve the current index next to an older list for
+  as long as they liked, and a version the market revoked since would stay installable. A
+  `revocations.json` newer than the index names is accepted: a market publishes the list before
+  the index that names it.
+- **The first baseline.** The sequences a sync is compared with are taken when the source is
+  added: EpicStaff reads and checks `index.json` and `revocations.json` then and stores their
+  sequences ([What EpicStaff checks](#what-epicstaff-checks)). What remains trusted on first use
+  is what the host serves at the moment the SuperAdmin adds the source. Removing a source and
+  adding it again takes a new baseline the same way, so it too accepts whatever the host serves
+  at that moment ([Accepted risks](../explanation/accepted-risks.md#a-markets-first-listing-is-taken-as-served)).
+- **Revocations.** The entries of the last accepted `revocations.json` are kept with the source.
+  A version they revoke, by version or with `"*"`, cannot be installed from the Store, and a
+  package of it that waits for review cannot be approved (`market_release_revoked`).
+- **Expiry.** An index past its `expires_at` is still accepted and its plugins stay listed, but
+  nothing is installed from the source until a sync accepts a fresh index
+  (`market_index_expired`).
 
-- an index past its `expires_at` is still accepted, and its plugins stay listed without a
-  warning;
-- an index or a revocation list whose `sequence` is lower than the last accepted one is still
-  accepted, so an old, validly signed copy served again would replace a newer listing;
-- revocations are read and verified, and their sequence recorded, but nothing is marked revoked.
+These rules leave one thing a host can do without the key: keep serving the publication a
+deployment last accepted, so that it does not learn of a newer one. The index's expiry bounds
+that: once it passes, nothing is installed from the source until a fresh index arrives.
 
-Publish as if these rules held: a later version of EpicStaff is planned to refuse a sequence that
-went down, and to mark a source whose index has expired as stale and alert its SuperAdmins.
+Not yet: a revoked release that is already installed is not marked, and an expired source is not
+marked stale or announced to the SuperAdmins. A later version of EpicStaff is planned to do both.
 
 ## Fetching
 
@@ -258,10 +289,50 @@ operation's time:
 | The TLS handshake | 5 seconds in all |
 | Each write, and each read (headers, `1xx` answers, the body) | 10 seconds each |
 | One file, from looking up the host to its last byte | 20 seconds in all |
-| One operation: adding a market reads 2 files, a sync 6 | 45 seconds in all; each file gets 20 seconds or what is left, whichever is less |
+| One operation: checking a market before adding it reads 2 files; adding it, and a sync, 6 | 45 seconds in all; each file gets 20 seconds or what is left, whichever is less |
+| Downloading one package, when a plugin is installed from the Store | 240 seconds in all, from looking up the host to the last byte; the steps above keep their own limits |
 
 A limit passed is `market_unreachable`, with one of these messages:
 
 - `<url> took longer than 20 seconds to download.`
 - `Reading the market took longer than 45 seconds in all; EpicStaff stopped at <url>.`
 - `<url> did not answer in time (<reason>).`
+
+### Downloading a package
+
+A SuperAdmin installs a plugin from the Store by its source, its `id` and a version. EpicStaff
+resolves that version in the source's listing as the last good sync stored it, not by reading
+`index.json` again, and from then on checks the download against that entry, so a sync running
+meanwhile cannot change what the package is checked against:
+
+- the plugin must be listed (`listed` is not `false`) with at least one `stable` version, or the
+  install is refused with `market_listing_not_found`;
+- the version must be one of its `stable` versions, build metadata aside, or the install is
+  refused with `market_listing_changed`: the listing changed since the Store was loaded.
+
+The package's `path` is joined to the market address. The [path rules](#rules-for-every-file)
+keep the result under that address, and the download follows the same rules as every other file:
+HTTPS and public addresses only, `200` with the file as it is, no redirect followed (a package
+that moved is refused, naming the target), no compressed answer, no proxy. A download that breaks
+one of these rules or passes its time limit is `market_unreachable`.
+
+EpicStaff then checks the following, and stores nothing unless every check passes:
+
+1. **Size.** A `size` larger than the deployment's `PLUGINS_MAX_PACKAGE_MB` is refused with
+   `package_too_large` before any request. The download may not exceed `size`: a larger
+   `Content-Length` is refused before the body, and the download stops as soon as it streams
+   past `size`. Once complete, the package must be exactly `size` bytes. Otherwise
+   `market_package_mismatch`.
+2. **SHA-256.** The downloaded bytes must hash to `sha256`, or `market_package_mismatch`.
+3. **The package.** The package goes through every check of an upload. Its manifest's `id` and
+   `version` must be the listing's `id` and the version entry's `version`, or
+   `market_package_mismatch` naming the field.
+4. **The signature.** The package must be signed with a key pinned for this source, and
+   verify. An unsigned package, or one signed with any other key, is refused with
+   `market_package_untrusted`, even when the key is one the deployment trusts for uploads
+   (`PLUGINS_TRUSTED_SIGNING_KEYS`). A signature with a pinned key that does not verify is
+   `invalid_signature`.
+
+A package that passes waits for a SuperAdmin's review as an uploaded one does, shown as Trusted
+through the source's key. Approving it checks the signature again with the keys the source pins
+at that moment. See [Trust and signing](../explanation/trust-and-signing.md#markets).

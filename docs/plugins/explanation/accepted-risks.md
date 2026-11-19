@@ -12,6 +12,31 @@ check what it does. "Trusted" means the package is signed with a key the operato
 "Untrusted" only says it is not. Neither says the code is safe: review a plugin, or trust its
 publisher, before approving it.
 
+## A market's first listing is taken as served
+
+EpicStaff refuses an old copy of a market's files by comparing it with what it accepted from the
+same source before. The first point of comparison is taken when a SuperAdmin adds the source:
+EpicStaff reads the market's `index.json` and `revocations.json` then, checks them with the key
+just pinned, and stores their sequences. Whoever controls the market's host at that moment, even
+without the market's signing key, can serve an older publication the market signed, and EpicStaff
+takes it as its baseline: a version the market has revoked since can then be installed from the
+source, as Trusted. The same holds every time a source is removed and added again, which is why
+a sync refused with `market_rolled_back` must never be cleared that way.
+
+What limits it:
+
+- **The index expires.** Nothing is installed from an index past its `expires_at`, so an older
+  publication is of use only until its index expires: 30 days after it was written by default, at
+  most 365.
+- **The baseline is taken when the source is added,** not at its first sync. The window is the
+  moment of adding, and every later sync must be at least as new as what was accepted then, its
+  revocation list at least as new as the one its index names.
+- **Installed plugins are not affected.** A plugin installed from a source is bound to it by the
+  market's address; a listing accepted later, after re-adding the source included, does not change
+  what is installed.
+
+See [Expiry and replay](../reference/market-protocol.md#expiry-and-replay).
+
 ## Plugins on one node share a container
 
 Every plugin backend on a node runs in the same container, each as a process of its own under a

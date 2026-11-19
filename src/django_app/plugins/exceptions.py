@@ -529,6 +529,108 @@ class OrgRemovedHookNotSkippableError(CustomAPIExeption):
     default_code = "org_removed_hook_not_skippable"
 
 
+class MarketListingNotFoundError(CustomAPIExeption):
+    """The source's stored listing does not offer the plugin: not listed, unlisted, or no
+    stable version."""
+
+    status_code = 404
+    default_detail = "The market source does not offer this plugin. Load the Store again."
+    default_code = "market_listing_not_found"
+
+
+class MarketListingChangedError(CustomAPIExeption):
+    """The version asked for is not a stable version of the plugin in the stored listing."""
+
+    status_code = 409
+    default_detail = "The market's listing of this plugin has changed. Load the Store again."
+    default_code = "market_listing_changed"
+
+
+class MarketPackageMismatchError(CustomAPIExeption):
+    """The downloaded package is not the one the source's index describes; the message names
+    the field: its size, its sha256, or its manifest's id or version."""
+
+    status_code = 502
+    default_detail = "The downloaded package is not the one the market's index lists."
+    default_code = "market_package_mismatch"
+
+
+class MarketPackageUntrustedError(CustomAPIExeption):
+    """A market package that is not signed with a key its source pins."""
+
+    status_code = 502
+    default_detail = "The package is not signed with a key pinned for its market source."
+    default_code = "market_package_untrusted"
+
+
+class MarketReleaseRevokedError(CustomAPIExeption):
+    """A version of a plugin that its market source's revocations withdrew."""
+
+    status_code = 409
+    default_detail = "The market withdrew this version."
+    default_code = "market_release_revoked"
+
+    def __init__(
+        self,
+        market_name: str,
+        plugin_identifier: str,
+        version: str,
+        reason: str,
+        replacement_version: str | None,
+    ):
+        replacement = (
+            f" It names {replacement_version} as the version to use instead."
+            if replacement_version
+            else ""
+        )
+        super().__init__(
+            detail=(
+                f"The market {market_name} withdrew {plugin_identifier} {version}: {reason}"
+                f"{'' if reason.endswith('.') else '.'}{replacement}"
+            )
+        )
+
+
+class MarketIndexExpiredError(CustomAPIExeption):
+    """An install from a source whose last accepted index.json has expired."""
+
+    status_code = 409
+    default_detail = (
+        "The market's index has expired. Sync the source again once the market has published a "
+        "fresh index."
+    )
+    default_code = "market_index_expired"
+
+
+class PluginIdentifierTakenError(CustomAPIExeption):
+    """An install from the Store of a plugin whose identifier another install or review holds."""
+
+    status_code = 409
+    default_detail = "A plugin with this identifier is already installed or waiting for review."
+    default_code = "plugin_identifier_taken"
+
+
+class MarketSourceRemovedError(CustomAPIExeption):
+    """Approving a market package whose source was removed after the download."""
+
+    status_code = 409
+    default_detail = (
+        "The market source this package was downloaded from has been removed, so the keys it "
+        "was trusted through are gone. Reject the package."
+    )
+    default_code = "market_source_removed"
+
+
+class PluginBoundToMarketError(CustomAPIExeption):
+    """Uploading a package of a plugin installed from a market source."""
+
+    status_code = 409
+    default_detail = (
+        "This plugin was installed from a market source and cannot be changed by upload."
+    )
+    default_code = "plugin_bound_to_market"
+
+
 _MARKET_FAILURE_STATUS = {
     MarketFailureCode.URL_REFUSED: 400,
     MarketFailureCode.UNREACHABLE: 502,
@@ -539,6 +641,8 @@ _MARKET_FAILURE_STATUS = {
     MarketFailureCode.PRIVATE_UNSUPPORTED: 400,
     MarketFailureCode.SOURCE_EXISTS: 409,
     MarketFailureCode.SOURCE_NOT_FOUND: 404,
+    # Only ever recorded by a sync, which answers 200 with the source as `failing`.
+    MarketFailureCode.ROLLED_BACK: 502,
 }
 # How many of an invalid file's problems a stored sync failure names.
 _DESCRIBED_PROBLEMS = 5
@@ -584,6 +688,10 @@ class MarketError(CustomAPIExeption):
         )
         more = len(self.problems) - _DESCRIBED_PROBLEMS
         return f"{self.message} {described}" + (f"; and {more} more." if more > 0 else ".")
+
+
+def source_not_found() -> MarketError:
+    return MarketError(MarketFailureCode.SOURCE_NOT_FOUND, "Market source not found.")
 
 
 def _sentence(text: str) -> str:

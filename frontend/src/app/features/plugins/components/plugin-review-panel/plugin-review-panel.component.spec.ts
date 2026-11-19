@@ -6,6 +6,8 @@ import { PackageReview, PluginApproveRequest, PluginReviewWarning } from '../../
 import {
     buildAccessGrowth,
     buildPackageReview,
+    buildPluginMarketSourceRef,
+    buildRemovedMarketSourceRef,
     buildReviewNavigationItem,
     buildSettingNeeded,
     buildUpgradePackageReview,
@@ -204,6 +206,51 @@ describe('PluginReviewPanelComponent', () => {
 
             expect(approveButton().disabled).toBe(true);
             expect(buttonByText('Reject')!.disabled).toBe(true);
+        });
+    });
+
+    describe('where the package came from', () => {
+        /** The Signature section's facts as "term: description". */
+        function signatureFacts(): string[] {
+            const facts = sectionElement('Signature')!.querySelectorAll('dt');
+            return Array.from(facts).map(
+                (term) =>
+                    `${term.textContent?.trim()}: ${term.nextElementSibling?.textContent?.replace(/\s+/g, ' ').trim()}`
+            );
+        }
+
+        it('names the market source and its address next to the signer', () => {
+            render(
+                buildPackageReview({
+                    signer: { key_name: 'Acme market', key_id: 'a1b2c3d4e5f60718' },
+                    market_source: buildPluginMarketSourceRef(),
+                })
+            );
+
+            expect(signatureFacts()).toEqual([
+                'Status: Signed by a trusted key',
+                'Key: Acme market · a1b2c3d4e5f60718',
+                'Source: Acme market · https://market.acme.example/',
+            ]);
+        });
+
+        it('keeps the address of a removed source', () => {
+            render(buildPackageReview({ market_source: buildRemovedMarketSourceRef() }));
+
+            expect(signatureFacts()).toContain('Source: https://market.acme.example/ (source removed)');
+        });
+
+        it('shows the source name as text, never as markup', () => {
+            render(buildPackageReview({ market_source: buildPluginMarketSourceRef({ name: '<b>Acme</b>' }) }));
+
+            expect(signatureFacts()).toContain('Source: <b>Acme</b> · https://market.acme.example/');
+            expect(sectionElement('Signature')!.querySelector('b')).toBeNull();
+        });
+
+        it('names no source for an uploaded package', () => {
+            render(buildPackageReview({ market_source: null }));
+
+            expect(signatureFacts().some((fact) => fact.startsWith('Source:'))).toBe(false);
         });
     });
 

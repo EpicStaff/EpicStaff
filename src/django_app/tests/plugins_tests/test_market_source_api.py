@@ -1,10 +1,12 @@
 """SuperAdmin market sources: preview, confirm, list, show, remove, and the gate on every route."""
 
+import json
+
 import httpx
 import pytest
 from epicstaff_plugin.cli.main import main as plugin_cli
 from epicstaff_plugin.signing import SecretKey, generate_secret_key, sign
-from plugins.models import MarketListing, MarketSource, MarketSourceKey
+from plugins.models import MarketListing, MarketSource, MarketSourceKey, Plugin
 from rest_framework.test import APIClient
 
 from tests.plugins_tests.conftest import reload_root_urlconf
@@ -16,6 +18,7 @@ from tests.plugins_tests.market_helpers import (  # noqa: F401
     market,
     market_key,
     market_server,
+    revoke,
 )
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("plugins_enabled")]
@@ -143,7 +146,7 @@ def test_confirming_saves_the_source_with_the_previewed_key_pinned(
         "last_success_at": None,
         "error_code": None,
         "error_message": None,
-        "index_sequence": None,
+        "index_sequence": 1,
         "skipped_entry_count": 0,
         "skipped_entries": [],
     }
@@ -155,6 +158,54 @@ def test_confirming_saves_the_source_with_the_previewed_key_pinned(
         market_key.public_key.to_text(),
         superadmin_user.id,
     )
+
+
+def test_confirming_stores_the_index_and_revocations_sequences_as_the_baseline_and_nothing_else(
+    superadmin_client, market_server, market, market_key
+):
+    market.publish("weather", "0.1.0")
+    market.republish("revocations", revoke("weather", ["0.1.0"]))
+    index = json.loads(market.read("index.json"))
+
+    source_id = _add(superadmin_client, market_key.public_key.to_text()).json()["id"]
+
+    source = MarketSource.objects.get(pk=source_id)
+    assert (source.index_sequence, source.revocations_sequence) == (index["sequence"], index["revocations_sequence"])
+    assert (source.index_sequence, source.revocations_sequence) == (3, 2)
+    assert (source.sync_status, source.revocations, MarketListing.objects.count()) == ("never_synced", [], 0)
+    assert market_server.requested_names[-4:] == [
+        "index.json",
+        "index.json.minisig",
+        "revocations.json",
+        "revocations.json.minisig",
+    ]
+
+
+def test_confirming_a_market_serving_revocations_older_than_its_index_names_saves_nothing(
+    superadmin_client, market_server, market, market_key
+):
+    older = market.snapshot("revocations")
+    market.republish("revocations", revoke("weather", ["0.1.0"]))
+    market.restore(older)
+
+    response = _add(superadmin_client, market_key.public_key.to_text())
+
+    assert response.status_code == 502
+    assert response.json()["code"] == "market_rolled_back"
+    assert response.json()["message"].startswith("revocations.json sequence 1 is older than the 2 the index names")
+    assert (MarketSource.objects.count(), MarketSourceKey.objects.count()) == (0, 0)
+
+
+def test_confirming_a_market_whose_index_is_signed_with_another_key_saves_nothing(
+    superadmin_client, market_server, market, market_key
+):
+    market.republish("index", lambda index: None, signed_with=generate_secret_key())
+
+    response = _add(superadmin_client, market_key.public_key.to_text())
+
+    assert response.status_code == 502
+    assert response.json()["code"] == "market_signature_invalid"
+    assert MarketSource.objects.count() == 0
 
 
 def test_confirming_a_key_that_no_longer_signs_the_market_saves_nothing(
@@ -282,6 +333,32 @@ def test_removing_a_source_deletes_its_keys_and_listings(superadmin_client, mark
     assert response.status_code == 204
     assert response.content == b""
     assert (MarketSource.objects.count(), MarketSourceKey.objects.count(), MarketListing.objects.count()) == (0, 0, 0)
+
+
+@pytest.mark.usefixtures("package_store", "spa_root")
+def test_removing_a_source_leaves_its_installed_plugins_running_and_keeps_their_source_url(
+    superadmin_client, market_server, market_key, django_capture_on_commit_callbacks
+):
+    source_id = _add(superadmin_client, market_key.public_key.to_text()).json()["id"]
+    market_server.folder.publish()
+    assert superadmin_client.post(f"{SOURCES_URL}{source_id}/sync/").status_code == 200
+    review = superadmin_client.post(
+        "/api/admin/plugin-store/install/",
+        {"source_id": source_id, "plugin_identifier": "weather", "version": "0.1.0"},
+        format="json",
+    ).json()
+    with django_capture_on_commit_callbacks(execute=True):
+        superadmin_client.post(f"/api/admin/plugins/packages/{review['id']}/approve/", {}, format="json")
+    before = Plugin.objects.values("state", "current_package_id").get()
+
+    assert superadmin_client.delete(f"{SOURCES_URL}{source_id}/").status_code == 204
+
+    plugin = Plugin.objects.get()
+    assert {"state": plugin.state, "current_package_id": plugin.current_package_id} == before
+    assert (plugin.market_source_id, plugin.market_source_url) == (None, MARKET_URL)
+    detail = superadmin_client.get("/api/admin/plugins/weather/").json()
+    assert detail["state"] == "running"
+    assert detail["market_source"] == {"id": None, "name": None, "url": MARKET_URL}
 
 
 # ---- the gate ----

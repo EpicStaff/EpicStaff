@@ -30,11 +30,13 @@ import {
     buildPluginDetail,
     buildPluginDevelopment,
     buildPluginDevelopmentTarget,
+    buildPluginMarketSourceRef,
     buildPluginPurgeProgress,
     buildPluginRestore,
     buildPluginRuntime,
     buildPluginRuntimeDatabase,
     buildPluginUpgrade,
+    buildRemovedMarketSourceRef,
 } from '../../testing/plugin-fixtures';
 import { PLUGIN_ERROR_MESSAGES } from '../../utils/plugin-error-message.util';
 import { PLUGIN_DETAIL_POLL_MS, PluginAdminDetailPageComponent } from './plugin-admin-detail-page.component';
@@ -153,6 +155,58 @@ describe('PluginAdminDetailPageComponent tabs', () => {
         refresh();
 
         expect(listPluginActivity).toHaveBeenLastCalledWith('weather', { page: 1, pageSize: 50, organizationId: 3 });
+    });
+});
+
+describe('PluginAdminDetailPageComponent source of the plugin', () => {
+    let element: HTMLElement;
+
+    function render(plugin: PluginDetail): void {
+        TestBed.configureTestingModule({
+            imports: [PluginAdminDetailPageComponent],
+            providers: [
+                provideRouter([]),
+                { provide: PluginsAdminStorageService, useValue: { getPlugin: () => of(plugin) } },
+                { provide: PluginDialogsService, useValue: {} },
+            ],
+        });
+        const fixture = TestBed.createComponent(PluginAdminDetailPageComponent);
+        fixture.componentRef.setInput('identifier', plugin.identifier);
+        fixture.detectChanges();
+        TestBed.tick();
+        fixture.detectChanges();
+        element = fixture.nativeElement as HTMLElement;
+    }
+
+    function sourceLine(): string | null {
+        const line = element.querySelector('.detail__header .detail__source');
+        return line ? (line.textContent?.replace(/\s+/g, ' ').trim() ?? '') : null;
+    }
+
+    beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('names the market source the plugin was installed from, linking to the sources', () => {
+        render(buildPluginDetail({ market_source: buildPluginMarketSourceRef() }));
+
+        expect(sourceLine()).toBe('Installed from Acme market');
+        expect(element.querySelector('.detail__source a')!.getAttribute('href')).toBe(
+            '/workspace/plugin-market/sources'
+        );
+    });
+
+    it('keeps the address of a removed source, without a link', () => {
+        render(buildPluginDetail({ market_source: buildRemovedMarketSourceRef() }));
+
+        expect(sourceLine()).toBe('Installed from https://market.acme.example/ (source removed)');
+        expect(element.querySelector('.detail__source a')).toBeNull();
+    });
+
+    it('names no source for an uploaded plugin', () => {
+        render(buildPluginDetail({ market_source: null }));
+
+        expect(sourceLine()).toBeNull();
     });
 });
 

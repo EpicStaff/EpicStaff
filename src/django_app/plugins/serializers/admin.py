@@ -29,11 +29,16 @@ from plugins.models import (
     SuspensionCause,
     Trust,
 )
+from plugins.models.plugin import MARKET_SOURCE_DETAIL_FIELDS
 from plugins.models.upgrade import OPEN_UPGRADE_STAGES
 from plugins.origins import PluginOrigins
 from plugins.packages.review import action_label, resource_label, review_warnings
 from plugins.packages.upgrade_review import PackageUpgradeReview, review_upgrade
-from plugins.serializers.common import UserRefSerializer
+from plugins.serializers.common import (
+    MarketSourceRefSerializer,
+    UserRefSerializer,
+    market_source_ref,
+)
 from plugins.serializers.development import PluginDevelopmentPortsSerializer
 from plugins.serializers.purge import OrgRemovedJobSerializer, PluginPurgeProgressSerializer
 from plugins.serializers.upgrade import (
@@ -125,6 +130,7 @@ class PackageReviewSerializer(serializers.ModelSerializer):
     navigation = serializers.SerializerMethodField()
     signature = serializers.CharField(source="signature_status")
     signer = serializers.SerializerMethodField()
+    market_source = serializers.SerializerMethodField()
     uploaded_by = UserRefSerializer(allow_null=True)
     approved_by = UserRefSerializer(allow_null=True)
     is_upgrade = serializers.SerializerMethodField()
@@ -155,6 +161,7 @@ class PackageReviewSerializer(serializers.ModelSerializer):
             "trust",
             "signature",
             "signer",
+            "market_source",
             "review_state",
             "sha256",
             "size",
@@ -215,6 +222,11 @@ class PackageReviewSerializer(serializers.ModelSerializer):
             return None
         key_name = package.signer_key_name if package.trust == Trust.TRUSTED else None
         return {"key_name": key_name, "key_id": package.signer_key_id}
+
+    @extend_schema_field(MarketSourceRefSerializer(allow_null=True))
+    def get_market_source(self, package: PluginPackage) -> dict | None:
+        """The market source the package was downloaded from; null for an upload."""
+        return market_source_ref(package)
 
     def get_is_upgrade(self, package: PluginPackage) -> bool:
         """Whether approving the package upgrades an installed plugin."""
@@ -322,6 +334,7 @@ class PluginSummarySerializer(serializers.ModelSerializer):
     )
     upgrade = serializers.SerializerMethodField()
     development = serializers.SerializerMethodField()
+    market_source = serializers.SerializerMethodField()
 
     class Meta:
         model = Plugin
@@ -340,9 +353,16 @@ class PluginSummarySerializer(serializers.ModelSerializer):
             "needs_attention",
             "upgrade",
             "development",
+            "market_source",
             "created_at",
         ]
         read_only_fields = fields
+
+    @extend_schema_field(MarketSourceRefSerializer(allow_null=True))
+    def get_market_source(self, plugin: Plugin) -> dict | None:
+        """The market source the plugin was installed from; null for an upload. A plugin
+        whose source was removed keeps its URL, with a null id and name."""
+        return market_source_ref(plugin)
 
     @extend_schema_field(PluginDevelopmentPortsSerializer(allow_null=True))
     def get_development(self, plugin: Plugin) -> dict | None:
@@ -485,8 +505,12 @@ class PluginDetailSerializer(PluginSummarySerializer):
         if plugin.current_package_id is None:
             return None
         # The summary queryset defers the manifest and icon; the review needs both.
-        package = PluginPackage.objects.select_related("plugin", "uploaded_by", "approved_by").get(
-            pk=plugin.current_package_id
+        package = (
+            PluginPackage.objects.select_related(
+                "plugin", "uploaded_by", "approved_by", "market_source"
+            )
+            .defer(*(f"market_source__{field}" for field in MARKET_SOURCE_DETAIL_FIELDS))
+            .get(pk=plugin.current_package_id)
         )
         return PackageReviewSerializer(package).data
 

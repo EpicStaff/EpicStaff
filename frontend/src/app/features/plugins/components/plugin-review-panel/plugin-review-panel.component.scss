@@ -110,6 +110,10 @@
         }
     }
 
+    &__source {
+        overflow-wrap: anywhere;
+    }
+
     &__digest {
         word-break: break-all;
     }

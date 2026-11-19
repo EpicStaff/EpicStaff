@@ -66,6 +66,7 @@ def index_json(sequence=2, protocol=1):
             "generated_at": "2026-11-17T10:00:00Z",
             "expires_at": "2026-12-17T10:00:00Z",
             "sequence": sequence,
+            "revocations_sequence": 1,
             "plugins": [
                 {
                     "id": "weather",
@@ -383,6 +384,7 @@ def _listing(*plugins, **changes):
             "generated_at": "2026-11-17T10:00:00Z",
             "expires_at": "2026-12-17T10:00:00Z",
             "sequence": 2,
+            "revocations_sequence": 1,
             "plugins": list(plugins),
             **changes,
         }
@@ -526,8 +528,17 @@ def test_an_id_or_version_listed_twice_refuses_the_index_even_when_one_entry_is_
         ({"generated_at": "2026-11-17"}, ["index.generated_at"]),
         ({"expires_at": "2026-11-16T10:00:00Z"}, ["index"]),
         ({"plugins": {"weather": {}}}, ["index.plugins"]),
+        ({"revocations_sequence": 0}, ["index.revocations_sequence"]),
+        ({"revocations_sequence": "1"}, ["index.revocations_sequence"]),
     ],
-    ids=["market", "generated_at", "expires_at before generated_at", "plugins not a list"],
+    ids=[
+        "market",
+        "generated_at",
+        "expires_at before generated_at",
+        "plugins not a list",
+        "revocations_sequence below 1",
+        "revocations_sequence a string",
+    ],
 )
 def test_a_top_level_field_that_breaks_a_rule_refuses_the_whole_index(changes, locations, market_key):
     raw = _listing(_plugin("weather"), _plugin("newer", _version(platform=NEWER_PLATFORM)), **changes)

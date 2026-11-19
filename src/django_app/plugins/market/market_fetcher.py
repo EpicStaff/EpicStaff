@@ -12,13 +12,14 @@ handshake, read and write gets at most what is left of a `FetchBudget`, so a mar
 its handshake or headers, or floods `102 Processing` answers, is cut off like a slow body.
 """
 
+import io
 import ipaddress
 import socket
 import time
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeoutError
-from typing import Self
+from typing import BinaryIO, Self
 
 import httpcore
 import httpx
@@ -37,6 +38,10 @@ FILE_DEADLINE_SECONDS = 20.0
 # The most one fetcher (a preview, a sync) may take for all its files: well under the 60
 # seconds nginx waits for an answer by default, so the SuperAdmin always gets one.
 OPERATION_DEADLINE_SECONDS = 45.0
+# The most one package download may take, from resolving the host to its last byte: a package
+# may be PLUGINS_MAX_PACKAGE_MB (300 MB by default). nginx waits 300 seconds for the install
+# request (plugins-main-true.snippet), so the SuperAdmin still gets the answer.
+PACKAGE_DOWNLOAD_DEADLINE_SECONDS = 240.0
 USER_AGENT = "EpicStaff market client"
 # A redirect's target is the market's text: shown and stored cut to this length.
 MAX_REDIRECT_TARGET_LENGTH = 300
@@ -55,19 +60,33 @@ class FetchBudget:
     Shared by the fetcher and its network backend: `start_file` sets the current file's
     deadline, and every socket operation of that file, on a new or a pooled connection, gets
     at most what is left of it.
+
+    Args:
+        operation_seconds: All the files' time; `OPERATION_DEADLINE_SECONDS` by default.
+        file_seconds: One file's time, cut to what is left of the operation's;
+            `FILE_DEADLINE_SECONDS` by default. Equal to `operation_seconds`, the budget is
+            for one file (a package download), and running out is reported as that file's.
     """
 
-    def __init__(self, operation_seconds: float | None = None, clock=time.monotonic):
+    def __init__(
+        self,
+        operation_seconds: float | None = None,
+        file_seconds: float | None = None,
+        clock=time.monotonic,
+    ):
         self._clock = clock
         seconds = OPERATION_DEADLINE_SECONDS if operation_seconds is None else operation_seconds
         self.operation_seconds = seconds
+        self.file_seconds = FILE_DEADLINE_SECONDS if file_seconds is None else file_seconds
         self._operation_expires_at = clock() + seconds
         self._file_expires_at = self._operation_expires_at
 
     def start_file(self) -> None:
-        self._file_expires_at = min(
-            self._clock() + FILE_DEADLINE_SECONDS, self._operation_expires_at
-        )
+        self._file_expires_at = min(self._clock() + self.file_seconds, self._operation_expires_at)
+
+    @property
+    def single_file(self) -> bool:
+        return self.file_seconds == self.operation_seconds
 
     def remaining(self) -> float:
         return self._file_expires_at - self._clock()
@@ -244,8 +263,9 @@ class MarketFetcher:
     """Downloads market files, one GET each, refusing what the market protocol does not allow.
 
     Use it as a context manager: the connections close on exit. All its fetches share one
-    `FetchBudget`: each file has `FILE_DEADLINE_SECONDS`, cut to what is left of
-    `OPERATION_DEADLINE_SECONDS`, counted from the fetcher's creation. A refusal is a
+    `FetchBudget`: each file has its `file_seconds` (`FILE_DEADLINE_SECONDS`), cut to what is
+    left of its `operation_seconds` (`OPERATION_DEADLINE_SECONDS`), counted from the budget's
+    creation. A refusal is a
     `MarketError`: `market_unreachable` for a connection that failed or ran out of time, an
     answer other than 200, a redirect (named, never followed) or a compressed body;
     `market_file_too_large` for a body over its cap, by `Content-Length` or while it streams.
@@ -295,20 +315,37 @@ class MarketFetcher:
         Raises:
             MarketError: `market_unreachable` or `market_file_too_large`.
         """
+        body = io.BytesIO()
+        self.fetch_into(url, body, max_bytes)
+        return body.getvalue()
+
+    def fetch_into(self, url: str, destination: BinaryIO, max_bytes: int) -> int:
+        """Write the body of `url` into `destination` as it streams; return its length.
+
+        The body is never held in memory whole, so a package of hundreds of megabytes goes
+        straight to a temporary file. A refused body may have been written in part: the caller
+        discards `destination` on any error.
+
+        Raises:
+            MarketError: `market_unreachable`, or `market_file_too_large` for a body over
+                `max_bytes`, by its `Content-Length` (before any of it is read) or while it
+                streams (before the chunk that passes the cap is written).
+        """
         self._budget.start_file()
         if self._budget.remaining() <= 0:
             raise self._out_of_time(url)
         try:
             with self._client.stream("GET", url) as response:
                 _check_response(url, response, max_bytes)
-                body = bytearray()
+                received = 0
                 # `_check_response` refused any Content-Encoding, so these are the bytes as
                 # served: nothing is decompressed, and the cap counts what came over the wire.
                 for chunk in response.iter_bytes():
-                    body += chunk
-                    if len(body) > max_bytes:
+                    received += len(chunk)
+                    if received > max_bytes:
                         raise _too_large(url, max_bytes)
-                return bytes(body)
+                    destination.write(chunk)
+                return received
         except httpx.TimeoutException as error:
             if self._budget.remaining() <= 0:
                 raise self._out_of_time(url) from None
@@ -317,13 +354,13 @@ class MarketFetcher:
             raise _unreachable(f"EpicStaff could not read {url}: {_reason(error)}.") from None
 
     def _out_of_time(self, url: str) -> MarketError:
-        if self._budget.operation_exhausted:
+        if self._budget.operation_exhausted and not self._budget.single_file:
             return _unreachable(
                 f"Reading the market took longer than {self._budget.operation_seconds:g} seconds "
                 f"in all; EpicStaff stopped at {url}."
             )
         return _unreachable(
-            f"{url} took longer than {FILE_DEADLINE_SECONDS:g} seconds to download."
+            f"{url} took longer than {self._budget.file_seconds:g} seconds to download."
         )
 
 

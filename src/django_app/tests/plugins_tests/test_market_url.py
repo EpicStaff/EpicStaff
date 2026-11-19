@@ -89,3 +89,35 @@ def test_file_addresses_are_the_protocol_s_names_under_the_base():
     assert url.signature_url(MARKET_FILES["revocations"]) == (
         "https://market.example/epicstaff/revocations.json.minisig"
     )
+
+
+def test_a_package_path_is_joined_under_the_base():
+    url = MarketUrl.parse("https://market.example/epicstaff", allow_http=False)
+
+    assert url.package_url("packages/weather/1.0.0+build.2.esplugin") == (
+        "https://market.example/epicstaff/packages/weather/1.0.0+build.2.esplugin"
+    )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "../weather.esplugin",
+        "packages/../../weather.esplugin",
+        "/packages/weather.esplugin",
+        "packages//weather.esplugin",
+        "https://elsewhere.example/weather.esplugin",
+        "packages/weather.esplugin?x=1",
+        "packages/weather.esplugin#x",
+        "packages/%2e%2e/weather.esplugin",
+        "",
+    ],
+)
+def test_a_package_path_that_could_leave_the_base_is_refused(path):
+    url = MarketUrl.parse("https://market.example/epicstaff/", allow_http=False)
+
+    with pytest.raises(MarketError) as raised:
+        url.package_url(path)
+
+    assert (raised.value.default_code, raised.value.status_code) == ("market_invalid", 502)
+    assert [problem.loc for problem in raised.value.problems] == ["index.package.path"]

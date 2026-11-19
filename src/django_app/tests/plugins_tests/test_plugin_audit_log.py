@@ -46,7 +46,7 @@ def test_an_upload_names_the_superadmin_the_package_and_its_digest(installation,
     [action, digest] = _lines(log_messages, "PluginInstallationService.upload")
     assert action == (
         f"PluginInstallationService.upload {_actor(superadmin)} package={package.pk} plugin=weather "
-        f"version=0.1.0 size={len(data)} trust=trusted signer=release"
+        f"version=0.1.0 size={len(data)} trust=trusted signer=release market_source=none"
     )
     assert digest == (
         f"PluginInstallationService.upload package={package.pk} sha256={hashlib.sha256(data).hexdigest()}"
@@ -84,7 +84,7 @@ def test_an_approval_logs_trust_signer_and_the_acknowledgement(
     [action, digest] = _lines(log_messages, "PluginInstallationService.approve")
     assert action == (
         f"PluginInstallationService.approve {_actor(superadmin)} package={package.pk} plugin=weather "
-        f"version=0.1.0 trust=trusted signer=release untrusted_acknowledged={acknowledged}"
+        f"version=0.1.0 trust=trusted signer=release untrusted_acknowledged={acknowledged} market_source=none"
     )
     assert digest == f"PluginInstallationService.approve package={package.pk} sha256={package.sha256}"
     assert len(action) <= MAX_MESSAGE_LENGTH

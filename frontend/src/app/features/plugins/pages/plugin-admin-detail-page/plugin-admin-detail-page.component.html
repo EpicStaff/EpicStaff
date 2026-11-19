@@ -24,6 +24,20 @@
                         · version {{ current.current_version }}
                     }
                 </span>
+                @if (current.market_source; as source) {
+                    <span class="detail__muted detail__source text-body-small">
+                        Installed from
+                        @if (source.name) {
+                            <a
+                                class="detail__source-link"
+                                [routerLink]="marketSourcesRoute"
+                                >{{ source.name }}</a
+                            >
+                        } @else {
+                            {{ source.url }} (source removed)
+                        }
+                    </span>
+                }
             </div>
             <div class="detail__badges">
                 <app-plugin-badge
