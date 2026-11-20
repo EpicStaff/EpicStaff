@@ -556,8 +556,12 @@ export interface PluginUpgradeHook {
 /** What a SuperAdmin can do to a grant. */
 export type PluginGrantAction = 'suspend' | 'resume' | 'retry_install' | 'retry_upgrade' | 'purge';
 
-/** Why a grant is suspended: on its own, or because the whole plugin was uninstalled. */
-export type PluginGrantSuspensionCause = 'grant' | 'uninstall';
+/**
+ * Why a grant is suspended: by a SuperAdmin (`grant`), because the whole plugin was uninstalled (`uninstall`), or
+ * removed by someone acting in the organization from the Store (`organization`). Only a SuperAdmin may resume a
+ * `grant` one.
+ */
+export type PluginGrantSuspensionCause = 'grant' | 'uninstall' | 'organization';
 
 /** What a SuperAdmin can do to a data removal. */
 export type PluginOrgRemovedJobAction = 'retry' | 'skip';

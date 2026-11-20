@@ -138,6 +138,22 @@ export const PLUGIN_ERROR_MESSAGES: Readonly<Record<PluginErrorCode, string>> = 
         'Checking a market file used more CPU time, memory or time than EpicStaff allows, so EpicStaff stopped it.',
     // Shown only when the server sends no message of its own (see SERVER_MESSAGE_CODES).
     market_sync_error: 'An unexpected error stopped the sync. The last good listing is kept.',
+    // The Store's organization actions answer it when the plugin declares access the caller's role does not have.
+    permission_escalation_denied:
+        "This plugin needs access your role doesn't have in this organization, so you can't turn it on. Ask a " +
+        'SuperAdmin.',
+    grant_suspended_by_superadmin:
+        'A SuperAdmin suspended this plugin in your organization, so only a SuperAdmin can bring it back.',
+    plugin_request_not_needed: 'You can add this plugin to your organization yourself, so there is no need to ask.',
+    // Shown only when the server sends no message of its own (see SERVER_MESSAGE_CODES), which says which limit
+    // applies.
+    plugin_request_too_soon: 'You asked for this plugin recently. Try again later.',
+    plugin_request_no_recipient:
+        'Your organization has no admin with an email address, so nobody can be asked. Ask your SuperAdmin.',
+    plugin_request_email_unavailable:
+        "Email isn't set up on this EpicStaff, so requests can't be sent. Ask your SuperAdmin.",
+    plugin_request_not_delivered:
+        "The email to your organization's admins could not be sent, so nothing was recorded. Try again later.",
 };
 
 /**
@@ -146,7 +162,8 @@ export const PLUGIN_ERROR_MESSAGES: Readonly<Record<PluginErrorCode, string>> = 
  * package differs from its listing, which source and key a market package was judged against, where the plugin of a
  * taken identifier came from, which market revoked a release and why, which file uses which market protocol, which
  * file went over which check limit, the reference an unexpected sync error is logged under, why a market refused
- * access (no token, a refused one, or one EpicStaff can no longer decrypt), or which new key waits for confirmation.
+ * access (no token, a refused one, or one EpicStaff can no longer decrypt), which new key waits for confirmation, or
+ * which request limit a plugin request ran into.
  */
 const SERVER_MESSAGE_CODES: ReadonlySet<PluginErrorCode> = new Set<PluginErrorCode>([
     'plugin_suspended',
@@ -164,6 +181,7 @@ const SERVER_MESSAGE_CODES: ReadonlySet<PluginErrorCode> = new Set<PluginErrorCo
     'market_sync_error',
     'market_access_denied',
     'market_key_unconfirmed',
+    'plugin_request_too_soon',
 ]);
 
 function isPluginErrorCode(code: unknown): code is PluginErrorCode {

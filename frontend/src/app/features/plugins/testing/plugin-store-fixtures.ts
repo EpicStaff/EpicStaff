@@ -1,13 +1,18 @@
 import {
     PluginStoreFacets,
     PluginStoreInstalled,
+    PluginStoreInstalledRelease,
     PluginStoreListing,
+    PluginStoreOrganization,
     PluginStorePlugin,
     PluginStoreRelease,
     PluginStoreVersion,
 } from '../models/plugin-store.model';
 
-/** The Weather sample as the Acme market lists it: not on the deployment, not added to the organization. */
+/**
+ * The Weather sample as the Acme market lists it: not on the deployment, so there is nothing to do in the
+ * organization.
+ */
 export function buildStoreListing(overrides: Partial<PluginStoreListing> = {}): PluginStoreListing {
     return {
         source: { id: 4, name: 'Acme market' },
@@ -19,15 +24,16 @@ export function buildStoreListing(overrides: Partial<PluginStoreListing> = {}): 
         version: '1.2.0',
         icon_url: '/api/plugin-store/media/aa11/',
         installed: null,
-        organization_status: 'not_added',
+        organization_status: 'unavailable',
         index_expired: false,
+        install_blocker: null,
         ...overrides,
     };
 }
 
 /** Weather 1.2.0 running on the deployment, installed from the Acme market. */
 export function buildStoreInstalled(overrides: Partial<PluginStoreInstalled> = {}): PluginStoreInstalled {
-    return { version: '1.2.0', market_source_id: 4, state: 'running', ...overrides };
+    return { version: '1.2.0', market_source_id: 4, market_source_name: 'Acme market', state: 'running', ...overrides };
 }
 
 /** The Acme and Beacon markets, and the categories their plugins are in. */
@@ -116,6 +122,66 @@ export function buildStorePlugin(overrides: Partial<PluginStorePlugin> = {}): Pl
         release: buildStoreRelease(),
         versions: [buildStoreVersion()],
         update: null,
+        organization: null,
+        ...overrides,
+    };
+}
+
+/** Weather 1.2.0 as the deployment runs it: what an organization gets when it adds it. */
+export function buildStoreInstalledRelease(
+    overrides: Partial<PluginStoreInstalledRelease> = {}
+): PluginStoreInstalledRelease {
+    return {
+        version: '1.2.0',
+        user_permissions: [
+            {
+                action: 'read',
+                label: 'View',
+                description: 'See the forecasts.',
+                defaults: { org_admin: true, member: true, viewer: true },
+            },
+            {
+                action: 'update',
+                label: 'Edit',
+                description: 'Change the places.',
+                defaults: { org_admin: true, member: false, viewer: false },
+            },
+        ],
+        access: [
+            {
+                resource_type: 'flows',
+                resource_label: 'Flows',
+                actions: [{ code: 'read', label: 'View' }],
+                reason: 'Runs the forecast flow.',
+            },
+            {
+                resource_type: 'secrets',
+                resource_label: 'Secrets',
+                actions: [{ code: 'update', label: 'Edit' }],
+                reason: 'Stores the weather service token.',
+            },
+        ],
+        outbound_hosts: [{ host: 'api.weather.example', reason: 'Fetches the forecasts.' }],
+        uses_database: false,
+        warnings: [{ code: 'secrets_write', message: 'Can change secrets.' }],
+        ...overrides,
+    };
+}
+
+/** Weather installed from the Acme market and running, not in the organization, which the caller may add it to. */
+export function buildStoreOrganization(overrides: Partial<PluginStoreOrganization> = {}): PluginStoreOrganization {
+    return {
+        plugin_identifier: 'weather',
+        status: 'available',
+        actions: ['add'],
+        add_blocked: null,
+        grant: null,
+        pending_version: null,
+        pending_reason: null,
+        revocation: null,
+        installed_release: buildStoreInstalledRelease(),
+        request: null,
+        request_blocked: null,
         ...overrides,
     };
 }

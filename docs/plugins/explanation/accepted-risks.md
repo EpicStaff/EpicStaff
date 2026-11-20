@@ -243,6 +243,69 @@ A plugin's `access` grants actions on a type of resource, such as `flows: read`,
 organization it is granted to. It is not limited to the items the plugin created, except for the
 secrets it may refer to.
 
+## Organizations' admins add plugins themselves
+
+An Org Admin, or a custom role that may edit the organization, can add any installed, running
+plugin to their organization from the Store without asking a SuperAdmin ([Add plugins to an
+organization](../operator/organization-plugins.md)). The SuperAdmin's review of the package is
+what vouches for the plugin; the SuperAdmin does not choose which organizations get it. No
+setting keeps a plugin for SuperAdmins to add.
+
+What limits it:
+
+- **The access ceiling.** An admin adds a plugin, or adds it back, only when their own role in
+  the organization holds every action the plugin declares, so adding a plugin never hands its
+  backend more than the admin could do themselves. The built-in Org Admin holds every action a
+  plugin can declare, so the ceiling binds a custom role with `organizations.update` that lacks
+  some access the plugin declares; a SuperAdmin, or an Org Admin, adds such a plugin
+  ([The access ceiling](../operator/organization-plugins.md#the-access-ceiling)).
+- **For an Org Admin, the SuperAdmin's review is the only check.** Since the built-in Org Admin
+  passes the ceiling for every plugin, an Org Admin can add any plugin the SuperAdmin approved,
+  with everything it declares.
+- **A SuperAdmin's suspension holds.** The organization's admins cannot resume a plugin a
+  SuperAdmin suspended there, whether the SuperAdmin did it in the Grants table or by removing it
+  from the Store.
+- **It is recorded.** Every add, removal and add back is plugin activity, with who did it, and is
+  in the audit log.
+
+Suspending is the only SuperAdmin decision about an organization that its admins cannot undo
+(uninstalling the plugin suspends it everywhere, and only reinstalling lifts that). After a
+SuperAdmin's "Delete data…" the grant is gone once the data is deleted, so nothing remembers the
+decision: an Org Admin can add the plugin to the organization again, as new. To keep a plugin out
+of an organization, suspend it there and leave it suspended. Its data is then deleted when the
+grace period ends, and from that moment the organization's admins can add it again too.
+
+The ceiling is checked when the plugin is added or added back, not afterwards: the plugin keeps
+its access when the admin's role later shrinks, or when the admin leaves. And a new version that
+declares more access reaches every organization that has the plugin once a SuperAdmin approves
+it, whoever added the plugin there.
+
+## A plugin request shows who asked
+
+A member's request for a plugin emails their organization's admins with the requester's email
+address. The admins can already see the organization's members, so this tells them nothing new
+about the person, but the requester's address does go out by email.
+
+The email also shows the requester's display name, which they chose themselves and EpicStaff does
+not check: anyone can call themselves "IT Support". The email says so next to it ("chosen by the
+requester, not checked"), cuts it to 64 characters, and names the requester everywhere else, the
+subject included, by their email address. Trust the address, not the name.
+
+Other limits:
+
+- **Two members asking at once can both email.** The admins are emailed at most once a day per
+  plugin in the organization, but two members who request the same plugin at the same moment can
+  each pass that check before the other is recorded, so the admins get the email twice. One
+  person cannot do this: their own requests are counted one at a time.
+- **Delivered means accepted by the relay.** A request counts as sent once the SMTP relay accepts
+  at least one of its emails. A relay that accepts a message and drops it later is not noticed,
+  and the once-a-day rule then holds back the next member's email until the day is over.
+- **A request can be recorded without anyone being told.** If a member's request is recorded while
+  another member's email about the same plugin is still being sent, and that email then fails,
+  the first request ends with `notified: false` and nobody is emailed about it. The member sees
+  that the admins were already told today, which is then not true. The window is the time one
+  email takes to send.
+
 ## "On behalf of" is the plugin's statement
 
 When a backend calls EpicStaff on behalf of a person, EpicStaff checks that the person is a member

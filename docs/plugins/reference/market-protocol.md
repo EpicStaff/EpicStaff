@@ -576,6 +576,14 @@ A plugin installed from a source is bound to that source, and is updated from it
   for beyond the installed version, and approving it checks again that the package comes from the
   bound source, with the keys and revocations the source has at that moment.
 
+A plugin may be listed in several markets under the same `id`. A deployment lists each source's
+listing on its own, installs the plugin from one of them, and from then on takes its updates from
+that one only: on the others, installing is refused and the Store says where the plugin is
+installed from ([The same plugin in two
+sources](../operator/add-a-market-source.md#the-same-plugin-in-two-sources)). Publish every version
+in each market you list the plugin in, so that each deployment can update it from the market it
+chose.
+
 A package uploaded by hand never updates a plugin bound to a source (`plugin_bound_to_market`).
 A plugin whose source was removed is updated no more: adding a source with the same address
 again does not bind the plugin to it, since whoever holds that address later could then publish

@@ -74,6 +74,13 @@ from plugins.views.node_api import (
     RuntimeCredentialsView,
     UpgradeAdvanceView,
 )
+from plugins.views.organization_plugins import (
+    OrganizationPluginRemovalPreviewView,
+    OrganizationPluginRemoveView,
+    OrganizationPluginRequestView,
+    OrganizationPluginResumeView,
+    OrganizationPluginView,
+)
 from plugins.views.plugin_store import (
     PluginStoreFacetsView,
     PluginStoreListView,
@@ -319,6 +326,31 @@ urlpatterns = [
         "api/plugins/service-accounts/",
         organization_service_accounts,
         name="plugin-service-accounts",
+    ),
+    path(
+        "api/plugins/<str:identifier>/organization/",
+        OrganizationPluginView.as_view(),
+        name="plugin-organization",
+    ),
+    path(
+        "api/plugins/<str:identifier>/organization/resume/",
+        OrganizationPluginResumeView.as_view(),
+        name="plugin-organization-resume",
+    ),
+    path(
+        "api/plugins/<str:identifier>/organization/removal-preview/",
+        OrganizationPluginRemovalPreviewView.as_view(),
+        name="plugin-organization-removal-preview",
+    ),
+    path(
+        "api/plugins/<str:identifier>/organization/remove/",
+        OrganizationPluginRemoveView.as_view(),
+        name="plugin-organization-remove",
+    ),
+    path(
+        "api/plugins/<str:identifier>/organization/requests/",
+        OrganizationPluginRequestView.as_view(),
+        name="plugin-organization-requests",
     ),
     path(
         "api/plugins/<str:identifier>/login-organizations/",

@@ -43,6 +43,11 @@ import {
     PluginReviewDialogResult,
 } from '../components/plugin-review-dialog/plugin-review-dialog.component';
 import {
+    PLUGIN_STORE_ADD_DIALOG_TITLE_ID,
+    PluginStoreAddDialogComponent,
+    PluginStoreAddDialogData,
+} from '../components/plugin-store-add-dialog/plugin-store-add-dialog.component';
+import {
     PLUGIN_SUSPEND_DIALOG_TITLE_ID,
     PluginSuspendDialogComponent,
     PluginSuspendDialogData,
@@ -58,8 +63,12 @@ import {
 } from '../components/plugin-upload-dialog/plugin-upload-dialog.component';
 import { MarketSource } from '../models/market.model';
 import { PackageReview, PluginDetail, PluginGrant, PluginRestore } from '../models/plugin-admin.model';
+import { PluginStoreOrganization } from '../models/plugin-store.model';
 
-/** Opens the SuperAdmin plugin dialogs; each observable emits the dialog's result, or `undefined` when dismissed. */
+/**
+ * Opens the plugin dialogs, the SuperAdmin's and the Store's; each observable emits the dialog's result, or `undefined`
+ * when dismissed.
+ */
 @Injectable({ providedIn: 'root' })
 export class PluginDialogsService {
     private readonly dialog = inject(Dialog);
@@ -86,10 +95,22 @@ export class PluginDialogsService {
         }).closed;
     }
 
-    /** Emits the suspended grant; a stray click outside does not close it, Escape, Cancel and the close button do. */
-    openSuspend(data: PluginSuspendDialogData): Observable<PluginGrant | undefined> {
-        return this.dialog.open<PluginGrant, PluginSuspendDialogData>(PluginSuspendDialogComponent, {
+    /**
+     * Emits what the suspend request answered (the grant on the admin pages, the organization's plugin in the Store); a
+     * stray click outside does not close it, Escape, Cancel and the close button do.
+     */
+    openSuspend<Result>(data: PluginSuspendDialogData<Result>): Observable<Result | undefined> {
+        return this.dialog.open<Result, PluginSuspendDialogData<Result>>(PluginSuspendDialogComponent, {
             ariaLabelledBy: PLUGIN_SUSPEND_DIALOG_TITLE_ID,
+            disableClose: true,
+            data,
+        }).closed;
+    }
+
+    /** Emits the plugin as the organization now has it; closes as the suspend dialog does. */
+    openAddToOrganization(data: PluginStoreAddDialogData): Observable<PluginStoreOrganization | undefined> {
+        return this.dialog.open<PluginStoreOrganization, PluginStoreAddDialogData>(PluginStoreAddDialogComponent, {
+            ariaLabelledBy: PLUGIN_STORE_ADD_DIALOG_TITLE_ID,
             disableClose: true,
             data,
         }).closed;

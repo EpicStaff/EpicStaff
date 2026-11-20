@@ -59,15 +59,62 @@ def log_package_action(action: str, actor, package: PackageFacts, **details: obj
     )
 
 
-def log_grant(actor, grant: PluginGrant) -> None:
+class GrantChannel(StrEnum):
+    """Where a grant was made: the SuperAdmin's plugin admin, or the Store by someone acting in
+    the organization."""
+
+    ADMIN = "admin"
+    ORGANIZATION = "organization"
+
+
+def log_grant(actor, grant: PluginGrant, via: GrantChannel = GrantChannel.ADMIN) -> None:
     logger.info(
         "PluginGrantService.grant actor={actor} plugin={identifier} grant={grant_id} "
-        "org={org_id} org_name={org_name!r}",
+        "org={org_id} org_name={org_name!r} via={via}",
         actor=actor_label(actor),
         identifier=grant.plugin.identifier,
         grant_id=grant.pk,
         org_id=grant.org_id,
         org_name=grant.org.name,
+        via=via.value,
+    )
+
+
+def log_plugin_requested(
+    *,
+    requester_id: int,
+    org_id: int,
+    identifier: str,
+    source_id: int | None,
+    recipients: int,
+    delivered: int,
+    notified: bool,
+) -> None:
+    """Log a member's request to add a plugin: ids and counts, never an address."""
+    logger.info(
+        "plugins.request.recorded requester={requester_id} org={org_id} plugin={identifier} "
+        "source={source_id} recipients={recipients} delivered={delivered} notified={notified}",
+        requester_id=requester_id,
+        org_id=org_id,
+        identifier=identifier,
+        source_id=source_id,
+        recipients=recipients,
+        delivered=delivered,
+        notified=notified,
+    )
+
+
+def log_plugin_request_refused(
+    *, requester_id: int, org_id: int, identifier: str, code: str
+) -> None:
+    """Log a refused request to add a plugin, by its error code; never an address."""
+    logger.info(
+        "plugins.request.refused requester={requester_id} org={org_id} plugin={identifier} "
+        "code={code}",
+        requester_id=requester_id,
+        org_id=org_id,
+        identifier=identifier,
+        code=code,
     )
 
 

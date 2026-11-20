@@ -1,7 +1,8 @@
 # EpicStaff plugins
 
 A plugin is a product that runs on top of EpicStaff. A SuperAdmin installs it once for the whole
-deployment and grants it to organizations; their members then open it from the Apps list in EpicStaff's sidebar,
+deployment, and it is added to organizations, by a SuperAdmin or by an organization's own admins
+from the Store; their members then open it from the Apps list in EpicStaff's sidebar,
 where it shows inside EpicStaff's layout in a frame, on an address of its own
 (`<id>.<plugins base domain>`), with EpicStaff's theme. A plugin may also have a Python backend,
 which EpicStaff runs as a process of its own on the deployment's plugin node and reaches through
@@ -114,7 +115,8 @@ The sample plugin `plugin-samples/weather/` has a vanilla TypeScript app using t
 | Page | What it covers |
 |---|---|
 | [Enable the plugin platform](operator/enable-plugins.md) | HTTPS, wildcard DNS and certificate, the plugin node, settings, start-up checks, trusted signing keys |
-| [Add a market source](operator/add-a-market-source.md) | Comparing a market's key fingerprint, pinning it, the sync schedule and Sync now, what a failing or stale source means and who is emailed, the check limits, who may browse the Store, installing and updating plugins from a source, removing a source |
+| [Add a market source](operator/add-a-market-source.md) | Comparing a market's key fingerprint, pinning it, the sync schedule and Sync now, what a failing or stale source means and who is emailed, the check limits, who may browse the Store, installing and updating plugins from a source, the same plugin in two sources, removing a source |
+| [Add plugins to an organization](operator/organization-plugins.md) | Who adds, removes and requests a plugin, what the Store shows for an organization, the access ceiling, removal and the grace period, a SuperAdmin's suspension, requests by email and their limits, the API |
 
 ## Compatibility
 

@@ -1,10 +1,12 @@
-"""Emails to the Superadmins about market sources: who gets them, and the stale-source alert.
+"""Plain-text emails about the Store and its markets: how they go out, and the stale-source
+alert.
 
-Every market alert renders market text through `plain_text` and times through `email_time`.
+Every alert renders market and user text through `plain_text` and times through `email_time`.
 Sent only through a real SMTP relay: without one, Django's console backend would write every
-Superadmin's address into the application log. No address is ever logged here.
+recipient's address into the application log. No address is ever logged here.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -33,17 +35,26 @@ MAX_EMAILED_URL_LENGTH = 300
 
 @dataclass(frozen=True)
 class AlertDelivery:
-    """How an alert went: how many Superadmins it was for, and how many messages went out."""
+    """How an alert went: how many people it was for, and how many messages went out."""
 
     recipients: int
     delivered: int
 
 
-class MarketAlertMailer:
-    """Send one plain-text email to each active Superadmin with an address.
+@dataclass(frozen=True)
+class EmailRecipient:
+    """Who an email goes to: the user's id (what the log names) and address (never logged)."""
 
-    One message per person, so no one sees another's address. For any market alert: the stale
-    source today, a revoked plugin or a notification center later.
+    user_id: int
+    email: str
+
+
+class MarketAlertMailer:
+    """Send one plain-text email to each of a list of people.
+
+    One message per person, so no one sees another's address. Used by the market alerts (to
+    the Superadmins), by plugin requests (to an organization's admins), and later by a
+    notification center.
     """
 
     def __init__(self, smtp_config: SmtpConfigService | None = None):
@@ -56,39 +67,55 @@ class MarketAlertMailer:
     def send_to_superadmins(
         self, subject_template: str, body_template: str, context: dict
     ) -> AlertDelivery:
-        """Render the templates with `context` and send the result to each active Superadmin.
+        """`send_to` every active Superadmin with an address."""
+        if not self.is_available():
+            return AlertDelivery(recipients=0, delivered=0)
+        recipients = [
+            EmailRecipient(user_id, email)
+            for user_id, email in get_user_model()
+            .objects.filter(is_superadmin=True, is_active=True)
+            .exclude(email="")
+            .order_by("pk")
+            .values_list("pk", "email")
+        ]
+        return self.send_to(recipients, subject_template, body_template, context)
 
-        A message that fails is logged by the user's id and where it failed, never by address
-        or message, and does not stop the others. Without an SMTP relay nothing is sent.
+    def send_to(
+        self,
+        recipients: Sequence[EmailRecipient],
+        subject_template: str,
+        body_template: str,
+        context: dict,
+    ) -> AlertDelivery:
+        """Render the templates with `context` and send the result to each of `recipients`.
+
+        The subject is joined into one line. A message that fails is logged by the user's id
+        and where it failed, never by address or message, and does not stop the others.
+        Without an SMTP relay nothing is sent.
         """
         if not self.is_available():
             return AlertDelivery(recipients=0, delivered=0)
         subject = " ".join(render_to_string(subject_template, context).split())
         body = render_to_string(body_template, context)
-        recipients = list(
-            get_user_model()
-            .objects.filter(is_superadmin=True, is_active=True)
-            .exclude(email="")
-            .order_by("pk")
-            .values_list("pk", "email")
-        )
         delivered = 0
         connection = get_connection(fail_silently=False)
         try:
-            for user_id, email in recipients:
+            for recipient in recipients:
                 try:
                     EmailMessage(
                         subject,
                         body,
                         settings.DEFAULT_FROM_EMAIL,
-                        [email],
+                        [recipient.email],
                         connection=connection,
                     ).send(fail_silently=False)
                 except Exception as error:
                     # Not `logger.exception`: the error (a refused recipient, for one) can name
                     # the address.
                     logger.error(
-                        "Market alert email to user {} failed: {}", user_id, describe_failure(error)
+                        "Market alert email to user {} failed: {}",
+                        recipient.user_id,
+                        describe_failure(error),
                     )
                     continue
                 delivered += 1

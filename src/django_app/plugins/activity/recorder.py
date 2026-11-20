@@ -111,13 +111,15 @@ class ActivityRecorder:
         )
 
     def grant_created(self, actor, grant: PluginGrant) -> None:
-        _superadmin_event(
+        """Record a grant, made by a SuperAdmin or by someone acting in the organization."""
+        _person_event(
             actor, grant.plugin.identifier, grant.org_id, ActivityAction.GRANT_CREATED, {}
         )
 
     def grant_suspended(self, actor, grant: PluginGrant, previous_state: str, cause: str) -> None:
-        """Record a suspension; `cause` is `grant`, or `uninstall` when the plugin was uninstalled."""
-        _superadmin_event(
+        """Record a suspension; `cause` is `grant`, `organization`, or `uninstall` when the
+        plugin was uninstalled."""
+        _person_event(
             actor,
             grant.plugin.identifier,
             grant.org_id,
@@ -131,7 +133,7 @@ class ActivityRecorder:
 
     def grant_resumed(self, actor, grant: PluginGrant, cause: str | None) -> None:
         """Record a resume; `cause` is the one the suspension had."""
-        _superadmin_event(
+        _person_event(
             actor,
             grant.plugin.identifier,
             grant.org_id,
@@ -512,10 +514,25 @@ def _target_from_created(scope: "PluginRequestScope") -> tuple[str, str | None] 
 def _superadmin_event(
     actor, identifier: str, organization_id: int | None, action: str, detail: dict
 ) -> None:
+    _write_person_event(ActorKind.SUPERADMIN, actor, identifier, organization_id, action, detail)
+
+
+def _person_event(
+    actor, identifier: str, organization_id: int | None, action: str, detail: dict
+) -> None:
+    """An event a person caused: a SuperAdmin, or someone acting in their organization. The
+    kind labels the event for its reader; no decision reads it."""
+    kind = ActorKind.SUPERADMIN if getattr(actor, "is_superadmin", False) else ActorKind.MEMBER
+    _write_person_event(kind, actor, identifier, organization_id, action, detail)
+
+
+def _write_person_event(
+    kind: str, actor, identifier: str, organization_id: int | None, action: str, detail: dict
+) -> None:
     PluginActivityEvent.objects.create(
         plugin_identifier=identifier,
         organization_id=organization_id,
-        actor_kind=ActorKind.SUPERADMIN,
+        actor_kind=kind,
         actor_user=actor,
         actor_label=actor.email,
         action=action,

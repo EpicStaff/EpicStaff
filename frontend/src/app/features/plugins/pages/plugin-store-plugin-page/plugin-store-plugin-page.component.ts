@@ -1,6 +1,6 @@
 import { DatePipe, DOCUMENT, Location } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, computed, inject, input, numberAttribute, signal } from '@angular/core';
+import { Component, computed, DestroyRef, inject, input, numberAttribute, signal } from '@angular/core';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { MatTooltip } from '@angular/material/tooltip';
 import { RouterLink } from '@angular/router';
@@ -13,21 +13,26 @@ import { PermissionsService } from '../../../../services/auth/permissions.servic
 import { MarketScreenshotsComponent } from '../../components/market-screenshots/market-screenshots.component';
 import { PluginBadgeComponent } from '../../components/plugin-badge/plugin-badge.component';
 import { PluginIconComponent } from '../../components/plugin-icon/plugin-icon.component';
+import { PluginStoreAccessFactsComponent } from '../../components/plugin-store-access-facts/plugin-store-access-facts.component';
 import { PluginStoreInstallActionComponent } from '../../components/plugin-store-install-action/plugin-store-install-action.component';
 import { PluginStoreInstallFeedbackComponent } from '../../components/plugin-store-install-feedback/plugin-store-install-feedback.component';
+import { PluginStoreOrganizationPanelComponent } from '../../components/plugin-store-organization-panel/plugin-store-organization-panel.component';
 import { EXPIRED_LISTING_TOOLTIP, MARKET_SOURCES_URL, PLUGIN_STORE_URL } from '../../constants/plugin-store.constants';
 import {
     PluginStoreInstallTarget,
+    PluginStoreOrganization,
     PluginStorePlugin,
     PluginStoreRelease,
     PluginStoreVersion,
 } from '../../models/plugin-store.model';
+import { AvailablePluginsStorageService } from '../../services/available-plugins-storage.service';
 import { PluginStoreApiService } from '../../services/plugin-store-api.service';
 import { PluginStoreInstallFlowService } from '../../services/plugin-store-install-flow.service';
 import { MARKET_LINK_REL, MARKET_LINK_TARGET, renderMarketMarkdown } from '../../utils/market-markdown.util';
 import { toPluginErrorView } from '../../utils/plugin-error-message.util';
 import {
     httpsUrlOrNull,
+    pluginStoreInstallBlockerText,
     pluginStoreInstalledLabel,
     pluginStoreReturnQueryFrom,
     sameOriginUrlOrNull,
@@ -52,7 +57,11 @@ interface ShownVersion {
  * the commit it was built from, its stable versions with their changelogs, what data it sends where, and its links.
  * A SuperAdmin can install it from here, as from the Store, and update it to the newer version its own source offers
  * (the same download and review; the upgrade review then marks what the version adds). While the source's listing has
- * expired, the page says so and both wait for a sync.
+ * expired, the page says so and both wait for a sync; while the plugin id is installed, or waits for review, from
+ * another source or an upload, Install waits and the page says why (a plugin id comes from one source only).
+ *
+ * Inside an organization, the organization panel shows the plugin's status there and what the caller may do about it
+ * (add, remove, add back, request); after any of it the page shows the answer and reloads the Apps list.
  *
  * The market's text is shown as text; its Markdown fields only through `renderMarketMarkdown`; its links only when
  * they are `https://`; its images only from EpicStaff's own origin.
@@ -67,8 +76,10 @@ interface ShownVersion {
         MatTooltip,
         PluginBadgeComponent,
         PluginIconComponent,
+        PluginStoreAccessFactsComponent,
         PluginStoreInstallActionComponent,
         PluginStoreInstallFeedbackComponent,
+        PluginStoreOrganizationPanelComponent,
         RouterLink,
         TooltipOnOverflowDirective,
     ],
@@ -97,7 +108,11 @@ export class PluginStorePluginPageComponent {
               )
             : null;
     });
-    protected readonly isInMyOrg = computed(() => this.plugin()?.organization_status === 'added');
+    /** Why a SuperAdmin cannot install this listing (another source or an upload has the plugin id); else `null`. */
+    protected readonly installBlockerText = computed(() => {
+        const blocker = this.plugin()?.install_blocker;
+        return blocker ? pluginStoreInstallBlockerText(blocker) : null;
+    });
     /** The release Install downloads; `null` while the source has none left to install. */
     protected readonly installTarget = computed<PluginStoreInstallTarget | null>(() => {
         const plugin = this.plugin();
@@ -125,7 +140,15 @@ export class PluginStorePluginPageComponent {
      * and updates from the source are refused until it syncs a current one (`update.index_expired` says the same).
      */
     protected readonly isSourceExpired = computed(() => this.plugin()?.source.index_expired ?? false);
-    /** Install and Update wait for a sync while the listing has expired; the notice says why. */
+    /**
+     * Install waits while the listing has expired, or another source or an upload has the plugin id; a notice says
+     * why.
+     */
+    protected readonly installBlockedReasonId = computed(() => {
+        if (this.isSourceExpired()) return this.expiredNoticeId;
+        return this.installBlockerText() ? this.installBlockerNoticeId : null;
+    });
+    /** Update waits for a sync while the listing has expired; the notice says why. */
     protected readonly blockedReasonId = computed(() => (this.isSourceExpired() ? this.expiredNoticeId : null));
     protected readonly canInstall = computed(() => this.permissions.isSuperadmin);
     protected readonly publisherUrl = computed(() => httpsUrlOrNull(this.plugin()?.publisher.url));
@@ -168,6 +191,7 @@ export class PluginStorePluginPageComponent {
     protected readonly storeQuery = pluginStoreReturnQueryFrom(inject(Location).getState());
     protected readonly marketSourcesUrl = MARKET_SOURCES_URL;
     protected readonly expiredNoticeId = 'store-plugin-listing-expired';
+    protected readonly installBlockerNoticeId = 'store-plugin-install-blocked';
     protected readonly expiredTooltip = EXPIRED_LISTING_TOOLTIP;
     protected readonly linkTarget = MARKET_LINK_TARGET;
     protected readonly linkRel = MARKET_LINK_REL;
@@ -175,6 +199,8 @@ export class PluginStorePluginPageComponent {
 
     private readonly permissions = inject(PermissionsService);
     private readonly storeApi = inject(PluginStoreApiService);
+    private readonly availablePlugins = inject(AvailablePluginsStorageService);
+    private readonly destroyRef = inject(DestroyRef);
     private readonly activeOrgId = inject(ActiveOrgService).activeOrgId;
     private readonly origin = inject(DOCUMENT).location.origin;
 
@@ -216,6 +242,22 @@ export class PluginStorePluginPageComponent {
     protected install(target: PluginStoreInstallTarget): void {
         if (this.isSourceExpired()) return;
         this.flow.install(target, () => this.reload());
+    }
+
+    /**
+     * Shows the plugin in the organization as an action left it, and reloads the Apps list, which shows the plugins the
+     * organization has.
+     */
+    protected organizationChanged(organization: PluginStoreOrganization): void {
+        this.plugin.update((plugin) =>
+            plugin ? { ...plugin, organization, organization_status: organization.status } : plugin
+        );
+        this.availablePlugins.refresh().pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
+    }
+
+    /** After a refusal or a dismissed dialog: the plugin may have moved meanwhile. */
+    protected organizationStale(): void {
+        this.reload();
     }
 
     protected reviewLabel(release: PluginStoreRelease): string | null {

@@ -14,8 +14,12 @@ package](../how-to/sign-and-package.md#keep-secrets-out-of-a-package)).
 
 ## Trust
 
-- **Only SuperAdmins install plugins.** They upload a package, read its review, approve it and grant it to
-  organizations ([Sign and package a plugin](../how-to/sign-and-package.md#6-hand-it-over)).
+- **Only SuperAdmins install plugins.** They upload a package or install it from a market source, read its review,
+  approve it and grant it to organizations ([Sign and package a plugin](../how-to/sign-and-package.md#6-hand-it-over)).
+- **An organization's admins add installed plugins within their own access.** From the Store, an Org Admin adds a
+  running plugin to their organization only when their own role there holds every action the plugin declares, and
+  cannot resume a plugin a SuperAdmin suspended there
+  ([Add plugins to an organization](../operator/organization-plugins.md#the-access-ceiling)).
 - **The review shows what the plugin asks for:** its declared access in EpicStaff, each with the publisher's reason,
   the permissions it gives people, its public paths, its outbound hosts, its database, its settings, its limits and
   hooks, and its signature, with warnings where a declaration deserves a second look

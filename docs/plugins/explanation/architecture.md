@@ -86,7 +86,7 @@ A plugin without a backend needs only nginx and django_app: its page is static f
 
 ### A lifecycle hook
 
-1. A SuperAdmin grants the plugin to an organization, an upgrade reaches the organization, or the organization's data
+1. The plugin is added to an organization (by a SuperAdmin, or by its admins from the Store), an upgrade reaches the organization, or the organization's data
    is to be deleted: django_app records a hook job ([Hook API](../reference/hook-api.md)).
 2. Once the plugin's process is running and healthy, and holds the organization's key where the hook needs one, the
    plugin node asks django_app for a call signed for this one hook.

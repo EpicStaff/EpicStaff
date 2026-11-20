@@ -6,19 +6,23 @@ import { MatTooltip } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
 import { provideRouter, Router, withComponentInputBinding } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
-import { Subject } from 'rxjs';
+import { of, Subject } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
+import { ProfileService } from '../../../../services/auth/profile.service';
 import { ConfigService } from '../../../../services/config';
 import {
     PluginReviewDialogData,
     PluginReviewDialogResult,
 } from '../../components/plugin-review-dialog/plugin-review-dialog.component';
-import { PluginStorePlugin } from '../../models/plugin-store.model';
+import { PluginStoreAddDialogData } from '../../components/plugin-store-add-dialog/plugin-store-add-dialog.component';
+import { PluginStoreOrganization, PluginStorePlugin } from '../../models/plugin-store.model';
+import { AvailablePluginsStorageService } from '../../services/available-plugins-storage.service';
 import { PluginDialogsService } from '../../services/plugin-dialogs.service';
 import { buildPackageReview } from '../../testing/plugin-fixtures';
 import {
     buildStoreInstalled,
+    buildStoreOrganization,
     buildStorePlugin,
     buildStoreRelease,
     buildStoreVersion,
@@ -28,13 +32,20 @@ import { PluginStorePluginPageComponent } from './plugin-store-plugin-page.compo
 @Component({ template: '' })
 class StubPageComponent {}
 
-/** The review dialog: records what it was opened with, and stays open. */
+/** The review and add dialogs: records what they were opened with; the add dialog closes when the test says so. */
 class FakePluginDialogs {
     readonly opened: PluginReviewDialogData[] = [];
+    readonly added: PluginStoreAddDialogData[] = [];
+    readonly addClosed = new Subject<PluginStoreOrganization | undefined>();
 
     openReview(data: PluginReviewDialogData): Subject<PluginReviewDialogResult | undefined> {
         this.opened.push(data);
         return new Subject<PluginReviewDialogResult | undefined>();
+    }
+
+    openAddToOrganization(data: PluginStoreAddDialogData): Subject<PluginStoreOrganization | undefined> {
+        this.added.push(data);
+        return this.addClosed;
     }
 }
 
@@ -53,6 +64,7 @@ describe('PluginStorePluginPageComponent', () => {
     let http: HttpTestingController;
     let dialogs: FakePluginDialogs;
     let isSuperadmin: boolean;
+    let appsListReloads: number;
 
     function element(): HTMLElement {
         return harness.routeNativeElement!;
@@ -114,6 +126,7 @@ describe('PluginStorePluginPageComponent', () => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
         dialogs = new FakePluginDialogs();
         isSuperadmin = false;
+        appsListReloads = 0;
         TestBed.configureTestingModule({
             providers: [
                 provideRouter(
@@ -128,6 +141,16 @@ describe('PluginStorePluginPageComponent', () => {
                 provideHttpClientTesting(),
                 { provide: ConfigService, useValue: { apiUrl: '/api/' } },
                 { provide: PluginDialogsService, useValue: dialogs },
+                { provide: ProfileService, useValue: { currentUserSignal: () => null } },
+                {
+                    provide: AvailablePluginsStorageService,
+                    useValue: {
+                        refresh: () => {
+                            appsListReloads++;
+                            return of([]);
+                        },
+                    },
+                },
                 {
                     provide: PermissionsService,
                     useValue: {
@@ -450,9 +473,9 @@ describe('PluginStorePluginPageComponent', () => {
                 // It keeps the focus, so its tooltip and the notice it points to stay reachable from the keyboard.
                 expect(install.disabled).toBe(false);
                 expect(install.getAttribute('aria-disabled')).toBe('true');
-                expect(tooltipOf('Install')).toBe("The market's listing expired; sync the source first");
-                // The tooltip adds its own description next to the notice.
-                expect(install.getAttribute('aria-describedby')!.split(' ')).toContain(notice()!.id);
+                // The notice it points to says why; a tooltip saying it again is left out.
+                expect(tooltipOf('Install')).toBe('');
+                expect(install.getAttribute('aria-describedby')!.split(' ')).toEqual([notice()!.id]);
                 expect(text(notice())).toContain(
                     'Installs and updates from Acme market are refused until it syncs a current listing. Go to ' +
                         'market sources'
@@ -498,7 +521,7 @@ describe('PluginStorePluginPageComponent', () => {
             });
         });
 
-        it('badges an installed plugin and the organization it is in, with no Install', async () => {
+        it('badges an installed plugin, with no Install', async () => {
             isSuperadmin = true;
             await render(buildStorePlugin({ installed: buildStoreInstalled(), organization_status: 'added' }));
 
@@ -506,18 +529,64 @@ describe('PluginStorePluginPageComponent', () => {
                 Array.from(element().querySelectorAll('.store-plugin__badges app-plugin-badge')).map((badge) =>
                     text(badge)
                 )
-            ).toEqual(['Installed', 'In my organization']);
+            ).toEqual(['Installed']);
             expect(element().querySelector('app-plugin-store-install-action button')).toBeNull();
         });
 
-        it('badges no organization outside any organization', async () => {
-            await render(buildStorePlugin({ installed: buildStoreInstalled(), organization_status: null }));
+        describe('while another source or an upload has the plugin id', () => {
+            const BLOCKED = buildStorePlugin({
+                installed: buildStoreInstalled({ market_source_id: 9, market_source_name: 'Beacon market' }),
+                install_blocker: {
+                    code: 'installed_from_other_source',
+                    source: { id: 9, name: 'Beacon market' },
+                    source_url: null,
+                },
+            });
+            const REASON =
+                'Installed from Beacon market. A plugin id can be installed from one source only, and updates come ' +
+                'only from that source. To switch, delete it permanently on its page in Plugins first.';
 
-            expect(
-                Array.from(element().querySelectorAll('.store-plugin__badges app-plugin-badge')).map((badge) =>
-                    text(badge)
-                )
-            ).toEqual(['Installed']);
+            it('makes Install wait for a SuperAdmin, saying why once, in the notice it points to', async () => {
+                isSuperadmin = true;
+                await render(BLOCKED);
+
+                const notice = element().querySelector<HTMLElement>('#store-plugin-install-blocked')!;
+                expect(text(notice)).toBe(REASON);
+                const install = element().querySelector<HTMLButtonElement>('app-plugin-store-install-action button')!;
+                expect(install.getAttribute('aria-disabled')).toBe('true');
+                expect(install.getAttribute('aria-describedby')!.split(' ')).toEqual([notice.id]);
+                expect(
+                    harness.fixture.debugElement
+                        .query(By.css('app-plugin-store-install-action button'))
+                        .injector.get(MatTooltip).message
+                ).toBe('');
+                expect(
+                    Array.from(element().querySelectorAll('.store-plugin__badges app-plugin-badge')).map((badge) =>
+                        text(badge)
+                    )
+                ).toEqual(['Installed from Beacon market']);
+
+                install.click();
+                detectChanges();
+                // afterEach verifies that the click sent no install request.
+            });
+
+            it('says nothing of it to anyone else (the server sends them no blocker)', async () => {
+                await render(
+                    buildStorePlugin({
+                        installed: buildStoreInstalled({ market_source_id: 9, market_source_name: 'Beacon market' }),
+                    })
+                );
+
+                expect(element().querySelector('#store-plugin-install-blocked')).toBeNull();
+                expect(element().querySelector('app-plugin-store-install-action')).toBeNull();
+                // The source it is installed from is named for everyone.
+                expect(
+                    Array.from(element().querySelectorAll('.store-plugin__badges app-plugin-badge')).map((badge) =>
+                        text(badge)
+                    )
+                ).toEqual(['Installed from Beacon market']);
+            });
         });
 
         it('says when no version is left to install, and offers no Install', async () => {
@@ -538,6 +607,91 @@ describe('PluginStorePluginPageComponent', () => {
             expect(text(element().querySelector('.store-plugin__notice'))).toBe(
                 'Version 1.2.0 is deprecated: Use 2.0.'
             );
+        });
+    });
+
+    describe('in the organization', () => {
+        function panel(): HTMLElement | null {
+            return element().querySelector<HTMLElement>('.org-panel');
+        }
+
+        it("shows the plugin's status in the organization and what the caller may do", async () => {
+            await render(
+                buildStorePlugin({
+                    installed: buildStoreInstalled(),
+                    organization_status: 'available',
+                    organization: buildStoreOrganization(),
+                })
+            );
+
+            expect(text(panel()!.querySelector('app-plugin-badge'))).toBe('Available');
+            expect(Array.from(panel()!.querySelectorAll('button')).map((button) => text(button))).toEqual([
+                'Add to organization…',
+            ]);
+        });
+
+        it('shows no panel outside any organization', async () => {
+            await render(buildStorePlugin({ installed: buildStoreInstalled(), organization_status: null }));
+
+            expect(panel()).toBeNull();
+        });
+
+        it('shows the plugin as the action left it, and reloads the Apps list', async () => {
+            await render(
+                buildStorePlugin({
+                    installed: buildStoreInstalled(),
+                    organization_status: 'available',
+                    organization: buildStoreOrganization(),
+                })
+            );
+
+            panel()!.querySelector<HTMLButtonElement>('button')!.click();
+            dialogs.addClosed.next(
+                buildStoreOrganization({
+                    status: 'added',
+                    actions: ['remove'],
+                    grant: { state: 'active', suspension_cause: null, suspended_at: null, purge_after: null },
+                })
+            );
+            detectChanges();
+
+            expect(text(panel()!.querySelector('app-plugin-badge'))).toBe('Added');
+            expect(Array.from(panel()!.querySelectorAll('button')).map((button) => text(button))).toEqual([
+                'Remove from organization…',
+            ]);
+            expect(appsListReloads).toBe(1);
+        });
+
+        it('loads the page again when the panel asks: a dismissed dialog may have been refused', async () => {
+            await render(
+                buildStorePlugin({
+                    installed: buildStoreInstalled(),
+                    organization_status: 'available',
+                    organization: buildStoreOrganization(),
+                })
+            );
+
+            panel()!.querySelector<HTMLButtonElement>('button')!.click();
+            dialogs.addClosed.next(undefined);
+            detectChanges();
+
+            http.expectOne(PLUGIN_URL).flush(buildStorePlugin());
+            expect(appsListReloads).toBe(0);
+        });
+
+        it("links another source's listing to the one the plugin is installed from", async () => {
+            await render(
+                buildStorePlugin({
+                    installed: buildStoreInstalled({ market_source_id: 9, market_source_name: 'Beacon market' }),
+                    organization_status: 'unavailable',
+                    organization: null,
+                })
+            );
+
+            expect(text(panel())).toContain(
+                'Installed from Beacon market. Open that listing to add or request it for your organization.'
+            );
+            expect(panel()!.querySelector('a')!.getAttribute('href')).toBe('/plugin-store/9/weather');
         });
     });
 

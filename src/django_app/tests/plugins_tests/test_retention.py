@@ -31,6 +31,7 @@ from plugins.models import (
     PluginServiceAccount,
     PluginServiceAccountKey,
     PluginState,
+    SuspensionCause,
 )
 from tables.models import Session
 from tables.services.session_manager_service import SessionManagerService
@@ -193,6 +194,18 @@ def test_the_data_is_deleted_while_plugins_are_off(suspended, clock, settings):
 
     assert PluginGrant.objects.get(pk=suspended.pk).state == GrantState.PURGING
     assert not PluginOwnedResource.objects.exists()
+
+
+def test_a_grant_removed_from_its_organization_is_deleted_at_its_deadline(weather, superadmin, admin_acme, acme, clock, settings):
+    settings.PLUGINS_GRACE_PERIOD_DAYS = "30"
+    grant = PluginGrantService().grant("weather", acme.pk, superadmin)
+    PluginSuspensionService().suspend("weather", grant.pk, admin_acme, cause=SuspensionCause.ORGANIZATION)
+
+    assert _run(clock, days=30, seconds=-1).grants_expired == 0
+    report = _run(clock, days=30)
+
+    grant.refresh_from_db()
+    assert (report.grants_expired, grant.state) == (1, GrantState.PURGING)
 
 
 def test_a_grant_the_uninstall_suspended_is_left_to_the_plugin_s_deletion(weather, superadmin, acme, clock, superadmin_client):

@@ -9,13 +9,19 @@ from drf_spectacular.utils import extend_schema_field
 from epicstaff_plugin.contracts.market import SLUG_PATTERN
 from rest_framework import serializers
 
+from plugins.access.organization_plugin_state import OrganizationStatus
 from plugins.market.store_catalogue import StoreFilters, StorePluginPage, StoreRelease
 from plugins.models import PluginState
+from plugins.packages.package_provenance import InstallBlocker, InstallBlockerCode
 from plugins.packages.review import access_warnings, action_label, resource_label
+from plugins.serializers.common import (
+    StoreAccessSerializer,
+    StoreOutboundHostSerializer,
+    StoreWarningSerializer,
+)
+from plugins.serializers.organization_plugins import OrganizationPluginSerializer
 
 MAX_STORE_QUERY_LENGTH = 100
-ORGANIZATION_STATUS_ADDED = "added"
-ORGANIZATION_STATUS_NOT_ADDED = "not_added"
 
 
 def market_media_url(sha256: str) -> str:
@@ -42,8 +48,9 @@ class StoreQuerySerializer(serializers.Serializer):
     in_my_org = serializers.BooleanField(
         default=None,
         allow_null=True,
-        help_text="true: in the active organization's Apps list, installed from the listing's "
-        "source; false: the others. Needs X-Organization-Id.",
+        help_text="true: in the active organization's Apps list (its grant is active or being "
+        "upgraded, the plugin running or in maintenance), installed from the listing's source; "
+        "false: the others. Needs X-Organization-Id.",
     )
 
     def validate_in_my_org(self, value: bool | None) -> bool | None:
@@ -76,6 +83,10 @@ class StoreInstalledSerializer(serializers.Serializer):
         help_text="The source the plugin is bound to; null when it was installed from an upload "
         "or its source was removed.",
     )
+    market_source_name = serializers.CharField(
+        allow_null=True,
+        help_text="That source's name, as every listing of it shows it; null with no source.",
+    )
     state = serializers.ChoiceField(
         choices=PluginState.choices,
         help_text="The plugin's state. `uninstalling`: uninstalled, its data kept until it is "
@@ -90,20 +101,53 @@ def _installed(listing) -> dict | None:
     return {
         "version": listing.installed_version,
         "market_source_id": listing.installed_market_source_id,
+        "market_source_name": listing.installed_market_source_name,
         "state": listing.installed_state,
     }
 
 
-def _organization_status(listing) -> str | None:
-    if listing.in_organization is None:
+class InstallBlockerSerializer(serializers.Serializer):
+    code = serializers.ChoiceField(choices=[code.value for code in InstallBlockerCode])
+    source = StoreSourceSerializer(
+        allow_null=True,
+        help_text="The other source the plugin is installed from, or the package waiting for "
+        "review came from; null for an upload or a removed source.",
+    )
+    source_url = serializers.CharField(
+        allow_null=True,
+        help_text="That source's address, kept after the source was removed; null for an upload.",
+    )
+
+
+def _install_blocker(blocker: InstallBlocker | None) -> dict | None:
+    if blocker is None:
         return None
-    return ORGANIZATION_STATUS_ADDED if listing.in_organization else ORGANIZATION_STATUS_NOT_ADDED
+    return {
+        "code": blocker.code.value,
+        "source": (
+            {"id": blocker.source_id, "name": blocker.source_name}
+            if blocker.source_id is not None
+            else None
+        ),
+        "source_url": blocker.source_url,
+    }
 
 
+ORGANIZATION_STATUS_CHOICES = serializers.ChoiceField(
+    choices=[status.value for status in OrganizationStatus], allow_null=True
+)
 ORGANIZATION_STATUS_FIELD_HELP = (
-    "`added`: the active organization has the plugin in its Apps list, installed from this "
-    "listing's source. Computed for the active organization only; null without "
-    "X-Organization-Id."
+    "The plugin in the active organization: `available` (running, not added), `added`, "
+    "`update_pending` (being upgraded, or its source offers a newer version), `revoked` (its "
+    "source revoked the version it runs), `suspended` (removed or suspended; its data is kept "
+    "until deleted) or `unavailable` (not installed from this listing's source, or not "
+    "running). A plugin id installs from one source only, so every other listing of it is "
+    "`unavailable`. Computed for the active organization only; null without X-Organization-Id."
+)
+INSTALL_BLOCKER_FIELD_HELP = (
+    "For a SuperAdmin, why this listing cannot install its plugin: its identifier is installed "
+    "from another source, a removed source or an upload, or a package of it from elsewhere is "
+    "waiting for review. Null when it can, and always for everyone else."
 )
 INSTALLED_FIELD_HELP = (
     "The plugin with this identifier as installed here, from any origin; null unless a version "
@@ -126,6 +170,7 @@ class StoreListingSerializer(serializers.Serializer):
     organization_status = serializers.SerializerMethodField(
         help_text=ORGANIZATION_STATUS_FIELD_HELP
     )
+    install_blocker = serializers.SerializerMethodField(help_text=INSTALL_BLOCKER_FIELD_HELP)
     index_expired = serializers.SerializerMethodField(
         help_text="The listing's source's index has expired: the row may be out of date, and "
         "installing from it is refused until the source syncs a current one."
@@ -142,13 +187,14 @@ class StoreListingSerializer(serializers.Serializer):
     def get_installed(self, listing) -> dict | None:
         return _installed(listing)
 
-    @extend_schema_field(
-        serializers.ChoiceField(
-            choices=[ORGANIZATION_STATUS_ADDED, ORGANIZATION_STATUS_NOT_ADDED], allow_null=True
-        )
-    )
+    @extend_schema_field(ORGANIZATION_STATUS_CHOICES)
     def get_organization_status(self, listing) -> str | None:
-        return _organization_status(listing)
+        """Set on the page's rows by `StoreCatalogue.decorate_page`."""
+        return listing.organization_status
+
+    @extend_schema_field(InstallBlockerSerializer(allow_null=True))
+    def get_install_blocker(self, listing) -> dict | None:
+        return _install_blocker(listing.install_blocker)
 
 
 class StoreFacetSourceSerializer(serializers.Serializer):
@@ -196,28 +242,6 @@ class StoreUserPermissionSerializer(serializers.Serializer):
     action = serializers.CharField()
     label = serializers.CharField(help_text="The action's name in the permission matrix.")
     description = serializers.CharField()
-
-
-class StoreActionSerializer(serializers.Serializer):
-    code = serializers.CharField()
-    label = serializers.CharField()
-
-
-class StoreAccessSerializer(serializers.Serializer):
-    resource_type = serializers.CharField()
-    resource_label = serializers.CharField()
-    actions = StoreActionSerializer(many=True)
-    reason = serializers.CharField()
-
-
-class StoreOutboundHostSerializer(serializers.Serializer):
-    host = serializers.CharField()
-    reason = serializers.CharField()
-
-
-class StoreWarningSerializer(serializers.Serializer):
-    code = serializers.CharField()
-    message = serializers.CharField()
 
 
 class StoreChecksSerializer(serializers.Serializer):
@@ -327,6 +351,13 @@ class StorePluginPageSerializer(serializers.Serializer):
     organization_status = serializers.SerializerMethodField(
         help_text=ORGANIZATION_STATUS_FIELD_HELP
     )
+    install_blocker = serializers.SerializerMethodField(help_text=INSTALL_BLOCKER_FIELD_HELP)
+    organization = OrganizationPluginSerializer(
+        allow_null=True,
+        help_text="The plugin in the active organization and what the caller may do there; "
+        "null without X-Organization-Id, and on every listing but the one of the source the "
+        "plugin is installed from.",
+    )
     description = serializers.CharField(
         source="plugin.description", allow_null=True, help_text="Markdown."
     )
@@ -364,13 +395,13 @@ class StorePluginPageSerializer(serializers.Serializer):
     def get_installed(self, page: StorePluginPage) -> dict | None:
         return _installed(page.listing)
 
-    @extend_schema_field(
-        serializers.ChoiceField(
-            choices=[ORGANIZATION_STATUS_ADDED, ORGANIZATION_STATUS_NOT_ADDED], allow_null=True
-        )
-    )
+    @extend_schema_field(ORGANIZATION_STATUS_CHOICES)
     def get_organization_status(self, page: StorePluginPage) -> str | None:
-        return _organization_status(page.listing)
+        return page.organization_status
+
+    @extend_schema_field(InstallBlockerSerializer(allow_null=True))
+    def get_install_blocker(self, page: StorePluginPage) -> dict | None:
+        return _install_blocker(page.install_blocker)
 
     @extend_schema_field(StoreScreenshotSerializer(many=True))
     def get_screenshots(self, page: StorePluginPage) -> list[dict]:

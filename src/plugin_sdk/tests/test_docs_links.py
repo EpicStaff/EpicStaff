@@ -72,6 +72,7 @@ DOCUMENTED_PAGES = [
     "explanation/trust-and-signing.md",
     "operator/add-a-market-source.md",
     "operator/enable-plugins.md",
+    "operator/organization-plugins.md",
 ]
 
 INTERNAL_WORDING = {

@@ -1,5 +1,6 @@
 @use '../../../../../styles/header-layout' as header;
 @use '../../components/plugin-dialog' as plugin-dialog;
+@use '../../components/plugin-store-table' as plugin-store-table;
 
 :host {
     display: flex;
@@ -242,27 +243,7 @@ app-market-screenshots.store-plugin__section:empty {
     }
 }
 
-.store-plugin__table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: var(--text-body-size);
-    font-weight: var(--text-body-weight);
-    line-height: var(--text-body-line-height);
-
-    th {
-        text-align: left;
-        color: var(--color-text-secondary);
-        font-weight: var(--text-body-medium-weight);
-    }
-
-    th,
-    td {
-        padding: var(--space-xs) var(--space-sm) var(--space-xs) 0;
-        border-bottom: 1px solid var(--color-divider-subtle);
-        vertical-align: top;
-        overflow-wrap: anywhere;
-    }
-}
+@include plugin-store-table.plugin-store-table(store-plugin__table);
 
 .store-plugin__facts {
     display: grid;

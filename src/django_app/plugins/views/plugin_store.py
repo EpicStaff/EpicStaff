@@ -3,14 +3,16 @@ a plugin's page, and the listings' images.
 
 A person's page: JWT (or a refused API key) only, so no plugin credential is ever read, and API
 keys are turned away. Every signed-in person may browse: the catalogue is deployment-wide, and
-the only organization fact in it is the active organization's own `organization_status`.
-`X-Organization-Id` is optional. Without it, `organization_status` is null and `in_my_org` is
-refused. With it, it is resolved like every org-context endpoint: an organization the caller is
-not in → 403, an unknown one for a SuperAdmin → 404; no other organization's data is computed
-either way.
+the only organization facts in it are the active organization's own status of each plugin and,
+on a plugin's page, what the caller may do about it there (`organization`). `X-Organization-Id`
+is optional. Without it, both are null and `in_my_org` is refused. With it, it is resolved like
+every org-context endpoint: an organization the caller is not in → 403, an unknown one for a
+SuperAdmin → 404; no other organization's data is computed either way.
 
-Installing stays SuperAdmin-only, at `POST /api/admin/plugin-store/install/`. Everything here
-reads what the sources' last good syncs stored, so it answers while a market is down.
+Everything here reads. Installing stays SuperAdmin-only, at `POST
+/api/admin/plugin-store/install/`; adding a plugin to an organization, removing it and
+requesting it are `views/organization_plugins.py`. Everything here reads what the sources' last
+good syncs stored, so it answers while a market is down.
 """
 
 import re
@@ -80,10 +82,23 @@ class PluginStoreListView(StoreView, generics.ListAPIView):
     def get_queryset(self):
         if getattr(self, "swagger_fake_view", False):
             return MarketListing.objects.none()
-        org_id = active_org_id(self.request)
-        query = StoreQuerySerializer(data=self.request.query_params, context={"org_id": org_id})
+        # Kept for `paginate_queryset`, so the organization is resolved once per request.
+        self.org_id = active_org_id(self.request)
+        query = StoreQuerySerializer(
+            data=self.request.query_params, context={"org_id": self.org_id}
+        )
         query.is_valid(raise_exception=True)
-        return StoreCatalogue().listings(query.filters(), org_id)
+        return StoreCatalogue().listings(query.filters(), self.org_id)
+
+    def paginate_queryset(self, queryset):
+        page = super().paginate_queryset(queryset)
+        StoreCatalogue().decorate_page(
+            page,
+            self.org_id,
+            # Pending reviews are a SuperAdmin's business, and only a SuperAdmin installs.
+            offer_install=IsSuperadmin().has_permission(self.request, self),
+        )
+        return page
 
     @extend_schema(parameters=[StoreQuerySerializer])
     def get(self, request, *args, **kwargs):
@@ -109,8 +124,9 @@ class PluginStorePluginView(StoreView):
             source_id,
             plugin_identifier,
             org_id,
-            # Only a SuperAdmin installs or updates; the offer is not computed for anyone else.
-            offer_update=IsSuperadmin().has_permission(request, self),
+            # Only a SuperAdmin installs or updates; neither offer is computed for anyone else.
+            superadmin_offers=IsSuperadmin().has_permission(request, self),
+            actor=request.user,
         )
         return Response(StorePluginPageSerializer(page).data)
 

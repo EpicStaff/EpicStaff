@@ -132,6 +132,7 @@ def test_a_good_sync_fills_the_store_with_listed_plugins_at_their_highest_stable
             "icon_url": None,
             "installed": None,
             "organization_status": None,
+            "install_blocker": None,
             "index_expired": False,
         },
         {
@@ -145,6 +146,7 @@ def test_a_good_sync_fills_the_store_with_listed_plugins_at_their_highest_stable
             "icon_url": None,
             "installed": None,
             "organization_status": None,
+            "install_blocker": None,
             "index_expired": False,
         },
     ]

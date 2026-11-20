@@ -1,7 +1,9 @@
 # Enable the plugin platform
 
-Plugins add pages to EpicStaff. A SuperAdmin uploads a plugin package, reviews it, approves it and
-grants it to organizations; members of those organizations then find the plugin in the Apps list.
+Plugins add pages to EpicStaff. A SuperAdmin uploads a plugin package, or installs one from a
+market source, reviews it, approves it and grants it to organizations, whose admins can also add it
+from the Store ([Add plugins to an organization](organization-plugins.md)); members of those
+organizations then find the plugin in the Apps list.
 Each plugin is served from its own host name, `<identifier>.<PLUGINS_BASE_DOMAIN>` (for example
 `weather.plugins.example.com`), and shown inside EpicStaff in a frame. This page is what an
 operator sets up for that. How to build and sign a package is in [the plugin docs](../README.md).
@@ -578,14 +580,17 @@ for it is in [Call the internet from your backend](../how-to/outbound-hosts.md).
 
 ## Service accounts
 
-A plugin with a backend gets a service account in each organization a SuperAdmin grants it to.
+A plugin with a backend gets a service account in each organization it is added to, by a
+SuperAdmin or by the organization's admins from the Store.
 The backend uses it to call EpicStaff's API: to create the flows, files, secrets or LLM
 configurations its features need, to run flows, and to look up the people who use it.
 
 - **It can do only what the package declares.** The manifest lists the access the plugin needs
   (for example `flows: read, create, use`), with a reason for each; the SuperAdmin approves that
   list with the package, and the service account gets exactly that in each organization, never
-  more, whatever the roles there. It never gets the administration of EpicStaff: organizations,
+  more, whatever the roles there. An organization's admin can add a plugin only when their own
+  role holds everything it declares ([The access
+  ceiling](organization-plugins.md#the-access-ceiling)). It never gets the administration of EpicStaff: organizations,
   members, roles, API keys, the audit log and chats cannot be declared, and person-only features
   (the flow assistant, notification mail, saved audit filters) refuse it.
 - **On behalf of a person.** When the backend acts for someone using the plugin, it names them.
@@ -639,8 +644,10 @@ finish what an earlier attempt began without doing it twice.
 ## Suspending a plugin in an organization
 
 A SuperAdmin can suspend a plugin's grant in one organization, and resume it, in the plugin's Grants table
-(see [the lifecycle](../explanation/lifecycle.md) for what each does to the organization). For
-the operator:
+(see [the lifecycle](../explanation/lifecycle.md) for what each does to the organization). The
+organization's admins can do the same from the Store, where it is called removing and adding back,
+but cannot resume a suspension a SuperAdmin made
+([Add plugins to an organization](organization-plugins.md#remove-a-plugin)). For the operator:
 
 - **The plugin's process keeps running.** Suspension is per organization: the node removes only that
   organization from the plugin's runtime file, within seconds, and the plugin's backend keeps serving

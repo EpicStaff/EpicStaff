@@ -293,15 +293,40 @@ describe('PluginStorePageComponent', () => {
                 ['Installed 1.1.0'],
             ],
             [
-                'installed from another source',
-                { installed: buildStoreInstalled({ market_source_id: 9 }) },
-                ['Installed from another source'],
+                'installed from another source, naming it',
+                { installed: buildStoreInstalled({ market_source_id: 9, market_source_name: 'Beacon market' }) },
+                ['Installed from Beacon market'],
             ],
             ['uninstalled, its data kept', { installed: buildStoreInstalled({ state: 'uninstalling' }) }, []],
             [
-                'installed and added to my organization',
+                'installed from an upload or a removed source',
+                { installed: buildStoreInstalled({ market_source_id: null, market_source_name: null }) },
+                ['Installed from another source'],
+            ],
+            [
+                'available to the organization',
+                { installed: buildStoreInstalled(), organization_status: 'available' as const },
+                ['Installed', 'Available'],
+            ],
+            [
+                'added to the organization',
                 { installed: buildStoreInstalled(), organization_status: 'added' as const },
-                ['Installed', 'In my organization'],
+                ['Installed', 'Added'],
+            ],
+            [
+                'with an update pending in the organization',
+                { installed: buildStoreInstalled(), organization_status: 'update_pending' as const },
+                ['Installed', 'Update pending'],
+            ],
+            [
+                'revoked by its market in the organization',
+                { installed: buildStoreInstalled(), organization_status: 'revoked' as const },
+                ['Installed', 'Revoked by market'],
+            ],
+            [
+                'suspended in the organization',
+                { installed: buildStoreInstalled(), organization_status: 'suspended' as const },
+                ['Installed', 'Suspended'],
             ],
         ])('badges a plugin %s', async (_case, overrides, expected) => {
             await render([buildStoreListing(overrides)]);
@@ -379,6 +404,7 @@ describe('PluginStorePageComponent', () => {
 
         it('loads again for the organization switched to: whether a plugin is in it depends on it', async () => {
             await render([buildStoreListing({ organization_status: 'added' })]);
+            expect(badges()).toEqual([['Added']]);
 
             TestBed.inject(ActiveOrgService).set(2);
             detectChanges();
@@ -598,6 +624,17 @@ describe('PluginStorePageComponent', () => {
     describe('installing', () => {
         const atlas = buildStoreListing({ plugin_identifier: 'atlas', name: 'Atlas', version: '0.4.2' });
 
+        it('shows no blocked line to anyone but a SuperAdmin', async () => {
+            isSuperadmin = false;
+            await render([
+                buildStoreListing({
+                    install_blocker: { code: 'installed_from_upload', source: null, source_url: null },
+                }),
+            ]);
+
+            expect(element().querySelector('.store-card__blocked')).toBeNull();
+        });
+
         it('offers Install to a SuperAdmin only', async () => {
             isSuperadmin = false;
             await render([buildStoreListing()]);
@@ -651,6 +688,55 @@ describe('PluginStorePageComponent', () => {
 
             request.flush(buildPackageReview());
         });
+
+        it.each([
+            [
+                'installed from another source',
+                buildStoreListing({
+                    installed: buildStoreInstalled({ market_source_id: 9, market_source_name: 'Beacon market' }),
+                    install_blocker: {
+                        code: 'installed_from_other_source',
+                        source: { id: 9, name: 'Beacon market' },
+                        source_url: null,
+                    },
+                }),
+                'Installed from Beacon market. A plugin id can be installed from one source only, and updates come ' +
+                    'only from that source. To switch, delete it permanently on its page in Plugins first.',
+                "Can't install: installed from Beacon market",
+            ],
+            [
+                'waiting for review from another source',
+                buildStoreListing({
+                    install_blocker: {
+                        code: 'review_pending_from_other_source',
+                        source: { id: 9, name: 'Beacon market' },
+                        source_url: null,
+                    },
+                }),
+                'A package from Beacon market is waiting for review. A plugin id can be installed from one source ' +
+                    "only, and updates come only from that source. Approve or reject it on the plugin's page in " +
+                    'Plugins first.',
+                "Can't install: a package from Beacon market awaits review",
+            ],
+        ])(
+            'makes Install wait on a listing whose plugin id is %s, saying why',
+            async (_case, listing, reason, line) => {
+                await render([listing, atlas]);
+
+                expect(actions()).toEqual(['Install', 'Install']);
+                expect(installButton('Weather')!.getAttribute('aria-disabled')).toBe('true');
+                // The whole reason in the tooltip, and a short line visible on the card that the button points to.
+                expect(tooltipOf('Weather')).toBe(reason);
+                const blocked = element().querySelectorAll<HTMLElement>('.store-card__blocked');
+                expect(Array.from(blocked).map((paragraph) => text(paragraph))).toEqual([line]);
+                expect(installButton('Weather')!.getAttribute('aria-describedby')!.split(' ')).toContain(blocked[0].id);
+                expect(installButton('Atlas')!.getAttribute('aria-describedby')).toBeNull();
+                expect(installButton('Atlas')!.getAttribute('aria-disabled')).toBeNull();
+                installButton('Weather')!.click();
+                detectChanges();
+                // afterEach verifies that the click sent no install request.
+            }
+        );
 
         it("makes Install wait on a row whose source's listing expired, saying why, and leaves the others", async () => {
             await render([buildStoreListing({ index_expired: true }), atlas]);

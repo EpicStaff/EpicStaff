@@ -63,6 +63,13 @@ export type PluginErrorCode =
     | 'plugin_bound_to_market'
     | 'market_release_revoked'
     | 'market_index_expired'
+    | 'permission_escalation_denied'
+    | 'grant_suspended_by_superadmin'
+    | 'plugin_request_not_needed'
+    | 'plugin_request_too_soon'
+    | 'plugin_request_no_recipient'
+    | 'plugin_request_email_unavailable'
+    | 'plugin_request_not_delivered'
     | MarketFailureCode;
 
 /** One problem in a refused package: `loc` is a dotted path such as `manifest.user_permissions[1].action`. */

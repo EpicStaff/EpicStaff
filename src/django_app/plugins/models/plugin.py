@@ -72,18 +72,36 @@ class PluginQuerySet(models.QuerySet):
             output_field=BooleanField(),
         )
         return (
-            self.select_related(
-                "current_package", "placement", "development_target", "market_source"
-            )
-            .defer(
-                *(f"current_package__{field}" for field in PACKAGE_DETAIL_FIELDS),
-                *(f"market_source__{field}" for field in MARKET_SOURCE_DETAIL_FIELDS),
-            )
+            self.with_upgrade_facts()
+            .select_related("placement", "development_target")
             .annotate(
                 grant_count=Count(
                     "grants", filter=Q(grants__state=GrantState.ACTIVE), distinct=True
                 ),
                 needs_attention=needs_attention,
+            )
+        )
+
+    def with_upgrade_facts(self, *, with_manifest: bool = False) -> "PluginQuerySet":
+        """Load what a plugin's upgrade and market update facts need, in three queries.
+
+        The current package (without its icon, and without its manifest unless
+        `with_manifest`), the market source it was installed from (without its large columns),
+        `pending_packages` (a list holding the pending package, if any) and `open_upgrades` (a
+        list holding the open upgrade, if any, with its packages): what
+        `market_updates.market_updates_for` and an organization's plugin state read.
+        """
+        # Imported here: these modules import this one.
+        from plugins.models.upgrade import OPEN_UPGRADE_STAGES, PluginUpgrade
+
+        deferred = ["current_package__icon_bytes"]
+        if not with_manifest:
+            deferred.append("current_package__manifest")
+        return (
+            self.select_related("current_package", "market_source")
+            .defer(
+                *deferred,
+                *(f"market_source__{field}" for field in MARKET_SOURCE_DETAIL_FIELDS),
             )
             .prefetch_related(
                 Prefetch(

@@ -9,6 +9,8 @@ Market sources are deployment-wide, like installed plugins: every SuperAdmin see
 and organizations do not have their own. Only SuperAdmins see or change them, and only signed in
 to EpicStaff: API keys are refused, a SuperAdmin's included. Everyone in an organization can
 browse what the sources list ([Browse the Store](#browse-the-store)); only a SuperAdmin installs.
+An installed plugin is then added to organizations by a SuperAdmin, or by their own admins from
+the Store ([Add plugins to an organization](organization-plugins.md)).
 
 ## Before you add a market
 
@@ -313,14 +315,17 @@ plugins** in the Apps list; SuperAdmins also from **Plugin market**, next to **S
 
 **Who may browse.** Everyone signed in to EpicStaff who belongs to an organization: Viewers,
 Members and Org Admins, and SuperAdmins, also outside any organization. The catalogue is the same
-for everyone. The only thing that depends on who looks is whether the plugin is added to the
-organization they are working in; nobody sees another organization's plugins. API keys, a
-SuperAdmin's included, and plugins' own credentials are refused: the Store is a page for people.
-Only a SuperAdmin sees **Install**.
+for everyone. What depends on who looks is the plugin's status in the organization they are
+working in (**Available**, **Added**, **Update pending**, **Revoked by market**, **Suspended**),
+and what they may do about it: an Org Admin adds and removes plugins there, a Member or Viewer
+requests one from the admins ([Add plugins to an organization](organization-plugins.md)). Nobody
+sees another organization's plugins. API keys, a SuperAdmin's included, and plugins' own
+credentials are refused: the Store is a page for people. Only a SuperAdmin sees **Install**, and
+why a plugin cannot be installed from a listing.
 
 **What it shows.** Search by name, summary, plugin id or publisher; filter by source, category,
-**Installed** (installed on this deployment from that source) and **In my organization** (added
-to the organization you are working in). A plugin installed from an upload is not shown as
+**Installed** (installed on this deployment from that source) and **In my organization** (in the
+Apps list of the organization you are working in). A plugin installed from an upload is not shown as
 installed in the Store, since it did not come from a source. Each plugin has a page with its
 description, screenshots, what it asks for in plain words (permissions, access to EpicStaff,
 outbound hosts, a database of its own), the review warnings, the market's checks and review, the
@@ -351,7 +356,9 @@ Installing needs the market, since the package is downloaded then.
 ## Install a plugin from the Store
 
 A SuperAdmin sees, for each plugin in the Store, whether it is installed, and otherwise an
-**Install** button for its latest stable version. Choosing it downloads the package from the source and, when
+**Install** button for its latest stable version. When the plugin's id is taken by a plugin or a
+package from elsewhere, **Install** is disabled and says why ([The same plugin in two
+sources](#the-same-plugin-in-two-sources)). Choosing it downloads the package from the source and, when
 every check passes, opens the same review as an uploaded package: what the plugin asks for, its
 signature, and the source it comes from. Approving and rejecting it work as for an upload. The
 Store runs one install at a time.
@@ -409,6 +416,40 @@ expired domain for example, would otherwise become the plugin's update channel. 
 still refused, and the message says the source was removed, so the plugin cannot be updated. To
 move it to another version, [delete it permanently](../explanation/lifecycle.md#deleting-a-plugin),
 which also deletes its data, and install it again.
+
+### The same plugin in two sources
+
+Two markets can list a plugin with the same id, for example its publisher's own market and a
+curated one. The Store shows each listing on its own, each marked with its source, with its own
+page, versions and changelogs: EpicStaff does not merge them or pick one.
+
+A deployment installs a plugin id once, so it can come from one of them only. Once it is
+installed from one source, it is bound to that source ([The source a plugin is bound
+to](#the-source-a-plugin-is-bound-to)):
+
+- **Install is disabled on the other listings**, with the reason, for SuperAdmins: the plugin is
+  **Installed from** the source it came from, from an uploaded package, or from a source that was
+  removed since. Installing anyway is refused with `plugin_identifier_taken`. The same holds while
+  a package of the plugin from another source, or an uploaded one, waits for review: the listing
+  says that **a package from** that source, or **an uploaded package, is waiting for review**.
+  Approve or reject that package on the plugin's page first.
+- **Updates come only from the bound source.** Another source listing a higher version offers no
+  update, and a source that updates automatically updates only the plugins bound to it, never one
+  installed from another source ([Update policy](#update-policy)).
+- **Organizations act on the bound listing.** Only that listing's page shows the plugin's status
+  in the organization and **Add to organization…**, **Remove from organization…** or **Request**.
+  The other listings show no status, and their page says `Installed from <source>.`, with the link
+  **Open its page to add it to your organization** ([Add plugins to an organization](organization-plugins.md)). Either way the
+  organization gets the one installed plugin.
+
+Members see the same listings and the same link, but not the install reasons: whether a package
+waits for review is for SuperAdmins.
+
+**Switching to the other source.** A plugin cannot move to another source while it is installed:
+EpicStaff never takes updates for it from a source whose keys did not sign it. The disabled
+**Install** says `To switch, delete it permanently on its page in Plugins first.`: [delete it
+permanently](../explanation/lifecycle.md#deleting-a-plugin), which deletes its data in every
+organization, then install it from the other source and add it to the organizations again.
 
 ## Update a plugin from its source
 

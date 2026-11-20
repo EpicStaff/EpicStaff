@@ -84,6 +84,13 @@ const ENDPOINT_CODES: PluginErrorCode[] = [
     'market_protocol_unsupported',
     'market_over_limit',
     'market_sync_error',
+    'permission_escalation_denied',
+    'grant_suspended_by_superadmin',
+    'plugin_request_not_needed',
+    'plugin_request_too_soon',
+    'plugin_request_no_recipient',
+    'plugin_request_email_unavailable',
+    'plugin_request_not_delivered',
 ];
 
 /** Codes the UI shows with the server's own message. */
@@ -103,6 +110,7 @@ const SERVER_MESSAGE_CODES: PluginErrorCode[] = [
     'market_sync_error',
     'market_access_denied',
     'market_key_unconfirmed',
+    'plugin_request_too_soon',
 ];
 
 describe('toPluginErrorView', () => {
@@ -191,6 +199,21 @@ describe('toPluginErrorView', () => {
             'manifest.backend',
             'package.database/migrations/001_weather.sql',
         ]);
+    });
+
+    it("shows the server's sentence for a request made too soon, which says which limit applies", () => {
+        const message = 'You can ask for 10 plugins a day. Try again tomorrow.';
+        const view = toPluginErrorView(
+            failure(429, {
+                status_code: 429,
+                code: 'plugin_request_too_soon',
+                message,
+                next_request_at: '2026-11-21T09:00:00Z',
+            }),
+            'fallback'
+        );
+
+        expect(view).toEqual({ code: 'plugin_request_too_soon', message, items: [] });
     });
 
     it('falls back to its own text for a refused run without a server message', () => {

@@ -1,22 +1,20 @@
-@if (installed()) {
-    @if (isUninstalled()) {
-        <a
-            class="install-action__link text-body-small"
-            [routerLink]="[flow.pluginsRoute, target().plugin_identifier]"
-            [attr.aria-label]="uninstalledLinkLabel()"
-            >Uninstalled — data kept</a
-        >
-    }
-} @else {
+@if (showsInstall()) {
     <app-button
         type="outline-primary"
         mod="small"
         [ariaLabel]="flow.installLabel(target())"
-        [ariaDisabled]="blockedReason() !== null || flow.installing() !== null"
+        [ariaDisabled]="waitReason() !== null || flow.installing() !== null"
         [ariaDescribedby]="blockedReasonId()"
-        [tooltip]="blockedReason() ?? flow.installTooltip(target())"
+        [tooltip]="tooltip()"
         (click)="requestInstall()"
     >
         {{ flow.isInstalling(target()) ? 'Downloading…' : 'Install' }}
     </app-button>
+} @else if (isUninstalled()) {
+    <a
+        class="install-action__link text-body-small"
+        [routerLink]="[flow.pluginsRoute, target().plugin_identifier]"
+        [attr.aria-label]="uninstalledLinkLabel()"
+        >Uninstalled — data kept</a
+    >
 }

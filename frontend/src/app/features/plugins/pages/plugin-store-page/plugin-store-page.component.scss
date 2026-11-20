@@ -162,6 +162,13 @@
     flex-shrink: 0;
 }
 
+// Why Install waits, under the card's action; the stretched link still opens the card through it.
+.store-card__blocked {
+    margin: 0;
+    color: var(--color-warning);
+    overflow-wrap: anywhere;
+}
+
 .store-card__summary {
     display: -webkit-box;
     margin: 0;

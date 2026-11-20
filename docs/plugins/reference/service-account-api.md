@@ -194,11 +194,11 @@ access each declared; a SuperAdmin sees every organization's on the plugin's **A
 |---|---|---|---|
 | `api_request` | A service account's call that changed something; with its method, path (never the query string), route, status, the resource it created or named, and `created_count`; `development: true` when it was made with a [development key](#development-keys) | The plugin, and the person it acted for | The service account's |
 | `package_approved` | A SuperAdmin approved a package (`version`, `trust`) | SuperAdmin | none |
-| `grant_created` | A SuperAdmin granted the plugin to an organization | SuperAdmin | the grant's |
+| `grant_created` | A SuperAdmin granted the plugin to an organization, or someone added it from the Store | SuperAdmin or Member | the grant's |
 | `install_hook_succeeded`, `install_hook_failed` | The install hook reported (`job_id`, `attempt`, and `error` when it failed) | Platform | the grant's |
 | `install_hook_retried` | A SuperAdmin retried a failed install hook (`job_id`) | SuperAdmin | the grant's |
-| `grant_suspended` | A SuperAdmin suspended the plugin in the organization, or uninstalled it (`previous_state`, `purge_after`, `cause`: `grant` or `uninstall`) | SuperAdmin | the grant's |
-| `grant_resumed` | A SuperAdmin resumed it, or reinstalled the plugin (`state`: `active`; `install_failed` when its install hook never succeeded; `upgrading` when the plugin's version changed meanwhile; `cause`: the suspension's) | SuperAdmin | the grant's |
+| `grant_suspended` | A SuperAdmin suspended the plugin in the organization, or uninstalled it, or someone removed it from the organization in the Store (`previous_state`, `purge_after`, `cause`: `grant` for a SuperAdmin, from the Grants table or the Store; `uninstall`; or `organization` for an admin of the organization) | SuperAdmin or Member | the grant's |
+| `grant_resumed` | A SuperAdmin resumed it, or reinstalled the plugin, or someone added it back from the Store (`state`: `active`; `install_failed` when its install hook never succeeded; `upgrading` when the plugin's version changed meanwhile; `cause`: the suspension's) | SuperAdmin or Member | the grant's |
 | `grant_purge_started` | Deleting the plugin's data in the organization began (`reason`: `requested`, `grace_period_over` or `plugin_deleted`; `previous_state`; `owned_resources`, how many resources it owned) | SuperAdmin or Platform | the grant's |
 | `grant_purged` | The plugin's data in the organization is deleted, and the grant with it | Platform | the grant's |
 | `org_removed_hook_succeeded`, `org_removed_hook_failed` | The organization removed hook reported success, or failed for good after its retries (`job_id`, `attempt`, and `error` when it failed); a failed attempt that is retried records nothing | Platform | the job's |
@@ -230,6 +230,11 @@ access each declared; a SuperAdmin sees every organization's on the plugin's **A
 | `development_target_set` | A SuperAdmin set or changed where development mode serves the plugin from (`backend_port`, `spa_port`) | SuperAdmin | none |
 | `development_target_cleared` | A SuperAdmin stopped development (`revoked_keys`, how many development keys stopped working) | SuperAdmin | none |
 | `development_runtime_file_issued` | A SuperAdmin downloaded the development runtime file (`organizations`, how many organizations it holds a key for); the file itself is never recorded | SuperAdmin | none |
+
+An actor of Member is a person acting in their own organization from the Store: an Org Admin, or
+a custom role that may edit the organization. The activity list shows them by their email
+([Add plugins to an organization](../operator/organization-plugins.md)). A SuperAdmin acting from
+the Store is recorded as SuperAdmin. A member's request for a plugin is not activity.
 
 Events name the plugin by its identifier and the organization by its id, so they outlive the
 plugin, its grants and the organization. Once an organization is deleted, only SuperAdmins see its

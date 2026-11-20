@@ -48,8 +48,11 @@ export type PluginActivityAction =
 /** Why a deletion began (`detail.reason` of `grant_purge_started` and `plugin_purge_started`). */
 export type PluginPurgeReason = 'requested' | 'grace_period_over' | 'plugin_deleted';
 
-/** `plugin`: its service account; `superadmin`: a SuperAdmin on the admin pages; `platform`: EpicStaff itself. */
-export type PluginActivityActorKind = 'plugin' | 'superadmin' | 'platform';
+/**
+ * `plugin`: its service account; `superadmin`: a SuperAdmin; `member`: a person acting in their organization (adding
+ * or removing the plugin from the Store); `platform`: EpicStaff itself.
+ */
+export type PluginActivityActorKind = 'plugin' | 'superadmin' | 'member' | 'platform';
 
 export type PluginActivityDetailValue = string | number | boolean | null | string[];
 
@@ -60,7 +63,7 @@ export interface PluginActivityEvent {
     plugin: { identifier: string; name: string | null };
     /** `null` for an event of the whole deployment; `name` is `null` once the organization is gone. */
     organization: { id: number; name: string | null } | null;
-    /** `label`: the plugin's "<name> (plugin)", or the SuperAdmin's email when the event happened. */
+    /** `label`: the plugin's "<name> (plugin)", or the person's email when the event happened. */
     actor: { kind: PluginActivityActorKind; label: string };
     /** The person a plugin acted for; `label` is their email when the event happened. */
     on_behalf_of: { user_id: number | null; label: string } | null;

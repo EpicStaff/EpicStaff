@@ -39,13 +39,20 @@ class GrantState(models.TextChoices):
 
 
 class SuspensionCause(models.TextChoices):
-    """Why a grant is suspended: on its own, or because its plugin was uninstalled.
+    """Why a grant is suspended.
 
-    A reinstall resumes only the grants the uninstall suspended.
+    `grant`: a Superadmin suspended it from the plugin admin. `uninstall`: its plugin was
+    uninstalled; a reinstall resumes only these. `organization`: someone acting in the
+    organization removed the plugin from it through the Store (a Superadmin acting there
+    included). Someone acting in the organization may resume only an `organization` one, so a
+    Superadmin's suspension binds the organization until a Superadmin resumes it. Retention
+    deletes the data of `grant` and `organization` grants once their grace period ends, never
+    of `uninstall` ones (the plugin's own deletion does).
     """
 
     GRANT = "grant"
     UNINSTALL = "uninstall"
+    ORGANIZATION = "organization"
 
 
 class PlacementObservedState(models.TextChoices):

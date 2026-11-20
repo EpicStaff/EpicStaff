@@ -58,12 +58,6 @@
                             @if (installedLabel(); as label) {
                                 <app-plugin-badge [label]="label" />
                             }
-                            @if (isInMyOrg()) {
-                                <app-plugin-badge
-                                    label="In my organization"
-                                    tone="success"
-                                />
-                            }
                         </div>
                     </div>
                     <div class="store-plugin__actions">
@@ -71,8 +65,10 @@
                             <app-plugin-store-install-action
                                 [target]="target"
                                 [installed]="shown.installed"
+                                [blocker]="shown.install_blocker"
                                 [blockedReason]="isSourceExpired() ? expiredTooltip : null"
-                                [blockedReasonId]="blockedReasonId()"
+                                [blockedReasonId]="installBlockedReasonId()"
+                                [reasonShownNearby]="installBlockedReasonId() !== null"
                                 (installRequested)="install(target)"
                             />
                         }
@@ -100,6 +96,28 @@
                 </header>
 
                 <app-plugin-store-install-feedback />
+
+                @if (canInstall() && installBlockerText(); as blockerText) {
+                    <p
+                        class="store-plugin__notice store-plugin__notice--warning text-body"
+                        [id]="installBlockerNoticeId"
+                    >
+                        {{ blockerText }}
+                    </p>
+                }
+
+                @if (shown.organization_status !== null) {
+                    <app-plugin-store-organization-panel
+                        [identifier]="shown.plugin_identifier"
+                        [pluginName]="shown.name"
+                        [listingSource]="shown.source"
+                        [status]="shown.organization_status"
+                        [organization]="shown.organization"
+                        [installed]="shown.installed"
+                        (changed)="organizationChanged($event)"
+                        (reloadRequested)="organizationStale()"
+                    />
+                }
 
                 @if (isSourceExpired()) {
                     <p
@@ -195,62 +213,11 @@
                             <p class="store-plugin__none text-body">None</p>
                         }
 
-                        <h3 class="store-plugin__subtitle text-body-medium">Access to EpicStaff</h3>
-                        @if (current.access.length > 0) {
-                            <table class="store-plugin__table">
-                                <thead>
-                                    <tr>
-                                        <th scope="col">What</th>
-                                        <th scope="col">Actions</th>
-                                        <th scope="col">Why</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    @for (entry of current.access; track entry.resource_type) {
-                                        <tr>
-                                            <td>{{ entry.resource_label }}</td>
-                                            <td>
-                                                @for (action of entry.actions; track action.code; let last = $last) {
-                                                    {{ action.label }}{{ last ? '' : ', ' }}
-                                                }
-                                            </td>
-                                            <td>{{ entry.reason }}</td>
-                                        </tr>
-                                    }
-                                </tbody>
-                            </table>
-                        } @else {
-                            <p class="store-plugin__none text-body">None</p>
-                        }
-
-                        <h3 class="store-plugin__subtitle text-body-medium">Outbound hosts</h3>
-                        @if (current.outbound_hosts.length > 0) {
-                            <table class="store-plugin__table">
-                                <thead>
-                                    <tr>
-                                        <th scope="col">Host</th>
-                                        <th scope="col">Why</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    @for (outbound of current.outbound_hosts; track outbound.host) {
-                                        <tr>
-                                            <td>
-                                                <code>{{ outbound.host }}</code>
-                                            </td>
-                                            <td>{{ outbound.reason }}</td>
-                                        </tr>
-                                    }
-                                </tbody>
-                            </table>
-                        } @else {
-                            <p class="store-plugin__none text-body">None</p>
-                        }
-
-                        <h3 class="store-plugin__subtitle text-body-medium">Database</h3>
-                        <p class="store-plugin__none text-body">
-                            {{ current.uses_database ? 'Has a database of its own' : 'No database of its own' }}
-                        </p>
+                        <app-plugin-store-access-facts
+                            [access]="current.access"
+                            [outboundHosts]="current.outbound_hosts"
+                            [usesDatabase]="current.uses_database"
+                        />
                     </section>
 
                     <section class="store-plugin__section">

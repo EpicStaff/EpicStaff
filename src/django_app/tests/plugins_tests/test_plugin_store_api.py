@@ -34,6 +34,7 @@ from tests.plugins_tests.market_helpers import (  # noqa: F401
     png_image,
     revoke,
     serve_markets,
+    smtp_relay,
     webp_image,
 )
 from tests.plugins_tests.package_builder import backend_manifest, sample_manifest
@@ -203,7 +204,17 @@ def test_installed_matches_only_the_listing_of_the_source_the_plugin_was_install
         [(source_id, "radar"), (other_id, "radar"), (other_id, "weather")]
     )
     radar = next(row for row in not_installed if row["source"]["id"] == source_id)
-    assert radar["installed"] == {"version": "1.0.0", "market_source_id": None, "state": "running"}
+    assert radar["installed"] == {
+        "version": "1.0.0",
+        "market_source_id": None,
+        "market_source_name": None,
+        "state": "running",
+    }
+    weather_elsewhere = next(row for row in not_installed if row["plugin_identifier"] == "weather")
+    assert (weather_elsewhere["installed"]["market_source_id"], weather_elsewhere["installed"]["market_source_name"]) == (
+        source_id,
+        MARKET_NAME,
+    )
 
 
 def test_a_row_says_what_is_installed_from_any_origin_and_nothing_for_a_package_only_waiting(
@@ -223,9 +234,19 @@ def test_a_row_says_what_is_installed_from_any_origin_and_nothing_for_a_package_
     installed = {row["plugin_identifier"]: row["installed"] for row in member_client.get(STORE_URL).json()["results"]}
 
     assert installed == {
-        "weather": {"version": "1.0.0", "market_source_id": source_id, "state": "running"},
+        "weather": {
+            "version": "1.0.0",
+            "market_source_id": source_id,
+            "market_source_name": MARKET_NAME,
+            "state": "running",
+        },
         "radar": None,
-        "nightly": {"version": "0.5.0", "market_source_id": None, "state": "uninstalling"},
+        "nightly": {
+            "version": "0.5.0",
+            "market_source_id": None,
+            "market_source_name": None,
+            "state": "uninstalling",
+        },
     }
 
 
@@ -250,7 +271,8 @@ def test_a_row_has_the_listing_s_fields_and_the_icon_once_it_is_stored(
         "version": "0.1.0",
         "icon_url": f"/api/plugin-store/media/{icon_sha256}/",
         "installed": None,
-        "organization_status": "not_added",
+        "organization_status": "unavailable",
+        "install_blocker": None,
         "index_expired": False,
     }
     assert APIClient().get(row["icon_url"]).content == icon
@@ -325,12 +347,13 @@ def weather_granted_to_beta(superadmin_client, market, source_id, install_from, 
     return source_id
 
 
-def test_a_plugin_another_organization_added_is_not_added_for_mine(member_client, weather_granted_to_beta):
+def test_a_plugin_another_organization_added_is_available_for_mine(member_client, weather_granted_to_beta):
     [row] = member_client.get(STORE_URL).json()["results"]
     page = member_client.get(_page_url(weather_granted_to_beta)).json()
 
-    assert row["organization_status"] == "not_added"
-    assert page["organization_status"] == "not_added"
+    assert row["organization_status"] == "available"
+    assert page["organization_status"] == "available"
+    assert page["organization"]["grant"] is None
     assert _ids(member_client.get(STORE_URL, {"in_my_org": "true"})) == []
     assert _ids(member_client.get(STORE_URL, {"in_my_org": "false"})) == ["weather"]
 
@@ -343,11 +366,28 @@ def test_the_organization_that_added_it_sees_it_added(beta_member_client, weathe
     assert _ids(beta_member_client.get(STORE_URL, {"in_my_org": "true"})) == ["weather"]
 
 
-@pytest.mark.parametrize("state", ["suspended", "revoked"])
-def test_a_grant_that_does_not_list_the_plugin_is_not_added(beta_member_client, weather_granted_to_beta, state):
+@pytest.mark.parametrize(
+    ("state", "status", "in_my_org"),
+    [
+        ("granting", "added", False),
+        ("install_failed", "added", False),
+        ("upgrading", "update_pending", True),
+        ("upgrade_failed", "update_pending", False),
+        ("suspended", "suspended", False),
+        ("purging", "suspended", False),
+    ],
+)
+def test_the_row_and_the_page_say_the_grant_s_status_and_in_my_org_keeps_meaning_the_apps_list(
+    beta_member_client, weather_granted_to_beta, state, status, in_my_org
+):
     Plugin.objects.get(identifier="weather").grants.update(state=state)
 
-    assert beta_member_client.get(STORE_URL).json()["results"][0]["organization_status"] == "not_added"
+    [row] = beta_member_client.get(STORE_URL).json()["results"]
+    page = beta_member_client.get(_page_url(weather_granted_to_beta)).json()
+
+    assert row["organization_status"] == page["organization_status"] == status
+    assert page["organization"]["grant"]["state"] == state
+    assert _ids(beta_member_client.get(STORE_URL, {"in_my_org": "true"})) == (["weather"] if in_my_org else [])
 
 
 def test_a_grant_of_the_same_identifier_installed_from_another_source_is_not_added_for_this_listing(
@@ -364,7 +404,7 @@ def test_a_grant_of_the_same_identifier_installed_from_another_source_is_not_add
         row["source"]["id"]: row["organization_status"] for row in beta_member_client.get(STORE_URL).json()["results"]
     }
 
-    assert status == {source_id: "not_added", other_id: "added"}
+    assert status == {source_id: "unavailable", other_id: "added"}
 
 
 @pytest.mark.parametrize("url", [STORE_URL, FACETS_URL, "page"])
@@ -403,6 +443,7 @@ def test_without_an_organization_the_store_answers_with_no_organization_status(
     assert row["organization_status"] is None
     assert page.status_code == 200
     assert page.json()["organization_status"] is None
+    assert page.json()["organization"] is None
     assert facets.status_code == 200
 
 
@@ -623,7 +664,8 @@ def test_the_page_shows_the_listing_the_release_it_offers_and_the_stable_version
         ("0.1.0", "First release.", None),
     ]
     assert page["synced_at"] is not None
-    assert page["installed"] is None and page["organization_status"] == "not_added"
+    assert page["installed"] is None and page["organization_status"] == "unavailable"
+    assert page["organization"] is None and page["install_blocker"] is None
 
 
 def test_the_release_says_in_plain_words_what_installing_it_allows(member_client, weather_releases):
@@ -688,7 +730,12 @@ def test_the_page_shows_where_the_plugin_is_installed_from(member_client, weathe
 
     page = member_client.get(_page_url(weather_releases)).json()
 
-    assert page["installed"] == {"version": "0.1.0", "market_source_id": weather_releases, "state": "running"}
+    assert page["installed"] == {
+        "version": "0.1.0",
+        "market_source_id": weather_releases,
+        "market_source_name": MARKET_NAME,
+        "state": "running",
+    }
 
 
 @pytest.mark.parametrize(
@@ -817,11 +864,14 @@ def test_the_superadmin_page_query_count_is_fixed(client_as, superadmin, acme, w
     bound, other = weather_update_offered
     client = _in_org(client_as(superadmin), acme)
 
-    # Organization, listing, the bound plugin and its open upgrade; the update is read from the
-    # listing and source the page already holds, and no image is named, so no media query.
-    assert _queries(client, _page_url(bound)) == 4
-    # No plugin is bound to the other source: the lookup finds none and stops there.
-    assert _queries(client, _page_url(other)) == 3
+    # Organization and listing; the bound plugin (with its manifest) and its pending packages
+    # and open upgrades; the update's automatic update attempts and automatic upgrades, read
+    # once for the page and the organization's block from the listing and source the page
+    # holds; the organization's grant and the revocation notices; and the plugins and pending
+    # packages the install blocker reads. No image is named.
+    assert _queries(client, _page_url(bound)) == 11
+    # No plugin is bound to the other source: no organization block, only the install blocker.
+    assert _queries(client, _page_url(other)) == 4
 
 
 # ---- images shared between listings ----
@@ -898,9 +948,13 @@ def test_the_list_query_count_does_not_grow_with_listings_sources_installs_or_gr
     media_store,
 ):
     market.publish("alpha", "1.0.0")
+    market.set_listing("alpha", categories=("tools",))
+    _sync(superadmin_client, source_id)
+    grant_to(install_from(source_id, "alpha", "1.0.0"), acme)
+    market.publish("alpha", "1.1.0")
     _sync(superadmin_client, source_id)
     one = _queries(member_client, STORE_URL)
-    for plugin_id in ("bravo", "charlie"):
+    for plugin_id in ("bravo", "charlie", "delta"):
         market.publish(plugin_id, "1.0.0")
         market.set_listing(plugin_id, icon=png_image(plugin_id), categories=("tools",))
         other_market.publish(plugin_id, "1.0.0")
@@ -908,15 +962,20 @@ def test_the_list_query_count_does_not_grow_with_listings_sources_installs_or_gr
     _sync(superadmin_client, source_id)
     _sync(superadmin_client, other_id)
     grant_to(install_from(source_id, "bravo", "1.0.0"), acme)
-    install_from(other_id, "charlie", "1.0.0")
+    grant_to(install_from(other_id, "charlie", "1.0.0"), acme, state="suspended")
+    install_from(source_id, "delta", "1.0.0")
+    market.publish("bravo", "1.1.0")
+    _sync(superadmin_client, source_id)
 
     many = _queries(member_client, STORE_URL)
     filtered = _queries(member_client, STORE_URL, q="a", installed="true", in_my_org="true", category="tools")
 
     assert many == one
     assert filtered == one
-    # Membership, the count and the page.
-    assert one == 3
+    # Membership, the count, the page, the organization's grants; for the grants in use, their
+    # plugins with their pending packages and open upgrades, the revocation notices, and the
+    # bound listings, sources, automatic update attempts and automatic upgrades of the updates.
+    assert one == 12
 
 
 def test_each_row_says_whether_its_source_s_index_expired_in_the_same_three_queries(
@@ -934,7 +993,8 @@ def test_each_row_says_whether_its_source_s_index_expired_in_the_same_three_quer
         rows = member_client.get(STORE_URL).json()["results"]
 
     assert {row["plugin_identifier"]: row["index_expired"] for row in rows} == {"alpha": True, "bravo": False}
-    assert len(captured) == current == 3
+    # Membership, the count, the page and the organization's grants (it has none).
+    assert len(captured) == current == 4
 
 
 def test_the_list_query_count_does_not_grow_with_plugins_installed_from_uploads(
@@ -965,8 +1025,84 @@ def test_without_an_organization_no_membership_is_read(client_as, member_only, w
 
 
 def test_a_plugin_state_does_not_change_the_page_query_count(member_client, weather_releases, install_from, grant_to, acme):
-    before = _queries(member_client, _page_url(weather_releases))
     grant_to(install_from(weather_releases, "weather", "0.1.0"), acme)
+    before = _queries(member_client, _page_url(weather_releases))
     Plugin.objects.filter(identifier="weather").update(state=PluginState.MAINTENANCE)
 
     assert _queries(member_client, _page_url(weather_releases)) == before
+
+
+# ---- the organization's block on a page ----
+
+
+def test_the_page_shows_what_the_installed_version_gives_while_the_listing_offers_a_newer_one(
+    client_as, admin_acme, acme, weather_update_offered
+):
+    bound, _ = weather_update_offered
+
+    page = _in_org(client_as(admin_acme), acme).get(_page_url(bound)).json()
+
+    assert page["release"]["version"] == "0.2.0"
+    organization = page["organization"]
+    assert (page["organization_status"], organization["status"], organization["actions"]) == (
+        "available",
+        "available",
+        ["add"],
+    )
+    assert organization["installed_release"]["version"] == "0.1.0"
+    assert organization["installed_release"]["user_permissions"] == [
+        {
+            "action": "read",
+            "label": "View",
+            "description": "Open Weather and see forecasts.",
+            "defaults": {"org_admin": True, "member": True, "viewer": False},
+        }
+    ]
+    assert (organization["pending_version"], organization["pending_reason"]) == ("0.2.0", "awaiting_superadmin")
+
+
+def test_a_newer_version_an_automatic_source_installs_by_itself_says_so(client_as, admin_acme, acme, weather_update_offered):
+    bound, _ = weather_update_offered
+    MarketSource.objects.filter(pk=bound).update(update_policy="automatic")
+
+    organization = _in_org(client_as(admin_acme), acme).get(_page_url(bound)).json()["organization"]
+
+    assert (organization["pending_version"], organization["pending_reason"]) == ("0.2.0", "installs_automatically")
+
+
+def test_an_added_plugin_its_source_offers_a_newer_version_of_is_update_pending(
+    client_as, admin_acme, acme, weather_update_offered, grant_to
+):
+    bound, other = weather_update_offered
+    grant_to(Plugin.objects.get(identifier="weather"), acme)
+    client = _in_org(client_as(admin_acme), acme)
+
+    page = client.get(_page_url(bound)).json()
+    rows = {row["source"]["id"]: row["organization_status"] for row in client.get(STORE_URL).json()["results"]}
+
+    assert (page["organization_status"], page["organization"]["pending_version"]) == ("update_pending", "0.2.0")
+    assert page["organization"]["actions"] == ["remove"]
+    assert rows == {bound: "update_pending", other: "unavailable"}
+
+
+def test_a_member_s_page_offers_the_request(member_client, admin_acme, weather_releases, install_from, smtp_relay):
+    install_from(weather_releases, "weather", "0.1.0")
+
+    organization = member_client.get(_page_url(weather_releases)).json()["organization"]
+
+    assert (organization["status"], organization["actions"]) == ("available", ["request"])
+    assert (organization["request"], organization["request_blocked"], organization["add_blocked"]) == (None, None, None)
+
+
+def test_the_member_page_query_count_is_fixed(member_client, admin_acme, weather_update_offered, grant_to, acme, smtp_relay):
+    bound, _ = weather_update_offered
+
+    available = _queries(member_client, _page_url(bound))
+    grant_to(Plugin.objects.get(identifier="weather"), acme)
+    added = _queries(member_client, _page_url(bound))
+
+    # The membership; the listing; the bound plugin (with its manifest) and its pending packages
+    # and open upgrades; the update's automatic update attempts and automatic upgrades; the
+    # caller's role and its permissions; the grant, the revocation notices and the member's
+    # own request; while it is available, also who could receive a request.
+    assert (available, added) == (13, 12)

@@ -395,9 +395,9 @@ class MarketListingQuerySet(models.QuerySet):
     def store_listings(self) -> "MarketListingQuerySet":
         """The listings the store shows: listed, with a stable version, by name.
 
-        Adds `installed_version`, `installed_market_source_id` and `installed_state`: the
-        version of the plugin with the listing's identifier that is installed here, the source
-        it is bound to and its state (an uninstalled plugin keeps its version until it is
+        Adds `installed_version`, `installed_market_source_id`, `installed_market_source_name`
+        and `installed_state`: the version of the plugin with the listing's identifier that is
+        installed here, the source it is bound to (its id and name) and its state (an uninstalled plugin keeps its version until it is
         deleted), all None unless a version of it was approved (a package only waiting for
         review is not installed). In the same query, so the store's query count does not grow
         with it. The source comes with its `index_expires_at`, for `MarketSource.index_expired`.
@@ -410,6 +410,7 @@ class MarketListingQuerySet(models.QuerySet):
             .annotate(
                 installed_version=Subquery(installed.values("current_package__version")[:1]),
                 installed_market_source_id=Subquery(installed.values("market_source_id")[:1]),
+                installed_market_source_name=Subquery(installed.values("market_source__name")[:1]),
                 installed_state=Subquery(installed.values("state")[:1]),
             )
             .select_related("source")

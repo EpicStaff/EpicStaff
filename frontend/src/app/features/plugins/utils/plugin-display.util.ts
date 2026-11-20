@@ -204,9 +204,13 @@ export const PLUGIN_GRANT_STATE_LABELS: Readonly<Record<PluginGrantState, string
     purging: 'Deleting data',
 };
 
-/** The grant's state as the grants table names it; a grant suspended by an uninstall says so. */
+/**
+ * The grant's state as the grants table names it; a grant suspended by an uninstall, or removed by the organization
+ * from the Store, says so.
+ */
 export function pluginGrantStateLabel(grant: Pick<PluginGrant, 'state' | 'suspension_cause'>): string {
     if (grant.state === 'suspended' && grant.suspension_cause === 'uninstall') return 'Suspended (plugin uninstalled)';
+    if (grant.state === 'suspended' && grant.suspension_cause === 'organization') return 'Removed by the organization';
     return PLUGIN_GRANT_STATE_LABELS[grant.state];
 }
 

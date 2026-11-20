@@ -126,10 +126,10 @@
                                     @if (card.installedLabel; as label) {
                                         <app-plugin-badge [label]="label" />
                                     }
-                                    @if (card.isInMyOrg) {
+                                    @if (card.organizationLabel; as label) {
                                         <app-plugin-badge
-                                            label="In my organization"
-                                            tone="success"
+                                            [label]="label"
+                                            [tone]="card.organizationTone"
                                         />
                                     }
                                 </div>
@@ -138,11 +138,21 @@
                                         class="store-card__action"
                                         [target]="card.listing"
                                         [installed]="card.listing.installed"
+                                        [blocker]="card.listing.install_blocker"
+                                        [blockedReasonId]="canInstall() ? (card.blockedLine?.id ?? null) : null"
                                         [blockedReason]="card.listing.index_expired ? expiredTooltip : null"
                                         (installRequested)="install(card.listing)"
                                     />
                                 }
                             </div>
+                            @if (canInstall() && card.blockedLine; as line) {
+                                <p
+                                    class="store-card__blocked text-body-small"
+                                    [id]="line.id"
+                                >
+                                    {{ line.text }}
+                                </p>
+                            }
                         </div>
                     </li>
                 }

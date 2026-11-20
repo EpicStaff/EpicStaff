@@ -8,6 +8,7 @@ market's listing, nor for a package uploaded by hand.
 """
 
 from dataclasses import dataclass
+from enum import StrEnum
 
 from epicstaff_plugin.contracts.manifest import PluginManifest
 from epicstaff_plugin.signing import PublicKey, SignatureVerdict, TrustedKey
@@ -80,6 +81,84 @@ class MarketOrigin:
     @property
     def label(self) -> str:
         return self.source_name or f"{self.source_url} (source removed)"
+
+
+class InstallBlockerCode(StrEnum):
+    """Why a market source's listing cannot install its plugin here: the identifier is held."""
+
+    INSTALLED_FROM_OTHER_SOURCE = "installed_from_other_source"
+    INSTALLED_FROM_REMOVED_SOURCE = "installed_from_removed_source"
+    INSTALLED_FROM_UPLOAD = "installed_from_upload"
+    REVIEW_PENDING_FROM_OTHER_SOURCE = "review_pending_from_other_source"
+    REVIEW_PENDING_FROM_UPLOAD = "review_pending_from_upload"
+
+
+@dataclass(frozen=True)
+class InstallBlocker:
+    """What holds a plugin identifier against an install from a market source.
+
+    `source_id` and `source_name` name the other source the plugin is installed from, or the
+    pending package came from; both None for an upload, and for a source removed since (then
+    `source_url` is the copy the plugin or package kept).
+    """
+
+    code: InstallBlockerCode
+    source_id: int | None = None
+    source_name: str | None = None
+    source_url: str | None = None
+
+
+def market_install_blocker(
+    plugin: Plugin | None, pending: PluginPackage | None, source_id: int | None
+) -> InstallBlocker | None:
+    """Whether a package from market source `source_id` may become `plugin`'s package, and why
+    not: the binding rule, as `PackageProvenance.check_may_register` enforces it for a market
+    package and the Store states it.
+
+    An installed plugin takes packages only from the source it is bound to, while that source
+    exists: a plugin whose source was removed is bound to nothing, so nothing updates it. A
+    package waiting for review holds the identifier unless it came from the same source, which
+    a new one replaces. `source_id` is None for a package whose source was removed since its
+    download. `plugin` and `pending` come with their `market_source` (its name), or that costs
+    a query each.
+    """
+    if plugin is None:
+        return None
+    bound_here = plugin.market_source_id is not None and plugin.market_source_id == source_id
+    if plugin.current_package_id is not None and not bound_here:
+        return _origin_blocker(
+            plugin,
+            InstallBlockerCode.INSTALLED_FROM_UPLOAD,
+            InstallBlockerCode.INSTALLED_FROM_REMOVED_SOURCE,
+            InstallBlockerCode.INSTALLED_FROM_OTHER_SOURCE,
+        )
+    if pending is None or pending.market_source_id == source_id:
+        return None
+    return _origin_blocker(
+        pending,
+        InstallBlockerCode.REVIEW_PENDING_FROM_UPLOAD,
+        # A package from a removed source is still from another source than this one.
+        InstallBlockerCode.REVIEW_PENDING_FROM_OTHER_SOURCE,
+        InstallBlockerCode.REVIEW_PENDING_FROM_OTHER_SOURCE,
+    )
+
+
+def _origin_blocker(
+    row: Plugin | PluginPackage,
+    uploaded: InstallBlockerCode,
+    removed_source: InstallBlockerCode,
+    other_source: InstallBlockerCode,
+) -> InstallBlocker:
+    if row.market_source_url is None:
+        return InstallBlocker(uploaded)
+    if row.market_source_id is None:
+        return InstallBlocker(removed_source, source_url=row.market_source_url)
+    return InstallBlocker(
+        other_source,
+        source_id=row.market_source_id,
+        source_name=row.market_source.name,
+        source_url=row.market_source_url,
+    )
 
 
 @dataclass(frozen=True)
@@ -261,26 +340,9 @@ class PackageProvenance:
             if plugin.market_source_url is not None:
                 raise PluginBoundToMarketError(detail=_bound_message(plugin))
             return
-        if plugin.current_package_id is not None and not self._updates(plugin):
-            raise _identifier_taken(plugin.identifier, f"it is installed from {_origin_of(plugin)}")
-        if pending is None:
-            return
-        if pending.market_source_url is None:
-            raise _identifier_taken(
-                plugin.identifier, "a package of it uploaded by hand is waiting for review"
-            )
-        if pending.market_source_id != self.market.source_id:
-            raise _identifier_taken(
-                plugin.identifier,
-                f"a package of it from {_origin_of(pending)} is waiting for review",
-            )
-
-    def _updates(self, plugin: Plugin) -> bool:
-        """Whether this market package comes from the source `plugin` is bound to. A plugin
-        whose source was removed is bound to nothing any more, so nothing updates it."""
-        return plugin.market_source_id is not None and (
-            plugin.market_source_id == self.market.source_id
-        )
+        blocker = market_install_blocker(plugin, pending, self.market.source_id)
+        if blocker is not None:
+            raise _identifier_taken(plugin.identifier, _blocker_cause(blocker))
 
     def package_fields(self) -> dict:
         """The `PluginPackage` columns that record where the package came from."""
@@ -326,13 +388,39 @@ def _named_keys(source_name: str, keys: list[PublicKey]) -> tuple[TrustedKey, ..
     return tuple(TrustedKey(name=source_name, public_key=key) for key in keys)
 
 
-def _origin_of(row: Plugin | PluginPackage) -> str:
-    """Where a plugin was installed from, or a pending package came from, in words."""
-    if row.market_source_url is None:
+def _origin_of(source_url: str | None, source_name: str | None) -> str:
+    """Where a plugin was installed from, or a package came from, in words: from its copy of
+    the source's URL (None for an upload) and the source's name (None once it was removed)."""
+    if source_url is None:
         return "an upload"
-    if row.market_source is None:
-        return f"the removed market source {row.market_source_url}"
-    return f"the market source {row.market_source.name}"
+    if source_name is None:
+        return f"the removed market source {source_url}"
+    return f"the market source {source_name}"
+
+
+def _row_origin(row: Plugin | PluginPackage) -> str:
+    source = row.market_source
+    return _origin_of(row.market_source_url, source.name if source is not None else None)
+
+
+_INSTALLED_CODES = frozenset(
+    {
+        InstallBlockerCode.INSTALLED_FROM_OTHER_SOURCE,
+        InstallBlockerCode.INSTALLED_FROM_REMOVED_SOURCE,
+        InstallBlockerCode.INSTALLED_FROM_UPLOAD,
+    }
+)
+
+
+def _blocker_cause(blocker: InstallBlocker) -> str:
+    if blocker.code in _INSTALLED_CODES:
+        return f"it is installed from {_origin_of(blocker.source_url, blocker.source_name)}"
+    if blocker.code == InstallBlockerCode.REVIEW_PENDING_FROM_UPLOAD:
+        return "a package of it uploaded by hand is waiting for review"
+    return (
+        f"a package of it from {_origin_of(blocker.source_url, blocker.source_name)} is waiting "
+        "for review"
+    )
 
 
 def _identifier_taken(identifier: str, cause: str) -> PluginIdentifierTakenError:
@@ -343,7 +431,7 @@ def _identifier_taken(identifier: str, cause: str) -> PluginIdentifierTakenError
 
 def _bound_message(plugin: Plugin) -> str:
     refusal = (
-        f"{plugin.name} was installed from {_origin_of(plugin)}, so it cannot be changed by "
+        f"{plugin.name} was installed from {_row_origin(plugin)}, so it cannot be changed by "
         "uploading a package."
     )
     if plugin.market_source_id is not None:

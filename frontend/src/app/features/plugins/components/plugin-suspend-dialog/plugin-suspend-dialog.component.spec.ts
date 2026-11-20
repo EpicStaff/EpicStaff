@@ -7,14 +7,17 @@ import type { Mock } from 'vitest';
 import { DEFAULT_LLMS_SECTIONS } from '../../../configure-models/constants/default-llms-sections.constant';
 import { PluginGrant } from '../../models/plugin-admin.model';
 import { PluginDefaultModelSetting, PluginSuspendPreview } from '../../models/plugin-suspend-preview.model';
-import { PluginsAdminStorageService } from '../../services/plugins-admin-storage.service';
 import { buildPluginGrant, buildSuspendPreview } from '../../testing/plugin-fixtures';
 import {
     PLUGIN_DEFAULT_MODEL_SETTING_LABELS,
     PLUGIN_DEFAULT_MODEL_SETTINGS_ON_SETTINGS_PAGE,
 } from '../../utils/plugin-display.util';
 import { PLUGIN_ERROR_MESSAGES } from '../../utils/plugin-error-message.util';
-import { PluginSuspendDialogComponent, PluginSuspendDialogData } from './plugin-suspend-dialog.component';
+import {
+    PluginSuspendDialogComponent,
+    PluginSuspendDialogData,
+    PluginSuspendDialogKind,
+} from './plugin-suspend-dialog.component';
 
 class ResizeObserverStub {
     observe(): void {}
@@ -47,13 +50,22 @@ const EVERY_DEFAULT_MODEL_SETTING = [...SETTINGS_ON_THE_PAGE, ...SETTINGS_WITHOU
 describe('PluginSuspendDialogComponent', () => {
     let fixture: ComponentFixture<PluginSuspendDialogComponent>;
     let element: HTMLElement;
+    // The requests the caller hands the dialog: the admin grants table's, or the Store panel's.
     let storage: {
-        getSuspendPreview: Mock<(identifier: string, grantId: number) => Observable<PluginSuspendPreview>>;
-        suspendGrant: Mock<(identifier: string, grantId: number) => Observable<PluginGrant>>;
+        getSuspendPreview: Mock<() => Observable<PluginSuspendPreview>>;
+        suspendGrant: Mock<() => Observable<PluginGrant>>;
     };
-    let dialogRef: { close: Mock<(result?: PluginGrant) => void>; keydownEvents: Subject<KeyboardEvent> };
+    let dialogRef: { close: Mock<(result?: unknown) => void>; keydownEvents: Subject<KeyboardEvent> };
 
-    function render(): void {
+    function render(kind: PluginSuspendDialogKind = 'suspend'): void {
+        const data: PluginSuspendDialogData<PluginGrant> = {
+            kind,
+            pluginName: 'Weather',
+            organizationName: 'Acme',
+            loadPreview: storage.getSuspendPreview,
+            suspend: storage.suspendGrant,
+        };
+        TestBed.overrideProvider(DIALOG_DATA, { useValue: data });
         fixture = TestBed.createComponent(PluginSuspendDialogComponent);
         element = fixture.nativeElement as HTMLElement;
         fixture.detectChanges();
@@ -95,12 +107,10 @@ describe('PluginSuspendDialogComponent', () => {
             suspendGrant: vi.fn(() => of(SUSPENDED)),
         };
         dialogRef = { close: vi.fn(), keydownEvents: new Subject<KeyboardEvent>() };
-        const data: PluginSuspendDialogData = { identifier: 'weather', pluginName: 'Weather', grant: GRANT };
         TestBed.configureTestingModule({
             imports: [PluginSuspendDialogComponent],
             providers: [
-                { provide: PluginsAdminStorageService, useValue: storage },
-                { provide: DIALOG_DATA, useValue: data },
+                { provide: DIALOG_DATA, useValue: null },
                 { provide: DialogRef, useValue: dialogRef },
             ],
         });
@@ -113,7 +123,7 @@ describe('PluginSuspendDialogComponent', () => {
         storage.getSuspendPreview.mockReturnValue(preview);
         render();
 
-        expect(storage.getSuspendPreview).toHaveBeenCalledWith('weather', GRANT.id);
+        expect(storage.getSuspendPreview).toHaveBeenCalledTimes(1);
         expect(element.querySelector('app-loading-spinner')).not.toBeNull();
         expect(text(element.querySelector('.dialog__title'))).toBe('Suspend Weather in Acme');
         expect(text(element.querySelector('.suspend__summary'))).toContain('Weather will stop working in Acme.');
@@ -121,7 +131,7 @@ describe('PluginSuspendDialogComponent', () => {
 
         button('Suspend').click();
 
-        expect(storage.suspendGrant).toHaveBeenCalledWith('weather', GRANT.id);
+        expect(storage.suspendGrant).toHaveBeenCalledTimes(1);
         expect(dialogRef.close).toHaveBeenCalledWith(SUSPENDED);
     });
 
@@ -168,7 +178,7 @@ describe('PluginSuspendDialogComponent', () => {
 
         button('Suspend').click();
 
-        expect(storage.suspendGrant).toHaveBeenCalledWith('weather', GRANT.id);
+        expect(storage.suspendGrant).toHaveBeenCalledTimes(1);
         expect(dialogRef.close).toHaveBeenCalledWith(SUSPENDED);
     });
 
@@ -238,6 +248,48 @@ describe('PluginSuspendDialogComponent', () => {
             'None. No flow of Acme uses anything Weather owns.'
         );
         expect(text(element.querySelector('.suspend__kept'))).toContain('Data kept until Nov 20, 2026');
+    });
+
+    it("counts what the caller's role may not read the names of, instead of listing none", () => {
+        storage.getSuspendPreview.mockReturnValue(
+            of(
+                buildSuspendPreview({
+                    flows: { organization: { total: 3, items: [] }, plugin: { total: 1, items: [] } },
+                    running_sessions: { total: 2, items: [] },
+                    triggers: { total: 1, items: [] },
+                    realtime_agents: { total: 1, items: [] },
+                    voice_channels: { total: 2, items: [] },
+                    default_models: [],
+                })
+            )
+        );
+        render('remove');
+
+        const hidden = (heading: string): string => text(section(heading)?.querySelector('.section__hidden'));
+        expect(sectionHeadings()).toEqual([
+            'What Weather owns in Acme',
+            ORGANIZATION_FLOWS,
+            "Weather's own flows",
+            'Running sessions that will be stopped',
+            'Triggers that will be refused',
+            'Realtime agents that will be refused',
+            'Voice channels that will be refused',
+        ]);
+        expect(hidden(ORGANIZATION_FLOWS)).toBe("3 in all; names hidden: your role can't read flows");
+        expect(section(ORGANIZATION_FLOWS)?.querySelector('.section__empty')).toBeNull();
+        expect(items(ORGANIZATION_FLOWS)).toEqual([]);
+        expect(hidden("Weather's own flows")).toBe("1 in all; names hidden: your role can't read flows");
+        expect(hidden('Running sessions that will be stopped')).toBe(
+            "2 in all; names hidden: your role can't read flows"
+        );
+        expect(hidden('Triggers that will be refused')).toBe("1 in all; names hidden: your role can't read flows");
+        expect(hidden('Realtime agents that will be refused')).toBe(
+            "1 in all; names hidden: your role can't read agents"
+        );
+        expect(hidden('Voice channels that will be refused')).toBe(
+            "2 in all; names hidden: your role can't read voice channels"
+        );
+        expect(section(ORGANIZATION_FLOWS)?.querySelector('.section__more')).toBeNull();
     });
 
     it('ends a list cut short with how many more there are', () => {
@@ -316,7 +368,7 @@ describe('PluginSuspendDialogComponent', () => {
 
         button('Suspend').click();
 
-        expect(storage.suspendGrant).toHaveBeenCalledWith('weather', GRANT.id);
+        expect(storage.suspendGrant).toHaveBeenCalledTimes(1);
         expect(dialogRef.close).toHaveBeenCalledWith(SUSPENDED);
     });
 
@@ -362,6 +414,32 @@ describe('PluginSuspendDialogComponent', () => {
         expect(dialogRef.close).not.toHaveBeenCalled();
         expect(text(element.querySelector('.dialog__error'))).toBe(PLUGIN_ERROR_MESSAGES.grant_not_suspendable);
         expect(button('Suspend').disabled).toBe(false);
+    });
+
+    it('words itself as a removal from the organization for the Store, and closes with what the removal answered', () => {
+        render('remove');
+
+        expect(text(element.querySelector('.dialog__title'))).toBe('Remove Weather from Acme');
+        expect(text(element.querySelector('.suspend__summary'))).toContain('Adding it back brings it all back.');
+        expect(text(element.querySelector('.suspend__kept'))).toBe(
+            'Data kept until Nov 20, 2026. Adding it back before then restores everything.'
+        );
+        expect(button('Suspend')).toBeUndefined();
+
+        button('Remove from organization').click();
+
+        expect(storage.suspendGrant).toHaveBeenCalledTimes(1);
+        expect(dialogRef.close).toHaveBeenCalledWith(SUSPENDED);
+    });
+
+    it('says the removal failed in its own words when the refusal names no known code', () => {
+        storage.suspendGrant.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 500 })));
+        render('remove');
+
+        button('Remove from organization').click();
+        fixture.detectChanges();
+
+        expect(text(element.querySelector('.dialog__error'))).toBe("Couldn't remove the plugin.");
     });
 
     it('cannot be closed or suspended twice while the suspension is under way', () => {

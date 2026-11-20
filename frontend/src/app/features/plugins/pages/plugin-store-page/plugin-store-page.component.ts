@@ -31,11 +31,15 @@ import {
 import { PluginStoreFacets, PluginStoreListing } from '../../models/plugin-store.model';
 import { PluginStoreApiService } from '../../services/plugin-store-api.service';
 import { PluginStoreInstallFlowService } from '../../services/plugin-store-install-flow.service';
+import { PluginBadgeTone } from '../../utils/plugin-display.util';
 import { toPluginErrorView } from '../../utils/plugin-error-message.util';
 import {
     PLUGIN_STORE_RETURN_QUERY_STATE,
     PluginStoreAddressQuery,
+    pluginStoreInstallBlockerShortText,
     pluginStoreInstalledLabel,
+    pluginStoreOrganizationStatusLabel,
+    pluginStoreOrganizationStatusTone,
     sameOriginUrlOrNull,
 } from '../../utils/plugin-store-display.util';
 
@@ -60,14 +64,22 @@ interface StoreCard {
     readonly listing: PluginStoreListing;
     readonly iconUrl: string | null;
     readonly installedLabel: string | null;
-    readonly isInMyOrg: boolean;
+    /** The plugin's status in the organization worked in; `null` outside one, or where nothing can be done. */
+    readonly organizationLabel: string | null;
+    readonly organizationTone: PluginBadgeTone;
+    /**
+     * Why Install waits, in one line under it (a SuperAdmin's); its tooltip says it in full. `null` while it can run.
+     */
+    readonly blockedLine: { id: string; text: string } | null;
     readonly link: (string | number)[];
 }
 
 /**
  * `/plugin-store`: every plugin the market sources list, at its highest stable version, as their last good sync stored
- * it; a plugin two sources list shows once per source. Anyone in the organization may browse it; only a SuperAdmin
- * sees Install (see {@link PluginStoreInstallFlowService}).
+ * it; a plugin two sources list shows once per source, each card naming its source. Anyone in the organization may
+ * browse it, each card saying where the plugin stands in the organization worked in; only a SuperAdmin sees Install
+ * (see {@link PluginStoreInstallFlowService}), waiting with the reason on a listing whose plugin id another source or
+ * an upload has.
  *
  * Search (name, summary, plugin id, publisher) and the filters (source, category, Installed, and In my organization
  * while working in one) go to the server and into the address, and the page follows the address in turn (a link to a
@@ -170,7 +182,14 @@ export class PluginStorePageComponent {
             listing,
             iconUrl: sameOriginUrlOrNull(listing.icon_url, this.origin),
             installedLabel: pluginStoreInstalledLabel(listing.source.id, listing.version, listing.installed),
-            isInMyOrg: listing.organization_status === 'added',
+            organizationLabel: pluginStoreOrganizationStatusLabel(listing.organization_status),
+            organizationTone: pluginStoreOrganizationStatusTone(listing.organization_status),
+            blockedLine: listing.install_blocker
+                ? {
+                      id: `store-card-blocked-${listing.source.id}-${listing.plugin_identifier}`,
+                      text: pluginStoreInstallBlockerShortText(listing.install_blocker),
+                  }
+                : null,
             link: [PLUGIN_STORE_URL, listing.source.id, listing.plugin_identifier],
         }))
     );

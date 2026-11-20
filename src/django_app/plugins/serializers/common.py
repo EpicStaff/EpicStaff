@@ -30,3 +30,29 @@ def market_source_ref(row) -> dict | None:
         "name": source.name if source is not None else None,
         "url": row.market_source_url,
     }
+
+
+# What a release lets a plugin do, as the Store's release and the organization's installed
+# release both show it.
+
+
+class StoreActionSerializer(serializers.Serializer):
+    code = serializers.CharField()
+    label = serializers.CharField()
+
+
+class StoreAccessSerializer(serializers.Serializer):
+    resource_type = serializers.CharField()
+    resource_label = serializers.CharField()
+    actions = StoreActionSerializer(many=True)
+    reason = serializers.CharField()
+
+
+class StoreOutboundHostSerializer(serializers.Serializer):
+    host = serializers.CharField()
+    reason = serializers.CharField()
+
+
+class StoreWarningSerializer(serializers.Serializer):
+    code = serializers.CharField()
+    message = serializers.CharField()

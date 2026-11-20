@@ -17,6 +17,16 @@ describe('pluginActivityActorText', () => {
             'sam@example.com (SuperAdmin)',
         ],
         [
+            'a person acting in their organization',
+            {
+                actor: { kind: 'member', label: 'olga@example.com' },
+                on_behalf_of: null,
+                action: 'grant_created',
+                detail: {},
+            },
+            'olga@example.com',
+        ],
+        [
             'the platform',
             {
                 actor: { kind: 'platform', label: 'Platform' },

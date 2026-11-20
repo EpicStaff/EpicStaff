@@ -114,6 +114,29 @@ def market_updates_for(plugins: Iterable[Plugin]) -> dict[int, MarketUpdate | No
         update = newest_update(entry, source, _latest_approved_version(plugin), now)
         if update is not None:
             updates[plugin.pk] = dataclasses.replace(update, policy=source.update_policy)
+    return _with_automatic_facts(candidates, updates)
+
+
+def market_update_from_listing(
+    plugin: Plugin, entry: IndexPlugin, source: MarketSource, now: datetime
+) -> MarketUpdate | None:
+    """`market_update_of`, for a caller that already read the bound listing's entry and its
+    source (`revocations`, `index_expires_at` and `update_policy`): `update_offered` with the
+    policy and automatic facts filled, in two queries when an update is offered, none
+    otherwise."""
+    update = update_offered(plugin, entry, source, now)
+    if update is None:
+        return None
+    update = dataclasses.replace(update, policy=source.update_policy)
+    return _with_automatic_facts([plugin], {plugin.pk: update})[plugin.pk]
+
+
+def _with_automatic_facts(
+    candidates: list[Plugin], updates: dict[int, MarketUpdate | None]
+) -> dict[int, MarketUpdate | None]:
+    """Fill `automatic` and `will_install_automatically` on the offered `updates`: the
+    plugins' automatic update attempts, then the versions earlier automatic upgrades went to;
+    two queries, none when nothing is offered."""
     offered = [plugin_id for plugin_id, update in updates.items() if update is not None]
     if not offered:
         return updates

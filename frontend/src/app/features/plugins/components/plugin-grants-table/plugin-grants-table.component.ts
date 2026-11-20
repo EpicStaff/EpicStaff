@@ -313,8 +313,15 @@ export class PluginGrantsTableComponent {
 
     private openSuspend(grant: PluginGrant): void {
         const pluginName = this.pluginName();
+        const identifier = this.identifier();
         this.dialogs
-            .openSuspend({ identifier: this.identifier(), pluginName, grant })
+            .openSuspend({
+                kind: 'suspend',
+                pluginName,
+                organizationName: grant.organization.name,
+                loadPreview: () => this.storage.getSuspendPreview(identifier, grant.id),
+                suspend: () => this.storage.suspendGrant(identifier, grant.id),
+            })
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((suspended) => {
                 if (suspended) {

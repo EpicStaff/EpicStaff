@@ -404,6 +404,73 @@ class GrantNotSuspendedError(CustomAPIExeption):
     default_code = "grant_not_suspended"
 
 
+class GrantSuspendedBySuperadminError(CustomAPIExeption):
+    """Someone acting in the organization tried to resume a grant a Superadmin suspended."""
+
+    status_code = 409
+    default_detail = (
+        "A Superadmin suspended this plugin in your organization, so only a Superadmin can turn "
+        "it back on."
+    )
+    default_code = "grant_suspended_by_superadmin"
+
+
+class PluginRequestNotNeededError(CustomAPIExeption):
+    """A request to add a plugin from someone who can add it to the organization."""
+
+    status_code = 409
+    default_detail = (
+        "You can add this plugin to your organization yourself, so there is no need to request it."
+    )
+    default_code = "plugin_request_not_needed"
+
+
+class PluginRequestTooSoonError(CustomAPIExeption):
+    """A request to add a plugin sooner than the request limits allow; `next_request_at` says
+    when the next one may be made, and `Retry-After` how many seconds that is from now."""
+
+    status_code = 429
+    default_detail = "You asked for this plugin recently."
+    default_code = "plugin_request_too_soon"
+
+    def __init__(self, detail: str, next_request_at: str, retry_after_seconds: int):
+        super().__init__(detail=detail)
+        self.extra_response_data = {"next_request_at": next_request_at}
+        self.headers = {"Retry-After": str(max(retry_after_seconds, 1))}
+
+
+class PluginRequestNoRecipientError(CustomAPIExeption):
+    """A request to add a plugin when nobody in the organization who can add it has an address."""
+
+    status_code = 409
+    default_detail = (
+        "Nobody in your organization who can add plugins has an email address, so the request "
+        "cannot be sent. Ask your Superadmin."
+    )
+    default_code = "plugin_request_no_recipient"
+
+
+class PluginRequestEmailUnavailableError(CustomAPIExeption):
+    """A request to add a plugin on a deployment that sends no email (no SMTP relay)."""
+
+    status_code = 503
+    default_detail = (
+        "Email is not set up on this EpicStaff, so requests cannot be sent. Ask your Superadmin."
+    )
+    default_code = "plugin_request_email_unavailable"
+
+
+class PluginRequestNotDeliveredError(CustomAPIExeption):
+    """A request to add a plugin whose every email failed; nothing was recorded."""
+
+    status_code = 502
+    default_detail = (
+        "The request email could not be delivered to any of your organization's admins. "
+        "Nothing was recorded; try again later."
+    )
+    default_code = "plugin_request_not_delivered"
+
+
 # How a refused run names the state of the grant that blocks it; every other state is "not active".
 _GRANT_STATE_WORDS = {
     GrantState.SUSPENDED: "suspended",

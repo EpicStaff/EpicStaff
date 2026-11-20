@@ -1,8 +1,9 @@
 """The Store as people browse it: the listings, the filters they can pick and a plugin's page.
 
 Read only from what the sources' last good syncs stored, so it answers while a market is down,
-and never reaches a market. The catalogue is deployment-wide; the only per-organization fact is
-whether the active organization has added a plugin, computed for that organization alone.
+and never reaches a market. The catalogue is deployment-wide; the only per-organization facts
+are the active organization's own status of each plugin and, on a page, what the caller may do
+about it there (`access.organization_plugin_state`), computed for that organization alone.
 """
 
 from collections import Counter
@@ -14,12 +15,27 @@ from django.utils import timezone
 from epicstaff_plugin.contracts.market import MEDIA_KINDS, IndexPlugin, IndexVersion, MediaReference
 from epicstaff_plugin.contracts.versions import version_key
 from pydantic import ValidationError
+from rbac.access.resolver import PermissionResolver
 from utils.logger import logger
 
+from plugins.access.organization_plugin_state import (
+    OrganizationPluginState,
+    OrganizationPluginStateReader,
+    OrganizationStatus,
+    is_bound_to,
+)
 from plugins.exceptions import MarketListingNotFoundError
-from plugins.market.market_updates import MarketUpdate, update_offered
-from plugins.models import MarketListing, MarketMedia, MarketSource, Plugin
+from plugins.market.market_updates import MarketUpdate, market_update_from_listing
+from plugins.models import (
+    MarketListing,
+    MarketMedia,
+    MarketSource,
+    Plugin,
+    PluginPackage,
+    ReviewState,
+)
 from plugins.models.market import MarketListingQuerySet, store_listing_filter
+from plugins.packages.package_provenance import InstallBlocker, market_install_blocker
 
 
 @dataclass(frozen=True)
@@ -59,7 +75,10 @@ class StorePluginPage:
     format their kind allows (an image shared with another listing was checked under that
     listing's kind).
     `update` is the version this source offers as the update of the plugin installed from it,
-    when the page was asked to offer one.
+    when the page was asked to offer one. `organization_status` and `organization` are the
+    plugin in the active organization (None without one; `organization` None too on a listing
+    of a source the plugin is not bound to). `install_blocker` is why this listing cannot
+    install its plugin, computed only for a SuperAdmin.
     """
 
     listing: MarketListing
@@ -70,10 +89,20 @@ class StorePluginPage:
     icon: MediaReference | None
     screenshots: tuple[MediaReference, ...]
     update: MarketUpdate | None
+    organization_status: OrganizationStatus | None
+    organization: OrganizationPluginState | None
+    install_blocker: InstallBlocker | None
 
 
 class StoreCatalogue:
-    """Build the Store's list, its filters and a plugin's page, for one organization or none."""
+    """Build the Store's list, its filters and a plugin's page, for one organization or none.
+
+    Args:
+        reader: Reads the plugins' state in the organization.
+    """
+
+    def __init__(self, reader: OrganizationPluginStateReader | None = None):
+        self._reader = reader or OrganizationPluginStateReader()
 
     def listings(self, filters: StoreFilters, org_id: int | None) -> MarketListingQuerySet:
         """The store listings `filters` keeps, by name, with what a row of the list shows.
@@ -96,6 +125,21 @@ class StoreCatalogue:
         if filters.in_my_org is not None:
             listings = listings.filter(in_organization=filters.in_my_org)
         return listings
+
+    def decorate_page(self, listings: list, org_id: int | None, *, offer_install: bool) -> None:
+        """Set `organization_status` and `install_blocker` on each of a page of `listings` rows.
+
+        `install_blocker` is computed only with `offer_install` (a SuperAdmin), else None. A
+        fixed number of queries whatever the page holds: the organization's statuses
+        (`OrganizationPluginStateReader.statuses_for_listings`) and, for a SuperAdmin, the plugins
+        and pending packages of the page's identifiers.
+        """
+        statuses = self._reader.statuses_for_listings(listings, org_id)
+        blockers = _install_blockers(listings) if offer_install else {}
+        for listing in listings:
+            key = (listing.source_id, listing.plugin_identifier)
+            listing.organization_status = statuses[key]
+            listing.install_blocker = blockers.get(key)
 
     def facets(self) -> dict[str, list[dict]]:
         """The sources and categories the Store can be narrowed to, each with how many store
@@ -129,15 +173,19 @@ class StoreCatalogue:
         source_id: int,
         plugin_identifier: str,
         org_id: int | None,
-        offer_update: bool = False,
+        *,
+        superadmin_offers: bool = False,
+        actor=None,
     ) -> StorePluginPage:
         """The page of a plugin the source's store listing offers, for organization `org_id`
-        (None: no organization, and `in_organization` is None).
+        (None: no organization) and `actor`, already resolved as able to act in it. The
+        caller's permissions are resolved only for a page that shows the organization's block.
 
-        With `offer_update` (only a SuperAdmin may update), `update` is what the update rule
-        (`market_updates.update_offered`) offers, from this listing and source, for the plugin
-        installed and bound to this source; None when it is not installed, is bound to another
-        source or to none, or nothing newer is offered.
+        With `superadmin_offers` (only a SuperAdmin installs or updates), `update` is what the
+        update rule offers from this listing and source for the plugin installed and bound to
+        this source (None when it is not installed, is bound elsewhere or to nothing, or
+        nothing newer is offered), and `install_blocker` says why the listing cannot install
+        the plugin. The organization's block reads the same update, never the listing again.
 
         Raises:
             MarketListingNotFoundError: The source does not exist, or its listing does not offer
@@ -145,7 +193,7 @@ class StoreCatalogue:
                 longer reads as this EpicStaff's market protocol (logged; the next sync fixes it).
         """
         listing = (
-            _with_organization_status(MarketListing.objects.store_listings(), org_id)
+            MarketListing.objects.store_listings()
             .defer(None)
             .defer("source__skipped_entries")
             .filter(source_id=source_id, plugin_identifier=plugin_identifier)
@@ -174,6 +222,29 @@ class StoreCatalogue:
         )
         installable = next((release for release in releases if not release.revoked), None)
         stored = _stored_media_types(plugin)
+        bound = _bound_plugin(listing)
+        update = (
+            market_update_from_listing(bound, plugin, listing.source, timezone.now())
+            if bound is not None and (org_id is not None or superadmin_offers)
+            else None
+        )
+        organization = (
+            self._reader.for_plugin(
+                bound,
+                org_id,
+                actor,
+                PermissionResolver().resolve(actor, org_id),
+                market_update=update,
+            )
+            if org_id is not None and bound is not None
+            else None
+        )
+        if org_id is None:
+            organization_status = None
+        elif organization is not None:
+            organization_status = organization.status
+        else:
+            organization_status = OrganizationStatus.UNAVAILABLE
         return StorePluginPage(
             listing=listing,
             plugin=plugin,
@@ -186,7 +257,14 @@ class StoreCatalogue:
                 for screenshot in plugin.screenshots
                 if _shown("screenshot", screenshot, stored)
             ),
-            update=_bound_update(listing.source, plugin) if offer_update else None,
+            update=update if superadmin_offers else None,
+            organization_status=organization_status,
+            organization=organization,
+            install_blocker=(
+                _install_blockers([listing]).get((source_id, plugin_identifier))
+                if superadmin_offers
+                else None
+            ),
         )
 
 
@@ -198,18 +276,64 @@ def _with_organization_status(
     return listings.with_organization_status(org_id)
 
 
-def _bound_update(source: MarketSource, entry: IndexPlugin) -> MarketUpdate | None:
-    """What the source's listing, already read, offers the plugin with its id; the rule offers
-    nothing unless the plugin is bound to this source."""
+def _bound_plugin(listing: MarketListing) -> Plugin | None:
+    """The plugin with the listing's identifier, when it is installed from the listing's source
+    (`listing.installed_*`, already read, decides whether to look), with its upgrade facts and
+    manifest."""
+    if listing.installed_version is None or listing.installed_market_source_id != listing.source_id:
+        return None
     plugin = (
-        Plugin.objects.select_related("current_package")
-        .defer("current_package__icon_bytes")
-        .filter(identifier=entry.id, current_package__isnull=False)
+        Plugin.objects.with_upgrade_facts(with_manifest=True)
+        .filter(identifier=listing.plugin_identifier)
         .first()
     )
-    if plugin is None:
-        return None
-    return update_offered(plugin, entry, source, timezone.now())
+    return plugin if is_bound_to(plugin, listing.source_id) else None
+
+
+def _install_blockers(listings: list) -> dict[tuple[int, str], InstallBlocker | None]:
+    """Why each listing cannot install its plugin here, by (source id, plugin identifier); the
+    binding rule (`market_install_blocker`), in two queries for any number of listings: the
+    plugins of their identifiers and the packages of them waiting for review, each with its
+    market source's name."""
+    identifiers = {listing.plugin_identifier for listing in listings}
+    if not identifiers:
+        return {}
+    plugins = {
+        plugin.identifier: plugin
+        for plugin in Plugin.objects.filter(identifier__in=identifiers)
+        .select_related("market_source")
+        .only(
+            "id",
+            "identifier",
+            "current_package",
+            "market_source",
+            "market_source_url",
+            "market_source__name",
+        )
+    }
+    pending = {
+        package.plugin.identifier: package
+        for package in PluginPackage.objects.filter(
+            plugin__identifier__in=identifiers, review_state=ReviewState.PENDING
+        )
+        .select_related("plugin", "market_source")
+        .only(
+            "id",
+            "plugin",
+            "market_source",
+            "market_source_url",
+            "plugin__identifier",
+            "market_source__name",
+        )
+    }
+    return {
+        (listing.source_id, listing.plugin_identifier): market_install_blocker(
+            plugins.get(listing.plugin_identifier),
+            pending.get(listing.plugin_identifier),
+            listing.source_id,
+        )
+        for listing in listings
+    }
 
 
 def _stored_media_types(plugin: IndexPlugin) -> dict[str, str]:

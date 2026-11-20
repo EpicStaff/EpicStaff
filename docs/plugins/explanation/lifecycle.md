@@ -1,8 +1,10 @@
 # The plugin lifecycle
 
-A SuperAdmin grants a plugin to an organization, and can suspend it there and resume it. When a
-suspension lasts longer than the grace period, or when the SuperAdmin asks for it, EpicStaff
-deletes the plugin's data in that organization. A SuperAdmin can also uninstall a plugin from the
+A SuperAdmin, or an organization's admin from the Store, adds a plugin to an organization, and
+can suspend it there and resume it; from the Store, suspending is called removing
+([Add plugins to an organization](../operator/organization-plugins.md)). When a suspension lasts
+longer than the grace period, or when a SuperAdmin asks for it, EpicStaff deletes the plugin's
+data in that organization. A SuperAdmin can also uninstall a plugin from the
 whole deployment, reinstall it within the grace period, upgrade it to a newer version, or delete
 it for good. This page explains the states a plugin goes through, what each step stops, keeps and
 deletes, and what plugin authors should do about it.
@@ -11,12 +13,12 @@ deletes, and what plugin authors should do about it.
 
 | State | Shown as | What it means |
 |---|---|---|
-| `granting` | Waiting for the plugin to start, then Installing… | The plugin was granted and its install hook has not finished. Its service account holds a key, so the hook can call EpicStaff, but people cannot open the plugin yet |
+| `granting` | Waiting for the plugin to start, then Installing… | The plugin was added to the organization and its install hook has not finished. Its service account holds a key, so the hook can call EpicStaff, but people cannot open the plugin yet |
 | `active` | Active | People with the plugin's View open it from the Apps list, and its backend acts in the organization |
-| `install_failed` | Install failed | The install hook failed. The SuperAdmin can retry it ("Retry install") |
+| `install_failed` | Install failed | The install hook failed. A SuperAdmin can retry it ("Retry install") |
 | `upgrading` | Upgrading… | The plugin is being upgraded, or is back on a new version and its upgrade hook has not finished in this organization. Its service account holds a key; people see that the plugin is being updated, and runs that use what it owns wait |
 | `upgrade_failed` | Upgrade failed | The upgrade hook failed in this organization after its automatic retries. People cannot use the plugin there until the SuperAdmin retries it ("Retry") or a newer version is approved |
-| `suspended` | Suspended, or Suspended (plugin uninstalled) | A SuperAdmin suspended the plugin in this organization, or uninstalled it from the deployment. Nothing it owns there runs, and its data is kept until the date shown |
+| `suspended` | Suspended, Removed by the organization, or Suspended (plugin uninstalled) | A SuperAdmin suspended the plugin in this organization, one of its admins removed it from the organization in the Store, or a SuperAdmin uninstalled it from the deployment. Nothing it owns there runs, and its data is kept until the date shown |
 | `purging` | Deleting data | The plugin's data in the organization is being deleted; the row goes once that is done |
 
 A plugin without an install hook is `active` as soon as it is granted. The plugin's other
@@ -66,7 +68,7 @@ Runs that use only the organization's own resources are never refused.
 
 ## The preview
 
-"Suspend…" opens a preview before anything happens. It lists what the plugin owns in the
+"Suspend…", and "Remove from organization" in the Store, open a preview before anything happens. It lists what the plugin owns in the
 organization, the organization's flows that will stop (the ones that use something the plugin
 owns), the plugin's own flows, the running sessions that will be stopped, the triggers that
 will be refused, the realtime agents and voice channels that will be refused, the default-model
@@ -97,21 +99,37 @@ leaving its allow-list ([Call the internet from your backend](../how-to/outbound
 
 ## Resume
 
+A grant remembers why it was suspended, and that decides who may resume it:
+
+- **Removed by the organization** (cause `organization`): one of the organization's admins
+  removed it from the Store. The organization's admins add it back from the Store; a SuperAdmin
+  can resume it too.
+- **Suspended** (cause `grant`): a SuperAdmin suspended it, in the Grants table or by removing it
+  from the Store. Only a SuperAdmin resumes it; the organization's admins are refused with `409 grant_suspended_by_superadmin`, so a
+  SuperAdmin's suspension holds until a SuperAdmin lifts it.
+- **Suspended (plugin uninstalled)** (cause `uninstall`): only reinstalling the plugin resumes it.
+
+An organization's admin who adds a plugin back passes the same [access
+ceiling](../operator/organization-plugins.md#the-access-ceiling) as when adding it, against the
+version installed now: the plugin's backend gets its keys again, with its declared access.
+
 "Resume" makes the grant `active` again, or `install_failed` if its install hook never
 succeeded. People see the plugin again after a reload, custom roles keep their actions, and
 runs work again. The old keys never work again: the plugin node's next credentials fetch,
 within seconds, mints new ones and the organization is back in the runtime file. Resuming
 calls no hook.
 
-Granting the plugin to the organization again is not possible while it is suspended
-(409 `plugin_already_granted`): resume it instead.
+Granting the plugin to the organization again, or adding it from the Store, is not possible
+while it is suspended (409 `plugin_already_granted`): resume it instead.
 
 ## Data kept until
 
 A suspended plugin's data in the organization (its flows, files, secrets, configurations and
 everything else it created there) is kept until the date the grants table shows as "Data kept
-until": the day of the suspension plus `PLUGINS_GRACE_PERIOD_DAYS` (30 by default). Resuming
-before then restores everything.
+until", and the Store as "Removed — data kept until": the day of the suspension plus
+`PLUGINS_GRACE_PERIOD_DAYS` (30 by default). Resuming before then restores everything. Every
+cause but an uninstall counts down to this date; an uninstalled plugin's grants follow the
+plugin's own date ([Uninstall and reinstall](#uninstall-and-reinstall)).
 
 ## When the grace period ends
 
@@ -142,7 +160,8 @@ suspended. The plugin can then be granted to the organization again, as a new gr
 
 ## Delete data now
 
-"Delete data…" on a grant deletes the plugin's data in that organization at once, in any state
+Only a SuperAdmin deletes data now; an organization's admin removes the plugin and waits for the
+grace period. "Delete data…" on a grant deletes the plugin's data in that organization at once, in any state
 but "Deleting data", and is refused while the plugin itself is being deleted, which deletes
 every organization's data anyway. It first shows what goes: what the plugin owns there, the organization's
 flows that use it (they keep working without those parts), the plugin's own flows, the running
@@ -174,8 +193,8 @@ suspended. When the date passes, the plugin is deleted.
 
 ## Deleting a plugin
 
-"Delete permanently…" deletes a plugin for good, from any state but uploaded, in maintenance or
-already deleting. It asks for the phrase `purge-<plugin id>`. EpicStaff then:
+"Delete permanently…" deletes a plugin for good, from any state but uploaded or already deleting,
+and not while a restore of its database runs. It asks for the phrase `purge-<plugin id>`. EpicStaff then:
 
 1. deletes every organization's data, as when a grace period ends, the plugin's organization
    removed hook included;

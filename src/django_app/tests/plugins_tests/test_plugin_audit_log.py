@@ -4,6 +4,7 @@ import hashlib
 
 import jwt
 import pytest
+from plugins.audit import GrantChannel
 from plugins.databases.database_records import app_password_of
 from plugins.exceptions import NoPluginDatabaseServerError, UntrustedNotAcknowledgedError
 from plugins.lifecycle.grant_service import PluginGrantService
@@ -114,14 +115,19 @@ def test_a_rejection_logs_the_package_taken_before_its_row_was_deleted(installat
     assert digest == f"PluginInstallationService.reject package={package.pk} sha256={hashlib.sha256(data).hexdigest()}"
 
 
-def test_a_grant_logs_the_plugin_and_the_organization(running_plugin, superadmin, acme, log_messages):
+def test_a_grant_logs_the_plugin_the_organization_and_where_it_was_made(
+    running_plugin, superadmin, acme, beta, log_messages
+):
     running_plugin()
 
     grant = PluginGrantService().grant("weather", acme.id, superadmin)
+    from_store = PluginGrantService().grant("weather", beta.id, superadmin, via=GrantChannel.ORGANIZATION)
 
     assert _lines(log_messages, "PluginGrantService.grant") == [
         f"PluginGrantService.grant {_actor(superadmin)} plugin=weather grant={grant.pk} "
-        f"org={acme.id} org_name='{acme.name}'"
+        f"org={acme.id} org_name='{acme.name}' via=admin",
+        f"PluginGrantService.grant {_actor(superadmin)} plugin=weather grant={from_store.pk} "
+        f"org={beta.id} org_name='{beta.name}' via=organization",
     ]
 
 
