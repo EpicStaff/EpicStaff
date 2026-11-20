@@ -1,6 +1,17 @@
 import { DatePipe, DOCUMENT } from '@angular/common';
 import { HttpErrorResponse, HttpStatusCode } from '@angular/common/http';
-import { Component, computed, DestroyRef, inject, input, signal } from '@angular/core';
+import {
+    Component,
+    computed,
+    DestroyRef,
+    effect,
+    ElementRef,
+    inject,
+    input,
+    signal,
+    untracked,
+    viewChild,
+} from '@angular/core';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { Router, RouterLink } from '@angular/router';
 import {
@@ -25,10 +36,17 @@ import { PluginLifecycleBannerComponent } from '../../components/plugin-lifecycl
 import { PluginLimitsFormComponent } from '../../components/plugin-limits-form/plugin-limits-form.component';
 import { PluginReviewDialogResult } from '../../components/plugin-review-dialog/plugin-review-dialog.component';
 import { PluginReviewPanelComponent } from '../../components/plugin-review-panel/plugin-review-panel.component';
+import { PluginRevocationBannerComponent } from '../../components/plugin-revocation-banner/plugin-revocation-banner.component';
 import { PluginRuntimePanelComponent } from '../../components/plugin-runtime-panel/plugin-runtime-panel.component';
 import { PluginSettingsFormComponent } from '../../components/plugin-settings-form/plugin-settings-form.component';
 import { MARKET_SOURCES_URL, PLUGIN_STORE_URL } from '../../constants/plugin-store.constants';
-import { PluginDetail, PluginLifecycleAction, PluginMarketUpdate } from '../../models/plugin-admin.model';
+import {
+    PluginDetail,
+    PluginLifecycleAction,
+    PluginMarketUpdate,
+    PluginUpgrade,
+    PluginUpgradeStage,
+} from '../../models/plugin-admin.model';
 import { PluginErrorView } from '../../models/plugin-error.model';
 import { PluginDialogsService } from '../../services/plugin-dialogs.service';
 import { PluginStoreApiService } from '../../services/plugin-store-api.service';
@@ -36,6 +54,7 @@ import { PluginsAdminStorageService } from '../../services/plugins-admin-storage
 import {
     PLUGIN_LIFECYCLE_ACTION_LABELS,
     PLUGIN_STATE_LABELS,
+    pluginAutomaticUpdateBlockerLabel,
     pluginLifecycleActionLabel,
     pluginStateTone,
     pluginTrustBadgeTone,
@@ -74,6 +93,19 @@ interface MarketUpdateBlock {
     text: string;
 }
 
+/**
+ * What a source that updates automatically did or will do with the offered version: install it on a coming sync, hold
+ * it for review (with what it asks for), or say that it failed.
+ */
+interface AutomaticUpdateNote {
+    tone: 'scheduled' | 'held' | 'failed';
+    text: string;
+    /** A second sentence; `null` when there is none. */
+    detail: string | null;
+    /** The labels of what the version asks for that held it; empty unless held. */
+    reasons: string[];
+}
+
 /** The newer version the plugin's bound market source offers, and whether it can be reviewed now. */
 interface MarketUpdateOffer {
     update: PluginMarketUpdate;
@@ -81,7 +113,19 @@ interface MarketUpdateOffer {
     sourceName: string;
     /** `null` when "Review update" can run. */
     block: MarketUpdateBlock | null;
+    /** `null` for a source whose updates are manual. */
+    automatic: AutomaticUpdateNote | null;
 }
+
+/** How the last, closed upgrade ended; an open stage only in case the server sends one. */
+const UPGRADE_OUTCOME_LABELS: Readonly<Record<PluginUpgradeStage, string>> = {
+    preparing: 'Preparing',
+    maintenance: 'In maintenance',
+    migrating: 'Migrating',
+    done: 'Upgraded',
+    cancelled: 'Cancelled',
+    abandoned: 'Abandoned',
+};
 
 const LIFECYCLE_ACTION_BUTTON_TYPES: Readonly<Record<PluginLifecycleAction, LifecycleActionButton['type']>> = {
     uninstall: 'outline-danger',
@@ -100,10 +144,16 @@ const LIFECYCLE_ACTION_BUTTON_TYPES: Readonly<Record<PluginLifecycleAction, Life
  * runtime; while the deployment runs in plugin development mode, its Development tab. A plugin installed from a market
  * source names that source in the header, also after the source was removed, when it can no longer be updated.
  *
+ * While the market has revoked the version the plugin runs, a warning that cannot be dismissed says so; its actions
+ * are the page's own: Review update, the grants table (where the plugin is suspended per organization) and Uninstall
+ * when the plugin allows it.
+ *
  * When the plugin's own source offers a newer version, a banner names it with "Review update": it downloads that
  * version from the source, as the Store's Install does, and opens its upgrade review; nothing changes until the review
  * is approved. The button waits, saying why, while another version waits for review, while an upgrade is under way
- * (not once it failed) and while the source's index has expired. No other source is ever offered.
+ * (not once it failed) and while the source's index has expired. No other source is ever offered. For a source that
+ * updates automatically, the banner also says whether a coming sync installs the version (as the server decides), it
+ * needs review (and what it asks for) or it failed to install automatically.
  *
  * The header's buttons are exactly the plugin's `allowed_actions`: "Uninstall…" and "Delete permanently…" open their
  * previews, "Upgrade to <version>…" the pending package's review, "Restore backup…" the Runtime tab's backups;
@@ -130,6 +180,7 @@ const LIFECYCLE_ACTION_BUTTON_TYPES: Readonly<Record<PluginLifecycleAction, Life
         PluginLifecycleBannerComponent,
         PluginLimitsFormComponent,
         PluginReviewPanelComponent,
+        PluginRevocationBannerComponent,
         PluginRuntimePanelComponent,
         PluginSettingsFormComponent,
         RouterLink,
@@ -141,6 +192,9 @@ const LIFECYCLE_ACTION_BUTTON_TYPES: Readonly<Record<PluginLifecycleAction, Life
 export class PluginAdminDetailPageComponent {
     /** The route param. */
     readonly identifier = input.required<string>();
+
+    /** The grants table, while the Organizations tab is open. */
+    private readonly grantsTable = viewChild('grantsTable', { read: ElementRef<HTMLElement> });
 
     protected readonly plugin = signal<PluginDetail | null>(null);
     /** The current package has a backend, or the open upgrade gives the plugin its first one. */
@@ -167,6 +221,11 @@ export class PluginAdminDetailPageComponent {
      * click. Picking a tab resets it.
      */
     protected readonly revealBackups = signal(0);
+    /**
+     * Bumped by each "Suspend in organizations" of the revocation warning, which opens the Organizations tab and brings
+     * the grants table into view, again on every click. Picking a tab resets it.
+     */
+    private readonly revealGrants = signal(0);
     /** A header action is under way; the header's buttons wait. */
     protected readonly isActing = signal(false);
     protected readonly stateLabel = computed(() => {
@@ -186,6 +245,7 @@ export class PluginAdminDetailPageComponent {
         return plugin ? pluginTrustBadgeTone(plugin.trust) : 'neutral';
     });
     protected readonly canGrant = computed(() => this.plugin()?.state === 'running');
+    protected readonly canUninstall = computed(() => this.plugin()?.allowed_actions.includes('uninstall') === true);
     /** The plugin's allowed actions as buttons, in the server's order; an action this page does not know is left out. */
     protected readonly actionButtons = computed<LifecycleActionButton[]>(() => {
         const plugin = this.plugin();
@@ -212,6 +272,15 @@ export class PluginAdminDetailPageComponent {
     );
     private readonly reloads = signal(0);
     private readonly request = computed(() => ({ identifier: this.identifier(), reload: this.reloads() }));
+
+    private readonly revealGrantsEffect = effect(() => {
+        const table = this.grantsTable()?.nativeElement;
+        if (!table || this.revealGrants() === 0) return;
+        untracked(() => {
+            table.scrollIntoView({ block: 'start', behavior: 'smooth' });
+            table.focus({ preventScroll: true });
+        });
+    });
 
     protected readonly listRoute = PLUGINS_LIST_ROUTE;
     protected readonly marketSourcesRoute = MARKET_SOURCES_URL;
@@ -279,6 +348,18 @@ export class PluginAdminDetailPageComponent {
     protected selectTab(tab: PluginDetailTab): void {
         this.selectedTab.set(tab);
         this.revealBackups.set(0);
+        this.revealGrants.set(0);
+    }
+
+    /** The plugin is suspended per organization, in the grants table: it opens the tab and brings the table into view. */
+    protected showOrganizations(): void {
+        this.selectedTab.set('organizations');
+        this.revealGrants.update((count) => count + 1);
+    }
+
+    /** "Upgraded", "Cancelled" or "Abandoned". */
+    protected upgradeOutcomeLabel(upgrade: PluginUpgrade): string {
+        return UPGRADE_OUTCOME_LABELS[upgrade.stage];
     }
 
     /**
@@ -527,7 +608,51 @@ function marketUpdateOffer(plugin: PluginDetail | null): MarketUpdateOffer | nul
     const source = plugin?.market_source;
     if (!plugin || !update || !source || source.id === null) return null;
     const sourceName = source.name ?? source.url;
-    return { update, sourceId: source.id, sourceName, block: marketUpdateBlock(plugin, update, sourceName) };
+    return {
+        update,
+        sourceId: source.id,
+        sourceName,
+        block: marketUpdateBlock(plugin, update, sourceName),
+        automatic: automaticUpdateNote(update),
+    };
+}
+
+/**
+ * What an automatic source did with the offered version, or that a coming sync installs it (the server's
+ * `will_install_automatically`); `null` for a manual source, and while no sync installs it by itself (an expired
+ * index, a package waiting for review, an open upgrade, a plugin not running), when the banner reads as for a manual
+ * source.
+ */
+function automaticUpdateNote(update: PluginMarketUpdate): AutomaticUpdateNote | null {
+    const attempt = update.automatic;
+    if (attempt?.outcome === 'held') {
+        return {
+            tone: 'held',
+            text:
+                attempt.reasons.length > 0
+                    ? 'Needs review: it was not installed automatically because of:'
+                    : 'Needs review: it was not installed automatically.',
+            detail: null,
+            reasons: attempt.reasons.map((reason) => pluginAutomaticUpdateBlockerLabel(reason)),
+        };
+    }
+    if (attempt?.outcome === 'failed') {
+        return {
+            tone: 'failed',
+            text: attempt.message
+                ? `Automatic update to ${update.version} failed: ${attempt.message}`
+                : `Automatic update to ${update.version} failed.`,
+            detail: 'It is not tried again automatically. Review the update to install it yourself.',
+            reasons: [],
+        };
+    }
+    if (!update.will_install_automatically) return null;
+    return {
+        tone: 'scheduled',
+        text: 'Installs automatically on a coming sync if it asks for nothing new.',
+        detail: null,
+        reasons: [],
+    };
 }
 
 /** The first reason the update cannot be reviewed now, in the order the SuperAdmin can resolve them. */

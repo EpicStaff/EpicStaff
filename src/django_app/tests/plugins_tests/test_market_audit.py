@@ -1,5 +1,6 @@
 """Every market source decision is logged with the acting SuperAdmin, the URL and the key's fingerprint."""
 
+import copy
 import json
 
 import httpx
@@ -7,14 +8,22 @@ import pytest
 from loguru import logger as loguru_logger
 from utils.logger import truncate_filter
 
+from plugins.models import PluginRevocationNotice
+
 from tests.plugins_tests.market_helpers import (  # noqa: F401
     MARKET_URL,
+    REVOCATION_REASON,
     MarketServer,
+    install_and_approve,
     market,
     market_key,
     market_server,
+    revoke_and_sync,
     run_sync,
+    smtp_relay,
+    superadmins,
 )
+from tests.plugins_tests.package_builder import SETTINGS_PERMISSIONS, sample_manifest
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("plugins_enabled")]
 
@@ -236,7 +245,7 @@ def test_an_install_names_the_superadmin_the_source_the_index_and_the_package_th
     lines = _lines(log_messages, "plugins.market.installed")
     assert lines == [
         f"plugins.market.installed {_actor(superadmin_user)} source={weather_listed} plugin=weather version=0.1.0 "
-        f"upgrade_from=none package={review['id']} index_sequence={sequence}",
+        f"upgrade_from=none package={review['id']} index_sequence={sequence} trigger=manual",
         f"plugins.market.installed package={review['id']} sha256={review['sha256']}",
         f"plugins.market.installed package={review['id']} url={MARKET_URL}packages/weather/0.1.0.esplugin",
     ]
@@ -302,7 +311,7 @@ def test_an_update_names_the_version_it_upgrades_and_a_refused_one_its_code(
     installed = _lines(log_messages, f"plugins.market.installed {_actor(superadmin_user)}")
     assert installed[-1] == (
         f"plugins.market.installed {_actor(superadmin_user)} source={weather_listed} plugin=weather version=0.2.0 "
-        f"upgrade_from=0.1.0 package={update['id']} index_sequence={sequence}"
+        f"upgrade_from=0.1.0 package={update['id']} index_sequence={sequence} trigger=manual"
     )
     assert len(installed[-1]) <= MAX_MESSAGE_LENGTH
     assert _lines(log_messages, "plugins.market.install_refused") == [
@@ -311,3 +320,55 @@ def test_an_update_names_the_version_it_upgrades_and_a_refused_one_its_code(
         f"plugins.market.install_refused source={weather_listed} plugin='weather' code=plugin_version_not_newer "
         "message=0.1.0 is not newer than the installed 0.1.0",
     ]
+
+
+# ---- revocations and automatic updates ----
+
+
+@pytest.mark.usefixtures("package_store", "spa_root")
+def test_a_revocation_is_logged_when_found_emailed_and_withdrawn_without_its_reason_or_an_address(
+    superadmin_client, weather_listed, market, smtp_relay, superadmins, log_messages, django_capture_on_commit_callbacks
+):
+    install_and_approve(superadmin_client, weather_listed, "0.1.0", django_capture_on_commit_callbacks)
+    log_messages.clear()
+
+    revoke_and_sync(market, weather_listed, "weather", ["0.1.0"])
+    market.republish("revocations", lambda document: document["revocations"].clear())
+    run_sync(weather_listed)
+
+    notice = PluginRevocationNotice.objects.get()
+    lines = [
+        *_lines(log_messages, "plugins.market.revocation_found"),
+        *_lines(log_messages, "plugins.market.revocation_alert"),
+        *_lines(log_messages, "plugins.market.revocation_withdrawn"),
+    ]
+    assert lines == [
+        f"plugins.market.revocation_found source={weather_listed} plugin=weather version=0.1.0 notice={notice.pk}",
+        f"plugins.market.revocation_alert source={weather_listed} notices=1 recipients=2 sent=true",
+        f"plugins.market.revocation_withdrawn source={weather_listed} plugin=weather version=0.1.0",
+    ]
+    everything = "\n".join(log_messages)
+    assert REVOCATION_REASON not in everything
+    assert not [address for address in superadmins if address in everything]
+
+
+@pytest.mark.usefixtures("package_store", "spa_root")
+def test_a_held_automatic_update_is_logged_as_the_system_with_its_reasons(
+    superadmin_client, weather_listed, market, log_messages, django_capture_on_commit_callbacks
+):
+    install_and_approve(superadmin_client, weather_listed, "0.1.0", django_capture_on_commit_callbacks)
+    superadmin_client.patch(f"{SOURCES_URL}{weather_listed}/", {"update_policy": "automatic"}, format="json")
+    market.publish(manifest=sample_manifest(version="0.1.1", user_permissions=copy.deepcopy(SETTINGS_PERMISSIONS)))
+    log_messages.clear()
+
+    with django_capture_on_commit_callbacks(execute=True):
+        run_sync(weather_listed)
+
+    [held] = _lines(log_messages, "plugins.market.automatic_update")
+    assert held == (
+        f"plugins.market.automatic_update actor=system (id None) source={weather_listed} plugin=weather "
+        "version=0.1.1 outcome=held reasons=user_permissions automatic=true"
+    )
+    assert len(held) <= MAX_MESSAGE_LENGTH
+    [rejected] = _lines(log_messages, "PluginInstallationService.reject actor=")
+    assert rejected.startswith("PluginInstallationService.reject actor=system (id None) ")

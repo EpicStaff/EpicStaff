@@ -8,6 +8,7 @@ EpicStaff cannot read, as a market's own tools must.
 
 import hashlib
 import json
+import smtplib
 from collections.abc import Callable
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from unittest.mock import patch
 import fakeredis
 import httpx
 import pytest
+from django.core.mail.backends.base import BaseEmailBackend
 from django.utils import timezone
 from epicstaff_plugin import market_folder
 from epicstaff_plugin.contracts.market import MARKET_FILES, MarketFileKind
@@ -248,9 +250,13 @@ def run_sync(source_id: int, requested_by: int | None = None, job: MarketSyncJob
     (job or MarketSyncJob()).run(source_id, requested_by=requested_by)
 
 
+REVOKED_AT = "2026-11-01T12:00:00Z"
+REVOCATION_REASON = "A flaw lets it read other organizations' data."
+
+
 def revoke(
-    plugin_id: str, versions: list[str] | str, reason: str = "A flaw lets it read other organizations' data.",
-    replacement_version: str | None = None,
+    plugin_id: str, versions: list[str] | str, reason: str = REVOCATION_REASON,
+    replacement_version: str | None = None, revoked_at: str = REVOKED_AT,
 ) -> Callable[[dict], None]:
     """A change for `MarketFolder.republish("revocations", ...)` that withdraws `versions` (or `"*"`)."""
 
@@ -259,7 +265,7 @@ def revoke(
             "plugin_id": plugin_id,
             "versions": versions,
             "reason": reason,
-            "revoked_at": "2026-11-01T12:00:00Z",
+            "revoked_at": revoked_at,
         }
         if replacement_version is not None:
             revocation["replacement_version"] = replacement_version
@@ -320,3 +326,74 @@ def market_server(market, monkeypatch) -> MarketServer:
     server = MarketServer(market)
     monkeypatch.setattr("plugins.market.market_fetcher.market_transport", server.transport)
     return server
+
+
+SOURCES_URL = "/api/admin/plugin-market-sources/"
+STORE_INSTALL_URL = "/api/admin/plugin-store/install/"
+PACKAGES_URL = "/api/admin/plugins/packages/"
+
+
+def add_source(client, market_key: SecretKey, url: str = MARKET_URL) -> int:
+    """Add the market at `url` as a source through the API, as a SuperAdmin; its id."""
+    response = client.post(SOURCES_URL, {"url": url, "public_key": market_key.public_key.to_text()}, format="json")
+    assert response.status_code == 201, response.content
+    return response.json()["id"]
+
+
+def install_and_approve(client, source_id: int, version: str, capture, plugin_identifier: str = "weather") -> dict:
+    """Install `version` of the plugin from the source through the Store and approve it (an upgrade
+    when it is installed, acknowledging any new access), as a SuperAdmin; the plugin's detail."""
+    review = client.post(
+        STORE_INSTALL_URL,
+        {"source_id": source_id, "plugin_identifier": plugin_identifier, "version": version},
+        format="json",
+    )
+    assert review.status_code == 201, review.content
+    upgrade_review = review.json()["upgrade"]
+    with capture(execute=True):
+        response = client.post(
+            f"{PACKAGES_URL}{review.json()['id']}/approve/",
+            {
+                "reviewed_against_package_id": upgrade_review["baseline_package_id"] if upgrade_review else None,
+                "access_growth_acknowledged": True,
+            },
+            format="json",
+        )
+    assert response.status_code in (200, 202), response.content
+    return response.json()
+
+
+def revoke_and_sync(market: MarketFolder, source_id: int, plugin_id: str, versions: list[str] | str, **revocation) -> None:
+    """Publish a revocation of `versions` of the plugin, as a market operator would, then sync the
+    source in this process as the worker does; `revocation` as `revoke` takes it."""
+    market.republish("revocations", revoke(plugin_id, versions, **revocation))
+    run_sync(source_id)
+    assert MarketSource.objects.get(pk=source_id).sync_status == "ok"
+
+
+class FailingBackend(BaseEmailBackend):
+    """A relay that refuses every message."""
+
+    def send_messages(self, email_messages):
+        raise smtplib.SMTPRecipientsRefused({"refused@example.com": (550, b"no such user")})
+
+
+FAILING_EMAIL_BACKEND = "tests.plugins_tests.market_helpers.FailingBackend"
+
+
+@pytest.fixture
+def smtp_relay(settings):
+    """A configured relay (DJANGO_EMAIL_HOST set), delivering into `mail.outbox`."""
+    settings.EMAIL_HOST = "smtp.example"
+    settings.EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+    return settings
+
+
+@pytest.fixture
+def superadmins(superadmin_user, superadmin, django_user_model):
+    """Two active Superadmins with an address, one inactive, one without an address, a member."""
+    django_user_model.objects.create_user(email="retired@example.com", password="x" * 16, is_superadmin=True, is_active=False)
+    no_address = django_user_model.objects.create_user(email="no-address@example.com", password="x" * 16, is_superadmin=True)
+    django_user_model.objects.filter(pk=no_address.pk).update(email="")
+    django_user_model.objects.create_user(email="member@example.com", password="x" * 16)
+    return {superadmin_user.email, superadmin.email}

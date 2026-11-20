@@ -101,7 +101,8 @@ class ActivityRecorder:
             logger.exception("Could not record a plugin service account's upload as activity")
 
     def package_approved(self, actor, *, identifier: str, version: str, trust: str) -> None:
-        _superadmin_event(
+        """Record a first install's approval; `actor` None is the platform."""
+        _actor_event(
             actor,
             identifier,
             None,
@@ -293,20 +294,22 @@ class ActivityRecorder:
         access_growth_acknowledged: bool,
         untrusted_acknowledged: bool,
         replaced_version: str | None,
+        automatic: bool = False,
+        market_source: str | None = None,
     ) -> None:
-        _superadmin_event(
-            actor,
-            identifier,
-            None,
-            ActivityAction.PLUGIN_UPGRADE_STARTED,
-            {
-                "from_version": from_version,
-                "to_version": to_version,
-                "access_growth_acknowledged": access_growth_acknowledged,
-                "untrusted_acknowledged": untrusted_acknowledged,
-                "replaced_version": replaced_version,
-            },
-        )
+        """Record an upgrade's start; `actor` None is the platform. An upgrade the market sync
+        started by itself (`automatic`) also names its market (`market_source`)."""
+        detail = {
+            "from_version": from_version,
+            "to_version": to_version,
+            "access_growth_acknowledged": access_growth_acknowledged,
+            "untrusted_acknowledged": untrusted_acknowledged,
+            "replaced_version": replaced_version,
+            "automatic": automatic,
+        }
+        if automatic:
+            detail["market_source"] = market_source
+        _actor_event(actor, identifier, None, ActivityAction.PLUGIN_UPGRADE_STARTED, detail)
 
     def plugin_maintenance_started(
         self, identifier: str, to_version: str, organizations: int
@@ -336,7 +339,8 @@ class ActivityRecorder:
         )
 
     def plugin_upgrade_cancelled(self, actor, identifier: str, to_version: str, stage: str) -> None:
-        _superadmin_event(
+        """Record a cancel; `actor` None is the platform undoing its own failed upgrade."""
+        _actor_event(
             actor,
             identifier,
             None,

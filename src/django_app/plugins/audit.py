@@ -8,6 +8,7 @@ lines of their own the same way. Nothing secret and no file content is ever logg
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from enum import StrEnum
 
 from epicstaff_plugin.signing import PublicKey
 from utils.logger import logger
@@ -426,16 +427,24 @@ def log_housekeeping(counts: dict[str, int]) -> None:
 
 
 def log_upgrade_started(
-    actor, *, identifier: str, from_version: str, to_version: str, replaced: str | None
+    actor,
+    *,
+    identifier: str,
+    from_version: str,
+    to_version: str,
+    replaced: str | None,
+    automatic: bool,
 ) -> None:
+    """Log an upgrade's start; `automatic` when the market sync started it by itself."""
     logger.info(
         "plugins.upgrade.started actor={actor} plugin={identifier} from={from_version} "
-        "to={to_version} replaced={replaced}",
+        "to={to_version} replaced={replaced} automatic={automatic}",
         actor=actor_label(actor),
         identifier=identifier,
         from_version=from_version,
         to_version=to_version,
         replaced=replaced or "none",
+        automatic=str(automatic).lower(),
     )
 
 
@@ -730,14 +739,16 @@ def log_market_install(
     sha256: str,
     url: str,
     upgrade_from: str | None,
+    trigger: str,
 ) -> None:
     """Log a package downloaded from a market source and put up for review: who, from which
-    source and index, which package, and the installed version it would upgrade (`none` for a
-    first install); then its SHA-256, then the URL it was downloaded from."""
+    source and index, which package, the installed version it would upgrade (`none` for a
+    first install), and whether a Superadmin asked for it (`manual`) or the sync updates the
+    plugin by itself (`automatic`); then its SHA-256, then the URL it was downloaded from."""
     logger.info(
         "plugins.market.installed actor={actor} source={source_id} plugin={plugin} "
         "version={version} upgrade_from={upgrade_from} package={package_id} "
-        "index_sequence={index_sequence}",
+        "index_sequence={index_sequence} trigger={trigger}",
         actor=actor_label(actor),
         source_id=source_id,
         plugin=plugin,
@@ -745,6 +756,7 @@ def log_market_install(
         upgrade_from=upgrade_from or "none",
         package_id=package_id,
         index_sequence=index_sequence,
+        trigger=trigger,
     )
     logger.info(
         "plugins.market.installed package={package_id} sha256={sha256}",
@@ -778,6 +790,114 @@ def log_market_install_refused(
         plugin=plugin,
         code=code,
         message=message,
+    )
+
+
+def log_market_revocation_found(
+    *, source_id: int, plugin: str, version: str, notice_id: int
+) -> None:
+    """Log a revocation of the version an installed plugin runs, found (or renewed) by a sync.
+
+    Never the reason: it is the market's text, kept on the notice.
+    """
+    logger.warning(
+        "plugins.market.revocation_found source={source_id} plugin={plugin} version={version} "
+        "notice={notice_id}",
+        source_id=source_id,
+        plugin=plugin,
+        version=version,
+        notice_id=notice_id,
+    )
+
+
+def log_market_revocation_withdrawn(*, source_id: int, plugin: str, version: str) -> None:
+    """Log a revocation the market dropped while the plugin still runs the version."""
+    logger.info(
+        "plugins.market.revocation_withdrawn source={source_id} plugin={plugin} version={version}",
+        source_id=source_id,
+        plugin=plugin,
+        version=version,
+    )
+
+
+def log_market_revocation_alert(
+    *, source_id: int, notices: int, recipients: int, sent: bool
+) -> None:
+    """Log the revoked-plugin email of one sync: how many notices it named and how many
+    Superadmins it went to, never who."""
+    logger.info(
+        "plugins.market.revocation_alert source={source_id} notices={notices} "
+        "recipients={recipients} sent={sent}",
+        source_id=source_id,
+        notices=notices,
+        recipients=recipients,
+        sent=str(sent).lower(),
+    )
+
+
+def log_market_update_policy_changed(actor, *, source_id: int, policy: str, previous: str) -> None:
+    logger.info(
+        "plugins.market.update_policy_changed actor={actor} source={source_id} policy={policy} "
+        "was={previous}",
+        actor=actor_label(actor),
+        source_id=source_id,
+        policy=policy,
+        previous=previous,
+    )
+
+
+class AutomaticUpdateLogOutcome(StrEnum):
+    """What the system did about a release by itself, as `log_market_automatic_update` says it.
+
+    `held` and `failed` are also recorded (`AutomaticUpdateOutcome`); the others only logged.
+    """
+
+    STARTED = "started"
+    HELD = "held"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    SKIPPED = "skipped"
+
+
+def log_market_automatic_update(
+    *,
+    source_id: int | None,
+    plugin: str,
+    version: str,
+    outcome: AutomaticUpdateLogOutcome,
+    reasons: Iterable[str] = (),
+    code: str | None = None,
+) -> None:
+    """Log what the system did about a release of a plugin's bound source by itself: `started`
+    the upgrade, `held` it for review (`reasons`, the blocker codes), `failed` (`code`, the
+    refusal's API code or `unexpected`), `cancelled` its own failed upgrade, or `skipped` it
+    because a person took over. Always as the system, `automatic=true`."""
+    details = f" reasons={','.join(reasons)}" if outcome == AutomaticUpdateLogOutcome.HELD else ""
+    if code is not None:
+        details += f" code={code}"
+    warning = outcome in (AutomaticUpdateLogOutcome.FAILED, AutomaticUpdateLogOutcome.CANCELLED)
+    logger.log(
+        "WARNING" if warning else "INFO",
+        "plugins.market.automatic_update actor={actor} source={source_id} plugin={plugin} "
+        "version={version} outcome={outcome}{details} automatic=true",
+        actor=actor_label(None),
+        source_id=source_id if source_id is not None else "none",
+        plugin=plugin,
+        version=version,
+        outcome=str(outcome),
+        details=details,
+    )
+
+
+def log_market_automatic_update_alert(*, attempts: int, recipients: int, sent: bool) -> None:
+    """Log one email about failed automatic updates: how many it named and how many Superadmins
+    it went to, never who."""
+    logger.info(
+        "plugins.market.automatic_update_alert attempts={attempts} recipients={recipients} "
+        "sent={sent}",
+        attempts=attempts,
+        recipients=recipients,
+        sent=str(sent).lower(),
     )
 
 

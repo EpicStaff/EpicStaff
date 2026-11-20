@@ -3,6 +3,7 @@ import { daysUntil } from '@shared/utils';
 
 import {
     PluginAction,
+    PluginAutomaticUpdateBlocker,
     PluginBackup,
     PluginBackupReason,
     PluginGrant,
@@ -10,6 +11,7 @@ import {
     PluginGrantState,
     PluginHookJobState,
     PluginLifecycleAction,
+    PluginMarketUpdate,
     PluginOrgRemovedJob,
     PluginOrgRemovedJobAction,
     PluginPendingPackage,
@@ -139,6 +141,52 @@ export function pluginUpgradeBadge(
     if (upgrade.stage === 'preparing') return { label: `Preparing ${upgrade.to_version}`, tone: 'neutral' };
     if (plugin.state === 'maintenance') return null;
     return { label: `Upgrading to ${upgrade.to_version}`, tone: 'neutral' };
+}
+
+/**
+ * The plugin list's badge for a newer version the bound market source offers: "Update available · 0.2.0"; for an
+ * automatic source also that a coming sync installs it (when the server says so), that it needs review (it asks for
+ * something new), or that the automatic update failed.
+ */
+export function pluginMarketUpdateBadge(update: PluginMarketUpdate): { label: string; tone: PluginBadgeTone } {
+    const available = `Update available · ${update.version}`;
+    const outcome = update.automatic?.outcome;
+    if (outcome === 'held') return { label: `${available} — needs review`, tone: 'warning' };
+    if (outcome === 'failed') return { label: `Automatic update to ${update.version} failed`, tone: 'danger' };
+    if (update.will_install_automatically) {
+        return { label: `${available} — installs automatically on a coming sync`, tone: 'success' };
+    }
+    return { label: available, tone: 'success' };
+}
+
+/** What a version asks for that kept it from updating automatically. */
+export const PLUGIN_AUTOMATIC_UPDATE_BLOCKER_LABELS: Readonly<Record<PluginAutomaticUpdateBlocker, string>> = {
+    access: 'New access',
+    outbound_hosts: 'New outbound hosts',
+    public_paths: 'New public addresses',
+    user_permissions: 'New user permissions',
+    user_permission_defaults: 'Permissions granted to more roles',
+    settings: 'New settings',
+    database: 'Adds a database',
+    backend: 'Adds a backend',
+    signer: 'Signer changed',
+    migrations: 'Database migrations',
+    upgrade_hook: 'Upgrade hook',
+    navigation: 'App menu changed',
+    name: 'Name changed',
+    description: 'Description changed',
+    publisher: 'Publisher changed',
+    icons: 'Icons changed',
+    texts: 'Texts reworded',
+};
+
+/** A blocker's label; a code this page does not know as the server sent it. */
+export function pluginAutomaticUpdateBlockerLabel(code: string): string {
+    return isAutomaticUpdateBlocker(code) ? PLUGIN_AUTOMATIC_UPDATE_BLOCKER_LABELS[code] : code;
+}
+
+function isAutomaticUpdateBlocker(code: string): code is PluginAutomaticUpdateBlocker {
+    return Object.hasOwn(PLUGIN_AUTOMATIC_UPDATE_BLOCKER_LABELS, code);
 }
 
 /** A sentence's first letter lower-cased, so a label can follow "while". */

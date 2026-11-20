@@ -215,8 +215,9 @@ organizations".
 A SuperAdmin upgrades a plugin by uploading a newer version and approving it. Uploading only puts
 the version up for review: the plugin keeps running the version it runs. The review shows the
 access the new version asks for that the running one does not, under "New access", which needs
-its own approval, and everything else it changes ([Compatibility and
-versioning](../reference/compatibility-and-versioning.md)). A plugin without a backend is
+its own approval, and everything else it changes, the name, icons, menu and texts EpicStaff
+shows for it included ([Compatibility and
+versioning](../reference/compatibility-and-versioning.md#what-needs-the-superadmins-approval)). A plugin without a backend is
 upgraded at once when the version is approved.
 
 **Preparing.** A plugin with a backend keeps running while its node downloads, checks and builds
@@ -245,7 +246,9 @@ is approved, which gives it a new try. Without an upgrade hook every organizatio
 once.
 
 **When an upgrade fails**, EpicStaff never rolls back by itself. The upgrade stays where it
-failed, and the SuperAdmin chooses:
+failed, and the SuperAdmin chooses (an upgrade EpicStaff started by itself, from a market source
+that updates automatically, is the exception: EpicStaff cancels it, see [Update
+policy](../operator/add-a-market-source.md#update-policy)):
 
 - **Retry**, for a passing error: the node runs the failed stage again.
 - **Upload a newer version**: it takes the failed version's place in the same upgrade, keeping

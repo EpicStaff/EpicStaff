@@ -75,7 +75,8 @@ export interface PluginActivityEvent {
      * `grant_purge_started` and `plugin_purge_started`: `reason`; the upgrade events: `from_version`, `to_version`
      * and the like; `development_target_set`: `backend_port` and `spa_port`; `development_target_cleared`:
      * `revoked_keys`; `development_runtime_file_issued`: `organizations` (a count); an `api_request` made with a
-     * development key: `development: true`.
+     * development key: `development: true`; what an automatic update from the market source did (by the platform):
+     * `automatic: true`.
      */
     detail: Record<string, PluginActivityDetailValue>;
 }

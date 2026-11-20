@@ -132,12 +132,36 @@
     }
 
     &__released,
-    &__blocked {
+    &__blocked,
+    &__automatic-detail {
         color: var(--color-text-secondary);
     }
 
     &__blocked {
         margin: 0;
+    }
+
+    // What a source that updates automatically did or will do with the version.
+    &__automatic {
+        margin: 0;
+        color: var(--color-text-secondary);
+
+        &--held {
+            color: var(--color-warning);
+        }
+
+        &--failed {
+            color: var(--color-status-error);
+        }
+    }
+
+    &__reasons {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin: 0;
+        padding: 0;
+        list-style: none;
     }
 }
 

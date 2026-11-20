@@ -14,7 +14,12 @@ from pydantic import TypeAdapter, ValidationError
 from rest_framework import serializers
 
 from plugins.market.market_sync_schedule import LOST_SYNC_AFTER
-from plugins.models import MarketFailureCode, MarketSyncActivity, MarketSyncStatus
+from plugins.models import (
+    MarketFailureCode,
+    MarketSyncActivity,
+    MarketSyncStatus,
+    MarketUpdatePolicy,
+)
 from plugins.models.market import MAX_STORED_SKIPPED_ENTRIES
 from plugins.serializers.common import UserRefSerializer
 
@@ -177,8 +182,19 @@ class MarketSourceSerializer(serializers.Serializer):
     listing_count = serializers.IntegerField(
         help_text="How many of the source's plugins the store shows: listed, with a stable version."
     )
+    update_policy = serializers.ChoiceField(
+        choices=MarketUpdatePolicy.choices,
+        help_text="`manual`: a newer release waits for a Superadmin's review. `automatic`: the "
+        "sync installs it when it brings nothing new to approve.",
+    )
     created_at = serializers.DateTimeField()
     created_by = UserRefSerializer(allow_null=True)
+
+
+class MarketSourceUpdateSerializer(serializers.Serializer):
+    """What a Superadmin may change on a source: its update policy, from the next sync on."""
+
+    update_policy = serializers.ChoiceField(choices=MarketUpdatePolicy.choices)
 
 
 _IDENTIFIER = TypeAdapter(Identifier)

@@ -6,6 +6,7 @@ from django.urls import resolve
 from plugins.activity.recorder import ActivityRecorder, url_path_pattern
 from plugins.identity.service_account_keys import ServiceAccountKeyService
 from plugins.identity.service_account_authentication import PluginServiceAccountAuthentication
+from plugins.lifecycle.upgrade_service import PluginUpgradeService
 from plugins.models import Plugin, PluginActivityEvent, PluginGrant
 from plugins.ownership.request_scope import PluginRequestScope
 from rest_framework.request import Request
@@ -123,6 +124,43 @@ def test_approving_a_package_is_a_deployment_wide_event(installation, superadmin
         superadmin.email,
     )
     assert event.detail == {"version": "0.2.0", "trust": "untrusted"}
+
+
+def _start_upgrade_as(installation, actor, superadmin, capture):
+    data = build_package(manifest=backend_manifest(version="0.3.0", access=WEATHER_ACCESS))
+    package = installation.upload(upload_file(data), len(data), superadmin)
+    with capture(execute=True):
+        installation.approve(
+            package.pk,
+            actor,
+            untrusted_acknowledged=True,
+            reviewed_against_package_id=Plugin.objects.get().current_package_id,
+        )
+
+
+def test_an_upgrade_the_platform_starts_is_a_platform_event(
+    weather, installation, superadmin, django_capture_on_commit_callbacks
+):
+    _start_upgrade_as(installation, None, superadmin, django_capture_on_commit_callbacks)
+
+    event = PluginActivityEvent.objects.get(action="plugin_upgrade_started")
+    assert (event.actor_kind, event.actor_user_id, event.actor_label) == ("platform", None, "Platform")
+    assert event.detail["automatic"] is False
+
+
+def test_an_upgrade_the_platform_cancels_is_a_platform_event(
+    weather, installation, superadmin, django_capture_on_commit_callbacks
+):
+    _start_upgrade_as(installation, superadmin, superadmin, django_capture_on_commit_callbacks)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        PluginUpgradeService().cancel("weather", None)
+
+    started = PluginActivityEvent.objects.get(action="plugin_upgrade_started")
+    assert (started.actor_kind, started.actor_user_id) == ("superadmin", superadmin.pk)
+    event = PluginActivityEvent.objects.get(action="plugin_upgrade_cancelled")
+    assert (event.actor_kind, event.actor_user_id, event.actor_label) == ("platform", None, "Platform")
+    assert event.detail == {"to_version": "0.3.0", "stage": "preparing"}
 
 
 def test_granting_is_an_event_of_the_organization(weather, superadmin_client, superadmin_user, beta):

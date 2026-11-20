@@ -270,5 +270,6 @@ def test_starting_records_the_activity_and_the_log(weather, newer, upgrade_of, l
         "access_growth_acknowledged": True,
         "untrusted_acknowledged": True,
         "replaced_version": None,
+        "automatic": False,
     }
     assert any(message.startswith("plugins.upgrade.started ") and "to=0.7.0" in message for message in log_messages)

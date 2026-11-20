@@ -20,6 +20,7 @@ from plugins.lifecycle.grant_service import PluginGrantService
 from plugins.lifecycle.hook_job_service import HookJobService
 from plugins.lifecycle.installation_service import PluginInstallationService, max_package_bytes
 from plugins.lifecycle.plugin_purge_service import PluginPurgeService
+from plugins.market.market_revocation_notices import revocation_notices_for
 from plugins.market.market_updates import market_updates_for
 from plugins.models import Plugin, PluginGrant, PluginPackage
 from plugins.models.plugin import MARKET_SOURCE_DETAIL_FIELDS
@@ -166,11 +167,11 @@ class PluginListView(APIView):
     @extend_schema(responses=PluginSummarySerializer(many=True))
     def get(self, request):
         plugins = list(Plugin.objects.with_summary().order_by(Lower("name"), "identifier"))
-        return Response(
-            PluginSummarySerializer(
-                plugins, many=True, context={"market_updates": market_updates_for(plugins)}
-            ).data
-        )
+        context = {
+            "market_updates": market_updates_for(plugins),
+            "market_revocations": revocation_notices_for(plugins),
+        }
+        return Response(PluginSummarySerializer(plugins, many=True, context=context).data)
 
 
 class PluginDetailView(APIView):

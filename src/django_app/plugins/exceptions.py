@@ -718,3 +718,17 @@ def _sentence(text: str) -> str:
     if "." not in first_word:
         text = text[:1].upper() + text[1:]
     return text if text.endswith(".") else f"{text}."
+
+
+class AutomaticUpdateSkippedError(Exception):
+    """An automatic update that must not go ahead because a person or the plugin's lifecycle
+    took over: the plugin is no longer installed, or a package of it waits for review.
+
+    Internal: only the market sync's automatic update meets it, and it records nothing (never
+    an API answer, so it has no code).
+    """
+
+
+class PackageAwaitingReviewError(AutomaticUpdateSkippedError):
+    """A package of the plugin is waiting for a Superadmin's review: an automatic update never
+    replaces it."""

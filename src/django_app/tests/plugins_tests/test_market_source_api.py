@@ -329,10 +329,12 @@ def test_the_list_and_the_detail_show_what_the_last_sync_skipped(superadmin_clie
 
 
 @pytest.mark.parametrize(
-    ("method", "suffix"), [("get", ""), ("delete", ""), ("post", "sync/")]
+    ("method", "suffix"), [("get", ""), ("delete", ""), ("post", "sync/"), ("patch", "")]
 )
 def test_an_unknown_source_is_not_found(superadmin_client, method, suffix):
-    response = getattr(superadmin_client, method)(f"{SOURCES_URL}999999/{suffix}")
+    response = getattr(superadmin_client, method)(
+        f"{SOURCES_URL}999999/{suffix}", {"update_policy": "automatic"}, format="json"
+    )
 
     assert response.status_code == 404
     assert response.json()["code"] == "market_source_not_found"
@@ -512,6 +514,46 @@ def test_adding_a_market_whose_files_go_over_the_check_s_limits_saves_nothing(
     assert (MarketSource.objects.count(), MarketSourceKey.objects.count()) == (0, 0)
 
 
+# ---- the update policy ----
+
+
+def test_a_new_source_waits_for_review_and_the_policy_shows_on_the_list_and_the_detail(
+    superadmin_client, market_server, market_key
+):
+    added = _add(superadmin_client, market_key.public_key.to_text()).json()
+
+    assert added["update_policy"] == "manual"
+    assert superadmin_client.get(SOURCES_URL).json()[0]["update_policy"] == "manual"
+
+
+@pytest.mark.parametrize("policy", ["automatic", "manual"])
+def test_setting_the_update_policy_answers_the_source_and_is_logged(
+    superadmin_client, superadmin_user, existing_source, log_messages, policy
+):
+    MarketSource.objects.filter(pk=existing_source).update(update_policy="automatic" if policy == "manual" else "manual")
+    previous = "automatic" if policy == "manual" else "manual"
+
+    response = superadmin_client.patch(f"{SOURCES_URL}{existing_source}/", {"update_policy": policy}, format="json")
+
+    assert response.status_code == 200, response.content
+    assert response.json() == superadmin_client.get(f"{SOURCES_URL}{existing_source}/").json()
+    assert response.json()["update_policy"] == policy
+    assert MarketSource.objects.get(pk=existing_source).update_policy == policy
+    assert [line for line in log_messages if line.startswith("plugins.market.update_policy_changed")] == [
+        f"plugins.market.update_policy_changed actor={superadmin_user.email} (id {superadmin_user.pk}) "
+        f"source={existing_source} policy={policy} was={previous}"
+    ]
+
+
+@pytest.mark.parametrize("body", [{"update_policy": "sometimes"}, {"update_policy": None}, {}, {"name": "Renamed"}])
+def test_an_update_policy_that_is_not_one_of_the_two_is_refused(superadmin_client, existing_source, body):
+    response = superadmin_client.patch(f"{SOURCES_URL}{existing_source}/", body, format="json")
+
+    assert response.status_code == 400
+    source = MarketSource.objects.get(pk=existing_source)
+    assert (source.update_policy, source.name) == ("manual", MARKET_NAME)
+
+
 # ---- the gate ----
 
 ADMIN_MARKET_ENDPOINTS = [
@@ -521,7 +563,10 @@ ADMIN_MARKET_ENDPOINTS = [
     ("get", f"{SOURCES_URL}1/"),
     ("delete", f"{SOURCES_URL}1/"),
     ("post", f"{SOURCES_URL}1/sync/"),
+    ("patch", f"{SOURCES_URL}1/"),
 ]
+# A body a call that got through would act on: it would add a source, or make it automatic.
+REFUSED_BODY = {"url": MARKET_URL, "update_policy": "automatic"}
 
 
 @pytest.fixture
@@ -534,7 +579,9 @@ def existing_source(superadmin_client, market_server, market_key):
 
 
 def _untouched(source_id):
-    return MarketSource.objects.filter(pk=source_id, sync_queued_at__isnull=True).exists()
+    return MarketSource.objects.filter(
+        pk=source_id, sync_queued_at__isnull=True, update_policy="manual"
+    ).exists()
 
 
 def _route(url, source_id):
@@ -547,12 +594,24 @@ def test_an_org_admin_is_refused(client_as, admin_acme, acme, existing_source, m
     client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
     requests_before = len(market_server.requests)
 
-    response = getattr(client, method)(_route(url, existing_source), {"url": MARKET_URL}, format="json")
+    response = getattr(client, method)(_route(url, existing_source), REFUSED_BODY, format="json")
 
     assert response.status_code == 403
     assert response.json()["code"] == "permission_denied"
     assert _untouched(existing_source)
     assert len(market_server.requests) == requests_before
+
+
+@pytest.mark.parametrize(("method", "url"), ADMIN_MARKET_ENDPOINTS)
+def test_a_member_is_refused(client_as, member_only, acme, existing_source, market_server, method, url):
+    client = client_as(member_only)
+    client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
+
+    response = getattr(client, method)(_route(url, existing_source), REFUSED_BODY, format="json")
+
+    assert response.status_code == 403
+    assert response.json()["code"] == "permission_denied"
+    assert _untouched(existing_source)
 
 
 @pytest.mark.parametrize(("method", "url"), ADMIN_MARKET_ENDPOINTS)
@@ -565,7 +624,7 @@ def test_api_keys_are_refused_even_a_superadmin_s(
     client.credentials(HTTP_X_API_KEY=raw_key)
     requests_before = len(market_server.requests)
 
-    response = getattr(client, method)(_route(url, existing_source), {"url": MARKET_URL}, format="json")
+    response = getattr(client, method)(_route(url, existing_source), REFUSED_BODY, format="json")
 
     assert response.status_code == 403
     assert response.json()["code"] == "permission_denied"
@@ -577,7 +636,7 @@ def test_api_keys_are_refused_even_a_superadmin_s(
 def test_a_plugin_service_account_key_gets_nothing(weather_client, existing_source, market_server, method, url):
     requests_before = len(market_server.requests)
 
-    response = getattr(weather_client, method)(_route(url, existing_source), {"url": MARKET_URL}, format="json")
+    response = getattr(weather_client, method)(_route(url, existing_source), REFUSED_BODY, format="json")
 
     assert response.status_code in (401, 403)
     assert MarketSource.objects.count() == 1 and _untouched(existing_source)

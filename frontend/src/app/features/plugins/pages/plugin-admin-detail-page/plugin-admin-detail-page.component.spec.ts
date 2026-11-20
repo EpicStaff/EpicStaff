@@ -21,7 +21,13 @@ import {
 } from '../../components/plugin-review-dialog/plugin-review-dialog.component';
 import { PluginUninstallDialogData } from '../../components/plugin-uninstall-dialog/plugin-uninstall-dialog.component';
 import { PluginActivityEvent, PluginAdminActivityQuery } from '../../models/plugin-activity.model';
-import { PluginDetail } from '../../models/plugin-admin.model';
+import {
+    PluginAutomaticUpdateBlocker,
+    PluginDetail,
+    PluginLifecycleAction,
+    PluginMarketUpdate,
+    PluginUpgrade,
+} from '../../models/plugin-admin.model';
 import { PluginRuntimeResponse } from '../../models/plugin-backend.model';
 import { PluginDevelopment, PluginDevelopmentUpdate } from '../../models/plugin-development.model';
 import { PluginActivityApiService } from '../../services/plugin-activity-api.service';
@@ -29,6 +35,7 @@ import { PluginDialogsService } from '../../services/plugin-dialogs.service';
 import { PluginStoreApiService } from '../../services/plugin-store-api.service';
 import { PluginsAdminStorageService } from '../../services/plugins-admin-storage.service';
 import {
+    buildAutomaticUpdateAttempt,
     buildFailedMigrationUpgrade,
     buildMigratingUpgrade,
     buildPackageReview,
@@ -37,6 +44,7 @@ import {
     buildPluginDetail,
     buildPluginDevelopment,
     buildPluginDevelopmentTarget,
+    buildPluginMarketRevocation,
     buildPluginMarketSourceRef,
     buildPluginMarketUpdate,
     buildPluginPurgeProgress,
@@ -1042,7 +1050,14 @@ describe('PluginAdminDetailPageComponent development', () => {
 /** The review dialog: records what it was opened with; the test closes it as the SuperAdmin would. */
 class FakePluginDialogs {
     readonly opened: PluginReviewDialogData[] = [];
+    readonly uninstallsOpened: PluginUninstallDialogData[] = [];
     private closed = new Subject<PluginReviewDialogResult | undefined>();
+
+    /** Cancelled at once: the page then shows the plugin as it is now. */
+    openUninstall(data: PluginUninstallDialogData): Observable<PluginDetail | undefined> {
+        this.uninstallsOpened.push(data);
+        return of(undefined);
+    }
 
     openReview(data: PluginReviewDialogData): Subject<PluginReviewDialogResult | undefined> {
         this.opened.push(data);
@@ -1321,5 +1336,500 @@ describe('PluginAdminDetailPageComponent update from the market source', () => {
         );
         expect(getPlugin).toHaveBeenCalledTimes(loads + 1);
         expect(updateButton().disabled).toBe(true);
+    });
+});
+
+describe('PluginAdminDetailPageComponent revocation by the market', () => {
+    const INSTALL_URL = '/api/admin/plugin-store/install/';
+    /** Weather 0.1.0 from the Beacon market, which revoked 0.1.0 and offers the newer 0.2.0; granted to 2 orgs. */
+    const REVOKED = buildPluginDetail({
+        grant_count: 2,
+        allowed_actions: ['uninstall', 'purge'],
+        market_source: buildPluginMarketSourceRef({ id: 9, name: 'Beacon market', url: 'https://beacon.example/' }),
+        market_update: buildPluginMarketUpdate(),
+        market_revocation: buildPluginMarketRevocation({
+            market_name: 'Beacon market',
+            reason: 'Sends the forecast API token to a third party.',
+            revoked_at: '2026-11-18T09:00:00Z',
+        }),
+    });
+
+    let fixture: ComponentFixture<PluginAdminDetailPageComponent>;
+    let element: HTMLElement;
+    let http: HttpTestingController;
+    let dialogs: FakePluginDialogs;
+    let getPlugin: Mock<(identifier: string) => Observable<PluginDetail>>;
+
+    function render(plugin: PluginDetail): void {
+        getPlugin.mockReturnValue(of(plugin));
+        fixture = TestBed.createComponent(PluginAdminDetailPageComponent);
+        element = fixture.nativeElement as HTMLElement;
+        fixture.componentRef.setInput('identifier', plugin.identifier);
+        refresh();
+    }
+
+    function refresh(): void {
+        fixture.detectChanges();
+        TestBed.tick();
+        fixture.detectChanges();
+    }
+
+    function text(node: Element | null | undefined): string {
+        return node?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+    }
+
+    function warning(): HTMLElement | null {
+        return element.querySelector('app-plugin-revocation-banner .revocation');
+    }
+
+    function warningLines(): string[] {
+        return Array.from(warning()!.querySelectorAll('p')).map((line) => text(line));
+    }
+
+    function warningButtons(): string[] {
+        return Array.from(warning()!.querySelectorAll('button')).map((button) => text(button));
+    }
+
+    function warningButton(label: string): HTMLButtonElement {
+        return Array.from(warning()!.querySelectorAll<HTMLButtonElement>('button')).find(
+            (button) => text(button) === label
+        )!;
+    }
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date('2026-11-19T10:00:00Z'));
+        vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+        getPlugin = vi.fn();
+        dialogs = new FakePluginDialogs();
+        TestBed.configureTestingModule({
+            imports: [PluginAdminDetailPageComponent],
+            providers: [
+                provideRouter([]),
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                { provide: ConfigService, useValue: { apiUrl: '/api/' } },
+                {
+                    provide: PluginsAdminStorageService,
+                    useValue: {
+                        getPlugin,
+                        listGrants: () => of({ count: 0, next: null, previous: null, results: [] }),
+                    },
+                },
+                { provide: PluginDialogsService, useValue: dialogs },
+                { provide: ConfirmationDialogService, useValue: { confirm: vi.fn() } },
+                { provide: ToastService, useValue: { success: vi.fn(), warning: vi.fn(), error: vi.fn() } },
+            ],
+        });
+        http = TestBed.inject(HttpTestingController);
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+        vi.unstubAllGlobals();
+        try {
+            http.verify();
+        } finally {
+            TestBed.resetTestingModule();
+        }
+    });
+
+    it('says which market revoked the running version, why, when, and what it recommends', () => {
+        render(REVOKED);
+
+        expect(warningLines()).toEqual([
+            'Revoked by Beacon market',
+            'Sends the forecast API token to a third party.',
+            'The market revoked Weather 0.1.0 on Nov 18, 2026. It keeps running: EpicStaff never ' +
+                'suspends a plugin by itself.',
+            'The market recommends 0.2.0.',
+        ]);
+    });
+
+    it("shows the market's name and reason as text, never as markup", () => {
+        render({
+            ...REVOKED,
+            market_revocation: buildPluginMarketRevocation({
+                market_name: '<b>Beacon</b>',
+                reason: '<img src=x onerror=alert(1)>',
+            }),
+        });
+
+        expect(warningLines().slice(0, 2)).toEqual(['Revoked by <b>Beacon</b>', '<img src=x onerror=alert(1)>']);
+        expect(warning()!.querySelector('img, b')).toBeNull();
+    });
+
+    it("names the warning by the market alone, so the market's reason is not read out as its name", () => {
+        render(REVOKED);
+
+        const name = element.querySelector(`#${warning()!.getAttribute('aria-labelledby')}`);
+        expect(text(name)).toBe('Revoked by Beacon market');
+    });
+
+    it('shows no warning while the market has not revoked the running version', () => {
+        render({ ...REVOKED, market_revocation: null });
+
+        expect(warning()).toBeNull();
+    });
+
+    it.each<[string, Partial<PluginDetail>, string[]]>([
+        ['every action the plugin allows', {}, ['Review update to 0.2.0', 'Suspend in organizations', 'Uninstall…']],
+        ['no update offered', { market_update: null }, ['Suspend in organizations', 'Uninstall…']],
+        ['no organization to suspend it in', { grant_count: 0 }, ['Review update to 0.2.0', 'Uninstall…']],
+        [
+            'Uninstall not allowed',
+            { allowed_actions: ['purge'] },
+            ['Review update to 0.2.0', 'Suspend in organizations'],
+        ],
+        ['nothing to do from the warning', { market_update: null, grant_count: 0, allowed_actions: [] }, []],
+    ])('offers only what applies, with %s, and never a way to dismiss it', (_case, overrides, buttons) => {
+        render({ ...REVOKED, ...overrides });
+
+        expect(warningButtons()).toEqual(buttons);
+    });
+
+    it('downloads the offered version on Review update, as the update banner does', () => {
+        render(REVOKED);
+
+        warningButton('Review update to 0.2.0').click();
+        refresh();
+
+        const install = http.expectOne((request) => request.method === 'POST' && request.url === INSTALL_URL);
+        expect(install.request.body).toEqual({ source_id: 9, plugin_identifier: 'weather', version: '0.2.0' });
+        expect(warningButton('Downloading…').getAttribute('aria-disabled')).toBe('true');
+        const review = buildUpgradePackageReview({ version: '0.2.0', current_version: '0.1.0' });
+        install.flush(review);
+        refresh();
+        expect(dialogs.opened).toEqual([{ review }]);
+    });
+
+    it('makes Review update wait while another version waits for review, pointing at the reason', () => {
+        render({ ...REVOKED, pending_package: { id: 14, version: '0.1.5', trust: 'trusted' } });
+
+        const button = warningButton('Review update to 0.2.0');
+        expect(button.disabled).toBe(true);
+        expect(text(element.querySelector(`#${button.getAttribute('aria-describedby')}`))).toBe(
+            'Version 0.1.5 is already waiting for review. Approve or reject it first.'
+        );
+    });
+
+    it('opens the Organizations tab and brings the grants table into view on Suspend in organizations', () => {
+        const scrollIntoView = vi.fn();
+        Object.defineProperty(Element.prototype, 'scrollIntoView', { value: scrollIntoView, configurable: true });
+        try {
+            render(REVOKED);
+            expect(element.querySelector('app-plugin-grants-table')).toBeNull();
+
+            warningButton('Suspend in organizations').click();
+            refresh();
+
+            const grants = element.querySelector<HTMLElement>('app-plugin-grants-table')!;
+            expect(grants).not.toBeNull();
+            expect(scrollIntoView).toHaveBeenCalledTimes(1);
+            expect(document.activeElement).toBe(grants);
+        } finally {
+            delete (Element.prototype as Partial<Element>).scrollIntoView;
+        }
+    });
+
+    it('brings the grants table into view again on each Suspend in organizations, with the tab already open', () => {
+        const scrollIntoView = vi.fn();
+        Object.defineProperty(Element.prototype, 'scrollIntoView', { value: scrollIntoView, configurable: true });
+        try {
+            render(REVOKED);
+            warningButton('Suspend in organizations').click();
+            refresh();
+
+            warningButton('Suspend in organizations').click();
+            refresh();
+
+            expect(scrollIntoView).toHaveBeenCalledTimes(2);
+        } finally {
+            delete (Element.prototype as Partial<Element>).scrollIntoView;
+        }
+    });
+
+    it('opens the existing uninstall dialog on Uninstall…', () => {
+        render(REVOKED);
+
+        warningButton('Uninstall…').click();
+        refresh();
+
+        expect(dialogs.uninstallsOpened).toEqual([{ identifier: 'weather', pluginName: 'Weather' }]);
+    });
+
+    it.each<[string, Partial<PluginDetail>, string]>([
+        [
+            'an older replacement, which is never installed',
+            {
+                market_update: null,
+                market_revocation: buildPluginMarketRevocation({
+                    replacement_version: '0.0.9',
+                    replacement_is_newer: false,
+                }),
+            },
+            'The market recommends 0.0.9, which is older than the installed version; EpicStaff does not downgrade.',
+        ],
+        [
+            'no replacement',
+            {
+                market_update: null,
+                market_revocation: buildPluginMarketRevocation({
+                    replacement_version: null,
+                    replacement_is_newer: null,
+                }),
+            },
+            'The market names no replacement.',
+        ],
+        [
+            'a removed source',
+            {
+                market_source: buildRemovedMarketSourceRef(),
+                market_update: null,
+                market_revocation: buildPluginMarketRevocation({ source_removed: true }),
+            },
+            'Its source was removed, so it cannot be updated.',
+        ],
+    ])('says what the plugin can become with %s, and offers no update', (_case, overrides, outlook) => {
+        render({ ...REVOKED, ...overrides });
+
+        expect(warningLines()[3]).toBe(outlook);
+        expect(warningButtons()).not.toContain('Review update to 0.2.0');
+    });
+});
+
+describe('PluginAdminDetailPageComponent automatic updates', () => {
+    let element: HTMLElement;
+
+    function render(plugin: PluginDetail): void {
+        TestBed.configureTestingModule({
+            imports: [PluginAdminDetailPageComponent],
+            providers: [
+                provideRouter([]),
+                { provide: PluginsAdminStorageService, useValue: { getPlugin: () => of(plugin) } },
+                { provide: PluginDialogsService, useValue: {} },
+                { provide: PluginStoreApiService, useValue: {} },
+            ],
+        });
+        const fixture = TestBed.createComponent(PluginAdminDetailPageComponent);
+        fixture.componentRef.setInput('identifier', plugin.identifier);
+        fixture.detectChanges();
+        TestBed.tick();
+        fixture.detectChanges();
+        element = fixture.nativeElement as HTMLElement;
+    }
+
+    function text(node: Element | null | undefined): string {
+        return node?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+    }
+
+    function offered(update: Partial<PluginMarketUpdate>): PluginDetail {
+        return buildPluginDetail({
+            market_source: buildPluginMarketSourceRef(),
+            market_update: buildPluginMarketUpdate(update),
+        });
+    }
+
+    function reasons(): string[] {
+        return Array.from(element.querySelectorAll('.update__reasons app-plugin-badge')).map((badge) => text(badge));
+    }
+
+    function bannerLines(): string[] {
+        return Array.from(element.querySelectorAll('app-plugin-lifecycle-banner .banner')).map((line) => text(line));
+    }
+
+    function lastUpgrade(): string {
+        return text(element.querySelector('.detail__last-upgrade'));
+    }
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date('2026-11-20T10:04:00Z'));
+        vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+        vi.unstubAllGlobals();
+    });
+
+    it.each<[string, Partial<PluginMarketUpdate>, string, string[]]>([
+        [
+            'a coming sync installs it',
+            { policy: 'automatic', will_install_automatically: true },
+            'Installs automatically on a coming sync if it asks for nothing new.',
+            [],
+        ],
+        [
+            'held for review',
+            {
+                policy: 'automatic',
+                automatic: buildAutomaticUpdateAttempt({
+                    reasons: [
+                        'outbound_hosts',
+                        'migrations',
+                        'a_code_added_later',
+                    ] as unknown as PluginAutomaticUpdateBlocker[],
+                }),
+            },
+            'Needs review: it was not installed automatically because of:',
+            ['New outbound hosts', 'Database migrations', 'a_code_added_later'],
+        ],
+        [
+            'held for review for what the plugin shows',
+            {
+                policy: 'automatic',
+                automatic: buildAutomaticUpdateAttempt({
+                    reasons: ['navigation', 'name', 'description', 'publisher', 'icons', 'texts'],
+                }),
+            },
+            'Needs review: it was not installed automatically because of:',
+            [
+                'App menu changed',
+                'Name changed',
+                'Description changed',
+                'Publisher changed',
+                'Icons changed',
+                'Texts reworded',
+            ],
+        ],
+        [
+            'held for review without a reason named',
+            { policy: 'automatic', automatic: buildAutomaticUpdateAttempt({ reasons: [] }) },
+            'Needs review: it was not installed automatically.',
+            [],
+        ],
+        [
+            'failed',
+            {
+                policy: 'automatic',
+                automatic: buildAutomaticUpdateAttempt({
+                    outcome: 'failed',
+                    reasons: [],
+                    message: "The package's SHA-256 does not match the market's.",
+                }),
+            },
+            "Automatic update to 0.2.0 failed: The package's SHA-256 does not match the market's. It is not tried " +
+                'again automatically. Review the update to install it yourself.',
+            [],
+        ],
+        [
+            'failed without a reason',
+            {
+                policy: 'automatic',
+                automatic: buildAutomaticUpdateAttempt({ outcome: 'failed', reasons: [], message: null }),
+            },
+            'Automatic update to 0.2.0 failed. It is not tried again automatically. Review the update to install it ' +
+                'yourself.',
+            [],
+        ],
+    ])('says what the automatic source did with the offered version: %s', (_case, update, note, labels) => {
+        render(offered(update));
+
+        expect(text(element.querySelector('.update__automatic'))).toBe(note);
+        expect(reasons()).toEqual(labels);
+    });
+
+    it('says nothing of an automatic install while no coming sync installs the version by itself', () => {
+        render(offered({ policy: 'automatic', will_install_automatically: false }));
+
+        expect(text(element.querySelector('.update__text'))).toMatch(/^Version 0\.2\.0 is available from /);
+        expect(element.querySelector('.update__automatic')).toBeNull();
+    });
+
+    it('says nothing about automatic updates for a manual source', () => {
+        render(offered({}));
+
+        expect(element.querySelector('.update')).not.toBeNull();
+        expect(element.querySelector('.update__automatic')).toBeNull();
+    });
+
+    it('says an open upgrade under way was started automatically', () => {
+        render(buildPluginDetail({ open_upgrade: buildPluginUpgrade({ automatic: true }) }));
+
+        expect(bannerLines()).toContain(
+            'Started automatically: the market source updates this plugin when a version asks for nothing new.'
+        );
+    });
+
+    describe('a failed automatic upgrade', () => {
+        const CANCELS =
+            'Started automatically. EpicStaff cancels it by itself within a few minutes, and 0.6.0 runs again.';
+        const LEFT_TO_A_SUPERADMIN =
+            'Started automatically. A restore of it was started, so EpicStaff does not cancel it by itself and leaves ' +
+            'it to a SuperAdmin.';
+        const FAILED = buildMigratingUpgrade({
+            automatic: true,
+            started_by: null,
+            failed: true,
+            failed_at: '2026-11-20T10:02:00Z',
+            last_error: 'The new version did not start.',
+        });
+
+        it.each<[string, Partial<PluginUpgrade>, PluginLifecycleAction[], string]>([
+            ['with nothing in the way of a cancel', {}, ['cancel_upgrade', 'retry_upgrade', 'purge'], CANCELS],
+            [
+                'whose restore failed before changing the database',
+                {
+                    restore: buildPluginRestore({
+                        state: 'failed',
+                        step: 'verify',
+                        last_error: 'The backup is unreadable.',
+                        finished_at: '2026-11-20T10:03:00Z',
+                    }),
+                },
+                ['cancel_upgrade', 'retry_upgrade', 'restore_backup', 'purge'],
+                CANCELS,
+            ],
+            ['while a restore of it runs', { restore: buildPluginRestore() }, [], LEFT_TO_A_SUPERADMIN],
+            [
+                'whose restore failed after changing the database',
+                {
+                    restore: buildPluginRestore({
+                        state: 'failed',
+                        step: 'restore',
+                        pre_restore_backup_id: 63,
+                        last_error: 'pg_restore exited with 1.',
+                        finished_at: '2026-11-20T10:03:00Z',
+                    }),
+                },
+                ['restore_backup', 'purge'],
+                LEFT_TO_A_SUPERADMIN,
+            ],
+        ])('promises a cancel only when the server allows one: %s', (_case, upgrade, allowedActions, line) => {
+            render(
+                buildPluginDetail({
+                    state: 'maintenance',
+                    allowed_actions: allowedActions,
+                    open_upgrade: { ...FAILED, ...upgrade },
+                })
+            );
+
+            expect(bannerLines()).toContain(line);
+        });
+    });
+
+    it('says nothing of the kind for an upgrade a person started', () => {
+        render(buildPluginDetail({ open_upgrade: buildPluginUpgrade() }));
+
+        expect(bannerLines().some((line) => line.startsWith('Started automatically'))).toBe(false);
+    });
+
+    it.each([
+        [true, '0.6.0 → 0.7.0 · Upgraded Nov 20, 2026 · Started automatically'],
+        [false, '0.6.0 → 0.7.0 · Upgraded Nov 20, 2026'],
+    ])('names the last upgrade, and whether it started automatically (%s)', (automatic, line) => {
+        render(
+            buildPluginDetail({
+                last_upgrade: buildPluginUpgrade({
+                    stage: 'done',
+                    step: null,
+                    automatic,
+                    finished_at: '2026-11-20T09:00:00Z',
+                }),
+            })
+        );
+
+        expect(lastUpgrade()).toBe(line);
     });
 });

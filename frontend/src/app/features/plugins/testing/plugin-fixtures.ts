@@ -4,10 +4,12 @@ import { OrganizationServiceAccount, PluginActivityEvent } from '../models/plugi
 import {
     PackageReview,
     PluginAccessGrowth,
+    PluginAutomaticUpdateAttempt,
     PluginBackup,
     PluginBackupList,
     PluginDetail,
     PluginGrant,
+    PluginMarketRevocation,
     PluginMarketSourceRef,
     PluginMarketUpdate,
     PluginOrgRemovedJob,
@@ -120,13 +122,56 @@ export function buildPluginSummary(overrides: Partial<PluginSummary> = {}): Plug
         development: null,
         market_source: null,
         market_update: null,
+        market_revocation: null,
         ...overrides,
     };
 }
 
-/** Version 0.2.0 of Weather, released by its bound source on 1 November, the source's index still valid. */
+/**
+ * Version 0.2.0 of Weather, released by its bound source on 1 November, the source's index still valid; the source's
+ * updates are manual, so nothing was attempted automatically and no sync installs it by itself.
+ */
 export function buildPluginMarketUpdate(overrides: Partial<PluginMarketUpdate> = {}): PluginMarketUpdate {
-    return { version: '0.2.0', released_at: '2026-11-01T09:00:00Z', index_expired: false, ...overrides };
+    return {
+        version: '0.2.0',
+        released_at: '2026-11-01T09:00:00Z',
+        index_expired: false,
+        policy: 'manual',
+        automatic: null,
+        will_install_automatically: false,
+        ...overrides,
+    };
+}
+
+/** The automatic attempt at the offered version, held for review because it reaches a new outbound host. */
+export function buildAutomaticUpdateAttempt(
+    overrides: Partial<PluginAutomaticUpdateAttempt> = {}
+): PluginAutomaticUpdateAttempt {
+    return {
+        outcome: 'held',
+        reasons: ['outbound_hosts'],
+        message: null,
+        attempted_at: '2026-11-19T09:00:00Z',
+        ...overrides,
+    };
+}
+
+/**
+ * The Acme market revoked the installed Weather 0.1.0 on 18 November, recommending the newer 0.2.0; its source is still
+ * there.
+ */
+export function buildPluginMarketRevocation(overrides: Partial<PluginMarketRevocation> = {}): PluginMarketRevocation {
+    return {
+        version: '0.1.0',
+        reason: 'Sends the forecast API token to a third party.',
+        revoked_at: '2026-11-18T09:00:00Z',
+        replacement_version: '0.2.0',
+        replacement_is_newer: true,
+        market_name: 'Acme market',
+        source_removed: false,
+        found_at: '2026-11-18T09:15:00Z',
+        ...overrides,
+    };
 }
 
 export function buildPluginDetail(overrides: Partial<PluginDetail> = {}): PluginDetail {
@@ -580,6 +625,7 @@ export function buildPluginUpgrade(overrides: Partial<PluginUpgrade> = {}): Plug
         backup_id: null,
         restore: null,
         started_by: { id: 1, email: 'sam@example.com' },
+        automatic: false,
         started_at: '2026-10-21T10:00:00Z',
         maintenance_started_at: null,
         migrations_started_at: null,
@@ -699,6 +745,11 @@ export function buildUpgradeReview(overrides: Partial<PluginUpgradeReview> = {})
         settings: { added: [], removed: [], needed: [] },
         limits_changed: [],
         navigation_changed: false,
+        name_changed: false,
+        description_changed: false,
+        publisher_changed: false,
+        icons_changed: [],
+        texts_changed: [],
         backup: { required: true, database_name: 'plugin_weather', database_size_bytes: 7_654_321 },
         organizations_going_offline: 2,
         cancellable: true,
@@ -774,7 +825,7 @@ export function buildMarketSourceSync(overrides: Partial<MarketSourceSync> = {})
     };
 }
 
-/** The Acme market, added and never synced. */
+/** The Acme market, added and never synced; its updates are manual. */
 export function buildMarketSource(overrides: Partial<MarketSource> = {}): MarketSource {
     return {
         id: 4,
@@ -793,6 +844,7 @@ export function buildMarketSource(overrides: Partial<MarketSource> = {}): Market
         listing_count: 0,
         created_at: '2026-11-17T09:00:00Z',
         created_by: { id: 1, email: 'admin@example.com' },
+        update_policy: 'manual',
         ...overrides,
     };
 }

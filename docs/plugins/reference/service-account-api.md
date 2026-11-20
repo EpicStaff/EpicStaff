@@ -216,11 +216,11 @@ access each declared; a SuperAdmin sees every organization's on the plugin's **A
 | `database_ready` | The plugin's database is ready: the first time, again after a failure, and after new migrations ran (`migrations_applied`, the number of migrations applied so far) | Platform | none |
 | `database_failed` | Setting up the plugin's database failed (`error`); recorded when it starts failing, not again while it keeps failing | Platform | none |
 | `database_limit_restored` | The plugin node put back a database limit the plugin's role had changed (`setting`: `statement_timeout`); at most once an hour | Platform | none |
-| `plugin_upgrade_started` | A SuperAdmin approved a newer version (`from_version`, `to_version`, `access_growth_acknowledged`, `untrusted_acknowledged`; `replaced_version` when it took a failed version's place) | SuperAdmin | none |
+| `plugin_upgrade_started` | A SuperAdmin approved a newer version, or the platform did for a market source that updates automatically (`from_version`, `to_version`, `access_growth_acknowledged`, `untrusted_acknowledged`, `automatic`; `replaced_version` when it took a failed version's place; `market_source`, the source's name, when `automatic`) | SuperAdmin or Platform | none |
 | `plugin_maintenance_started` | The plugin went offline for its upgrade (`to_version`; `organizations`, how many went offline) | Platform | none |
 | `plugin_upgrade_failed` | The upgrade failed (`to_version`, `stage`, `step`, `error`) | Platform | none |
 | `plugin_upgrade_retried` | A SuperAdmin retried the failed upgrade (`to_version`) | SuperAdmin | none |
-| `plugin_upgrade_cancelled` | A SuperAdmin cancelled the upgrade (`to_version`, `stage`) | SuperAdmin | none |
+| `plugin_upgrade_cancelled` | A SuperAdmin cancelled the upgrade, or the platform cancelled a failed automatic one (`to_version`, `stage`) | SuperAdmin or Platform | none |
 | `plugin_upgraded` | The new version runs (`from_version`, `to_version`, `maintenance_seconds`) | Platform | none |
 | `database_backed_up` | The plugin node backed up the database (`file_name`, `reason`: `pre_upgrade` or `pre_restore`, `size_bytes`, `version`) | Platform | none |
 | `database_restore_requested` | A SuperAdmin asked to restore a backup (`file_name`) | SuperAdmin | none |

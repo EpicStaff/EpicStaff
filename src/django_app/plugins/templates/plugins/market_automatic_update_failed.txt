@@ -1,0 +1,16 @@
+{% autoescape off %}{% if attempts|length == 1 %}An automatic update of a plugin failed.{% else %}{{ attempts|length }} automatic plugin updates failed.{% endif %}
+{% for attempt in attempts %}
+Plugin: {{ attempt.name }} ({{ attempt.identifier }})
+Version it was updating to: {{ attempt.version }}
+Market: {{ attempt.market }}
+What happened: {{ attempt.message }}
+{{ attempt.link }}
+{% endfor %}
+EpicStaff does not try these versions again by itself. On the plugin's page you can review the
+update and install it yourself, or wait for a newer version from the market.
+
+You get this email because you are a Superadmin of this EpicStaff. It is sent once for each
+failed version.
+
+— EpicStaff
+{% endautoescape %}

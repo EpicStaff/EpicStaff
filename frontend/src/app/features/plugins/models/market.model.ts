@@ -28,6 +28,14 @@ export type MarketSyncStatus = 'never_synced' | 'ok' | 'failing';
  */
 export type MarketSyncActivity = 'idle' | 'queued' | 'running';
 
+/**
+ * How plugins installed from the source take its newer versions. `manual`: a SuperAdmin reviews each one.
+ * `automatic`: after each sync, a newer version installs by itself when it asks for nothing new (no new access,
+ * permissions, settings, database, backend or signer, and no database migrations or upgrade hook); any other waits
+ * for review. A change takes effect at the next sync.
+ */
+export type MarketUpdatePolicy = 'manual' | 'automatic';
+
 /** Whether anyone may read the market, or only a holder of its read token. */
 export type MarketAccess = 'public' | 'token';
 
@@ -132,6 +140,12 @@ export interface MarketSource {
     listing_count: number;
     created_at: string;
     created_by: PluginUserRef | null;
+    update_policy: MarketUpdatePolicy;
+}
+
+/** What `PATCH .../plugin-market-sources/<id>/` changes. */
+export interface MarketSourceUpdateRequest {
+    update_policy: MarketUpdatePolicy;
 }
 
 /** Downloads a listed release and opens its review: the fields the Store shows identify it. */

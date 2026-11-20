@@ -289,6 +289,7 @@ function toSummary(plugin: PluginDetail): PluginSummary {
         development: plugin.development,
         market_source: plugin.market_source,
         market_update: plugin.market_update,
+        market_revocation: plugin.market_revocation,
     };
 }
 

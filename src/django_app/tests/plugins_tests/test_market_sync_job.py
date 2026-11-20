@@ -181,6 +181,60 @@ def test_an_entry_that_is_not_a_number_is_acknowledged_and_the_next_served(
     assert _source(first).sync_queued_at is None
 
 
+class RecordingFollowUp:
+    """Stands in for the follow-up of failed automatic updates; counts its runs, failing if told."""
+
+    def __init__(self, error: Exception | None = None):
+        self.runs = 0
+        self._error = error
+
+    def run(self) -> None:
+        self.runs += 1
+        if self._error is not None:
+            raise self._error
+
+
+class BrokenSchedule(MarketSyncSchedule):
+    def queue_due(self):
+        raise RuntimeError("the schedule is broken")
+
+
+def test_every_tick_follows_up_failed_automatic_updates_even_when_queuing_fails(
+    sync_stream, django_capture_on_commit_callbacks, log_messages
+):
+    follow_up = RecordingFollowUp()
+    consumer = MarketSyncConsumer(sync_stream, "host-a", schedule=BrokenSchedule(), follow_up=follow_up)
+    consumer.start()
+    _tick(sync_stream)
+    _tick(sync_stream)
+
+    _serve_everything(consumer, django_capture_on_commit_callbacks)
+
+    assert follow_up.runs == 2
+    assert _pending(sync_stream) == 0
+    failed_entries = [message for message in log_messages if message.startswith("Plugin market sync entry ")]
+    assert len(failed_entries) == 2 and all(message.endswith(" failed") for message in failed_entries)
+
+
+def test_a_failing_follow_up_is_logged_and_the_tick_still_queues_what_is_due(
+    two_markets, sync_stream, django_capture_on_commit_callbacks, log_messages
+):
+    (first, _), _ = two_markets
+    _make_due(first)
+    follow_up = RecordingFollowUp(RuntimeError("a bug in the follow-up"))
+    consumer = MarketSyncConsumer(sync_stream, "host-a", schedule=MarketSyncSchedule(), follow_up=follow_up)
+    consumer.start()
+    _tick(sync_stream)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        consumer.process_new(block_milliseconds=None)
+
+    assert follow_up.runs == 1
+    assert _source(first).sync_queued_at is not None
+    assert "The follow-up of failed automatic plugin updates failed" in log_messages
+    assert _pending(sync_stream) == 0
+
+
 # ---- one sync per source ----
 
 

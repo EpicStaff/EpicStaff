@@ -159,8 +159,37 @@ EpicStaff fetches, and from where](#what-epicstaff-fetches-and-from-where)). See
   stale source. The email is sent at the first sync after a relay is set, if the source is still
   stale.
 
-Not yet: a revoked release you already installed isn't marked. A later version of EpicStaff is
-planned to do it.
+### A revoked version you run
+
+When the source a plugin is bound to revokes the version it runs, EpicStaff warns you after the
+sync that brings the revocation. It never stops the plugin: it keeps running in every
+organization, with its access, until you act. Only the bound source counts: a plugin installed
+from an upload, or from another source, is not warned about.
+
+The plugins list marks the plugin **Revoked by** the market, with the market's reason. The
+plugin's page shows a warning with the reason, when the market revoked the version, and the
+replacement it recommends, with these actions:
+
+- **Review update to** a version, when the source offers a newer version it has not revoked: the
+  usual update review ([Update a plugin from its source](#update-a-plugin-from-its-source)).
+- **Suspend in organizations** brings the organizations the plugin is added to into view, to
+  suspend it where it should stop.
+- **Uninstall…**, when the plugin may be uninstalled.
+
+When the replacement is older than the installed version, the warning says so: EpicStaff never
+installs an older version over a newer one. When the source was removed, the warning stays and
+says the plugin cannot be updated. The warning goes away once the plugin runs another version,
+or when a sync accepts a revocation list that no longer revokes it. EpicStaff never suspends a
+revoked plugin by itself ([Accepted
+risks](../explanation/accepted-risks.md#revocations-are-advisory)).
+
+EpicStaff also emails every active SuperAdmin who has an email address, each in a message of
+their own. All the revocations one sync of a source finds go in one email, naming each plugin,
+its installed version, the reason, when it was revoked and the replacement, with a link to the
+plugin's page. Each revocation is emailed once. As for the stale email, it goes out only through
+a real SMTP relay (`DJANGO_EMAIL_HOST`); without one EpicStaff sends nothing and logs a warning,
+and the next sync the source accepts after a relay is set sends it. See [What EpicStaff does with
+revocations](../reference/market-protocol.md#what-epicstaff-does-with-revocations).
 
 ## Browse the Store
 
@@ -317,6 +346,106 @@ download that passes its limit, is redirected or is answered compressed is refus
 does for an upload; a proxy in front of EpicStaff must wait as long. Like an upload, an install
 keeps one of EpicStaff's API workers busy for as long as it runs.
 
+## Update policy
+
+Each source has an update policy, in the **Updates** column of **Sources**: **Manual**, the
+default, or **Automatic when nothing new**. Only SuperAdmins change it. Switching to automatic
+asks you to confirm. The change is recorded in the audit log and takes effect at the source's
+next sync; an upgrade already started goes on. Through the API, send `PATCH
+/api/admin/plugin-market-sources/<id>/` with `{"update_policy": "manual"}` or
+`{"update_policy": "automatic"}`.
+
+**Manual.** A newer version is offered on the plugin's page and waits for you ([Update a plugin
+from its source](#update-a-plugin-from-its-source)).
+
+**Automatic when nothing new.** After each sync the source accepts, EpicStaff updates each
+plugin bound to it, by itself, to the version the source offers (its newest stable version that
+is not revoked), when all of these hold:
+
+- the plugin is running, has no upgrade open (a failed one included) and no package waiting for
+  review;
+- the source's index has not expired;
+- no automatic update has tried that version before, and no automatic upgrade went to it;
+- the version's review shows none of the reasons below.
+
+It goes through the same steps as **Review update**: the download and every check before the
+review ([What is checked before the review](#what-is-checked-before-the-review)), then the
+approval, which checks what the version asks for again, then the upgrade. A plugin with a backend
+goes offline in every organization while it upgrades, as for any upgrade, at a time you did not
+choose. At most 5 plugins are updated per sync, in order of identifier; the others wait for the
+next sync.
+
+A version waits for your review when its review shows any of these, compared with the installed
+version:
+
+| Reason | Shown as | The version |
+|---|---|---|
+| `access` | New access | Asks for access to EpicStaff the installed version does not have |
+| `outbound_hosts` | New outbound hosts | Reaches outbound hosts the installed version may not |
+| `public_paths` | New public addresses | Adds or widens public paths |
+| `user_permissions` | New user permissions | Adds user permissions |
+| `user_permission_defaults` | Permissions granted to more roles | Changes which roles get a user permission by default |
+| `settings` | New settings | Adds settings, or has a required setting with no usable value |
+| `database` | Adds a database | Has a database the installed version does not |
+| `backend` | Adds a backend | Has a backend the installed version does not |
+| `signer` | Signer changed | Is signed with another key than the installed version, or is Trusted where the installed version is not, or the reverse |
+| `navigation` | App menu changed | Changes the app's menu in any way: an entry's label, path, icon file or permission, their order, or a menu added or dropped |
+| `name` | Name changed | Has another name |
+| `description` | Description changed | Has another description |
+| `publisher` | Publisher changed | Names another publisher, or another publisher address |
+| `icons` | Icons changed | Has a plugin icon or a menu icon whose image differs, or a new menu icon. Images are compared by content, so an icon redrawn under the same file name counts |
+| `texts` | Texts reworded | Words differently a text EpicStaff shows for something both versions declare: a user permission's description, a setting's label, description or allowed values, or the reason given for an access declaration or an outbound host |
+| `migrations` | Database migrations | Brings new database migrations |
+| `upgrade_hook` | Upgrade hook | Has an `upgrade` hook |
+
+The menu, the name, the description, the publisher, the icons and the texts add no access
+either, but EpicStaff shows them in its own pages: the sidebar, the Apps list, the role editor,
+the settings form and the review itself. A version that could change them unreviewed could make
+the plugin pass itself off as EpicStaff, for example with a "Change password" entry under
+EpicStaff's name and logo ([A plugin chooses what EpicStaff's own sidebar
+shows](../explanation/accepted-risks.md#a-plugin-chooses-what-epicstaffs-own-sidebar-shows)). So
+any change to what EpicStaff shows about a plugin always waits for your review.
+
+`migrations` and `upgrade_hook` add no access either: a failure after a migration or an upgrade
+hook cannot be undone by cancelling, so EpicStaff could not bring the previous version back by
+itself. A change of limits, a new `install` or `org_removed` hook, and anything the version no
+longer asks for do not hold it.
+
+**What you see.**
+
+| Outcome | Plugins list | What happens |
+|---|---|---|
+| Waiting for the next sync | **Update available** · *X* — installs automatically on the next sync | Nothing yet |
+| Started | The upgrade is marked **Started automatically** | It runs as any upgrade. The audit log names the system as the actor, marked automatic, and the plugin's activity names **Platform (automatic)** |
+| Held | **Update available** · *X* — needs review | The system rejects the package it downloaded, so nothing waits for review, and records the version as held, with its reasons, shown on the plugin's page. The plugin stays on its version. No email is sent. **Review update** installs it as any update |
+| Failed | **Automatic update to** *X* **failed** | The plugin's page shows what happened, and SuperAdmins are emailed |
+
+**When an automatic update fails.** A refused download or check, or a refused approval, leaves
+the plugin as it was. An upgrade that fails later is cancelled by EpicStaff at the `manager`
+service's next check, within about 5 minutes, and the previous version runs again. EpicStaff
+never cancels an upgrade a person started. A person who takes over a failed automatic upgrade,
+by choosing **Retry** or approving a newer version in its place, makes it theirs: it is no
+longer marked automatic, and EpicStaff never cancels it by itself. One a person has started to
+restore is left for you too, and so is one EpicStaff could not cancel; the email says so.
+
+The failure email goes to every active SuperAdmin who has an email address, through a real SMTP
+relay only, as for the other market emails: one email for the failures one sync finds, and one
+for the upgrades one check of the `manager` service follows up, naming each plugin, the version,
+the market and what happened. Each failed version is
+emailed once. EpicStaff never tries a held or failed version again by itself, nor a version an
+automatic upgrade already went to; a newer version from the market is tried as usual. **Review
+update** still installs any of them by hand.
+
+Nothing is recorded, and the next sync tries again, when the market could not be reached. An
+expired index installs nothing (the stale email covers it). When you act on the plugin while an
+automatic update is under way, by reviewing an update yourself, approving or rejecting a
+package, or uninstalling the plugin, the automatic update steps aside and leaves your action as
+it is. A package the system downloaded and left waiting for review, because a run was
+interrupted, is rejected by the system on a later run.
+
+An automatic update trusts the market's key for code changes that add no new access ([Accepted
+risks](../explanation/accepted-risks.md#automatic-updates-trust-the-markets-key)).
+
 ## Remove it
 
 Removing a source deletes it, its pinned key, its listing and the images no other source's
@@ -325,7 +454,10 @@ the source's address, marked as removed, and get no more updates ([The source a 
 to](#the-source-a-plugin-is-bound-to)). A
 package from the source still waiting for review can no longer be approved
 (`market_source_removed`): reject it. A source removed while one of its packages downloads ends
-that install with `market_source_not_found`, and nothing is stored.
+that install with `market_source_not_found`, and nothing is stored. A revocation warning on a
+plugin installed from the source stays, with the market's name ([A revoked version you
+run](#a-revoked-version-you-run)). Automatic updates from the source stop; an upgrade already
+started goes on.
 
 ## What EpicStaff fetches, and from where
 

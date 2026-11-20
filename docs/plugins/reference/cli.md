@@ -28,6 +28,7 @@ own virtual environment, where your backend's lock is installed
 | [`market init`](#epicstaff-plugin-market-init) | Creates a market folder signed with your key |
 | [`market add`](#epicstaff-plugin-market-add) | Publishes a package in a market, re-signed with the market's key |
 | [`market listing`](#epicstaff-plugin-market-listing) | Sets what the Store shows about a listed plugin: description, links, icon and screenshots |
+| [`market revoke`](#epicstaff-plugin-market-revoke) | Pulls back versions of a plugin: EpicStaff refuses to install them and warns where they are installed |
 | [`market check`](#epicstaff-plugin-market-check) | Checks a market folder as EpicStaff would, packages and images included |
 | [`market schema`](#epicstaff-plugin-market-schema) | Writes the JSON Schemas of the market files |
 | [`dev`](#epicstaff-plugin-dev) | Runs your plugin's backend on your machine, for an EpicStaff in development mode |
@@ -292,6 +293,46 @@ allow, over its cap or not the format its extension names, a field both given an
 an index that names a newer `revocations.json` than the folder holds is exit `2`. A value the
 index refuses (a category that is not a slug, an `http://` URL, a caption on two lines) is
 printed as `loc: message` lines, exit `1`.
+
+## `epicstaff-plugin market revoke`
+
+Usage: `epicstaff-plugin market revoke <directory> <plugin> --key <secret key> (--version <version>... | --all-versions) --reason <text> [--replacement <version>] [--valid-for-days <days>]`
+
+| Argument | Meaning |
+|---|---|
+| `<directory>` | The market folder. Exit `2` when it is not a market |
+| `<plugin>` | The id of the plugin. It may be one the index no longer lists |
+| `--key <secret key>` | Required. An active signing key of the market (exit `2` otherwise) |
+| `--version <version>` | A version to revoke, repeated for each. Versions compare as SemVer, build metadata aside. Give `--version` or `--all-versions`, not both (exit `2` otherwise) |
+| `--all-versions` | Revoke every version of the plugin, published or not (`"versions": "*"`) |
+| `--reason <text>` | Required. Why, in plain text of 1–200 characters with no control character. It is shown to the SuperAdmins of every EpicStaff that runs a revoked version |
+| `--replacement <version>` | A stable version of the plugin this market lists, and does not revoke, to update to instead. Not with `--all-versions` (exit `2`) |
+| `--valid-for-days <days>` | Days until the index expires, 1–365. Default `30` |
+
+```bash
+epicstaff-plugin market revoke acme-market weather --key ~/keys/acme-market.key --version 0.7.0 --reason "Sends the API key in its query string. Fixed in 0.7.1." --replacement 0.7.1
+```
+
+It adds an entry to `revocations.json` with the plugin, the versions (or `"*"`), the reason,
+the replacement and the time of revoking, raises the list's sequence by one and sets a new
+`generated_at`. It then raises the index's sequence by one, sets its `revocations_sequence` to
+the list's new sequence, and sets a new `generated_at` and `expires_at`. Both files are signed
+again, and `revocations.json` is written before the index that names it. Nothing is removed from
+the index or the folder: the Store marks a revoked version, and EpicStaff refuses to install it.
+It prints `revoked <plugin> <version>, <version> (revocations sequence <n>, index sequence <m>)`,
+or `revoked every version of <plugin> (…)` for `--all-versions`, then a `note: <text>` line for
+the plugin, or each version, that the index does not list, then `key id: <key id>` and
+`fingerprint: <fingerprint>`. An unlisted plugin or version is revoked all the same: it may have
+been removed from the index while deployments still run it.
+
+Nothing is written when it refuses. Each of these is exit `2`: neither or both of `--version`
+and `--all-versions`; a version given twice; a version the list already revokes, or a plugin
+whose every version it already revokes; a `--replacement` with `--all-versions`, one that is not
+a stable version of the plugin in the index, or one that is revoked, by an earlier entry or by
+this one; and an index that names a newer `revocations.json` than the folder holds. Revoking
+every version when some are already revoked is allowed: the earlier entries keep their reasons.
+A version that is not SemVer, or a reason that breaks the rules, is printed as `loc: message`
+lines, exit `1`.
 
 ## `epicstaff-plugin market check`
 

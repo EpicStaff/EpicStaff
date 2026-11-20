@@ -52,3 +52,13 @@
     gap: 6px;
     padding: 4px 0;
 }
+
+// The market's reason next to its "Revoked by" badge: one line, the rest in its tooltip.
+.revocation-reason {
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--color-status-error);
+}

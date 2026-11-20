@@ -80,8 +80,8 @@ class MarketSyncService:
         self._media = media or MarketMediaService()
         self._check = check or IsolatedMarketCheck()
 
-    def sync(self, source: MarketSource, actor, trigger: str = SYNC_TRIGGER_SCHEDULED) -> None:
-        """Sync `source` and record the outcome on it.
+    def sync(self, source: MarketSource, actor, trigger: str = SYNC_TRIGGER_SCHEDULED) -> bool:
+        """Sync `source` and record the outcome on it; whether the market's files were accepted.
 
         Every file must verify with a pinned key (a key `market.json` lists but the source has
         not pinned counts for nothing), its trusted comment must name it, and `index.json` must
@@ -98,8 +98,8 @@ class MarketSyncService:
         memory and time limits (`IsolatedMarketCheck`); a file over a limit is refused
         (`market_over_limit`) without ever being parsed in this process.
         Any failure is recorded as the source's `failing` status and code, its listings and
-        last good files untouched; it is not raised. The network reads happen before any
-        transaction, so a slow market holds no lock.
+        last good files untouched; it is not raised, and the sync answers False. The network
+        reads happen before any transaction, so a slow market holds no lock.
         After a good sync, the images the listings name that are not stored yet are downloaded,
         for at most `MAX_MEDIA_SECONDS_PER_RUN` (`MarketMediaService.fetch_missing`), and the
         images no listing names any more are deleted. An image that fails never fails the sync.
@@ -116,7 +116,7 @@ class MarketSyncService:
             accepted = self._fetch_and_verify(source)
         except MarketError as failure:
             self.record_failure(source.pk, failure, attempted_at, actor, trigger)
-            return
+            return False
         try:
             self._record_success(source, accepted, attempted_at, actor, trigger)
         except MarketError as failure:
@@ -124,8 +124,9 @@ class MarketSyncService:
             if failure.failure_code != MarketFailureCode.ROLLED_BACK:
                 raise
             self.record_failure(source.pk, failure, attempted_at, actor, trigger)
-            return
+            return False
         self._refresh_media(source)
+        return True
 
     def _refresh_media(self, source: MarketSource) -> None:
         # The listings are committed and the sync is recorded as good: an image is extra, so a

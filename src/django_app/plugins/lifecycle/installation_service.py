@@ -175,7 +175,8 @@ class PluginInstallationService:
 
         Raises:
             PluginUninstallingError: The plugin is uninstalled or being deleted.
-            PluginBoundToMarketError, PluginIdentifierTakenError: `provenance`'s refusals
+            PluginBoundToMarketError, PluginIdentifierTakenError, PackageAwaitingReviewError,
+                AutomaticUpdateSkippedError: `provenance`'s refusals
                 (`PackageProvenance.check_may_register`).
         """
         existing = (
@@ -188,6 +189,7 @@ class PluginInstallationService:
             .first()
         )
         if existing is None:
+            provenance.check_may_register(None, None)
             return None
         assert_plugin_in_service(existing)
         pending = (
@@ -280,6 +282,7 @@ class PluginInstallationService:
         access_growth_acknowledged: bool = False,
         reviewed_against_package_id: int | None = None,
         settings: dict | None = None,
+        automatic: bool = False,
     ) -> Plugin:
         """Approve a pending package: install the plugin, or start its upgrade.
 
@@ -301,6 +304,9 @@ class PluginInstallationService:
         again, as they are now. Approving a newer package of an installed plugin starts its
         upgrade (`PluginUpgradeService.start_locked`), with the acknowledgements, the
         reviewed baseline and the settings the upgrade needs.
+
+        `automatic` is the market sync updating a plugin by itself (`approved_by` None): the
+        upgrade is marked as the system's. No request ever sets it.
 
         Raises:
             PluginPackageNotFoundError: No package with this id.
@@ -334,6 +340,7 @@ class PluginInstallationService:
             access_growth_acknowledged=access_growth_acknowledged,
             reviewed_against_package_id=reviewed_against_package_id,
             settings=settings,
+            automatic=automatic,
         )
         with tempfile.TemporaryFile() as local_copy:
             pending = self._pending_package(package_id)
@@ -352,6 +359,8 @@ class PluginInstallationService:
             "approve",
             approved_by,
             approved.facts,
+            # First, so the 200-character cut of a long line never takes it.
+            **({"automatic": "true"} if automatic else {}),
             trust=approved.trust,
             signer=approved.signer_key_name or "none",
             untrusted_acknowledged=untrusted_acknowledged,

@@ -2,7 +2,12 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ConfirmationDialogService } from '@shared/components';
 import { of } from 'rxjs';
 
-import { PackageReview, PluginApproveRequest, PluginReviewWarning } from '../../models/plugin-admin.model';
+import {
+    PackageReview,
+    PluginApproveRequest,
+    PluginReviewWarning,
+    PluginUpgradeReview,
+} from '../../models/plugin-admin.model';
 import {
     buildAccessGrowth,
     buildPackageReview,
@@ -534,6 +539,37 @@ describe('PluginReviewPanelComponent', () => {
             render(buildUpgradePackageReview());
 
             expect(upgradeText()).not.toContain('app menu');
+        });
+
+        it.each<[string, Partial<PluginUpgradeReview>, string]>([
+            ['a new name, as the package names it', { name_changed: true }, 'Renamed to Weather'],
+            ['a new description', { description_changed: true }, 'The description changes.'],
+            ['a new publisher', { publisher_changed: true }, "The publisher's name or address changes."],
+            [
+                'redrawn or new icons, the plugin icon by name',
+                { icons_changed: ['icon', 'icons/forecast.svg'] },
+                'Redrawn or new icons: the plugin icon, icons/forecast.svg',
+            ],
+            [
+                'reworded texts, by place',
+                { texts_changed: ['settings.units.label', 'outbound_hosts.api.open-meteo.com.reason'] },
+                'Reworded texts: settings.units.label, outbound_hosts.api.open-meteo.com.reason',
+            ],
+        ])('lists %s among the other changes', (_case, upgrade, line) => {
+            render(buildUpgradePackageReview({ upgrade: buildUpgradeReview(upgrade) }));
+
+            expect(changes()).toEqual(['Migrations: 003_place_conditions.sql', 'Hooks: upgrade (new)', line]);
+        });
+
+        it('shows the places of reworded texts as text, never as markup', () => {
+            render(
+                buildUpgradePackageReview({
+                    upgrade: buildUpgradeReview({ texts_changed: ['settings.<img src=x onerror=alert(1)>.label'] }),
+                })
+            );
+
+            expect(changes()).toContain('Reworded texts: settings.<img src=x onerror=alert(1)>.label');
+            expect(element.querySelector('.upgrade__changes img')).toBeNull();
         });
 
         it('keeps "Upgrade to" disabled until the new access is approved, and sends the reviewed baseline', () => {

@@ -2,17 +2,15 @@
 Superadmins get one email per expiry, only through a real SMTP relay and never with an address in
 the log."""
 
-import smtplib
-
 import httpx
 import pytest
 from django.core import mail
-from django.core.mail.backends.base import BaseEmailBackend
 from django.utils import timezone
 from plugins.market.market_alerts import MarketAlertMailer, MarketStaleAlert
 from plugins.models import MarketSource
 
 from tests.plugins_tests.market_helpers import (  # noqa: F401
+    FAILING_EMAIL_BACKEND,
     MARKET_NAME,
     MARKET_URL,
     market,
@@ -20,6 +18,8 @@ from tests.plugins_tests.market_helpers import (  # noqa: F401
     market_server,
     media_store,
     run_sync,
+    smtp_relay,
+    superadmins,
 )
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("plugins_enabled")]
@@ -30,36 +30,11 @@ FIRST_EXPIRY = "2026-01-02T00:00:00Z"
 SECOND_EXPIRY = "2026-02-02T00:00:00Z"
 
 
-class FailingBackend(BaseEmailBackend):
-    """A relay that refuses every message."""
-
-    def send_messages(self, email_messages):
-        raise smtplib.SMTPRecipientsRefused({"refused@example.com": (550, b"no such user")})
-
-
 @pytest.fixture
 def member_client(client_as, member_only, acme):
     client = client_as(member_only)
     client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
     return client
-
-
-@pytest.fixture
-def smtp_relay(settings):
-    """A configured relay (DJANGO_EMAIL_HOST set), delivering into `mail.outbox`."""
-    settings.EMAIL_HOST = "smtp.example"
-    settings.EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
-    return settings
-
-
-@pytest.fixture
-def superadmins(superadmin_user, superadmin, django_user_model):
-    """Two active Superadmins with an address, one inactive, one without an address, a member."""
-    django_user_model.objects.create_user(email="retired@example.com", password="x" * 16, is_superadmin=True, is_active=False)
-    no_address = django_user_model.objects.create_user(email="no-address@example.com", password="x" * 16, is_superadmin=True)
-    django_user_model.objects.filter(pk=no_address.pk).update(email="")
-    django_user_model.objects.create_user(email="member@example.com", password="x" * 16)
-    return {superadmin_user.email, superadmin.email}
 
 
 @pytest.fixture
@@ -159,7 +134,7 @@ def test_a_relay_that_refuses_every_message_leaves_the_email_for_the_next_sync(
     market, source_id, smtp_relay, superadmins, log_messages
 ):
     _publish_expired_index(market, FIRST_EXPIRY)
-    smtp_relay.EMAIL_BACKEND = "tests.plugins_tests.test_market_stale_alert.FailingBackend"
+    smtp_relay.EMAIL_BACKEND = FAILING_EMAIL_BACKEND
 
     run_sync(source_id)
 
@@ -189,7 +164,7 @@ def test_without_a_relay_nothing_is_sent_or_claimed_and_a_warning_says_why(
 
 def test_the_log_counts_recipients_and_never_names_one(market, source_id, smtp_relay, superadmins, log_messages):
     _publish_expired_index(market, FIRST_EXPIRY)
-    smtp_relay.EMAIL_BACKEND = "tests.plugins_tests.test_market_stale_alert.FailingBackend"
+    smtp_relay.EMAIL_BACKEND = FAILING_EMAIL_BACKEND
     run_sync(source_id)
     smtp_relay.EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
 
@@ -243,3 +218,19 @@ def test_an_index_expiring_exactly_now_is_stale(market, source_id, smtp_relay, s
 
     assert len(mail.outbox) == 2
     assert _stored_marker(source_id) == now
+
+
+def test_an_email_that_cannot_be_built_leaves_the_expiry_unclaimed(market, source_id, smtp_relay, superadmins):
+    run_sync(source_id)
+    MarketSource.objects.filter(pk=source_id).update(index_expires_at=timezone.now())
+
+    class BrokenMailer(MarketAlertMailer):
+        def send_to_superadmins(self, subject_template, body_template, context):
+            raise RuntimeError("the template is broken")
+
+    with pytest.raises(RuntimeError):
+        MarketStaleAlert(mailer=BrokenMailer()).send_if_due(source_id)
+
+    assert _stored_marker(source_id) is None
+    MarketStaleAlert().send_if_due(source_id)
+    assert len(mail.outbox) == 2

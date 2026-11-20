@@ -9,9 +9,13 @@ exists, and that source's listing shows in the store (listed, with a stable vers
 listing's stable versions, those newer than the latest approved version (the open upgrade's
 target, else the current package; SemVer precedence, build metadata ignored) and not revoked by
 the source are candidates, and the highest is offered. An expired index still offers it, marked
-`index_expired`, so the page can say why the install will refuse it.
+`index_expired`, so the page can say why the install will refuse it. The offer also says the
+source's update policy, and the plugin's automatic update attempt when it is about the offered
+version (held for review, or failed), and whether a sync installs it by itself
+(`will_install_automatically`): the one rule `AutomaticMarketUpdates` picks plugins by.
 """
 
+import dataclasses
 import functools
 import operator
 from collections.abc import Iterable
@@ -27,17 +31,36 @@ from utils.logger import logger
 
 from plugins.lifecycle.open_upgrades import latest_approved_package, open_upgrade_of
 from plugins.lifecycle.plugin_actions import OUT_OF_SERVICE_PLUGIN_STATES
-from plugins.models import MarketListing, MarketSource, Plugin, PluginUpgrade
+from plugins.models import (
+    MarketListing,
+    MarketSource,
+    MarketUpdatePolicy,
+    Plugin,
+    PluginAutomaticUpdateAttempt,
+    PluginState,
+    PluginUpgrade,
+    ReviewState,
+)
+from plugins.models.installed_from_market import same_version
 from plugins.models.market import store_listing_filter
 
 
 @dataclass(frozen=True)
 class MarketUpdate:
-    """The version a plugin's bound source offers as its update."""
+    """The version a plugin's bound source offers as its update.
+
+    `policy`, `automatic` and `will_install_automatically` are filled by `market_updates_for`
+    only: the source's update policy, the plugin's automatic update attempt when it concerns
+    this version, and whether a sync of the source installs it by itself
+    (`_installs_automatically`).
+    """
 
     version: str
     released_at: datetime
     index_expired: bool
+    policy: str = MarketUpdatePolicy.MANUAL
+    automatic: PluginAutomaticUpdateAttempt | None = None
+    will_install_automatically: bool = False
 
 
 def market_update_of(plugin: Plugin) -> MarketUpdate | None:
@@ -48,10 +71,12 @@ def market_update_of(plugin: Plugin) -> MarketUpdate | None:
 def market_updates_for(plugins: Iterable[Plugin]) -> dict[int, MarketUpdate | None]:
     """The update each plugin's bound source offers now, by plugin id.
 
-    Two queries for any number of plugins (the bound sources' listings, then the sources'
-    expiry and revocations), none when no plugin may be updated. Each plugin is read with its
-    current package selected; its open upgrade comes from `Plugin.objects.with_summary()`'s
-    `open_upgrades` prefetch when there, else costs one query per plugin.
+    Four queries for any number of plugins (the bound sources' listings, the sources' expiry,
+    revocations and update policy, the automatic update attempts of the plugins offered an
+    update, then the versions earlier automatic upgrades of them went to), none when no plugin
+    may be updated. Each plugin is read with its current package selected; its open upgrade
+    and pending package come from `Plugin.objects.with_summary()`'s `open_upgrades` and
+    `pending_packages` prefetches when there, else cost a query per plugin.
     """
     plugins = list(plugins)
     updates: dict[int, MarketUpdate | None] = {plugin.pk: None for plugin in plugins}
@@ -73,9 +98,9 @@ def market_updates_for(plugins: Iterable[Plugin]) -> dict[int, MarketUpdate | No
     }
     if not listings:
         return updates
-    sources = MarketSource.objects.only("id", "index_expires_at", "revocations").in_bulk(
-        {source_id for source_id, _ in listings}
-    )
+    sources = MarketSource.objects.only(
+        "id", "index_expires_at", "revocations", "update_policy"
+    ).in_bulk({source_id for source_id, _ in listings})
     now = timezone.now()
     for plugin in candidates:
         listing = listings.get((plugin.market_source_id, plugin.identifier))
@@ -86,8 +111,56 @@ def market_updates_for(plugins: Iterable[Plugin]) -> dict[int, MarketUpdate | No
         entry = _readable_entry(listing)
         if entry is None:
             continue
-        updates[plugin.pk] = newest_update(entry, source, _latest_approved_version(plugin), now)
+        update = newest_update(entry, source, _latest_approved_version(plugin), now)
+        if update is not None:
+            updates[plugin.pk] = dataclasses.replace(update, policy=source.update_policy)
+    offered = [plugin_id for plugin_id, update in updates.items() if update is not None]
+    if not offered:
+        return updates
+    for attempt in PluginAutomaticUpdateAttempt.objects.filter(plugin_id__in=offered):
+        update = updates[attempt.plugin_id]
+        if attempt.concerns(update.version):
+            updates[attempt.plugin_id] = dataclasses.replace(update, automatic=attempt)
+    upgraded_to: dict[int, list[str]] = {}
+    for plugin_id, version in PluginUpgrade.objects.filter(
+        plugin_id__in=offered, automatic=True
+    ).values_list("plugin_id", "to_version"):
+        upgraded_to.setdefault(plugin_id, []).append(version)
+    for plugin in candidates:
+        update = updates[plugin.pk]
+        if update is not None and _installs_automatically(
+            plugin, update, upgraded_to.get(plugin.pk, [])
+        ):
+            updates[plugin.pk] = dataclasses.replace(update, will_install_automatically=True)
     return updates
+
+
+def _installs_automatically(plugin: Plugin, update: MarketUpdate, upgraded_to: list[str]) -> bool:
+    """Whether a sync of the plugin's bound source installs `update` by itself, unless the
+    release turns out to need a review (`AUTOMATIC_UPDATE_BLOCKERS`, judged on the package).
+
+    The source's policy is `automatic` and its index is current; the plugin runs, with no
+    upgrade open (a failed one included) and no package waiting for review; no automatic
+    update of this version was held or failed (`update.automatic`); and no automatic upgrade
+    ever went to it, whatever its end (a person cancelling it included). `update` is
+    already a version the source offers: stable, newer and not revoked.
+    """
+    return (
+        update.policy == MarketUpdatePolicy.AUTOMATIC
+        and not update.index_expired
+        and plugin.state == PluginState.RUNNING
+        and _open_upgrade(plugin) is None
+        and not _has_pending_package(plugin)
+        and update.automatic is None
+        and not any(same_version(version, update.version) for version in upgraded_to)
+    )
+
+
+def _has_pending_package(plugin: Plugin) -> bool:
+    prefetched = getattr(plugin, "pending_packages", None)
+    if prefetched is None:
+        return plugin.packages.filter(review_state=ReviewState.PENDING).exists()
+    return bool(prefetched)
 
 
 def update_offered(

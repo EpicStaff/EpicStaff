@@ -1,5 +1,6 @@
 """Emails to the Superadmins about market sources: who gets them, and the stale-source alert.
 
+Every market alert renders market text through `plain_text` and times through `email_time`.
 Sent only through a real SMTP relay: without one, Django's console backend would write every
 Superadmin's address into the application log. No address is ever logged here.
 """
@@ -24,6 +25,8 @@ from plugins.models import MarketSource
 STALE_SUBJECT_TEMPLATE = "plugins/market_source_stale.subject.txt"
 STALE_BODY_TEMPLATE = "plugins/market_source_stale.txt"
 SOURCES_PAGE_PATH = "/workspace/plugin-market/sources"
+# A plugin's page on the Superadmin's plugin admin, by identifier.
+PLUGIN_PAGE_PATH = "/workspace/plugins/{identifier}"
 # Market text in an email is cut: the name is at most 64 characters already, the URL up to 2048.
 MAX_EMAILED_URL_LENGTH = 300
 
@@ -114,9 +117,10 @@ class MarketStaleAlert:
         differs, and only the caller whose update changed the row sends, so concurrent syncs send
         once. A later index that expires again is a new expiry and sends again. When there were
         recipients but none of their messages could be delivered, the claim is undone so the
-        next sync tries again; with no recipient at all (no active Superadmin with an address)
-        the claim stays, and the log line says `recipients=0`. Without an SMTP relay nothing is
-        claimed or sent, and a warning (without addresses) is logged.
+        next sync tries again, as it is when building or sending the email raised; with no
+        recipient at all (no active Superadmin with an address) the claim stays, and the log
+        line says `recipients=0`. Without an SMTP relay nothing is claimed or sent, and a warning
+        (without addresses) is logged.
         """
         now = self._clock()
         source = (
@@ -156,14 +160,17 @@ class MarketStaleAlert:
         )
         if not claimed:
             return
-        delivery = self._mailer.send_to_superadmins(
-            STALE_SUBJECT_TEMPLATE, STALE_BODY_TEMPLATE, _stale_context(source)
-        )
+        try:
+            delivery = self._mailer.send_to_superadmins(
+                STALE_SUBJECT_TEMPLATE, STALE_BODY_TEMPLATE, _stale_context(source)
+            )
+        except Exception:
+            # Building or sending it failed: nothing went out.
+            _undo_stale_claim(source)
+            raise
         sent = delivery.delivered > 0
         if delivery.recipients and not sent:
-            MarketSource.objects.filter(
-                pk=source_id, stale_alert_expires_at=source.index_expires_at
-            ).update(stale_alert_expires_at=source.stale_alert_expires_at)
+            _undo_stale_claim(source)
         log_market_stale_alert(
             source_id=source_id,
             expires_at=format_timestamp(source.index_expires_at),
@@ -172,24 +179,41 @@ class MarketStaleAlert:
         )
 
 
+def _undo_stale_claim(source: MarketSource) -> None:
+    MarketSource.objects.filter(
+        pk=source.pk, stale_alert_expires_at=source.index_expires_at
+    ).update(stale_alert_expires_at=source.stale_alert_expires_at)
+
+
 def _stale_context(source: MarketSource) -> dict:
     return {
-        "name": _plain(source.name),
-        "url": _plain(source.base_url)[:MAX_EMAILED_URL_LENGTH],
-        "expired_at": _when(source.index_expires_at),
-        "last_success_at": _when(source.last_sync_success_at),
+        "name": plain_text(source.name),
+        "url": plain_text(source.base_url)[:MAX_EMAILED_URL_LENGTH],
+        "expired_at": email_time(source.index_expires_at),
+        "last_success_at": email_time(source.last_sync_success_at),
         "last_error_code": source.sync_error_code or "none",
-        "sources_link": f"{settings.FRONTEND_BASE_URL.rstrip('/')}{SOURCES_PAGE_PATH}",
+        "sources_link": frontend_link(SOURCES_PAGE_PATH),
     }
 
 
-def _when(moment: datetime | None) -> str:
+def frontend_link(path: str) -> str:
+    """The address of a frontend page (`path` from the root) for an alert email."""
+    return f"{settings.FRONTEND_BASE_URL.rstrip('/')}{path}"
+
+
+def plugin_page_link(identifier: str) -> str:
+    """The address of a plugin's page on the Superadmin's plugin admin."""
+    return frontend_link(PLUGIN_PAGE_PATH.format(identifier=identifier))
+
+
+def email_time(moment: datetime | None) -> str:
+    """`moment` as an alert email writes it, in UTC to the minute; `never` for None."""
     if moment is None:
         return "never"
     return moment.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
 
 
-def _plain(text: str) -> str:
+def plain_text(text: str) -> str:
     """`text` with no control or other unprintable character, so a market's text cannot add a
     line or a header to the email."""
     return "".join(character for character in text if character.isprintable())

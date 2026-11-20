@@ -3,7 +3,12 @@ import { inject, Injectable } from '@angular/core';
 import { Observable } from 'rxjs';
 
 import { ConfigService } from '../../../services/config';
-import { MarketSource, MarketSourceCreateRequest, MarketSourcePreview } from '../models/market.model';
+import {
+    MarketSource,
+    MarketSourceCreateRequest,
+    MarketSourcePreview,
+    MarketSourceUpdateRequest,
+} from '../models/market.model';
 
 /**
  * SuperAdmin market sources (`/api/admin/plugin-market-sources/**`): deployment-wide, so the org interceptor sends no
@@ -38,6 +43,14 @@ export class MarketSourcesApiService {
      */
     createSource(request: MarketSourceCreateRequest): Observable<MarketSource> {
         return this.http.post<MarketSource>(this.baseUrl, request);
+    }
+
+    /**
+     * Changes the source's update policy; answers 200 with the source. It takes effect at the next sync; an upgrade
+     * already started goes on. 404 `market_source_not_found` once removed.
+     */
+    updateSource(sourceId: number, request: MarketSourceUpdateRequest): Observable<MarketSource> {
+        return this.http.patch<MarketSource>(this.sourceUrl(sourceId), request);
     }
 
     /** Removes the source and the plugins it listed. */

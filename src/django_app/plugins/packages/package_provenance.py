@@ -13,10 +13,12 @@ from epicstaff_plugin.contracts.manifest import PluginManifest
 from epicstaff_plugin.signing import PublicKey, SignatureVerdict, TrustedKey
 
 from plugins.exceptions import (
+    AutomaticUpdateSkippedError,
     MarketPackageMismatchError,
     MarketPackageUntrustedError,
     MarketReleaseRevokedError,
     MarketSourceRemovedError,
+    PackageAwaitingReviewError,
     PluginBoundToMarketError,
     PluginIdentifierTakenError,
 )
@@ -85,10 +87,13 @@ class PackageProvenance:
     """Where a package comes from: an upload (`market` None) or a market source.
 
     Upload and market are the only origins (a bundle copied by hand is out of scope), so this is
-    one value with an optional market part rather than a family of classes.
+    one value with an optional market part rather than a family of classes. `automatic` marks a
+    package the market sync downloads by itself to update an installed plugin
+    (`AutomaticMarketUpdates`); it is never stored, and never set from a request.
     """
 
     market: MarketOrigin | None = None
+    automatic: bool = False
 
     @classmethod
     def uploaded(cls) -> "PackageProvenance":
@@ -96,9 +101,10 @@ class PackageProvenance:
 
     @classmethod
     def from_market_release(
-        cls, release: MarketRelease, pinned_keys: list[PublicKey]
+        cls, release: MarketRelease, pinned_keys: list[PublicKey], automatic: bool = False
     ) -> "PackageProvenance":
-        """A package being downloaded for `release`, judged with the source's `pinned_keys`."""
+        """A package being downloaded for `release`, judged with the source's `pinned_keys`;
+        `automatic` when the market sync updates the plugin by itself."""
         return cls(
             MarketOrigin(
                 source_id=release.source_id,
@@ -106,7 +112,8 @@ class PackageProvenance:
                 source_url=release.source_url,
                 pinned_keys=_named_keys(release.source_name, pinned_keys),
                 release=release,
-            )
+            ),
+            automatic=automatic,
         )
 
     @classmethod
@@ -223,6 +230,10 @@ class PackageProvenance:
         both cases a package of it waiting for review blocks it unless it came from the same
         source, which it replaces as an upload replaces one.
 
+        An automatic package only ever updates an installed plugin, and never replaces a
+        package waiting for review, whoever it came from: a Superadmin's package under review
+        stays theirs.
+
         Also called at approval, with `pending` None, to check again under the plugin's lock
         that the package still comes from the plugin's bound source.
 
@@ -230,7 +241,20 @@ class PackageProvenance:
             PluginBoundToMarketError: An upload for a plugin installed from a market source.
             PluginIdentifierTakenError: A market package whose identifier is taken; the message
                 says by what.
+            PackageAwaitingReviewError: An automatic package while a package of the plugin
+                waits for review (internal, never an API answer).
+            AutomaticUpdateSkippedError: An automatic package for a plugin that is not
+                installed (internal, never an API answer).
         """
+        if self.automatic:
+            if plugin is None or plugin.current_package_id is None:
+                raise AutomaticUpdateSkippedError(
+                    "an automatic update only updates an installed plugin"
+                )
+            if pending is not None:
+                raise PackageAwaitingReviewError(
+                    f"a package of {plugin.identifier} is waiting for review"
+                )
         if plugin is None:
             return
         if self.market is None:

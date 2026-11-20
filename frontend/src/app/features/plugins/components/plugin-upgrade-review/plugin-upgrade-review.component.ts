@@ -72,7 +72,7 @@ export class PluginUpgradeReviewComponent {
         }))
     );
     /** "Migrations: 003_place_conditions.sql", "Hooks: upgrade (new)" and the like; empty when nothing else changes. */
-    protected readonly changes = computed(() => changeLines(this.upgrade()));
+    protected readonly changes = computed(() => changeLines(this.upgrade(), this.pluginName()));
     protected readonly backupText = computed(() => {
         const backup = this.upgrade().backup;
         if (!backup.required) return null;
@@ -96,7 +96,11 @@ export class PluginUpgradeReviewComponent {
     );
 }
 
-function changeLines(upgrade: PluginUpgradeReview): string[] {
+/**
+ * `pluginName` is the package's, so a renamed plugin is named as it will be; the review does not carry the name it had.
+ * Names, paths and places come from the package: the template interpolates them as text.
+ */
+function changeLines(upgrade: PluginUpgradeReview, pluginName: string): string[] {
     const lines: string[] = [];
     if (upgrade.backend === 'added') lines.push('Backend: added. Each organization gets a service account for it.');
     if (upgrade.database === 'added') lines.push('Database: added, set up before the backend first starts.');
@@ -127,5 +131,13 @@ function changeLines(upgrade: PluginUpgradeReview): string[] {
         lines.push(`Limits changed: ${limits.join(', ')}`);
     }
     if (upgrade.navigation_changed) lines.push('The app menu changes.');
+    if (upgrade.name_changed) lines.push(`Renamed to ${pluginName}`);
+    if (upgrade.description_changed) lines.push('The description changes.');
+    if (upgrade.publisher_changed) lines.push("The publisher's name or address changes.");
+    if (upgrade.icons_changed.length > 0) {
+        const icons = upgrade.icons_changed.map((path) => (path === 'icon' ? 'the plugin icon' : path));
+        lines.push(`Redrawn or new icons: ${icons.join(', ')}`);
+    }
+    if (upgrade.texts_changed.length > 0) lines.push(`Reworded texts: ${upgrade.texts_changed.join(', ')}`);
     return lines;
 }

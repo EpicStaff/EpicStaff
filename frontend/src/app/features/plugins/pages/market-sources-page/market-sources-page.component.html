@@ -150,6 +150,28 @@
         }
     </ng-template>
     <ng-template
+        appTableCell="updates"
+        let-row
+    >
+        @if (entryOf(row); as entry) {
+            <div class="sources__updates">
+                <span
+                    class="visually-hidden"
+                    [id]="updatesLabelId(entry)"
+                    >Updates of {{ entry.name }}</span
+                >
+                <app-select
+                    mod="small"
+                    [items]="updatePolicyItems"
+                    [selectedValue]="shownPolicy(entry)"
+                    [ariaLabelledby]="updatesLabelId(entry)"
+                    [disabled]="isBusy(entry)"
+                    (changed)="changeUpdatePolicy(entry, $event)"
+                />
+            </div>
+        }
+    </ng-template>
+    <ng-template
         appTableCell="actions"
         let-row
     >

@@ -154,3 +154,20 @@ class MarketFailureCode(models.TextChoices):
     PROTOCOL_UNSUPPORTED = "market_protocol_unsupported"
     OVER_LIMIT = "market_over_limit"
     SYNC_ERROR = "market_sync_error"
+
+
+class MarketUpdatePolicy(models.TextChoices):
+    """How a market source's newer releases reach the plugins installed from it: offered for a
+    Superadmin to review (`manual`), or installed by the background sync when the release brings
+    nothing new to approve (`automatic`; `packages.upgrade_review.AUTOMATIC_UPDATE_BLOCKERS`)."""
+
+    MANUAL = "manual"
+    AUTOMATIC = "automatic"
+
+
+class AutomaticUpdateOutcome(models.TextChoices):
+    """Why an automatic update did not leave the plugin on the new version: the release brings
+    something a Superadmin must review (`held`), or installing or upgrading failed (`failed`)."""
+
+    HELD = "held"
+    FAILED = "failed"

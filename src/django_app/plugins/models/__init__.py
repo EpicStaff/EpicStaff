@@ -7,12 +7,14 @@ from plugins.models.database import (
 )
 from plugins.models.development import PluginDevelopmentTarget
 from plugins.models.enums import (
+    AutomaticUpdateOutcome,
     BackupReason,
     GrantState,
     MarketFailureCode,
     MarketSourceKeyStatus,
     MarketSyncActivity,
     MarketSyncStatus,
+    MarketUpdatePolicy,
     PlacementHealth,
     PlacementObservedState,
     PlacementRemovalState,
@@ -28,6 +30,10 @@ from plugins.models.enums import (
 )
 from plugins.models.grant import PluginGrant
 from plugins.models.hook_job import HookJobKind, HookJobState, PluginHookJob
+from plugins.models.installed_from_market import (
+    PluginAutomaticUpdateAttempt,
+    PluginRevocationNotice,
+)
 from plugins.models.market import (
     MarketListing,
     MarketMedia,
@@ -52,6 +58,7 @@ __all__ = [
     "KEY_HOLDING_GRANT_STATES",
     "ActivityAction",
     "ActorKind",
+    "AutomaticUpdateOutcome",
     "BackupReason",
     "GrantState",
     "HookJobKind",
@@ -65,11 +72,13 @@ __all__ = [
     "MarketSourceKeyStatus",
     "MarketSyncActivity",
     "MarketSyncStatus",
+    "MarketUpdatePolicy",
     "PlacementHealth",
     "PlacementObservedState",
     "PlacementRemovalState",
     "Plugin",
     "PluginActivityEvent",
+    "PluginAutomaticUpdateAttempt",
     "PluginDatabase",
     "PluginDatabaseBackup",
     "PluginDatabaseRestore",
@@ -83,6 +92,7 @@ __all__ = [
     "PluginPackage",
     "PluginPackageNavigationIcon",
     "PluginPlacement",
+    "PluginRevocationNotice",
     "PluginRolePermission",
     "PluginServiceAccount",
     "PluginServiceAccountKey",

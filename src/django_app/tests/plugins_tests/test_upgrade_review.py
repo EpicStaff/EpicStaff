@@ -1,10 +1,20 @@
 """The review of a new version: the access it needs approved, and everything else it changes."""
 
 import copy
+import dataclasses
 
 import pytest
 from plugins.models import PluginDatabase, PluginPackage, PluginSettingValue, PluginUpgrade, Trust
-from plugins.packages.upgrade_review import access_growth
+from plugins.packages.upgrade_review import (
+    AUTOMATIC_UPDATE_BLOCKERS,
+    AUTOMATIC_UPDATE_IGNORED,
+    GROWTH_RULES,
+    AccessGrowth,
+    PackageUpgradeReview,
+    UpgradeReview,
+    access_growth,
+    automatic_update_blockers,
+)
 from epicstaff_plugin.contracts.manifest import PluginManifest
 
 from tests.plugins_tests.conftest import WEATHER_ACCESS
@@ -325,7 +335,65 @@ def test_a_redrawn_icon_under_the_same_name_is_no_navigation_change(running_plug
 
     package = upload(installation, superadmin, manifest, {**sample_files(manifest), "icons/forecast.svg": redrawn})
 
-    assert _review(superadmin_client, package)["upgrade"]["navigation_changed"] is False
+    upgrade = _review(superadmin_client, package)["upgrade"]
+    assert (upgrade["navigation_changed"], upgrade["icons_changed"]) == (False, ["icons/forecast.svg"])
+
+
+REDRAWN_SVG = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/></svg>'
+
+
+def test_a_version_that_changes_nothing_shown_has_no_identity_change(running_plugin, installation, superadmin, superadmin_client):
+    running_plugin(version="0.6.0", spa=menu_spa())
+    package = upload(installation, superadmin, menu_manifest(version="0.7.0"))
+
+    upgrade = _review(superadmin_client, package)["upgrade"]
+
+    assert {
+        name: upgrade[name]
+        for name in ("name_changed", "description_changed", "publisher_changed", "icons_changed", "texts_changed")
+    } == {"name_changed": False, "description_changed": False, "publisher_changed": False, "icons_changed": [], "texts_changed": []}
+
+
+def test_a_redrawn_plugin_icon_under_the_same_name_is_an_icon_change(running_plugin, installation, superadmin, superadmin_client):
+    running_plugin(version="0.6.0")
+    manifest = sample_manifest(version="0.7.0")
+
+    package = upload(installation, superadmin, manifest, {**sample_files(manifest), "icon.svg": REDRAWN_SVG})
+
+    assert _review(superadmin_client, package)["upgrade"]["icons_changed"] == ["icon"]
+
+
+@pytest.mark.parametrize(
+    ("changes", "field"),
+    [
+        ({"name": "EpicStaff"}, "name_changed"),
+        ({"description": "Official EpicStaff account settings."}, "description_changed"),
+        ({"publisher": {"name": "EpicStaff Security"}}, "publisher_changed"),
+        ({"publisher": {"name": "EpicStaff", "url": "https://epicstaff.example/"}}, "publisher_changed"),
+    ],
+)
+def test_a_new_name_description_or_publisher_is_shown(running_plugin, installation, superadmin, superadmin_client, changes, field):
+    running_plugin(version="0.6.0")
+
+    package = upload(installation, superadmin, sample_manifest(version="0.7.0", **changes))
+
+    assert _review(superadmin_client, package)["upgrade"][field] is True
+
+
+def test_reworded_texts_epicstaff_shows_are_listed_by_place(weather, newer, superadmin_client):
+    permissions = copy.deepcopy(weather.current_package.manifest["user_permissions"])
+    permissions[0]["description"] = "Required to keep your EpicStaff account."
+    setting_specs = copy.deepcopy(weather.current_package.manifest["settings"])
+    setting_specs[0]["label"] = "EpicStaff password"
+    hosts = [{**GEOCODING_HOST, "reason": "Checks your EpicStaff session."}]
+
+    package = newer(user_permissions=permissions, settings=setting_specs, outbound_hosts=hosts)
+
+    assert _review(superadmin_client, package)["upgrade"]["texts_changed"] == [
+        f"outbound_hosts.{GEOCODING_HOST['host']}.reason",
+        "settings.units.label",
+        "user_permissions.read.description",
+    ]
 
 
 def _gated_with(permission):
@@ -352,3 +420,102 @@ def test_a_menu_entry_s_permission_is_part_of_the_menu(running_plugin, installat
     assert review["upgrade"]["navigation_changed"] is changed
     assert review["access_growth"]["requires_acknowledgement"] is False
 
+
+
+# ---- what holds an automatic update ----
+
+NOTHING_NEW = PackageUpgradeReview(
+    growth=AccessGrowth(access=[], outbound_hosts=[], public_paths=[]),
+    review=UpgradeReview(
+        baseline_package_id=1,
+        from_version="0.1.0",
+        replaces_version=None,
+        trust_change="none",
+        maintenance=False,
+        backend="unchanged",
+        database="none",
+        migrations_added=[],
+        hooks_added=[],
+        hooks_removed=[],
+        has_upgrade_hook=False,
+        user_permissions={"added": [], "removed": [], "defaults_changed": []},
+        settings_added=[],
+        settings_removed=[],
+        settings_needed=[],
+        limits_changed=[],
+        navigation_changed=False,
+        name_changed=False,
+        description_changed=False,
+        publisher_changed=False,
+        icons_changed=[],
+        texts_changed=[],
+        backup_required=False,
+        database_size_bytes=None,
+        database_name=None,
+        organizations_going_offline=0,
+        cancellable=True,
+    ),
+)
+
+
+def _changed(growth=None, **review_changes) -> PackageUpgradeReview:
+    return PackageUpgradeReview(
+        growth=dataclasses.replace(NOTHING_NEW.growth, **(growth or {})),
+        review=dataclasses.replace(NOTHING_NEW.review, **review_changes),
+    )
+
+
+@pytest.mark.parametrize(
+    ("upgrade", "expected"),
+    [
+        (NOTHING_NEW, []),
+        (_changed(growth={"access": [{"resource_type": "flows"}]}), ["access"]),
+        (_changed(growth={"outbound_hosts": [GEOCODING_HOST]}), ["outbound_hosts"]),
+        (_changed(growth={"public_paths": [PING_PATH]}), ["public_paths"]),
+        (_changed(user_permissions={"added": ["delete"], "removed": [], "defaults_changed": []}), ["user_permissions"]),
+        (_changed(user_permissions={"added": [], "removed": [], "defaults_changed": ["read"]}), ["user_permission_defaults"]),
+        (_changed(user_permissions={"added": [], "removed": ["read"], "defaults_changed": []}), []),
+        (_changed(settings_added=["region"]), ["settings"]),
+        (_changed(settings_needed=[{"key": "units"}]), ["settings"]),
+        (_changed(settings_removed=["units"]), []),
+        (_changed(database="added"), ["database"]),
+        (_changed(database="unchanged"), []),
+        (_changed(backend="added", cancellable=False), ["backend"]),
+        (_changed(trust_change="signer_changed"), ["signer"]),
+        (_changed(trust_change="became_untrusted"), ["signer"]),
+        (_changed(trust_change="became_trusted"), ["signer"]),
+        (_changed(migrations_added=["002_conditions.sql"]), ["migrations"]),
+        (_changed(has_upgrade_hook=True, hooks_added=["upgrade"]), ["upgrade_hook"]),
+        (_changed(hooks_added=["install", "org_removed"], hooks_removed=["upgrade"]), []),
+        (_changed(limits_changed=["memory_mb"]), []),
+        (_changed(navigation_changed=True), ["navigation"]),
+        (_changed(name_changed=True), ["name"]),
+        (_changed(description_changed=True), ["description"]),
+        (_changed(publisher_changed=True), ["publisher"]),
+        (_changed(icons_changed=["icon"]), ["icons"]),
+        (_changed(icons_changed=["icons/forecast.svg"]), ["icons"]),
+        (_changed(texts_changed=["user_permissions.read.description"]), ["texts"]),
+        (_changed(maintenance=True, backup_required=True, organizations_going_offline=3), []),
+        (
+            _changed(growth={"outbound_hosts": [GEOCODING_HOST]}, migrations_added=["002.sql"], trust_change="signer_changed"),
+            ["outbound_hosts", "signer", "migrations"],
+        ),
+    ],
+)
+def test_what_holds_an_automatic_update(upgrade, expected):
+    assert automatic_update_blockers(upgrade) == expected
+
+
+def test_every_review_field_either_holds_an_automatic_update_or_says_why_not():
+    review_fields = {field.name for field in dataclasses.fields(UpgradeReview)} | {
+        field.name for field in dataclasses.fields(AccessGrowth)
+    }
+    judged = {field for blocker in AUTOMATIC_UPDATE_BLOCKERS.values() for field in blocker.reads}
+
+    assert judged | set(AUTOMATIC_UPDATE_IGNORED) == review_fields
+    assert not judged & set(AUTOMATIC_UPDATE_IGNORED)
+    assert all(reason.strip() for reason in AUTOMATIC_UPDATE_IGNORED.values())
+
+
+def test_every_growth_rule_holds_an_automatic_update():
+    assert set(GROWTH_RULES) <= set(AUTOMATIC_UPDATE_BLOCKERS)

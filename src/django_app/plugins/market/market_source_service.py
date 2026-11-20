@@ -12,6 +12,7 @@ from plugins.audit import (
     log_market_source_added,
     log_market_source_previewed,
     log_market_source_removed,
+    log_market_update_policy_changed,
 )
 from plugins.development.development_mode import development_mode_on
 from plugins.exceptions import MarketError, source_not_found
@@ -21,7 +22,7 @@ from plugins.market.market_media_service import MEDIA_REFRESH_ERRORS, MarketMedi
 from plugins.market.market_sync_schedule import MarketSyncSchedule
 from plugins.market.market_sync_service import fetch_market_files, verify_market_files
 from plugins.market.market_url import MarketUrl
-from plugins.models import MarketFailureCode, MarketSource, MarketSourceKey
+from plugins.models import MarketFailureCode, MarketSource, MarketSourceKey, MarketUpdatePolicy
 from plugins.models.plugin import MARKET_SOURCE_DETAIL_FIELDS
 
 
@@ -35,7 +36,8 @@ class MarketPreview:
 
 
 class MarketSourceService:
-    """Preview, add and remove market sources. Deployment-wide; the caller is a SuperAdmin.
+    """Preview, add and remove market sources, and set their update policy. Deployment-wide; the
+    caller is a SuperAdmin.
 
     Adding is two stateless steps: `preview` reads the market and shows its signing key,
     `add` reads it again and pins that key only if it still signs the market. Network reads
@@ -145,8 +147,10 @@ class MarketSourceService:
         """Delete a source with its pinned keys and listings.
 
         Plugins installed from it keep running: they lose the link to the source and keep its
-        URL, so they still show where they came from and stay bound to that market. A package
-        from it waiting for review keeps the URL too, and can no longer be approved. Once the
+        URL, so they still show where they came from and stay bound to that market. Their
+        revocation warnings stay too: each `PluginRevocationNotice` keeps a copy of the source's
+        name and URL. A package from it waiting for review keeps the URL too, and can no longer
+        be approved. Once the
         removal is committed, the images no other source's listing names are deleted.
 
         Raises:
@@ -178,6 +182,32 @@ class MarketSourceService:
             self._media.collect_unreferenced()
         except MEDIA_REFRESH_ERRORS:
             logger.exception("Deleting the images of removed market source {} failed", source_id)
+
+    def set_update_policy(self, source_id: int, policy: MarketUpdatePolicy, actor) -> None:
+        """Set whether the source's newer releases wait for review (`manual`) or install by
+        themselves when they bring nothing new to approve (`automatic`).
+
+        Applies from the next sync on: an automatic upgrade already started goes on. Logged
+        with the previous policy, also when it does not change.
+
+        Raises:
+            MarketError: `market_source_not_found`.
+        """
+        with transaction.atomic():
+            source = (
+                MarketSource.objects.select_for_update()
+                .only("id", "update_policy")
+                .filter(pk=source_id)
+                .first()
+            )
+            if source is None:
+                raise source_not_found()
+            previous = source.update_policy
+            source.update_policy = policy
+            source.save(update_fields=["update_policy"])
+        log_market_update_policy_changed(
+            actor, source_id=source_id, policy=policy, previous=previous
+        )
 
     def _read_market(self, fetcher: MarketFetcher, url: MarketUrl) -> MarketPreview:
         fetched = fetcher.fetch_market_file(url, MARKET_FILES["market"])

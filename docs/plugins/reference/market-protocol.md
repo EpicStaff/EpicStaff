@@ -353,7 +353,9 @@ deployments on an older EpicStaff skip what they cannot read.
   at that moment ([Accepted risks](../explanation/accepted-risks.md#a-markets-first-listing-is-taken-as-served)).
 - **Revocations.** The entries of the last accepted `revocations.json` are kept with the source.
   A version they revoke, by version or with `"*"`, cannot be installed from the Store, and a
-  package of it that waits for review cannot be approved (`market_release_revoked`).
+  package of it that waits for review cannot be approved (`market_release_revoked`). A plugin
+  that already runs a revoked version is warned about ([What EpicStaff does with
+  revocations](#what-epicstaff-does-with-revocations)).
 - **Expiry.** An index past its `expires_at` is still accepted and its plugins stay listed, but
   nothing is installed from the source until a sync accepts a fresh index
   (`market_index_expired`). The source is shown as stale, and every active SuperAdmin with an
@@ -366,10 +368,7 @@ deployment last accepted, so that it does not learn of a newer one. The index's 
 that: once it passes, nothing is installed from the source until a fresh index arrives, and the
 SuperAdmins are told. Since a deployment syncs on a schedule, `expires_at` should be many times
 its sync interval, so that a market that publishes on time is never seen stale. The default of
-`epicstaff-plugin market add` and `market listing`, 30 days, is.
-
-Not yet: a revoked release that is already installed is not marked. A later version of EpicStaff
-is planned to do it.
+`epicstaff-plugin market add`, `market listing` and `market revoke`, 30 days, is.
 
 ## Fetching
 
@@ -471,3 +470,50 @@ A package uploaded by hand never updates a plugin bound to a source (`plugin_bou
 A plugin whose source was removed is updated no more: adding a source with the same address
 again does not bind the plugin to it, since whoever holds that address later could then publish
 its updates.
+
+A SuperAdmin can let a source update its plugins by itself ([Update
+policy](../operator/add-a-market-source.md#update-policy)). After each sync it accepts, such a
+source installs the version it offers, through the same download, checks and approval, when that
+version asks for nothing the installed version did not: no new access, outbound hosts, public
+paths, user permissions, settings, database, backend or signer, and no new database migrations or
+`upgrade` hook. It must also change nothing EpicStaff shows about the plugin in its own pages:
+the app menu, the name, description and publisher, the icons (compared by content), and the
+texts of its permissions, settings, access and outbound hosts. Any other version waits for a SuperAdmin's review, as on a source that updates by
+hand. A market cannot choose this: the policy is the deployment's.
+
+## What EpicStaff does with revocations
+
+After each sync of a source it accepts, EpicStaff compares the source's revocations with every
+plugin bound to that source ([Updating an installed plugin](#updating-an-installed-plugin)).
+When the version a plugin runs is revoked (build metadata aside, by version or with `"*"`), it
+copies the revocation onto the plugin: the reason, `revoked_at`, `replacement_version`, and the
+market's name and address. The first entry that revokes the version is the one used. Only the
+bound source counts: a plugin installed from an upload, or from another market, is never warned
+about, whatever another market revokes.
+
+- **It warns, and never stops the plugin.** The plugin keeps running in every organization, with
+  its grants, keys and access, until a SuperAdmin acts. The plugins list marks it **Revoked by**
+  the market, with the reason, and the plugin's page shows a warning with the reason, when the
+  version was revoked and the replacement, next to the actions a SuperAdmin can take: review the
+  update the source offers, suspend the plugin in organizations, or uninstall it. EpicStaff shows
+  the reason and the market's name as plain text, never as markup.
+- **The replacement.** When `replacement_version` is newer than the installed version, the
+  source offers an update as for any newer version; a revoked version is never offered. When it
+  is older, the warning says that the market recommends it and that EpicStaff does not
+  downgrade.
+- **It follows the running version.** The warning applies to the version the plugin runs now.
+  Once an upgrade to another version completes, the warning goes away at once, without a sync;
+  while the upgrade runs, or after it is cancelled, it stays. When a later `revocations.json` no
+  longer revokes the version, the warning goes away at the sync that accepts it.
+- **It survives the source's removal.** The revocation is stored with the plugin, so removing
+  the source keeps the warning and the market's name; the warning then says the source was
+  removed, so the plugin cannot be updated.
+- **One email for each revocation.** All the revocations one sync of a source finds go out in
+  one email to every active SuperAdmin who has an email address, each in a message of their own.
+  It names, for each plugin, its name and identifier, the installed version, the market, the
+  reason, when it was revoked and the replacement, with a link to the plugin's page. A
+  revocation is emailed once; one the market publishes again with a new `revoked_at` is emailed
+  again. The email goes out only through a real SMTP relay (`DJANGO_EMAIL_HOST`); without one,
+  EpicStaff sends nothing and logs a warning without addresses, and the next sync it accepts
+  after a relay is set sends it. When no message could be delivered, the next accepted sync tries
+  again.

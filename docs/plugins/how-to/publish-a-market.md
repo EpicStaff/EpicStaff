@@ -185,3 +185,64 @@ than the last they accepted. A new `revocations.json` always comes with a new in
 it; publish both, the list first.
 
 Never edit the JSON files by hand after signing: any change breaks their signatures.
+
+## Revoke a release
+
+Revoke a version when no deployment should run it any more: it has a security flaw, it leaks
+data, it breaks people's work, or its package should never have been signed. Publish the fixed
+version first, so that you can name it as the replacement:
+
+```bash
+epicstaff-plugin market add acme-market weather-0.7.1.esplugin --key ~/keys/acme-market.key
+epicstaff-plugin market revoke acme-market weather --key ~/keys/acme-market.key --version 0.7.0 --reason "Sends the API key in its query string. Fixed in 0.7.1." --replacement 0.7.1
+```
+
+```
+revoked weather 0.7.0 (revocations sequence 2, index sequence 5)
+key id: 41B1052724E3F245
+fingerprint: SHA256:+lmGXuwD9D/dmLItAd1vobhZIHB4A68ekbPsZ2ukbk0
+```
+
+`market revoke` adds an entry to `revocations.json` and publishes a new index that names it,
+both signed again. Repeat `--version` for each version, or give `--all-versions` to revoke every
+version of a plugin you no longer vouch for. The reason is plain text of at most 200 characters,
+and every SuperAdmin who runs the version reads it: say what is wrong and what to do. Nothing is
+removed from the index or the folder. You may revoke a plugin or a version the index no longer
+lists, since deployments may still run it; the command prints a `note:` line for each. Every
+option is in the [command-line reference](../reference/cli.md#epicstaff-plugin-market-revoke).
+`epicstaff-plugin` has no command to take a revocation back: think before you publish one.
+
+Copy the folder as for any publication ([Publish again](#publish-again)): `revocations.json`
+before the index that names it. A deployment that syncs the new pair:
+
+- refuses to install a revoked version from the Store, and to approve a package of it waiting for
+  review (`market_release_revoked`);
+- never offers a revoked version as an update, and never installs it by itself;
+- where a plugin installed from your market runs a revoked version, shows a warning with your
+  market's name and your reason on the plugin's page, and emails its SuperAdmins once, when it
+  has an SMTP relay;
+- does not stop, suspend or uninstall the plugin. A SuperAdmin decides: update it, suspend it in
+  organizations, or uninstall it.
+
+Only deployments that installed the plugin from your market are warned. The same plugin
+installed from an upload or from another market is not. See [What EpicStaff does with
+revocations](../reference/market-protocol.md#what-epicstaff-does-with-revocations).
+
+**The replacement.** `--replacement` names a stable version this market lists and does not
+revoke; the command refuses anything else, and it cannot go with `--all-versions`. Deployments
+show it in the warning. Where it is newer than the installed version, the plugin's page offers
+it as an update, reviewed as any update, or installed by itself on a source that updates
+automatically when it asks for nothing new. Where it is older, the warning says so: EpicStaff
+never installs an older version over a newer one. Leave `--replacement` out when there is no fix
+yet, and publish one later with `market add`: deployments offer it as an ordinary update.
+
+**Expiry.** A revocation reaches a deployment only with a fresh publication. Until the index a
+deployment already accepted expires, a host that keeps serving that older pair, by mistake or
+because it was tampered with, keeps the revocation from it ([Expiry and
+replay](../reference/market-protocol.md#expiry-and-replay)). `--valid-for-days` sets when the
+new index expires, as for `market add`; a shorter validity bounds that window for the next
+revocation, at the cost of publishing more often. Once accepted, a revocation stays with the
+deployment, but the index that carried it still expires: publish again before its `expires_at`,
+or deployments install nothing from your market until you do. `market add`, `market listing` and
+`market revoke` each sign a new index with a new expiry; `market listing <plugin>` with only
+`--key` and `--valid-for-days` changes nothing else.

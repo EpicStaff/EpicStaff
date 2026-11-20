@@ -30,6 +30,7 @@ from plugins.models.enums import (
     MarketSourceKeyStatus,
     MarketSyncActivity,
     MarketSyncStatus,
+    MarketUpdatePolicy,
 )
 from plugins.models.grant import PluginGrant
 from plugins.models.plugin import Plugin
@@ -91,6 +92,10 @@ class MarketSource(models.Model):
     conditional update (`MarketSyncSchedule`, `MarketSyncJob`). `next_sync_at` is when the
     schedule syncs it next, null for now. `stale_alert_expires_at` is the `index_expires_at`
     the stale email last went out for, so it goes out once per expiry.
+
+    `update_policy` says whether a newer release of a plugin installed from the source waits for
+    a Superadmin's review (`manual`) or is installed by the sync when it brings nothing new to
+    approve (`automatic`); a change applies from the next sync on.
     """
 
     base_url = models.CharField(max_length=2048, unique=True)
@@ -125,6 +130,9 @@ class MarketSource(models.Model):
     sync_started_at = models.DateTimeField(null=True, blank=True)
     next_sync_at = models.DateTimeField(null=True, blank=True)
     stale_alert_expires_at = models.DateTimeField(null=True, blank=True)
+    update_policy = models.CharField(
+        max_length=16, choices=MarketUpdatePolicy.choices, default=MarketUpdatePolicy.MANUAL
+    )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )

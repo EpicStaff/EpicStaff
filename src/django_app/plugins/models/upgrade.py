@@ -28,7 +28,9 @@ class PluginUpgrade(models.Model):
     the database's ledger (`{name, sha256}` each) as EpicStaff knew it when the node first
     asked to run the migrations: what the database held before any migration of the upgrade,
     which `database_changed` compares with. The versions are kept as text so the history
-    outlives the packages, which are deleted once the upgrade is over.
+    outlives the packages, which are deleted once the upgrade is over. `automatic` marks an
+    upgrade the market sync started by itself (`started_by` None) that no person has taken over
+    since: a Superadmin's newer target, Retry or restore clears it.
     """
 
     plugin = models.ForeignKey(Plugin, on_delete=models.CASCADE, related_name="upgrades")
@@ -55,6 +57,7 @@ class PluginUpgrade(models.Model):
     adds_backend = models.BooleanField(default=False)
     access_growth_acknowledged = models.BooleanField(default=False)
     untrusted_acknowledged = models.BooleanField(default=False)
+    automatic = models.BooleanField(default=False)
     started_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )

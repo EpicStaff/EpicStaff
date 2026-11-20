@@ -10,6 +10,8 @@ import {
     ButtonComponent,
     ConfirmationDialogService,
     LoadingSpinnerComponent,
+    SelectComponent,
+    SelectItem,
     TableRow,
 } from '@shared/components';
 import { TooltipOnOverflowDirective } from '@shared/directives';
@@ -24,6 +26,7 @@ import {
     interval,
     map,
     Observable,
+    of,
     Subject,
     switchMap,
     takeUntil,
@@ -40,6 +43,7 @@ import {
     MarketSourceSync,
     MarketSyncActivity,
     MarketSyncStatus,
+    MarketUpdatePolicy,
 } from '../../models/market.model';
 import { MarketSourcesApiService } from '../../services/market-sources-api.service';
 import { PluginDialogsService } from '../../services/plugin-dialogs.service';
@@ -87,7 +91,13 @@ const COLUMNS: AppTableColumnDef[] = [
     { key: 'status', label: 'Status', width: 'minmax(220px, 2fr)' },
     { key: 'lastSync', label: 'Last sync', width: 'minmax(140px, 1fr)' },
     { key: 'listings', label: 'Plugins', width: 'minmax(80px, 0.6fr)' },
+    { key: 'updates', label: 'Updates', width: 'minmax(220px, 1.2fr)' },
     { key: 'actions', label: 'Actions', width: 'minmax(190px, 1.2fr)', align: 'end' },
+];
+
+const UPDATE_POLICY_ITEMS: SelectItem<MarketUpdatePolicy>[] = [
+    { name: 'Manual', value: 'manual' },
+    { name: 'Automatic when nothing new', value: 'automatic' },
 ];
 
 /** One source as a row shows it. */
@@ -112,6 +122,7 @@ interface SourceEntry {
     /** The scheduled sync is well past due: the scheduler may not be running. */
     isOverdue: boolean;
     listingCount: number;
+    updatePolicy: MarketUpdatePolicy;
     /** What the last good sync left out of the index; still true while the source is failing. */
     skippedEntryCount: number;
     skippedEntries: MarketSkippedEntry[];
@@ -119,8 +130,11 @@ interface SourceEntry {
 
 /**
  * `/workspace/plugin-market/sources`: the markets the deployment reads plugins from, how their last sync went, whether
- * one is under way, when the next is due and whether a source's listing has expired, and Add source, Sync now and
- * Remove. SuperAdmin only.
+ * one is under way, when the next is due and whether a source's listing has expired, how plugins installed from each
+ * take its newer versions, and Add source, Sync now and Remove. SuperAdmin only.
+ *
+ * Updates are Manual (a SuperAdmin reviews each version) or Automatic when nothing new. Choosing automatic first asks
+ * for confirmation, saying what the rule is; manual needs none, as it only stops updates arriving by themselves.
  *
  * A background worker syncs the sources, on a schedule or when asked. While any source's sync is queued or running the
  * page reads the list again every few seconds, until none is, the page is left, or ten minutes pass from the last sync
@@ -138,6 +152,7 @@ interface SourceEntry {
         MarketSkippedEntriesComponent,
         MatTooltip,
         PluginBadgeComponent,
+        SelectComponent,
         TooltipOnOverflowDirective,
     ],
     templateUrl: './market-sources-page.component.html',
@@ -152,6 +167,12 @@ export class MarketSourcesPageComponent implements OnInit {
     });
     protected readonly rows = computed<TableRow[]>(() => this.sources().map((source) => ({ id: source.id })));
     private readonly busyIds = signal<ReadonlySet<number>>(new Set());
+    /**
+     * The update policy a row shows while its change is being confirmed or saved. The select shows the option picked at
+     * once, and the page renders it before the confirmation or the server answers; once the change is refused or not
+     * confirmed, dropping it moves the binding back, which puts the select back on the source's policy.
+     */
+    private readonly pendingPolicies = signal<ReadonlyMap<number, MarketUpdatePolicy>>(new Map());
     /** Moves on every minute, so the next sync counts down and turns due or overdue without a new read. */
     private readonly now = signal(Date.now());
     private readonly entriesById = computed(() => {
@@ -162,6 +183,7 @@ export class MarketSourcesPageComponent implements OnInit {
 
     protected readonly columns = COLUMNS;
     protected readonly overdueTooltip = OVERDUE_TOOLTIP;
+    protected readonly updatePolicyItems = UPDATE_POLICY_ITEMS;
 
     private readonly board = new MarketSourceBoard();
     private readonly sources = this.board.sources;
@@ -230,6 +252,52 @@ export class MarketSourcesPageComponent implements OnInit {
 
     protected removeLabel(entry: SourceEntry): string {
         return `Remove ${entry.name}`;
+    }
+
+    /** The policy the row's select shows: the one being confirmed or saved, else the source's. */
+    protected shownPolicy(entry: SourceEntry): MarketUpdatePolicy {
+        return this.pendingPolicies().get(entry.id) ?? entry.updatePolicy;
+    }
+
+    /** The id of the hidden text that names the row's Updates select, "Updates of Acme market". */
+    protected updatesLabelId(entry: SourceEntry): string {
+        return `market-source-${entry.id}-updates`;
+    }
+
+    /** Saves the policy picked; automatic only once confirmed. A refusal says why and shows the list as it is now. */
+    protected changeUpdatePolicy(entry: SourceEntry, picked: unknown): void {
+        if (!isUpdatePolicy(picked) || picked === entry.updatePolicy || this.isBusy(entry)) return;
+        this.setPendingPolicy(entry.id, picked);
+        const confirmed = picked === 'automatic' ? this.confirmAutomatic(entry) : of(true);
+        confirmed
+            .pipe(
+                switchMap((answer) => {
+                    if (!answer) {
+                        this.setPendingPolicy(entry.id, null);
+                        return EMPTY;
+                    }
+                    this.setBusy(entry.id, true);
+                    return this.api.updateSource(entry.id, { update_policy: picked }).pipe(
+                        finalize(() => {
+                            this.setBusy(entry.id, false);
+                            this.setPendingPolicy(entry.id, null);
+                        })
+                    );
+                }),
+                takeUntilDestroyed(this.destroyRef)
+            )
+            .subscribe({
+                next: (source) => {
+                    this.board.applySource(this.board.stamp(), source);
+                    this.toast.success(policyChangedText(source));
+                },
+                error: (error: unknown) => {
+                    this.toast.error(
+                        toPluginErrorView(error, "Couldn't change how the source updates plugins.").message
+                    );
+                    this.load();
+                },
+            });
     }
 
     protected addSource(): void {
@@ -389,6 +457,37 @@ export class MarketSourcesPageComponent implements OnInit {
         }
     }
 
+    /** The rule in plain words: what installs by itself, what waits, and what happens when an update fails. */
+    private confirmAutomatic(entry: SourceEntry): Observable<boolean> {
+        return this.confirmation
+            .confirm({
+                title: 'Update plugins automatically?',
+                message:
+                    `After each sync of <strong>${escapeHtml(entry.name)}</strong>, a plugin installed from it updates ` +
+                    'by itself to a newer version only when that version asks for nothing new: no new access, outbound ' +
+                    'hosts, public addresses, user permissions, settings, database, backend or signer, no database ' +
+                    'migrations or upgrade hook, and no change to its name, description, publisher, icons, app menu ' +
+                    'or the texts it shows. Any other version waits for your review.',
+                caution:
+                    'EpicStaff cancels a failed automatic update by itself, so the previous version runs again, ' +
+                    'unless someone has started a restore of it. SuperAdmins are emailed about it. The change ' +
+                    'applies from the next sync.',
+                type: 'warning',
+                confirmText: 'Update automatically',
+                cancelText: 'Keep manual',
+            })
+            .pipe(map((answer) => answer === true));
+    }
+
+    private setPendingPolicy(sourceId: number, policy: MarketUpdatePolicy | null): void {
+        this.pendingPolicies.update((policies) => {
+            const next = new Map(policies);
+            if (policy) next.set(sourceId, policy);
+            else next.delete(sourceId);
+            return next;
+        });
+    }
+
     private setBusy(sourceId: number, busy: boolean): void {
         this.busyIds.update((ids) => {
             const next = new Set(ids);
@@ -419,6 +518,7 @@ function toEntry(source: MarketSource, now: number): SourceEntry {
         nextSync: isOverdue ? 'Scheduled sync overdue' : nextSyncText(sync, now),
         isOverdue,
         listingCount: source.listing_count,
+        updatePolicy: source.update_policy,
         skippedEntryCount: sync.skipped_entry_count,
         skippedEntries: sync.skipped_entries,
     };
@@ -463,6 +563,16 @@ function nextSyncText(sync: MarketSourceSync, now: number): string | null {
 /** No answer, or a server error: the next read may succeed. Any other refusal will not change by itself. */
 function isTransient(error: unknown): boolean {
     return error instanceof HttpErrorResponse && (error.status === 0 || error.status >= 500);
+}
+
+function isUpdatePolicy(value: unknown): value is MarketUpdatePolicy {
+    return UPDATE_POLICY_ITEMS.some((item) => item.value === value);
+}
+
+function policyChangedText(source: MarketSource): string {
+    return source.update_policy === 'automatic'
+        ? `Plugins from ${source.name} now update automatically when a version asks for nothing new, from the next sync.`
+        : `Plugins from ${source.name} now wait for your review before they update.`;
 }
 
 function pluralPlugins(count: number): string {

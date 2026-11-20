@@ -37,6 +37,55 @@ What limits it:
 
 See [Expiry and replay](../reference/market-protocol.md#expiry-and-replay).
 
+## Automatic updates trust the market's key
+
+A SuperAdmin can let a market source update its plugins by itself ([Update
+policy](../operator/add-a-market-source.md#update-policy)). EpicStaff then installs a newer
+version nobody reviewed, whenever its review shows nothing new: no new access, outbound hosts,
+public paths, user permissions, settings, database, backend or signer, no new migrations or
+`upgrade` hook, and no change to what EpicStaff shows about the plugin. That version's code is
+new. It runs within the access already approved, but it can do anything that access allows, in
+every organization the plugin is added to, and its page runs new code in people's browsers,
+showing whatever it likes inside the plugin's frame. The only thing vouching for it is the market's signing key:
+whoever holds that key can ship code to every deployment that chose automatic updates, without a
+person looking at it first.
+
+What limits it:
+
+- **Nothing new is approved by itself.** Any growth in what the plugin asks for, a new signer,
+  migrations or an upgrade hook holds the version for a SuperAdmin, and the approval checks
+  access growth again before the upgrade starts.
+- **EpicStaff's own pages change only after a review.** A change to the app menu in the
+  sidebar, the plugin's name, description or publisher, its icon or any menu icon (compared by
+  content, not file name), or the texts EpicStaff shows for it (user permission descriptions,
+  setting labels, descriptions and allowed values, and the reasons for its access and outbound
+  hosts) always waits for a SuperAdmin. Otherwise a market's key could turn a reviewed plugin
+  into one that looks like EpicStaff, in EpicStaff's sidebar, role editor or settings form,
+  without anyone seeing it ([A plugin chooses what EpicStaff's own sidebar
+  shows](#a-plugin-chooses-what-epicstaffs-own-sidebar-shows)).
+- **It is a choice per source.** Every source starts with manual updates; switching one to
+  automatic asks for confirmation and is recorded in the audit log.
+- **The package is checked as for any update:** the size and SHA-256 the signed index lists, and
+  a signature with a key pinned for the source. Revoked versions and an expired index install
+  nothing.
+- **It is undone when it fails.** A failed automatic upgrade is cancelled within about 5 minutes,
+  and the previous version runs again, unless a person has taken it over. Choosing such
+  releases only, without migrations or an upgrade hook, is what makes that cancel safe.
+
+Keep a source on manual updates when you would not trust its market's key with your plugins'
+code.
+
+## Revocations are advisory
+
+When a market revokes a version a plugin runs, EpicStaff warns the SuperAdmins on the plugin's
+page and by email, and refuses to install that version or approve a package of it. It does not suspend,
+stop or uninstall the plugin: the plugin keeps running in every organization, with its access,
+until a SuperAdmin updates, suspends or uninstalls it. A market, or whoever holds its key, can
+therefore never switch off a plugin on a deployment; the cost is that a version the market found
+dangerous keeps running until someone reads the warning and acts. Without an SMTP relay, the
+warning on the plugin's page is the only one ([A revoked version you
+run](../operator/add-a-market-source.md#a-revoked-version-you-run)).
+
 ## Store images are reachable by their hash
 
 The Store's images, a plugin's icon and screenshots, are served by EpicStaff without signing in,
@@ -101,8 +150,11 @@ name and icon too. A plugin named "EpicStaff", with an icon like EpicStaff's log
 What protects people is the SuperAdmin's review. The review of every install and upgrade shows the plugin's name, its
 icon and its menu (every entry's icon, label, path and permission, whoever the entry is shown to), and an upgrade that
 changes the menu says so. Read them before approving,
-and refuse a plugin that looks like EpicStaff or like another app. An upgrade's review shows the new icons, but does not
-point out an icon redrawn under the same file name: look at them.
+and refuse a plugin that looks like EpicStaff or like another app. An upgrade's review also says when the name, the
+description, the publisher or a text EpicStaff shows for the plugin changes, and which icons are redrawn or new,
+compared by content, so an icon redrawn under the same file name is pointed out too. A market source that updates
+plugins automatically never installs such a version without this review
+([Automatic updates trust the market's key](#automatic-updates-trust-the-markets-key)).
 
 The rules make sure that what the review shows is what people see:
 
@@ -211,7 +263,11 @@ the host only as carefully as the database itself.
 EpicStaff never rolls an upgrade back by itself, and never installs an older version over a
 newer one. A failed upgrade waits for a SuperAdmin: retry it, approve a newer version, cancel it
 while the database holds no change of the new version, or restore the backup the upgrade took. A
-restore loses every change made to the database since that backup.
+restore loses every change made to the database since that backup. The one exception is an
+upgrade EpicStaff started by itself on a source with automatic updates: when it fails, EpicStaff
+cancels it, unless a person has taken it over by retrying it, replacing it or restoring
+its backup ([Update
+policy](../operator/add-a-market-source.md#update-policy)).
 
 ## Cancel trusts the plugin's own migration ledger
 

@@ -23,6 +23,7 @@ from epicstaff_plugin.cli.market import (
     market_check,
     market_init,
     market_listing,
+    market_revoke,
     market_schema,
     read_markdown,
     screenshots,
@@ -40,6 +41,7 @@ from epicstaff_plugin.market_folder import (
     LISTING_FIELDS,
     ListingDetails,
     MarketMetadata,
+    RevocationRequest,
 )
 
 
@@ -169,7 +171,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _add_market_commands(commands: argparse._SubParsersAction) -> None:
     market_command = commands.add_parser(
-        "market", help="create, fill and check a plugin market folder"
+        "market", help="create, fill, revoke from and check a plugin market folder"
     )
     market_commands = market_command.add_subparsers(
         dest="market_command", required=True, metavar="command"
@@ -218,6 +220,7 @@ def _add_market_commands(commands: argparse._SubParsersAction) -> None:
     )
 
     _add_listing_command(market_commands)
+    _add_revoke_command(market_commands)
 
     check_command = market_commands.add_parser(
         "check", help="check a market folder as EpicStaff would, packages and images included"
@@ -306,6 +309,57 @@ def _add_listing_command(market_commands: argparse._SubParsersAction) -> None:
     )
 
 
+def _add_revoke_command(market_commands: argparse._SubParsersAction) -> None:
+    revoke_command = market_commands.add_parser(
+        "revoke",
+        help="pull back versions of a plugin: EpicStaff refuses to install them and warns where "
+        "they are installed",
+    )
+    revoke_command.add_argument("directory", type=Path, help="the market folder")
+    revoke_command.add_argument("plugin", help="the id of the plugin")
+    revoke_command.add_argument(
+        "--key", type=Path, required=True, help="unencrypted minisign secret key of the market"
+    )
+    versions = revoke_command.add_mutually_exclusive_group(required=True)
+    versions.add_argument(
+        "--version",
+        action="append",
+        dest="versions",
+        metavar="VERSION",
+        help="a version to revoke, repeated for each",
+    )
+    versions.add_argument(
+        "--all-versions", action="store_true", help="revoke every version of the plugin"
+    )
+    revoke_command.add_argument(
+        "--reason",
+        required=True,
+        help="why, in plain text of at most 200 characters, shown to every Superadmin affected",
+    )
+    revoke_command.add_argument(
+        "--replacement",
+        metavar="VERSION",
+        help="a stable version this market lists to update to instead (not with --all-versions)",
+    )
+    revoke_command.add_argument(
+        "--valid-for-days",
+        type=valid_for_days,
+        metavar="DAYS",
+        default=DEFAULT_VALID_FOR_DAYS,
+        help=f"days until the index expires (default: {DEFAULT_VALID_FOR_DAYS})",
+    )
+
+
+def _revocation_request(arguments: argparse.Namespace) -> RevocationRequest:
+    return RevocationRequest(
+        reason=arguments.reason,
+        versions=tuple(arguments.versions or ()),
+        all_versions=arguments.all_versions,
+        replacement_version=arguments.replacement,
+        valid_for_days=arguments.valid_for_days,
+    )
+
+
 def _listing_details(arguments: argparse.Namespace) -> ListingDetails:
     return ListingDetails(
         summary=arguments.summary,
@@ -356,6 +410,13 @@ def _run_market(arguments: argparse.Namespace) -> int:
                 arguments.plugin,
                 arguments.key,
                 _listing_details(arguments),
+            )
+        case "revoke":
+            return market_revoke(
+                arguments.directory,
+                arguments.plugin,
+                arguments.key,
+                _revocation_request(arguments),
             )
         case "check":
             return market_check(arguments.directory, arguments.public_key)

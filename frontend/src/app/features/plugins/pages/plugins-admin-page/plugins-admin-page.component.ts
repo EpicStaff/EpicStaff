@@ -16,12 +16,18 @@ import { filter, switchMap } from 'rxjs';
 import { ToastService } from '../../../../services/notifications';
 import { PluginBadgeComponent } from '../../components/plugin-badge/plugin-badge.component';
 import { PluginIconComponent } from '../../components/plugin-icon/plugin-icon.component';
-import { PackageReview, PluginPendingPackage, PluginSummary } from '../../models/plugin-admin.model';
+import {
+    PackageReview,
+    PluginMarketRevocation,
+    PluginPendingPackage,
+    PluginSummary,
+} from '../../models/plugin-admin.model';
 import { PluginDialogsService } from '../../services/plugin-dialogs.service';
 import { PluginsAdminStorageService } from '../../services/plugins-admin-storage.service';
 import {
     PLUGIN_STATE_LABELS,
     PluginBadgeTone,
+    pluginMarketUpdateBadge,
     pluginStateTone,
     pluginTrustBadgeTone,
     pluginTrustLabel,
@@ -42,7 +48,8 @@ const COLUMNS: AppTableColumnDef[] = [
 
 /**
  * `/workspace/plugins`: every plugin on the platform, and the upload that starts a new one. A plugin whose market source
- * offers a newer version says so on its row. SuperAdmin only.
+ * offers a newer version says so on its row, and for a source that updates automatically, how that went. A plugin
+ * whose running version the market revoked says so, with the market's reason as text. SuperAdmin only.
  */
 @Component({
     selector: 'app-plugins-admin-page',
@@ -116,9 +123,17 @@ export class PluginsAdminPageComponent implements OnInit {
         return pluginUpgradeBadge(plugin);
     }
 
-    /** "Update available · 0.2.0" when the plugin's own market source offers a newer version; else `null`. */
-    protected marketUpdateLabel(plugin: PluginSummary): string | null {
-        return plugin.market_update ? `Update available · ${plugin.market_update.version}` : null;
+    /**
+     * "Update available · 0.2.0" when the plugin's own market source offers a newer version, and for an automatic
+     * source whether a coming sync installs it, it needs review or failed; else `null`.
+     */
+    protected marketUpdateBadge(plugin: PluginSummary): { label: string; tone: PluginBadgeTone } | null {
+        return plugin.market_update ? pluginMarketUpdateBadge(plugin.market_update) : null;
+    }
+
+    /** "Revoked by Acme market": the market revoked the version the plugin runs. */
+    protected revokedLabel(revocation: PluginMarketRevocation): string {
+        return `Revoked by ${revocation.market_name}`;
     }
 
     protected reviewLabel(plugin: PluginSummary, pending: PluginPendingPackage): string {

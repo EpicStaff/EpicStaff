@@ -72,11 +72,21 @@ class MarketInstallService:
         self._installation = installation or PluginInstallationService()
         self._clock = clock
 
-    def install(self, source_id: int, plugin_identifier: str, version: str, actor) -> PluginPackage:
+    def install(
+        self,
+        source_id: int,
+        plugin_identifier: str,
+        version: str,
+        actor,
+        automatic: bool = False,
+    ) -> PluginPackage:
         """Download `version` of `plugin_identifier` from the source and keep it pending review.
 
         For a plugin installed from this source, `version` must be newer than its latest
-        approved version; the package then waits for review as its upgrade.
+        approved version; the package then waits for review as its upgrade. `automatic` is the
+        market sync updating an installed plugin by itself (`actor` None): it never installs a
+        plugin for the first time and never replaces a package waiting for review
+        (`PackageProvenance.check_may_register`). No request ever sets it.
 
         Holds the request for as long as the download takes, up to
         `PACKAGE_DOWNLOAD_DEADLINE_SECONDS`; no database transaction is open meanwhile.
@@ -99,11 +109,14 @@ class MarketInstallService:
             PackageTooLargeError: The index lists a size above PLUGINS_MAX_PACKAGE_MB.
             MarketPackageMismatchError: The download is not the package the index lists.
             MarketPackageUntrustedError: It is not signed with a key the source pins.
+            AutomaticUpdateSkippedError, PackageAwaitingReviewError: An automatic update of a
+                plugin that is not installed, or whose package waits for review; internal,
+                not audited as a refusal.
             And every refusal of `PluginInstallationService.upload`.
         """
         try:
             release, package, url, upgrade_from = self._install(
-                source_id, plugin_identifier, version, actor
+                source_id, plugin_identifier, version, actor, automatic
             )
         except CustomAPIExeption as refusal:
             log_market_install_refused(
@@ -125,11 +138,12 @@ class MarketInstallService:
             sha256=package.sha256,
             url=url,
             upgrade_from=upgrade_from,
+            trigger="automatic" if automatic else "manual",
         )
         return package
 
     def _install(
-        self, source_id: int, plugin_identifier: str, version: str, actor
+        self, source_id: int, plugin_identifier: str, version: str, actor, automatic: bool
     ) -> tuple[MarketRelease, PluginPackage, str, str | None]:
         """The release, the package pending review, the URL it came from, and the version it
         upgrades (None for a first install)."""
@@ -144,7 +158,9 @@ class MarketInstallService:
         if source.index_expired(timezone.now()):
             raise MarketIndexExpiredError()
         release = _resolve_release(source, plugin_identifier, version)
-        provenance = PackageProvenance.from_market_release(release, pinned_source_keys(source.pk))
+        provenance = PackageProvenance.from_market_release(
+            release, pinned_source_keys(source.pk), automatic=automatic
+        )
         existing = PluginInstallationService.assert_may_register(
             release.plugin_identifier, provenance
         )

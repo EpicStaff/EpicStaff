@@ -1,4 +1,4 @@
-"""`epicstaff-plugin market`: create, fill and check a plugin market folder."""
+"""`epicstaff-plugin market`: create, fill, revoke from and check a plugin market folder."""
 
 import argparse
 from pathlib import Path
@@ -12,10 +12,12 @@ from epicstaff_plugin.market_folder import (
     ListingOptions,
     MarketFolderError,
     MarketMetadata,
+    RevocationRequest,
     Screenshot,
     add_package,
     check,
     initialise,
+    revoke,
     set_listing,
 )
 from epicstaff_plugin.market_signing import MarketFileError
@@ -112,6 +114,34 @@ def market_listing(
     for path in updated.copied_images:
         print(f"copied {path}")
     print(f"updated the listing of {updated.plugin_id} (index sequence {updated.index_sequence})")
+    _print_key(secret_key.public_key)
+    return EXIT_OK
+
+
+def market_revoke(
+    directory: Path,
+    plugin_id: str,
+    key_path: Path,
+    request: RevocationRequest,
+) -> int:
+    secret_key = read_secret_key(key_path)
+    try:
+        published = revoke(directory, plugin_id, secret_key, request)
+    except MarketFolderError as error:
+        raise UsageError(str(error)) from None
+    except MarketFileError as error:
+        _print_file_error(error)
+        return EXIT_INVALID
+    if published.all_versions:
+        revoked = f"every version of {published.plugin_id}"
+    else:
+        revoked = f"{published.plugin_id} {', '.join(published.versions)}"
+    print(
+        f"revoked {revoked} (revocations sequence {published.revocations_sequence}, "
+        f"index sequence {published.index_sequence})"
+    )
+    for note in published.notes:
+        print(f"note: {note}")
     _print_key(secret_key.public_key)
     return EXIT_OK
 

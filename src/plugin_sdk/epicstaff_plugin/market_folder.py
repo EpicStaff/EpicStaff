@@ -11,7 +11,7 @@ an old file or a new one, never half of one. An operation that fails leaves the 
 `index.json` names the `sequence` of the `revocations.json` it was published with
 (`revocations_sequence`), and EpicStaff refuses an older `revocations.json` than that. So
 `revocations.json` is only ever signed in `_signed_publication`, together with the index that
-names it, and is written before that index.
+names it, and is written before that index. `revoke` is the only operation that changes it.
 """
 
 import hashlib
@@ -27,6 +27,7 @@ from typing import Any, Literal, cast, get_args
 
 from epicstaff_plugin.contracts.manifest import PluginManifest
 from epicstaff_plugin.contracts.market import (
+    ALL_VERSIONS,
     INDEX_FILE_NAME,
     MARKET_FILE_NAME,
     MARKET_FILES,
@@ -35,6 +36,7 @@ from epicstaff_plugin.contracts.market import (
     MAX_SUMMARY_LENGTH,
     MEDIA_KINDS,
     PACKAGES_DIRECTORY,
+    REVOCATIONS_FILE_NAME,
     Channel,
     IndexPlugin,
     MarketDocument,
@@ -43,6 +45,7 @@ from epicstaff_plugin.contracts.market import (
     MediaKind,
     MediaReference,
     PackageReference,
+    Revocation,
     RevocationList,
     format_timestamp,
 )
@@ -187,6 +190,38 @@ class AddedVersion:
 
 
 @dataclass(frozen=True)
+class RevocationRequest:
+    """What `revoke` pulls back: `versions`, or every version with `all_versions`, never both.
+
+    `reason` is shown to the Superadmins of every EpicStaff that installed a revoked version:
+    plain text of at most 200 characters. `replacement_version` names a stable version of the
+    plugin the market lists, not revoked, to update to instead; it cannot go with
+    `all_versions`. Versions compare as SemVer, build metadata aside.
+    """
+
+    reason: str
+    versions: tuple[str, ...] = ()
+    all_versions: bool = False
+    replacement_version: str | None = None
+    valid_for_days: int = DEFAULT_VALID_FOR_DAYS
+
+
+@dataclass(frozen=True)
+class PublishedRevocation:
+    """A revocation `revoke` published."""
+
+    plugin_id: str
+    versions: tuple[str, ...]
+    """The versions revoked, as given; empty when `all_versions` is True."""
+    all_versions: bool
+    revocations_sequence: int
+    index_sequence: int
+    notes: tuple[str, ...]
+    """What the market should know but that did not stop the revocation: a plugin or version
+    the index does not list, which may have been removed while installs of it remain."""
+
+
+@dataclass(frozen=True)
 class MarketCheck:
     """What `check` found. The folder is valid when `problems` is empty."""
 
@@ -294,7 +329,8 @@ def add_package(
             entries than a market lists (`MAX_ACCESS_DECLARATIONS`).
     """
     options = listing_options or ListingOptions()
-    index, revocations = _read_for_publishing(directory, secret_key, options.valid_for_days)
+    folder = _read_for_publishing(directory, secret_key, options.valid_for_days)
+    index, revocations = folder.index_document, folder.revocations
 
     package = read_package_file(package_path, ignore_signature=True)
     manifest = package.manifest
@@ -399,7 +435,8 @@ def set_listing(
         MarketFileError: A market file of the folder does not verify, or the new index breaks a
             protocol rule (`invalid`, with problems; `details` most likely).
     """
-    index, revocations = _read_for_publishing(directory, secret_key, details.valid_for_days)
+    folder = _read_for_publishing(directory, secret_key, details.valid_for_days)
+    index, revocations = folder.index_document, folder.revocations
     _check_cleared_fields(details)
     if _entry(index, plugin_id) is None:
         raise MarketFolderError(
@@ -452,6 +489,151 @@ def set_listing(
         plugin_id=plugin_id,
         index_sequence=updated["sequence"],
         copied_images=tuple(new_images),
+    )
+
+
+def revoke(
+    directory: Path, plugin_id: str, secret_key: SecretKey, request: RevocationRequest
+) -> PublishedRevocation:
+    """Revoke versions of a plugin: add an entry to `revocations.json`, and publish both lists.
+
+    The entry names `plugin_id`, the versions (or `*`), the reason, the replacement and the time
+    of revoking. `revocations.json`'s `sequence` goes up by one and its `generated_at` is set
+    anew. The index's `sequence` goes up by one, its `revocations_sequence` becomes the new
+    revocations sequence, and `generated_at` and `expires_at` (`request.valid_for_days` from now)
+    are set anew. `revocations.json` is written before the index that names it.
+
+    A plugin or version the index does not list may still be revoked: it may have been removed
+    from the index while installs of it remain. The result notes each one. Nothing is removed
+    from the index or the folder; EpicStaff refuses to install a revoked version and warns where
+    one is installed.
+
+    Raises:
+        MarketFolderError: `directory` is not a market, `secret_key` is not one of its active
+            signing keys, `valid_for_days` is out of range, or the index names a newer
+            `revocations.json` than the folder holds; the request names neither or both of
+            `versions` and `all_versions`, a version twice, a version an earlier entry already
+            revokes (or every version, when one revokes `*`), or a replacement with
+            `all_versions`, or one that is not a listed stable version or is revoked.
+        MarketFileError: A market file of the folder does not verify, or the new entry breaks a
+            protocol rule (`invalid`, with problems: a version that is not SemVer, a reason
+            longer than 200 characters or with a control character).
+    """
+    _check_revocation_shape(request)
+    folder = _read_for_publishing(directory, secret_key, request.valid_for_days)
+    now = _now()
+    revocations = json.loads(json.dumps(folder.revocations_document))
+    revocations["revocations"].append(
+        {
+            "plugin_id": plugin_id,
+            "versions": ALL_VERSIONS if request.all_versions else list(request.versions),
+            "reason": request.reason,
+            "revoked_at": format_timestamp(now),
+            **_present(replacement_version=request.replacement_version),
+        }
+    )
+    revocations["sequence"] += 1
+    revocations["generated_at"] = format_timestamp(now)
+    # Checked first, so every version below is SemVer and compares with `version_key`.
+    validate_market_document("revocations", _serialise(revocations))
+
+    _check_not_yet_revoked(folder.revocations, plugin_id, request)
+    listed = next((plugin for plugin in folder.index.plugins if plugin.id == plugin_id), None)
+    _check_replacement(listed, folder.revocations, plugin_id, request)
+
+    index = json.loads(json.dumps(folder.index_document))
+    _advance_index(index, revocations["sequence"], now, request.valid_for_days)
+    validate_market_document("index", _serialise(index))
+    _replace_all(directory, _signed_publication(secret_key, index, revocations))
+    return PublishedRevocation(
+        plugin_id=plugin_id,
+        versions=request.versions,
+        all_versions=request.all_versions,
+        revocations_sequence=revocations["sequence"],
+        index_sequence=index["sequence"],
+        notes=_unlisted_notes(listed, plugin_id, request),
+    )
+
+
+def _check_revocation_shape(request: RevocationRequest) -> None:
+    if request.all_versions == bool(request.versions):
+        raise MarketFolderError("name the versions to revoke, or all versions, but not both")
+    if request.all_versions and request.replacement_version is not None:
+        raise MarketFolderError(
+            "a replacement cannot go with all versions: it would be revoked as well"
+        )
+
+
+def _check_not_yet_revoked(
+    revocations: RevocationList, plugin_id: str, request: RevocationRequest
+) -> None:
+    """Refuse a version given twice or already revoked: EpicStaff shows the first entry that
+    revokes a version, so a second one would never be seen.
+
+    Revoking every version when some are already revoked is allowed: the earlier entries keep
+    their reasons, and the new one covers the rest.
+    """
+    earlier = [entry for entry in revocations.revocations if entry.plugin_id == plugin_id]
+    if any(entry.versions == ALL_VERSIONS for entry in earlier):
+        raise MarketFolderError(f"every version of {plugin_id} is already revoked")
+    given: set[Any] = set()
+    for version in request.versions:
+        key = version_key(version)
+        if key in given:
+            raise MarketFolderError(f"{version} is given twice (build metadata aside)")
+        if any(_revokes(entry, version) for entry in earlier):
+            raise MarketFolderError(f"{plugin_id} {version} is already revoked")
+        given.add(key)
+
+
+def _check_replacement(
+    listed: IndexPlugin | None,
+    revocations: RevocationList,
+    plugin_id: str,
+    request: RevocationRequest,
+) -> None:
+    replacement = request.replacement_version
+    if replacement is None:
+        return
+    entry = listed.find_version(replacement) if listed is not None else None
+    if entry is None or entry.channel != "stable":
+        raise MarketFolderError(
+            f"the replacement {replacement} is not a stable version of {plugin_id} this market "
+            "lists"
+        )
+    revoked_earlier = any(
+        revocation.plugin_id == plugin_id and _revokes(revocation, replacement)
+        for revocation in revocations.revocations
+    )
+    revoked_now = version_key(replacement) in {version_key(given) for given in request.versions}
+    if revoked_earlier or revoked_now:
+        raise MarketFolderError(f"the replacement {replacement} is revoked")
+
+
+def _revokes(revocation: Revocation, version: str) -> bool:
+    """Whether `revocation` revokes `version`, as EpicStaff matches them: build metadata
+    aside."""
+    if revocation.versions == ALL_VERSIONS:
+        return True
+    return any(version_key(revoked) == version_key(version) for revoked in revocation.versions)
+
+
+def _unlisted_notes(
+    listed: IndexPlugin | None, plugin_id: str, request: RevocationRequest
+) -> tuple[str, ...]:
+    """A note for the plugin, or for each version, that the index does not list."""
+    if listed is None:
+        unlisted = [plugin_id]
+    else:
+        unlisted = [
+            f"{plugin_id} {version}"
+            for version in request.versions
+            if listed.find_version(version) is None
+        ]
+    return tuple(
+        f"{name} is not listed in the index; revoked all the same, for the deployments that "
+        "installed it before it was removed"
+        for name in unlisted
     )
 
 
@@ -698,10 +880,24 @@ def _file_problems(kind: MarketFileKind, error: MarketFileError) -> tuple[Proble
     return (Problem(loc, error.message),)
 
 
+@dataclass(frozen=True)
+class _PublishedFolder:
+    """The index and the revocations a folder holds, each as read and as its raw document.
+
+    A publication edits the raw documents rather than rebuilding them from the models, so
+    fields this SDK does not know (written by hand or by a newer tool) survive.
+    """
+
+    index_document: dict[str, Any]
+    index: MarketIndex
+    revocations_document: dict[str, Any]
+    revocations: RevocationList
+
+
 def _read_for_publishing(
     directory: Path, secret_key: SecretKey, valid_for_days: int
-) -> tuple[dict[str, Any], RevocationList]:
-    """Read the folder a publication will change: the raw index, and the revocations.
+) -> _PublishedFolder:
+    """Read the folder a publication will change: the index and the revocations.
 
     Raises:
         MarketFolderError: `valid_for_days` is out of range, `directory` is not a market,
@@ -714,11 +910,21 @@ def _read_for_publishing(
     market = _read_own_market(directory, secret_key.public_key)
     keys = _listed_keys(market)
     index_raw, verified_index = _read_refusing_skipped_entries(directory, "index", keys)
-    revocations = _read_refusing_skipped_entries(directory, "revocations", keys)[1].document
-    if revocations.rolled_back_for(verified_index.document):
+    revocations_raw, verified_revocations = _read_refusing_skipped_entries(
+        directory, "revocations", keys
+    )
+    index, revocations = verified_index.document, verified_revocations.document
+    if revocations.rolled_back_for(index):
         # Publishing under this index would publish a pair EpicStaff refuses.
-        raise MarketFolderError(_older_revocations(verified_index.document, revocations))
-    return load_json_object(index_raw, "index", INDEX_FILE_NAME), revocations
+        raise MarketFolderError(_older_revocations(index, revocations))
+    return _PublishedFolder(
+        index_document=load_json_object(index_raw, "index", INDEX_FILE_NAME),
+        index=index,
+        revocations_document=load_json_object(
+            revocations_raw, "revocations", REVOCATIONS_FILE_NAME
+        ),
+        revocations=revocations,
+    )
 
 
 def _read_own_market(directory: Path, public_key: PublicKey) -> MarketDocument:

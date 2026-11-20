@@ -658,8 +658,10 @@ the operator:
 
 A SuperAdmin starts each upgrade. Uploading a newer version of an installed plugin only puts it up
 for review: the review shows what the new version may do that the installed one may not (new
-access, which the SuperAdmin approves explicitly), its database migrations, and how big the
-database's backup will be. "Upgrade to <version>" then runs it:
+access, which the SuperAdmin approves explicitly), its database migrations, how big the
+database's backup will be, and what it changes in EpicStaff's own pages: the app menu, the name,
+description and publisher, the icons and the texts of its permissions, settings, access and
+hosts. "Upgrade to <version>" then runs it:
 
 1. **Preparing.** The plugin keeps running while the node downloads, checks and builds the new
    version next to the installed one. Most failures happen here (a package without wheels for the
@@ -680,7 +682,8 @@ free space above its floor (see [Disk](#disk)). The backups are on that volume (
 ### When an upgrade fails
 
 The plugin's page shows where the upgrade stopped and the error. EpicStaff never rolls back by
-itself.
+itself, except that it cancels a failed upgrade it started by itself from a market source that
+updates automatically ([Update policy](add-a-market-source.md#update-policy)).
 
 | Failed while | Options |
 |---|---|

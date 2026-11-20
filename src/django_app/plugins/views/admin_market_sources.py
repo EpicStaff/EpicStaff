@@ -1,4 +1,5 @@
-"""SuperAdmin market sources: preview a market, add it, list, show, sync and remove sources.
+"""SuperAdmin market sources: preview a market, add it, list, show, set the update policy, sync
+and remove sources.
 
 Deployment-wide, like installed plugins, and JWT-only: the same gate as every plugin admin view.
 Sync now only queues a sync for the background worker and answers 202 with the source, its
@@ -21,6 +22,7 @@ from plugins.serializers.market import (
     MarketPreviewSerializer,
     MarketSourceCreateSerializer,
     MarketSourceSerializer,
+    MarketSourceUpdateSerializer,
 )
 from plugins.views.admin_plugins import ADMIN_AUTHENTICATION, ADMIN_PERMISSIONS
 
@@ -71,6 +73,16 @@ class MarketSourceDetailView(APIView):
 
     @extend_schema(responses=MarketSourceSerializer)
     def get(self, request, source_id: int):
+        return Response(market_source_details(source_id))
+
+    @extend_schema(request=MarketSourceUpdateSerializer, responses=MarketSourceSerializer)
+    def patch(self, request, source_id: int):
+        """Set the source's update policy; it applies from the next sync on."""
+        serializer = MarketSourceUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        MarketSourceService().set_update_policy(
+            source_id, serializer.validated_data["update_policy"], request.user
+        )
         return Response(market_source_details(source_id))
 
     @extend_schema(responses={204: None})

@@ -1,10 +1,11 @@
+import { OverlayContainer } from '@angular/cdk/overlay';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MatTooltip } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
 import { ConfirmationDialogData, ConfirmationDialogService, ConfirmationResult } from '@shared/components';
-import { Observable, of } from 'rxjs';
+import { Observable, of, Subject } from 'rxjs';
 import type { Mock } from 'vitest';
 
 import { ConfigService } from '../../../../services/config';
@@ -335,7 +336,9 @@ describe('MarketSourcesPageComponent', () => {
         }
 
         function toggle(): HTMLButtonElement | null {
-            return row('Acme market')!.querySelector<HTMLButtonElement>('button[aria-expanded]');
+            return row('Acme market')!.querySelector<HTMLButtonElement>(
+                'app-market-skipped-entries button[aria-expanded]'
+            );
         }
 
         function details(): HTMLElement | null {
@@ -360,7 +363,7 @@ describe('MarketSourcesPageComponent', () => {
         it('shows nothing when the last good sync left nothing out', () => {
             render([SYNCED]);
 
-            expect(row('Beacon market')!.querySelector('button[aria-expanded]')).toBeNull();
+            expect(row('Beacon market')!.querySelector('app-market-skipped-entries')).toBeNull();
             expect(text(row('Beacon market'))).not.toContain('skipped');
         });
 
@@ -814,6 +817,161 @@ describe('MarketSourcesPageComponent', () => {
 
             expect(badges('Acme market')).toEqual(['OK']);
             expect(row('Acme market')!.querySelector('.sources__stale')).toBeNull();
+        });
+    });
+
+    describe('update policy', () => {
+        const AUTOMATIC = buildMarketSource({ ...SYNCED, update_policy: 'automatic' });
+
+        /** The text of the named row's Updates select. */
+        function policy(name: string): string {
+            return text(row(name)!.querySelector('.sources__updates app-select button'));
+        }
+
+        /** Opens the named row's Updates select and picks `option`. */
+        function choosePolicy(name: string, option: string): void {
+            row(name)!.querySelector<HTMLButtonElement>('.sources__updates app-select button')!.click();
+            fixture.detectChanges();
+            const panel = TestBed.inject(OverlayContainer).getContainerElement();
+            Array.from(panel.querySelectorAll<HTMLButtonElement>('.selector__option'))
+                .find((candidate) => text(candidate.querySelector('.selector__text')) === option)!
+                .click();
+            fixture.detectChanges();
+        }
+
+        function expectPatch(sourceId: number): ReturnType<HttpTestingController['expectOne']> {
+            return http.expectOne({ url: `${SOURCES_URL}${sourceId}/`, method: 'PATCH' });
+        }
+
+        it("shows each source's update policy, named by its row", () => {
+            render([NEVER_SYNCED, AUTOMATIC]);
+
+            expect(policy('Acme market')).toBe('Manual');
+            expect(policy('Beacon market')).toBe('Automatic when nothing new');
+            const trigger = row('Acme market')!.querySelector('.sources__updates app-select button')!;
+            const [labelId] = trigger.getAttribute('aria-labelledby')!.split(' ');
+            expect(text(element.querySelector(`#${labelId}`))).toBe('Updates of Acme market');
+        });
+
+        it('explains the rule before a source updates automatically, then saves it and says so', () => {
+            render([NEVER_SYNCED]);
+
+            choosePolicy('Acme market', 'Automatic when nothing new');
+
+            const question = confirm.mock.calls[0][0];
+            expect(question.message).toContain('<strong>Acme market</strong>');
+            expect(question.message).toContain(
+                'only when that version asks for nothing new: no new access, outbound hosts, public addresses, user ' +
+                    'permissions, settings, database, backend or signer, no database migrations or upgrade hook, and ' +
+                    'no change to its name, description, publisher, icons, app menu or the texts it shows. Any other ' +
+                    'version waits for your review.'
+            );
+            expect(question.caution).toBe(
+                'EpicStaff cancels a failed automatic update by itself, so the previous version runs again, unless ' +
+                    'someone has started a restore of it. SuperAdmins are emailed about it. The change applies from ' +
+                    'the next sync.'
+            );
+            const patch = expectPatch(4);
+            expect(patch.request.body).toEqual({ update_policy: 'automatic' });
+            patch.flush({ ...NEVER_SYNCED, update_policy: 'automatic' });
+            fixture.detectChanges();
+
+            expect(policy('Acme market')).toBe('Automatic when nothing new');
+            expect(toast.success).toHaveBeenCalledWith(
+                'Plugins from Acme market now update automatically when a version asks for nothing new, from the ' +
+                    'next sync.'
+            );
+        });
+
+        it.each<ConfirmationResult>([false, 'close'])(
+            'keeps the source manual when automatic updates are not confirmed (%s)',
+            (answer) => {
+                const answers = new Subject<ConfirmationResult>();
+                confirm.mockReturnValue(answers);
+                render([NEVER_SYNCED]);
+
+                choosePolicy('Acme market', 'Automatic when nothing new');
+                expect(policy('Acme market')).toBe('Automatic when nothing new');
+                answers.next(answer);
+                answers.complete();
+                fixture.detectChanges();
+
+                expect(policy('Acme market')).toBe('Manual');
+                // afterEach: no PATCH was sent.
+            }
+        );
+
+        it('makes a source manual at once, without asking', () => {
+            render([AUTOMATIC]);
+
+            choosePolicy('Beacon market', 'Manual');
+
+            expect(confirm).not.toHaveBeenCalled();
+            const patch = expectPatch(5);
+            expect(patch.request.body).toEqual({ update_policy: 'manual' });
+            patch.flush({ ...AUTOMATIC, update_policy: 'manual' });
+            fixture.detectChanges();
+
+            expect(policy('Beacon market')).toBe('Manual');
+            expect(toast.success).toHaveBeenCalledWith(
+                'Plugins from Beacon market now wait for your review before they update.'
+            );
+        });
+
+        it('sends nothing when the policy picked is the one the source has', () => {
+            render([AUTOMATIC]);
+
+            choosePolicy('Beacon market', 'Automatic when nothing new');
+
+            expect(confirm).not.toHaveBeenCalled();
+            // afterEach: no PATCH was sent.
+        });
+
+        it('says why a change was refused, and shows the list as it is now', () => {
+            render([NEVER_SYNCED, SYNCED]);
+
+            choosePolicy('Acme market', 'Automatic when nothing new');
+            expectPatch(4).flush(
+                { status_code: 404, code: 'market_source_not_found', message: 'Not found.' },
+                { status: 404, statusText: 'Not Found' }
+            );
+            http.expectOne({ url: SOURCES_URL, method: 'GET' }).flush([SYNCED]);
+            fixture.detectChanges();
+
+            expect(toast.error).toHaveBeenCalledWith(PLUGIN_ERROR_MESSAGES.market_source_not_found);
+            expect(rowNames()).toEqual(['Beacon market']);
+            expect(policy('Beacon market')).toBe('Manual');
+        });
+
+        it('waits while the change is saved, and goes back to the policy the source has when it fails', () => {
+            render([NEVER_SYNCED]);
+            const trigger = () =>
+                row('Acme market')!.querySelector<HTMLButtonElement>('.sources__updates app-select button')!;
+
+            choosePolicy('Acme market', 'Automatic when nothing new');
+            const patch = expectPatch(4);
+            expect(policy('Acme market')).toBe('Automatic when nothing new');
+            expect(trigger().disabled).toBe(true);
+
+            patch.flush(
+                { status_code: 500, code: 'internal_error', message: 'Server error.' },
+                { status: 500, statusText: 'Internal Server Error' }
+            );
+            http.expectOne({ url: SOURCES_URL, method: 'GET' }).flush([NEVER_SYNCED]);
+            fixture.detectChanges();
+
+            expect(toast.error).toHaveBeenCalledTimes(1);
+            expect(policy('Acme market')).toBe('Manual');
+            expect(trigger().disabled).toBe(false);
+        });
+
+        it('names the source in the question as text, never as markup', () => {
+            render([buildMarketSource({ name: '<img src=x onerror=alert(1)>' })]);
+
+            choosePolicy('<img src=x onerror=alert(1)>', 'Automatic when nothing new');
+            expectPatch(4).flush(buildMarketSource({ update_policy: 'automatic' }));
+
+            expect(confirm.mock.calls[0][0].message).toContain('<strong>&lt;img src=x onerror=alert(1)&gt;</strong>');
         });
     });
 

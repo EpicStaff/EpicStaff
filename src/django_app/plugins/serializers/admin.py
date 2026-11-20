@@ -3,6 +3,7 @@ import base64
 from django.db.models import Count
 from drf_spectacular.utils import extend_schema_field
 from epicstaff_plugin.contracts.manifest import PluginManifest
+from epicstaff_plugin.contracts.versions import is_newer
 from epicstaff_plugin.package_layout import NAVIGATION_ICONS_DIRECTORY
 from rest_framework import serializers
 
@@ -16,13 +17,17 @@ from plugins.lifecycle.plugin_actions import (
     allowed_plugin_actions,
 )
 from plugins.lifecycle.plugin_purge_service import purge_progress
+from plugins.market.market_revocation_notices import revocation_notices_for
 from plugins.market.market_updates import MarketUpdate, market_update_of
 from plugins.models import (
+    AutomaticUpdateOutcome,
     GrantState,
+    MarketUpdatePolicy,
     Plugin,
     PluginDatabase,
     PluginGrant,
     PluginPackage,
+    PluginRevocationNotice,
     PluginState,
     PluginUpgrade,
     ReviewState,
@@ -34,7 +39,11 @@ from plugins.models.plugin import MARKET_SOURCE_DETAIL_FIELDS
 from plugins.models.upgrade import OPEN_UPGRADE_STAGES
 from plugins.origins import PluginOrigins
 from plugins.packages.review import action_label, resource_label, review_warnings
-from plugins.packages.upgrade_review import PackageUpgradeReview, review_upgrade
+from plugins.packages.upgrade_review import (
+    AUTOMATIC_UPDATE_BLOCKERS,
+    PackageUpgradeReview,
+    review_upgrade,
+)
 from plugins.serializers.common import (
     MarketSourceRefSerializer,
     UserRefSerializer,
@@ -316,6 +325,25 @@ class PackageReviewSerializer(serializers.ModelSerializer):
         return self._reviews[package.pk]
 
 
+class AutomaticUpdateAttemptSerializer(serializers.Serializer):
+    """The automatic update of the offered version that did not go through
+    (`PluginAutomaticUpdateAttempt`)."""
+
+    outcome = serializers.ChoiceField(
+        choices=AutomaticUpdateOutcome.choices,
+        help_text="`held`: it needs a Superadmin's review (`reasons`); `failed`: installing or "
+        "upgrading failed (`message`). Either way it is not tried again automatically.",
+    )
+    reasons = serializers.ListField(
+        child=serializers.ChoiceField(choices=list(AUTOMATIC_UPDATE_BLOCKERS)),
+        help_text="What it brings that needs review, by blocker code; empty unless held.",
+    )
+    message = serializers.CharField(
+        allow_null=True, help_text="Why it failed, as text; null unless failed."
+    )
+    attempted_at = serializers.DateTimeField()
+
+
 class MarketUpdateSerializer(serializers.Serializer):
     """The newer version a plugin's bound market source offers (`market_updates`)."""
 
@@ -327,13 +355,63 @@ class MarketUpdateSerializer(serializers.Serializer):
             "syncs a fresh index."
         )
     )
+    policy = serializers.ChoiceField(
+        choices=MarketUpdatePolicy.choices,
+        help_text="The source's update policy: `automatic` installs the version on the next "
+        "sync when it brings nothing new to approve.",
+    )
+    automatic = AutomaticUpdateAttemptSerializer(
+        allow_null=True,
+        help_text="The automatic update of this version that was held or failed; null when "
+        "none was tried.",
+    )
+    will_install_automatically = serializers.BooleanField(
+        help_text="A coming sync of the source installs this version by itself, unless the "
+        "package turns out to need a review: the policy is `automatic`, the index is current, "
+        "the plugin runs with no open upgrade and no package waiting for review, and no "
+        "automatic update of this version was held, failed or started before."
+    )
+
+
+class MarketRevocationSerializer(serializers.Serializer):
+    """The bound market source revoked the version the plugin runs (`PluginRevocationNotice`).
+
+    The reason is the market's text: show it as text, never as markup.
+    """
+
+    version = serializers.CharField(help_text="The revoked version, the one the plugin runs.")
+    reason = serializers.CharField(help_text="Why the market revoked it; plain text, at most 200.")
+    revoked_at = serializers.DateTimeField()
+    replacement_version = serializers.CharField(
+        allow_null=True, help_text="The version the market recommends instead, if it names one."
+    )
+    replacement_is_newer = serializers.SerializerMethodField(
+        help_text="Whether the replacement is newer than the installed version; null without a "
+        "replacement. EpicStaff never downgrades, so an older one is only shown."
+    )
+    market_name = serializers.CharField(
+        source="source_name", help_text="The source's name as the last sync that saw it stored it."
+    )
+    source_removed = serializers.SerializerMethodField(
+        help_text="The source was removed: the warning stays, but the plugin cannot be updated."
+    )
+    found_at = serializers.DateTimeField(help_text="When a sync found the revocation.")
+
+    def get_replacement_is_newer(self, notice: PluginRevocationNotice) -> bool | None:
+        if notice.replacement_version is None:
+            return None
+        return is_newer(notice.replacement_version, notice.version)
+
+    def get_source_removed(self, notice: PluginRevocationNotice) -> bool:
+        return notice.source_id is None
 
 
 class PluginSummarySerializer(serializers.ModelSerializer):
     """A plugin in the SuperAdmin list; expects a `Plugin.objects.with_summary()` row.
 
-    A list passes `market_updates` (`market_updates_for`, by plugin id) in the context, so
-    `market_update` costs no query per plugin; without it each plugin computes its own.
+    A list passes `market_updates` (`market_updates_for`) and `market_revocations`
+    (`revocation_notices_for`), both by plugin id, in the context, so `market_update` and
+    `market_revocation` cost no query per plugin; without them each plugin computes its own.
     """
 
     trust = serializers.SerializerMethodField()
@@ -354,6 +432,7 @@ class PluginSummarySerializer(serializers.ModelSerializer):
     development = serializers.SerializerMethodField()
     market_source = serializers.SerializerMethodField()
     market_update = serializers.SerializerMethodField()
+    market_revocation = serializers.SerializerMethodField()
 
     class Meta:
         model = Plugin
@@ -374,6 +453,7 @@ class PluginSummarySerializer(serializers.ModelSerializer):
             "development",
             "market_source",
             "market_update",
+            "market_revocation",
             "created_at",
         ]
         read_only_fields = fields
@@ -387,6 +467,20 @@ class PluginSummarySerializer(serializers.ModelSerializer):
             updates[plugin.pk] if updates is not None else market_update_of(plugin)
         )
         return MarketUpdateSerializer(update).data if update is not None else None
+
+    @extend_schema_field(MarketRevocationSerializer(allow_null=True))
+    def get_market_revocation(self, plugin: Plugin) -> dict | None:
+        """The bound market source's revocation of the version the plugin runs; null when that
+        version is not revoked. It stays after the source is removed, and goes once the plugin
+        runs another version or the market withdraws it. EpicStaff only warns: the plugin keeps
+        running until a Superadmin updates, suspends or uninstalls it."""
+        revocations = self.context.get("market_revocations")
+        notice: PluginRevocationNotice | None = (
+            revocations[plugin.pk]
+            if revocations is not None
+            else revocation_notices_for([plugin])[plugin.pk]
+        )
+        return MarketRevocationSerializer(notice).data if notice is not None else None
 
     @extend_schema_field(MarketSourceRefSerializer(allow_null=True))
     def get_market_source(self, plugin: Plugin) -> dict | None:

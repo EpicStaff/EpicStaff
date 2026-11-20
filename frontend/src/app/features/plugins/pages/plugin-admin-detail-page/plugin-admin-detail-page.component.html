@@ -65,6 +65,22 @@
             }
         </header>
 
+        @if (current.market_revocation; as revocation) {
+            <app-plugin-revocation-banner
+                [revocation]="revocation"
+                [pluginName]="current.name"
+                [updateVersion]="marketUpdate()?.update.version ?? null"
+                [updateBlockedBy]="marketUpdate()?.block ? updateBlockId : null"
+                [downloading]="isDownloadingUpdate()"
+                [canSuspend]="current.grant_count > 0"
+                [canUninstall]="canUninstall()"
+                [busy]="isActing()"
+                (reviewUpdate)="reviewMarketUpdate()"
+                (suspendInOrganizations)="showOrganizations()"
+                (uninstall)="runAction('uninstall')"
+            />
+        }
+
         <app-plugin-lifecycle-banner
             [plugin]="current"
             [pollError]="pollError()"
@@ -100,6 +116,33 @@
                         {{ isDownloadingUpdate() ? 'Downloading…' : 'Review update' }}
                     </app-button>
                 </div>
+                @if (offer.automatic; as automatic) {
+                    <p
+                        class="update__automatic text-body-small"
+                        [class.update__automatic--held]="automatic.tone === 'held'"
+                        [class.update__automatic--failed]="automatic.tone === 'failed'"
+                    >
+                        {{ automatic.text }}
+                        @if (automatic.detail; as detail) {
+                            <span class="update__automatic-detail">{{ detail }}</span>
+                        }
+                    </p>
+                    @if (automatic.reasons.length > 0) {
+                        <ul
+                            class="update__reasons"
+                            aria-label="What the version asks for"
+                        >
+                            @for (reason of automatic.reasons; track reason) {
+                                <li>
+                                    <app-plugin-badge
+                                        [label]="reason"
+                                        tone="warning"
+                                    />
+                                </li>
+                            }
+                        </ul>
+                    }
+                }
                 @if (offer.block; as block) {
                     <p
                         class="update__blocked text-body-small"
@@ -222,6 +265,18 @@
                         </dd>
                         <dt>Active grants</dt>
                         <dd>{{ current.grant_count }}</dd>
+                        @if (current.last_upgrade; as last) {
+                            <dt>Last upgrade</dt>
+                            <dd class="detail__last-upgrade">
+                                {{ last.from_version }} → {{ last.to_version }} · {{ upgradeOutcomeLabel(last) }}
+                                @if (last.finished_at) {
+                                    {{ last.finished_at | date: 'mediumDate' }}
+                                }
+                                @if (last.automatic) {
+                                    · Started automatically
+                                }
+                            </dd>
+                        }
                     </dl>
                     @if (current.current_package; as approved) {
                         <app-plugin-review-panel [review]="approved" />
@@ -231,7 +286,13 @@
                 </div>
             }
             @case ('organizations') {
+                <!-- Focusable, so the revocation warning's "Suspend in organizations" can bring it into view and the
+                     next Tab reaches its rows. -->
                 <app-plugin-grants-table
+                    #grantsTable
+                    tabindex="-1"
+                    role="region"
+                    aria-label="Organizations"
                     [identifier]="current.identifier"
                     [pluginName]="current.name"
                     [canGrant]="canGrant()"
