@@ -439,7 +439,10 @@ def test_a_pending_update_moved_to_another_source_is_refused_at_approval_even_wi
     review = _install(superadmin_client, weather_installed, "0.2.0").json()
     other = MarketSource.objects.create(base_url=OTHER_URL, name="Other market", market_document={"name": "Other market"})
     MarketSourceKey.objects.create(
-        source=other, key_id=market_key.public_key.display_id, public_key=market_key.public_key.to_text()
+        source=other,
+        key_id=market_key.public_key.display_id,
+        public_key=market_key.public_key.to_text(),
+        pinned_at=timezone.now(),
     )
     PluginPackage.objects.filter(pk=review["id"]).update(market_source=other, market_source_url=OTHER_URL)
 

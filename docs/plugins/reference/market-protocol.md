@@ -74,7 +74,7 @@ cap. Every file is UTF-8 JSON holding one object, with no key repeated and no `N
 | `description` | no | 1–500 characters |
 | `homepage` | no | An https URL |
 | `contact` | no | An e-mail address or URL to reach the market's operator, 1–254 characters |
-| `access` | no | `public` (default) or `token`: reading the market needs a bearer token it issues. This version of EpicStaff reads public markets only |
+| `access` | no | `public` (default) or `token`: a private market. Its host asks for `Authorization: Bearer <token>` on every request for `market.json`, `index.json`, `revocations.json`, their signatures and packages; images may be served without it ([Private markets](#private-markets)). The host enforces it, not this field: EpicStaff sends a source's read token whatever `access` says |
 | `signing_keys` | yes | 1–8 keys, each `{key_id, public_key, status}`, key ids distinct, at least one `active` |
 
 A signing key:
@@ -83,7 +83,7 @@ A signing key:
 |---|---|
 | `key_id` | 16 upper-case hexadecimal digits, as minisign shows the key's id. Must be `public_key`'s id |
 | `public_key` | The minisign public key in its one-line form, `RW` and 54 more characters |
-| `status` | `active`: signs the market's files and packages. `retiring`: still listed while it is replaced |
+| `status` | `active`: the market's current key; during a [key rotation](#key-rotation) it takes over signing when the rotation finishes. `retiring`: the key being replaced; it keeps signing until the rotation finishes, then leaves `market.json` |
 
 ## `index.json`
 
@@ -215,8 +215,11 @@ versions are not shown.
 
 Every JSON file has a [minisign](https://jedisct1.github.io/minisign/) signature next to it,
 pre-hashed Ed25519 like [package signatures](../explanation/trust-and-signing.md#why-minisign),
-made with an `active` key of `market.json`. The signed trusted comment names the file, so a
-signature cannot be moved onto another file or another publication:
+made with a key `market.json` lists: its `active` key, or, while the market rotates its key, the
+`retiring` one ([Key rotation](#key-rotation)). `market.json`'s own signer must be listed in the
+`market.json` it signs, in either status; a `market.json` signed with a key it does not list is
+refused (`market_signature_invalid`), even when that key is pinned. The signed trusted comment
+names the file, so a signature cannot be moved onto another file or another publication:
 
 | File | Trusted comment |
 |---|---|
@@ -239,12 +242,14 @@ package](#downloading-a-package)).
 ## What EpicStaff checks
 
 When a SuperAdmin adds a market, EpicStaff reads `market.json` and its signature and shows the
-market's name with the key that signed it: its key id and its **fingerprint**,
+market's name, every key it lists with its status, and the key that signed it: its key id and its
+**fingerprint**,
 `SHA256:` followed by the unpadded base64 of the SHA-256 of the decoded public key (the 42 bytes
 of `"Ed"`, the key id and the Ed25519 key). The key id is chosen at random, not derived from the
 key, so only the fingerprint identifies the key; `epicstaff-plugin keygen`, `market init`,
 `market add` and `market check` print both. Once the SuperAdmin confirms, EpicStaff pins that
-key, reads `index.json` and `revocations.json` with their signatures, checks them as a sync does,
+key (any other key `market.json` lists is recorded as proposed, see [Key
+rotation](#key-rotation)), reads `index.json` and `revocations.json` with their signatures, checks them as a sync does,
 and stores their sequences with the source. Nothing is saved when one of them is refused. Those
 sequences are the baseline the first sync is compared with ([Expiry and
 replay](#expiry-and-replay)).
@@ -255,8 +260,12 @@ SuperAdmin asks ([Sync](../operator/add-a-market-source.md#sync)). Only one sync
 at a time. On every sync, EpicStaff reads the three files and their signatures, and keeps the
 last good listing unless all of these hold:
 
-- every file is within its cap and verifies with a **pinned** key; a key `market.json` lists but
-  the deployment has not pinned is ignored;
+- every file is within its cap; `market.json` verifies with a **pinned** key it lists, and
+  `index.json` and `revocations.json` with a pinned key that `market.json` lists. A key the
+  deployment pinned that `market.json` no longer lists verifies no file. A key `market.json` lists
+  that the deployment has not pinned is never trusted: it is recorded as proposed for a
+  SuperAdmin to confirm ([Key rotation](#key-rotation)), and a file it signs is refused with
+  `market_key_unconfirmed`;
 - each trusted comment names its file: kind, sequence and SHA-256;
 - checking the files stays within 30 seconds of CPU time, 1 GiB of memory and 60 seconds in
   all (`market_over_limit`). EpicStaff checks them in a separate process with these limits
@@ -277,6 +286,66 @@ plugin](#updating-an-installed-plugin)). Images are downloaded after a sync
 ([Images](#images)).
 
 The [error codes](error-codes.md#plugin-market-codes) say what a refusal looks like.
+
+## Key rotation
+
+A market replaces its signing key in two steps, while it still holds the old key
+([Rotate the market's key](../how-to/publish-a-market.md#rotate-the-markets-key)):
+
+1. **Announce.** `market.json` lists the old key as `retiring` and the new one as `active`, and is
+   signed with the old key. That signature is the endorsement: it is how a deployment that pinned
+   the old key learns that the market vouches for the new one. The old key goes on signing
+   `index.json`, `revocations.json` and every package; the new key signs nothing yet.
+2. **Finish.** Every package is re-signed with the new key, the index (with the packages' new
+   `sha256` and `size`, `sequence` raised) and `revocations.json` (same bytes, same sequence) are
+   signed with it, and last `market.json` lists only the new key, signed with it. A host copies
+   the files in that order: packages, `revocations.json`, `index.json`, then `market.json`.
+
+What EpicStaff does:
+
+- **Proposal.** At every sync whose `market.json` verifies, each key it lists that the source has
+  not pinned is recorded as **proposed**, with the pinned key that signed that `market.json`. This
+  happens even when the rest of the sync fails. A proposal the market no longer lists is
+  withdrawn, but only by a fully accepted sync; a withdrawn key the market lists again is proposed
+  again. Adding a source pins only the key the SuperAdmin compared, and records the others
+  `market.json` lists as proposals at once.
+- **Notice.** The source shows each proposed key with its key id, fingerprint and the key that
+  endorsed it, and every active SuperAdmin with an email address gets one email per sync that
+  finds new proposals (`EpicStaff: the plugin market <name> proposes a new signing key`), through
+  an SMTP relay only. Each proposed key is emailed once: a withdrawn key that comes back is not
+  emailed again, while a retired key the market lists again is a new proposal and is.
+- **Confirmation.** A SuperAdmin confirms a key by its full public key; it is then pinned next to
+  the old one, and a sync is queued; if a sync is running, one more runs once it ends, so the new
+  key is used without waiting for the schedule. A key the source no longer proposes is refused with
+  `market_key_changed`, and so is one that would take the source past 32 pinned keys.
+- **Refusal until confirmed.** A proposed key is never trusted. While the market signs with the
+  old key nothing changes; once it signs with the new key, a source that has not confirmed it
+  keeps its last good listing and records `market_key_unconfirmed`, naming the key and its
+  fingerprint.
+- **Retirement.** On a source that confirmed the new key, the first fully accepted sync whose
+  `market.json` no longer lists the old key, and is signed by a key pinned after it, retires the
+  old key. EpicStaff keeps it, marked retired, and never trusts it again: no file or package it
+  signs is accepted from that market, and a file it signs is refused with
+  `market_signature_invalid`, naming when it was retired, as a host serving an outdated file
+  (`<file> is signed with key <key id>, which this source retired on <YYYY-MM-DD HH:MM UTC>; the host is serving an outdated <file>. The last good listing is kept.`). A retired key the market lists again is a new proposal, to be confirmed again. An
+  older key never retires a newer one, so a host serving an earlier `market.json` cannot strip a
+  confirmed key. Retired and withdrawn keys are not shown on the source.
+- **Updates.** The first update of each plugin after the rotation has another signer than the
+  installed version: it waits for a SuperAdmin's review, also on a source that updates
+  automatically.
+
+**A lost or compromised key has no rotation.** Nothing can endorse a new key without the old one.
+The market publishes again with a new key and tells operators through its own channel; each
+deployment's sync then fails with `market_signature_invalid`, whose message adds `If the market
+replaced its key and you never saw a 'New key' notice, ask its operator for the new fingerprint;
+you will have to remove and re-add the source.` (only for a signer the source never pinned, never
+had proposed and never retired). Each deployment removes the source and adds it again, comparing
+the new fingerprint. That resets the
+source's replay baseline ([A market's first listing is taken as
+served](../explanation/accepted-risks.md#a-markets-first-listing-is-taken-as-served)), and the
+plugins installed from the old source can no longer be updated from the market. Since whoever
+holds the old key can also announce a key of their own, a SuperAdmin confirms only a fingerprint
+the market's operator gave them through another channel.
 
 ## Versioning
 
@@ -384,7 +453,9 @@ The answer for each file must be `200` with the file as it is:
 - a compressed answer (a `Content-Encoding` other than `identity`) is refused: EpicStaff asks for
   the file uncompressed, and checks sizes and signatures on the bytes as served;
 - a file over its cap is refused, by its `Content-Length` or as soon as it passes the cap while
-  it streams.
+  it streams;
+- a `401` or `403` is `market_access_denied` ([Private markets](#private-markets)); any other
+  answer than `200` is `market_unreachable`.
 
 Each step has a time limit, and no step gets more than what is left of the file's and the
 operation's time:
@@ -404,6 +475,45 @@ A limit passed is `market_unreachable`, with one of these messages:
 - `<url> took longer than 20 seconds to download.`
 - `Reading the market took longer than 45 seconds in all; EpicStaff stopped at <url>.`
 - `<url> did not answer in time (<reason>).`
+
+### Private markets
+
+A source can hold a read token, which a SuperAdmin enters when adding the source or later. On every
+request under the source's address (the six files, packages and images alike) EpicStaff then sends
+`Authorization: Bearer <token>`, whatever `market.json`'s `access` says:
+
+- only to URLs under the source's address: same scheme, host and port, and the source's path as
+  their prefix once `.` and `..` segments are resolved, with no `%` after that prefix. Every URL
+  EpicStaff fetches is built from that address, so the token goes nowhere else; one that would
+  leave it is refused before anything is sent;
+- never through a redirect, since EpicStaff follows none;
+- in each request, never as a default of the connection.
+
+A read token is 16 to 1024 characters of letters, digits and `-._~+/`, optionally ending in `=`
+(the bearer token form of RFC 6750); surrounding spaces are trimmed. A private market:
+
+- **must** ask for the token for `market.json`, `index.json`, `revocations.json`, their
+  `.minisig` files and every package;
+- **may** serve images without it. `epicstaff-plugin market listing` names each image by its
+  SHA-256 (`packages/<id>/media/<sha256>.<extension>`), so nobody finds one without the index.
+  EpicStaff serves its own copies of the images by hash, without signing in, as for a public
+  market ([Store images are reachable by their
+  hash](../explanation/accepted-risks.md#store-images-are-reachable-by-their-hash));
+- answers a request without a valid token with `401` (or `403`), not `404`. `401` is clearer:
+  some hosts also answer `403` for a file they do not have, so EpicStaff's message for a `403`
+  without a token names both causes.
+
+A `401` or `403` is `market_access_denied`:
+
+- `401` without a token: `<url> answered HTTP 401: this market is private and needs a read token.`
+- `403` without a token: `<url> answered HTTP 403: this market is private and needs a read token, or the host does not serve this file (some hosts answer 403 for a missing file).`
+- with a token: `<url> answered HTTP 401: the market refused EpicStaff's read token; replace it.`
+  (`403` in place of `401` when the host answered that).
+
+ A stored token EpicStaff can no longer
+decrypt is `market_access_denied` too: `EpicStaff can no longer decrypt this source's read token
+(the secrets key changed); enter it again.` A host answering `404` is `market_unreachable`. In
+plugin development mode, a plain `http://` market receives the token in clear.
 
 ### Downloading a package
 

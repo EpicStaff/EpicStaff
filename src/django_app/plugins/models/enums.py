@@ -132,10 +132,20 @@ class MarketSyncActivity(models.TextChoices):
 
 
 class MarketSourceKeyStatus(models.TextChoices):
-    """Whether a market source trusts a key. Every file of the market must verify with a
-    pinned key; later statuses (a key waiting for confirmation) come with key rotation."""
+    """Whether a market source trusts a key. Only `pinned` is ever trusted.
+
+    `pinned`: a Superadmin confirmed it (by adding the source, or by confirming a proposal);
+    the market's files must verify with a pinned key that market.json lists. `proposed`: a key
+    a verified market.json lists that the source has not pinned, waiting for a Superadmin's
+    confirmation. `withdrawn`: a proposal an accepted sync's market.json no longer listed.
+    `retired`: a pinned key a newer pinned key's market.json no longer listed. No file, package
+    or check verifies with a key in any status but `pinned`.
+    """
 
     PINNED = "pinned"
+    PROPOSED = "proposed"
+    WITHDRAWN = "withdrawn"
+    RETIRED = "retired"
 
 
 class MarketFailureCode(models.TextChoices):
@@ -147,7 +157,8 @@ class MarketFailureCode(models.TextChoices):
     INVALID = "market_invalid"
     SIGNATURE_INVALID = "market_signature_invalid"
     KEY_CHANGED = "market_key_changed"
-    PRIVATE_UNSUPPORTED = "market_private_unsupported"
+    KEY_UNCONFIRMED = "market_key_unconfirmed"
+    ACCESS_DENIED = "market_access_denied"
     SOURCE_EXISTS = "market_source_exists"
     SOURCE_NOT_FOUND = "market_source_not_found"
     ROLLED_BACK = "market_rolled_back"

@@ -65,7 +65,12 @@ from plugins.packages.upgrade_review import automatic_update_blockers, review_up
 # for an hour of downloads (PACKAGE_DOWNLOAD_DEADLINE_SECONDS each).
 MAX_AUTOMATIC_UPDATES_PER_RUN = 5
 # Market failures of the install that are not the release's fault: tried again by a later sync.
-_TRANSIENT_MARKET_FAILURES = (MarketFailureCode.UNREACHABLE, MarketFailureCode.SOURCE_NOT_FOUND)
+_TRANSIENT_MARKET_FAILURES = (
+    MarketFailureCode.UNREACHABLE,
+    MarketFailureCode.SOURCE_NOT_FOUND,
+    # A refused or undecryptable read token: tried again once a Superadmin replaces it.
+    MarketFailureCode.ACCESS_DENIED,
+)
 # A person, another worker's automatic update or the plugin's lifecycle took over before or
 # during the install (a version not newer: it was installed meanwhile).
 _TAKEN_OVER_AT_INSTALL = (

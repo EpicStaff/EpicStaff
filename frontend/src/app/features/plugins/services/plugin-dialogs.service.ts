@@ -3,6 +3,18 @@ import { inject, Injectable } from '@angular/core';
 import { map, Observable } from 'rxjs';
 
 import {
+    MARKET_KEY_CONFIRM_DIALOG_TITLE_ID,
+    MarketKeyConfirmDialogComponent,
+    MarketKeyConfirmDialogData,
+    MarketKeyConfirmDialogResult,
+} from '../components/market-key-confirm-dialog/market-key-confirm-dialog.component';
+import {
+    MARKET_READ_TOKEN_DIALOG_TITLE_ID,
+    MARKET_READ_TOKEN_INPUT_ID,
+    MarketReadTokenDialogComponent,
+    MarketReadTokenDialogData,
+} from '../components/market-read-token-dialog/market-read-token-dialog.component';
+import {
     MARKET_SOURCE_ADD_DIALOG_TITLE_ID,
     MarketSourceAddDialogComponent,
 } from '../components/market-source-add-dialog/market-source-add-dialog.component';
@@ -120,6 +132,24 @@ export class PluginDialogsService {
         return this.dialog.open<MarketSource>(MarketSourceAddDialogComponent, {
             ariaLabelledBy: MARKET_SOURCE_ADD_DIALOG_TITLE_ID,
             disableClose: true,
+        }).closed;
+    }
+
+    /** Emits the source once the key is confirmed, or that the list is out of date; closes as the suspend dialog does. */
+    openConfirmMarketKey(data: MarketKeyConfirmDialogData): Observable<MarketKeyConfirmDialogResult | undefined> {
+        return this.dialog.open<MarketKeyConfirmDialogResult, MarketKeyConfirmDialogData>(
+            MarketKeyConfirmDialogComponent,
+            { ariaLabelledBy: MARKET_KEY_CONFIRM_DIALOG_TITLE_ID, disableClose: true, data }
+        ).closed;
+    }
+
+    /** Emits the source with its new read token; opens with the focus in the token field, closes as the suspend dialog does. */
+    openMarketReadToken(data: MarketReadTokenDialogData): Observable<MarketSource | undefined> {
+        return this.dialog.open<MarketSource, MarketReadTokenDialogData>(MarketReadTokenDialogComponent, {
+            ariaLabelledBy: MARKET_READ_TOKEN_DIALOG_TITLE_ID,
+            autoFocus: `#${MARKET_READ_TOKEN_INPUT_ID}`,
+            disableClose: true,
+            data,
         }).closed;
     }
 

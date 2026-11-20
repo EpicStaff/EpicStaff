@@ -246,3 +246,148 @@ deployment, but the index that carried it still expires: publish again before it
 or deployments install nothing from your market until you do. `market add`, `market listing` and
 `market revoke` each sign a new index with a new expiry; `market listing <plugin>` with only
 `--key` and `--valid-for-days` changes nothing else.
+
+## Rotate the market's key
+
+Replace the market's key while you still hold it: on a schedule, or when someone who could reach
+it leaves. A rotation has two steps with a wait between them, and every deployment keeps syncing
+your market throughout.
+
+**1. Announce the new key.** Create it, and keep its secret key offline until step 3:
+
+```bash
+epicstaff-plugin keygen --out ~/keys/acme-market-2
+epicstaff-plugin market rotate-key acme-market --key ~/keys/acme-market.key --new-public-key RWQ26xzBvuYCs6QyA7tMXo/Ic2/YPSu3Cp7HWalI3hDYeyD1QQT6ej1R
+```
+
+```
+announced key B302E6BEC11CEB36 as the market's new key, replacing key 41B1052724E3F245
+retiring key id: 41B1052724E3F245
+retiring fingerprint: SHA256:+lmGXuwD9D/dmLItAd1vobhZIHB4A68ekbPsZ2ukbk0
+new key id: B302E6BEC11CEB36
+new fingerprint: SHA256:WkoD7olIEbAqU+KgM9rPtPd/cn2NeWjlL/ML0jsS2Vw
+Give the new key id and fingerprint to the Superadmin of every EpicStaff that added this market, through a channel other than the market. Keep publishing with the retiring key; when they have confirmed it, run `epicstaff-plugin market finish-rotation acme-market --key <new secret key>`.
+```
+
+`--new-public-key` is the last line of the new key's `.pub` file. `market.json` now lists your
+current key as `retiring` and the new one as `active`, signed with the current key: that
+signature is how a deployment that pinned your current key learns that the new one is yours.
+Copy only `market.json` and `market.json.minisig` to the host.
+
+At its next sync, each deployment that added your market keeps syncing as before and shows its
+SuperAdmins the new key's id and fingerprint to confirm, by email too when it has an SMTP relay.
+A deployment that adds your market during the rotation pins your current key and is asked to
+confirm the new one. Give the new key id and fingerprint to the operators the same way you gave
+them the first ([6. Publish the folder](#6-publish-the-folder)): anyone holding your current key
+could announce a key of their own, so a SuperAdmin should confirm only a fingerprint you told them
+yourself.
+
+**2. Wait, and keep publishing with the current key.** `market add`, `market listing`,
+`market revoke` and `market set-access` take the retiring key until the rotation finishes; the new
+key is refused. Wait until the operators you know of have confirmed the new key. A deployment
+that has not confirmed it when you finish stops accepting your market's files
+(`market_key_unconfirmed`) and keeps its last good listing until its SuperAdmin confirms.
+
+**3. Finish the rotation** with the new key:
+
+```bash
+epicstaff-plugin market finish-rotation acme-market --key ~/keys/acme-market-2.key
+```
+
+```
+finished the rotation to key B302E6BEC11CEB36: re-signed 3 packages (index sequence 9)
+retired key id: 41B1052724E3F245
+key id: B302E6BEC11CEB36
+fingerprint: SHA256:WkoD7olIEbAqU+KgM9rPtPd/cn2NeWjlL/ML0jsS2Vw
+```
+
+It re-signs every package with the new key, publishes the index with their new hashes,
+signs `revocations.json` again unchanged, and writes `market.json` listing only the new key,
+signed with it. It refuses a package the old key signed that is not the file the index lists, so
+the new key never vouches for bytes your deployments were not offered. If it stops part-way, run
+it again with the new key before copying anything ([`market
+finish-rotation`](../reference/cli.md#epicstaff-plugin-market-finish-rotation)). Copy the folder in
+this order:
+
+1. the packages;
+2. `revocations.json` and its signature;
+3. `index.json` and its signature;
+4. `market.json` and its signature, last.
+
+A deployment that confirmed the new key accepts the new files and drops your old key at its first
+sync that accepts them; from then on, it refuses anything the old key signs. The first update of
+each plugin from your market after the rotation shows that its signer changed, and waits for a
+SuperAdmin to review it even on a source that updates automatically.
+
+**A lost or stolen key cannot be rotated.** Only the current key can endorse a new one. If it is
+lost, or someone else may hold it, build the market again in a new folder with a new key
+(`market init`, then `market add` for each version you still offer), publish it, and tell
+operators through your own channel. Each deployment must remove your market and add it again,
+and plugins it installed from your market can no longer be updated from it: it deletes and
+reinstalls them ([Add a market source](../operator/add-a-market-source.md)). Keep the market's
+key safe ([Keys](../explanation/trust-and-signing.md#keys)).
+
+## Make the market private
+
+A private market answers only deployments that hold a read token you issue. EpicStaff sends a
+source's token as `Authorization: Bearer <token>` on every request under the market's address, and
+never to another address.
+
+**Say so in `market.json`**, when you create the market or later:
+
+```bash
+epicstaff-plugin market init acme-market --key ~/keys/acme-market.key --name "Acme plugins" --access token
+epicstaff-plugin market set-access acme-market --key ~/keys/acme-market.key --access token
+```
+
+`"access": "token"` only tells EpicStaff and operators what to expect; your host is what asks for
+the token.
+
+**Issue one token per deployment**, so that you can revoke one without the others. A token is 16
+to 1024 characters of letters, digits and `-._~+/`, optionally ending in `=`:
+
+```bash
+openssl rand -hex 32
+```
+
+Give it to the deployment's operator privately; their SuperAdmin enters it when adding the market.
+
+**Ask for it on the host.** Require the token for `market.json`, `index.json`,
+`revocations.json`, their `.minisig` files and every package. Images may be served without it:
+`market listing` names each one by its SHA-256 (`packages/<id>/media/<sha256>.<extension>`), so
+nobody finds one without the index, and EpicStaff serves its own copy of each image to its
+signed-in users without a token either. With nginx:
+
+```nginx
+map $http_authorization $acme_market_reader {
+    default                                                                     "";
+    "Bearer 6f1c0e2a9b7d4c3e8f5a1b2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5a6"  "deployment-1";
+    "Bearer 0a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b"  "deployment-2";
+}
+
+server {
+    listen 443 ssl;
+    server_name plugins.acme.example;
+    root /srv/acme-market;
+
+    location ~ "^/packages/[a-z0-9-]+/media/[0-9a-f]{64}\.(png|svg|jpg|jpeg|webp)$" {
+    }
+
+    location / {
+        if ($acme_market_reader = "") {
+            return 401;
+        }
+    }
+}
+```
+
+**Answer `401`, never `404`,** to a request without a valid token: EpicStaff then tells the
+SuperAdmin that the market needs a token, or that it refused theirs (`market_access_denied`).
+`403` works too, but since some hosts answer `403` for a missing file, EpicStaff's message for it
+names both causes. A host that answers `404`, as a private Git repository's raw address
+does, shows as `market_unreachable`, which says nothing about the token.
+
+**To revoke a deployment's token**, remove its line and reload the server. That deployment keeps
+its last good listing and fails to sync with `market_access_denied` until its SuperAdmin enters a
+new token. Tokens travel inside HTTPS; an EpicStaff in plugin development mode that reads a plain
+`http://` market sends them in clear, so never use a production token there.

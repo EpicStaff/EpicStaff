@@ -87,7 +87,8 @@ Only pre-hashed signatures (the default of minisign 0.10 and later) are accepted
   ask them to compare the fingerprint.
 - **Rotating a key:** create a new one, ask operators to add it next to the old one, sign new
   packages with it, then ask them to remove the old one. Packages already approved stay
-  installed; the label matters at review time.
+  installed; the label matters at review time. A market's key rotates differently, through the
+  market itself ([Markets](#markets)).
 - **A leaked key:** ask operators to remove it from `PLUGINS_TRUSTED_SIGNING_KEYS` at once. From
   then on, packages signed with it install as Untrusted, including uploads still waiting for
   approval.
@@ -103,10 +104,21 @@ signature.
 Trust in a market is decided once, when a SuperAdmin adds it. EpicStaff shows the key that signed
 the market's `market.json`, with its key id and fingerprint, and the SuperAdmin compares them
 with what the market's operator published through a channel they trust. Confirming pins that key
-for the source. From then on, a sync is accepted only when every file verifies with a pinned key;
-a key the market lists later but the SuperAdmin has not confirmed is ignored. Showing a market's
-own key before it is pinned proves only that the market is consistent with itself, not who runs
-it: that is why the fingerprint check is the SuperAdmin's.
+for the source. From then on, a sync is accepted only when every file verifies with a pinned key
+that the market's `market.json` lists, and `market.json`'s signer must be listed in the file it
+signs. Showing a market's own key before it is pinned proves only that the market is consistent
+with itself, not who runs it: that is why the fingerprint check is the SuperAdmin's.
+
+A market replaces its key by [rotation](../reference/market-protocol.md#key-rotation): its old key
+signs a `market.json` that announces the new one, and keeps signing until the market finishes the
+rotation. EpicStaff records the new key as proposed and never trusts it by itself: a SuperAdmin
+confirms it, comparing its fingerprint with what the market's operator gave them through another
+channel, exactly as for the first key. The old key's endorsement proves only that whoever holds
+the old key wants the new one; if the old key leaked, that may not be the market. Once a sync
+accepts the market signed with the new key, the old key is retired: kept, and never trusted for
+that market again. A market whose key is lost
+or compromised cannot rotate: the deployment removes the source and adds it again ([A new key for
+a market](../operator/add-a-market-source.md#a-new-key-for-a-market)).
 
 ### Packages installed from a market
 

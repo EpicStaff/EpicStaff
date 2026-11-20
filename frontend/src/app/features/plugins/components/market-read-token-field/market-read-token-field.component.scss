@@ -1,0 +1,39 @@
+:host {
+    display: block;
+}
+
+.token-field {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.token-field__label {
+    color: var(--color-text-primary);
+}
+
+.token-field__input {
+    height: 40px;
+    padding: 0 12px;
+    border: 1px solid var(--color-input-border);
+    border-radius: 4px;
+    background: var(--color-input-background);
+    color: var(--color-text-primary);
+
+    &:focus-visible {
+        outline: none;
+        border-color: var(--accent-color);
+    }
+
+    &[aria-invalid='true'] {
+        border-color: var(--color-status-error);
+    }
+}
+
+.token-field__hint {
+    color: var(--color-text-secondary);
+}
+
+.token-field__problem {
+    color: var(--color-status-error);
+}

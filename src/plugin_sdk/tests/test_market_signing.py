@@ -516,21 +516,88 @@ def test_a_self_signed_market_names_the_key_it_lists(market_key):
     assert verified.document.name == "Acme market"
 
 
-@pytest.mark.parametrize(
-    ("listed_statuses", "signer_index"),
-    [(["active"], None), (["active", "retiring"], 1)],
-    ids=["signer not listed", "signer only retiring"],
-)
-def test_a_self_signed_market_must_be_signed_by_an_active_key_it_lists(listed_statuses, signer_index, market_key):
-    retiring = generate_secret_key()
-    keys = [market_key, retiring][: len(listed_statuses)]
-    raw = market_json(*keys, statuses=listed_statuses)
-    signer = generate_secret_key() if signer_index is None else keys[signer_index]
+def test_a_self_signed_market_must_be_signed_by_a_key_it_lists(market_key):
+    raw = market_json(market_key)
+    stranger = generate_secret_key()
 
     with pytest.raises(MarketFileError) as refused:
-        read_market_self_signed(raw, sign_market_file("market", raw, signer))
+        read_market_self_signed(raw, sign_market_file("market", raw, stranger))
 
     assert refused.value.code == "unknown_key"
+    assert refused.value.key_id == stranger.public_key.display_id
+    assert refused.value.message == (
+        f"market.json is signed with key {stranger.public_key.display_id}, which it does not list"
+    )
+
+
+def test_a_self_signed_market_rotating_its_key_is_read_with_the_retiring_signer(market_key):
+    new_key = generate_secret_key()
+    raw = market_json(market_key, new_key, statuses=["retiring", "active"])
+
+    verified = read_market_self_signed(raw, sign_market_file("market", raw, market_key))
+
+    assert verified.signed_by == market_key.public_key
+    assert verified.document.rotating
+
+
+def test_a_self_signed_market_signed_by_a_key_sharing_a_listed_key_s_id_is_refused(market_key):
+    same_id = SecretKey(key_id=market_key.key_id, seed=generate_secret_key().seed)
+    raw = market_json(market_key)
+
+    with pytest.raises(MarketFileError) as refused:
+        read_market_self_signed(raw, sign_market_file("market", raw, same_id))
+
+    assert refused.value.code == "signature_invalid"
+
+
+@pytest.mark.parametrize(
+    "statuses", [["active", "retiring"], ["retiring", "active"]], ids=["signer active", "signer retiring"]
+)
+def test_market_json_verifies_with_a_trusted_key_it_lists_in_any_status(statuses, market_key):
+    other = generate_secret_key()
+    raw = market_json(market_key, other, statuses=statuses)
+
+    verified = read_market_file("market", raw, sign_market_file("market", raw, market_key), [market_key.public_key])
+
+    assert verified.signed_by == market_key.public_key
+
+
+def test_market_json_signed_with_a_trusted_key_it_does_not_list_is_refused(market_key):
+    """A key trusted for this market that the file it signs leaves out: whoever holds it could
+    otherwise hand the market over to keys that never endorsed themselves."""
+    listed = generate_secret_key()
+    raw = market_json(listed)
+
+    with pytest.raises(MarketFileError) as refused:
+        read_market_file(
+            "market", raw, sign_market_file("market", raw, market_key), [market_key.public_key, listed.public_key]
+        )
+
+    assert refused.value.code == "signature_invalid"
+    assert refused.value.key_id == market_key.public_key.display_id
+    assert refused.value.message == (
+        f"market.json is signed with key {market_key.public_key.display_id}, "
+        "which it does not list as a signing key"
+    )
+
+
+def test_market_json_listing_another_key_with_the_signer_s_id_is_refused(market_key):
+    same_id = SecretKey(key_id=market_key.key_id, seed=generate_secret_key().seed)
+    raw = market_json(same_id)
+
+    with pytest.raises(MarketFileError) as refused:
+        read_market_file("market", raw, sign_market_file("market", raw, market_key), [market_key.public_key])
+
+    assert refused.value.code == "signature_invalid"
+
+
+def test_index_json_is_not_bound_by_the_signer_rule(market_key):
+    """Only market.json lists keys; the index is checked against the keys the caller trusts."""
+    raw = index_json()
+
+    verified = read_market_file("index", raw, sign_market_file("index", raw, market_key), [market_key.public_key])
+
+    assert verified.signed_by == market_key.public_key
 
 
 def test_a_self_signed_market_with_a_changed_byte_is_refused(market_key):

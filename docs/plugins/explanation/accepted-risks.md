@@ -86,14 +86,65 @@ dangerous keeps running until someone reads the warning and acts. Without an SMT
 warning on the plugin's page is the only one ([A revoked version you
 run](../operator/add-a-market-source.md#a-revoked-version-you-run)).
 
+## Confirming a market's new key trusts its announcement
+
+When a market [rotates its key](../reference/market-protocol.md#key-rotation), its old key signs a
+`market.json` that names the new one, and EpicStaff proposes that key to the SuperAdmins. The
+signature proves only that whoever holds the old key wants the new one: if the old key leaked,
+the announcement may come from someone else. EpicStaff never trusts a proposed key by itself; a
+SuperAdmin confirms it. That confirmation is what trusts the new key, so it rests on the
+fingerprint the market's operator gave them through another channel, as for the first key.
+
+What limits it:
+
+- **Nothing is trusted without a person.** A proposed key verifies no file and no package until a
+  SuperAdmin confirms its full public key. A source that never confirms keeps its last good
+  listing (`market_key_unconfirmed`).
+- **Replaying an older `market.json` changes little.** `market.json` has no sequence, so a host can
+  serve an earlier one. At most, served with the market's current index, it withdraws a proposal
+  nobody has confirmed yet, until the real `market.json` is served again; the proposal then comes
+  back without a second email. It cannot make a key trusted, and it cannot strip a confirmed key: a
+  key is retired only by a fully accepted sync whose `market.json` is signed by a key pinned after
+  it. A retired key is kept and never trusted again, so files it signed earlier, served again,
+  are refused as outdated.
+- **The first update after a rotation waits for a review.** Its signer changed, so it is held for
+  a SuperAdmin even on a source that updates automatically.
+
+## A lost market key means adding the source again
+
+A market whose key is lost or compromised has nothing to endorse a new key with. The only way out
+is to remove the source and add it again with the new key. That resets the source's replay
+baseline, with the risk described in [A market's first listing is taken as
+served](#a-markets-first-listing-is-taken-as-served), and the plugins installed from the old
+source stay installed but are bound to it for good: they can no longer be updated from the market,
+only deleted permanently and installed again. A re-pinning action that would keep the baseline and
+the bindings is not available.
+
+## A private market's read token
+
+A source's read token is stored encrypted with the deployment's secrets key
+(`SECRETS_ENCRYPTION_KEY`), like plugin settings, shown only by its last 4 characters, and sent
+only to addresses under the source's own address, never through a redirect. Two consequences:
+
+- **Development mode sends it in clear.** In [plugin development
+  mode](../how-to/local-development.md) a market may be served over plain `http://`, and the token
+  then travels unencrypted. Use a token issued for development there.
+- **Dropping an old secrets key loses it.** A token encrypted with a key later removed from
+  `SECRETS_ENCRYPTION_PREVIOUS_KEYS` can no longer be read: the source fails with
+  `market_access_denied` (`EpicStaff can no longer decrypt this source's read token (the secrets
+  key changed); enter it again.`) until a SuperAdmin enters it again.
+
 ## Store images are reachable by their hash
 
 The Store's images, a plugin's icon and screenshots, are served by EpicStaff without signing in,
 because a browser's `<img>` sends no login. Anyone who knows an image's address, which holds its
-SHA-256, can fetch it, signed in or not. The address cannot be guessed, and only images a market
-publishes for everyone to see are stored, so this shows nothing that market does not already
-show. A later version of EpicStaff that reads private markets is planned to revisit this, since a
-private market's images are then protected only by their hash being unknown.
+SHA-256, can fetch it, signed in or not. The address cannot be guessed. For a public market this
+shows nothing the market does not already show. For a [private
+market](../reference/market-protocol.md#private-markets) it is the same: EpicStaff downloads its
+images with the source's read token, then serves its copies by hash without login, so they are
+protected only by their hash being unknown, and every signed-in user of the deployment sees those
+hashes in the Store. An image grants nothing, and a private market may leave its images readable
+without a token for the same reason.
 
 What limits it: EpicStaff serves only images it downloaded and checked against the signed index
 (size, SHA-256, format, and an inert SVG), with the content type it stored, never guessed,

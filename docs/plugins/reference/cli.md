@@ -29,6 +29,9 @@ own virtual environment, where your backend's lock is installed
 | [`market add`](#epicstaff-plugin-market-add) | Publishes a package in a market, re-signed with the market's key |
 | [`market listing`](#epicstaff-plugin-market-listing) | Sets what the Store shows about a listed plugin: description, links, icon and screenshots |
 | [`market revoke`](#epicstaff-plugin-market-revoke) | Pulls back versions of a plugin: EpicStaff refuses to install them and warns where they are installed |
+| [`market set-access`](#epicstaff-plugin-market-set-access) | Says in `market.json` whether the market's host asks for a read token |
+| [`market rotate-key`](#epicstaff-plugin-market-rotate-key) | Announces a new signing key, endorsed by the current one |
+| [`market finish-rotation`](#epicstaff-plugin-market-finish-rotation) | Switches to the announced key: re-signs packages and files with it and drops the old key |
 | [`market check`](#epicstaff-plugin-market-check) | Checks a market folder as EpicStaff would, packages and images included |
 | [`market schema`](#epicstaff-plugin-market-schema) | Writes the JSON Schemas of the market files |
 | [`dev`](#epicstaff-plugin-dev) | Runs your plugin's backend on your machine, for an EpicStaff in development mode |
@@ -194,7 +197,7 @@ It prints `wrote <file>`. [`manifest.schema.json`](manifest.schema.json) is gene
 
 ## `epicstaff-plugin market init`
 
-Usage: `epicstaff-plugin market init <directory> --key <secret key> --name <name> [--description <text>] [--homepage <url>] [--contact <address>]`
+Usage: `epicstaff-plugin market init <directory> --key <secret key> --name <name> [--description <text>] [--homepage <url>] [--contact <address>] [--access public|token]`
 
 | Argument | Meaning |
 |---|---|
@@ -204,6 +207,7 @@ Usage: `epicstaff-plugin market init <directory> --key <secret key> --name <name
 | `--description <text>` | One paragraph about the market, 1–500 characters |
 | `--homepage <url>` | The market's web page, an `https://` URL |
 | `--contact <address>` | An e-mail address or URL to reach the market's operator |
+| `--access public` or `--access token` | Whether the market's host asks for a read token (`market.json`'s `access`). Default `public`. The host enforces it, not the files: see [Make the market private](../how-to/publish-a-market.md#make-the-market-private). Change it later with [`market set-access`](#epicstaff-plugin-market-set-access) |
 
 ```bash
 epicstaff-plugin market init acme-market --key ~/keys/acme-market.key --name "Acme plugins" --contact plugins@acme.example
@@ -223,7 +227,7 @@ Usage: `epicstaff-plugin market add <directory> <package> --key <secret key> [--
 |---|---|
 | `<directory>` | The market folder. Exit `2` when it is not a market |
 | `<package>` | The `.esplugin` file to publish. A signature it carries is replaced |
-| `--key <secret key>` | Required. An active signing key of the market (exit `2` otherwise) |
+| `--key <secret key>` | Required. A key that may publish in the market: an active signing key, or, while the market [rotates its key](#epicstaff-plugin-market-rotate-key), only the retiring key (exit `2` otherwise) |
 | `--summary <text>` | One line for the store, 1–160 characters. Default: the summary already listed, else the manifest's description shortened to 160 characters |
 | `--channel stable` or `--channel beta` | The release channel. Default `stable` |
 | `--changelog <file>` | A UTF-8 Markdown file with this version's changes |
@@ -261,7 +265,7 @@ Usage: `epicstaff-plugin market listing <directory> <plugin> --key <secret key> 
 |---|---|
 | `<directory>` | The market folder. Exit `2` when it is not a market |
 | `<plugin>` | The id of a plugin the market lists. Exit `2` when it lists no version of it yet: publish one with [`market add`](#epicstaff-plugin-market-add) first |
-| `--key <secret key>` | Required. An active signing key of the market (exit `2` otherwise) |
+| `--key <secret key>` | Required. A key that may publish in the market: an active signing key, or, while the market [rotates its key](#epicstaff-plugin-market-rotate-key), only the retiring key (exit `2` otherwise) |
 | `--summary <text>` | One line for the Store, 1–160 characters |
 | `--description <file>` | A UTF-8 Markdown file describing the plugin, at most 20000 characters |
 | `--data-disclosure <file>` | A UTF-8 Markdown file saying what data the plugin sends where, at most 5000 characters |
@@ -302,7 +306,7 @@ Usage: `epicstaff-plugin market revoke <directory> <plugin> --key <secret key> (
 |---|---|
 | `<directory>` | The market folder. Exit `2` when it is not a market |
 | `<plugin>` | The id of the plugin. It may be one the index no longer lists |
-| `--key <secret key>` | Required. An active signing key of the market (exit `2` otherwise) |
+| `--key <secret key>` | Required. A key that may publish in the market: an active signing key, or, while the market [rotates its key](#epicstaff-plugin-market-rotate-key), only the retiring key (exit `2` otherwise) |
 | `--version <version>` | A version to revoke, repeated for each. Versions compare as SemVer, build metadata aside. Give `--version` or `--all-versions`, not both (exit `2` otherwise) |
 | `--all-versions` | Revoke every version of the plugin, published or not (`"versions": "*"`) |
 | `--reason <text>` | Required. Why, in plain text of 1–200 characters with no control character. It is shown to the SuperAdmins of every EpicStaff that runs a revoked version |
@@ -334,6 +338,96 @@ every version when some are already revoked is allowed: the earlier entries keep
 A version that is not SemVer, or a reason that breaks the rules, is printed as `loc: message`
 lines, exit `1`.
 
+## `epicstaff-plugin market set-access`
+
+Usage: `epicstaff-plugin market set-access <directory> --key <secret key> --access public|token`
+
+| Argument | Meaning |
+|---|---|
+| `<directory>` | The market folder. Exit `2` when it is not a market |
+| `--key <secret key>` | Required. A key that may publish in the market, as for [`market add`](#epicstaff-plugin-market-add) (exit `2` otherwise) |
+| `--access public` or `--access token` | Required. `token` says that the market's host asks for a read token on every request but images; `public` that it does not |
+
+```bash
+epicstaff-plugin market set-access acme-market --key ~/keys/acme-market.key --access token
+```
+
+It sets `access` in `market.json` and signs it again; nothing else changes. It prints
+`market '<name>' access: <access>`, `key id: <key id>` and `fingerprint: <fingerprint>`.
+`access` only tells EpicStaff and people what to expect: the host's own configuration is what
+asks for the token ([Make the market private](../how-to/publish-a-market.md#make-the-market-private)).
+
+## `epicstaff-plugin market rotate-key`
+
+Usage: `epicstaff-plugin market rotate-key <directory> --key <secret key> --new-public-key <public key>`
+
+| Argument | Meaning |
+|---|---|
+| `<directory>` | The market folder. Exit `2` when it is not a market |
+| `--key <secret key>` | Required. The key the market signs with now: an active signing key (exit `2` otherwise) |
+| `--new-public-key <public key>` | Required. The new key's public key in its one-line form (`RW…`, the last line of its `.pub` file). Its secret key is not needed until [`market finish-rotation`](#epicstaff-plugin-market-finish-rotation). A malformed key is exit `2` |
+
+```bash
+epicstaff-plugin market rotate-key acme-market --key ~/keys/acme-market.key --new-public-key RWQ26xzBvuYCs6QyA7tMXo/Ic2/YPSu3Cp7HWalI3hDYeyD1QQT6ej1R
+```
+
+It writes `market.json` listing the current key as `retiring` and the new key as `active`,
+signed with the current key: that signature is what tells an EpicStaff that pinned the current
+key that the new one is the market's. Nothing else changes. Until the rotation finishes, keep
+publishing with the retiring key; the new key may not publish yet. It prints
+`announced key <new key id> as the market's new key, replacing key <key id>`,
+`retiring key id: <key id>`, `retiring fingerprint: <fingerprint>`, `new key id: <key id>` and
+`new fingerprint: <fingerprint>`, then what to do next: give the new key id and fingerprint to
+the SuperAdmin of every EpicStaff that added the market, through a channel other than the
+market, and run `market finish-rotation` once they have confirmed it.
+
+Nothing is written when it refuses, exit `2`: the market is already rotating its key, `--key` is
+not an active key, the new key is already listed, or `market.json` already lists 8 keys.
+[Rotate the market's key](../how-to/publish-a-market.md#rotate-the-markets-key) walks through a
+rotation.
+
+## `epicstaff-plugin market finish-rotation`
+
+Usage: `epicstaff-plugin market finish-rotation <directory> --key <secret key> [--valid-for-days <days>]`
+
+| Argument | Meaning |
+|---|---|
+| `<directory>` | The market folder. Exit `2` when it is not a market |
+| `--key <secret key>` | Required. The new key's secret key: the key `market.json` lists as `active` during the rotation (exit `2` otherwise) |
+| `--valid-for-days <days>` | Days until the index expires, 1–365. Default `30` |
+
+```bash
+epicstaff-plugin market finish-rotation acme-market --key ~/keys/acme-market-2.key
+```
+
+It re-signs with the new key every listed package the retiring key signed, publishes the index
+with each package's new SHA-256 and size (sequence raised by one, a new `generated_at` and
+`expires_at`), signs `revocations.json` again with the new key (same bytes, same sequence), and
+last writes `market.json` without the retiring key, signed with the new key. Every package is
+re-signed and checked before any is replaced. It prints
+`finished the rotation to key <key id>: re-signed <n> packages (index sequence <m>)`, a
+`retired key id: <key id>` line for each key it dropped, then `key id: <key id>` and
+`fingerprint: <fingerprint>`.
+
+Nothing is written when it refuses, exit `2`: the market is not rotating its key; `--key` is not
+the new key; a listed package is missing, cannot be read, holds another plugin or version than
+the index lists, or does not carry a valid signature by a key `market.json` lists; a package the
+retiring key signed is not the file the index lists (another SHA-256 or size: put the published
+file back); or the index names a newer `revocations.json` than the folder holds.
+
+If it stops part-way (a full disk, or the process killed), run it again with the same key:
+
+- stopped while replacing packages: a package the new key already signed is left as it is, and
+  every hash is taken from the files;
+- stopped while replacing `revocations.json`, `index.json`, `market.json` and their signatures,
+  where a file and its signature may disagree and no other command can read the folder: those
+  files were first written next to their targets as `.<name>.finishing`, and the next run moves
+  the rest into place once they verify with the new key and match the packages. It then prints
+  `re-signed 0 packages` and no `retired key id` line. Run with another key, it refuses (exit
+  `2`) and keeps them.
+
+Copy the folder to the host only after a run that ended with exit `0`.
+
 ## `epicstaff-plugin market check`
 
 Usage: `epicstaff-plugin market check <directory> [--public-key <public key>]`
@@ -341,7 +435,7 @@ Usage: `epicstaff-plugin market check <directory> [--public-key <public key>]`
 | Argument | Meaning |
 |---|---|
 | `<directory>` | The market folder |
-| `--public-key <public key>` | The market key EpicStaff pinned, in its one-line form (`RW…`). Without it, `market.json` must verify with an active key it lists itself. A malformed key is exit `2` |
+| `--public-key <public key>` | The market key EpicStaff pinned, in its one-line form (`RW…`). Without it, `market.json` must verify with a key it lists itself. A malformed key is exit `2` |
 
 ```bash
 epicstaff-plugin market check acme-market --public-key RWRF8uMkJwWxQWjHvGCM65zBNxFclRsPWqGCgGZJfcTC4RCg+93o19KJ
@@ -360,7 +454,7 @@ than the folder's `revocations.json`: it was signed before the current revocatio
 
 | Output | Exit | Meaning |
 |---|---|---|
-| `valid: market '<name>', index sequence <n> (<p> plugins, <v> versions), revocations sequence <m>`, `key id: <key id>`, `fingerprint: <fingerprint>` | `0` | Every check passed; the key is the one that signed `market.json` |
+| `valid: market '<name>', index sequence <n> (<p> plugins, <v> versions), revocations sequence <m>`, `key id: <key id>`, `fingerprint: <fingerprint>` | `0` | Every check passed; the key is the one that signed `market.json`. While the market rotates its key, a line `rotating: retiring key <key id> (<fingerprint>), new key <key id> (<fingerprint>)` follows, and a `note: <text>` line for an index or `revocations.json` signed with a key other than the retiring one: valid, but an EpicStaff that has not confirmed that key refuses the market until it does |
 | `invalid`, then `loc: message` lines | `1` | A check failed. `loc` is a file (`index.json.minisig` for its signature), a rule in a file (`index.plugins[0].summary`), or a package's or an image's path |
 
 ## `epicstaff-plugin market schema`

@@ -17,7 +17,7 @@
           "type": "string"
         },
         "status": {
-          "description": "`active` keys sign; a `retiring` key is still listed while it is replaced.",
+          "description": "`active`: the market's current key; during a rotation it takes over signing when the rotation finishes. `retiring`: the key being replaced; it keeps signing until the rotation finishes, then leaves market.json.",
           "enum": [
             "active",
             "retiring"
@@ -92,7 +92,7 @@
     },
     "access": {
       "default": "public",
-      "description": "`token`: reading the market needs a bearer token the market issues.",
+      "description": "`token`: every request for market.json, index.json, revocations.json, their signatures and packages needs `Authorization: Bearer <token>`; images may be served without it.",
       "enum": [
         "public",
         "token"

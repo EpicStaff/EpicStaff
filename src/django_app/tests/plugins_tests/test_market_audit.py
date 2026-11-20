@@ -55,7 +55,7 @@ def test_a_preview_names_the_superadmin_the_key_and_the_url(
 
     key = market_key.public_key
     assert _lines(log_messages, "plugins.market.source_previewed") == [
-        f"plugins.market.source_previewed {_actor(superadmin_user)} key_id={key.display_id}",
+        f"plugins.market.source_previewed {_actor(superadmin_user)} key_id={key.display_id} read_token=false",
         f"plugins.market.source_previewed key_id={key.display_id} fingerprint={key.fingerprint}",
         f"plugins.market.source_previewed key_id={key.display_id} url={MARKET_URL}",
     ]
@@ -69,7 +69,8 @@ def test_adding_names_the_superadmin_the_source_its_pinned_key_and_its_url(
     key = market_key.public_key
     lines = _lines(log_messages, "plugins.market.source_added")
     assert lines == [
-        f"plugins.market.source_added {_actor(superadmin_user)} source={source_id} name='Example market'",
+        f"plugins.market.source_added {_actor(superadmin_user)} source={source_id} name='Example market' "
+        "read_token=false",
         f"plugins.market.source_added source={source_id} key_id={key.display_id} fingerprint={key.fingerprint}",
         f"plugins.market.source_added source={source_id} url={MARKET_URL}",
     ]

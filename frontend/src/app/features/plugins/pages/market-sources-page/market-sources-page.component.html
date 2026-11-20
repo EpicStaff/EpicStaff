@@ -27,6 +27,18 @@
     </div>
 }
 
+@if (proposals().length > 0) {
+    <div class="sources__proposals">
+        @for (proposal of proposals(); track proposal.id) {
+            <app-market-key-proposal-banner
+                [source]="proposal.source"
+                [key]="proposal.key"
+                (review)="reviewProposal(proposal.source, proposal.key)"
+            />
+        }
+    </div>
+}
+
 <app-table
     [columns]="columns"
     [data]="rows()"
@@ -51,6 +63,72 @@
                     [matTooltip]="entry.url"
                     >{{ entry.url }}</code
                 >
+                @for (key of entry.pinnedKeys; track key.keyId) {
+                    <div class="sources__key">
+                        <span class="sources__text sources__text--muted sources__key-label">Trusted key</span>
+                        <code
+                            class="sources__text sources__text--muted sources__key-fingerprint"
+                            appTooltipOnOverflow
+                            [matTooltip]="key.fingerprint"
+                            >{{ key.fingerprint }}</code
+                        >
+                        @if (key.retiring) {
+                            <app-plugin-badge
+                                class="sources__key-retiring"
+                                label="Retiring"
+                                tone="warning"
+                            />
+                        }
+                    </div>
+                }
+            </div>
+        }
+    </ng-template>
+    <ng-template
+        appTableCell="access"
+        let-row
+    >
+        @if (entryOf(row); as entry) {
+            <div class="sources__stack">
+                @if (entry.isPrivate) {
+                    <app-plugin-badge
+                        class="sources__private"
+                        label="Private"
+                    />
+                }
+                @if (entry.readToken; as token) {
+                    <span class="sources__token text-body-small">
+                        Read token set · ends with …{{ token.tail }} · {{ token.setAt | date: 'mediumDate' }}
+                    </span>
+                } @else {
+                    <span
+                        class="sources__token text-body-small"
+                        [class.sources__token--missing]="entry.isPrivate"
+                        >No read token</span
+                    >
+                }
+                <div class="sources__token-actions">
+                    <app-button
+                        type="outline-primary"
+                        mod="small"
+                        [ariaLabel]="tokenActionAriaLabel(entry)"
+                        [disabled]="isBusy(entry)"
+                        (click)="editReadToken(entry)"
+                    >
+                        {{ tokenActionLabel(entry) }}
+                    </app-button>
+                    @if (entry.readToken) {
+                        <app-button
+                            type="outline-danger"
+                            mod="small"
+                            [ariaLabel]="removeTokenLabel(entry)"
+                            [disabled]="isBusy(entry)"
+                            (click)="removeReadToken(entry)"
+                        >
+                            Remove token
+                        </app-button>
+                    }
+                </div>
             </div>
         }
     </ng-template>
@@ -89,6 +167,18 @@
                         <span class="sources__failure text-body-small">{{ failure }}</span>
                     }
                 </div>
+                @if (entry.failureAction) {
+                    <app-button
+                        class="sources__fix"
+                        type="outline-primary"
+                        mod="small"
+                        [ariaLabel]="failureActionAriaLabel(entry)"
+                        [disabled]="isBusy(entry)"
+                        (click)="fixFailure(entry)"
+                    >
+                        {{ failureActionLabel(entry) }}
+                    </app-button>
+                }
                 @if (entry.staleSince; as staleSince) {
                     <span class="sources__stale text-body-small">
                         The market's listing expired on {{ staleSince | date: 'medium' }}. Plugins stay listed; installs

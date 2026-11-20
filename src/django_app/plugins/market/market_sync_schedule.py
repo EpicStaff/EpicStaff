@@ -5,6 +5,10 @@ A source is queued by one conditional update that sets `sync_queued_at` only whi
 queued nor syncing; the stream entry is added only when that update changed the row, once it is
 committed. The worker then claims it (`MarketSyncJob`). So however many SuperAdmins click Sync
 now, ticks arrive or containers run, a source has at most one sync queued and one running.
+
+A change the running sync cannot see (a confirmed key, a new read token) does not queue a
+second sync next to it: it marks the source (`sync_rerun_requested_at`), and the sync is queued
+as the running one is released (`queue_rerun`).
 """
 
 from dataclasses import dataclass
@@ -51,20 +55,57 @@ class MarketSyncSchedule:
     def __init__(self, enqueue=enqueue_market_sync):
         self._enqueue = enqueue
 
-    def request(self, source_id: int, actor) -> bool:
+    def request(self, source_id: int, actor, rerun_if_running: bool = False) -> bool:
         """Queue a sync of the source for `actor` (a SuperAdmin), unless one is queued or
         running already; return whether this call queued it.
 
         The entry is added once the caller's transaction commits.
 
+        Args:
+            rerun_if_running: The caller changed what a sync reads (a key, the read token): a
+                sync running now started without the change, so mark the source for another
+                sync once it is released. A queued sync has not started and reads the change.
+
         Raises:
             MarketError: `market_source_not_found`.
         """
         queued = self._queue(source_id, requested_by=actor.pk)
+        if not queued and rerun_if_running:
+            # Conditional on the sync still running; if it was released meanwhile, the source is
+            # idle or queued again, and queuing now does what the mark would have.
+            marked = MarketSource.objects.filter(
+                pk=source_id, sync_started_at__isnull=False, sync_queued_at__isnull=True
+            ).update(sync_rerun_requested_at=timezone.now(), sync_rerun_requested_by=actor)
+            if not marked:
+                queued = self._queue(source_id, requested_by=actor.pk)
         if not queued and not MarketSource.objects.filter(pk=source_id).exists():
             raise source_not_found()
         log_market_sync_requested(actor, source_id=source_id, queued=queued)
         return queued
+
+    def queue_rerun(self, source_id: int) -> bool:
+        """Queue the sync a change asked for while the last one ran, if one was asked for and
+        the source is idle; clear the mark. Run right after a sync is released.
+
+        Returns:
+            Whether a sync was queued.
+        """
+        with transaction.atomic():
+            source = (
+                MarketSource.objects.select_for_update()
+                .only("id", "sync_queued_at", "sync_started_at", "sync_rerun_requested_by")
+                .filter(pk=source_id, sync_rerun_requested_at__isnull=False)
+                .first()
+            )
+            if source is None or source.sync_started_at is not None:
+                return False
+            requested_by = source.sync_rerun_requested_by_id
+            MarketSource.objects.filter(pk=source_id).update(
+                sync_rerun_requested_at=None, sync_rerun_requested_by=None
+            )
+            if source.sync_queued_at is not None:
+                return False
+            return self._queue(source_id, requested_by=requested_by)
 
     def queue_due(self) -> ScheduleTick:
         """Handle a tick: release syncs that stopped, add again the entries that were lost, then
@@ -122,6 +163,7 @@ class MarketSyncSchedule:
                 next_sync_at=now + market_sync_interval(),
             ):
                 released += 1
+                self.queue_rerun(source_id)
                 log_market_sync(
                     None,
                     source_id=source_id,

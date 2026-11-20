@@ -75,15 +75,48 @@
                 </p>
             </section>
 
+            @if (keyNotice(); as notice) {
+                <section
+                    class="add-source__other-keys"
+                    aria-labelledby="market-source-other-keys-title"
+                >
+                    <p
+                        id="market-source-other-keys-title"
+                        class="add-source__other-keys-title text-body-medium"
+                    >
+                        {{ notice.title }}
+                    </p>
+                    <p class="add-source__other-keys-lead text-body">{{ notice.lead }}</p>
+                    <ul class="add-source__other-keys-list">
+                        @for (key of notice.keys; track key.public_key) {
+                            <li class="add-source__other-key text-body-small">
+                                <span
+                                    >Key id <code>{{ key.key_id }}</code></span
+                                >
+                                <code class="add-source__other-key-fingerprint">{{ key.fingerprint }}</code>
+                            </li>
+                        }
+                    </ul>
+                </section>
+            }
+
             @if (isPrivate()) {
                 <p
                     id="market-source-private"
                     class="add-source__private text-body"
-                    role="alert"
                 >
-                    This market is private: only holders of its read token may read it. EpicStaff can't read private
-                    markets yet, so this market can't be added.
+                    This market is private: only holders of its read token may read it. EpicStaff sends the token with
+                    every request to this market.
                 </p>
+            }
+            @if (isTokenFieldShown()) {
+                <app-market-read-token-field
+                    inputId="market-source-read-token"
+                    label="Read token"
+                    [hint]="tokenHint"
+                    [control]="tokenControl"
+                    [problem]="tokenState().problem"
+                />
             }
         } @else {
             <p class="add-source__lead text-body">
@@ -112,6 +145,23 @@
                     [formControl]="urlControl"
                 />
             </div>
+            @if (isTokenFieldShown()) {
+                <app-market-read-token-field
+                    inputId="market-source-read-token"
+                    label="Read token (private markets)"
+                    [hint]="tokenHint"
+                    [control]="tokenControl"
+                    [problem]="tokenState().problem"
+                />
+            } @else {
+                <button
+                    class="add-source__token-toggle text-body-small"
+                    type="button"
+                    (click)="showTokenField()"
+                >
+                    The market is private? Enter its read token
+                </button>
+            }
         }
 
         @if (error(); as failure) {
@@ -146,7 +196,7 @@
             <app-button
                 type="primary"
                 [disabled]="!canAdd()"
-                [tooltip]="addDisabledReason()"
+                [tooltip]="addBlockedReason() ?? undefined"
                 [ariaDescribedby]="isPrivate() ? 'market-source-private' : null"
                 (click)="addSource()"
             >

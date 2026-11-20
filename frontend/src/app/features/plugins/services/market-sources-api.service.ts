@@ -4,6 +4,8 @@ import { Observable } from 'rxjs';
 
 import { ConfigService } from '../../../services/config';
 import {
+    MarketKeyConfirmRequest,
+    MarketReadTokenRequest,
     MarketSource,
     MarketSourceCreateRequest,
     MarketSourcePreview,
@@ -32,14 +34,20 @@ export class MarketSourcesApiService {
         return this.http.get<MarketSource>(this.sourceUrl(sourceId));
     }
 
-    /** Reads the market at `url` and says who it is and which key signed it. Saves nothing. */
-    previewSource(url: string): Observable<MarketSourcePreview> {
-        return this.http.post<MarketSourcePreview>(`${this.baseUrl}preview/`, { url });
+    /**
+     * Reads the market at `url` and says who it is, which key signed it and which keys it lists. Saves nothing, the
+     * token included, which is sent only when given. 502 `market_access_denied` when the market is private and the
+     * token is missing or refused.
+     */
+    previewSource(url: string, readToken?: string): Observable<MarketSourcePreview> {
+        const body = readToken ? { url, read_token: readToken } : { url };
+        return this.http.post<MarketSourcePreview>(`${this.baseUrl}preview/`, body);
     }
 
     /**
-     * Adds the market, pinning the previewed key, and queues its first sync; answers 201 with the source. 409
-     * `market_key_changed` when the market no longer signs with that key.
+     * Adds the market, pinning the previewed key and proposing the other keys it lists, and queues its first sync;
+     * answers 201 with the source. 409 `market_key_changed` when the market no longer signs with that key; 502
+     * `market_access_denied` when the market refuses the read token.
      */
     createSource(request: MarketSourceCreateRequest): Observable<MarketSource> {
         return this.http.post<MarketSource>(this.baseUrl, request);
@@ -51,6 +59,29 @@ export class MarketSourcesApiService {
      */
     updateSource(sourceId: number, request: MarketSourceUpdateRequest): Observable<MarketSource> {
         return this.http.patch<MarketSource>(this.sourceUrl(sourceId), request);
+    }
+
+    /**
+     * Sets the source's read token, replacing any it had, and queues a sync; answers 200 with the source. The token is
+     * never sent back. 404 `market_source_not_found` once removed.
+     */
+    setReadToken(sourceId: number, readToken: string): Observable<MarketSource> {
+        const body: MarketReadTokenRequest = { read_token: readToken };
+        return this.http.put<MarketSource>(this.readTokenUrl(sourceId), body);
+    }
+
+    /** Removes the source's read token, if any, and queues a sync; answers 200 with the source. */
+    removeReadToken(sourceId: number): Observable<MarketSource> {
+        return this.http.delete<MarketSource>(this.readTokenUrl(sourceId));
+    }
+
+    /**
+     * Trusts a key the market proposed and queues a sync; answers 200 with the source, the key moved from
+     * `proposed_keys` to `pinned_keys`. 409 `market_key_changed` when the market no longer proposes that key.
+     */
+    confirmKey(sourceId: number, publicKey: string): Observable<MarketSource> {
+        const body: MarketKeyConfirmRequest = { public_key: publicKey };
+        return this.http.post<MarketSource>(`${this.sourceUrl(sourceId)}keys/confirm/`, body);
     }
 
     /** Removes the source and the plugins it listed. */
@@ -69,5 +100,9 @@ export class MarketSourcesApiService {
 
     private sourceUrl(sourceId: number): string {
         return `${this.baseUrl}${sourceId}/`;
+    }
+
+    private readTokenUrl(sourceId: number): string {
+        return `${this.sourceUrl(sourceId)}read-token/`;
     }
 }

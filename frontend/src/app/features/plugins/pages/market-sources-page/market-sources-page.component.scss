@@ -93,3 +93,39 @@
     margin: 0;
     color: var(--color-text-secondary);
 }
+
+.sources__proposals {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    max-width: 960px;
+    margin-bottom: 16px;
+}
+
+.sources__key {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    min-width: 0;
+}
+
+.sources__key-label {
+    flex: none;
+}
+
+.sources__token {
+    color: var(--color-text-primary);
+    overflow-wrap: anywhere;
+
+    // A private market without a token fails every sync: the line says so in the warning colour.
+    &--missing {
+        color: var(--color-warning);
+    }
+}
+
+.sources__token-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}

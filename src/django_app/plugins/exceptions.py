@@ -638,7 +638,10 @@ _MARKET_FAILURE_STATUS = {
     MarketFailureCode.INVALID: 502,
     MarketFailureCode.SIGNATURE_INVALID: 502,
     MarketFailureCode.KEY_CHANGED: 409,
-    MarketFailureCode.PRIVATE_UNSUPPORTED: 400,
+    # Recorded on a source by a sync only; no endpoint answers it.
+    MarketFailureCode.KEY_UNCONFIRMED: 502,
+    # 502, not 401 or 403: the SPA would read those as its own session ending.
+    MarketFailureCode.ACCESS_DENIED: 502,
     MarketFailureCode.SOURCE_EXISTS: 409,
     MarketFailureCode.SOURCE_NOT_FOUND: 404,
     MarketFailureCode.ROLLED_BACK: 502,

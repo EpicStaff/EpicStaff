@@ -35,9 +35,11 @@ import {
 } from 'rxjs';
 
 import { ToastService } from '../../../../services/notifications';
+import { MarketKeyProposalBannerComponent } from '../../components/market-key-proposal-banner/market-key-proposal-banner.component';
 import { MarketSkippedEntriesComponent } from '../../components/market-skipped-entries/market-skipped-entries.component';
 import { PluginBadgeComponent } from '../../components/plugin-badge/plugin-badge.component';
 import {
+    MarketProposedKey,
     MarketSkippedEntry,
     MarketSource,
     MarketSourceSync,
@@ -88,6 +90,7 @@ const OVERDUE_TOOLTIP = 'The scheduled sync is late. Check that the manager serv
 
 const COLUMNS: AppTableColumnDef[] = [
     { key: 'market', label: 'Market', width: 'minmax(220px, 2fr)' },
+    { key: 'access', label: 'Access', width: 'minmax(200px, 1.4fr)' },
     { key: 'status', label: 'Status', width: 'minmax(220px, 2fr)' },
     { key: 'lastSync', label: 'Last sync', width: 'minmax(140px, 1fr)' },
     { key: 'listings', label: 'Plugins', width: 'minmax(80px, 0.6fr)' },
@@ -100,11 +103,44 @@ const UPDATE_POLICY_ITEMS: SelectItem<MarketUpdatePolicy>[] = [
     { name: 'Automatic when nothing new', value: 'automatic' },
 ];
 
+/** A key the source trusts, as its row shows it. */
+interface PinnedKeyEntry {
+    keyId: string;
+    fingerprint: string;
+    /** The market is replacing it: it keeps signing until the market finishes the rotation. */
+    retiring: boolean;
+}
+
+/** The source's read token as its row shows it: never the token, only its last 4 characters. */
+interface ReadTokenEntry {
+    tail: string | null;
+    setAt: string | null;
+}
+
+/**
+ * What a failing row offers next to why it fails: `token` to add or replace the read token the market refused, `key`
+ * to confirm the new key the market signs with.
+ */
+type FailureAction = 'token' | 'key';
+
+/** A key a market proposed, with its source, for the notices above the list. */
+interface KeyProposal {
+    /** Unique in the page. */
+    id: string;
+    source: MarketSource;
+    key: MarketProposedKey;
+}
+
 /** One source as a row shows it. */
 interface SourceEntry {
     id: number;
     name: string;
     url: string;
+    pinnedKeys: PinnedKeyEntry[];
+    /** Only a holder of a read token may read the market. */
+    isPrivate: boolean;
+    /** `null` while the source has no read token. */
+    readToken: ReadTokenEntry | null;
     statusLabel: string;
     statusTone: PluginBadgeTone;
     /** "Waiting to sync" or "Syncing…" while a sync is queued or running; `null` while idle. */
@@ -113,6 +149,7 @@ interface SourceEntry {
     staleSince: string | null;
     /** Why the last sync failed, while the source is failing. */
     failure: string | null;
+    failureAction: FailureAction | null;
     lastAttemptAt: string | null;
     lastAttempt: string | null;
     /** When the last good sync was, shown while the source is failing. */
@@ -133,6 +170,12 @@ interface SourceEntry {
  * one is under way, when the next is due and whether a source's listing has expired, how plugins installed from each
  * take its newer versions, and Add source, Sync now and Remove. SuperAdmin only.
  *
+ * Each row shows the keys the source trusts (a retiring one badged) and its read token: whether one is set, its last 4
+ * characters and when, never the token, with Add, Replace and Remove. A notice above the list names each key a market
+ * proposed, with Confirm. A row failing because the market refused access offers the token next to the reason; one
+ * failing because the market signs with an unconfirmed key offers that key. Saving or removing a token and confirming
+ * a key queue a sync, which the page follows like Sync now.
+ *
  * Updates are Manual (a SuperAdmin reviews each version) or Automatic when nothing new. Choosing automatic first asks
  * for confirmation, saying what the rule is; manual needs none, as it only stops updates arriving by themselves.
  *
@@ -149,6 +192,7 @@ interface SourceEntry {
         ButtonComponent,
         DatePipe,
         LoadingSpinnerComponent,
+        MarketKeyProposalBannerComponent,
         MarketSkippedEntriesComponent,
         MatTooltip,
         PluginBadgeComponent,
@@ -166,6 +210,12 @@ export class MarketSourcesPageComponent implements OnInit {
         return `${count} ${count === 1 ? 'source' : 'sources'}`;
     });
     protected readonly rows = computed<TableRow[]>(() => this.sources().map((source) => ({ id: source.id })));
+    /** Every key a market proposed, source by source in the list's order. */
+    protected readonly proposals = computed<KeyProposal[]>(() =>
+        this.sources().flatMap((source) =>
+            source.proposed_keys.map((key) => ({ id: `${source.id}:${key.public_key}`, source, key }))
+        )
+    );
     private readonly busyIds = signal<ReadonlySet<number>>(new Set());
     /**
      * The update policy a row shows while its change is being confirmed or saved. The select shows the option picked at
@@ -254,6 +304,19 @@ export class MarketSourcesPageComponent implements OnInit {
         return `Remove ${entry.name}`;
     }
 
+    protected tokenActionLabel(entry: SourceEntry): string {
+        return entry.readToken ? 'Replace token' : 'Add token';
+    }
+
+    /** Starts with the visible label, so a voice command that says it reaches the button. */
+    protected tokenActionAriaLabel(entry: SourceEntry): string {
+        return `${this.tokenActionLabel(entry)} for ${entry.name}`;
+    }
+
+    protected removeTokenLabel(entry: SourceEntry): string {
+        return `Remove token for ${entry.name}`;
+    }
+
     /** The policy the row's select shows: the one being confirmed or saved, else the source's. */
     protected shownPolicy(entry: SourceEntry): MarketUpdatePolicy {
         return this.pendingPolicies().get(entry.id) ?? entry.updatePolicy;
@@ -339,6 +402,101 @@ export class MarketSourcesPageComponent implements OnInit {
             });
     }
 
+    /** Adds or replaces the read token; the server queues a sync, which the page follows to its end. */
+    protected editReadToken(entry: SourceEntry): void {
+        const source = this.sourceOf(entry.id);
+        if (!source || this.isBusy(entry)) return;
+        this.dialogs
+            .openMarketReadToken({ source })
+            .pipe(
+                filter((saved): saved is MarketSource => saved !== undefined),
+                takeUntilDestroyed(this.destroyRef)
+            )
+            .subscribe((saved) => {
+                this.board.applySource(this.board.stamp(), saved);
+                this.toast.success(`The read token of ${saved.name} is saved. Syncing now.`);
+                this.followRequested(saved.id);
+            });
+    }
+
+    /** Removes the read token once confirmed; the server queues a sync, which the page follows to its end. */
+    protected removeReadToken(entry: SourceEntry): void {
+        if (this.isBusy(entry)) return;
+        this.confirmation
+            .confirm({
+                title: 'Remove the read token?',
+                message:
+                    `Remove the read token of <strong>${escapeHtml(entry.name)}</strong>? EpicStaff then reads the ` +
+                    'market without one.',
+                caution: entry.isPrivate
+                    ? 'This market is private: its syncs and installs from it fail until you add a token again.'
+                    : undefined,
+                type: 'danger',
+                confirmText: 'Remove token',
+                cancelText: 'Cancel',
+            })
+            .pipe(
+                filter((answer) => answer === true),
+                switchMap(() => {
+                    this.setBusy(entry.id, true);
+                    return this.api.removeReadToken(entry.id).pipe(finalize(() => this.setBusy(entry.id, false)));
+                }),
+                takeUntilDestroyed(this.destroyRef)
+            )
+            .subscribe({
+                next: (source) => {
+                    this.board.applySource(this.board.stamp(), source);
+                    this.toast.success(`The read token of ${source.name} is removed. Syncing now.`);
+                    this.followRequested(source.id);
+                },
+                error: (error: unknown) => {
+                    this.toast.error(toPluginErrorView(error, "Couldn't remove the read token.").message);
+                    this.load();
+                },
+            });
+    }
+
+    /**
+     * Opens the confirmation of a proposed key. Once confirmed the server queues a sync, which the page follows to its
+     * end; when the market no longer proposes the key, the list is read again.
+     */
+    protected reviewProposal(source: MarketSource, key: MarketProposedKey): void {
+        this.dialogs
+            .openConfirmMarketKey({ source, key })
+            .pipe(
+                filter((result) => result !== undefined),
+                takeUntilDestroyed(this.destroyRef)
+            )
+            .subscribe((result) => {
+                if (result.outcome === 'stale') {
+                    this.load();
+                    return;
+                }
+                this.board.applySource(this.board.stamp(), result.source);
+                this.toast.success(`Key ${key.key_id} of ${result.source.name} is confirmed. Syncing now.`);
+                this.followRequested(result.source.id);
+            });
+    }
+
+    /** The action next to why a row fails: the read token the market refused, or the new key it signs with. */
+    protected fixFailure(entry: SourceEntry): void {
+        if (entry.failureAction === 'token') {
+            this.editReadToken(entry);
+            return;
+        }
+        const source = this.sourceOf(entry.id);
+        const key = source ? unconfirmedKeyOf(source) : undefined;
+        if (source && key) this.reviewProposal(source, key);
+    }
+
+    protected failureActionLabel(entry: SourceEntry): string {
+        return entry.failureAction === 'key' ? 'Confirm new key…' : this.tokenActionLabel(entry);
+    }
+
+    protected failureActionAriaLabel(entry: SourceEntry): string {
+        return entry.failureAction === 'key' ? `Confirm new key for ${entry.name}` : this.tokenActionAriaLabel(entry);
+    }
+
     protected removeSource(entry: SourceEntry): void {
         if (this.isBusy(entry)) return;
         this.confirmation
@@ -370,6 +528,10 @@ export class MarketSourcesPageComponent implements OnInit {
                     this.load();
                 },
             });
+    }
+
+    private sourceOf(sourceId: number): MarketSource | undefined {
+        return this.sources().find((source) => source.id === sourceId);
     }
 
     /** Reads the whole list, stamped when asked for, so an older answer never overwrites a newer one. */
@@ -506,12 +668,22 @@ function toEntry(source: MarketSource, now: number): SourceEntry {
         id: source.id,
         name: source.name,
         url: source.url,
+        pinnedKeys: source.pinned_keys.map((key) => ({
+            keyId: key.key_id,
+            fingerprint: key.fingerprint,
+            retiring: key.market_status === 'retiring',
+        })),
+        isPrivate: source.access === 'token',
+        readToken: source.read_token.configured
+            ? { tail: source.read_token.tail, setAt: source.read_token.set_at }
+            : null,
         statusLabel: SYNC_STATUS_LABELS[sync.status],
         statusTone: SYNC_STATUS_TONES[sync.status],
         activityLabel: SYNC_ACTIVITY_LABELS[sync.activity],
         // `stale` is the server's own "expired by now"; it is never true without an expiry.
         staleSince: sync.stale ? sync.index_expires_at : null,
         failure: storedFailureOf(source),
+        failureAction: failureActionOf(source),
         lastAttemptAt: sync.last_attempt_at,
         lastAttempt: sync.last_attempt_at ? getRelativeTime(sync.last_attempt_at) : null,
         lastSuccess: isFailing ? lastSuccessText(sync.last_success_at) : null,
@@ -533,6 +705,28 @@ function storedFailureOf(source: MarketSource): string | null {
     const { sync } = source;
     if (sync.status !== 'failing') return null;
     return sync.error_message || pluginErrorMessage(sync.error_code, null, 'The last sync failed.');
+}
+
+/**
+ * What a failing source offers next to its reason: Replace token for a market that refused the token it has (one with
+ * no token already shows Add token beside "No read token"), the new key for one that signs with a key waiting for
+ * confirmation (when the source still has a proposal to confirm).
+ */
+function failureActionOf(source: MarketSource): FailureAction | null {
+    if (source.sync.status !== 'failing') return null;
+    if (source.sync.error_code === 'market_access_denied' && source.read_token.configured) return 'token';
+    if (source.sync.error_code === 'market_key_unconfirmed' && unconfirmedKeyOf(source)) return 'key';
+    return null;
+}
+
+/**
+ * The proposal a `market_key_unconfirmed` failure is about: the one whose fingerprint or key id the stored message
+ * names, else the oldest; `undefined` while the source has none.
+ */
+function unconfirmedKeyOf(source: MarketSource): MarketProposedKey | undefined {
+    const message = source.sync.error_message ?? '';
+    const named = source.proposed_keys.find((key) => message.includes(key.fingerprint) || message.includes(key.key_id));
+    return named ?? source.proposed_keys[0];
 }
 
 function lastSuccessText(lastSuccessAt: string | null): string {

@@ -21,10 +21,13 @@ from epicstaff_plugin.cli.keygen import keygen
 from epicstaff_plugin.cli.market import (
     market_add,
     market_check,
+    market_finish_rotation,
     market_init,
     market_listing,
     market_revoke,
+    market_rotate_key,
     market_schema,
+    market_set_access,
     read_markdown,
     screenshots,
     valid_for_days,
@@ -35,7 +38,7 @@ from epicstaff_plugin.cli.schema import schema
 from epicstaff_plugin.cli.sign import sign
 from epicstaff_plugin.cli.validate import validate
 from epicstaff_plugin.cli.verify import verify
-from epicstaff_plugin.contracts.market import CHANNELS
+from epicstaff_plugin.contracts.market import CHANNELS, MARKET_ACCESS_VALUES
 from epicstaff_plugin.market_folder import (
     DEFAULT_VALID_FOR_DAYS,
     LISTING_FIELDS,
@@ -171,7 +174,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _add_market_commands(commands: argparse._SubParsersAction) -> None:
     market_command = commands.add_parser(
-        "market", help="create, fill, revoke from and check a plugin market folder"
+        "market", help="create, fill, revoke from, re-key and check a plugin market folder"
     )
     market_commands = market_command.add_subparsers(
         dest="market_command", required=True, metavar="command"
@@ -188,6 +191,12 @@ def _add_market_commands(commands: argparse._SubParsersAction) -> None:
     init_command.add_argument("--description", help="one paragraph about the market")
     init_command.add_argument("--homepage", help="https:// address of the market's web page")
     init_command.add_argument("--contact", help="an e-mail address or URL to reach the market")
+    init_command.add_argument(
+        "--access",
+        choices=MARKET_ACCESS_VALUES,
+        default="public",
+        help="token: the market's host asks for a read token (default: public)",
+    )
 
     add_command = market_commands.add_parser(
         "add", help="publish a package in the market, re-signed with the market's key"
@@ -221,6 +230,7 @@ def _add_market_commands(commands: argparse._SubParsersAction) -> None:
 
     _add_listing_command(market_commands)
     _add_revoke_command(market_commands)
+    _add_key_and_access_commands(market_commands)
 
     check_command = market_commands.add_parser(
         "check", help="check a market folder as EpicStaff would, packages and images included"
@@ -237,6 +247,56 @@ def _add_market_commands(commands: argparse._SubParsersAction) -> None:
     )
     schema_command.add_argument(
         "--out-dir", type=Path, required=True, help="directory to write the three schemas to"
+    )
+
+
+def _add_key_and_access_commands(market_commands: argparse._SubParsersAction) -> None:
+    set_access_command = market_commands.add_parser(
+        "set-access", help="say in market.json whether the market's host asks for a read token"
+    )
+    set_access_command.add_argument("directory", type=Path, help="the market folder")
+    set_access_command.add_argument(
+        "--key", type=Path, required=True, help="unencrypted minisign secret key of the market"
+    )
+    set_access_command.add_argument(
+        "--access",
+        choices=MARKET_ACCESS_VALUES,
+        required=True,
+        help="token: the market's host asks for a read token; public: it does not",
+    )
+
+    rotate_command = market_commands.add_parser(
+        "rotate-key",
+        help="announce a new signing key, endorsed by the current one, before switching to it",
+    )
+    rotate_command.add_argument("directory", type=Path, help="the market folder")
+    rotate_command.add_argument(
+        "--key",
+        type=Path,
+        required=True,
+        help="unencrypted minisign secret key the market signs with now",
+    )
+    rotate_command.add_argument(
+        "--new-public-key",
+        required=True,
+        metavar="PUBLIC_KEY",
+        help="the new key's public key (RW...), as its .pub file's last line",
+    )
+
+    finish_command = market_commands.add_parser(
+        "finish-rotation",
+        help="switch to the announced key: re-sign packages and files with it, drop the old key",
+    )
+    finish_command.add_argument("directory", type=Path, help="the market folder")
+    finish_command.add_argument(
+        "--key", type=Path, required=True, help="unencrypted minisign secret key of the new key"
+    )
+    finish_command.add_argument(
+        "--valid-for-days",
+        type=valid_for_days,
+        metavar="DAYS",
+        default=DEFAULT_VALID_FOR_DAYS,
+        help=f"days until the index expires (default: {DEFAULT_VALID_FOR_DAYS})",
     )
 
 
@@ -389,6 +449,7 @@ def _run_market(arguments: argparse.Namespace) -> int:
                     description=arguments.description,
                     homepage=arguments.homepage,
                     contact=arguments.contact,
+                    access=arguments.access,
                 ),
             )
         case "add":
@@ -417,6 +478,14 @@ def _run_market(arguments: argparse.Namespace) -> int:
                 arguments.plugin,
                 arguments.key,
                 _revocation_request(arguments),
+            )
+        case "set-access":
+            return market_set_access(arguments.directory, arguments.key, arguments.access)
+        case "rotate-key":
+            return market_rotate_key(arguments.directory, arguments.key, arguments.new_public_key)
+        case "finish-rotation":
+            return market_finish_rotation(
+                arguments.directory, arguments.key, arguments.valid_for_days
             )
         case "check":
             return market_check(arguments.directory, arguments.public_key)

@@ -1,5 +1,11 @@
 import { AvailablePlugin, AvailablePluginNavigationItem } from '../models/available-plugin.model';
-import { MarketSource, MarketSourcePreview, MarketSourceSync } from '../models/market.model';
+import {
+    MarketListedKey,
+    MarketProposedKey,
+    MarketSource,
+    MarketSourcePreview,
+    MarketSourceSync,
+} from '../models/market.model';
 import { OrganizationServiceAccount, PluginActivityEvent } from '../models/plugin-activity.model';
 import {
     PackageReview,
@@ -787,8 +793,27 @@ export function buildUpgradeHook(overrides: Partial<PluginUpgradeHook> = {}): Pl
     };
 }
 
-/** What the Acme market says about itself, signed by its active key. */
+/** The Acme market's key, the one it signs with; `active` outside a rotation. */
+export function buildMarketListedKey(overrides: Partial<MarketListedKey> = {}): MarketListedKey {
+    return {
+        key_id: 'A1B2C3D4E5F60718',
+        public_key: 'RWQBAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIw==',
+        fingerprint: 'SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU',
+        status: 'active',
+        ...overrides,
+    };
+}
+
+/** The key the Acme market announced to replace its first one. */
+export const ACME_NEW_KEY: MarketListedKey = buildMarketListedKey({
+    key_id: '0F1E2D3C4B5A6978',
+    public_key: 'RWR4aVpLPC0eD5mZiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiQ==',
+    fingerprint: 'SHA256:Lq3d9Vb0kz7mHn2pQx8Rw1Ty6Uc4Ei5Oa0Sj3Fg7Hk',
+});
+
+/** What the Acme market says about itself, signed by its only key, which is active. */
 export function buildMarketSourcePreview(overrides: Partial<MarketSourcePreview> = {}): MarketSourcePreview {
+    const signer = buildMarketListedKey();
     return {
         url: 'https://market.acme.example/',
         name: 'Acme market',
@@ -796,11 +821,31 @@ export function buildMarketSourcePreview(overrides: Partial<MarketSourcePreview>
         homepage: 'https://acme.example/market',
         contact: 'market@acme.example',
         access: 'public',
-        signing_key: {
-            key_id: 'A1B2C3D4E5F60718',
-            public_key: 'RWQBAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIw==',
-            fingerprint: 'SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU',
-        },
+        signing_key: { key_id: signer.key_id, public_key: signer.public_key, fingerprint: signer.fingerprint },
+        signing_keys: [signer],
+        ...overrides,
+    };
+}
+
+/** The Acme market mid-rotation: still signed by its first key, now retiring, and listing the new one as active. */
+export function buildRotatingMarketSourcePreview(overrides: Partial<MarketSourcePreview> = {}): MarketSourcePreview {
+    return buildMarketSourcePreview({
+        signing_keys: [buildMarketListedKey({ status: 'retiring' }), ACME_NEW_KEY],
+        ...overrides,
+    });
+}
+
+/**
+ * The new key the Acme market proposed on 19 November (8:00 in the browser's own time zone, so the date shown is the
+ * same in every zone), endorsed by its first key, which the source pins.
+ */
+export function buildMarketProposedKey(overrides: Partial<MarketProposedKey> = {}): MarketProposedKey {
+    return {
+        key_id: ACME_NEW_KEY.key_id,
+        public_key: ACME_NEW_KEY.public_key,
+        fingerprint: ACME_NEW_KEY.fingerprint,
+        proposed_at: new Date(2026, 10, 19, 8, 0).toISOString(),
+        endorsed_by_key_id: 'A1B2C3D4E5F60718',
         ...overrides,
     };
 }
@@ -825,7 +870,7 @@ export function buildMarketSourceSync(overrides: Partial<MarketSourceSync> = {})
     };
 }
 
-/** The Acme market, added and never synced; its updates are manual. */
+/** The Acme market, public, added and never synced, with no read token and no key proposed; its updates are manual. */
 export function buildMarketSource(overrides: Partial<MarketSource> = {}): MarketSource {
     return {
         id: 4,
@@ -833,13 +878,17 @@ export function buildMarketSource(overrides: Partial<MarketSource> = {}): Market
         name: 'Acme market',
         description: 'Plugins reviewed by Acme.',
         homepage: 'https://acme.example/market',
+        access: 'public',
+        read_token: { configured: false, tail: null, set_at: null },
         pinned_keys: [
             {
                 key_id: 'A1B2C3D4E5F60718',
                 fingerprint: 'SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU',
                 pinned_at: '2026-11-17T09:00:00Z',
+                market_status: 'active',
             },
         ],
+        proposed_keys: [],
         sync: buildMarketSourceSync(),
         listing_count: 0,
         created_at: '2026-11-17T09:00:00Z',

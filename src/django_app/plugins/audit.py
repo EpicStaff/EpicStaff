@@ -607,11 +607,13 @@ def log_development_host_unresolved(host: str) -> None:
 _audit_logger = logger.bind(audit=True)
 
 
-def log_market_source_previewed(actor, *, url: str, key: PublicKey) -> None:
+def log_market_source_previewed(actor, *, url: str, key: PublicKey, read_token: bool) -> None:
+    """Log a preview; `read_token` says whether one was sent with it, never what it was."""
     logger.info(
-        "plugins.market.source_previewed actor={actor} key_id={key_id}",
+        "plugins.market.source_previewed actor={actor} key_id={key_id} read_token={read_token}",
         actor=actor_label(actor),
         key_id=key.display_id,
+        read_token=str(read_token).lower(),
     )
     logger.info(
         "plugins.market.source_previewed key_id={key_id} fingerprint={fingerprint}",
@@ -623,12 +625,18 @@ def log_market_source_previewed(actor, *, url: str, key: PublicKey) -> None:
     )
 
 
-def log_market_source_added(actor, *, source_id: int, name: str, url: str, key: PublicKey) -> None:
+def log_market_source_added(
+    actor, *, source_id: int, name: str, url: str, key: PublicKey, read_token: bool
+) -> None:
+    """Log a source's addition; `read_token` says whether one was stored with it, never what it
+    was."""
     logger.info(
-        "plugins.market.source_added actor={actor} source={source_id} name={name!r}",
+        "plugins.market.source_added actor={actor} source={source_id} name={name!r} "
+        "read_token={read_token}",
         actor=actor_label(actor),
         source_id=source_id,
         name=name,
+        read_token=str(read_token).lower(),
     )
     _log_market_source_keys("source_added", source_id, [key])
     _log_market_source_url("source_added", source_id, url)
@@ -843,6 +851,77 @@ def log_market_update_policy_changed(actor, *, source_id: int, policy: str, prev
         source_id=source_id,
         policy=policy,
         previous=previous,
+    )
+
+
+def log_market_read_token_changed(actor, *, source_id: int, change: str) -> None:
+    """Log a source's read token `set`, `replaced` or `removed`: never its text, its last
+    characters or its ciphertext."""
+    logger.info(
+        "plugins.market.read_token_changed actor={actor} source={source_id} change={change}",
+        actor=actor_label(actor),
+        source_id=source_id,
+        change=change,
+    )
+
+
+def log_market_key_proposed(*, source_id: int, key: PublicKey, endorsed_by: PublicKey) -> None:
+    """Log a key a verified market.json lists that the source has not pinned, first seen now;
+    `endorsed_by` is the pinned key that signed that market.json."""
+    logger.warning(
+        "plugins.market.key_proposed source={source_id} key_id={key_id} fingerprint={fingerprint} "
+        "endorsed_by={endorsed_by}",
+        source_id=source_id,
+        key_id=key.display_id,
+        fingerprint=key.fingerprint,
+        endorsed_by=endorsed_by.display_id,
+    )
+
+
+def log_market_key_proposal_withdrawn(*, source_id: int, key: PublicKey) -> None:
+    """Log a proposed key the market's market.json no longer lists; it was never trusted."""
+    logger.info(
+        "plugins.market.key_proposal_withdrawn source={source_id} key_id={key_id} "
+        "fingerprint={fingerprint}",
+        source_id=source_id,
+        key_id=key.display_id,
+        fingerprint=key.fingerprint,
+    )
+
+
+def log_market_key_confirmed(actor, *, source_id: int, key: PublicKey) -> None:
+    """Log a Superadmin pinning a key the market proposed."""
+    logger.info(
+        "plugins.market.key_confirmed actor={actor} source={source_id} key_id={key_id}",
+        actor=actor_label(actor),
+        source_id=source_id,
+        key_id=key.display_id,
+    )
+    _log_market_source_keys("key_confirmed", source_id, [key])
+
+
+def log_market_key_retired(*, source_id: int, key: PublicKey) -> None:
+    """Log a pinned key deleted because a newer pinned key's market.json no longer lists it."""
+    logger.info(
+        "plugins.market.key_retired source={source_id} key_id={key_id} fingerprint={fingerprint}",
+        source_id=source_id,
+        key_id=key.display_id,
+        fingerprint=key.fingerprint,
+    )
+
+
+def log_market_key_proposal_alert(
+    *, source_id: int, keys: int, recipients: int, sent: bool
+) -> None:
+    """Log the new-key email of one sync: how many keys it named and how many Superadmins it
+    went to, never who."""
+    logger.info(
+        "plugins.market.key_proposal_alert source={source_id} keys={keys} "
+        "recipients={recipients} sent={sent}",
+        source_id=source_id,
+        keys=keys,
+        recipients=recipients,
+        sent=str(sent).lower(),
     )
 
 

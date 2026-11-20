@@ -43,6 +43,7 @@ from plugins.market.market_fetcher import (
     FetchBudget,
     MarketFetcher,
 )
+from plugins.market.market_read_token import MarketReadCredential, read_credential_for
 from plugins.market.market_url import MarketUrl
 from plugins.models import MarketFailureCode, MarketListing, MarketSource, Plugin, PluginPackage
 from plugins.models.market import store_listing_filter
@@ -94,9 +95,12 @@ class MarketInstallService:
         Raises:
             MarketError: `market_source_not_found` (also when the source is removed during the
                 download), `market_url_refused` (a plain http source outside development
-                mode), `market_unreachable` (the download failed, was redirected, compressed or
-                too slow), `market_invalid` (the stored listing entry no longer reads as this
-                EpicStaff's market protocol, or names a package path outside the market).
+                mode), `market_access_denied` (the market refused the source's read token, or
+                asked for one it does not have, or the stored token can no longer be
+                decrypted), `market_unreachable` (the download failed, was redirected,
+                compressed or too slow), `market_invalid` (the stored listing entry no longer
+                reads as this EpicStaff's market protocol, or names a package path outside the
+                market).
             MarketIndexExpiredError: The source's last accepted index.json has expired.
             MarketListingNotFoundError: The source's listing does not offer the plugin.
             MarketListingChangedError: The version is not a stable version of the listing.
@@ -147,7 +151,7 @@ class MarketInstallService:
     ) -> tuple[MarketRelease, PluginPackage, str, str | None]:
         """The release, the package pending review, the URL it came from, and the version it
         upgrades (None for a first install)."""
-        # The revocations are read; the other large columns are not.
+        # The revocations and the read token are read; the other large columns are not.
         source = (
             MarketSource.objects.defer("market_document", "skipped_entries")
             .filter(pk=source_id)
@@ -174,19 +178,25 @@ class MarketInstallService:
             )
         # Parsed again rather than trusted as stored: a plain http source stops working once
         # development mode is off.
-        url = MarketUrl.parse(source.base_url, allow_http=development_mode_on()).package_url(
-            release.path
-        )
+        market_url = MarketUrl.parse(source.base_url, allow_http=development_mode_on())
+        url = market_url.package_url(release.path)
+        credential = read_credential_for(source, market_url)
         with tempfile.TemporaryFile() as download:
-            self._download(url, download, release)
+            self._download(url, download, release, credential)
             package = self._installation.upload(download, release.size, actor, provenance)
         return release, package, url, upgrade_from
 
-    def _download(self, url: str, destination: BinaryIO, release: MarketRelease) -> None:
+    def _download(
+        self,
+        url: str,
+        destination: BinaryIO,
+        release: MarketRelease,
+        credential: MarketReadCredential | None,
+    ) -> None:
         """Download the package into `destination` and check it is exactly the listed file.
 
         Raises:
-            MarketError: `market_unreachable`.
+            MarketError: `market_access_denied`, `market_unreachable`.
             MarketPackageMismatchError: More or fewer bytes than the index lists, or another
                 SHA-256.
         """
@@ -195,7 +205,7 @@ class MarketInstallService:
             file_seconds=PACKAGE_DOWNLOAD_DEADLINE_SECONDS,
             clock=self._clock,
         )
-        with MarketFetcher(budget=budget) as fetcher:
+        with MarketFetcher(budget=budget, credential=credential) as fetcher:
             try:
                 received = fetcher.fetch_into(url, destination, release.size)
             except MarketError as error:

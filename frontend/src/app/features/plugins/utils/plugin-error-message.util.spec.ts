@@ -7,7 +7,7 @@ function failure(status: number, body: unknown): HttpErrorResponse {
     return new HttpErrorResponse({ status, error: body });
 }
 
-/** Every code the plugin endpoints answer with. */
+/** Every code the plugin endpoints answer with, and the market codes only a sync records. */
 const ENDPOINT_CODES: PluginErrorCode[] = [
     'not_authenticated',
     'permission_denied',
@@ -78,7 +78,8 @@ const ENDPOINT_CODES: PluginErrorCode[] = [
     'market_key_changed',
     'market_source_exists',
     'market_source_not_found',
-    'market_private_unsupported',
+    'market_access_denied',
+    'market_key_unconfirmed',
     'market_rolled_back',
     'market_protocol_unsupported',
     'market_over_limit',
@@ -100,6 +101,8 @@ const SERVER_MESSAGE_CODES: PluginErrorCode[] = [
     'market_protocol_unsupported',
     'market_over_limit',
     'market_sync_error',
+    'market_access_denied',
+    'market_key_unconfirmed',
 ];
 
 describe('toPluginErrorView', () => {
@@ -253,6 +256,11 @@ describe('toPluginErrorView', () => {
             'The market redirected to https://market.example.com/v2/; add that address instead.',
         ],
         ['market_url_refused', 400, 'Only https addresses can be added.'],
+        [
+            'market_access_denied',
+            502,
+            'https://market.acme.example/market.json answered HTTP 401: this market is private and needs a read token.',
+        ],
     ])("shows the server's sentence for %s, which names what only the server saw", (code, status, message) => {
         const view = toPluginErrorView(failure(status, { status_code: status, code, message }), 'fallback');
 
@@ -429,6 +437,35 @@ describe('pluginErrorMessage', () => {
             'Checking a market file used more CPU time, memory or time than EpicStaff allows, so EpicStaff stopped it.',
         ],
         ['market_sync_error', '', 'An unexpected error stopped the sync. The last good listing is kept.'],
+        // A stored sync failure whose server sentence says whether the token was missing, refused or undecryptable.
+        [
+            'market_access_denied',
+            "https://market.acme.example/index.json answered HTTP 401: the market refused EpicStaff's read token; " +
+                'replace it.',
+            "https://market.acme.example/index.json answered HTTP 401: the market refused EpicStaff's read token; " +
+                'replace it.',
+        ],
+        [
+            'market_access_denied',
+            null,
+            "The market refused EpicStaff's request: it is private and needs a valid read token. Enter the market's " +
+                'read token, or replace the one the source has.',
+        ],
+        // A stored sync failure whose server sentence names the key waiting for confirmation.
+        [
+            'market_key_unconfirmed',
+            'index.json is signed with key 0F1E2D3C4B5A6978 (SHA256:Lq3d9Vb0), which waits for your confirmation; ' +
+                'the last good listing is kept.',
+            'index.json is signed with key 0F1E2D3C4B5A6978 (SHA256:Lq3d9Vb0), which waits for your confirmation; ' +
+                'the last good listing is kept.',
+        ],
+        [
+            'market_key_unconfirmed',
+            '',
+            'The market now signs with a new key that you have not confirmed, so EpicStaff refused its files and kept ' +
+                'the last good listing. Confirm the new key on the Sources page only if its operator gave you its ' +
+                'fingerprint.',
+        ],
         // A code this version does not know yet.
         ['market_expired', 'The index expired.', 'The index expired.'],
         [null, null, 'fallback'],

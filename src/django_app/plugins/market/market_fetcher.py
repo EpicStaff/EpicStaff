@@ -1,4 +1,5 @@
-"""Fetching a market's files: public addresses only, no redirects, no proxy, capped and timed.
+"""Fetching a market's files: public addresses only, no redirects, no proxy, capped and timed; a
+private market's read token only under its base URL.
 
 The address check runs when the connection is made, on the address connected to. A check of
 the host name before the request (`shared/tools/web_fetch_tool`'s) leaves the resolver free to
@@ -28,6 +29,7 @@ from epicstaff_plugin.contracts.market import MAX_MARKET_SIGNATURE_BYTES, Market
 
 from plugins.development.development_mode import development_mode_on
 from plugins.exceptions import MarketError
+from plugins.market.market_read_token import MarketReadCredential
 from plugins.market.market_url import MarketUrl
 from plugins.models.enums import MarketFailureCode
 
@@ -279,18 +281,29 @@ class MarketFetcher:
     `FetchBudget`: each file has its `file_seconds` (`FILE_DEADLINE_SECONDS`), cut to what is
     left of its `operation_seconds` (`OPERATION_DEADLINE_SECONDS`), counted from the budget's
     creation. A refusal is a
-    `MarketError`: `market_unreachable` for a connection that failed or ran out of time, an
-    answer other than 200, a redirect (named, never followed) or a compressed body;
-    `market_file_too_large` for a body over its cap, by `Content-Length` or while it streams.
+    `MarketError`: `market_access_denied` for an answer of 401 or 403; `market_unreachable` for a
+    connection that failed or ran out of time, any other answer than 200, a redirect (named,
+    never followed) or a compressed body; `market_file_too_large` for a body over its cap, by
+    `Content-Length` or while it streams.
+
+    With a `credential`, each request for a URL under the credential's base carries
+    `Authorization: Bearer <token>`, set per request and never as a default header of the
+    client. A URL outside the base is a bug (`MarketUrl` builds every URL under it), refused
+    before any request. No redirect is followed, so the token never reaches another address.
 
     Args:
         transport: Instead of `market_transport(budget)`; it should enforce `budget` itself.
+        credential: A private market's read token, bound to the market's base URL.
     """
 
     def __init__(
-        self, transport: httpx.BaseTransport | None = None, budget: FetchBudget | None = None
+        self,
+        transport: httpx.BaseTransport | None = None,
+        budget: FetchBudget | None = None,
+        credential: MarketReadCredential | None = None,
     ):
         self._budget = budget or FetchBudget()
+        self._credential = credential
         self._client = httpx.Client(
             transport=transport or market_transport(self._budget),
             timeout=httpx.Timeout(
@@ -340,16 +353,19 @@ class MarketFetcher:
         discards `destination` on any error.
 
         Raises:
-            MarketError: `market_unreachable`, or `market_file_too_large` for a body over
-                `max_bytes`, by its `Content-Length` (before any of it is read) or while it
-                streams (before the chunk that passes the cap is written).
+            MarketError: `market_access_denied`, `market_unreachable`, or
+                `market_file_too_large` for a body over `max_bytes`, by its `Content-Length`
+                (before any of it is read) or while it streams (before the chunk that passes
+                the cap is written).
+            ValueError: The fetcher has a credential and `url` is not under its base.
         """
+        headers = self._authorization(url)
         self._budget.start_file()
         if self._budget.remaining() <= 0:
             raise self._out_of_time(url)
         try:
-            with self._client.stream("GET", url) as response:
-                _check_response(url, response, max_bytes)
+            with self._client.stream("GET", url, headers=headers) as response:
+                _check_response(url, response, max_bytes, token_sent=bool(headers))
                 received = 0
                 # `_check_response` refused any Content-Encoding, so these are the bytes as
                 # served: nothing is decompressed, and the cap counts what came over the wire.
@@ -366,6 +382,13 @@ class MarketFetcher:
         except httpx.HTTPError as error:
             raise _unreachable(f"EpicStaff could not read {url}: {_reason(error)}.") from None
 
+    def _authorization(self, url: str) -> dict[str, str]:
+        if self._credential is None:
+            return {}
+        if not self._credential.covers(url):
+            raise ValueError("a market URL outside the source's base URL would carry its token")
+        return {"Authorization": f"Bearer {self._credential.token.reveal()}"}
+
     def _out_of_time(self, url: str) -> MarketError:
         if self._budget.operation_exhausted and not self._budget.single_file:
             return _unreachable(
@@ -381,12 +404,26 @@ def _reason(error: Exception) -> str:
     return str(error).rstrip(".") or type(error).__name__
 
 
-def _check_response(url: str, response: httpx.Response, max_bytes: int) -> None:
+def _check_response(url: str, response: httpx.Response, max_bytes: int, token_sent: bool) -> None:
     if response.is_redirect:
         target = _printable(response.headers.get("location", ""))[:MAX_REDIRECT_TARGET_LENGTH]
         raise _unreachable(
             f"{url} redirects to {target or 'another address'}. EpicStaff follows no redirects: "
             "if the market moved, add its new address instead."
+        )
+    if response.status_code in (httpx.codes.UNAUTHORIZED, httpx.codes.FORBIDDEN):
+        if token_sent:
+            reason = "the market refused EpicStaff's read token; replace it."
+        elif response.status_code == httpx.codes.UNAUTHORIZED:
+            reason = "this market is private and needs a read token."
+        else:
+            # S3 and similar hosts answer 403 for a file they do not have.
+            reason = (
+                "this market is private and needs a read token, or the host does not serve "
+                "this file (some hosts answer 403 for a missing file)."
+            )
+        raise MarketError(
+            MarketFailureCode.ACCESS_DENIED, f"{url} answered HTTP {response.status_code}: {reason}"
         )
     if response.status_code != httpx.codes.OK:
         raise _unreachable(f"{url} answered HTTP {response.status_code} instead of 200.")

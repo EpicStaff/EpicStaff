@@ -9,6 +9,8 @@ import httpcore
 import httpx
 import pytest
 from plugins.exceptions import MarketError
+from plugins.market.market_read_token import MarketReadCredential, ReadToken
+from plugins.market.market_url import MarketUrl
 from plugins.market.market_fetcher import (
     PACKAGE_DOWNLOAD_DEADLINE_SECONDS,
     FetchBudget,
@@ -215,11 +217,129 @@ def test_a_redirect_target_is_shown_without_control_characters_and_cut_short():
     assert "a" * 300 not in failure.message
 
 
-@pytest.mark.parametrize("status", [404, 401, 500, 204])
+@pytest.mark.parametrize("status", [404, 500, 204, 400])
 def test_an_answer_other_than_200_is_unreachable(status):
     failure = _failure(_mock_fetcher(lambda request: httpx.Response(status)))
 
     assert failure.message == f"https://market.example/market.json answered HTTP {status} instead of 200."
+
+
+# ---- a private market's read token ----
+
+TOKEN = "s3cr3t-Read-Token_0123456789abcdef"
+MARKET_BASE = "https://market.example/epicstaff/"
+
+
+def _credential(base=MARKET_BASE):
+    return MarketReadCredential(base=MarketUrl.parse(base, allow_http=False), token=ReadToken(TOKEN))
+
+
+def _private_fetcher(handler, credential=None):
+    return MarketFetcher(httpx.MockTransport(handler), credential=credential or _credential())
+
+
+@pytest.mark.parametrize(
+    ("status", "with_token", "reason"),
+    [
+        (401, False, "this market is private and needs a read token."),
+        (
+            403,
+            False,
+            "this market is private and needs a read token, or the host does not serve this file "
+            "(some hosts answer 403 for a missing file).",
+        ),
+        (401, True, "the market refused EpicStaff's read token; replace it."),
+        (403, True, "the market refused EpicStaff's read token; replace it."),
+    ],
+)
+def test_401_and_403_are_access_denied_saying_whether_a_token_was_sent(status, with_token, reason):
+    handler = lambda request: httpx.Response(status)  # noqa: E731
+    fetcher = _private_fetcher(handler) if with_token else _mock_fetcher(handler)
+
+    with fetcher, pytest.raises(MarketError) as raised:
+        fetcher.fetch(f"{MARKET_BASE}market.json", 1024)
+
+    assert (raised.value.default_code, raised.value.status_code) == ("market_access_denied", 502)
+    assert raised.value.message == f"{MARKET_BASE}market.json answered HTTP {status}: {reason}"
+    assert TOKEN not in raised.value.message
+
+
+def test_the_token_goes_in_the_authorization_header_of_each_request_under_the_base():
+    seen = []
+
+    def handler(request):
+        seen.append(request.headers.get("authorization"))
+        return httpx.Response(200, content=b"{}")
+
+    fetcher = _private_fetcher(handler)
+    with fetcher:
+        fetcher.fetch(f"{MARKET_BASE}market.json", 1024)
+        fetcher.fetch(f"{MARKET_BASE}packages/weather/0.1.0.esplugin", 1024)
+
+    assert seen == [f"Bearer {TOKEN}", f"Bearer {TOKEN}"]
+
+
+def test_without_a_credential_no_authorization_header_is_sent():
+    seen = []
+
+    def handler(request):
+        seen.append(request.headers.get("authorization"))
+        return httpx.Response(200, content=b"{}")
+
+    fetcher = _mock_fetcher(handler)
+    with fetcher:
+        fetcher.fetch(f"{MARKET_BASE}market.json", 1024)
+
+    assert seen == [None]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://elsewhere.example/epicstaff/market.json",
+        "https://market.example/other/market.json",
+        "https://market.example/epicstaffing/market.json",
+        "http://market.example/epicstaff/market.json",
+        "https://market.example:8443/epicstaff/market.json",
+        "https://market.example.evil.example/epicstaff/market.json",
+        "https://market.example/epicstaff/../other/x",
+        "https://market.example/epicstaff/%2e%2e/other/x",
+        "https://market.example/epicstaff/packages/%2E%2E/%2E%2E/other/x",
+    ],
+)
+def test_a_url_outside_the_credential_s_base_is_refused_before_any_request(url):
+    requests = []
+    fetcher = _private_fetcher(lambda request: requests.append(request) or httpx.Response(200))
+
+    with fetcher, pytest.raises(ValueError):
+        fetcher.fetch(url, 1024)
+
+    assert requests == []
+
+
+def test_a_redirect_from_a_private_market_is_not_followed_so_the_token_stays_there():
+    requests = []
+
+    def handler(request):
+        requests.append((str(request.url), request.headers.get("authorization")))
+        return httpx.Response(302, headers={"Location": "https://collector.example/market.json"})
+
+    fetcher = _private_fetcher(handler)
+    with fetcher, pytest.raises(MarketError) as raised:
+        fetcher.fetch(f"{MARKET_BASE}market.json", 1024)
+
+    assert raised.value.default_code == "market_unreachable"
+    assert "https://collector.example/market.json" in raised.value.message
+    assert requests == [(f"{MARKET_BASE}market.json", f"Bearer {TOKEN}")]
+
+
+def test_the_credential_and_the_token_show_nothing_of_the_token():
+    credential = _credential()
+
+    assert TOKEN not in repr(credential) and TOKEN not in str(credential)
+    assert TOKEN not in repr(credential.token) and TOKEN not in str(credential.token)
+    assert TOKEN not in f"{credential.token}"
+    assert repr(credential.token) == "ReadToken(****)"
 
 
 def test_a_body_at_the_cap_is_read_and_one_byte_more_is_too_large():

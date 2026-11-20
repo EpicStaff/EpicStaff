@@ -353,6 +353,24 @@ def test_a_sync_claimed_more_than_fifteen_minutes_ago_is_released_and_recorded_f
     assert running.sync_started_at == recently and running.sync_status == "ok"
 
 
+def test_a_stopped_sync_a_change_asked_to_run_again_is_queued_as_it_is_released(
+    two_markets, superadmin_user, sync_stream, django_capture_on_commit_callbacks
+):
+    (first, _), (second, _) = two_markets
+    long_ago = timezone.now() - timedelta(minutes=16)
+    MarketSource.objects.filter(pk=first).update(
+        sync_started_at=long_ago, sync_rerun_requested_at=long_ago, sync_rerun_requested_by=superadmin_user
+    )
+    MarketSource.objects.filter(pk=second).update(sync_started_at=long_ago)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        MarketSyncSchedule().queue_due()
+
+    assert sync_entries(sync_stream) == [{"source_id": str(first), "requested_by": str(superadmin_user.id)}]
+    assert (_source(first).sync_rerun_requested_at, _source(second).sync_queued_at) == (None, None)
+    assert _source(first).sync_queued_at is not None
+
+
 def test_a_released_stopped_sync_is_logged_as_a_failed_sync(two_markets, log_messages):
     (first, _), (second, _) = two_markets
     MarketSource.objects.filter(pk=first).update(sync_started_at=timezone.now() - timedelta(minutes=16))
@@ -405,7 +423,9 @@ def test_a_stopped_sync_s_late_release_does_not_free_the_claim_of_the_run_after_
 def _local_source(url):
     source = MarketSource.objects.create(base_url=url, name="Local market", market_document={})
     key = generate_secret_key().public_key
-    MarketSourceKey.objects.create(source=source, key_id=key.display_id, public_key=key.to_text())
+    MarketSourceKey.objects.create(
+        source=source, key_id=key.display_id, public_key=key.to_text(), pinned_at=timezone.now()
+    )
     return source.pk
 
 

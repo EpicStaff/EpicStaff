@@ -1,8 +1,9 @@
 """Syncing a market source: download its three files, check that reading them stays within hard
-limits (in a child process), verify them with the pinned keys, store; then download the images
-the listings name that are not stored yet. Runs in the background worker (`MarketSyncJob`)."""
+limits (in a child process), verify them with the keys the source trusts, record the keys its
+market proposes, store; then download the images the listings name that are not stored yet. Runs
+in the background worker (`MarketSyncJob`)."""
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 from django.db import transaction
@@ -20,7 +21,11 @@ from epicstaff_plugin.problems import Problem
 from epicstaff_plugin.signing import PublicKey
 from utils.logger import logger
 
-from plugins.audit import log_market_sync
+from plugins.audit import (
+    log_market_key_proposal_withdrawn,
+    log_market_key_retired,
+    log_market_sync,
+)
 from plugins.development.development_mode import development_mode_on
 from plugins.exceptions import MarketError, source_not_found
 from plugins.market.market_fetcher import FetchedMarketFile, FetchedMarketFiles, MarketFetcher
@@ -30,6 +35,8 @@ from plugins.market.market_media_service import (
     MEDIA_REFRESH_ERRORS,
     MarketMediaService,
 )
+from plugins.market.market_read_token import read_credential_for
+from plugins.market.market_source_keys import MarketSourceKeys
 from plugins.market.market_url import MarketUrl
 from plugins.models import (
     MarketFailureCode,
@@ -45,17 +52,22 @@ from plugins.models.market import MAX_SYNC_ERROR_MESSAGE_LENGTH
 SYNC_TRIGGER_SCHEDULED = "scheduled"
 SYNC_TRIGGER_REQUESTED = "requested"
 
+# Turns the SDK's refusal of one market file into the failure to record or answer.
+RefusalExplainer = Callable[[MarketFileKind, MarketFileError], MarketError]
+
 
 @dataclass(frozen=True)
 class AcceptedMarket:
-    """A market's three files, each verified with a pinned key and consistent with each other.
+    """A market's three files, each verified with a trusted key and consistent with each other.
 
-    `index` holds only the entries this EpicStaff can read; `skipped_entry_count` counts the ones
-    left out, and `skipped_entries` details the first of them. `dropped_image_count` counts the
-    icon and screenshot references left out of plugins that are listed without them.
+    `signed_by` is the key that signed market.json. `index` holds only the entries this
+    EpicStaff can read; `skipped_entry_count` counts the ones left out, and `skipped_entries`
+    details the first of them. `dropped_image_count` counts the icon and screenshot references
+    left out of plugins that are listed without them.
     """
 
     market: MarketDocument
+    signed_by: PublicKey
     index: MarketIndex
     skipped_entry_count: int
     skipped_entries: tuple[SkippedIndexEntry, ...]
@@ -72,22 +84,33 @@ class MarketSyncService:
     Args:
         media: Downloads the listings' images after a good sync.
         check: Checks that reading the files stays within hard limits before they are read here.
+        keys: Says which keys the source trusts and records the keys its market proposes.
     """
 
     def __init__(
-        self, media: MarketMediaService | None = None, check: IsolatedMarketCheck | None = None
+        self,
+        media: MarketMediaService | None = None,
+        check: IsolatedMarketCheck | None = None,
+        keys: MarketSourceKeys | None = None,
     ):
         self._media = media or MarketMediaService()
         self._check = check or IsolatedMarketCheck()
+        self._keys = keys or MarketSourceKeys()
 
     def sync(self, source: MarketSource, actor, trigger: str = SYNC_TRIGGER_SCHEDULED) -> bool:
         """Sync `source` and record the outcome on it; whether the market's files were accepted.
 
-        Every file must verify with a pinned key (a key `market.json` lists but the source has
-        not pinned counts for nothing), its trusted comment must name it, and `index.json` must
-        name the market `market.json` names. An index entry this EpicStaff cannot read is left
-        out and recorded on the source rather than failing the sync. Then the listings are
-        replaced in one transaction.
+        `market.json` must verify with a key the source pins; index.json and revocations.json
+        with a pinned key that market.json lists (`MarketSourceKeys.trusted_keys`). Each
+        trusted comment must name its file, and `index.json` must name the market `market.json`
+        names. An index entry this EpicStaff cannot read is left out and recorded on the source
+        rather than failing the sync. Then the listings are replaced in one transaction.
+        As soon as market.json verifies, the keys it lists that the source does not pin are
+        recorded as proposed, even when the rest of the sync fails; a proposed key verifies
+        nothing. A file signed by a proposed key is refused as `market_key_unconfirmed`. Only a
+        fully accepted sync takes anything away: it withdraws the proposals market.json no
+        longer lists and retires the pinned keys it no longer lists that were pinned before its
+        signer (`MarketSourceKeys.withdraw_unlisted`, `retire_unlisted`).
         An index.json or revocations.json whose `sequence` is lower than the one last accepted
         (at the last good sync, or when the source was added), and a revocations.json older
         than the one the index names, are refused (`market_rolled_back`): whoever controls the
@@ -157,13 +180,29 @@ class MarketSyncService:
         url = MarketUrl.parse(source.base_url, allow_http=development_mode_on())
         pinned_keys = [
             PublicKey.from_text(key.public_key)
-            for key in source.keys.filter(status=MarketSourceKeyStatus.PINNED)
+            for key in source.keys.filter(status=MarketSourceKeyStatus.PINNED).order_by(
+                "pinned_at", "id"
+            )
         ]
-        with MarketFetcher() as fetcher:
+        with MarketFetcher(credential=read_credential_for(source, url)) as fetcher:
             files = fetch_market_files(fetcher, url, ("market", "index", "revocations"))
+        # The child gets every pinned key, a superset of the trusted ones: whatever this process
+        # goes on to read, the child read within its limits first.
         self._check.check(files, pinned_keys)
-        market = _verified(files["market"], "market", pinned_keys).document
-        return verify_market_files(files, market, pinned_keys)
+
+        def explain(kind: MarketFileKind, error: MarketFileError) -> MarketError:
+            return self._keys.explain_unknown_key(source.pk, kind, error)
+
+        verified_market = _verified(files["market"], "market", pinned_keys, explain)
+        market = verified_market.document
+        self._keys.record_proposals(source.pk, market, verified_market.signed_by).log(source.pk)
+        return verify_market_files(
+            files,
+            market,
+            self._keys.trusted_keys(market, pinned_keys),
+            signed_by=verified_market.signed_by,
+            explain_refusal=explain,
+        )
 
     def _record_success(
         self, source: MarketSource, accepted: AcceptedMarket, attempted_at, actor, trigger: str
@@ -179,6 +218,8 @@ class MarketSyncService:
             _assert_not_rolled_back(
                 "revocations.json", accepted.revocations.sequence, locked.revocations_sequence
             )
+            retired = self._keys.retire_unlisted(locked, accepted.market, accepted.signed_by)
+            withdrawn = self._keys.withdraw_unlisted(locked, accepted.market)
             MarketListing.objects.replace_for_source(locked, accepted.index, attempted_at)
             previous_name = locked.name
             locked.name = accepted.market.name
@@ -222,6 +263,10 @@ class MarketSyncService:
             previous_name=previous_name,
             name=accepted.market.name,
         )
+        for key in retired:
+            log_market_key_retired(source_id=source.pk, key=key)
+        for key in withdrawn:
+            log_market_key_proposal_withdrawn(source_id=source.pk, key=key)
         if accepted.dropped_image_count:
             logger.warning(
                 "Market source {} ({}): {} image references left out, as this EpicStaff cannot "
@@ -276,14 +321,23 @@ def fetch_market_files(
 
 
 def verify_market_files(
-    files: FetchedMarketFiles, market: MarketDocument, pinned_keys: list[PublicKey]
+    files: FetchedMarketFiles,
+    market: MarketDocument,
+    trusted_keys: list[PublicKey],
+    *,
+    signed_by: PublicKey,
+    explain_refusal: RefusalExplainer | None = None,
 ) -> AcceptedMarket:
-    """Verify the fetched index.json and revocations.json with `pinned_keys`, and check them
-    against `market` (already verified) and against each other.
+    """Verify the fetched index.json and revocations.json with `trusted_keys`, and check them
+    against `market` (already verified, by `signed_by`) and against each other.
 
     A sync and the addition of a source verify these two files alike, each after
     `IsolatedMarketCheck` showed reading them stays within its limits. An index entry this
     EpicStaff cannot read is left out (`AcceptedMarket.skipped_entries`), not refused.
+
+    Args:
+        explain_refusal: Translates the SDK's refusal of either file; by default
+            `MarketError.from_market_file_error`. A sync names a key the market proposed.
 
     Raises:
         MarketError: `market_invalid` (also either file naming another market than `market`),
@@ -291,8 +345,10 @@ def verify_market_files(
             the revocations.json served is older than the one the index names
             (`MarketIndex.revocations_sequence`), an old list served next to a current index.
     """
-    verified_index = _verified(files["index"], "index", pinned_keys)
-    revocations = _verified(files["revocations"], "revocations", pinned_keys).document
+    verified_index = _verified(files["index"], "index", trusted_keys, explain_refusal)
+    revocations = _verified(
+        files["revocations"], "revocations", trusted_keys, explain_refusal
+    ).document
     index = verified_index.document
     for file_name, kind, named in (
         ("index.json", "index", index.market),
@@ -314,6 +370,7 @@ def verify_market_files(
         )
     return AcceptedMarket(
         market=market,
+        signed_by=signed_by,
         index=index,
         skipped_entry_count=verified_index.skipped_entry_count,
         skipped_entries=verified_index.skipped_entries,
@@ -334,9 +391,14 @@ def _assert_not_rolled_back(file_name: str, sequence: int, accepted_sequence: in
 
 
 def _verified(
-    fetched: FetchedMarketFile, kind: MarketFileKind, pinned_keys: list[PublicKey]
+    fetched: FetchedMarketFile,
+    kind: MarketFileKind,
+    keys: list[PublicKey],
+    explain_refusal: RefusalExplainer | None = None,
 ) -> Verified:
     try:
-        return read_market_file(kind, fetched.raw, fetched.signature, pinned_keys)
+        return read_market_file(kind, fetched.raw, fetched.signature, keys)
     except MarketFileError as error:
-        raise MarketError.from_market_file_error(error) from None
+        if explain_refusal is None:
+            raise MarketError.from_market_file_error(error) from None
+        raise explain_refusal(kind, error) from None

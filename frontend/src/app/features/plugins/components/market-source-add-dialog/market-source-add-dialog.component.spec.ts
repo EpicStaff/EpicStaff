@@ -6,8 +6,15 @@ import { Subject } from 'rxjs';
 import type { Mock } from 'vitest';
 
 import { ConfigService } from '../../../../services/config';
-import { MarketSource } from '../../models/market.model';
-import { buildMarketSource, buildMarketSourcePreview } from '../../testing/plugin-fixtures';
+import { MarketListedKey, MarketSource } from '../../models/market.model';
+import {
+    ACME_NEW_KEY,
+    buildMarketListedKey,
+    buildMarketSource,
+    buildMarketSourcePreview,
+    buildRotatingMarketSourcePreview,
+} from '../../testing/plugin-fixtures';
+import { READ_TOKEN_PROBLEMS } from '../../utils/market-read-token.util';
 import { PLUGIN_ERROR_MESSAGES } from '../../utils/plugin-error-message.util';
 import { MarketSourceAddDialogComponent } from './market-source-add-dialog.component';
 
@@ -20,6 +27,10 @@ class ResizeObserverStub {
 const PREVIEW_URL = '/api/admin/plugin-market-sources/preview/';
 const SOURCES_URL = '/api/admin/plugin-market-sources/';
 const PREVIEW = buildMarketSourcePreview();
+/** A made-up read token, built so it is plainly not a credential: 23 characters, ending in `test`. */
+const TOKEN = 'rt-' + 'test'.repeat(5);
+const ACCESS_DENIED_MESSAGE =
+    'https://market.acme.example/market.json answered HTTP 401: this market is private and needs a read token.';
 
 describe('MarketSourceAddDialogComponent', () => {
     let fixture: ComponentFixture<MarketSourceAddDialogComponent>;
@@ -61,6 +72,29 @@ describe('MarketSourceAddDialogComponent', () => {
         return Array.from(element.querySelectorAll<HTMLElement>('[aria-labelledby]')).find(
             (candidate) => text(element.querySelector(`#${candidate.getAttribute('aria-labelledby')}`)) === name
         );
+    }
+
+    /** The read token field, found by its label; `null` while it is not shown. */
+    function tokenInput(): HTMLInputElement | null {
+        const label = Array.from(element.querySelectorAll('label')).find((candidate) =>
+            text(candidate).startsWith('Read token')
+        );
+        return label ? element.querySelector<HTMLInputElement>(`#${label.htmlFor}`) : null;
+    }
+
+    function typeToken(value: string): void {
+        const input = tokenInput()!;
+        input.value = value;
+        input.dispatchEvent(new Event('input'));
+        fixture.detectChanges();
+    }
+
+    function denyAccess(request: ReturnType<HttpTestingController['expectOne']>): void {
+        request.flush(
+            { status_code: 502, code: 'market_access_denied', message: ACCESS_DENIED_MESSAGE },
+            { status: 502, statusText: 'Bad Gateway' }
+        );
+        fixture.detectChanges();
     }
 
     function typeUrl(value: string): void {
@@ -142,6 +176,8 @@ describe('MarketSourceAddDialogComponent', () => {
         expect(key).toContain('SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU');
         expect(key).toContain('Key id A1B2C3D4E5F60718');
         expect(key).toContain('Compare this fingerprint with the one the market publishes');
+        expect(text(element.querySelector('.dialog__body'))).not.toContain("you'll be asked to confirm");
+        expect(tokenInput()).toBeNull();
         expect(element.querySelector('[role="alert"]')).toBeNull();
         expect(button('Add source')!.disabled).toBe(false);
         expect(urlInput()).toBeNull();
@@ -194,21 +230,6 @@ describe('MarketSourceAddDialogComponent', () => {
 
         expect(document.activeElement).toBe(urlInput());
         element.remove();
-    });
-
-    it('says a private market cannot be added yet, and does not add it', () => {
-        typeUrl('https://market.acme.example/');
-        click('Check market');
-        http.expectOne(PREVIEW_URL).flush(buildMarketSourcePreview({ access: 'token' }));
-        fixture.detectChanges();
-
-        expect(alertText()).toContain("EpicStaff can't read private markets yet, so this market can't be added.");
-        expect(button('Add source')!.disabled).toBe(true);
-
-        click('Add source');
-
-        http.expectNone({ method: 'POST', url: SOURCES_URL });
-        expect(dialogRef.close).not.toHaveBeenCalled();
     });
 
     it('checks the address on Enter, but never adds the market on Enter', () => {
@@ -287,24 +308,207 @@ describe('MarketSourceAddDialogComponent', () => {
         expect(button('Back')!.disabled).toBe(false);
     });
 
-    it('says the market became private when the server refuses to add it, and stays open', () => {
-        reachFingerprintStep();
-        click('Add source');
+    describe('a private market', () => {
+        it('asks for the read token when the market refuses the check, with the reason, and focuses the field', async () => {
+            document.body.appendChild(element);
+            typeUrl('https://market.acme.example/');
+            expect(tokenInput()).toBeNull();
 
-        http.expectOne(SOURCES_URL).flush(
-            {
-                status_code: 400,
-                code: 'market_private_unsupported',
-                message:
-                    "This market is private: only holders of its read token may read it. EpicStaff can't read " +
-                    'private markets yet.',
-            },
-            { status: 400, statusText: 'Bad Request' }
-        );
-        fixture.detectChanges();
+            click('Check market');
+            denyAccess(http.expectOne(PREVIEW_URL));
+            await fixture.whenStable();
 
-        expect(alertText()).toBe(PLUGIN_ERROR_MESSAGES.market_private_unsupported);
-        expect(dialogRef.close).not.toHaveBeenCalled();
+            expect(alertText()).toBe(ACCESS_DENIED_MESSAGE);
+            expect(tokenInput()!.type).toBe('password');
+            expect(tokenInput()!.autocomplete).toBe('off');
+            expect(tokenInput()!.getAttribute('spellcheck')).toBe('false');
+            expect(document.activeElement).toBe(tokenInput());
+            expect(urlInput()!.value).toBe('https://market.acme.example/');
+            element.remove();
+        });
+
+        it('sends the token, trimmed, with the check and with Add source, and drops it once added', () => {
+            typeUrl('https://market.acme.example/');
+            click('The market is private? Enter its read token');
+            typeToken(`  ${TOKEN}\n`);
+
+            click('Check market');
+            const preview = http.expectOne(PREVIEW_URL);
+            expect(preview.request.body).toEqual({ url: 'https://market.acme.example/', read_token: TOKEN });
+            preview.flush(buildMarketSourcePreview({ access: 'token' }));
+            fixture.detectChanges();
+
+            click('Add source');
+            const create = http.expectOne(SOURCES_URL);
+            expect(create.request.body).toEqual({
+                url: 'https://market.acme.example/',
+                public_key: PREVIEW.signing_key.public_key,
+                read_token: TOKEN,
+            });
+            const created = buildMarketSource({ access: 'token' });
+            create.flush(created, { status: 201, statusText: 'Created' });
+            fixture.detectChanges();
+
+            expect(dialogRef.close).toHaveBeenCalledWith(created);
+            expect(tokenInput()!.value).toBe('');
+        });
+
+        it('waits for the token before adding a market that says it is private', () => {
+            typeUrl('https://market.acme.example/');
+            click('Check market');
+            // Its market.json is public, but it says the rest needs a token.
+            http.expectOne(PREVIEW_URL).flush(buildMarketSourcePreview({ access: 'token' }));
+            fixture.detectChanges();
+
+            expect(text(element.querySelector('#market-source-private'))).toContain(
+                'This market is private: only holders of its read token may read it.'
+            );
+            expect(button('Add source')!.disabled).toBe(true);
+            click('Add source');
+            http.expectNone({ method: 'POST', url: SOURCES_URL });
+
+            typeToken(TOKEN);
+            expect(button('Add source')!.disabled).toBe(false);
+            click('Add source');
+
+            expect(http.expectOne(SOURCES_URL).request.body).toEqual({
+                url: 'https://market.acme.example/',
+                public_key: PREVIEW.signing_key.public_key,
+                read_token: TOKEN,
+            });
+        });
+
+        it('asks for the token when the market turns private between the check and Add source', () => {
+            reachFingerprintStep();
+
+            click('Add source');
+            denyAccess(http.expectOne(SOURCES_URL));
+
+            expect(alertText()).toBe(ACCESS_DENIED_MESSAGE);
+            expect(tokenInput()).not.toBeNull();
+            expect(dialogRef.close).not.toHaveBeenCalled();
+
+            // Sending again without a token would only be refused again.
+            expect(button('Add source')!.disabled).toBe(true);
+            click('Add source');
+            http.expectNone({ method: 'POST', url: SOURCES_URL });
+
+            typeToken(TOKEN);
+            click('Add source');
+
+            expect(http.expectOne(SOURCES_URL).request.body).toEqual({
+                url: 'https://market.acme.example/',
+                public_key: PREVIEW.signing_key.public_key,
+                read_token: TOKEN,
+            });
+        });
+
+        it.each([
+            ['too short', 'rt_short', READ_TOKEN_PROBLEMS.tooShort],
+            ['with a space', 'rt_9f8e7d6c 5b4a39281706', READ_TOKEN_PROBLEMS.characters],
+        ])('says why a token %s is refused, without repeating it, and sends nothing', (_case, typed, problem) => {
+            typeUrl('https://market.acme.example/');
+            click('The market is private? Enter its read token');
+
+            typeToken(typed);
+
+            const field = element.querySelector('app-market-read-token-field')!;
+            expect(text(field)).toContain(problem);
+            expect(text(field)).not.toContain(typed);
+            expect(tokenInput()!.getAttribute('aria-invalid')).toBe('true');
+            expect(button('Check market')!.disabled).toBe(true);
+            pressEnter(urlInput()!);
+            // afterEach: no preview was sent.
+        });
+
+        it.each(['Cancel', 'Escape'])('drops the token when the dialog closes with %s', (how) => {
+            typeUrl('https://market.acme.example/');
+            click('The market is private? Enter its read token');
+            typeToken(TOKEN);
+
+            if (how === 'Cancel') click('Cancel');
+            else dialogRef.keydownEvents.next(new KeyboardEvent('keydown', { key: 'Escape' }));
+            fixture.detectChanges();
+
+            expect(dialogRef.close).toHaveBeenCalledWith(undefined);
+            expect(tokenInput()!.value).toBe('');
+        });
+
+        it('never shows the token as text', () => {
+            typeUrl('https://market.acme.example/');
+            click('The market is private? Enter its read token');
+            typeToken(TOKEN);
+            click('Check market');
+            http.expectOne(PREVIEW_URL).flush(buildMarketSourcePreview({ access: 'token' }));
+            fixture.detectChanges();
+
+            expect(element.textContent).not.toContain(TOKEN);
+        });
+    });
+
+    describe('other keys the market lists', () => {
+        const SECOND_NEW_KEY = buildMarketListedKey({
+            key_id: '1122334455667788',
+            public_key: 'RWSIdmVUQzIhEP/u3cy7qpmId2ZVRDMiEQDv3sy7qpmIdw==',
+            fingerprint: 'SHA256:Zx9Yw8Vu7Ts6Rq5Po4Nm3Lk2Ji1Hg0Fe9Dc8Ba7Zy6',
+        });
+
+        it.each<[string, MarketListedKey[], string, string]>([
+            [
+                'replacing its key with one key',
+                [buildMarketListedKey({ status: 'retiring' }), ACME_NEW_KEY],
+                'New key',
+                "This market is replacing this key with the key below. After adding, you'll be asked to confirm the " +
+                    'new key.',
+            ],
+            [
+                'replacing its key with two keys',
+                [buildMarketListedKey({ status: 'retiring' }), ACME_NEW_KEY, SECOND_NEW_KEY],
+                'New keys',
+                "This market is replacing this key with the keys below. After adding, you'll be asked to confirm each " +
+                    'new key.',
+            ],
+            [
+                'listing another active key',
+                [buildMarketListedKey(), ACME_NEW_KEY],
+                'Another key',
+                "The market also lists the key below. After adding, you'll be asked to confirm it; until then " +
+                    'EpicStaff trusts only the key above.',
+            ],
+            [
+                'listing two other active keys',
+                [buildMarketListedKey(), ACME_NEW_KEY, SECOND_NEW_KEY],
+                'Other keys',
+                "The market also lists the keys below. After adding, you'll be asked to confirm each one; until then " +
+                    'EpicStaff trusts only the key above.',
+            ],
+        ])("names the keys of a market %s, and says they'll be asked for after adding", (_case, keys, title, lead) => {
+            typeUrl('https://market.acme.example/');
+            click('Check market');
+            http.expectOne(PREVIEW_URL).flush(buildMarketSourcePreview({ signing_keys: keys }));
+            fixture.detectChanges();
+
+            const notice = region(title)!;
+            expect(text(notice.querySelector('.add-source__other-keys-lead'))).toBe(lead);
+            // The signer is not listed again: only the keys adding proposes.
+            const fingerprints = Array.from(notice.querySelectorAll('.add-source__other-key-fingerprint'));
+            expect(fingerprints.map((item) => text(item))).toEqual(keys.slice(1).map((key) => key.fingerprint));
+            expect(text(notice)).toContain(`Key id ${keys[1].key_id}`);
+        });
+
+        it('adds only the signing key, whatever else the market lists', () => {
+            typeUrl('https://market.acme.example/');
+            click('Check market');
+            http.expectOne(PREVIEW_URL).flush(buildRotatingMarketSourcePreview());
+            fixture.detectChanges();
+
+            click('Add source');
+
+            expect(http.expectOne(SOURCES_URL).request.body).toEqual({
+                url: 'https://market.acme.example/',
+                public_key: PREVIEW.signing_key.public_key,
+            });
+        });
     });
 
     it('cannot be closed while the market is being read', () => {

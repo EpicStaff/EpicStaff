@@ -13,7 +13,8 @@ export type MarketFailureCode =
     | 'market_key_changed'
     | 'market_source_exists'
     | 'market_source_not_found'
-    | 'market_private_unsupported'
+    | 'market_access_denied'
+    | 'market_key_unconfirmed'
     | 'market_rolled_back'
     | 'market_protocol_unsupported'
     | 'market_over_limit'
@@ -40,6 +41,12 @@ export type MarketUpdatePolicy = 'manual' | 'automatic';
 export type MarketAccess = 'public' | 'token';
 
 /**
+ * What `market.json` says of a key it lists. `active`: the market's current key; during a rotation it takes over
+ * signing once the rotation finishes. `retiring`: the key being replaced; it keeps signing until then.
+ */
+export type MarketSigningKeyStatus = 'active' | 'retiring';
+
+/**
  * The key a market signs its files with. The key id is random, not derived from the key, so only the fingerprint
  * identifies the key; always show both together.
  */
@@ -49,6 +56,11 @@ export interface MarketSigningKey {
     public_key: string;
     /** `SHA256:<unpadded base64>` over the decoded public key. */
     fingerprint: string;
+}
+
+/** A key `market.json` lists, with what the market says of it. */
+export interface MarketListedKey extends MarketSigningKey {
+    status: MarketSigningKeyStatus;
 }
 
 /** What a market says about itself, as the preview read it. Nothing is saved by a preview. */
@@ -62,12 +74,21 @@ export interface MarketSourcePreview {
     access: MarketAccess;
     /** The key that signed `market.json`, the one the source pins when added. */
     signing_key: MarketSigningKey;
+    /**
+     * Every key `market.json` lists, the signer included. Adding the source pins only the signer; it proposes the
+     * others, for the SuperAdmin to confirm one by one.
+     */
+    signing_keys: MarketListedKey[];
 }
 
-/** Adds the previewed market: its URL and the public key the Superadmin confirmed. */
+/**
+ * Adds the previewed market: its URL, the public key the Superadmin confirmed and, for a private market, its read
+ * token. The token is stored encrypted and never sent back.
+ */
 export interface MarketSourceCreateRequest {
     url: string;
     public_key: string;
+    read_token?: string;
 }
 
 /** A key the source trusts; every market file must verify with one of them. */
@@ -75,6 +96,34 @@ export interface MarketPinnedKey {
     key_id: string;
     fingerprint: string;
     pinned_at: string;
+    /** What the market's last accepted `market.json` says of the key; `null` while it no longer lists it. */
+    market_status: MarketSigningKeyStatus | null;
+}
+
+/**
+ * A key the market lists that the source does not trust yet. EpicStaff never verifies anything with it until a
+ * SuperAdmin confirms it, which they should do only when the market's operator gave them its fingerprint through
+ * another channel: the endorsement is only the old key's signature.
+ */
+export interface MarketProposedKey {
+    key_id: string;
+    /** The minisign public key, sent back unchanged to confirm it. */
+    public_key: string;
+    fingerprint: string;
+    proposed_at: string;
+    /** The pinned key that signed the `market.json` listing it. */
+    endorsed_by_key_id: string | null;
+}
+
+/**
+ * Whether the source has a read token. The token itself is write-only: the server never sends it back, only its last
+ * 4 characters and when it was set.
+ */
+export interface MarketSourceReadToken {
+    configured: boolean;
+    /** The last 4 characters while `configured`. */
+    tail: string | null;
+    set_at: string | null;
 }
 
 /** One reason an index entry was left out: where in the index (never empty), and what is wrong there. */
@@ -134,7 +183,12 @@ export interface MarketSource {
     name: string;
     description: string | null;
     homepage: string | null;
+    /** What the last accepted `market.json` says: `token` when only a holder of a read token may read the market. */
+    access: MarketAccess;
+    read_token: MarketSourceReadToken;
     pinned_keys: MarketPinnedKey[];
+    /** Keys the market lists that wait for a SuperAdmin's confirmation, oldest first. */
+    proposed_keys: MarketProposedKey[];
     sync: MarketSourceSync;
     /** How many plugins the last good sync listed. */
     listing_count: number;
@@ -146,6 +200,16 @@ export interface MarketSource {
 /** What `PATCH .../plugin-market-sources/<id>/` changes. */
 export interface MarketSourceUpdateRequest {
     update_policy: MarketUpdatePolicy;
+}
+
+/** `PUT .../plugin-market-sources/<id>/read-token/`: the new token, which replaces any the source had. */
+export interface MarketReadTokenRequest {
+    read_token: string;
+}
+
+/** `POST .../plugin-market-sources/<id>/keys/confirm/`: the full public key of the proposed key, as it was shown. */
+export interface MarketKeyConfirmRequest {
+    public_key: string;
 }
 
 /** Downloads a listed release and opens its review: the fields the Store shows identify it. */

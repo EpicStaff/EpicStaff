@@ -28,6 +28,7 @@ from utils.logger import logger
 from plugins.development.development_mode import development_mode_on
 from plugins.exceptions import MarketError
 from plugins.market.market_fetcher import FILE_DEADLINE_SECONDS, FetchBudget, MarketFetcher
+from plugins.market.market_read_token import read_credential_for
 from plugins.market.market_url import MarketUrl
 from plugins.models import (
     MarketFailureCode,
@@ -108,7 +109,10 @@ class MarketMediaService:
         only if the download is exactly the size the index lists, hashes to its SHA-256 and is
         in the format its kind allows (`market_media.media_problem`); the content type it is
         served with comes from its path, checked against those bytes. Downloads go through
-        `MarketFetcher`: public addresses only, no redirect, no compression, no proxy.
+        `MarketFetcher`: public addresses only, no redirect, no compression, no proxy; a
+        private source's read token goes with each, as with every request to its market (a
+        market may serve its images without asking for it). Once stored, an image is served
+        from EpicStaff by its SHA-256 without login, for private markets too.
 
         A run stops at `seconds`, `MAX_MEDIA_FILES_PER_RUN`, `MAX_MEDIA_BYTES_PER_RUN` or
         `MAX_MEDIA_BYTES_PER_SOURCE`, whichever comes first; the next run continues. An image
@@ -119,7 +123,8 @@ class MarketMediaService:
 
         Raises:
             MarketError: `market_url_refused`: the source's address is plain http and plugin
-                development mode is off; nothing is downloaded.
+                development mode is off; `market_access_denied`: its read token can no longer
+                be decrypted. Nothing is downloaded.
         """
         wanted = self._wanted(source)
         sha256s = [image.reference.sha256 for image in wanted]
@@ -149,7 +154,7 @@ class MarketMediaService:
             clock=self._clock,
         )
         stored = refused = files = run_bytes = 0
-        with MarketFetcher(budget=budget) as fetcher:
+        with MarketFetcher(budget=budget, credential=read_credential_for(source, url)) as fetcher:
             for position, image in enumerate(missing):
                 size = image.reference.size
                 if (

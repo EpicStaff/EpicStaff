@@ -214,13 +214,15 @@ def test_files_signed_with_a_key_that_is_not_pinned_fail_the_sync(
 
     assert failed["sync"]["error_code"] == "market_signature_invalid"
     assert failed["sync"]["error_message"] == (
-        f"market.json is signed with key {other.secret_key.public_key.display_id}, which is not trusted."
+        f"market.json is signed with key {other.secret_key.public_key.display_id}, which is not trusted. "
+        "If the market replaced its key and you never saw a 'New key' notice, ask its operator for the new "
+        "fingerprint; you will have to remove and re-add the source."
     )
     assert MarketListing.objects.count() == 0
 
 
 def test_a_key_market_json_lists_but_the_source_has_not_pinned_counts_for_nothing(
-    superadmin_client, market, source_id
+    superadmin_client, market, market_key, source_id
 ):
     new_key = generate_secret_key()
 
@@ -235,8 +237,19 @@ def test_a_key_market_json_lists_but_the_source_has_not_pinned_counts_for_nothin
 
     failed = _sync(superadmin_client, source_id)
 
-    assert failed["sync"]["error_code"] == "market_signature_invalid"
-    assert new_key.public_key.display_id in failed["sync"]["error_message"]
+    assert failed["sync"]["error_code"] == "market_key_unconfirmed"
+    assert failed["sync"]["error_message"] == (
+        f"index.json is signed with key {new_key.public_key.display_id} ({new_key.public_key.fingerprint}), "
+        "the new key the market proposed, which no Superadmin has confirmed. Confirm it on the Sources page "
+        "only if the market's operator gave you this fingerprint through another channel. The last good "
+        "listing is kept."
+    )
+    assert [key["key_id"] for key in failed["pinned_keys"]] == [market_key.public_key.display_id]
+    [proposed] = failed["proposed_keys"]
+    assert (proposed["public_key"], proposed["endorsed_by_key_id"]) == (
+        new_key.public_key.to_text(),
+        market_key.public_key.display_id,
+    )
     assert MarketListing.objects.count() == 0
 
 

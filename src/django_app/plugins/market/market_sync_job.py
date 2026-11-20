@@ -10,8 +10,10 @@ from plugins.configuration.market_sync_interval import market_sync_interval
 from plugins.exceptions import MarketError
 from plugins.market.automatic_market_updates import AutomaticMarketUpdates
 from plugins.market.market_alerts import MarketStaleAlert
+from plugins.market.market_key_proposal_alert import MarketKeyProposalAlert
 from plugins.market.market_revocation_alert import MarketRevocationAlert
 from plugins.market.market_revocation_notices import MarketRevocationNotices
+from plugins.market.market_sync_schedule import MarketSyncSchedule
 from plugins.market.market_sync_service import (
     SYNC_TRIGGER_REQUESTED,
     SYNC_TRIGGER_SCHEDULED,
@@ -22,11 +24,14 @@ from plugins.models import MarketFailureCode, MarketSource
 
 class MarketSyncJob:
     """Claim a queued source, sync it, release it and schedule its next sync; then, each on its
-    own, send the stale alert if it is due and, after a sync the source accepted, warn about
-    revoked plugins and update the plugins of an `automatic` source.
+    own, email about new keys the market proposes and send the stale alert if it is due and,
+    after a sync the source accepted, warn about revoked plugins and update the plugins of an
+    `automatic` source.
 
     Args:
         service: Syncs the source and records the outcome.
+        key_proposal_alert: Emails the Superadmins about keys the source's market proposes.
+        schedule: Queues the sync a change asked for while this one ran.
         stale_alert: Emails the Superadmins once the source's index has expired.
         revocation_notices: Copies the source's revocations onto the plugins bound to it.
         revocation_alert: Emails the Superadmins about the revocations found.
@@ -40,8 +45,12 @@ class MarketSyncJob:
         revocation_notices: MarketRevocationNotices | None = None,
         revocation_alert: MarketRevocationAlert | None = None,
         automatic_updates: AutomaticMarketUpdates | None = None,
+        key_proposal_alert: MarketKeyProposalAlert | None = None,
+        schedule: MarketSyncSchedule | None = None,
     ):
         self._service = service or MarketSyncService()
+        self._key_proposal_alert = key_proposal_alert or MarketKeyProposalAlert()
+        self._schedule = schedule or MarketSyncSchedule()
         self._stale_alert = stale_alert or MarketStaleAlert()
         self._revocation_notices = revocation_notices or MarketRevocationNotices()
         self._revocation_alert = revocation_alert or MarketRevocationAlert()
@@ -56,13 +65,17 @@ class MarketSyncJob:
         sync is recorded on the source as `market_sync_error`, with a reference to the
         traceback logged under it, and never reaches the caller, so the next entry is served
         as usual. Whatever happened, the claim is released and the next sync is scheduled an
-        interval (PLUGINS_MARKET_SYNC_INTERVAL_MINUTES) after this one ended.
+        interval (PLUGINS_MARKET_SYNC_INTERVAL_MINUTES) after this one ended; a sync a change
+        asked for meanwhile (`MarketSyncSchedule.request(rerun_if_running=True)`) is queued at
+        once.
 
         The steps after the release run outside the claim, so a long one (automatic updates
         download packages) never makes the sync look stopped to the recovery. Each step's
         error is logged with a reference and stops neither the next step nor the caller.
-        Revocations run before automatic updates: a revoked running version is reported even
-        when this same sync goes on to update the plugin, which ran it meanwhile.
+        The new-key email and the stale alert run whatever the sync's outcome: a market's
+        proposal can arrive with a sync that fails. Revocations run before automatic updates: a
+        revoked running version is reported even when this same sync goes on to update the
+        plugin, which ran it meanwhile.
 
         Args:
             requested_by: The id of the SuperAdmin who asked; None for the schedule. Only the
@@ -82,9 +95,11 @@ class MarketSyncJob:
         finally:
             # Conditional on this claim: a claim released as stopped and taken again since
             # belongs to another run.
-            MarketSource.objects.filter(pk=source_id, sync_started_at=claimed_at).update(
+            if MarketSource.objects.filter(pk=source_id, sync_started_at=claimed_at).update(
                 sync_started_at=None, next_sync_at=timezone.now() + market_sync_interval()
-            )
+            ):
+                self._run_step("rerun", source_id, lambda: self._schedule.queue_rerun(source_id))
+        self._run_step("key_proposals", source_id, lambda: self._key_proposal_alert.send(source_id))
         self._run_step("stale_alert", source_id, lambda: self._stale_alert.send_if_due(source_id))
         if not accepted:
             return

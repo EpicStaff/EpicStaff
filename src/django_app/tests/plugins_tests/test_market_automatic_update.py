@@ -309,7 +309,10 @@ def release_holding_for(market, market_key, automatic):
         if code == "signer":
             rotated = generate_secret_key()
             MarketSourceKey.objects.create(
-                source_id=automatic, key_id=rotated.public_key.display_id, public_key=rotated.public_key.to_text()
+                source_id=automatic,
+                key_id=rotated.public_key.display_id,
+                public_key=rotated.public_key.to_text(),
+                pinned_at=timezone.now(),
             )
             market.replace_package(build_package(manifest=manifest, signed_with=rotated), version="0.1.1")
         if code == "icons":
@@ -441,8 +444,8 @@ def test_a_package_a_person_put_up_during_the_download_is_never_replaced(
     downloading = MarketInstallService._download
     person_s = []
 
-    def a_person_installs_meanwhile(self, url, destination, release):
-        downloading(self, url, destination, release)
+    def a_person_installs_meanwhile(self, url, destination, release, credential):
+        downloading(self, url, destination, release, credential)
         person_s.append(
             PluginPackage.objects.create(
                 plugin=plugin, version="0.1.1", sha256="a" * 64, size=1, storage_key="person/0.1.1",
@@ -626,12 +629,17 @@ def test_a_download_that_is_not_the_listed_package_fails_once_and_the_old_versio
     assert len(mail.outbox) == 2
 
 
-def test_an_unreachable_market_is_not_recorded_and_is_tried_again(
-    install, market, automatic, market_server, django_capture_on_commit_callbacks
+@pytest.mark.parametrize(
+    "status", [503, 401, 403], ids=["unreachable", "access denied (401)", "access denied (403)"]
+)
+def test_an_unreachable_or_refusing_market_is_not_recorded_and_is_tried_again(
+    install, market, automatic, market_server, django_capture_on_commit_callbacks, status
 ):
+    """A market that refuses the read token is retried once a Superadmin replaces it, never
+    recorded as the release's failure."""
     install()
     market.publish("weather", "0.1.1")
-    market_server.answers[package_path("weather", "0.1.1")] = httpx.Response(503)
+    market_server.answers[package_path("weather", "0.1.1")] = httpx.Response(status)
 
     _sync(automatic, django_capture_on_commit_callbacks)
 

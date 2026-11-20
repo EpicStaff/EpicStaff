@@ -57,14 +57,16 @@ def store_listing_filter(prefix: str = "") -> Q:
 
 class MarketSourceQuerySet(models.QuerySet):
     def with_admin_details(self) -> "MarketSourceQuerySet":
-        """Load what the SuperAdmin's source list shows, in three queries for any number of sources.
+        """Load what the SuperAdmin's source list shows, in four queries for any number of sources.
 
-        Adds `pinned_key_list` (the pinned keys, oldest first) and `listing_count` (the
-        source's listings the store shows).
+        Adds `pinned_key_list` (the pinned keys, oldest first), `proposed_key_list` (the keys
+        waiting for confirmation, oldest first) and `listing_count` (the source's listings the
+        store shows).
         """
         return (
             self.select_related("created_by")
-            .defer("revocations")
+            # The list never needs the read token itself: `read_token_configured` reads its date.
+            .defer("revocations", "read_token_encrypted")
             .annotate(listing_count=Count("listings", filter=store_listing_filter("listings__")))
             .prefetch_related(
                 Prefetch(
@@ -73,7 +75,14 @@ class MarketSourceQuerySet(models.QuerySet):
                         status=MarketSourceKeyStatus.PINNED
                     ).order_by("pinned_at", "id"),
                     to_attr="pinned_key_list",
-                )
+                ),
+                Prefetch(
+                    "keys",
+                    queryset=MarketSourceKey.objects.filter(
+                        status=MarketSourceKeyStatus.PROPOSED
+                    ).order_by("proposed_at", "id"),
+                    to_attr="proposed_key_list",
+                ),
             )
         )
 
@@ -89,13 +98,20 @@ class MarketSource(models.Model):
 
     The background sync keeps one sync per source with `sync_queued_at` (set while a sync waits
     for a worker) and `sync_started_at` (set while a worker syncs it), each changed only by a
-    conditional update (`MarketSyncSchedule`, `MarketSyncJob`). `next_sync_at` is when the
+    conditional update (`MarketSyncSchedule`, `MarketSyncJob`); `sync_rerun_requested_at`
+    asks for one more sync once the running one is released. `next_sync_at` is when the
     schedule syncs it next, null for now. `stale_alert_expires_at` is the `index_expires_at`
     the stale email last went out for, so it goes out once per expiry.
 
     `update_policy` says whether a newer release of a plugin installed from the source waits for
     a Superadmin's review (`manual`) or is installed by the sync when it brings nothing new to
     approve (`automatic`); a change applies from the next sync on.
+
+    `read_token_encrypted` is a private market's read token, encrypted under
+    SECRETS_ENCRYPTION_KEY (`market_read_token.seal_read_token`), with its last 4 characters in
+    `read_token_tail` and when it was set in `read_token_set_at`: all three set, or none. Every
+    request to the market carries the token (`market_read_token.read_credential_for`); no API
+    answers it or its ciphertext.
     """
 
     base_url = models.CharField(max_length=2048, unique=True)
@@ -128,11 +144,20 @@ class MarketSource(models.Model):
     revocations = models.JSONField(default=list)
     sync_queued_at = models.DateTimeField(null=True, blank=True)
     sync_started_at = models.DateTimeField(null=True, blank=True)
+    # Set when a change the running sync did not see (a confirmed key, a new read token) asks
+    # for a sync while one runs; the job queues it as it releases the claim.
+    sync_rerun_requested_at = models.DateTimeField(null=True, blank=True)
+    sync_rerun_requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
     next_sync_at = models.DateTimeField(null=True, blank=True)
     stale_alert_expires_at = models.DateTimeField(null=True, blank=True)
     update_policy = models.CharField(
         max_length=16, choices=MarketUpdatePolicy.choices, default=MarketUpdatePolicy.MANUAL
     )
+    read_token_encrypted = models.TextField(null=True, blank=True)
+    read_token_tail = models.CharField(max_length=4, null=True, blank=True)
+    read_token_set_at = models.DateTimeField(null=True, blank=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
@@ -140,8 +165,36 @@ class MarketSource(models.Model):
 
     objects = MarketSourceQuerySet.as_manager()
 
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(
+                    read_token_encrypted__isnull=True,
+                    read_token_tail__isnull=True,
+                    read_token_set_at__isnull=True,
+                )
+                | Q(
+                    read_token_encrypted__isnull=False,
+                    read_token_tail__isnull=False,
+                    read_token_set_at__isnull=False,
+                ),
+                name="plugins_market_source_read_token_whole",
+            ),
+        ]
+
     def __str__(self) -> str:
         return self.base_url
+
+    @property
+    def read_token_configured(self) -> bool:
+        # The date, not the ciphertext: the source list defers the ciphertext, and the
+        # constraint sets the three together.
+        return self.read_token_set_at is not None
+
+    @property
+    def access(self) -> str:
+        """`public` or `token`, as the stored market.json says."""
+        return self.market_document.get("access", "public")
 
     @property
     def description(self) -> str | None:
@@ -167,6 +220,18 @@ class MarketSource(models.Model):
     @property
     def homepage(self) -> str | None:
         return self.market_document.get("homepage")
+
+    def listed_key_status(self, public_key_text: str) -> str | None:
+        """The status (`active` or `retiring`) the stored market.json gives the key, or None
+        when it does not list the key. Compared by the key's one-line form, as stored."""
+        return next(
+            (
+                key["status"]
+                for key in self.market_document.get("signing_keys", [])
+                if key["public_key"] == public_key_text
+            ),
+            None,
+        )
 
     def remember_skipped_entries(self, count: int, skipped: Sequence[SkippedIndexEntry]) -> None:
         """Set `skipped_entry_count` and `skipped_entries` from an index's `Verified`; not saved.
@@ -222,10 +287,19 @@ class MarketSource(models.Model):
 
 
 class MarketSourceKey(models.Model):
-    """A minisign public key a market source trusts.
+    """A minisign public key a market source pins, or one its market proposes.
 
     A table of its own, not a column, so a market's key rotation adds rows instead of
     migrating data. The fingerprint is never stored: it is computed from `public_key`.
+
+    A `proposed` row is a key a verified market.json lists that the source has not pinned
+    (`MarketSourceKeys`): `proposed_at` is when a sync or the addition first saw it,
+    `endorsed_by_key_id` the pinned key that signed that market.json, and `notified_at` when
+    the Superadmins were emailed about it. Confirming it makes it `pinned`, setting `pinned_at`
+    and `pinned_by`. An accepted sync whose market.json no longer lists a proposal makes it
+    `withdrawn` (keeping `notified_at`, so it is not emailed about again if it comes back), and
+    one whose newer key's market.json no longer lists a pinned key makes it `retired`, setting
+    `retired_at`. Only `pinned` rows are ever trusted.
     """
 
     source = models.ForeignKey(MarketSource, on_delete=models.CASCADE, related_name="keys")
@@ -234,15 +308,33 @@ class MarketSourceKey(models.Model):
     status = models.CharField(
         max_length=16, choices=MarketSourceKeyStatus.choices, default=MarketSourceKeyStatus.PINNED
     )
-    pinned_at = models.DateTimeField(auto_now_add=True)
+    # Set explicitly when the key is pinned: `(pinned_at, id)` orders the pinned keys, and only a
+    # key pinned later than another may retire it.
+    pinned_at = models.DateTimeField(null=True, blank=True)
     pinned_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
+    proposed_at = models.DateTimeField(null=True, blank=True)
+    endorsed_by_key_id = models.CharField(max_length=16, null=True, blank=True)
+    notified_at = models.DateTimeField(null=True, blank=True)
+    retired_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         constraints = [
             models.UniqueConstraint(
                 fields=["source", "public_key"], name="plugins_market_key_source_key_uniq"
+            ),
+            models.CheckConstraint(
+                condition=~Q(status=MarketSourceKeyStatus.PINNED) | Q(pinned_at__isnull=False),
+                name="plugins_market_key_pinned_has_pinned_at",
+            ),
+            models.CheckConstraint(
+                condition=~Q(status=MarketSourceKeyStatus.PROPOSED) | Q(proposed_at__isnull=False),
+                name="plugins_market_key_proposed_has_proposed_at",
+            ),
+            models.CheckConstraint(
+                condition=~Q(status=MarketSourceKeyStatus.RETIRED) | Q(retired_at__isnull=False),
+                name="plugins_market_key_retired_has_retired_at",
             ),
         ]
 

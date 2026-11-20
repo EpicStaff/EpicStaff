@@ -24,8 +24,10 @@ from plugins.views.admin_grant_lifecycle import (
 )
 from plugins.views.admin_market_sources import (
     MarketSourceDetailView,
+    MarketSourceKeyConfirmView,
     MarketSourceListView,
     MarketSourcePreviewView,
+    MarketSourceReadTokenView,
     MarketSourceSyncView,
 )
 from plugins.views.admin_org_removed_jobs import (
@@ -278,6 +280,16 @@ urlpatterns = [
         "api/admin/plugin-market-sources/<int:source_id>/sync/",
         MarketSourceSyncView.as_view(),
         name="admin-plugin-market-source-sync",
+    ),
+    path(
+        "api/admin/plugin-market-sources/<int:source_id>/keys/confirm/",
+        MarketSourceKeyConfirmView.as_view(),
+        name="admin-plugin-market-source-key-confirm",
+    ),
+    path(
+        "api/admin/plugin-market-sources/<int:source_id>/read-token/",
+        MarketSourceReadTokenView.as_view(),
+        name="admin-plugin-market-source-read-token",
     ),
     path(
         "api/admin/plugin-store/install/",

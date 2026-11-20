@@ -10,9 +10,20 @@ import type { Mock } from 'vitest';
 
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
+import {
+    MarketKeyConfirmDialogData,
+    MarketKeyConfirmDialogResult,
+} from '../../components/market-key-confirm-dialog/market-key-confirm-dialog.component';
+import { MarketReadTokenDialogData } from '../../components/market-read-token-dialog/market-read-token-dialog.component';
 import { MarketSkippedEntry, MarketSource, MarketSourceSync, MarketSyncActivity } from '../../models/market.model';
 import { PluginDialogsService } from '../../services/plugin-dialogs.service';
-import { buildMarketSource, buildMarketSourceSync } from '../../testing/plugin-fixtures';
+import {
+    ACME_NEW_KEY,
+    buildMarketListedKey,
+    buildMarketProposedKey,
+    buildMarketSource,
+    buildMarketSourceSync,
+} from '../../testing/plugin-fixtures';
 import { PLUGIN_ERROR_MESSAGES } from '../../utils/plugin-error-message.util';
 import { MarketSourcesPageComponent } from './market-sources-page.component';
 
@@ -23,6 +34,9 @@ class ResizeObserverStub {
 }
 
 const SOURCES_URL = '/api/admin/plugin-market-sources/';
+/** Mid-morning in the browser's own time zone, so the date shown is the same in every zone. */
+const NOV_18 = new Date(2026, 10, 18, 10, 0).toISOString();
+const NOV_20 = new Date(2026, 10, 20, 10, 0).toISOString();
 const NEVER_SYNCED = buildMarketSource({ id: 4, name: 'Acme market' });
 const SYNCED = buildMarketSource({
     id: 5,
@@ -56,6 +70,10 @@ describe('MarketSourcesPageComponent', () => {
     let http: HttpTestingController;
     let confirm: Mock<(options: ConfirmationDialogData) => Observable<ConfirmationResult>>;
     let openAddMarketSource: Mock<() => Observable<MarketSource | undefined>>;
+    let openMarketReadToken: Mock<(data: MarketReadTokenDialogData) => Observable<MarketSource | undefined>>;
+    let openConfirmMarketKey: Mock<
+        (data: MarketKeyConfirmDialogData) => Observable<MarketKeyConfirmDialogResult | undefined>
+    >;
     let toast: { success: Mock; warning: Mock; error: Mock; info: Mock };
 
     function text(node: Element | null | undefined): string {
@@ -115,6 +133,8 @@ describe('MarketSourcesPageComponent', () => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
         confirm = vi.fn(() => of<ConfirmationResult>(true));
         openAddMarketSource = vi.fn(() => of<MarketSource | undefined>(undefined));
+        openMarketReadToken = vi.fn(() => of<MarketSource | undefined>(undefined));
+        openConfirmMarketKey = vi.fn(() => of<MarketKeyConfirmDialogResult | undefined>(undefined));
         toast = { success: vi.fn(), warning: vi.fn(), error: vi.fn(), info: vi.fn() };
         TestBed.configureTestingModule({
             imports: [MarketSourcesPageComponent],
@@ -123,7 +143,10 @@ describe('MarketSourcesPageComponent', () => {
                 provideHttpClientTesting(),
                 { provide: ConfigService, useValue: { apiUrl: '/api/' } },
                 { provide: ConfirmationDialogService, useValue: { confirm } },
-                { provide: PluginDialogsService, useValue: { openAddMarketSource } },
+                {
+                    provide: PluginDialogsService,
+                    useValue: { openAddMarketSource, openMarketReadToken, openConfirmMarketKey },
+                },
                 { provide: ToastService, useValue: toast },
             ],
         });
@@ -972,6 +995,451 @@ describe('MarketSourcesPageComponent', () => {
             expectPatch(4).flush(buildMarketSource({ update_policy: 'automatic' }));
 
             expect(confirm.mock.calls[0][0].message).toContain('<strong>&lt;img src=x onerror=alert(1)&gt;</strong>');
+        });
+    });
+
+    describe('read token', () => {
+        const PRIVATE_WITH_TOKEN = buildMarketSource({
+            access: 'token',
+            read_token: { configured: true, tail: 'x9Qa', set_at: NOV_18 },
+        });
+        const PRIVATE_WITHOUT_TOKEN = buildMarketSource({ access: 'token' });
+
+        function accessCell(name: string): HTMLElement {
+            // The row's cells follow the columns; the access cell holds the token line.
+            return row(name)!.querySelector<HTMLElement>('.sources__token')!.closest<HTMLElement>('.sources__stack')!;
+        }
+
+        function buttonsIn(container: HTMLElement): string[] {
+            return Array.from(container.querySelectorAll('button')).map((candidate) => text(candidate));
+        }
+
+        function answerNextRead(sources: MarketSource[]): void {
+            vi.advanceTimersByTime(3_000);
+            http.expectOne({ url: SOURCES_URL, method: 'GET' }).flush(sources);
+            fixture.detectChanges();
+        }
+
+        it('badges a private market and names its token only by its last 4 characters and when it was set', () => {
+            render([PRIVATE_WITH_TOKEN]);
+
+            const cell = accessCell('Acme market');
+            expect(Array.from(cell.querySelectorAll('app-plugin-badge')).map((badge) => text(badge))).toEqual([
+                'Private',
+            ]);
+            expect(text(cell.querySelector('.sources__token'))).toBe('Read token set · ends with …x9Qa · Nov 18, 2026');
+            expect(buttonsIn(cell)).toEqual(['Replace token', 'Remove token']);
+        });
+
+        it.each<[string, MarketSource, boolean]>([
+            ['a public market', NEVER_SYNCED, false],
+            // A private market cannot sync without one: the line says it in the warning colour.
+            ['a private market', PRIVATE_WITHOUT_TOKEN, true],
+        ])('says %s has no read token, and offers to add one', (_case, source, warns) => {
+            render([source]);
+
+            const cell = accessCell('Acme market');
+            expect(text(cell.querySelector('.sources__token'))).toBe('No read token');
+            expect(cell.querySelector('.sources__token--missing') !== null).toBe(warns);
+            expect(buttonsIn(cell)).toEqual(['Add token']);
+        });
+
+        it('saves a token through its dialog, then follows the sync it queued to its end', () => {
+            vi.useFakeTimers();
+            const saved = buildMarketSource({
+                ...PRIVATE_WITH_TOKEN,
+                read_token: { configured: true, tail: '1706', set_at: NOV_20 },
+                sync: buildMarketSourceSync({ activity: 'queued' }),
+            });
+            openMarketReadToken.mockReturnValue(of(saved));
+            render([PRIVATE_WITH_TOKEN]);
+
+            clickInRow('Acme market', 'Replace token');
+
+            expect(openMarketReadToken).toHaveBeenCalledExactlyOnceWith({ source: PRIVATE_WITH_TOKEN });
+            expect(text(accessCell('Acme market').querySelector('.sources__token'))).toBe(
+                'Read token set · ends with …1706 · Nov 20, 2026'
+            );
+            expect(badges('Acme market')).toContain('Waiting to sync');
+            expect(toast.success).toHaveBeenCalledWith('The read token of Acme market is saved. Syncing now.');
+
+            answerNextRead([
+                { ...saved, sync: buildMarketSourceSync({ status: 'ok', last_attempt_at: '2026-11-20T10:01:00Z' }) },
+            ]);
+
+            expect(toast.success).toHaveBeenLastCalledWith('Acme market is synced: 0 plugins listed.');
+        });
+
+        it('keeps the source as it was when the token dialog is closed without saving', () => {
+            render([PRIVATE_WITHOUT_TOKEN]);
+
+            clickInRow('Acme market', 'Add token');
+
+            expect(openMarketReadToken).toHaveBeenCalledExactlyOnceWith({ source: PRIVATE_WITHOUT_TOKEN });
+            expect(text(accessCell('Acme market').querySelector('.sources__token'))).toBe('No read token');
+            expect(toast.success).not.toHaveBeenCalled();
+        });
+
+        it('removes the token once confirmed, then follows the sync it queued to its end', () => {
+            vi.useFakeTimers();
+            render([PRIVATE_WITH_TOKEN]);
+
+            clickInRow('Acme market', 'Remove token');
+
+            const question = confirm.mock.calls[0][0];
+            expect(question.message).toContain('<strong>Acme market</strong>');
+            expect(question.caution).toBe(
+                'This market is private: its syncs and installs from it fail until you add a token again.'
+            );
+            expect(question.confirmText).toBe('Remove token');
+            const removal = http.expectOne(`${SOURCES_URL}4/read-token/`);
+            expect(removal.request.method).toBe('DELETE');
+            removal.flush(
+                buildMarketSource({ ...PRIVATE_WITHOUT_TOKEN, sync: buildMarketSourceSync({ activity: 'queued' }) })
+            );
+            fixture.detectChanges();
+
+            expect(text(accessCell('Acme market').querySelector('.sources__token'))).toBe('No read token');
+            expect(toast.success).toHaveBeenCalledWith('The read token of Acme market is removed. Syncing now.');
+
+            answerNextRead([
+                buildMarketSource({
+                    ...PRIVATE_WITHOUT_TOKEN,
+                    sync: buildMarketSourceSync({
+                        status: 'failing',
+                        last_attempt_at: '2026-11-20T10:01:00Z',
+                        error_code: 'market_access_denied',
+                        error_message:
+                            'https://market.acme.example/market.json answered HTTP 401: this market is private and ' +
+                            'needs a read token.',
+                    }),
+                }),
+            ]);
+
+            expect(toast.warning).toHaveBeenCalledExactlyOnceWith(
+                "Couldn't sync Acme market: https://market.acme.example/market.json answered HTTP 401: this market " +
+                    'is private and needs a read token.'
+            );
+        });
+
+        it('warns of nothing more when removing the token of a public market', () => {
+            render([buildMarketSource({ read_token: PRIVATE_WITH_TOKEN.read_token })]);
+
+            clickInRow('Acme market', 'Remove token');
+            http.expectOne(`${SOURCES_URL}4/read-token/`).flush(NEVER_SYNCED);
+
+            expect(confirm.mock.calls[0][0].caution).toBeUndefined();
+        });
+
+        it.each<ConfirmationResult>([false, 'close'])(
+            'keeps the token when the removal is not confirmed (%s)',
+            (answer) => {
+                confirm.mockReturnValue(of(answer));
+                render([PRIVATE_WITH_TOKEN]);
+
+                clickInRow('Acme market', 'Remove token');
+
+                expect(buttonsIn(accessCell('Acme market'))).toEqual(['Replace token', 'Remove token']);
+                // afterEach: no DELETE was sent.
+            }
+        );
+
+        it('says why the token could not be removed, and shows the list as it is now', () => {
+            render([PRIVATE_WITH_TOKEN, SYNCED]);
+
+            clickInRow('Acme market', 'Remove token');
+            http.expectOne(`${SOURCES_URL}4/read-token/`).flush(
+                { status_code: 404, code: 'market_source_not_found', message: 'Not found.' },
+                { status: 404, statusText: 'Not Found' }
+            );
+            http.expectOne({ url: SOURCES_URL, method: 'GET' }).flush([SYNCED]);
+            fixture.detectChanges();
+
+            expect(toast.error).toHaveBeenCalledWith(PLUGIN_ERROR_MESSAGES.market_source_not_found);
+            expect(rowNames()).toEqual(['Beacon market']);
+        });
+
+        it('names the source in the removal question as text, never as markup', () => {
+            render([buildMarketSource({ ...PRIVATE_WITH_TOKEN, name: '<img src=x onerror=alert(1)>' })]);
+
+            clickInRow('<img src=x onerror=alert(1)>', 'Remove token');
+            http.expectOne(`${SOURCES_URL}4/read-token/`).flush(NEVER_SYNCED);
+
+            expect(confirm.mock.calls[0][0].message).toContain('<strong>&lt;img src=x onerror=alert(1)&gt;</strong>');
+        });
+    });
+
+    describe('market keys', () => {
+        const PROPOSED = buildMarketProposedKey();
+        const PROPOSING = buildMarketSource({
+            pinned_keys: [{ ...NEVER_SYNCED.pinned_keys[0], market_status: 'retiring' }],
+            proposed_keys: [PROPOSED],
+        });
+
+        function banners(): HTMLElement[] {
+            return Array.from(element.querySelectorAll<HTMLElement>('app-market-key-proposal-banner'));
+        }
+
+        function clickInBanner(banner: HTMLElement, label: string): void {
+            Array.from(banner.querySelectorAll<HTMLButtonElement>('button'))
+                .find((candidate) => text(candidate) === label)!
+                .click();
+            fixture.detectChanges();
+        }
+
+        /** What the banner's key list shows under a label (Key id, Fingerprint). */
+        function keyFact(banner: HTMLElement, label: string): string {
+            const term = Array.from(banner.querySelectorAll('dt')).find((candidate) => text(candidate) === label);
+            return text(term?.nextElementSibling);
+        }
+
+        function fixButton(name: string): HTMLButtonElement | null {
+            return row(name)!.querySelector<HTMLButtonElement>('.sources__fix button');
+        }
+
+        it("shows each source's trusted keys by fingerprint, and badges one the market is retiring", () => {
+            render([SYNCED, PROPOSING]);
+
+            const beaconKey = row('Beacon market')!.querySelector('.sources__key')!;
+            expect(text(beaconKey.querySelector('.sources__key-fingerprint'))).toBe(
+                'SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU'
+            );
+            expect(beaconKey.querySelector('app-plugin-badge')).toBeNull();
+            const acmeKey = row('Acme market')!.querySelector('.sources__key')!;
+            expect(text(acmeKey.querySelector('.sources__key-fingerprint'))).toBe(
+                'SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU'
+            );
+            expect(text(acmeKey.querySelector('app-plugin-badge'))).toBe('Retiring');
+        });
+
+        it('shows a notice per proposed key: the market, the key in full, who endorsed it and when to confirm it', () => {
+            render([SYNCED, PROPOSING]);
+
+            expect(banners()).toHaveLength(1);
+            const banner = banners()[0];
+            expect(text(banner.querySelector('.proposal__title'))).toBe('New key for Acme market');
+            expect(text(banner)).toContain(
+                'The market announced a new signing key on Nov 19, 2026. It is endorsed by key A1B2C3D4E5F60718, ' +
+                    'which this source trusts now.'
+            );
+            expect(text(banner)).toContain(`Endorsing key fingerprint ${buildMarketListedKey().fingerprint}`);
+            expect(keyFact(banner, 'Key id')).toBe(ACME_NEW_KEY.key_id);
+            expect(keyFact(banner, 'Fingerprint')).toBe(ACME_NEW_KEY.fingerprint);
+            expect(text(banner)).toContain(
+                "Confirm only if the market's operator gave you this fingerprint through another channel than the market."
+            );
+        });
+
+        it('shows no notice while no market proposes a key', () => {
+            render([NEVER_SYNCED, SYNCED]);
+
+            expect(banners()).toHaveLength(0);
+        });
+
+        it('confirms a proposed key through its dialog, then follows the sync it queued to its end', () => {
+            vi.useFakeTimers();
+            const confirmed = buildMarketSource({
+                pinned_keys: [
+                    PROPOSING.pinned_keys[0],
+                    {
+                        key_id: ACME_NEW_KEY.key_id,
+                        fingerprint: ACME_NEW_KEY.fingerprint,
+                        pinned_at: '2026-11-20T10:00:00Z',
+                        market_status: 'active',
+                    },
+                ],
+                sync: buildMarketSourceSync({ activity: 'queued' }),
+            });
+            openConfirmMarketKey.mockReturnValue(of({ outcome: 'confirmed', source: confirmed }));
+            render([PROPOSING]);
+
+            clickInBanner(banners()[0], 'Confirm new key…');
+
+            expect(openConfirmMarketKey).toHaveBeenCalledExactlyOnceWith({ source: PROPOSING, key: PROPOSED });
+            expect(banners()).toHaveLength(0);
+            expect(row('Acme market')!.querySelectorAll('.sources__key')).toHaveLength(2);
+            expect(toast.success).toHaveBeenCalledWith(
+                'Key 0F1E2D3C4B5A6978 of Acme market is confirmed. Syncing now.'
+            );
+
+            vi.advanceTimersByTime(3_000);
+            http.expectOne({ url: SOURCES_URL, method: 'GET' }).flush([
+                {
+                    ...confirmed,
+                    sync: buildMarketSourceSync({ status: 'ok', last_attempt_at: '2026-11-20T10:01:00Z' }),
+                },
+            ]);
+            fixture.detectChanges();
+
+            expect(toast.success).toHaveBeenLastCalledWith('Acme market is synced: 0 plugins listed.');
+        });
+
+        it('keeps the notice when the confirmation is cancelled', () => {
+            render([PROPOSING]);
+
+            clickInBanner(banners()[0], 'Confirm new key…');
+
+            expect(banners()).toHaveLength(1);
+            expect(toast.success).not.toHaveBeenCalled();
+        });
+
+        it('reads the list again when the market no longer proposes the key', () => {
+            openConfirmMarketKey.mockReturnValue(of({ outcome: 'stale' }));
+            render([PROPOSING]);
+
+            clickInBanner(banners()[0], 'Confirm new key…');
+            http.expectOne({ url: SOURCES_URL, method: 'GET' }).flush([NEVER_SYNCED]);
+            fixture.detectChanges();
+
+            expect(banners()).toHaveLength(0);
+        });
+
+        it.each<[string, MarketSource, string, string | null]>([
+            [
+                'refused its read token',
+                buildMarketSource({
+                    access: 'token',
+                    read_token: { configured: true, tail: 'x9Qa', set_at: NOV_18 },
+                    sync: buildMarketSourceSync({ status: 'failing', error_code: 'market_access_denied' }),
+                }),
+                'Replace token',
+                'token',
+            ],
+            [
+                'signs with a key waiting for confirmation',
+                buildMarketSource({
+                    ...PROPOSING,
+                    sync: buildMarketSourceSync({ status: 'failing', error_code: 'market_key_unconfirmed' }),
+                }),
+                'Confirm new key…',
+                'key',
+            ],
+        ])('offers the fix next to the reason when the market %s', (_case, source, label, opens) => {
+            render([source]);
+
+            const fix = fixButton('Acme market')!;
+            expect(text(fix)).toBe(label);
+            fix.click();
+            fixture.detectChanges();
+
+            if (opens === 'token') expect(openMarketReadToken).toHaveBeenCalledExactlyOnceWith({ source });
+            else expect(openConfirmMarketKey).toHaveBeenCalledExactlyOnceWith({ source, key: PROPOSED });
+        });
+
+        it.each<[string, MarketSource]>([
+            [
+                'a key waiting for confirmation it no longer proposes',
+                buildMarketSource({
+                    sync: buildMarketSourceSync({ status: 'failing', error_code: 'market_key_unconfirmed' }),
+                }),
+            ],
+            // Its Access cell already offers Add token, beside "No read token".
+            [
+                'access denied and no token',
+                buildMarketSource({
+                    access: 'token',
+                    sync: buildMarketSourceSync({ status: 'failing', error_code: 'market_access_denied' }),
+                }),
+            ],
+            ['another reason', FAILING],
+            ['nothing, though it proposes a key', PROPOSING],
+        ])('offers no fix next to a source failing with %s', (_case, source) => {
+            render([source]);
+
+            expect(fixButton(source.name)).toBeNull();
+        });
+
+        it.each<[string, string | null, string]>([
+            [
+                'names the second proposal by key id',
+                'index.json is signed with key 1122334455667788, which waits.',
+                '1122334455667788',
+            ],
+            [
+                'names the second proposal by fingerprint',
+                'index.json is signed with SHA256:Zx9Yw8Vu7Ts6Rq5Po4Nm3Lk2Ji1Hg0Fe9Dc8Ba7Zy6.',
+                '1122334455667788',
+            ],
+            ['names no proposal', 'index.json is signed with a key that waits for confirmation.', ACME_NEW_KEY.key_id],
+            ['has no detail', null, ACME_NEW_KEY.key_id],
+        ])('confirms, from a failing row, the key its stored failure %s', (_case, detail, expectedKeyId) => {
+            const second = buildMarketProposedKey({
+                key_id: '1122334455667788',
+                public_key: 'RWSIdmVUQzIhEP/u3cy7qpmId2ZVRDMiEQDv3sy7qpmIdw==',
+                fingerprint: 'SHA256:Zx9Yw8Vu7Ts6Rq5Po4Nm3Lk2Ji1Hg0Fe9Dc8Ba7Zy6',
+            });
+            const source = buildMarketSource({
+                proposed_keys: [PROPOSED, second],
+                sync: buildMarketSourceSync({
+                    status: 'failing',
+                    error_code: 'market_key_unconfirmed',
+                    error_message: detail,
+                }),
+            });
+            render([source]);
+
+            fixButton('Acme market')!.click();
+            fixture.detectChanges();
+
+            expect(openConfirmMarketKey.mock.calls[0][0].key.key_id).toBe(expectedKeyId);
+        });
+
+        it('names each token and key action starting with the label it shows', () => {
+            render([
+                buildMarketSource({
+                    read_token: { configured: true, tail: 'x9Qa', set_at: NOV_18 },
+                    proposed_keys: [PROPOSED],
+                    sync: buildMarketSourceSync({ status: 'failing', error_code: 'market_key_unconfirmed' }),
+                }),
+                buildMarketSource({ ...SYNCED }),
+            ]);
+
+            const names = (name: string) =>
+                Array.from(row(name)!.querySelectorAll('app-button button'))
+                    .map((candidate) => [text(candidate), candidate.getAttribute('aria-label')])
+                    .filter(([label]) => label !== 'Sync now' && label !== 'Remove');
+            expect(names('Acme market')).toEqual([
+                ['Replace token', 'Replace token for Acme market'],
+                ['Remove token', 'Remove token for Acme market'],
+                ['Confirm new key…', 'Confirm new key for Acme market'],
+            ]);
+            expect(names('Beacon market')).toEqual([['Add token', 'Add token for Beacon market']]);
+            const bannerButton = banners()[0].querySelector('button')!;
+            expect(text(bannerButton)).toBe('Confirm new key…');
+            expect(bannerButton.getAttribute('aria-label')).toBe('Confirm new key for Acme market');
+        });
+
+        it.each([
+            [
+                'market_access_denied',
+                "The market refused EpicStaff's request: it is private and needs a valid read token. Enter the " +
+                    "market's read token, or replace the one the source has.",
+            ],
+            [
+                'market_key_unconfirmed',
+                'The market now signs with a new key that you have not confirmed, so EpicStaff refused its files and ' +
+                    'kept the last good listing. Confirm the new key on the Sources page only if its operator gave you ' +
+                    'its fingerprint.',
+            ],
+        ] as const)('says why a source fails with %s when the server stored no detail', (code, expected) => {
+            render([buildMarketSource({ sync: buildMarketSourceSync({ status: 'failing', error_code: code }) })]);
+
+            expect(text(row('Acme market')!.querySelector('.sources__failure'))).toBe(expected);
+        });
+
+        it("shows the market's name and keys in the notice as text, never as markup", () => {
+            const markup = '<img src=x onerror=alert(1)>';
+            render([
+                buildMarketSource({
+                    name: markup,
+                    proposed_keys: [buildMarketProposedKey({ key_id: markup, fingerprint: markup })],
+                }),
+            ]);
+
+            expect(text(banners()[0].querySelector('.proposal__title'))).toBe(`New key for ${markup}`);
+            expect(keyFact(banners()[0], 'Key id')).toBe(markup);
+            expect(keyFact(banners()[0], 'Fingerprint')).toBe(markup);
+            expect(element.querySelector('app-market-key-proposal-banner img')).toBeNull();
         });
     });
 

@@ -140,6 +140,7 @@ TIMESTAMP_PATTERN = (
 
 SigningKeyStatus = Literal["active", "retiring"]
 MarketAccess = Literal["public", "token"]
+MARKET_ACCESS_VALUES: tuple[str, ...] = get_args(MarketAccess)
 Channel = Literal["stable", "beta"]
 CHANNELS: tuple[str, ...] = get_args(Channel)
 ReviewMode = Literal["automatic", "human"]
@@ -324,7 +325,11 @@ class MarketSigningKey(_MarketPart):
         Field(description="The minisign public key in its one-line form."),
     ]
     status: SigningKeyStatus = Field(
-        description="`active` keys sign; a `retiring` key is still listed while it is replaced."
+        description=(
+            "`active`: the market's current key; during a rotation it takes over signing when the "
+            "rotation finishes. `retiring`: the key being replaced; it keeps signing until the "
+            "rotation finishes, then leaves market.json."
+        )
     )
 
     @model_validator(mode="after")
@@ -356,7 +361,11 @@ class MarketDocument(_MarketPart):
     )
     access: MarketAccess = Field(
         default="public",
-        description="`token`: reading the market needs a bearer token the market issues.",
+        description=(
+            "`token`: every request for market.json, index.json, revocations.json, their "
+            "signatures and packages needs `Authorization: Bearer <token>`; images may be served "
+            "without it."
+        ),
     )
     signing_keys: Annotated[
         list[MarketSigningKey], Field(min_length=1, max_length=MAX_SIGNING_KEYS)
@@ -369,6 +378,26 @@ class MarketDocument(_MarketPart):
         if not any(key.status == "active" for key in keys):
             raise _rule_error("active_key_required", "must list at least one active key")
         return keys
+
+    @property
+    def rotating(self) -> bool:
+        """Whether the market is rotating its key: it lists a `retiring` key."""
+        return any(key.status == "retiring" for key in self.signing_keys)
+
+    def listed_key(self, public_key: PublicKey) -> MarketSigningKey | None:
+        """Return the entry that lists `public_key`, in any status, if one does.
+
+        Compared by the whole key, not by its id alone: key ids are random, so another key may
+        share a listed key's id.
+        """
+        return next(
+            (
+                key
+                for key in self.signing_keys
+                if key.key_id == public_key.display_id and key.parsed_public_key == public_key
+            ),
+            None,
+        )
 
     def active_key(self, key_id: str) -> PublicKey | None:
         """Return the active signing key with this key id (as minisign shows it), if listed."""

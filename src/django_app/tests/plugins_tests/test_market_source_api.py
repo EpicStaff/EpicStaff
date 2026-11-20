@@ -6,6 +6,8 @@ from datetime import timedelta
 
 import httpx
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from epicstaff_plugin.cli.main import main as plugin_cli
 from epicstaff_plugin.signing import SecretKey, generate_secret_key, sign
 from django.utils import timezone
@@ -65,6 +67,14 @@ def test_a_preview_shows_the_market_and_the_key_that_signed_it_and_saves_nothing
             "public_key": market_key.public_key.to_text(),
             "fingerprint": market_key.public_key.fingerprint,
         },
+        "signing_keys": [
+            {
+                "key_id": market_key.public_key.display_id,
+                "public_key": market_key.public_key.to_text(),
+                "fingerprint": market_key.public_key.fingerprint,
+                "status": "active",
+            }
+        ],
     }
     assert MarketSource.objects.count() == 0
     assert market_server.requested_names == ["market.json", "market.json.minisig"]
@@ -243,26 +253,6 @@ def test_confirming_a_key_that_no_longer_signs_the_market_saves_nothing(
     assert (MarketSource.objects.count(), MarketSourceKey.objects.count()) == (0, 0)
 
 
-def test_a_private_market_previews_but_cannot_be_added(superadmin_client, market_server, market, market_key):
-    market.republish("market", lambda document: document.update(access="token"))
-
-    preview = _preview(superadmin_client)
-    response = _add(superadmin_client, market_key.public_key.to_text())
-
-    assert preview.status_code == 200
-    assert preview.json()["access"] == "token"
-    assert response.status_code == 400
-    assert response.json() == {
-        "status_code": 400,
-        "code": "market_private_unsupported",
-        "message": (
-            "This market is private: only holders of its read token may read it. "
-            "EpicStaff can't read private markets yet."
-        ),
-    }
-    assert (MarketSource.objects.count(), MarketSourceKey.objects.count()) == (0, 0)
-
-
 def test_an_address_already_added_is_refused_however_it_is_spelled(superadmin_client, market_server, market_key):
     assert _add(superadmin_client, market_key.public_key.to_text()).status_code == 201
     requests_before = len(market_server.requests)
@@ -294,6 +284,12 @@ def test_the_list_and_the_detail_show_the_sources(superadmin_client, market_serv
     assert listed.status_code == 200 and detail.status_code == 200
     assert listed.json() == [added]
     assert detail.json() == added
+    assert (added["access"], added["read_token"], added["proposed_keys"]) == (
+        "public",
+        {"configured": False, "tail": None, "set_at": None},
+        [],
+    )
+    assert added["pinned_keys"][0]["market_status"] == "active"
 
 
 def test_the_list_and_the_detail_show_what_the_last_sync_skipped(superadmin_client, market_server, market, market_key):
@@ -329,11 +325,22 @@ def test_the_list_and_the_detail_show_what_the_last_sync_skipped(superadmin_clie
 
 
 @pytest.mark.parametrize(
-    ("method", "suffix"), [("get", ""), ("delete", ""), ("post", "sync/"), ("patch", "")]
+    ("method", "suffix"),
+    [
+        ("get", ""),
+        ("delete", ""),
+        ("post", "sync/"),
+        ("patch", ""),
+        ("post", "keys/confirm/"),
+        ("put", "read-token/"),
+        ("delete", "read-token/"),
+    ],
 )
 def test_an_unknown_source_is_not_found(superadmin_client, method, suffix):
     response = getattr(superadmin_client, method)(
-        f"{SOURCES_URL}999999/{suffix}", {"update_policy": "automatic"}, format="json"
+        f"{SOURCES_URL}999999/{suffix}",
+        {"update_policy": "automatic", "public_key": generate_secret_key().public_key.to_text(), "read_token": TOKEN},
+        format="json",
     )
 
     assert response.status_code == 404
@@ -554,6 +561,269 @@ def test_an_update_policy_that_is_not_one_of_the_two_is_refused(superadmin_clien
     assert (source.update_policy, source.name) == ("manual", MARKET_NAME)
 
 
+# ---- a market in the middle of a key rotation ----
+
+
+def test_a_market_rotating_its_key_previews_with_both_keys_and_adding_it_pins_only_the_signer(
+    superadmin_client, superadmin_user, market_server, market, market_key
+):
+    new_key = generate_secret_key()
+    market.rotate_key(new_key)
+
+    preview = _preview(superadmin_client).json()
+    added = _add(superadmin_client, market_key.public_key.to_text())
+
+    assert preview["signing_key"]["public_key"] == market_key.public_key.to_text()
+    assert [(key["public_key"], key["status"], key["fingerprint"]) for key in preview["signing_keys"]] == [
+        (market_key.public_key.to_text(), "retiring", market_key.public_key.fingerprint),
+        (new_key.public_key.to_text(), "active", new_key.public_key.fingerprint),
+    ]
+    assert added.status_code == 201
+    source = added.json()
+    assert [(key["key_id"], key["market_status"]) for key in source["pinned_keys"]] == [
+        (market_key.public_key.display_id, "retiring")
+    ]
+    [proposed] = source["proposed_keys"]
+    assert proposed["key_id"] == new_key.public_key.display_id
+    assert proposed["public_key"] == new_key.public_key.to_text()
+    assert proposed["fingerprint"] == new_key.public_key.fingerprint
+    assert proposed["endorsed_by_key_id"] == market_key.public_key.display_id
+    assert proposed["proposed_at"]
+
+
+@pytest.fixture
+def rotating_source(superadmin_client, market_server, market, market_key):
+    """A source whose market announced `new_key`: proposed, not pinned. Not queued."""
+    new_key = generate_secret_key()
+    market.rotate_key(new_key)
+    source_id = _add(superadmin_client, market_key.public_key.to_text()).json()["id"]
+    MarketSource.objects.filter(pk=source_id).update(sync_queued_at=None)
+    return source_id, new_key
+
+
+def _drop_new_key(document):
+    """market.json as before the announcement: the retiring key active again, the new one gone."""
+    document["signing_keys"] = [
+        {**entry, "status": "active"} for entry in document["signing_keys"] if entry["status"] == "retiring"
+    ]
+
+
+def _confirm(client, source_id, public_key):
+    return client.post(f"{SOURCES_URL}{source_id}/keys/confirm/", {"public_key": public_key}, format="json")
+
+
+def test_confirming_a_proposed_key_pins_it_and_queues_one_sync(
+    superadmin_client, superadmin_user, rotating_source, market_key, sync_stream, django_capture_on_commit_callbacks
+):
+    source_id, new_key = rotating_source
+
+    with django_capture_on_commit_callbacks(execute=True):
+        response = _confirm(superadmin_client, source_id, new_key.public_key.to_text())
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["proposed_keys"] == []
+    assert [(key["key_id"], key["market_status"]) for key in body["pinned_keys"]] == [
+        (market_key.public_key.display_id, "retiring"),
+        (new_key.public_key.display_id, "active"),
+    ]
+    assert body["sync"]["activity"] == "queued"
+    assert sync_entries(sync_stream) == [{"source_id": str(source_id), "requested_by": str(superadmin_user.id)}]
+    pinned = MarketSourceKey.objects.get(public_key=new_key.public_key.to_text())
+    assert (pinned.status, pinned.pinned_by_id) == ("pinned", superadmin_user.id)
+    assert pinned.pinned_at is not None
+
+
+@pytest.mark.parametrize("which", ["never proposed", "already pinned", "withdrawn"])
+def test_confirming_a_key_the_market_does_not_propose_now_is_refused(
+    superadmin_client, rotating_source, market, market_key, sync_stream, which
+):
+    source_id, new_key = rotating_source
+    key = {
+        "never proposed": generate_secret_key().public_key,
+        "already pinned": market_key.public_key,
+        "withdrawn": new_key.public_key,
+    }[which]
+    if which == "withdrawn":
+        market.republish(
+            "market",
+            _drop_new_key,
+        )
+        run_sync(source_id)
+        MarketSource.objects.filter(pk=source_id).update(sync_queued_at=None)
+
+    response = _confirm(superadmin_client, source_id, key.to_text())
+
+    assert response.status_code == 409
+    assert response.json() == {
+        "status_code": 409,
+        "code": "market_key_changed",
+        "message": (
+            f"The market does not propose key {key.display_id} any more; reload the page and compare "
+            "the fingerprint again."
+        ),
+    }
+    assert list(MarketSourceKey.objects.filter(status="pinned").values_list("public_key", flat=True)) == [
+        market_key.public_key.to_text()
+    ]
+    assert sync_entries(sync_stream) == []
+
+
+def test_confirming_past_the_most_keys_the_check_reads_is_refused(superadmin_client, rotating_source):
+    source_id, new_key = rotating_source
+    for _ in range(31):
+        extra = generate_secret_key().public_key
+        MarketSourceKey.objects.create(
+            source_id=source_id, key_id=extra.display_id, public_key=extra.to_text(), pinned_at=timezone.now()
+        )
+
+    response = _confirm(superadmin_client, source_id, new_key.public_key.to_text())
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "market_key_changed"
+    assert response.json()["message"] == (
+        f"Key {new_key.public_key.display_id} was not confirmed: this source already pins 32 keys, the most "
+        "EpicStaff checks a market with. Remove the source and add it again."
+    )
+    assert MarketSourceKey.objects.get(public_key=new_key.public_key.to_text()).status == "proposed"
+
+
+def test_the_31st_extra_key_still_fits_under_the_check_s_limit(superadmin_client, rotating_source):
+    source_id, new_key = rotating_source
+    for _ in range(30):
+        extra = generate_secret_key().public_key
+        MarketSourceKey.objects.create(
+            source_id=source_id, key_id=extra.display_id, public_key=extra.to_text(), pinned_at=timezone.now()
+        )
+
+    response = _confirm(superadmin_client, source_id, new_key.public_key.to_text())
+
+    assert response.status_code == 200
+    assert len(response.json()["pinned_keys"]) == 32
+
+
+@pytest.mark.parametrize("public_key", ["", "not a key", "RW" + "!" * 54])
+def test_confirming_needs_the_key_in_minisign_form(superadmin_client, rotating_source, public_key):
+    source_id, new_key = rotating_source
+
+    response = _confirm(superadmin_client, source_id, public_key)
+
+    assert response.status_code == 400
+    assert MarketSourceKey.objects.get(public_key=new_key.public_key.to_text()).status == "proposed"
+
+
+def test_a_market_json_dropping_a_key_after_it_was_confirmed_does_not_unpin_it(
+    superadmin_client, rotating_source, market
+):
+    """An older key's market.json (here one replayed from before the announcement) never retires
+    a key pinned after it."""
+    source_id, new_key = rotating_source
+    market.republish(
+        "market",
+        _drop_new_key,
+    )
+    confirmed = _confirm(superadmin_client, source_id, new_key.public_key.to_text())
+    run_sync(source_id)
+
+    assert confirmed.status_code == 200
+    row = MarketSourceKey.objects.get(public_key=new_key.public_key.to_text())
+    # Pinned before the sync: a pinned key is retired only by a key pinned after it.
+    assert row.status == "pinned"
+
+
+def test_the_source_list_runs_the_same_queries_for_more_sources(superadmin_client, market_server, market, market_key):
+    def add_rotating_source(number):
+        url = f"https://market.example/m{number}/"
+        source = MarketSource.objects.create(
+            base_url=url,
+            name=f"Market {number}",
+            market_document=json.loads(market.read("market.json")),
+            read_token_encrypted="sealed",
+            read_token_tail="abcd",
+            read_token_set_at=timezone.now(),
+        )
+        for status in ("pinned", "proposed"):
+            key = generate_secret_key().public_key
+            MarketSourceKey.objects.create(
+                source=source,
+                key_id=key.display_id,
+                public_key=key.to_text(),
+                status=status,
+                pinned_at=timezone.now() if status == "pinned" else None,
+                proposed_at=timezone.now() if status == "proposed" else None,
+                endorsed_by_key_id="0000000000000000" if status == "proposed" else None,
+            )
+
+    add_rotating_source(1)
+    with CaptureQueriesContext(connection) as one:
+        assert len(superadmin_client.get(SOURCES_URL).json()) == 1
+    for number in range(2, 6):
+        add_rotating_source(number)
+    with CaptureQueriesContext(connection) as five:
+        body = superadmin_client.get(SOURCES_URL).json()
+
+    assert len(body) == 5
+    assert len(five.captured_queries) == len(one.captured_queries)
+    assert all(source["read_token"]["configured"] and source["proposed_keys"] for source in body)
+    assert not any("read_token_encrypted" in query["sql"] for query in five.captured_queries)
+
+
+# ---- the read token's validation ----
+
+
+@pytest.mark.parametrize("token", ["short-token-1234", "x" * 1023 + "=", "Ab0-._~+/Ab0-._~+/=="])
+def test_a_read_token_from_sixteen_to_1024_b64token_characters_is_accepted(superadmin_client, existing_source, token):
+    response = superadmin_client.put(f"{SOURCES_URL}{existing_source}/read-token/", {"read_token": token}, format="json")
+
+    assert response.status_code == 200
+    assert response.json()["read_token"]["configured"] is True
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        "fifteen-chars-1",
+        "x" * 1025,
+        "has a space-0123456789",
+        "has-a-newline\n0123456789",
+        "has-a-colon:0123456789",
+        "padding=-in-the-middle-0123",
+        "ünïcödé-0123456789abcdef",
+    ],
+)
+@pytest.mark.parametrize("endpoint", ["preview", "create", "put"])
+def test_a_malformed_read_token_is_refused_without_echoing_it(
+    superadmin_client, existing_source, market_server, market_key, token, endpoint
+):
+    requests_before = len(market_server.requests)
+    if endpoint == "preview":
+        response = superadmin_client.post(PREVIEW_URL, {"url": MARKET_URL, "read_token": token}, format="json")
+    elif endpoint == "create":
+        response = superadmin_client.post(
+            SOURCES_URL,
+            {"url": "https://market.example/other/", "public_key": market_key.public_key.to_text(), "read_token": token},
+            format="json",
+        )
+    else:
+        response = superadmin_client.put(f"{SOURCES_URL}{existing_source}/read-token/", {"read_token": token}, format="json")
+
+    assert response.status_code == 400
+    assert token not in response.content.decode()
+    assert token.strip()[:10] not in response.content.decode()
+    assert "read_token" in json.dumps(response.json())
+    assert len(market_server.requests) == requests_before
+    assert not MarketSource.objects.filter(read_token_set_at__isnull=False).exists()
+
+
+def test_surrounding_whitespace_is_trimmed_from_a_read_token(superadmin_client, existing_source):
+    response = superadmin_client.put(
+        f"{SOURCES_URL}{existing_source}/read-token/", {"read_token": f"  {TOKEN}\n"}, format="json"
+    )
+
+    assert response.status_code == 200
+    assert response.json()["read_token"]["tail"] == TOKEN[-4:]
+
+
 # ---- the gate ----
 
 ADMIN_MARKET_ENDPOINTS = [
@@ -564,24 +834,51 @@ ADMIN_MARKET_ENDPOINTS = [
     ("delete", f"{SOURCES_URL}1/"),
     ("post", f"{SOURCES_URL}1/sync/"),
     ("patch", f"{SOURCES_URL}1/"),
+    ("post", f"{SOURCES_URL}1/keys/confirm/"),
+    ("put", f"{SOURCES_URL}1/read-token/"),
+    ("delete", f"{SOURCES_URL}1/read-token/"),
 ]
-# A body a call that got through would act on: it would add a source, or make it automatic.
-REFUSED_BODY = {"url": MARKET_URL, "update_policy": "automatic"}
+TOKEN = "s3cr3t-Read-Token_0123456789abcdef"
+PROPOSED_KEY = generate_secret_key()
+# A body a call that got through would act on: it would add a source, make it automatic, pin
+# the proposed key or store a read token.
+REFUSED_BODY = {
+    "url": MARKET_URL,
+    "update_policy": "automatic",
+    "public_key": PROPOSED_KEY.public_key.to_text(),
+    "read_token": TOKEN,
+}
 
 
 @pytest.fixture
 def existing_source(superadmin_client, market_server, market_key):
-    """A source the refused calls below name, so a call that got through would change it: not
-    queued, so a Sync now that got through would queue it."""
+    """A source that is not queued, so a Sync now queues it."""
     source_id = _add(superadmin_client, market_key.public_key.to_text()).json()["id"]
     MarketSource.objects.filter(pk=source_id).update(sync_queued_at=None)
     return source_id
 
 
+@pytest.fixture
+def gated_source(superadmin_client, market_server, market, market_key):
+    """A source the refused calls below name, so a call that got through would change it: not
+    queued, so a Sync now that got through would queue it; with a read token, which a delete
+    that got through would remove; and with `PROPOSED_KEY` proposed, which a confirmation that
+    got through would pin."""
+    market.rotate_key(PROPOSED_KEY)
+    source_id = _add(superadmin_client, market_key.public_key.to_text()).json()["id"]
+    MarketSource.objects.filter(pk=source_id).update(
+        sync_queued_at=None, read_token_encrypted="sealed", read_token_tail="cdef", read_token_set_at=timezone.now()
+    )
+    return source_id
+
+
 def _untouched(source_id):
-    return MarketSource.objects.filter(
-        pk=source_id, sync_queued_at__isnull=True, update_policy="manual"
-    ).exists()
+    return (
+        MarketSource.objects.filter(
+            pk=source_id, sync_queued_at__isnull=True, update_policy="manual", read_token_encrypted="sealed"
+        ).exists()
+        and MarketSourceKey.objects.get(public_key=PROPOSED_KEY.public_key.to_text()).status == "proposed"
+    )
 
 
 def _route(url, source_id):
@@ -589,57 +886,57 @@ def _route(url, source_id):
 
 
 @pytest.mark.parametrize(("method", "url"), ADMIN_MARKET_ENDPOINTS)
-def test_an_org_admin_is_refused(client_as, admin_acme, acme, existing_source, market_server, method, url):
+def test_an_org_admin_is_refused(client_as, admin_acme, acme, gated_source, market_server, method, url):
     client = client_as(admin_acme)
     client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
     requests_before = len(market_server.requests)
 
-    response = getattr(client, method)(_route(url, existing_source), REFUSED_BODY, format="json")
+    response = getattr(client, method)(_route(url, gated_source), REFUSED_BODY, format="json")
 
     assert response.status_code == 403
     assert response.json()["code"] == "permission_denied"
-    assert _untouched(existing_source)
+    assert _untouched(gated_source)
     assert len(market_server.requests) == requests_before
 
 
 @pytest.mark.parametrize(("method", "url"), ADMIN_MARKET_ENDPOINTS)
-def test_a_member_is_refused(client_as, member_only, acme, existing_source, market_server, method, url):
+def test_a_member_is_refused(client_as, member_only, acme, gated_source, market_server, method, url):
     client = client_as(member_only)
     client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
 
-    response = getattr(client, method)(_route(url, existing_source), REFUSED_BODY, format="json")
+    response = getattr(client, method)(_route(url, gated_source), REFUSED_BODY, format="json")
 
     assert response.status_code == 403
     assert response.json()["code"] == "permission_denied"
-    assert _untouched(existing_source)
+    assert _untouched(gated_source)
 
 
 @pytest.mark.parametrize(("method", "url"), ADMIN_MARKET_ENDPOINTS)
 @pytest.mark.parametrize("key_type", ["superadmin user key", "system key"])
 def test_api_keys_are_refused_even_a_superadmin_s(
-    issue_api_key, superadmin_user, existing_source, market_server, method, url, key_type
+    issue_api_key, superadmin_user, gated_source, market_server, method, url, key_type
 ):
     raw_key, _ = issue_api_key(user=superadmin_user) if key_type == "superadmin user key" else issue_api_key()
     client = APIClient()
     client.credentials(HTTP_X_API_KEY=raw_key)
     requests_before = len(market_server.requests)
 
-    response = getattr(client, method)(_route(url, existing_source), REFUSED_BODY, format="json")
+    response = getattr(client, method)(_route(url, gated_source), REFUSED_BODY, format="json")
 
     assert response.status_code == 403
     assert response.json()["code"] == "permission_denied"
-    assert _untouched(existing_source)
+    assert _untouched(gated_source)
     assert len(market_server.requests) == requests_before
 
 
 @pytest.mark.parametrize(("method", "url"), ADMIN_MARKET_ENDPOINTS)
-def test_a_plugin_service_account_key_gets_nothing(weather_client, existing_source, market_server, method, url):
+def test_a_plugin_service_account_key_gets_nothing(weather_client, gated_source, market_server, method, url):
     requests_before = len(market_server.requests)
 
-    response = getattr(weather_client, method)(_route(url, existing_source), REFUSED_BODY, format="json")
+    response = getattr(weather_client, method)(_route(url, gated_source), REFUSED_BODY, format="json")
 
     assert response.status_code in (401, 403)
-    assert MarketSource.objects.count() == 1 and _untouched(existing_source)
+    assert MarketSource.objects.count() == 1 and _untouched(gated_source)
     assert len(market_server.requests) == requests_before
 
 

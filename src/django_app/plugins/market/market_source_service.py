@@ -1,14 +1,19 @@
-"""Adding and removing market sources: preview a market, then pin the key the SuperAdmin saw."""
+"""Adding and removing market sources: preview a market, then pin the key the SuperAdmin saw;
+later, confirm a new key the market proposes, and set or remove a private market's read
+token."""
 
 from dataclasses import dataclass
 
 from django.db import IntegrityError, transaction
+from django.utils import timezone
 from epicstaff_plugin.contracts.market import MARKET_FILES, MarketDocument
 from epicstaff_plugin.market_signing import MarketFileError, read_market_self_signed
 from epicstaff_plugin.signing import PublicKey
 from utils.logger import logger
 
 from plugins.audit import (
+    log_market_key_confirmed,
+    log_market_read_token_changed,
     log_market_source_added,
     log_market_source_previewed,
     log_market_source_removed,
@@ -19,10 +24,22 @@ from plugins.exceptions import MarketError, source_not_found
 from plugins.market.market_fetcher import MarketFetcher
 from plugins.market.market_isolated_check import IsolatedMarketCheck
 from plugins.market.market_media_service import MEDIA_REFRESH_ERRORS, MarketMediaService
+from plugins.market.market_read_token import (
+    MarketReadCredential,
+    ReadToken,
+    seal_read_token,
+)
+from plugins.market.market_source_keys import MarketSourceKeys
 from plugins.market.market_sync_schedule import MarketSyncSchedule
 from plugins.market.market_sync_service import fetch_market_files, verify_market_files
 from plugins.market.market_url import MarketUrl
-from plugins.models import MarketFailureCode, MarketSource, MarketSourceKey, MarketUpdatePolicy
+from plugins.models import (
+    MarketFailureCode,
+    MarketSource,
+    MarketSourceKey,
+    MarketSourceKeyStatus,
+    MarketUpdatePolicy,
+)
 from plugins.models.plugin import MARKET_SOURCE_DETAIL_FIELDS
 
 
@@ -47,7 +64,8 @@ class MarketSourceService:
         media: Deletes the images a removed source's listings alone named.
         check: Checks that reading index.json and revocations.json stays within hard limits
             before they are read here.
-        schedule: Queues the first sync of an added source.
+        schedule: Queues the first sync of an added source, and a sync after a change.
+        keys: Records the keys the market proposes, and pins one a SuperAdmin confirms.
     """
 
     def __init__(
@@ -55,27 +73,38 @@ class MarketSourceService:
         media: MarketMediaService | None = None,
         check: IsolatedMarketCheck | None = None,
         schedule: MarketSyncSchedule | None = None,
+        keys: MarketSourceKeys | None = None,
     ):
         self._media = media or MarketMediaService()
         self._check = check or IsolatedMarketCheck()
         self._schedule = schedule or MarketSyncSchedule()
+        self._keys = keys or MarketSourceKeys()
 
-    def preview(self, url_text: str, actor) -> MarketPreview:
-        """Read the market at `url_text` and say who it claims to be. Saves nothing.
+    def preview(self, url_text: str, actor, read_token: ReadToken | None = None) -> MarketPreview:
+        """Read the market at `url_text` and say who it claims to be. Saves nothing, the read
+        token included: it is only sent with the request.
 
-        `market.json` only has to verify with an active key it lists itself: anyone can sign
-        such a file, so the SuperAdmin compares the key with what the market's operator gave.
+        `market.json` only has to verify with a key it lists itself, active or retiring (a
+        market in the middle of a key rotation signs with the key it is replacing): anyone can
+        sign such a file, so the SuperAdmin compares the key with what the market's operator
+        gave.
 
         Raises:
-            MarketError: The address is refused, or the market cannot be read or verified.
+            MarketError: The address is refused, or the market cannot be read or verified;
+                `market_access_denied` when it answers 401 or 403 (a private market, without
+                a read token or refusing the one given).
         """
         url = MarketUrl.parse(url_text, allow_http=development_mode_on())
-        with MarketFetcher() as fetcher:
+        with MarketFetcher(credential=_credential(url, read_token)) as fetcher:
             preview = self._read_market(fetcher, url)
-        log_market_source_previewed(actor, url=url.base, key=preview.signing_key)
+        log_market_source_previewed(
+            actor, url=url.base, key=preview.signing_key, read_token=read_token is not None
+        )
         return preview
 
-    def add(self, url_text: str, public_key: PublicKey, actor) -> MarketSource:
+    def add(
+        self, url_text: str, public_key: PublicKey, actor, read_token: ReadToken | None = None
+    ) -> MarketSource:
         """Add the market at `url_text`, pinning `public_key`, the key its preview showed.
 
         index.json and revocations.json are verified with that key too, as a sync verifies them
@@ -83,12 +112,15 @@ class MarketSourceService:
         stored as the baseline no later sync may go below; their listings and revocations are
         not stored until the first sync, which is queued at once. Without that baseline the
         first sync would accept whatever older, still validly signed files the market's host
-        served it.
+        served it. Only `public_key` is pinned: any other key market.json lists (a market in
+        the middle of a key rotation lists the new one) is recorded as proposed, for a
+        SuperAdmin to confirm later. A `read_token` goes with every request and is stored,
+        encrypted, with the source; it is kept whatever market.json's `access` says.
 
         Raises:
             MarketError: `market_source_exists` for an address already added (after
-                normalization); `market_private_unsupported` for a market only its read
-                token's holders may read; `market_key_changed` when `public_key` no longer
+                normalization); `market_access_denied` when the market answers 401 or 403;
+                `market_key_changed` when `public_key` no longer
                 signs the market's `market.json`; any reading failure `preview` raises; and
                 any refusal of index.json or revocations.json a sync records
                 (`verify_market_files`, and `market_over_limit` or `market_sync_error` from
@@ -98,14 +130,8 @@ class MarketSourceService:
         if MarketSource.objects.filter(base_url=url.base).exists():
             raise _source_exists(url)
         # One fetcher, so the six files share one operation's time.
-        with MarketFetcher() as fetcher:
+        with MarketFetcher(credential=_credential(url, read_token)) as fetcher:
             preview = self._read_market(fetcher, url)
-            if preview.market.access == "token":
-                raise MarketError(
-                    MarketFailureCode.PRIVATE_UNSUPPORTED,
-                    "This market is private: only holders of its read token may read it. "
-                    "EpicStaff can't read private markets yet.",
-                )
             if preview.signing_key != public_key:
                 raise MarketError(
                     MarketFailureCode.KEY_CHANGED,
@@ -117,7 +143,15 @@ class MarketSourceService:
             files = fetch_market_files(fetcher, url, ("index", "revocations"))
         # market.json verified with the confirmed key: the key now pinned.
         self._check.check(files, [public_key])
-        accepted = verify_market_files(files, preview.market, [public_key])
+        accepted = verify_market_files(files, preview.market, [public_key], signed_by=public_key)
+        token_columns = {}
+        if read_token is not None:
+            sealed = seal_read_token(read_token)
+            token_columns = {
+                "read_token_encrypted": sealed.encryptedtext,
+                "read_token_tail": sealed.tail,
+                "read_token_set_at": timezone.now(),
+            }
         try:
             with transaction.atomic():
                 source = MarketSource.objects.create(
@@ -127,20 +161,98 @@ class MarketSourceService:
                     index_sequence=accepted.index.sequence,
                     revocations_sequence=accepted.revocations.sequence,
                     created_by=actor,
+                    **token_columns,
                 )
                 MarketSourceKey.objects.create(
                     source=source,
                     key_id=public_key.display_id,
                     public_key=public_key.to_text(),
+                    pinned_at=timezone.now(),
                     pinned_by=actor,
                 )
+                proposals = self._keys.record_proposals(source.pk, preview.market, public_key)
         except IntegrityError:
             # Another SuperAdmin added the same address while this one read the market.
             raise _source_exists(url) from None
         log_market_source_added(
-            actor, source_id=source.pk, name=source.name, url=source.base_url, key=public_key
+            actor,
+            source_id=source.pk,
+            name=source.name,
+            url=source.base_url,
+            key=public_key,
+            read_token=read_token is not None,
         )
+        proposals.log(source.pk)
         self._schedule.request(source.pk, actor)
+        return source
+
+    def confirm_key(self, source_id: int, public_key: PublicKey, actor) -> None:
+        """Pin `public_key`, a key the source's market proposes, then queue a sync.
+
+        The market announced it in a market.json its pinned key signed; that endorsement is
+        all EpicStaff can check, so the SuperAdmin confirms only a fingerprint the market's
+        operator gave through another channel. From then on the source's files and packages
+        may be signed with it. A sync running meanwhile read the market without the key, so
+        another is queued once it ends.
+
+        Raises:
+            MarketError: `market_source_not_found`; `market_key_changed` when the market does
+                not propose the key now, or the source pins too many keys.
+        """
+        self._keys.confirm(source_id, public_key, actor)
+        log_market_key_confirmed(actor, source_id=source_id, key=public_key)
+        self._schedule.request(source_id, actor, rerun_if_running=True)
+
+    def set_read_token(self, source_id: int, token: ReadToken, actor) -> None:
+        """Store `token` as the source's read token, replacing any, then queue a sync.
+
+        A market that refused the old token (`market_access_denied`) syncs again with the new
+        one; the source need not be added again. A sync running meanwhile used the old token,
+        so another is queued once it ends. Logged as `set` or `replaced`, never with the token
+        or any part of it.
+
+        Raises:
+            MarketError: `market_source_not_found`.
+        """
+        sealed = seal_read_token(token)
+        with transaction.atomic():
+            source = self._locked_token_row(source_id)
+            change = "set" if source.read_token_encrypted is None else "replaced"
+            source.read_token_encrypted = sealed.encryptedtext
+            source.read_token_tail = sealed.tail
+            source.read_token_set_at = timezone.now()
+            source.save(update_fields=_READ_TOKEN_FIELDS)
+        log_market_read_token_changed(actor, source_id=source_id, change=change)
+        self._schedule.request(source_id, actor, rerun_if_running=True)
+
+    def remove_read_token(self, source_id: int, actor) -> None:
+        """Forget the source's read token, if it has one, then queue a sync: a market that
+        still asks for one fails it with `market_access_denied`.
+
+        Raises:
+            MarketError: `market_source_not_found`.
+        """
+        with transaction.atomic():
+            source = self._locked_token_row(source_id)
+            had_token = source.read_token_encrypted is not None
+            source.read_token_encrypted = None
+            source.read_token_tail = None
+            source.read_token_set_at = None
+            source.save(update_fields=_READ_TOKEN_FIELDS)
+        if had_token:
+            log_market_read_token_changed(actor, source_id=source_id, change="removed")
+        self._schedule.request(source_id, actor, rerun_if_running=True)
+
+    @staticmethod
+    def _locked_token_row(source_id: int) -> MarketSource:
+        source = (
+            MarketSource.objects.select_for_update()
+            .only("id", *_READ_TOKEN_FIELDS)
+            .filter(pk=source_id)
+            .first()
+        )
+        if source is None:
+            raise source_not_found()
         return source
 
     def remove(self, source_id: int, actor) -> None:
@@ -168,7 +280,11 @@ class MarketSourceService:
             )
             if source is None:
                 raise source_not_found()
-            keys = [PublicKey.from_text(key.public_key) for key in source.keys.all()]
+            # The keys the source trusted; proposed, withdrawn and retired ones never were.
+            keys = [
+                PublicKey.from_text(key.public_key)
+                for key in source.keys.filter(status=MarketSourceKeyStatus.PINNED)
+            ]
             name, url = source.name, source.base_url
             bound_plugins = source.installed_plugins.count()
             source.delete()
@@ -216,6 +332,13 @@ class MarketSourceService:
         except MarketFileError as error:
             raise MarketError.from_market_file_error(error) from None
         return MarketPreview(url=url, market=verified.document, signing_key=verified.signed_by)
+
+
+_READ_TOKEN_FIELDS = ["read_token_encrypted", "read_token_tail", "read_token_set_at"]
+
+
+def _credential(url: MarketUrl, read_token: ReadToken | None) -> MarketReadCredential | None:
+    return None if read_token is None else MarketReadCredential(base=url, token=read_token)
 
 
 def _source_exists(url: MarketUrl) -> MarketError:

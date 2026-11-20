@@ -1,11 +1,13 @@
-"""`epicstaff-plugin market`: create, fill, revoke from and check a plugin market folder."""
+"""`epicstaff-plugin market`: create, fill, revoke from, re-key and check a plugin market
+folder."""
 
 import argparse
+from collections.abc import Iterable
 from pathlib import Path
 
 from epicstaff_plugin.cli.keys import read_secret_key
 from epicstaff_plugin.cli.output import EXIT_INVALID, EXIT_OK, UsageError, print_problems
-from epicstaff_plugin.contracts.market import Channel, render_market_json_schemas
+from epicstaff_plugin.contracts.market import Channel, MarketAccess, render_market_json_schemas
 from epicstaff_plugin.market_folder import (
     MAX_VALID_FOR_DAYS,
     ListingDetails,
@@ -16,8 +18,11 @@ from epicstaff_plugin.market_folder import (
     Screenshot,
     add_package,
     check,
+    finish_rotation,
     initialise,
     revoke,
+    rotate_key,
+    set_access,
     set_listing,
 )
 from epicstaff_plugin.market_signing import MarketFileError
@@ -146,6 +151,66 @@ def market_revoke(
     return EXIT_OK
 
 
+def market_set_access(directory: Path, key_path: Path, access: MarketAccess) -> int:
+    secret_key = read_secret_key(key_path)
+    try:
+        market = set_access(directory, secret_key, access)
+    except MarketFolderError as error:
+        raise UsageError(str(error)) from None
+    except MarketFileError as error:
+        _print_file_error(error)
+        return EXIT_INVALID
+    print(f"market {market.name!r} access: {market.access}")
+    _print_key(secret_key.public_key)
+    return EXIT_OK
+
+
+def market_rotate_key(directory: Path, key_path: Path, new_public_key_text: str) -> int:
+    secret_key = read_secret_key(key_path)
+    new_public_key = _public_key_option("--new-public-key", new_public_key_text)
+    try:
+        rotation = rotate_key(directory, secret_key, new_public_key)
+    except MarketFolderError as error:
+        raise UsageError(str(error)) from None
+    except MarketFileError as error:
+        _print_file_error(error)
+        return EXIT_INVALID
+    print(
+        f"announced key {rotation.new.display_id} as the market's new key, "
+        f"replacing key {rotation.retiring.display_id}"
+    )
+    print(f"retiring key id: {rotation.retiring.display_id}")
+    print(f"retiring fingerprint: {rotation.retiring.fingerprint}")
+    print(f"new key id: {rotation.new.display_id}")
+    print(f"new fingerprint: {rotation.new.fingerprint}")
+    print(
+        "Give the new key id and fingerprint to the Superadmin of every EpicStaff that added this "
+        "market, through a channel other than the market. Keep publishing with the retiring key; "
+        "when they have confirmed it, run "
+        f"`epicstaff-plugin market finish-rotation {directory} --key <new secret key>`."
+    )
+    return EXIT_OK
+
+
+def market_finish_rotation(directory: Path, key_path: Path, valid_for_days: int) -> int:
+    secret_key = read_secret_key(key_path)
+    try:
+        finished = finish_rotation(directory, secret_key, valid_for_days)
+    except MarketFolderError as error:
+        raise UsageError(str(error)) from None
+    except MarketFileError as error:
+        _print_file_error(error)
+        return EXIT_INVALID
+    print(
+        f"finished the rotation to key {finished.new.display_id}: re-signed "
+        f"{len(finished.resigned_packages)} packages (index sequence {finished.index_sequence})"
+    )
+    for retired in finished.retired:
+        print(f"retired key id: {retired.display_id}")
+    _print_key(finished.new)
+    return EXIT_OK
+
+
 def screenshots(values: list[list[str]] | None) -> tuple[Screenshot, ...]:
     """The `--screenshot FILE [CAPTION]` values, in the order given."""
     found = []
@@ -174,10 +239,7 @@ def market_check(directory: Path, public_key_text: str | None) -> int:
         raise UsageError(f"{directory} is not a directory")
     public_key = None
     if public_key_text is not None:
-        try:
-            public_key = PublicKey.from_text(public_key_text)
-        except SignatureFormatError as error:
-            raise UsageError(f"--public-key: {error}") from None
+        public_key = _public_key_option("--public-key", public_key_text)
     result = check(directory, public_key)
     if not result.ok:
         print("invalid")
@@ -194,6 +256,15 @@ def market_check(directory: Path, public_key_text: str | None) -> int:
         f"revocations sequence {result.revocations.sequence}"
     )
     _print_key(result.signed_by)
+    if result.retiring_keys:
+        new_keys = [
+            key.parsed_public_key for key in result.market.signing_keys if key.status == "active"
+        ]
+        print(
+            f"rotating: retiring {_keys_shown(result.retiring_keys)}, new {_keys_shown(new_keys)}"
+        )
+    for note in result.notes:
+        print(f"note: {note}")
     return EXIT_OK
 
 
@@ -210,6 +281,17 @@ def market_schema(output_directory: Path) -> int:
 
 def _print_file_error(error: MarketFileError) -> None:
     print_problems(error.problems or [Problem("market", error.message)])
+
+
+def _public_key_option(option: str, text: str) -> PublicKey:
+    try:
+        return PublicKey.from_text(text)
+    except SignatureFormatError as error:
+        raise UsageError(f"{option}: {error}") from None
+
+
+def _keys_shown(keys: Iterable[PublicKey]) -> str:
+    return ", ".join(f"key {key.display_id} ({key.fingerprint})" for key in keys)
 
 
 def _print_key(public_key: PublicKey) -> None:

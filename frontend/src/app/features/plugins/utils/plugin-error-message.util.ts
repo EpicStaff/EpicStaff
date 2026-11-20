@@ -116,9 +116,16 @@ export const PLUGIN_ERROR_MESSAGES: Readonly<Record<PluginErrorCode, string>> = 
         'new fingerprint.',
     market_source_exists: 'This market is already added.',
     market_source_not_found: 'This market source no longer exists. Reload the list.',
-    market_private_unsupported:
-        'This market is private: only holders of its read token may read it. ' +
-        "EpicStaff can't read private markets yet, so it can't be added.",
+    // Shown only when the server sends no message of its own (see SERVER_MESSAGE_CODES), which says whether a token was
+    // missing, refused, or can no longer be decrypted.
+    market_access_denied:
+        "The market refused EpicStaff's request: it is private and needs a valid read token. Enter the market's read " +
+        'token, or replace the one the source has.',
+    // Recorded on a source by its sync only. Shown only when the server sends no message of its own (see
+    // SERVER_MESSAGE_CODES), which names the key and its fingerprint.
+    market_key_unconfirmed:
+        'The market now signs with a new key that you have not confirmed, so EpicStaff refused its files and kept the ' +
+        'last good listing. Confirm the new key on the Sources page only if its operator gave you its fingerprint.',
     market_rolled_back:
         'The market served older files than the ones EpicStaff already has, so EpicStaff kept the last good copy. ' +
         "This can mean the market's host was tampered with.",
@@ -138,7 +145,8 @@ export const PLUGIN_ERROR_MESSAGES: Readonly<Record<PluginErrorCode, string>> = 
  * versions it compared, the rule a market address breaks, where the market redirected to, which field of a market
  * package differs from its listing, which source and key a market package was judged against, where the plugin of a
  * taken identifier came from, which market revoked a release and why, which file uses which market protocol, which
- * file went over which check limit, or the reference an unexpected sync error is logged under.
+ * file went over which check limit, the reference an unexpected sync error is logged under, why a market refused
+ * access (no token, a refused one, or one EpicStaff can no longer decrypt), or which new key waits for confirmation.
  */
 const SERVER_MESSAGE_CODES: ReadonlySet<PluginErrorCode> = new Set<PluginErrorCode>([
     'plugin_suspended',
@@ -154,6 +162,8 @@ const SERVER_MESSAGE_CODES: ReadonlySet<PluginErrorCode> = new Set<PluginErrorCo
     'market_protocol_unsupported',
     'market_over_limit',
     'market_sync_error',
+    'market_access_denied',
+    'market_key_unconfirmed',
 ]);
 
 function isPluginErrorCode(code: unknown): code is PluginErrorCode {
@@ -185,6 +195,16 @@ export function pluginErrorMessage(code: unknown, serverMessage: string | null, 
 }
 
 /**
+ * The server's own sentence in a failed plugin request's body, for a caller that must show it whatever the code; `null`
+ * when the answer has none.
+ */
+export function pluginServerMessage(error: unknown): string | null {
+    if (!(error instanceof HttpErrorResponse) || !isRecord(error.error)) return null;
+    const message = error.error['message'];
+    return typeof message === 'string' && message !== '' ? message : null;
+}
+
+/**
  * Turns a failed plugin request into what the UI shows: the message of `pluginErrorMessage`, and the `errors[]` items
  * of a refused package or an invalid market. Any 413 is `package_too_large`, because nginx may refuse an oversized
  * upload before Django, with an HTML body.
@@ -198,8 +218,6 @@ export function toPluginErrorView(error: unknown, fallback: string): PluginError
     if (!isRecord(body)) return { code: null, message: fallback, items: [] };
     const items = toErrorItems(body['errors']);
     const code = body['code'];
-    const rawMessage = body['message'];
-    const serverMessage = typeof rawMessage === 'string' ? rawMessage : null;
-    const message = pluginErrorMessage(code, serverMessage, fallback);
+    const message = pluginErrorMessage(code, pluginServerMessage(error), fallback);
     return { code: isPluginErrorCode(code) ? code : null, message, items };
 }

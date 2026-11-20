@@ -17,7 +17,9 @@ over HTTPS, a signed e-mail, in person):
 
 - the market's address, an `https://` URL;
 - its signing key's **key id**, 16 hexadecimal digits such as `41B1052724E3F245`;
-- the key's **fingerprint**, such as `SHA256:+lmGXuwD9D/dmLItAd1vobhZIHB4A68ekbPsZ2ukbk0`.
+- the key's **fingerprint**, such as `SHA256:+lmGXuwD9D/dmLItAd1vobhZIHB4A68ekbPsZ2ukbk0`;
+- for a private market, the **read token** it issued to your deployment ([Private
+  markets](#private-markets)).
 
 The fingerprint is what proves the key: the key id is chosen at random, so anyone can make a key
 with the same id, but not one with the same fingerprint. A market operator gets both from
@@ -42,13 +44,49 @@ with the same id, but not one with the same fingerprint. A market operator gets 
 The new source's first sync is queued at once, and loads its listing in the background
 ([Sync](#sync)). The [Store](#browse-the-store) lists the plugins of every source.
 
+If the market is [rotating its key](#a-new-key-for-a-market), **Check market** says that it is
+replacing the key you compare with a new one, and shows the new key's id and fingerprint.
+EpicStaff pins the key that signed `market.json`, the one you compared, and right after adding
+shows the new key for you to confirm.
+
 ### Private markets
 
-A market whose `market.json` says `"access": "token"` is private: only holders of a read token it
-issues may read it. This version of EpicStaff cannot send a read token, so it refuses to add a
-private market. **Check market** still shows who the market is, says it is private, and does not
-offer **Add source**; adding it through the API is refused too, with `market_private_unsupported`,
-and nothing is saved.
+A private market answers only deployments that hold a read token it issued; its `market.json`
+says `"access": "token"`. The **Access** column of the sources list marks such a source
+**Private**.
+
+**Enter the token when you add the source.** When **Check market** gets `401` or `403` from the
+market, it fails with `market_access_denied` (`<url> answered HTTP 401: this market is private
+and needs a read token.`) and the dialog shows a password field for the token; enter it and check
+again. A `403` gets `<url> answered HTTP 403: this market is private and needs a read token, or
+the host does not serve this file (some hosts answer 403 for a missing file).`: if a token does
+not help, check the address with the market's operator. **Check market** sends the token but does not keep it; **Add source** stores it. A token is
+16 to 1024 characters: letters, digits and `- . _ ~ + /`, optionally ending in `=`. Anything else
+is refused with that rule as the message, never with the value you typed.
+
+**How it is kept.** EpicStaff encrypts the token with `SECRETS_ENCRYPTION_KEY`, as it does
+plugin settings, and never shows it again: the source shows `Read token set · ends with …x9Qa ·
+<date>` (its last 4 characters and when it was set), or `No read token`. The token is never
+written to a log or an audit line; the audit records only that it was set, replaced or removed.
+It is sent only as `Authorization: Bearer <token>` to addresses under the source's own address
+(the market's files, its packages and its images), never through a redirect. EpicStaff refuses
+to send it to an address that would leave the source's own once `..` segments are resolved, or
+that has a `%` after it.
+
+**Add, replace or remove it** on the source with **Add token…**, **Replace token…** or **Remove
+token**; each queues a sync at once (while a sync runs, one more runs once it ends, unlike **Sync now**). A market that refuses the token, because its operator revoked
+it, makes the sync fail with `market_access_denied` (`<url> answered HTTP 401: the market refused
+EpicStaff's read token; replace it.`). The source keeps its last good listing, its failing row
+offers the token action next to the reason, nothing installs from it until you enter a new token,
+and automatic updates try again after the next sync.
+
+If the deployment's secrets key changes and the key the token was encrypted with is dropped from
+`SECRETS_ENCRYPTION_PREVIOUS_KEYS`, EpicStaff can no longer read the token: the sync fails with
+`market_access_denied` (`EpicStaff can no longer decrypt this source's read token (the secrets key
+changed); enter it again.`). Enter it again with **Replace token…**.
+
+In [plugin development mode](../how-to/local-development.md), a market served over plain
+`http://` receives the token in clear; use a token issued for development there.
 
 ## Sync
 
@@ -69,7 +107,9 @@ time. A source you add is synced at once.
 the background, and the page follows it and shows its outcome when it ends. While a sync of the
 source is waiting or running, **Sync now** is disabled, and asking through the API queues no
 second one. Only one sync of a source runs at a time, and sources sync independently: a market
-that fails, or is slow, never holds up the others.
+that fails, or is slow, never holds up the others. Confirming a market's new key, and adding, replacing or removing a read token, are the
+exceptions: while a sync runs, each queues one more for when it ends, so the change is used
+without waiting for the schedule.
 
 | Status | Meaning |
 |---|---|
@@ -94,7 +134,17 @@ started, and the source is synced again on schedule.
 Common reasons for a failing sync:
 
 - `market_signature_invalid`: a file changed after it was signed, or was signed with a key you
-  have not pinned. A market that rotated its key needs to be removed and added again for now.
+  have not pinned. A file signed with a key the source retired after a rotation (`… which this
+  source retired on <date>; the host is serving an outdated <file>.`) means the host serves an old
+  copy: tell the market's operator. Only when the key is one the source never pinned, never had
+  proposed and never retired does the message add that you will have to remove the source and add
+  it again ([A new key for a market](#a-new-key-for-a-market)).
+- `market_key_unconfirmed`: the market now signs with a key it announced and you have not
+  confirmed. Use **Confirm new key…** once you have compared its fingerprint ([A new key for a
+  market](#a-new-key-for-a-market)).
+- `market_access_denied`: the market is private and refused the request: the source has no read
+  token, the market refused it, or EpicStaff can no longer decrypt it. Use the token action next to
+  the reason ([Private markets](#private-markets)).
 - `market_unreachable`: the market did not answer in time, answered with an error, redirected,
   or answered compressed. A redirect is shown with its target; if the market moved, remove the
   source and add the new address. A compressed answer means the market's server compresses files
@@ -190,6 +240,71 @@ plugin's page. Each revocation is emailed once. As for the stale email, it goes 
 a real SMTP relay (`DJANGO_EMAIL_HOST`); without one EpicStaff sends nothing and logs a warning,
 and the next sync the source accepts after a relay is set sends it. See [What EpicStaff does with
 revocations](../reference/market-protocol.md#what-epicstaff-does-with-revocations).
+
+## A new key for a market
+
+A market replaces its signing key in two steps ([Rotate the market's
+key](../how-to/publish-a-market.md#rotate-the-markets-key)). First it announces the new key in a
+`market.json` signed with the key you pinned, and goes on signing everything with that key. Its
+trusted key is then marked **Retiring** on the source. At the next sync EpicStaff records the new
+key as proposed, and:
+
+- the Sources page shows a banner for each proposed key, with its key id, fingerprint and the key
+  that endorsed it, and **Confirm new key…**;
+- every active SuperAdmin with an email address gets one email per sync that finds new proposals,
+  `EpicStaff: the plugin market <name> proposes a new signing key` (or `proposes <n> new signing
+  keys`). It names the market and its address, each key's id, fingerprint and endorsing key id,
+  and links to the Sources page. It goes out only through an SMTP relay (`DJANGO_EMAIL_HOST`).
+  Each proposed key is emailed once: a key the market stops proposing and proposes again is not
+  emailed again.
+
+**Confirm it only if the market's operator gave you that exact fingerprint through a channel
+other than the market**, as for the first key ([Before you add a market](#before-you-add-a-market)).
+Anyone holding the market's current key can announce a key of their own; the announcement proves
+only that. **Confirm new key…** shows the full public key and its fingerprint; compare them, then
+confirm (Enter does not confirm). Confirming pins the new key next to the old one and queues a
+sync (while a sync runs, one more runs once it ends, unlike **Sync now**). It is refused with `market_key_changed`, and nothing changes, when:
+
+- the market no longer proposes the key, or another SuperAdmin confirmed it first: `The market
+  does not propose key <key id> any more; reload the page and compare the fingerprint again.`
+- the source already pins 32 keys: `Key <key id> was not confirmed: this source already pins 32
+  keys, the most EpicStaff checks a market with. Remove the source and add it again.`
+
+A proposed key is never trusted until you confirm it: no file and no package it signs is accepted
+from this market. Nothing changes while the market keeps signing with its current key. Once the
+market finishes the rotation and signs with the new key, a source that has not confirmed it fails
+to sync and keeps its last good listing; its failing row offers **Confirm new key…** next to the
+reason:
+
+> `index.json is signed with key <key id> (SHA256:…), the new key the market proposed, which no
+> Superadmin has confirmed. Confirm it on the Sources page only if the market's operator gave you
+> this fingerprint through another channel. The last good listing is kept.`
+
+A proposal the market stops listing is withdrawn from the source, but only by a sync that accepts
+all the market's files. On a source that confirmed the new key, the first sync that accepts the
+market signed with it retires the old key: EpicStaff keeps it, marked retired and no longer shown,
+and never trusts it for this market again. A file the old key signs is then refused as an
+outdated copy: `<file> is signed with key <key id>, which this source retired on <YYYY-MM-DD
+HH:MM UTC>; the host is serving an outdated <file>. The last good listing is kept.` If the
+market lists a retired key again, it is a new proposal, emailed and confirmed like any other.
+There is no action to decline a key: if you do not trust it, leave it unconfirmed, and remove the
+source once the market has finished the rotation.
+
+After a rotation, the first update of each plugin from the market is signed with another key than
+the installed version. The plugin's page says that its signer changed, and the update waits for a
+SuperAdmin's review even on a source that [updates automatically](#update-policy).
+
+**A market that lost its key** cannot announce a new one: nothing can endorse it. Its operator
+publishes the market again with a new key and tells you through their own channel; the source then
+fails with `market_signature_invalid`, whose message adds: `If the market replaced its key and you
+never saw a 'New key' notice, ask its operator for the new fingerprint; you will have to remove and
+re-add the source.` (shown only for a key the source never pinned, never had proposed and never
+retired). Remove the source and add it again, comparing the new fingerprint. That resets
+the source's replay baseline ([Accepted
+risks](../explanation/accepted-risks.md#a-lost-market-key-means-adding-the-source-again)), and the
+plugins installed from the old source stay installed but can no longer be updated from the market
+([The source a plugin is bound to](#the-source-a-plugin-is-bound-to)): to update one, delete it
+permanently and install it again from the new source.
 
 ## Browse the Store
 
@@ -448,8 +563,8 @@ risks](../explanation/accepted-risks.md#automatic-updates-trust-the-markets-key)
 
 ## Remove it
 
-Removing a source deletes it, its pinned key, its listing and the images no other source's
-listing uses. Plugins already installed from it stay installed and keep running; they still show
+Removing a source deletes it, its pinned and proposed keys, its read token, its listing and the
+images no other source's listing uses. Plugins already installed from it stay installed and keep running; they still show
 the source's address, marked as removed, and get no more updates ([The source a plugin is bound
 to](#the-source-a-plugin-is-bound-to)). A
 package from the source still waiting for review can no longer be approved
@@ -467,7 +582,9 @@ listing after a sync ([Browse the Store](#browse-the-store)), and one package fo
 update from the Store. It fetches only from addresses on the public internet: an address that resolves to a
 loopback, private or link-local network is refused, as is plain HTTP. It follows no redirect,
 refuses a compressed answer, and uses no proxy from its environment, so a deployment that reaches
-the internet only through a proxy cannot use markets yet.
+the internet only through a proxy cannot use markets yet. For a source with a read token, every
+one of these requests carries it, and only these ([Private
+markets](../reference/market-protocol.md#private-markets)).
 
 Each file has a size cap ([Layout](../reference/market-protocol.md#layout)) and 20 seconds from
 looking up the host to its last byte, and reading the files for a check or sync has 45 seconds in

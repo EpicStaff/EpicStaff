@@ -182,6 +182,18 @@ class MarketFolder:
         self.write("index.json", raw)
         self.write("index.json.minisig", signature.encode("utf-8"))
 
+    def rotate_key(self, new_secret_key: SecretKey) -> None:
+        """Announce `new_secret_key` as the market's next key, as `market rotate-key` does:
+        market.json lists the current key as retiring and the new one as active, signed with the
+        current key, which keeps signing until `finish_rotation`."""
+        market_folder.rotate_key(self.directory, self.secret_key, new_secret_key.public_key)
+
+    def finish_rotation(self, new_secret_key: SecretKey) -> None:
+        """Finish the rotation as `market finish-rotation` does: packages, index, revocations and
+        market.json re-signed with `new_secret_key`, which signs from now on."""
+        market_folder.finish_rotation(self.directory, new_secret_key)
+        self.secret_key = new_secret_key
+
     def read(self, name: str) -> bytes:
         return (self.directory / name).read_bytes()
 
@@ -193,12 +205,20 @@ class MarketServer:
     """Serves a market folder at `MARKET_URL` as a static host would, and records each request.
 
     `answers` replaces what one file name answers with: an `httpx.Response`, or a callable
-    taking the request.
+    taking the request. With a `read_token` it is a private market's host: every request
+    without `Authorization: Bearer <read_token>` is answered 401, except for paths starting
+    with one of `open_paths` (`("packages/weather/media/",)` serves that plugin's images to
+    anyone, as a host exempting images does).
     """
 
-    def __init__(self, folder: MarketFolder, base_url: str = MARKET_URL):
+    def __init__(
+        self, folder: MarketFolder, base_url: str = MARKET_URL, read_token: str | None = None,
+        open_paths: tuple[str, ...] = (),
+    ):
         self.folder = folder
         self.base_url = base_url
+        self.read_token = read_token
+        self.open_paths = open_paths
         self.answers: dict[str, object] = {}
         self.requests: list[httpx.Request] = []
 
@@ -208,6 +228,12 @@ class MarketServer:
         if not url.startswith(self.base_url):
             return httpx.Response(404)
         name = url.removeprefix(self.base_url)
+        if (
+            self.read_token is not None
+            and request.headers.get("authorization") != f"Bearer {self.read_token}"
+            and not name.startswith(self.open_paths)
+        ):
+            return httpx.Response(401)
         answer = self.answers.get(name)
         if callable(answer):
             return answer(request)

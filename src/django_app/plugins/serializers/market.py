@@ -13,6 +13,7 @@ from epicstaff_plugin.signing import PublicKey, SignatureFormatError
 from pydantic import TypeAdapter, ValidationError
 from rest_framework import serializers
 
+from plugins.market.market_read_token import READ_TOKEN_RULE, ReadToken
 from plugins.market.market_sync_schedule import LOST_SYNC_AFTER
 from plugins.models import (
     MarketFailureCode,
@@ -24,8 +25,38 @@ from plugins.models.market import MAX_STORED_SKIPPED_ENTRIES
 from plugins.serializers.common import UserRefSerializer
 
 
+class ReadTokenField(serializers.CharField):
+    """A private market's read token, accepted as a `ReadToken`; never written back.
+
+    Every refusal has a fixed message, so the value given is never echoed in an error.
+    """
+
+    default_error_messages = {"invalid_token": READ_TOKEN_RULE}
+
+    def __init__(self, **kwargs):
+        super().__init__(write_only=True, style={"input_type": "password"}, **kwargs)
+
+    def to_internal_value(self, data) -> ReadToken:
+        try:
+            return ReadToken(super().to_internal_value(data))
+        except ValueError:
+            self.fail("invalid_token")
+
+
 class MarketPreviewRequestSerializer(serializers.Serializer):
     url = serializers.CharField(help_text="The market's address; `https://` only.")
+    read_token = ReadTokenField(
+        required=False,
+        help_text="A private market's read token; sent with the request, never stored. "
+        + READ_TOKEN_RULE,
+    )
+
+
+def _public_key(value: str) -> PublicKey:
+    try:
+        return PublicKey.from_text(value)
+    except SignatureFormatError as error:
+        raise serializers.ValidationError(f"Not a minisign public key: {error}.") from None
 
 
 class MarketSourceCreateSerializer(serializers.Serializer):
@@ -33,12 +64,30 @@ class MarketSourceCreateSerializer(serializers.Serializer):
     public_key = serializers.RegexField(
         PUBLIC_KEY_PATTERN, help_text="The minisign public key the preview showed, unchanged."
     )
+    read_token = ReadTokenField(
+        required=False,
+        help_text="A private market's read token; stored encrypted and sent with every request "
+        "to the market. " + READ_TOKEN_RULE,
+    )
 
     def validate_public_key(self, value: str) -> PublicKey:
-        try:
-            return PublicKey.from_text(value)
-        except SignatureFormatError as error:
-            raise serializers.ValidationError(f"Not a minisign public key: {error}.") from None
+        return _public_key(value)
+
+
+class MarketReadTokenSerializer(serializers.Serializer):
+    read_token = ReadTokenField(
+        help_text="The market's read token, replacing any stored. " + READ_TOKEN_RULE
+    )
+
+
+class MarketKeyConfirmSerializer(serializers.Serializer):
+    public_key = serializers.RegexField(
+        PUBLIC_KEY_PATTERN,
+        help_text="The proposed key's minisign public key, as `proposed_keys` shows it.",
+    )
+
+    def validate_public_key(self, value: str) -> PublicKey:
+        return _public_key(value)
 
 
 class MarketSigningKeySerializer(serializers.Serializer):
@@ -54,6 +103,22 @@ class MarketSigningKeySerializer(serializers.Serializer):
         return key.to_text()
 
 
+class MarketListedKeySerializer(serializers.Serializer):
+    """A key market.json lists (`MarketSigningKey`), with its fingerprint."""
+
+    key_id = serializers.CharField()
+    public_key = serializers.CharField()
+    fingerprint = serializers.SerializerMethodField()
+    status = serializers.ChoiceField(
+        choices=["active", "retiring"],
+        help_text="`retiring`: the key the market is replacing, which signs until its rotation "
+        "finishes; `active`: the market's current key.",
+    )
+
+    def get_fingerprint(self, key) -> str:
+        return key.parsed_public_key.fingerprint
+
+
 class MarketPreviewSerializer(serializers.Serializer):
     """A `MarketPreview`."""
 
@@ -66,12 +131,43 @@ class MarketPreviewSerializer(serializers.Serializer):
     signing_key = MarketSigningKeySerializer(
         help_text="The key that signed market.json; adding the source pins it."
     )
+    signing_keys = MarketListedKeySerializer(
+        source="market.signing_keys",
+        many=True,
+        help_text="Every key market.json lists. Adding the source records each one other than "
+        "`signing_key` as proposed, for a Superadmin to confirm.",
+    )
 
 
 class MarketPinnedKeySerializer(serializers.Serializer):
+    """A pinned `MarketSourceKey`, loaded with its source (`with_admin_details`)."""
+
     key_id = serializers.CharField()
     fingerprint = serializers.SerializerMethodField()
     pinned_at = serializers.DateTimeField()
+    market_status = serializers.SerializerMethodField(
+        help_text="What the source's stored market.json says of the key: `active`, `retiring` "
+        "(the market is replacing it), or null when it no longer lists it (until a sync retires "
+        "it)."
+    )
+
+    def get_fingerprint(self, key) -> str:
+        return PublicKey.from_text(key.public_key).fingerprint
+
+    def get_market_status(self, key) -> str | None:
+        return key.source.listed_key_status(key.public_key)
+
+
+class MarketProposedKeySerializer(serializers.Serializer):
+    """A `proposed` `MarketSourceKey`: listed by the market, not trusted until confirmed."""
+
+    key_id = serializers.CharField()
+    public_key = serializers.CharField(help_text="Echo it to confirm the key.")
+    fingerprint = serializers.SerializerMethodField()
+    proposed_at = serializers.DateTimeField()
+    endorsed_by_key_id = serializers.CharField(
+        help_text="The pinned key that signed the market.json announcing this key."
+    )
 
     def get_fingerprint(self, key) -> str:
         return PublicKey.from_text(key.public_key).fingerprint
@@ -169,6 +265,16 @@ class MarketSourceSyncSerializer(serializers.Serializer):
         return source.index_expired(timezone.now())
 
 
+class MarketSourceReadTokenSerializer(serializers.Serializer):
+    """Whether a source has a read token: never the token or its ciphertext."""
+
+    configured = serializers.BooleanField(source="read_token_configured")
+    tail = serializers.CharField(
+        source="read_token_tail", allow_null=True, help_text="The token's last 4 characters."
+    )
+    set_at = serializers.DateTimeField(source="read_token_set_at", allow_null=True)
+
+
 class MarketSourceSerializer(serializers.Serializer):
     """A source loaded with `MarketSource.objects.with_admin_details()`."""
 
@@ -177,7 +283,19 @@ class MarketSourceSerializer(serializers.Serializer):
     name = serializers.CharField()
     description = serializers.CharField(allow_null=True)
     homepage = serializers.CharField(allow_null=True)
+    access = serializers.ChoiceField(
+        choices=["public", "token"],
+        help_text="What the source's stored market.json says: `token`, the market needs a read "
+        "token.",
+    )
+    read_token = MarketSourceReadTokenSerializer(source="*")
     pinned_keys = MarketPinnedKeySerializer(source="pinned_key_list", many=True)
+    proposed_keys = MarketProposedKeySerializer(
+        source="proposed_key_list",
+        many=True,
+        help_text="Keys the market lists that the source does not trust yet; each waits for a "
+        "Superadmin's confirmation.",
+    )
     sync = MarketSourceSyncSerializer(source="*")
     listing_count = serializers.IntegerField(
         help_text="How many of the source's plugins the store shows: listed, with a stable version."

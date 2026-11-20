@@ -11,6 +11,12 @@ publication, to the file's sequence and SHA-256:
 
 so a signature cannot be moved onto another kind of file or another publication.
 
+Every file is signed with a key `market.json` lists, active or retiring, and `market.json`'s own
+signer must be listed in the `market.json` it signs. A market rotating its key lists the old key
+as `retiring`, still signing, and the new one as `active`; once the rotation finishes, the new key
+signs and the old one leaves `market.json`. So a reader that trusts a key and reads a
+`market.json` signed with it always ends up trusting a key that file lists.
+
 `read_market_file` is the only check of these signatures; EpicStaff and `epicstaff-plugin market`
 both use it. It verifies before it parses: the signature and its trusted comment are checked
 against the raw bytes first, and only bytes signed by a trusted key are decoded as JSON. Rules that
@@ -674,8 +680,9 @@ def read_market_file(
     In this order: the size cap; the signature file's form; a trusted key with the signature's key
     id (`unknown_key` otherwise); both signatures over `raw`; the trusted comment's form and, for
     `index` and `revocations`, its SHA-256 against `raw`; only then the JSON and the protocol
-    rules, the document's `protocol` (`unsupported_protocol`) first; last, the comment's sequence
-    against the document's.
+    rules, the document's `protocol` (`unsupported_protocol`) first; then the comment's sequence
+    against the document's; last, for `market`, that the signing key is one the document lists, in
+    any status (`signature_invalid` otherwise).
 
     `market` and `revocations` are read whole or refused. An `index` plugin or version entry that
     breaks a rule is left out of the document and listed in `skipped_entries`; a plugin with no
@@ -703,6 +710,12 @@ def read_market_file(
     comment = _verified_comment(kind, raw, signature, public_key)
     document, skipped = _read_document(kind, raw)
     _check_sequence(kind, comment, document, key_id)
+    if isinstance(document, MarketDocument) and document.listed_key(public_key) is None:
+        raise MarketFileError(
+            "signature_invalid",
+            f"market.json is signed with key {key_id}, which it does not list as a signing key",
+            key_id=key_id,
+        )
     return Verified(
         document=document,
         signed_by=public_key,
@@ -714,7 +727,10 @@ def read_market_file(
 
 
 def read_market_self_signed(raw: bytes, signature_text: str | bytes) -> Verified[MarketDocument]:
-    """Read a `market.json` that verifies with an active key it lists itself.
+    """Read a `market.json` that verifies with a key it lists itself, active or retiring.
+
+    A market rotating its key signs `market.json` with the retiring key until the rotation
+    finishes, so a retiring signer is accepted.
 
     This shows only that the file is consistent with itself, not who wrote it: anyone can sign
     a `market.json` listing their own key. Use it to show a market's name and key before a
@@ -723,20 +739,22 @@ def read_market_self_signed(raw: bytes, signature_text: str | bytes) -> Verified
     Raises:
         MarketFileError: The file is invalid or of another market protocol
             (`unsupported_protocol`, found before the signature is checked: this read trusts no
-            key yet), or its signature is malformed, by a key the file does not list as active
+            key yet), or its signature is malformed, by a key the file does not list
             (`unknown_key`), or does not verify.
     """
     _check_size("market", raw)
     signature = _parse_signature("market", signature_text)
     document = cast(MarketDocument, validate_market_document("market", raw))
     key_id = signature.display_key_id
-    public_key = document.active_key(key_id)
-    if public_key is None:
+    # Key ids are distinct within one market.json, so at most one entry has this one.
+    listed = next((key for key in document.signing_keys if key.key_id == key_id), None)
+    if listed is None:
         raise MarketFileError(
             "unknown_key",
-            f"market.json is signed with key {key_id}, which it does not list as an active key",
+            f"market.json is signed with key {key_id}, which it does not list",
             key_id=key_id,
         )
+    public_key = listed.parsed_public_key
     _verified_comment("market", raw, signature, public_key)
     return Verified(document=document, signed_by=public_key, sha256=hashlib.sha256(raw).hexdigest())
 

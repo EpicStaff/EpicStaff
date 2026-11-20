@@ -265,6 +265,48 @@ def test_the_active_key_is_found_by_key_id_and_not_when_retiring():
     assert document.active_key(retiring.public_key.display_id) is None
 
 
+def _market_listing(*entries):
+    return MarketDocument.model_validate(
+        {
+            **MARKET,
+            "signing_keys": [
+                {"key_id": key.public_key.display_id, "public_key": key.public_key.to_text(), "status": status}
+                for key, status in entries
+            ],
+        }
+    )
+
+
+@pytest.mark.parametrize("status", ["active", "retiring"])
+def test_a_listed_key_is_found_in_any_status(status):
+    other = generate_secret_key()
+    document = _market_listing((other, "active"), (KEY, status))
+
+    listed = document.listed_key(KEY.public_key)
+
+    assert (listed.public_key, listed.status) == (KEY.public_key.to_text(), status)
+
+
+def test_a_key_sharing_a_listed_key_s_id_is_not_listed():
+    same_id = SecretKey(key_id=KEY.key_id, seed=generate_secret_key().seed).public_key
+
+    assert MarketDocument.model_validate(MARKET).listed_key(same_id) is None
+
+
+def test_a_key_the_market_does_not_list_is_not_found():
+    assert MarketDocument.model_validate(MARKET).listed_key(generate_secret_key().public_key) is None
+
+
+@pytest.mark.parametrize(
+    ("statuses", "rotating"),
+    [(["active"], False), (["active", "active"], False), (["retiring", "active"], True)],
+)
+def test_a_market_is_rotating_while_it_lists_a_retiring_key(statuses, rotating):
+    keys = [KEY, generate_secret_key()][: len(statuses)]
+
+    assert _market_listing(*zip(keys, statuses, strict=True)).rotating is rotating
+
+
 def test_another_key_with_the_listed_key_s_id_is_not_the_active_key():
     same_id = SecretKey(key_id=KEY.key_id, seed=generate_secret_key().seed).public_key
     document = MarketDocument.model_validate(MARKET)
