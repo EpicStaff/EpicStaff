@@ -4,6 +4,7 @@ from django.conf import settings
 from django.db import models
 from django.db.models import BooleanField, Count, Exists, ExpressionWrapper, OuterRef, Prefetch, Q
 from epicstaff_plugin.contracts.manifest import PluginManifest
+from epicstaff_plugin.contracts.market import SOURCE_VISIBILITIES
 
 from plugins.models.enums import GrantState, PluginState, ReviewState, SignatureStatus, Trust
 
@@ -13,6 +14,7 @@ PACKAGE_DETAIL_FIELDS = ("icon_bytes", "manifest")
 MARKET_SOURCE_DETAIL_FIELDS = ("market_document", "skipped_entries", "revocations")
 # The longest market base URL (`MarketUrl`), kept with a package and a plugin.
 MAX_MARKET_SOURCE_URL_LENGTH = 2048
+SOURCE_VISIBILITY_CHOICES = [(visibility, visibility) for visibility in SOURCE_VISIBILITIES]
 
 
 def market_source_url_with_source() -> Q:
@@ -222,6 +224,13 @@ class PluginPackage(models.Model):
     )
     market_source_url = models.CharField(
         max_length=MAX_MARKET_SOURCE_URL_LENGTH, null=True, blank=True
+    )
+    # Whether the repository the version was built from could be read by anyone, as the
+    # market's listing said when the install began (by hand or by an automatic update):
+    # `private` means the source link cannot be checked, and the market's review is what
+    # the reviewer trusts. None for an upload, and for a listing that does not say.
+    market_source_visibility = models.CharField(
+        max_length=16, choices=SOURCE_VISIBILITY_CHOICES, null=True, blank=True
     )
     review_state = models.CharField(
         max_length=16, choices=ReviewState.choices, default=ReviewState.PENDING

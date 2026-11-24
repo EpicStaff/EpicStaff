@@ -144,6 +144,8 @@ MARKET_ACCESS_VALUES: tuple[str, ...] = get_args(MarketAccess)
 Channel = Literal["stable", "beta"]
 CHANNELS: tuple[str, ...] = get_args(Channel)
 ReviewMode = Literal["automatic", "human"]
+SourceVisibility = Literal["public", "private"]
+SOURCE_VISIBILITIES: tuple[str, ...] = get_args(SourceVisibility)
 ALL_VERSIONS = "*"
 MediaKind = Literal["icon", "screenshot"]
 
@@ -484,6 +486,16 @@ class VersionSource(_MarketPart):
         | None
     ) = None
     tag_signed_by: ShortText | None = None
+    visibility: SourceVisibility | None = Field(
+        default=None,
+        # Absent means unknown, so a dump leaves it out rather than writing `null`.
+        exclude_if=lambda visibility: visibility is None,
+        description=(
+            "What the Git host reported when the market built the version: `public`, anyone "
+            "can read the repository; `private`, the source cannot be checked by a reader of the "
+            "index, who trusts the market's review instead. Absent: unknown."
+        ),
+    )
 
 
 class Deprecation(_MarketPart):

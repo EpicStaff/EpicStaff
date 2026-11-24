@@ -145,6 +145,37 @@ def test_a_field_this_version_does_not_know_is_ignored(document, model):
     model.model_validate(document)
 
 
+SOURCE = {"repository": "https://git.example.com/acme/weather", "commit": "a" * 40}
+
+
+@pytest.mark.parametrize(
+    ("source", "visibility"),
+    [
+        ({**SOURCE, "visibility": "private"}, "private"),
+        ({**SOURCE, "visibility": "public"}, "public"),
+        (SOURCE, None),
+    ],
+    ids=["private", "public", "absent"],
+)
+def test_a_source_s_visibility_is_public_private_or_absent(source, visibility):
+    index = MarketIndex.model_validate(_index_with_version(source=source))
+
+    assert index.plugins[0].versions[0].source.visibility == visibility
+
+
+@pytest.mark.parametrize("visibility", ["internal", "Private", "", 1])
+def test_any_other_source_visibility_is_refused(visibility):
+    document = _index_with_version(source={**SOURCE, "visibility": visibility})
+
+    assert _refused(MarketIndex, document) == ["plugins.0.versions.0.source.visibility"]
+
+
+def test_a_dumped_source_leaves_out_an_unknown_visibility_rather_than_writing_null():
+    index = MarketIndex.model_validate(_index_with_version(source=SOURCE))
+
+    assert "visibility" not in index.plugins[0].versions[0].source.model_dump(mode="json")
+
+
 @pytest.mark.parametrize(
     ("timestamp", "accepted"),
     [

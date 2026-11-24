@@ -13,6 +13,7 @@ import { PermissionsService } from '../../../../services/auth/permissions.servic
 import { MarketScreenshotsComponent } from '../../components/market-screenshots/market-screenshots.component';
 import { PluginBadgeComponent } from '../../components/plugin-badge/plugin-badge.component';
 import { PluginIconComponent } from '../../components/plugin-icon/plugin-icon.component';
+import { PluginSourceNotPublicComponent } from '../../components/plugin-source-not-public/plugin-source-not-public.component';
 import { PluginStoreAccessFactsComponent } from '../../components/plugin-store-access-facts/plugin-store-access-facts.component';
 import { PluginStoreInstallActionComponent } from '../../components/plugin-store-install-action/plugin-store-install-action.component';
 import { PluginStoreInstallFeedbackComponent } from '../../components/plugin-store-install-feedback/plugin-store-install-feedback.component';
@@ -76,6 +77,7 @@ interface ShownVersion {
         MatTooltip,
         PluginBadgeComponent,
         PluginIconComponent,
+        PluginSourceNotPublicComponent,
         PluginStoreAccessFactsComponent,
         PluginStoreInstallActionComponent,
         PluginStoreInstallFeedbackComponent,

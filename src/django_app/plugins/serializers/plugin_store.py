@@ -6,7 +6,7 @@ the client shows plain fields as text and renders Markdown with its own sanitize
 
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema_field
-from epicstaff_plugin.contracts.market import SLUG_PATTERN
+from epicstaff_plugin.contracts.market import SLUG_PATTERN, SOURCE_VISIBILITIES
 from rest_framework import serializers
 
 from plugins.access.organization_plugin_state import OrganizationStatus
@@ -258,6 +258,13 @@ class StoreBuildSourceSerializer(serializers.Serializer):
     commit = serializers.CharField()
     tag = serializers.CharField(allow_null=True)
     tag_signed_by = serializers.CharField(allow_null=True)
+    visibility = serializers.ChoiceField(
+        choices=SOURCE_VISIBILITIES,
+        allow_null=True,
+        help_text="What the Git host reported when the market built the version. `private`: the "
+        "source link cannot be checked, the market's review is what is trusted. Null when the "
+        "listing does not say.",
+    )
 
 
 class StoreRevocationSerializer(serializers.Serializer):

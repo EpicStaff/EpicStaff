@@ -252,6 +252,31 @@ describe('PluginReviewPanelComponent', () => {
             expect(sectionElement('Signature')!.querySelector('b')).toBeNull();
         });
 
+        it('labels a version built from a private repository "Source not public", saying what the reader trusts', () => {
+            render(
+                buildPackageReview({ market_source: buildPluginMarketSourceRef(), market_source_visibility: 'private' })
+            );
+
+            expect(signatureFacts()).toContain(
+                'Source: Acme market · https://market.acme.example/ Source not public ' +
+                    "This market's review is what you are trusting; the source link can't be checked."
+            );
+        });
+
+        it.each<[string, PackageReview['market_source_visibility']]>([
+            ['a public repository', 'public'],
+            ['a market that does not say', null],
+        ])('shows no label for %s', (_case, visibility) => {
+            render(
+                buildPackageReview({
+                    market_source: buildPluginMarketSourceRef(),
+                    market_source_visibility: visibility,
+                })
+            );
+
+            expect(signatureFacts()).toContain('Source: Acme market · https://market.acme.example/');
+        });
+
         it('names no source for an uploaded package', () => {
             render(buildPackageReview({ market_source: null }));
 

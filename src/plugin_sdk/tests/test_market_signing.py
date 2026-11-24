@@ -749,6 +749,31 @@ def test_one_unreadable_version_is_skipped_and_its_plugin_kept_with_the_others(u
     assert _locations(skipped.problems)[0].startswith("index.plugins[0].versions[1]")
 
 
+SOURCE = {"repository": "https://git.example.com/acme/weather", "commit": "a" * 40}
+
+
+def test_a_version_with_a_source_visibility_this_epicstaff_does_not_know_is_skipped(market_key):
+    raw = _listing(
+        _plugin(
+            "weather",
+            _version("0.3.0", source={**SOURCE, "visibility": "private"}),
+            _version("0.2.0", source={**SOURCE, "visibility": "internal"}),
+            _version("0.1.0", source=SOURCE),
+        )
+    )
+
+    verified = _read_index_signed_by_hand(raw, market_key)
+
+    [weather] = verified.document.plugins
+    assert [(entry.version, entry.source.visibility) for entry in weather.versions] == [
+        ("0.3.0", "private"),
+        ("0.1.0", None),
+    ]
+    [skipped] = verified.skipped_entries
+    assert (skipped.plugin_id, skipped.version, skipped.whole_plugin) == ("weather", "0.2.0", False)
+    assert _locations(skipped.problems) == ["index.plugins[0].versions[1].source.visibility"]
+
+
 ICON = {"path": "packages/weather/media/icon.svg", "sha256": "b" * 64, "size": 100}
 
 

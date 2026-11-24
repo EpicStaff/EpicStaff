@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from epicstaff_plugin.contracts.manifest import PluginManifest
+from epicstaff_plugin.contracts.market import SourceVisibility
 from epicstaff_plugin.signing import PublicKey, SignatureVerdict, TrustedKey
 
 from plugins.exceptions import (
@@ -38,7 +39,8 @@ class MarketRelease:
     """One version of a plugin as a source's stored listing described it when the install began.
 
     Frozen at the click, so a sync running during the download cannot change what the package
-    is checked against.
+    is checked against. `source_visibility` is what the market reported about the repository
+    the version was built from (`public` or `private`); None when the listing does not say.
     """
 
     source_id: int
@@ -50,6 +52,7 @@ class MarketRelease:
     sha256: str
     size: int
     index_sequence: int | None
+    source_visibility: SourceVisibility | None
 
 
 @dataclass(frozen=True)
@@ -347,10 +350,16 @@ class PackageProvenance:
     def package_fields(self) -> dict:
         """The `PluginPackage` columns that record where the package came from."""
         if self.market is None:
-            return {"market_source_id": None, "market_source_url": None}
+            return {
+                "market_source_id": None,
+                "market_source_url": None,
+                "market_source_visibility": None,
+            }
+        release = self.market.release
         return {
             "market_source_id": self.market.source_id,
             "market_source_url": self.market.source_url,
+            "market_source_visibility": release.source_visibility if release is not None else None,
         }
 
     @property

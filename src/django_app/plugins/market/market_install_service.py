@@ -276,6 +276,7 @@ def _resolve_release(source: MarketSource, plugin_identifier: str, version: str)
         sha256=entry.package.sha256,
         size=entry.package.size,
         index_sequence=source.index_sequence,
+        source_visibility=entry.source.visibility if entry.source is not None else None,
     )
 
 

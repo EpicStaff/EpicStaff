@@ -16,11 +16,12 @@ import {
     PluginReviewDialogResult,
 } from '../../components/plugin-review-dialog/plugin-review-dialog.component';
 import { PluginStoreAddDialogData } from '../../components/plugin-store-add-dialog/plugin-store-add-dialog.component';
-import { PluginStoreOrganization, PluginStorePlugin } from '../../models/plugin-store.model';
+import { PluginStoreBuildSource, PluginStoreOrganization, PluginStorePlugin } from '../../models/plugin-store.model';
 import { AvailablePluginsStorageService } from '../../services/available-plugins-storage.service';
 import { PluginDialogsService } from '../../services/plugin-dialogs.service';
 import { buildPackageReview } from '../../testing/plugin-fixtures';
 import {
+    buildStoreBuildSource,
     buildStoreInstalled,
     buildStoreOrganization,
     buildStorePlugin,
@@ -269,6 +270,46 @@ describe('PluginStorePluginPageComponent', () => {
             'Review: Reviewed by a person on Nov 2, 2026',
             'Built from: https://git.acme.example/weather · commit 0123456789abcdef0123456789abcdef01234567 · tag v1.2.0 signed by Acme release key',
         ]);
+    });
+
+    describe('a release built from a private repository', () => {
+        const SOURCE_NOT_PUBLIC =
+            "Source not public This market's review is what you are trusting; the source link can't be checked.";
+
+        function renderBuiltFrom(buildSource: PluginStoreBuildSource): Promise<void> {
+            return render(buildStorePlugin({ release: buildStoreRelease({ build_source: buildSource }) }));
+        }
+
+        function builtFrom(): string {
+            return facts('Checks and review').find((fact) => fact.startsWith('Built from:'))!;
+        }
+
+        it('is labelled "Source not public" under where it was built from, saying what the reader trusts', async () => {
+            await renderBuiltFrom(buildStoreBuildSource({ visibility: 'private' }));
+
+            expect(builtFrom()).toBe(
+                'Built from: https://git.acme.example/weather · commit 0123456789abcdef0123456789abcdef01234567 · ' +
+                    `tag v1.2.0 signed by Acme release key ${SOURCE_NOT_PUBLIC}`
+            );
+        });
+
+        /** As an older market lists it, with no `visibility` at all. */
+        function withoutVisibility(): PluginStoreBuildSource {
+            const buildSource = buildStoreBuildSource();
+            delete buildSource.visibility;
+            return buildSource;
+        }
+
+        it.each<[string, PluginStoreBuildSource]>([
+            ['a public repository', buildStoreBuildSource({ visibility: 'public' })],
+            ['a market that says null', buildStoreBuildSource({ visibility: null })],
+            ['a market that omits it', withoutVisibility()],
+        ])('shows no label for %s', async (_case, buildSource) => {
+            await renderBuiltFrom(buildSource);
+
+            expect(builtFrom()).not.toContain('Source not public');
+            expect(builtFrom()).not.toContain("can't be checked");
+        });
     });
 
     it('lists the stable versions newest first, revoked ones marked, each changelog collapsed', async () => {

@@ -3,6 +3,7 @@ import base64
 from django.db.models import Count
 from drf_spectacular.utils import extend_schema_field
 from epicstaff_plugin.contracts.manifest import PluginManifest
+from epicstaff_plugin.contracts.market import SOURCE_VISIBILITIES
 from epicstaff_plugin.contracts.versions import is_newer
 from epicstaff_plugin.package_layout import NAVIGATION_ICONS_DIRECTORY
 from rest_framework import serializers
@@ -141,6 +142,14 @@ class PackageReviewSerializer(serializers.ModelSerializer):
     signature = serializers.CharField(source="signature_status")
     signer = serializers.SerializerMethodField()
     market_source = serializers.SerializerMethodField()
+    market_source_visibility = serializers.ChoiceField(
+        choices=SOURCE_VISIBILITIES,
+        allow_null=True,
+        help_text="Whether the repository the market built the package from is public or "
+        "private, as its listing said when the install began (by hand or by an automatic "
+        "update). `private`: the source link cannot be checked, the market's review is what "
+        "is trusted. Null for an upload, and when the listing does not say.",
+    )
     uploaded_by = UserRefSerializer(allow_null=True)
     approved_by = UserRefSerializer(allow_null=True)
     is_upgrade = serializers.SerializerMethodField()
@@ -172,6 +181,7 @@ class PackageReviewSerializer(serializers.ModelSerializer):
             "signature",
             "signer",
             "market_source",
+            "market_source_visibility",
             "review_state",
             "sha256",
             "size",

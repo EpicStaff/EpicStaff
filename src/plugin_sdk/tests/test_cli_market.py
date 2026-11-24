@@ -235,6 +235,11 @@ def test_a_key_that_is_not_the_market_s_writes_nothing(market, package, tmp_path
     [
         (["--commit", COMMIT], "a commit needs the repository it is in"),
         (["--repository", "https://github.com/acme/weather", "--tag", "v1"], "a tag needs the commit it names"),
+        (
+            ["--repository", "https://github.com/acme/weather", "--source-visibility", "private"],
+            "a source visibility needs the commit it describes",
+        ),
+        (["--source-visibility", "public"], "a source visibility needs the commit it describes"),
     ],
 )
 def test_source_options_that_do_not_go_together_are_usage_errors(market, package, market_key, options, message, capsys):
@@ -243,6 +248,33 @@ def test_source_options_that_do_not_go_together_are_usage_errors(market, package
     assert _add(market, package, market_key[0], *options) == 2
 
     assert message in capsys.readouterr().err
+    assert _snapshot(market) == before
+
+
+@pytest.mark.parametrize("visibility", ["private", "public"])
+def test_add_labels_the_source_with_its_visibility_and_check_passes(market, package, market_key, visibility, capsys):
+    options = ["--repository", "https://github.com/acme/weather", "--commit", COMMIT, "--source-visibility", visibility]
+
+    assert _add(market, package, market_key[0], *options) == 0
+
+    assert _index(market)["plugins"][0]["versions"][0]["source"] == {
+        "repository": "https://github.com/acme/weather",
+        "commit": COMMIT,
+        "visibility": visibility,
+    }
+    capsys.readouterr()
+    assert main(["market", "check", str(market)]) == 0
+    assert capsys.readouterr().out.startswith("valid: ")
+
+
+def test_a_source_visibility_other_than_public_or_private_is_refused_by_the_parser(market, package, market_key, capsys):
+    options = ["--repository", "https://github.com/acme/weather", "--commit", COMMIT, "--source-visibility", "internal"]
+    before = _snapshot(market)
+
+    with pytest.raises(SystemExit) as exited:
+        _add(market, package, market_key[0], *options)
+
+    assert exited.value.code == 2
     assert _snapshot(market) == before
 
 

@@ -163,6 +163,50 @@ def test_a_sync_during_the_download_does_not_change_what_the_package_is_checked_
     ]["sha256"]
 
 
+WEATHER_REPOSITORY = "https://git.example/open-skies/weather"
+WEATHER_COMMIT = "0123456789abcdef0123456789abcdef01234567"
+
+
+@pytest.mark.parametrize("visibility", ["private", "public", None])
+def test_the_review_says_whether_the_listing_built_the_package_from_a_public_or_private_repository(
+    superadmin_client, market, source_id, visibility
+):
+    market.publish("weather", "0.1.0", repository=WEATHER_REPOSITORY, commit=WEATHER_COMMIT, visibility=visibility)
+    _sync(superadmin_client, source_id)
+
+    response = _install(superadmin_client, source_id)
+
+    assert response.status_code == 201
+    assert response.json()["market_source_visibility"] == visibility
+    assert PluginPackage.objects.get().market_source_visibility == visibility
+    review = superadmin_client.get(f"{PACKAGES_URL}{response.json()['id']}/review/").json()
+    assert review["market_source_visibility"] == visibility
+
+
+def test_the_visibility_is_the_one_listed_when_the_install_was_clicked(
+    superadmin_client, market, market_server, source_id
+):
+    market.publish("weather", "0.1.0", repository=WEATHER_REPOSITORY, commit=WEATHER_COMMIT, visibility="private")
+    _sync(superadmin_client, source_id)
+    package = market.read(WEATHER_PACKAGE)
+
+    def make_public_and_sync_then_answer(request):
+        def change(index):
+            index["plugins"][0]["versions"][0]["source"]["visibility"] = "public"
+
+        market.republish("index", change)
+        MarketSyncService().sync(MarketSource.objects.get(pk=source_id), actor=None)
+        return httpx.Response(200, content=package)
+
+    market_server.answers[WEATHER_PACKAGE] = make_public_and_sync_then_answer
+
+    response = _install(superadmin_client, source_id)
+
+    assert response.status_code == 201
+    assert MarketListing.objects.get().entry["versions"][0]["source"]["visibility"] == "public"
+    assert PluginPackage.objects.get().market_source_visibility == "private"
+
+
 # ---- trust comes from the source's pinned keys, and only for this install ----
 
 
@@ -179,7 +223,7 @@ def test_the_market_key_makes_only_the_install_trusted_not_an_upload_of_the_same
     ).json()
 
     assert (uploaded["trust"], uploaded["signature"]) == ("untrusted", "unknown_key")
-    assert uploaded["market_source"] is None
+    assert (uploaded["market_source"], uploaded["market_source_visibility"]) == (None, None)
     assert PluginPackage.objects.get(pk=uploaded["id"]).signer_public_key is None
 
 

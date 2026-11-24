@@ -677,6 +677,23 @@
           ],
           "default": null,
           "title": "Tag Signed By"
+        },
+        "visibility": {
+          "anyOf": [
+            {
+              "enum": [
+                "public",
+                "private"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What the Git host reported when the market built the version: `public`, anyone can read the repository; `private`, the source cannot be checked by a reader of the index, who trusts the market's review instead. Absent: unknown.",
+          "title": "Visibility"
         }
       },
       "required": [

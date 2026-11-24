@@ -701,6 +701,31 @@ def test_the_release_says_in_plain_words_what_installing_it_allows(member_client
     assert set(release) >= {"checks", "review", "build_source", "released_at"}
 
 
+WEATHER_REPOSITORY = "https://git.example/open-skies/weather"
+WEATHER_COMMIT = "0123456789abcdef0123456789abcdef01234567"
+
+
+@pytest.mark.parametrize("visibility", ["private", "public", None])
+def test_the_build_source_says_whether_the_repository_is_public_or_private_or_unknown(
+    member_client, superadmin_client, market, source_id, visibility
+):
+    market.publish("weather", repository=WEATHER_REPOSITORY, commit=WEATHER_COMMIT, visibility=visibility)
+    _sync(superadmin_client, source_id)
+    stored_source = MarketListing.objects.get().entry["versions"][0]["source"]
+    # The SDK writes no key at all for an unknown visibility, unlike `tag`, which it writes as null.
+    assert ("visibility" in stored_source) is (visibility is not None)
+
+    release = member_client.get(_page_url(source_id)).json()["release"]
+
+    assert release["build_source"] == {
+        "repository": WEATHER_REPOSITORY,
+        "commit": WEATHER_COMMIT,
+        "tag": None,
+        "tag_signed_by": None,
+        "visibility": visibility,
+    }
+
+
 def test_the_page_shows_only_the_screenshots_that_are_stored_in_the_market_s_order(
     member_client, weather_releases, market
 ):

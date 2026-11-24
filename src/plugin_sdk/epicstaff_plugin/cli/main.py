@@ -38,7 +38,7 @@ from epicstaff_plugin.cli.schema import schema
 from epicstaff_plugin.cli.sign import sign
 from epicstaff_plugin.cli.validate import validate
 from epicstaff_plugin.cli.verify import verify
-from epicstaff_plugin.contracts.market import CHANNELS, MARKET_ACCESS_VALUES
+from epicstaff_plugin.contracts.market import CHANNELS, MARKET_ACCESS_VALUES, SOURCE_VISIBILITIES
 from epicstaff_plugin.market_folder import (
     DEFAULT_VALID_FOR_DAYS,
     LISTING_FIELDS,
@@ -220,6 +220,11 @@ def _add_market_commands(commands: argparse._SubParsersAction) -> None:
         "--commit", help="the commit the package was built from (needs --repository)"
     )
     add_command.add_argument("--tag", help="the tag of that commit (needs --commit)")
+    add_command.add_argument(
+        "--source-visibility",
+        choices=SOURCE_VISIBILITIES,
+        help="whether the repository is public or private (needs --commit; default: not stated)",
+    )
     add_command.add_argument(
         "--valid-for-days",
         type=valid_for_days,
@@ -463,6 +468,7 @@ def _run_market(arguments: argparse.Namespace) -> int:
                 repository=arguments.repository,
                 commit=arguments.commit,
                 tag=arguments.tag,
+                source_visibility=arguments.source_visibility,
                 valid_for_days=arguments.valid_for_days,
             )
         case "listing":

@@ -254,6 +254,7 @@
                                             signed by {{ build.tag_signed_by }}
                                         }
                                     }
+                                    <app-plugin-source-not-public [visibility]="build.visibility" />
                                 } @else {
                                     Not reported
                                 }

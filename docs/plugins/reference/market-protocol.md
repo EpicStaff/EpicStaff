@@ -122,7 +122,8 @@ A version:
 | `channel` | no | `stable` (default) or `beta` |
 | `released_at` | yes | When it was published |
 | `package` | yes | `{path, sha256, size}`: where the `.esplugin` file is, and the SHA-256 and byte size it must have |
-| `source` | no | `{repository, commit, tag?, tag_signed_by?}`: the https repository and the commit (40 or 64 lower-case hexadecimal digits) it was built from |
+| `source` | no | `{repository, commit, tag?, tag_signed_by?, visibility?}`: the https repository and the commit (40 or 64 lower-case hexadecimal digits) it was built from |
+| `source.visibility` | no | `public` or `private`: what the Git host reported about the repository when the market built the version. Absent means unknown. A `private` source can't be checked by whoever reads the index, so the market's review is what they trust. Any other value makes the version unreadable, and EpicStaff leaves it out like any entry it cannot read |
 | `platform` | yes | Copied from the manifest |
 | `access`, `user_permissions`, `outbound_hosts`, `database` | `user_permissions` yes | Copied from the manifest, so EpicStaff can show what the plugin asks for before anyone downloads it. At most 100 `access` declarations, 6 `user_permissions` (one per action, as in the manifest) and 100 `outbound_hosts` (the manifest's own cap) |
 | `changelog` | no | Markdown, at most 20000 characters |

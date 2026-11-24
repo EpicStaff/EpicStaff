@@ -8,6 +8,13 @@ export type PluginTrust = 'trusted' | 'untrusted';
 
 export type PluginReviewState = 'pending' | 'approved' | 'rejected';
 
+/**
+ * Whether the repository a market built a release from was public, as the Git host said at build time. A `private`
+ * source link can't be checked by the reader: the market's review is what they trust. A field of this type is `null`
+ * when the market does not say (a release built from an address an admin registered).
+ */
+export type PluginSourceVisibility = 'public' | 'private';
+
 /** `uninstalling`: uninstalled, its data kept until `purge_after`; `purging`: being deleted. A deleted plugin is gone. */
 export type PluginState =
     | 'uploaded'
@@ -253,6 +260,8 @@ export interface PackageReview {
     approved_by: PluginUserRef | null;
     /** `null` for an uploaded package. */
     market_source: PluginMarketSourceRef | null;
+    /** The visibility of the repository the market built this version from; `null` for an upload or when not said. */
+    market_source_visibility: PluginSourceVisibility | null;
     is_upgrade: boolean;
     current_version: string | null;
     contents: PluginPackageContents;

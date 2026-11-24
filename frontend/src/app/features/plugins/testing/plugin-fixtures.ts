@@ -63,6 +63,7 @@ export function buildPackageReview(overrides: Partial<PackageReview> = {}): Pack
         approved_at: null,
         approved_by: null,
         market_source: null,
+        market_source_visibility: null,
         is_upgrade: false,
         current_version: null,
         contents: {

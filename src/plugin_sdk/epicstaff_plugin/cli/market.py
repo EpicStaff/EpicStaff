@@ -7,7 +7,12 @@ from pathlib import Path
 
 from epicstaff_plugin.cli.keys import read_secret_key
 from epicstaff_plugin.cli.output import EXIT_INVALID, EXIT_OK, UsageError, print_problems
-from epicstaff_plugin.contracts.market import Channel, MarketAccess, render_market_json_schemas
+from epicstaff_plugin.contracts.market import (
+    Channel,
+    MarketAccess,
+    SourceVisibility,
+    render_market_json_schemas,
+)
 from epicstaff_plugin.market_folder import (
     MAX_VALID_FOR_DAYS,
     ListingDetails,
@@ -70,6 +75,7 @@ def market_add(
     repository: str | None,
     commit: str | None,
     tag: str | None,
+    source_visibility: SourceVisibility | None,
     valid_for_days: int,
 ) -> int:
     if not package_path.is_file():
@@ -82,6 +88,7 @@ def market_add(
         repository=repository,
         commit=commit,
         tag=tag,
+        visibility=source_visibility,
         valid_for_days=valid_for_days,
     )
     try:

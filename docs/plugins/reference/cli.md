@@ -221,7 +221,7 @@ refuses is printed as `loc: message` lines, exit `1`, and nothing is written.
 
 ## `epicstaff-plugin market add`
 
-Usage: `epicstaff-plugin market add <directory> <package> --key <secret key> [--summary <text>] [--channel stable|beta] [--changelog <file>] [--repository <url>] [--commit <commit>] [--tag <tag>] [--valid-for-days <days>]`
+Usage: `epicstaff-plugin market add <directory> <package> --key <secret key> [--summary <text>] [--channel stable|beta] [--changelog <file>] [--repository <url>] [--commit <commit>] [--tag <tag>] [--source-visibility public|private] [--valid-for-days <days>]`
 
 | Argument | Meaning |
 |---|---|
@@ -234,6 +234,7 @@ Usage: `epicstaff-plugin market add <directory> <package> --key <secret key> [--
 | `--repository <url>` | The plugin's repository, an `https://` URL |
 | `--commit <commit>` | The commit the package was built from, 40 or 64 lower-case hexadecimal digits. Needs `--repository` (exit `2` otherwise); both become the version's `source` |
 | `--tag <tag>` | The tag of that commit. Needs `--commit` (exit `2` otherwise) |
+| `--source-visibility public` or `--source-visibility private` | Whether the repository is public or private, written as the source's `visibility`. Needs `--commit` (exit `2` otherwise). Left out, the visibility is unknown |
 | `--valid-for-days <days>` | Days until the index expires, 1–365. Default `30` |
 
 ```bash

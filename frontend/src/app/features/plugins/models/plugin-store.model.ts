@@ -1,4 +1,10 @@
-import { PluginAction, PluginGrantState, PluginGrantSuspensionCause, PluginState } from './plugin-admin.model';
+import {
+    PluginAction,
+    PluginGrantState,
+    PluginGrantSuspensionCause,
+    PluginSourceVisibility,
+    PluginState,
+} from './plugin-admin.model';
 
 /**
  * The Store's catalogue (`/api/plugin-store/`): every plugin the market sources list, as their last good sync stored
@@ -187,6 +193,8 @@ export interface PluginStoreBuildSource {
     commit: string;
     tag: string | null;
     tag_signed_by: string | null;
+    /** Absent or `null` when the market does not say, as for older markets. */
+    visibility?: PluginSourceVisibility | null;
 }
 
 /** Why the source pulled a version back, and what to install instead. */

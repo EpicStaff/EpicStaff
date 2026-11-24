@@ -1,4 +1,5 @@
 import {
+    PluginStoreBuildSource,
     PluginStoreFacets,
     PluginStoreInstalled,
     PluginStoreInstalledRelease,
@@ -51,6 +52,18 @@ export function buildStoreFacets(overrides: Partial<PluginStoreFacets> = {}): Pl
     };
 }
 
+/** The public repository and signed tag the Acme market built Weather 1.2.0 from. */
+export function buildStoreBuildSource(overrides: Partial<PluginStoreBuildSource> = {}): PluginStoreBuildSource {
+    return {
+        repository: 'https://git.acme.example/weather',
+        commit: '0123456789abcdef0123456789abcdef01234567',
+        tag: 'v1.2.0',
+        tag_signed_by: 'Acme release key',
+        visibility: 'public',
+        ...overrides,
+    };
+}
+
 /** What Weather 1.2.0 asks for, as the Acme market lists it. */
 export function buildStoreRelease(overrides: Partial<PluginStoreRelease> = {}): PluginStoreRelease {
     return {
@@ -73,12 +86,7 @@ export function buildStoreRelease(overrides: Partial<PluginStoreRelease> = {}): 
         warnings: [{ code: 'sandbox_code', message: 'Runs code in the sandbox.' }],
         checks: { passed: true },
         review: { mode: 'human', reviewed_at: '2026-11-02T10:00:00Z' },
-        build_source: {
-            repository: 'https://git.acme.example/weather',
-            commit: '0123456789abcdef0123456789abcdef01234567',
-            tag: 'v1.2.0',
-            tag_signed_by: 'Acme release key',
-        },
+        build_source: buildStoreBuildSource(),
         deprecated: null,
         revoked: false,
         ...overrides,

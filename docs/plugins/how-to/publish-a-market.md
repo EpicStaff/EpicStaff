@@ -68,7 +68,9 @@ fingerprint: SHA256:+lmGXuwD9D/dmLItAd1vobhZIHB4A68ekbPsZ2ukbk0
 `index.json` with what its manifest says (the platform versions, access, permissions, outbound
 hosts and database) and the copy's SHA-256 and size. The index's sequence goes up by one, it
 names the sequence of the folder's `revocations.json`, and it is valid for 30 more days
-(`--valid-for-days` changes that). Every option is in the
+(`--valid-for-days` changes that). When the repository is private, add
+`--source-visibility private`, so EpicStaff tells whoever installs the plugin that the source link
+can't be checked; `--source-visibility public` says it can. Every option is in the
 [command-line reference](../reference/cli.md#epicstaff-plugin-market-add).
 
 The plugin's name and publisher come from the manifest of its newest version. The summary is the

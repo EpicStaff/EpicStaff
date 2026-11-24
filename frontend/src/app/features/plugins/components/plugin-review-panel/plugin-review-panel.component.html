@@ -91,6 +91,7 @@
                     } @else {
                         {{ source.url }} (source removed)
                     }
+                    <app-plugin-source-not-public [visibility]="reviewed.market_source_visibility" />
                 </dd>
             }
         </dl>

@@ -57,6 +57,7 @@ from epicstaff_plugin.contracts.market import (
     PackageReference,
     Revocation,
     RevocationList,
+    SourceVisibility,
     format_timestamp,
 )
 from epicstaff_plugin.contracts.versions import version_key
@@ -139,7 +140,8 @@ class ListingOptions:
 
     `summary` defaults to the plugin's summary already in the index, else to its manifest
     description shortened to `MAX_SUMMARY_LENGTH`. `repository` is the plugin's repository;
-    with `commit` (and optionally `tag`) it is also the version's `source`.
+    with `commit` (and optionally `tag` and `visibility`) it is also the version's `source`.
+    `visibility` is whether the repository is public or private; left out, it is unknown.
     """
 
     summary: str | None = None
@@ -148,6 +150,7 @@ class ListingOptions:
     repository: str | None = None
     commit: str | None = None
     tag: str | None = None
+    visibility: SourceVisibility | None = None
     valid_for_days: int = DEFAULT_VALID_FOR_DAYS
 
 
@@ -1586,13 +1589,15 @@ def _source(options: ListingOptions) -> dict[str, str] | None:
     if options.commit is None:
         if options.tag is not None:
             raise MarketFolderError("a tag needs the commit it names")
+        if options.visibility is not None:
+            raise MarketFolderError("a source visibility needs the commit it describes")
         return None
     if options.repository is None:
         raise MarketFolderError("a commit needs the repository it is in")
     return {
         "repository": options.repository,
         "commit": options.commit,
-        **_present(tag=options.tag),
+        **_present(tag=options.tag, visibility=options.visibility),
     }
 
 
