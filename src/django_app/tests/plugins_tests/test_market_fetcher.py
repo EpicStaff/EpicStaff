@@ -3,6 +3,7 @@ redirects, no proxy, size caps by header and while streaming, time limits."""
 
 import ipaddress
 import socket
+import ssl
 import threading
 
 import httpcore
@@ -17,7 +18,12 @@ from plugins.market.market_fetcher import (
     MarketFetcher,
     PublicAddressNetworkBackend,
     PublicAddressTransport,
+    market_transport,
 )
+from plugins.market.market_address_rule import AddressRule
+from plugins.market.market_network_access import MarketNetworkAccess
+
+from tests.plugins_tests.tls_certificates import CertificateAuthority, TlsServer
 
 PUBLIC_ADDRESS = "93.184.215.14"
 CANNED_RESPONSE = b"HTTP/1.1 200 OK\r\nContent-Length: 13\r\nConnection: close\r\n\r\n{\"ok\": true}\n"
@@ -75,11 +81,15 @@ class RecordingConnector(httpcore.NetworkBackend):
         return self.stream
 
 
-def _guarded_fetcher(resolver, *, allow_private_addresses=False, connector=None, budget=None):
+def _guarded_fetcher(resolver, *, allow_private_addresses=False, address_rule=None, connector=None, budget=None):
     connector = connector or RecordingConnector()
     budget = budget or FetchBudget()
     backend = PublicAddressNetworkBackend(
-        budget=budget, allow_private_addresses=allow_private_addresses, resolver=resolver, connector=connector
+        budget=budget,
+        allow_private_addresses=allow_private_addresses,
+        address_rule=address_rule,
+        resolver=resolver,
+        connector=connector,
     )
     return MarketFetcher(PublicAddressTransport(backend), budget=budget), connector
 
@@ -184,6 +194,199 @@ def test_the_default_transport_in_development_mode_connects_to_a_loopback_addres
     assert failure.default_code == "market_unreachable"
     assert "not a public internet address" not in failure.message
 
+
+
+# ---- a source on the internal network ----
+
+INTERNAL_HOST = "market.internal.example"
+INTERNAL_URL = f"https://{INTERNAL_HOST}:8443/market.json"
+INTERNAL_RULE = AddressRule(
+    internal_network=True,
+    internal_networks=(ipaddress.ip_network("192.168.110.80/32"),),
+    internal_networks_enabled=True,
+)
+
+
+def test_an_internal_network_source_connects_to_its_internal_address_on_the_port_its_url_names():
+    fetcher, connector = _guarded_fetcher(FakeResolver("192.168.110.80"), address_rule=INTERNAL_RULE)
+
+    with fetcher:
+        fetcher.fetch(INTERNAL_URL, 1024)
+
+    assert connector.connections == [("192.168.110.80", 8443)]
+
+
+def test_an_internal_network_source_resolving_to_an_internal_and_a_loopback_address_is_refused_whole():
+    fetcher, connector = _guarded_fetcher(FakeResolver("192.168.110.80", "127.0.0.1"), address_rule=INTERNAL_RULE)
+
+    failure = _failure(fetcher, url=INTERNAL_URL)
+
+    assert f"{INTERNAL_HOST} resolves to 127.0.0.1, which EpicStaff never connects to" in failure.message
+    assert connector.connections == []
+
+
+class LocalServerConnector(httpcore.NetworkBackend):
+    """Opens every connection to the TLS server on 127.0.0.1, recording the address and port the
+    checked backend asked for: the real address check, then a real TLS handshake."""
+
+    def __init__(self, port: int):
+        self.port = port
+        self.connections: list[tuple[str, int]] = []
+        self._socket = httpcore.SyncBackend()
+
+    def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
+        self.connections.append((host, port))
+        return self._socket.connect_tcp("127.0.0.1", self.port, timeout)
+
+
+@pytest.fixture(scope="module")
+def company_ca():
+    return CertificateAuthority("Company private CA")
+
+
+# Django's own container network as these tests see it, whatever host runs them.
+OWN_NETWORKS = (ipaddress.ip_network("172.18.0.0/16"), ipaddress.ip_network("172.18.0.1/32"))
+
+
+@pytest.fixture
+def internal_networks_on(settings, monkeypatch):
+    settings.PLUGINS_DEV_MODE = False
+    settings.PLUGINS_MARKET_INTERNAL_NETWORKS_ENABLED = True
+    settings.PLUGINS_MARKET_INTERNAL_NETWORKS = "192.168.110.80/32"
+    monkeypatch.setattr("plugins.market.market_network_access.container_networks", lambda: OWN_NETWORKS)
+    return settings
+
+
+def _fetch_through_market_transport(monkeypatch, certificate, address, access, url=INTERNAL_URL):
+    """Fetch `url` with `market_transport(budget, access)`: the host resolves to `address`, and the
+    socket reaches a TLS server presenting `certificate`. The body, or the refusal."""
+    with TlsServer(certificate, CANNED_RESPONSE) as server:
+        connector = LocalServerConnector(server.port)
+        monkeypatch.setattr(httpcore, "SyncBackend", lambda: connector)
+        real_resolver = socket.getaddrinfo
+        market_resolver = FakeResolver(address)
+        market_host = httpx.URL(url).host
+
+        def resolve(host, *args, **kwargs):
+            # Only the market's name is answered: the connector's own 127.0.0.1 resolves as usual.
+            return (market_resolver if host == market_host else real_resolver)(host, *args, **kwargs)
+
+        monkeypatch.setattr(socket, "getaddrinfo", resolve)
+        budget = FetchBudget()
+        fetcher = MarketFetcher(market_transport(budget, access), budget=budget)
+        try:
+            with fetcher:
+                return fetcher.fetch(url, 1024)
+        except MarketError as error:
+            return error
+
+
+def test_a_source_s_own_ca_is_trusted_for_its_certificate(internal_networks_on, monkeypatch, company_ca):
+    access = MarketNetworkAccess(internal_network=True, ca_certificates=company_ca.pem.decode())
+
+    body = _fetch_through_market_transport(monkeypatch, company_ca.issue(INTERNAL_HOST), "192.168.110.80", access)
+
+    assert body == b'{"ok": true}\n'
+
+
+@pytest.mark.parametrize(
+    "access",
+    [
+        pytest.param(MarketNetworkAccess(internal_network=True), id="internal network, no CA"),
+        pytest.param(
+            MarketNetworkAccess(internal_network=True, ca_certificates=CertificateAuthority("Other CA").pem.decode()),
+            id="internal network, another source's CA",
+        ),
+    ],
+)
+def test_a_ca_is_trusted_only_for_the_source_that_carries_it(internal_networks_on, monkeypatch, company_ca, access):
+    refusal = _fetch_through_market_transport(monkeypatch, company_ca.issue(INTERNAL_HOST), "192.168.110.80", access)
+
+    assert refusal.default_code == "market_unreachable"
+    assert "CERTIFICATE_VERIFY_FAILED" in refusal.message
+
+
+def test_a_public_source_never_trusts_a_company_ca(internal_networks_on, monkeypatch, company_ca):
+    refusal = _fetch_through_market_transport(
+        monkeypatch, company_ca.issue("market.example"), PUBLIC_ADDRESS, MarketNetworkAccess(),
+        url="https://market.example/market.json",
+    )
+
+    assert "CERTIFICATE_VERIFY_FAILED" in refusal.message
+
+
+def test_a_certificate_from_the_source_s_ca_for_another_host_is_refused(internal_networks_on, monkeypatch, company_ca):
+    access = MarketNetworkAccess(internal_network=True, ca_certificates=company_ca.pem.decode())
+
+    refusal = _fetch_through_market_transport(monkeypatch, company_ca.issue("other.internal.example"), "192.168.110.80", access)
+
+    assert "CERTIFICATE_VERIFY_FAILED" in refusal.message
+    assert "Hostname mismatch" in refusal.message
+
+
+def test_a_public_certificate_still_works_for_a_source_with_its_own_ca(internal_networks_on, monkeypatch, company_ca):
+    # Stands in for the public roots httpx ships: no test can get a certificate from those.
+    public_root = CertificateAuthority("Public root")
+    real_create_ssl_context = httpx.create_ssl_context
+
+    def public_roots(*args, **kwargs):
+        context = real_create_ssl_context(verify=False, trust_env=False)
+        context.check_hostname = True
+        context.verify_mode = ssl.CERT_REQUIRED
+        context.load_verify_locations(cadata=public_root.pem.decode())
+        return context
+
+    monkeypatch.setattr(httpx, "create_ssl_context", public_roots)
+    access = MarketNetworkAccess(internal_network=True, ca_certificates=company_ca.pem.decode())
+
+    body = _fetch_through_market_transport(monkeypatch, public_root.issue(INTERNAL_HOST), "192.168.110.80", access)
+
+    assert body == b'{"ok": true}\n'
+
+
+def test_with_the_server_switch_off_an_internal_network_source_is_held_to_public_addresses(
+    internal_networks_on, monkeypatch, company_ca
+):
+    internal_networks_on.PLUGINS_MARKET_INTERNAL_NETWORKS_ENABLED = False
+    access = MarketNetworkAccess(internal_network=True, ca_certificates=company_ca.pem.decode())
+
+    refusal = _fetch_through_market_transport(monkeypatch, company_ca.issue(INTERNAL_HOST), "192.168.110.80", access)
+
+    assert "which is not a public internet address" in refusal.message
+    assert "PLUGINS_MARKET_INTERNAL_NETWORKS_ENABLED" in refusal.message
+
+
+def test_the_default_transport_refuses_the_container_s_own_network_without_naming_the_address(
+    internal_networks_on, monkeypatch, company_ca
+):
+    internal_networks_on.PLUGINS_MARKET_INTERNAL_NETWORKS = "172.16.0.0/12"
+    access = MarketNetworkAccess(internal_network=True, ca_certificates=company_ca.pem.decode())
+
+    refusal = _fetch_through_market_transport(monkeypatch, company_ca.issue(INTERNAL_HOST), "172.18.0.1", access)
+
+    assert refusal.message.endswith(
+        f"{INTERNAL_HOST} resolves to an address on EpicStaff's own network, which EpicStaff never connects to "
+        "for a market."
+    )
+    assert "172.18" not in refusal.message
+
+
+def test_a_source_s_own_ca_is_not_trusted_while_the_server_switch_is_off(internal_networks_on, company_ca):
+    internal_networks_on.PLUGINS_MARKET_INTERNAL_NETWORKS_ENABLED = False
+    with_switch_off = MarketNetworkAccess(internal_network=True, ca_certificates=company_ca.pem.decode()).ssl_context()
+    internal_networks_on.PLUGINS_MARKET_INTERNAL_NETWORKS_ENABLED = True
+    with_switch_on = MarketNetworkAccess(internal_network=True, ca_certificates=company_ca.pem.decode()).ssl_context()
+
+    assert with_switch_on.cert_store_stats()["x509_ca"] == with_switch_off.cert_store_stats()["x509_ca"] + 1
+
+
+def test_the_server_s_list_of_networks_is_read_when_the_fetcher_is_made(internal_networks_on, monkeypatch, company_ca):
+    internal_networks_on.PLUGINS_MARKET_INTERNAL_NETWORKS = "10.0.0.0/8"
+    access = MarketNetworkAccess(internal_network=True, ca_certificates=company_ca.pem.decode())
+
+    refusal = _fetch_through_market_transport(monkeypatch, company_ca.issue(INTERNAL_HOST), "192.168.110.80", access)
+
+    assert "outside the networks PLUGINS_MARKET_INTERNAL_NETWORKS allows" in refusal.message
 
 # ---- what a market may answer ----
 

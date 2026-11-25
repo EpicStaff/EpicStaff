@@ -8,6 +8,7 @@ import {
     AppTableColumnDef,
     AppTableComponent,
     ButtonComponent,
+    ConfirmationDialogData,
     ConfirmationDialogService,
     LoadingSpinnerComponent,
     SelectComponent,
@@ -35,14 +36,17 @@ import {
 } from 'rxjs';
 
 import { ToastService } from '../../../../services/notifications';
+import { MarketCaCertificateListComponent } from '../../components/market-ca-certificate-list/market-ca-certificate-list.component';
 import { MarketKeyProposalBannerComponent } from '../../components/market-key-proposal-banner/market-key-proposal-banner.component';
 import { MarketSkippedEntriesComponent } from '../../components/market-skipped-entries/market-skipped-entries.component';
 import { PluginBadgeComponent } from '../../components/plugin-badge/plugin-badge.component';
 import {
+    MarketCaCertificate,
     MarketProposedKey,
     MarketSkippedEntry,
     MarketSource,
     MarketSourceSync,
+    MarketSourceUpdateRequest,
     MarketSyncActivity,
     MarketSyncStatus,
     MarketUpdatePolicy,
@@ -91,6 +95,7 @@ const OVERDUE_TOOLTIP = 'The scheduled sync is late. Check that the manager serv
 const COLUMNS: AppTableColumnDef[] = [
     { key: 'market', label: 'Market', width: 'minmax(220px, 2fr)' },
     { key: 'access', label: 'Access', width: 'minmax(200px, 1.4fr)' },
+    { key: 'network', label: 'Network', width: 'minmax(240px, 1.6fr)' },
     { key: 'status', label: 'Status', width: 'minmax(220px, 2fr)' },
     { key: 'lastSync', label: 'Last sync', width: 'minmax(140px, 1fr)' },
     { key: 'listings', label: 'Plugins', width: 'minmax(80px, 0.6fr)' },
@@ -123,12 +128,33 @@ interface ReadTokenEntry {
  */
 type FailureAction = 'token' | 'key';
 
+/** A network change confirmed on the page: what the question asks, and what the toast says once it is saved. */
+interface NetworkChange {
+    question: ConfirmationDialogData;
+    request: MarketSourceUpdateRequest;
+    savedText: (source: MarketSource) => string;
+    fallback: string;
+}
+
 /** A key a market proposed, with its source, for the notices above the list. */
 interface KeyProposal {
     /** Unique in the page. */
     id: string;
     source: MarketSource;
     key: MarketProposedKey;
+}
+
+/**
+ * The Network column's actions as a row shows them. Each accessible name starts with the visible label, so a voice
+ * command that says the label reaches the button.
+ */
+interface NetworkActions {
+    /** "Add certificates", or "Replace certificates" once the source has some. */
+    certificatesLabel: string;
+    certificatesAriaLabel: string;
+    removeCertificatesAriaLabel: string;
+    unmarkAriaLabel: string;
+    markAriaLabel: string;
 }
 
 /** One source as a row shows it. */
@@ -141,6 +167,11 @@ interface SourceEntry {
     isPrivate: boolean;
     /** `null` while the source has no read token. */
     readToken: ReadTokenEntry | null;
+    /** The market is on the company's internal network. */
+    isInternalNetwork: boolean;
+    /** The CA certificates the source trusts on top of the public ones; only a source on the internal network has any. */
+    caCertificates: MarketCaCertificate[];
+    networkActions: NetworkActions;
     statusLabel: string;
     statusTone: PluginBadgeTone;
     /** "Waiting to sync" or "Syncing…" while a sync is queued or running; `null` while idle. */
@@ -176,6 +207,11 @@ interface SourceEntry {
  * failing because the market signs with an unconfirmed key offers that key. Saving or removing a token and confirming
  * a key queue a sync, which the page follows like Sync now.
  *
+ * The Network column says whether a source is on the company's internal network and lists the CA certificates it
+ * trusts, each with its fingerprint to copy and when it expires, flagged within 30 days of it. Marking or unmarking a
+ * source and removing its certificates ask for confirmation first; adding or replacing them goes through their dialog.
+ * Each change queues a sync, which the page follows like Sync now. Unmarking a source removes its certificates too.
+ *
  * Updates are Manual (a SuperAdmin reviews each version) or Automatic when nothing new. Choosing automatic first asks
  * for confirmation, saying what the rule is; manual needs none, as it only stops updates arriving by themselves.
  *
@@ -192,6 +228,7 @@ interface SourceEntry {
         ButtonComponent,
         DatePipe,
         LoadingSpinnerComponent,
+        MarketCaCertificateListComponent,
         MarketKeyProposalBannerComponent,
         MarketSkippedEntriesComponent,
         MatTooltip,
@@ -223,8 +260,11 @@ export class MarketSourcesPageComponent implements OnInit {
      * confirmed, dropping it moves the binding back, which puts the select back on the source's policy.
      */
     private readonly pendingPolicies = signal<ReadonlyMap<number, MarketUpdatePolicy>>(new Map());
-    /** Moves on every minute, so the next sync counts down and turns due or overdue without a new read. */
-    private readonly now = signal(Date.now());
+    /**
+     * Moves on every minute, so the next sync counts down and turns due or overdue, and a CA certificate turns close to
+     * its expiry or expired, without a new read.
+     */
+    protected readonly now = signal(Date.now());
     private readonly entriesById = computed(() => {
         const now = this.now();
         return new Map(this.sources().map((source) => [source.id, toEntry(source, now)] as const));
@@ -497,6 +537,87 @@ export class MarketSourcesPageComponent implements OnInit {
         return entry.failureAction === 'key' ? `Confirm new key for ${entry.name}` : this.tokenActionAriaLabel(entry);
     }
 
+    /** Marks the source as on the internal network once confirmed; the server queues a sync, which the page follows. */
+    protected markInternalNetwork(entry: SourceEntry): void {
+        this.changeNetwork(entry, {
+            question: {
+                title: 'Mark the source as on the internal network?',
+                message:
+                    `EpicStaff may then reach <strong>${escapeHtml(entry.name)}</strong> at an address inside your ` +
+                    'company network. Do this only for a market that runs there.',
+                caution:
+                    'The server administrator must allow markets on the internal network first; until then the ' +
+                    'server refuses the change.',
+                type: 'warning',
+                confirmText: 'Mark internal',
+                cancelText: 'Cancel',
+            },
+            request: { internal_network: true },
+            savedText: (source) => `${source.name} is marked as on the internal network. Syncing now.`,
+            fallback: "Couldn't mark the source as on the internal network.",
+        });
+    }
+
+    /**
+     * Unmarks the source once confirmed, which removes its CA certificates too; the server queues a sync, which the page
+     * follows.
+     */
+    protected unmarkInternalNetwork(entry: SourceEntry): void {
+        this.changeNetwork(entry, {
+            question: {
+                title: 'Unmark the internal network?',
+                message:
+                    `EpicStaff then reaches <strong>${escapeHtml(entry.name)}</strong> only at public internet ` +
+                    'addresses. If the market runs inside your company network, its syncs fail.',
+                caution: entry.caCertificates.length > 0 ? 'Its CA certificates are removed too.' : undefined,
+                type: 'danger',
+                confirmText: 'Unmark internal',
+                cancelText: 'Cancel',
+            },
+            request: { internal_network: false },
+            savedText: (source) => `${source.name} is no longer marked as on the internal network. Syncing now.`,
+            fallback: "Couldn't unmark the internal network.",
+        });
+    }
+
+    /** Adds or replaces the CA certificates; the server queues a sync, which the page follows to its end. */
+    protected editCaCertificates(entry: SourceEntry): void {
+        const source = this.sourceOf(entry.id);
+        if (!source || this.isBusy(entry)) return;
+        this.dialogs
+            .openMarketCaCertificates({ source })
+            .pipe(
+                filter((saved): saved is MarketSource => saved !== undefined),
+                takeUntilDestroyed(this.destroyRef)
+            )
+            .subscribe((saved) => {
+                this.board.applySource(this.board.stamp(), saved);
+                this.toast.success(`The CA certificates of ${saved.name} are saved. Syncing now.`);
+                this.followRequested(saved.id);
+            });
+    }
+
+    /** Removes the CA certificates once confirmed; the server queues a sync, which the page follows to its end. */
+    protected removeCaCertificates(entry: SourceEntry): void {
+        this.changeNetwork(entry, {
+            question: {
+                title: 'Remove the CA certificates?',
+                message:
+                    `Remove the CA certificates of <strong>${escapeHtml(entry.name)}</strong>? EpicStaff then trusts ` +
+                    'only the public certificate authorities for it.',
+                caution:
+                    "If your company's own certificate authority signed the market's certificate, its syncs fail " +
+                    'until you add the certificates again.',
+                type: 'danger',
+                confirmText: 'Remove certificates',
+                cancelText: 'Cancel',
+            },
+            request: { internal_ca_certificates: null },
+            savedText: (source) => `The CA certificates of ${source.name} are removed. Syncing now.`,
+            fallback: "Couldn't remove the CA certificates.",
+        });
+    }
+
     protected removeSource(entry: SourceEntry): void {
         if (this.isBusy(entry)) return;
         this.confirmation
@@ -525,6 +646,37 @@ export class MarketSourcesPageComponent implements OnInit {
                 },
                 error: (error: unknown) => {
                     this.toast.error(toPluginErrorView(error, "Couldn't remove the market source.").message);
+                    this.load();
+                },
+            });
+    }
+
+    /**
+     * Saves a network change once confirmed and follows the sync it queued. A refusal (the server's switch is off, the
+     * source is gone) says why and shows the list as it is now.
+     */
+    private changeNetwork(entry: SourceEntry, change: NetworkChange): void {
+        if (this.isBusy(entry)) return;
+        this.confirmation
+            .confirm(change.question)
+            .pipe(
+                filter((answer) => answer === true),
+                switchMap(() => {
+                    this.setBusy(entry.id, true);
+                    return this.api
+                        .updateSource(entry.id, change.request)
+                        .pipe(finalize(() => this.setBusy(entry.id, false)));
+                }),
+                takeUntilDestroyed(this.destroyRef)
+            )
+            .subscribe({
+                next: (source) => {
+                    this.board.applySource(this.board.stamp(), source);
+                    this.toast.success(change.savedText(source));
+                    this.followRequested(source.id);
+                },
+                error: (error: unknown) => {
+                    this.toast.error(toPluginErrorView(error, change.fallback).message);
                     this.load();
                 },
             });
@@ -677,6 +829,9 @@ function toEntry(source: MarketSource, now: number): SourceEntry {
         readToken: source.read_token.configured
             ? { tail: source.read_token.tail, setAt: source.read_token.set_at }
             : null,
+        isInternalNetwork: source.internal_network,
+        caCertificates: source.internal_ca_certificates,
+        networkActions: toNetworkActions(source),
         statusLabel: SYNC_STATUS_LABELS[sync.status],
         statusTone: SYNC_STATUS_TONES[sync.status],
         activityLabel: SYNC_ACTIVITY_LABELS[sync.activity],
@@ -693,6 +848,17 @@ function toEntry(source: MarketSource, now: number): SourceEntry {
         updatePolicy: source.update_policy,
         skippedEntryCount: sync.skipped_entry_count,
         skippedEntries: sync.skipped_entries,
+    };
+}
+
+function toNetworkActions(source: MarketSource): NetworkActions {
+    const certificatesLabel = source.internal_ca_certificates.length > 0 ? 'Replace certificates' : 'Add certificates';
+    return {
+        certificatesLabel,
+        certificatesAriaLabel: `${certificatesLabel} for ${source.name}`,
+        removeCertificatesAriaLabel: `Remove certificates for ${source.name}`,
+        unmarkAriaLabel: `Unmark internal for ${source.name}`,
+        markAriaLabel: `Mark internal for ${source.name}`,
     };
 }
 

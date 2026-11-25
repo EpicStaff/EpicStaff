@@ -445,7 +445,10 @@ its sync interval, so that a market that publishes on time is never seen stale. 
 EpicStaff fetches the files over HTTPS only, from addresses on the public internet: an address
 that resolves to a loopback, private, link-local, shared or reserved address is refused when it
 connects. Plain HTTP and private addresses are accepted only in [plugin development
-mode](../how-to/local-development.md). It uses no proxy from its environment.
+mode](../how-to/local-development.md), and private addresses also for a source marked as on the
+internal network, which may trust its own CA as well ([A market on your internal
+network](../operator/add-a-market-source.md#a-market-on-your-internal-network)). It uses no proxy
+from its environment.
 
 The answer for each file must be `200` with the file as it is:
 

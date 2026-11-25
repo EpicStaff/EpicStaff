@@ -12,6 +12,8 @@ from epicstaff_plugin.signing import PublicKey
 from utils.logger import logger
 
 from plugins.audit import (
+    log_market_internal_ca_changed,
+    log_market_internal_network_changed,
     log_market_key_confirmed,
     log_market_read_token_changed,
     log_market_source_added,
@@ -19,11 +21,20 @@ from plugins.audit import (
     log_market_source_removed,
     log_market_update_policy_changed,
 )
+from plugins.configuration.market_internal_networks import internal_networks_enabled
 from plugins.development.development_mode import development_mode_on
 from plugins.exceptions import MarketError, source_not_found
 from plugins.market.market_fetcher import MarketFetcher
+from plugins.market.market_internal_ca import ca_certificate_facts
 from plugins.market.market_isolated_check import IsolatedMarketCheck
 from plugins.market.market_media_service import MEDIA_REFRESH_ERRORS, MarketMediaService
+from plugins.market.market_network_access import (
+    MarketNetworkAccess,
+    checked_ca_certificates,
+    internal_ca_refused,
+    internal_network_disabled,
+    requested_network_access,
+)
 from plugins.market.market_read_token import (
     MarketReadCredential,
     ReadToken,
@@ -41,6 +52,10 @@ from plugins.models import (
     MarketUpdatePolicy,
 )
 from plugins.models.plugin import MARKET_SOURCE_DETAIL_FIELDS
+
+
+class Unchanged:
+    """Passed, as the class itself, for a field a request leaves as it is."""
 
 
 @dataclass(frozen=True)
@@ -80,7 +95,14 @@ class MarketSourceService:
         self._schedule = schedule or MarketSyncSchedule()
         self._keys = keys or MarketSourceKeys()
 
-    def preview(self, url_text: str, actor, read_token: ReadToken | None = None) -> MarketPreview:
+    def preview(
+        self,
+        url_text: str,
+        actor,
+        read_token: ReadToken | None = None,
+        internal_network: bool = False,
+        ca_certificates: str | None = None,
+    ) -> MarketPreview:
         """Read the market at `url_text` and say who it claims to be. Saves nothing, the read
         token included: it is only sent with the request.
 
@@ -89,21 +111,37 @@ class MarketSourceService:
         sign such a file, so the SuperAdmin compares the key with what the market's operator
         gave.
 
+        With `internal_network`, the market may be at an internal network address and its
+        certificate signed by one of `ca_certificates` (PEM, checked by the serializer).
+
         Raises:
             MarketError: The address is refused, or the market cannot be read or verified;
                 `market_access_denied` when it answers 401 or 403 (a private market, without
-                a read token or refusing the one given).
+                a read token or refusing the one given); `market_internal_network_disabled`
+                for `internal_network` while the server does not allow it.
         """
         url = MarketUrl.parse(url_text, allow_http=development_mode_on())
-        with MarketFetcher(credential=_credential(url, read_token)) as fetcher:
+        access = requested_network_access(internal_network, ca_certificates)
+        with MarketFetcher(credential=_credential(url, read_token), access=access) as fetcher:
             preview = self._read_market(fetcher, url)
         log_market_source_previewed(
-            actor, url=url.base, key=preview.signing_key, read_token=read_token is not None
+            actor,
+            url=url.base,
+            key=preview.signing_key,
+            read_token=read_token is not None,
+            internal_network=access.internal_network,
+            ca_certificates=len(_fingerprints(access.ca_certificates)),
         )
         return preview
 
     def add(
-        self, url_text: str, public_key: PublicKey, actor, read_token: ReadToken | None = None
+        self,
+        url_text: str,
+        public_key: PublicKey,
+        actor,
+        read_token: ReadToken | None = None,
+        internal_network: bool = False,
+        ca_certificates: str | None = None,
     ) -> MarketSource:
         """Add the market at `url_text`, pinning `public_key`, the key its preview showed.
 
@@ -127,10 +165,11 @@ class MarketSourceService:
                 the check), `market_rolled_back` included. Nothing is saved on any of them.
         """
         url = MarketUrl.parse(url_text, allow_http=development_mode_on())
+        access = requested_network_access(internal_network, ca_certificates)
         if MarketSource.objects.filter(base_url=url.base).exists():
             raise _source_exists(url)
         # One fetcher, so the six files share one operation's time.
-        with MarketFetcher(credential=_credential(url, read_token)) as fetcher:
+        with MarketFetcher(credential=_credential(url, read_token), access=access) as fetcher:
             preview = self._read_market(fetcher, url)
             if preview.signing_key != public_key:
                 raise MarketError(
@@ -161,6 +200,8 @@ class MarketSourceService:
                     index_sequence=accepted.index.sequence,
                     revocations_sequence=accepted.revocations.sequence,
                     created_by=actor,
+                    internal_network=access.internal_network,
+                    internal_ca_certificates=access.ca_certificates,
                     **token_columns,
                 )
                 MarketSourceKey.objects.create(
@@ -183,8 +224,92 @@ class MarketSourceService:
             read_token=read_token is not None,
         )
         proposals.log(source.pk)
+        self._log_internal_network_change(actor, source, MarketNetworkAccess())
         self._schedule.request(source.pk, actor)
         return source
+
+    def set_internal_network(
+        self,
+        source_id: int,
+        actor,
+        internal_network: bool | None = None,
+        ca_certificates: str | type[Unchanged] | None = Unchanged,
+    ) -> None:
+        """Mark the source as on the internal network or not, and set or remove its CA
+        certificates; then, when anything changed, log who changed what and queue a sync.
+
+        Clearing `internal_network` removes the CA certificates too: they are trusted only for
+        a source on the internal network. Marking a source, or giving it certificates, needs
+        the server's switch on; clearing either never does, so a SuperAdmin can always take
+        access away.
+
+        Args:
+            internal_network: The new flag; None keeps it.
+            ca_certificates: PEM text, checked here (`checked_ca_certificates`), None to remove
+                them, or `Unchanged`.
+
+        Raises:
+            MarketError: `market_source_not_found`; `market_internal_network_disabled` for
+                marking a source or giving it certificates while the server does not allow it.
+                `market_internal_ca_refused` for certificates for a source that is not, or is no
+                longer, on the internal network; `market_internal_ca_invalid` for certificates
+                `parse_ca_certificates` refuses.
+        """
+        if ca_certificates not in (Unchanged, None):
+            ca_certificates = checked_ca_certificates(ca_certificates)
+        with transaction.atomic():
+            source = (
+                MarketSource.objects.select_for_update()
+                .only("id", "base_url", *_INTERNAL_NETWORK_FIELDS)
+                .filter(pk=source_id)
+                .first()
+            )
+            if source is None:
+                raise source_not_found()
+            before = MarketNetworkAccess(source.internal_network, source.internal_ca_certificates)
+            flag = source.internal_network if internal_network is None else internal_network
+            certificates = (
+                source.internal_ca_certificates if ca_certificates is Unchanged else ca_certificates
+            )
+            if not flag:
+                if ca_certificates not in (Unchanged, None):
+                    raise internal_ca_refused()
+                certificates = None
+            widened = (flag and not before.internal_network) or (
+                ca_certificates not in (Unchanged, None)
+            )
+            if widened and not internal_networks_enabled():
+                raise internal_network_disabled()
+            source.internal_network = flag
+            source.internal_ca_certificates = certificates
+            source.save(update_fields=_INTERNAL_NETWORK_FIELDS)
+        if self._log_internal_network_change(actor, source, before):
+            self._schedule.request(source_id, actor, rerun_if_running=True)
+
+    @staticmethod
+    def _log_internal_network_change(
+        actor, source: MarketSource, before: MarketNetworkAccess
+    ) -> bool:
+        """Log what changed from `before`; whether anything did."""
+        changed = False
+        if source.internal_network != before.internal_network:
+            log_market_internal_network_changed(
+                actor,
+                source_id=source.pk,
+                internal_network=source.internal_network,
+                previous=before.internal_network,
+                url=source.base_url,
+            )
+            changed = True
+        if source.internal_ca_certificates != before.ca_certificates:
+            log_market_internal_ca_changed(
+                actor,
+                source_id=source.pk,
+                fingerprints=_fingerprints(source.internal_ca_certificates),
+                previous=_fingerprints(before.ca_certificates),
+            )
+            changed = True
+        return changed
 
     def confirm_key(self, source_id: int, public_key: PublicKey, actor) -> None:
         """Pin `public_key`, a key the source's market proposes, then queue a sync.
@@ -335,6 +460,11 @@ class MarketSourceService:
 
 
 _READ_TOKEN_FIELDS = ["read_token_encrypted", "read_token_tail", "read_token_set_at"]
+_INTERNAL_NETWORK_FIELDS = ["internal_network", "internal_ca_certificates"]
+
+
+def _fingerprints(certificates: str | None) -> list[str]:
+    return [facts.fingerprint_sha256 for facts in ca_certificate_facts(certificates)]
 
 
 def _credential(url: MarketUrl, read_token: ReadToken | None) -> MarketReadCredential | None:

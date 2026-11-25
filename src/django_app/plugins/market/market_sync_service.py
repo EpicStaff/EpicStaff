@@ -35,6 +35,7 @@ from plugins.market.market_media_service import (
     MEDIA_REFRESH_ERRORS,
     MarketMediaService,
 )
+from plugins.market.market_network_access import network_access_for
 from plugins.market.market_read_token import read_credential_for
 from plugins.market.market_source_keys import MarketSourceKeys
 from plugins.market.market_url import MarketUrl
@@ -184,7 +185,9 @@ class MarketSyncService:
                 "pinned_at", "id"
             )
         ]
-        with MarketFetcher(credential=read_credential_for(source, url)) as fetcher:
+        with MarketFetcher(
+            credential=read_credential_for(source, url), access=network_access_for(source)
+        ) as fetcher:
             files = fetch_market_files(fetcher, url, ("market", "index", "revocations"))
         # The child gets every pinned key, a superset of the trusted ones: whatever this process
         # goes on to read, the child read within its limits first.

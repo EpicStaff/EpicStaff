@@ -84,6 +84,9 @@ const ENDPOINT_CODES: PluginErrorCode[] = [
     'market_protocol_unsupported',
     'market_over_limit',
     'market_sync_error',
+    'market_internal_network_disabled',
+    'market_internal_ca_refused',
+    'market_internal_ca_invalid',
     'permission_escalation_denied',
     'grant_suspended_by_superadmin',
     'plugin_request_not_needed',
@@ -111,6 +114,7 @@ const SERVER_MESSAGE_CODES: PluginErrorCode[] = [
     'market_access_denied',
     'market_key_unconfirmed',
     'plugin_request_too_soon',
+    'market_internal_network_disabled',
 ];
 
 describe('toPluginErrorView', () => {

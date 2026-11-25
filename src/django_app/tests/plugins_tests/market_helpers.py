@@ -221,6 +221,8 @@ class MarketServer:
         self.open_paths = open_paths
         self.answers: dict[str, object] = {}
         self.requests: list[httpx.Request] = []
+        # The `MarketNetworkAccess` each fetcher was made with, in order.
+        self.accesses: list = []
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -244,8 +246,10 @@ class MarketServer:
             return httpx.Response(404)
         return httpx.Response(200, content=path.read_bytes())
 
-    def transport(self, budget=None) -> httpx.MockTransport:
-        """Stands in for `market_transport(budget)`; served from memory, so no time limit applies."""
+    def transport(self, budget=None, access=None) -> httpx.MockTransport:
+        """Stands in for `market_transport(budget, access)`; served from memory, so no time limit
+        and no address or certificate rule applies. `access` is recorded in `accesses`."""
+        self.accesses.append(access)
         return httpx.MockTransport(self.handle)
 
     @property
@@ -263,7 +267,7 @@ def serve_markets(monkeypatch, *servers: MarketServer) -> None:
             return httpx.Response(404)
         return server.handle(request)
 
-    monkeypatch.setattr("plugins.market.market_fetcher.market_transport", lambda budget=None: httpx.MockTransport(handle))
+    monkeypatch.setattr("plugins.market.market_fetcher.market_transport", lambda budget=None, access=None: httpx.MockTransport(handle))
 
 
 def run_sync(source_id: int, requested_by: int | None = None, job: MarketSyncJob | None = None) -> None:

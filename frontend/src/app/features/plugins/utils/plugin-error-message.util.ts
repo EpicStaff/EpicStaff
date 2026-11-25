@@ -138,6 +138,15 @@ export const PLUGIN_ERROR_MESSAGES: Readonly<Record<PluginErrorCode, string>> = 
         'Checking a market file used more CPU time, memory or time than EpicStaff allows, so EpicStaff stopped it.',
     // Shown only when the server sends no message of its own (see SERVER_MESSAGE_CODES).
     market_sync_error: 'An unexpected error stopped the sync. The last good listing is kept.',
+    // Shown only when the server sends no message of its own (see SERVER_MESSAGE_CODES), which names the setting.
+    market_internal_network_disabled:
+        'This EpicStaff does not allow markets on the internal network. The server administrator must enable ' +
+        'PLUGINS_MARKET_INTERNAL_NETWORKS_ENABLED first.',
+    // The problem itself comes in `errors[]`, at `internal_ca_certificates`.
+    market_internal_ca_invalid: 'The CA certificates are not valid. Fix the problem listed and try again.',
+    market_internal_ca_refused:
+        'CA certificates are allowed only for a market on the internal network. Mark the market as on the internal ' +
+        'network, or remove the certificates.',
     // The Store's organization actions answer it when the plugin declares access the caller's role does not have.
     permission_escalation_denied:
         "This plugin needs access your role doesn't have in this organization, so you can't turn it on. Ask a " +
@@ -162,8 +171,8 @@ export const PLUGIN_ERROR_MESSAGES: Readonly<Record<PluginErrorCode, string>> = 
  * package differs from its listing, which source and key a market package was judged against, where the plugin of a
  * taken identifier came from, which market revoked a release and why, which file uses which market protocol, which
  * file went over which check limit, the reference an unexpected sync error is logged under, why a market refused
- * access (no token, a refused one, or one EpicStaff can no longer decrypt), which new key waits for confirmation, or
- * which request limit a plugin request ran into.
+ * access (no token, a refused one, or one EpicStaff can no longer decrypt), which new key waits for confirmation,
+ * which request limit a plugin request ran into, or which server setting allows markets on the internal network.
  */
 const SERVER_MESSAGE_CODES: ReadonlySet<PluginErrorCode> = new Set<PluginErrorCode>([
     'plugin_suspended',
@@ -182,6 +191,7 @@ const SERVER_MESSAGE_CODES: ReadonlySet<PluginErrorCode> = new Set<PluginErrorCo
     'market_access_denied',
     'market_key_unconfirmed',
     'plugin_request_too_soon',
+    'market_internal_network_disabled',
 ]);
 
 function isPluginErrorCode(code: unknown): code is PluginErrorCode {
@@ -224,8 +234,8 @@ export function pluginServerMessage(error: unknown): string | null {
 
 /**
  * Turns a failed plugin request into what the UI shows: the message of `pluginErrorMessage`, and the `errors[]` items
- * of a refused package or an invalid market. Any 413 is `package_too_large`, because nginx may refuse an oversized
- * upload before Django, with an HTML body.
+ * of a refused package, an invalid market or refused CA certificates. Any 413 is `package_too_large`, because nginx
+ * may refuse an oversized upload before Django, with an HTML body.
  */
 export function toPluginErrorView(error: unknown, fallback: string): PluginErrorView {
     if (!(error instanceof HttpErrorResponse)) return { code: null, message: fallback, items: [] };

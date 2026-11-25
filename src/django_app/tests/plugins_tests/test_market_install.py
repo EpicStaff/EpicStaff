@@ -24,6 +24,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from tests.plugins_tests.conftest import upload_file
+from tests.plugins_tests.tls_certificates import CertificateAuthority
 from tests.plugins_tests.market_helpers import (  # noqa: F401
     run_sync,
     MARKET_NAME,
@@ -441,6 +442,36 @@ def test_a_redirected_package_is_not_followed_and_its_target_is_named(
     assert not any("elsewhere.example" in str(request.url) for request in market_server.requests)
     assert _nothing_stored(package_store)
 
+
+
+def test_a_package_from_an_internal_network_source_is_downloaded_with_its_own_access(
+    superadmin_client, weather_listed, market_server, settings
+):
+    settings.PLUGINS_MARKET_INTERNAL_NETWORKS_ENABLED = True
+    certificates = CertificateAuthority("Company root CA").pem.decode()
+    MarketSource.objects.filter(pk=weather_listed).update(internal_network=True, internal_ca_certificates=certificates)
+    market_server.accesses.clear()
+
+    response = _install(superadmin_client, weather_listed)
+
+    assert response.status_code == 201, response.content
+    [access] = market_server.accesses
+    assert (access.internal_network, access.ca_certificates) == (True, certificates)
+
+
+def test_an_internal_network_source_installs_nothing_once_the_server_stops_allowing_it(
+    superadmin_client, weather_listed, market_server, settings, package_store
+):
+    settings.PLUGINS_MARKET_INTERNAL_NETWORKS_ENABLED = False
+    MarketSource.objects.filter(pk=weather_listed).update(internal_network=True)
+
+    response = _install(superadmin_client, weather_listed)
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "market_internal_network_disabled"
+    assert "PLUGINS_MARKET_INTERNAL_NETWORKS_ENABLED" in response.json()["message"]
+    assert _package_requests(market_server) == 0
+    assert _nothing_stored(package_store)
 
 def test_a_compressed_package_is_refused(superadmin_client, weather_listed, market, market_server, package_store):
     def body():

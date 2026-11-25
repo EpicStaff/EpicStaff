@@ -17,6 +17,12 @@ PLUGINS_GRACE_PERIOD_DAYS = env.str("PLUGINS_GRACE_PERIOD_DAYS")
 # start-up check reports a value outside 5-1440, so a disabled platform never fails on one
 # (plugins.configuration.market_sync_interval reads it as a number).
 PLUGINS_MARKET_SYNC_INTERVAL_MINUTES = env.str("PLUGINS_MARKET_SYNC_INTERVAL_MINUTES")
+# Lets a SuperAdmin mark a market source as on the internal network. Only from the environment.
+PLUGINS_MARKET_INTERNAL_NETWORKS_ENABLED = env.bool("PLUGINS_MARKET_INTERNAL_NETWORKS_ENABLED")
+# Comma-separated CIDRs every address of an internal-network market must fall inside; required
+# with the switch on. Read as text: the plugins.E015 start-up check reports a bad or missing list,
+# and fetches leave a bad entry out (plugins.configuration.market_internal_networks).
+PLUGINS_MARKET_INTERNAL_NETWORKS = env.str("PLUGINS_MARKET_INTERNAL_NETWORKS")
 PLUGINS_STORAGE_BUCKET = env.str("PLUGINS_STORAGE_BUCKET")
 # The plugin_spa volume: written here, served read-only by nginx from the same path.
 PLUGINS_SPA_ROOT = Path("/srv/plugin-spa")

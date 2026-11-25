@@ -124,7 +124,7 @@ class MarketSource(models.Model):
     last_sync_success_at = models.DateTimeField(null=True, blank=True)
     # Set exactly while `sync_status` is failing.
     sync_error_code = models.CharField(
-        max_length=32, choices=MarketFailureCode.choices, null=True, blank=True
+        max_length=64, choices=MarketFailureCode.choices, null=True, blank=True
     )
     sync_error_message = models.TextField(null=True, blank=True)
     index_sequence = models.BigIntegerField(null=True, blank=True)
@@ -158,6 +158,12 @@ class MarketSource(models.Model):
     read_token_encrypted = models.TextField(null=True, blank=True)
     read_token_tail = models.CharField(max_length=4, null=True, blank=True)
     read_token_set_at = models.DateTimeField(null=True, blank=True)
+    # Set by a SuperAdmin while the server allows it (PLUGINS_MARKET_INTERNAL_NETWORKS_ENABLED):
+    # the market may then be at an internal network address (market_address_rule).
+    internal_network = models.BooleanField(default=False)
+    # PEM CA certificates trusted, on top of the public roots, for this source alone; only with
+    # `internal_network`. Checked by market_internal_ca before it is stored.
+    internal_ca_certificates = models.TextField(null=True, blank=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )

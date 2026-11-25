@@ -18,7 +18,10 @@ export type MarketFailureCode =
     | 'market_rolled_back'
     | 'market_protocol_unsupported'
     | 'market_over_limit'
-    | 'market_sync_error';
+    | 'market_sync_error'
+    | 'market_internal_network_disabled'
+    | 'market_internal_ca_refused'
+    | 'market_internal_ca_invalid';
 
 /** `never_synced` until the first sync; then the result of the last one. */
 export type MarketSyncStatus = 'never_synced' | 'ok' | 'failing';
@@ -82,13 +85,39 @@ export interface MarketSourcePreview {
 }
 
 /**
+ * Whether a market is on the company's internal network, and the CA certificates EpicStaff trusts for it alone. The
+ * preview and the addition both send it, so the addition reaches the market exactly as the preview did.
+ */
+export interface MarketNetworkAccessRequest {
+    /** The market may be at a private address. The server refuses it unless its administrator allowed such markets. */
+    internal_network: boolean;
+    /** PEM text of the CA certificates that sign the market's HTTPS certificate; `null` for none. Only with `internal_network`. */
+    internal_ca_certificates: string | null;
+}
+
+/** `POST .../plugin-market-sources/preview/`: the address to read and, for a private market, its read token. */
+export interface MarketPreviewRequest extends MarketNetworkAccessRequest {
+    url: string;
+    read_token?: string;
+}
+
+/**
  * Adds the previewed market: its URL, the public key the Superadmin confirmed and, for a private market, its read
  * token. The token is stored encrypted and never sent back.
  */
-export interface MarketSourceCreateRequest {
+export interface MarketSourceCreateRequest extends MarketNetworkAccessRequest {
     url: string;
     public_key: string;
     read_token?: string;
+}
+
+/** A CA certificate a source on the internal network trusts. The server never sends the PEM back. */
+export interface MarketCaCertificate {
+    /** SHA-256 of the certificate's DER form, in hex. */
+    fingerprint_sha256: string;
+    /** The subject, in RFC 4514 form (`CN=Acme Root CA,O=Acme`). */
+    subject: string;
+    expires_at: string;
 }
 
 /** A key the source trusts; every market file must verify with one of them. */
@@ -195,11 +224,21 @@ export interface MarketSource {
     created_at: string;
     created_by: PluginUserRef | null;
     update_policy: MarketUpdatePolicy;
+    /** The market is on the company's internal network: EpicStaff may reach it at a private address. */
+    internal_network: boolean;
+    /** The source's own CA certificates; empty without any. Only a source on the internal network has them. */
+    internal_ca_certificates: MarketCaCertificate[];
 }
 
-/** What `PATCH .../plugin-market-sources/<id>/` changes. */
+/**
+ * What `PATCH .../plugin-market-sources/<id>/` changes; each field is optional. A change of `internal_network` or
+ * `internal_ca_certificates` queues a sync. `internal_network: false` removes the CA certificates too;
+ * `internal_ca_certificates: null` removes them alone.
+ */
 export interface MarketSourceUpdateRequest {
-    update_policy: MarketUpdatePolicy;
+    update_policy?: MarketUpdatePolicy;
+    internal_network?: boolean;
+    internal_ca_certificates?: string | null;
 }
 
 /** `PUT .../plugin-market-sources/<id>/read-token/`: the new token, which replaces any the source had. */

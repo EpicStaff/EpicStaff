@@ -43,6 +43,7 @@ from plugins.market.market_fetcher import (
     FetchBudget,
     MarketFetcher,
 )
+from plugins.market.market_network_access import MarketNetworkAccess, network_access_for
 from plugins.market.market_read_token import MarketReadCredential, read_credential_for
 from plugins.market.market_url import MarketUrl
 from plugins.models import MarketFailureCode, MarketListing, MarketSource, Plugin, PluginPackage
@@ -181,8 +182,9 @@ class MarketInstallService:
         market_url = MarketUrl.parse(source.base_url, allow_http=development_mode_on())
         url = market_url.package_url(release.path)
         credential = read_credential_for(source, market_url)
+        access = network_access_for(source)
         with tempfile.TemporaryFile() as download:
-            self._download(url, download, release, credential)
+            self._download(url, download, release, credential, access)
             package = self._installation.upload(download, release.size, actor, provenance)
         return release, package, url, upgrade_from
 
@@ -192,6 +194,7 @@ class MarketInstallService:
         destination: BinaryIO,
         release: MarketRelease,
         credential: MarketReadCredential | None,
+        access: MarketNetworkAccess,
     ) -> None:
         """Download the package into `destination` and check it is exactly the listed file.
 
@@ -205,7 +208,7 @@ class MarketInstallService:
             file_seconds=PACKAGE_DOWNLOAD_DEADLINE_SECONDS,
             clock=self._clock,
         )
-        with MarketFetcher(budget=budget, credential=credential) as fetcher:
+        with MarketFetcher(budget=budget, credential=credential, access=access) as fetcher:
             try:
                 received = fetcher.fetch_into(url, destination, release.size)
             except MarketError as error:

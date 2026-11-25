@@ -13,19 +13,29 @@ import {
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import { MatTooltip } from '@angular/material/tooltip';
-import { AppSvgIconComponent, ButtonComponent } from '@shared/components';
+import { AppSvgIconComponent, ButtonComponent, CheckboxComponent } from '@shared/components';
 import { EnterSubmitDirective } from '@shared/directives';
 import { filter, finalize } from 'rxjs';
 
-import { MarketListedKey, MarketSource, MarketSourcePreview } from '../../models/market.model';
+import {
+    MarketListedKey,
+    MarketNetworkAccessRequest,
+    MarketSource,
+    MarketSourcePreview,
+} from '../../models/market.model';
 import { PluginErrorView } from '../../models/plugin-error.model';
 import { MarketSourcesApiService } from '../../services/market-sources-api.service';
+import { caCertificatesProblemOf } from '../../utils/market-ca-certificate.util';
 import { watchReadTokenField } from '../../utils/market-read-token.util';
 import { toPluginErrorView } from '../../utils/plugin-error-message.util';
+import { MarketCaCertificatesFieldComponent } from '../market-ca-certificates-field/market-ca-certificates-field.component';
 import { MarketReadTokenFieldComponent } from '../market-read-token-field/market-read-token-field.component';
 
 /** The dialog's title element; pass it as `ariaLabelledBy` when opening the dialog. */
 export const MARKET_SOURCE_ADD_DIALOG_TITLE_ID = 'market-source-add-dialog-title';
+
+const NETWORK_HINT_ID = 'market-source-network-hint';
+const NETWORK_PROBLEM_ID = 'market-source-network-problem';
 
 /** The other keys a previewed market lists, which adding it proposes for confirmation. */
 interface MarketKeyNotice {
@@ -45,6 +55,11 @@ interface MarketKeyNotice {
  * (`market_access_denied`), or when the market says it is private; then Add source waits for it. The token is sent with
  * the check and with Add source, never kept outside the form control, and cleared when the dialog closes.
  *
+ * A market on the company's internal network is marked so on the address step, with the CA certificates that sign its
+ * HTTPS certificate when they are not public ones; the check and Add source both send them, so the source is added as
+ * it was checked. Unmarking it drops the certificates typed. The server refuses the mark while its administrator has not
+ * allowed such markets, which the dialog says at the checkbox, and names what is wrong with the certificates under them.
+ *
  * Enter checks the address but never adds: trusting a key takes a deliberate click. Focus follows the step: to the
  * fingerprint once the market is read, to the token field when the market asks for one, back to the address on Back. A
  * refusal keeps the dialog open with the reason. A click outside does not close it; Escape, Cancel and the close button
@@ -56,7 +71,9 @@ interface MarketKeyNotice {
         MatTooltip,
         AppSvgIconComponent,
         ButtonComponent,
+        CheckboxComponent,
         EnterSubmitDirective,
+        MarketCaCertificatesFieldComponent,
         MarketReadTokenFieldComponent,
         ReactiveFormsModule,
     ],
@@ -67,12 +84,21 @@ export class MarketSourceAddDialogComponent {
     private readonly fingerprintSection = viewChild<ElementRef<HTMLElement>>('fingerprintSection');
     private readonly urlInput = viewChild<ElementRef<HTMLInputElement>>('urlInput');
     private readonly tokenField = viewChild(MarketReadTokenFieldComponent);
+    private readonly certificatesField = viewChild(MarketCaCertificatesFieldComponent);
 
     /** Set once the market was read: the dialog then shows the fingerprint step. */
     protected readonly preview = signal<MarketSourcePreview | null>(null);
     protected readonly isBusy = signal(false);
     protected readonly error = signal<PluginErrorView | null>(null);
     protected readonly isTokenFieldShown = signal(false);
+    /** Why the server refused to reach a market on the internal network; shown at the checkbox. */
+    protected readonly networkProblem = signal<string | null>(null);
+    /** What the server found wrong with the CA certificates; shown under them. */
+    protected readonly certificatesProblem = signal<string | null>(null);
+    /** The checkbox is described by its hint and, once the server refused the mark, by why. */
+    protected readonly networkDescribedBy = computed(() =>
+        this.networkProblem() ? `${NETWORK_HINT_ID} ${NETWORK_PROBLEM_ID}` : NETWORK_HINT_ID
+    );
     /** The market refused a request for want of a valid read token: nothing more is sent without one. */
     private readonly hasDeniedAccess = signal(false);
     protected readonly canCheck = computed(
@@ -98,11 +124,16 @@ export class MarketSourceAddDialogComponent {
     protected readonly isEnterDisabled = computed(() => this.preview() !== null || this.isBusy());
 
     protected readonly titleId = MARKET_SOURCE_ADD_DIALOG_TITLE_ID;
+    protected readonly networkHintId = NETWORK_HINT_ID;
+    protected readonly networkProblemId = NETWORK_PROBLEM_ID;
     protected readonly tokenHint =
         "The token the market's operator gave this deployment. EpicStaff stores it encrypted and never shows it again.";
     protected readonly urlControl = new FormControl('', { nonNullable: true });
     protected readonly tokenControl = new FormControl('', { nonNullable: true });
     protected readonly tokenState = watchReadTokenField(this.tokenControl);
+    protected readonly internalNetworkControl = new FormControl(false, { nonNullable: true });
+    protected readonly certificatesControl = new FormControl('', { nonNullable: true });
+    protected readonly isInternalNetwork = toSignal(this.internalNetworkControl.valueChanges, { initialValue: false });
 
     private readonly dialogRef = inject<DialogRef<MarketSource>>(DialogRef);
     private readonly api = inject(MarketSourcesApiService);
@@ -117,15 +148,26 @@ export class MarketSourceAddDialogComponent {
                 takeUntilDestroyed()
             )
             .subscribe(() => this.close());
+        // Certificates are trusted only for a market on the internal network: unmarking it drops them.
+        this.internalNetworkControl.valueChanges.pipe(takeUntilDestroyed()).subscribe((internal) => {
+            this.networkProblem.set(null);
+            if (internal) return;
+            this.certificatesControl.reset();
+            this.certificatesProblem.set(null);
+        });
+        this.certificatesControl.valueChanges
+            .pipe(takeUntilDestroyed())
+            .subscribe(() => this.certificatesProblem.set(null));
     }
 
     protected checkMarket(): void {
         const url = this.typedUrl().trim();
         if (!url || !this.canCheck()) return;
+        const readToken = this.typedToken();
         this.isBusy.set(true);
-        this.error.set(null);
+        this.clearErrors();
         this.api
-            .previewSource(url, this.typedToken())
+            .previewSource({ url, ...(readToken ? { read_token: readToken } : {}), ...this.networkAccess() })
             .pipe(
                 finalize(() => this.isBusy.set(false)),
                 takeUntilDestroyed(this.destroyRef)
@@ -150,7 +192,7 @@ export class MarketSourceAddDialogComponent {
     protected back(): void {
         if (this.isBusy()) return;
         this.preview.set(null);
-        this.error.set(null);
+        this.clearErrors();
         this.focusOnceRendered(() => this.urlInput()?.nativeElement);
     }
 
@@ -159,12 +201,13 @@ export class MarketSourceAddDialogComponent {
         if (!preview || !this.canAdd()) return;
         const readToken = this.typedToken();
         this.isBusy.set(true);
-        this.error.set(null);
+        this.clearErrors();
         this.api
             .createSource({
                 url: preview.url,
                 public_key: preview.signing_key.public_key,
                 ...(readToken ? { read_token: readToken } : {}),
+                ...this.networkAccess(),
             })
             .pipe(
                 finalize(() => this.isBusy.set(false)),
@@ -180,18 +223,51 @@ export class MarketSourceAddDialogComponent {
         if (!this.isBusy()) this.closeWith(undefined);
     }
 
-    /** Says why the market refused; a market that asks for a read token gets the field for it, focused, and needs it. */
+    /**
+     * Says why the market refused; a market that asks for a read token gets the field for it, focused, and needs it.
+     * On the address step a refused internal network mark shows at its checkbox and a problem with the certificates
+     * under them, where they can be changed, with the focus moved into them so the problem is read out; past it, both
+     * show with the other refusals, the problem in its list.
+     */
     private showRefusal(error: unknown, fallback: string): void {
         const view = toPluginErrorView(error, fallback);
+        if (this.preview() === null) {
+            if (view.code === 'market_internal_network_disabled') {
+                this.networkProblem.set(view.message);
+                return;
+            }
+            const certificatesProblem = caCertificatesProblemOf(view);
+            if (certificatesProblem !== null) {
+                this.certificatesProblem.set(certificatesProblem);
+                this.focusOnceRendered(() => this.certificatesField());
+                return;
+            }
+        }
         this.error.set(view);
         if (view.code !== 'market_access_denied') return;
         this.hasDeniedAccess.set(true);
         this.showTokenField();
     }
 
-    /** The token is dropped before the dialog goes, whatever it closes with. */
+    private clearErrors(): void {
+        this.error.set(null);
+        this.networkProblem.set(null);
+        this.certificatesProblem.set(null);
+    }
+
+    /** The mark and the certificates as typed (unmarking empties them), none for a blank field. */
+    private networkAccess(): MarketNetworkAccessRequest {
+        const certificates = this.certificatesControl.value;
+        return {
+            internal_network: this.internalNetworkControl.value,
+            internal_ca_certificates: certificates.trim() !== '' ? certificates : null,
+        };
+    }
+
+    /** The token and the certificates are dropped before the dialog goes, whatever it closes with. */
     private closeWith(source: MarketSource | undefined): void {
         this.tokenControl.reset();
+        this.certificatesControl.reset();
         this.dialogRef.close(source);
     }
 

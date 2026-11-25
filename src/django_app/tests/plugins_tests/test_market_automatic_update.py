@@ -444,8 +444,8 @@ def test_a_package_a_person_put_up_during_the_download_is_never_replaced(
     downloading = MarketInstallService._download
     person_s = []
 
-    def a_person_installs_meanwhile(self, url, destination, release, credential):
-        downloading(self, url, destination, release, credential)
+    def a_person_installs_meanwhile(self, url, destination, release, credential, access):
+        downloading(self, url, destination, release, credential, access)
         person_s.append(
             PluginPackage.objects.create(
                 plugin=plugin, version="0.1.1", sha256="a" * 64, size=1, storage_key="person/0.1.1",

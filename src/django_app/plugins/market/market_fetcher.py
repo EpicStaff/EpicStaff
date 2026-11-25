@@ -1,6 +1,11 @@
 """Fetching a market's files: public addresses only, no redirects, no proxy, capped and timed; a
 private market's read token only under its base URL.
 
+A source on the internal network is the one exception: `MarketNetworkAccess` gives each
+fetcher its source's address rule (`market_address_rule.AddressRule`) and the certificates it
+trusts, the public roots plus that source's own CA certificates. Every fetch of market files,
+packages and images goes through `market_transport` with it.
+
 The address check runs when the connection is made, on the address connected to. A check of
 the host name before the request (`shared/tools/web_fetch_tool`'s) leaves the resolver free to
 answer differently a moment later, when the connection resolves the name again; here the name
@@ -16,6 +21,7 @@ its handshake or headers, or floods `102 Processing` answers, is cut off like a 
 import io
 import ipaddress
 import socket
+import ssl
 import time
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
@@ -29,6 +35,8 @@ from epicstaff_plugin.contracts.market import MAX_MARKET_SIGNATURE_BYTES, Market
 
 from plugins.development.development_mode import development_mode_on
 from plugins.exceptions import MarketError
+from plugins.market.market_address_rule import Address, AddressRule
+from plugins.market.market_network_access import PUBLIC_MARKET_ACCESS, MarketNetworkAccess
 from plugins.market.market_read_token import MarketReadCredential
 from plugins.market.market_url import MarketUrl
 from plugins.models.enums import MarketFailureCode
@@ -154,31 +162,18 @@ class BudgetedStream(httpcore.NetworkStream):
 
 
 class AddressRefusedError(httpcore.ConnectError):
-    """The host resolves to an address outside the public internet."""
-
-
-def is_public_address(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    """Whether `address` is on the public internet: not loopback, private, shared (100.64/10),
-    link-local, site-local, multicast, reserved or unspecified, nor an IPv4-mapped form of one.
-
-    `ipaddress` counts the deprecated IPv6 site-local range (fec0::/10) as global, but a
-    network can still route it internally, so it is refused explicitly."""
-    if isinstance(address, ipaddress.IPv6Address):
-        if address.ipv4_mapped is not None:
-            return is_public_address(address.ipv4_mapped)
-        if address.is_site_local:
-            return False
-    return address.is_global and not address.is_multicast and not address.is_reserved
+    """The host resolves to an address its source may not be reached at."""
 
 
 class PublicAddressNetworkBackend(httpcore.NetworkBackend):
-    """Connects only to addresses `is_public_address` accepts, unless told to allow any.
+    """Connects only to addresses `address_rule` allows, unless told to allow any.
 
     Args:
         budget: The fetcher's time budget; resolving, each connect attempt and every
             operation on the connection get at most what is left of it.
         allow_private_addresses: Connect to any address; only plugin development mode does.
-        resolver: `socket.getaddrinfo`, or a stand-in in tests.
+        address_rule: The addresses the source may be at: public ones only by default.
+        resolver: `socket.getaddrinfo` when None, looked up when the backend is made.
         connector: The backend that opens the socket to the checked address.
     """
 
@@ -187,12 +182,14 @@ class PublicAddressNetworkBackend(httpcore.NetworkBackend):
         *,
         budget: FetchBudget,
         allow_private_addresses: bool,
-        resolver: Resolver = socket.getaddrinfo,
+        address_rule: AddressRule | None = None,
+        resolver: Resolver | None = None,
         connector: httpcore.NetworkBackend | None = None,
     ):
         self._budget = budget
         self._allow_private_addresses = allow_private_addresses
-        self._resolver = resolver
+        self._address_rule = address_rule or AddressRule()
+        self._resolver = resolver or socket.getaddrinfo
         self._connector = connector or httpcore.SyncBackend()
 
     def connect_tcp(
@@ -205,15 +202,14 @@ class PublicAddressNetworkBackend(httpcore.NetworkBackend):
     ) -> httpcore.NetworkStream:
         addresses = self._resolve(host, port)
         if not self._allow_private_addresses:
+            # Every address must pass: a name that also resolves to a forbidden address is
+            # refused whole, so which of its addresses is tried first never matters.
             refused = next(
-                (address for address in addresses if not is_public_address(address)), None
+                (address for address in addresses if not self._address_rule.allows(address)),
+                None,
             )
-            # Every address must pass: a name that also resolves to a private address is refused
-            # whole, so which of its addresses is tried first never matters.
             if refused is not None:
-                raise AddressRefusedError(
-                    f"{host} resolves to {refused}, which is not a public internet address"
-                )
+                raise AddressRefusedError(self._address_rule.refusal(host, refused, addresses))
         last_error: httpcore.ConnectError | httpcore.ConnectTimeout | None = None
         for address in addresses:
             attempt_timeout = self._budget.limit(timeout, httpcore.ConnectTimeout)
@@ -227,7 +223,7 @@ class PublicAddressNetworkBackend(httpcore.NetworkBackend):
             return BudgetedStream(stream, self._budget)
         raise last_error
 
-    def _resolve(self, host: str, port: int) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
+    def _resolve(self, host: str, port: int) -> list[Address]:
         wait = self._budget.limit(RESOLVE_TIMEOUT_SECONDS, httpcore.ConnectTimeout)
         resolution = _resolver_pool.submit(self._resolver, host, port, type=socket.SOCK_STREAM)
         try:
@@ -250,14 +246,22 @@ class PublicAddressNetworkBackend(httpcore.NetworkBackend):
 
 class PublicAddressTransport(httpx.HTTPTransport):
     """httpx's transport over `PublicAddressNetworkBackend`, reading no proxy or certificate
-    setting from the environment."""
+    setting from the environment.
 
-    def __init__(self, network_backend: PublicAddressNetworkBackend):
+    Args:
+        ssl_context: The certificates to trust; the public roots httpx ships when None.
+    """
+
+    def __init__(
+        self,
+        network_backend: PublicAddressNetworkBackend,
+        ssl_context: ssl.SSLContext | None = None,
+    ):
         super().__init__(trust_env=False)
         # httpx.HTTPTransport takes no network backend, so its pool is replaced by one with
         # the checking backend. test_market_fetcher proves the check runs through httpx.
         self._pool = httpcore.ConnectionPool(
-            ssl_context=httpx.create_ssl_context(trust_env=False),
+            ssl_context=ssl_context or httpx.create_ssl_context(trust_env=False),
             max_connections=4,
             max_keepalive_connections=4,
             http1=True,
@@ -267,10 +271,18 @@ class PublicAddressTransport(httpx.HTTPTransport):
         )
 
 
-def market_transport(budget: FetchBudget) -> httpx.BaseTransport:
-    """The transport markets are fetched with; private addresses only in development mode."""
+def market_transport(
+    budget: FetchBudget, access: MarketNetworkAccess = PUBLIC_MARKET_ACCESS
+) -> httpx.BaseTransport:
+    """The transport one source is fetched with: the addresses and certificates `access`
+    allows, any address in development mode. The server's settings are read now."""
     return PublicAddressTransport(
-        PublicAddressNetworkBackend(budget=budget, allow_private_addresses=development_mode_on())
+        PublicAddressNetworkBackend(
+            budget=budget,
+            allow_private_addresses=development_mode_on(),
+            address_rule=access.address_rule(),
+        ),
+        access.ssl_context(),
     )
 
 
@@ -292,8 +304,10 @@ class MarketFetcher:
     before any request. No redirect is followed, so the token never reaches another address.
 
     Args:
-        transport: Instead of `market_transport(budget)`; it should enforce `budget` itself.
+        transport: Instead of `market_transport(budget, access)`; it should enforce `budget`
+            itself.
         credential: A private market's read token, bound to the market's base URL.
+        access: The source's network access: public addresses and the public roots by default.
     """
 
     def __init__(
@@ -301,11 +315,12 @@ class MarketFetcher:
         transport: httpx.BaseTransport | None = None,
         budget: FetchBudget | None = None,
         credential: MarketReadCredential | None = None,
+        access: MarketNetworkAccess = PUBLIC_MARKET_ACCESS,
     ):
         self._budget = budget or FetchBudget()
         self._credential = credential
         self._client = httpx.Client(
-            transport=transport or market_transport(self._budget),
+            transport=transport or market_transport(self._budget, access),
             timeout=httpx.Timeout(
                 connect=CONNECT_TIMEOUT_SECONDS,
                 read=READ_TIMEOUT_SECONDS,

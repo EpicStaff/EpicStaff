@@ -129,3 +129,17 @@
     flex-wrap: wrap;
     gap: 8px;
 }
+
+.sources__network-note {
+    color: var(--color-text-secondary);
+}
+
+.sources__certificates {
+    width: 100%;
+}
+
+.sources__network-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}

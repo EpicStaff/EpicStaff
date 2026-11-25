@@ -159,7 +159,8 @@ see:
   in transit fails the signature, and EpicStaff keeps showing the last good listing.
 - Each file arrives within 20 seconds, and all six within 45.
 - The address is on the public internet; EpicStaff refuses addresses that resolve to private
-  networks.
+  networks, unless the operator marks the source as on their internal network ([A market on
+  your internal network](../operator/add-a-market-source.md#a-market-on-your-internal-network)).
 
 Give operators the address, the key id and the fingerprint through a channel they trust, such as
 your website over HTTPS. They compare them with what EpicStaff shows before they confirm the

@@ -3,6 +3,12 @@ import { inject, Injectable } from '@angular/core';
 import { map, Observable } from 'rxjs';
 
 import {
+    MARKET_CA_CERTIFICATES_DIALOG_TITLE_ID,
+    MARKET_CA_CERTIFICATES_INPUT_ID,
+    MarketCaCertificatesDialogComponent,
+    MarketCaCertificatesDialogData,
+} from '../components/market-ca-certificates-dialog/market-ca-certificates-dialog.component';
+import {
     MARKET_KEY_CONFIRM_DIALOG_TITLE_ID,
     MarketKeyConfirmDialogComponent,
     MarketKeyConfirmDialogData,
@@ -169,6 +175,19 @@ export class PluginDialogsService {
         return this.dialog.open<MarketSource, MarketReadTokenDialogData>(MarketReadTokenDialogComponent, {
             ariaLabelledBy: MARKET_READ_TOKEN_DIALOG_TITLE_ID,
             autoFocus: `#${MARKET_READ_TOKEN_INPUT_ID}`,
+            disableClose: true,
+            data,
+        }).closed;
+    }
+
+    /**
+     * Emits the source with its new CA certificates; opens with the focus in the certificates field, closes as the
+     * suspend dialog does.
+     */
+    openMarketCaCertificates(data: MarketCaCertificatesDialogData): Observable<MarketSource | undefined> {
+        return this.dialog.open<MarketSource, MarketCaCertificatesDialogData>(MarketCaCertificatesDialogComponent, {
+            ariaLabelledBy: MARKET_CA_CERTIFICATES_DIALOG_TITLE_ID,
+            autoFocus: `#${MARKET_CA_CERTIFICATES_INPUT_ID}`,
             disableClose: true,
             data,
         }).closed;

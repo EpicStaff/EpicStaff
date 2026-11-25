@@ -10,12 +10,19 @@ import type { Mock } from 'vitest';
 
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
+import { MarketCaCertificatesDialogData } from '../../components/market-ca-certificates-dialog/market-ca-certificates-dialog.component';
 import {
     MarketKeyConfirmDialogData,
     MarketKeyConfirmDialogResult,
 } from '../../components/market-key-confirm-dialog/market-key-confirm-dialog.component';
 import { MarketReadTokenDialogData } from '../../components/market-read-token-dialog/market-read-token-dialog.component';
-import { MarketSkippedEntry, MarketSource, MarketSourceSync, MarketSyncActivity } from '../../models/market.model';
+import {
+    MarketCaCertificate,
+    MarketSkippedEntry,
+    MarketSource,
+    MarketSourceSync,
+    MarketSyncActivity,
+} from '../../models/market.model';
 import { PluginDialogsService } from '../../services/plugin-dialogs.service';
 import {
     ACME_NEW_KEY,
@@ -71,6 +78,7 @@ describe('MarketSourcesPageComponent', () => {
     let confirm: Mock<(options: ConfirmationDialogData) => Observable<ConfirmationResult>>;
     let openAddMarketSource: Mock<() => Observable<MarketSource | undefined>>;
     let openMarketReadToken: Mock<(data: MarketReadTokenDialogData) => Observable<MarketSource | undefined>>;
+    let openMarketCaCertificates: Mock<(data: MarketCaCertificatesDialogData) => Observable<MarketSource | undefined>>;
     let openConfirmMarketKey: Mock<
         (data: MarketKeyConfirmDialogData) => Observable<MarketKeyConfirmDialogResult | undefined>
     >;
@@ -134,6 +142,7 @@ describe('MarketSourcesPageComponent', () => {
         confirm = vi.fn(() => of<ConfirmationResult>(true));
         openAddMarketSource = vi.fn(() => of<MarketSource | undefined>(undefined));
         openMarketReadToken = vi.fn(() => of<MarketSource | undefined>(undefined));
+        openMarketCaCertificates = vi.fn(() => of<MarketSource | undefined>(undefined));
         openConfirmMarketKey = vi.fn(() => of<MarketKeyConfirmDialogResult | undefined>(undefined));
         toast = { success: vi.fn(), warning: vi.fn(), error: vi.fn(), info: vi.fn() };
         TestBed.configureTestingModule({
@@ -145,7 +154,12 @@ describe('MarketSourcesPageComponent', () => {
                 { provide: ConfirmationDialogService, useValue: { confirm } },
                 {
                     provide: PluginDialogsService,
-                    useValue: { openAddMarketSource, openMarketReadToken, openConfirmMarketKey },
+                    useValue: {
+                        openAddMarketSource,
+                        openMarketReadToken,
+                        openConfirmMarketKey,
+                        openMarketCaCertificates,
+                    },
                 },
                 { provide: ToastService, useValue: toast },
             ],
@@ -1397,7 +1411,8 @@ describe('MarketSourcesPageComponent', () => {
             const names = (name: string) =>
                 Array.from(row(name)!.querySelectorAll('app-button button'))
                     .map((candidate) => [text(candidate), candidate.getAttribute('aria-label')])
-                    .filter(([label]) => label !== 'Sync now' && label !== 'Remove');
+                    // The Network column's actions are named in its own tests.
+                    .filter(([label]) => !['Sync now', 'Remove', 'Mark internal'].includes(label!));
             expect(names('Acme market')).toEqual([
                 ['Replace token', 'Replace token for Acme market'],
                 ['Remove token', 'Remove token for Acme market'],
@@ -1440,6 +1455,278 @@ describe('MarketSourcesPageComponent', () => {
             expect(keyFact(banners()[0], 'Key id')).toBe(markup);
             expect(keyFact(banners()[0], 'Fingerprint')).toBe(markup);
             expect(element.querySelector('app-market-key-proposal-banner img')).toBeNull();
+        });
+    });
+
+    describe('internal network', () => {
+        /** 25 November 2026, noon in the browser's own time zone. */
+        const NOW = new Date(2026, 10, 25, 12, 0);
+        const DAY_MS = 24 * 60 * 60_000;
+        const CORP_ROOT: MarketCaCertificate = {
+            fingerprint_sha256: '3f2a9c1d' + '0'.repeat(48) + '77b0e412',
+            subject: 'CN=Corp Root CA,O=Corp',
+            expires_at: new Date(2028, 0, 15, 12, 0).toISOString(),
+        };
+        const CORP_ISSUING: MarketCaCertificate = {
+            fingerprint_sha256: 'b2'.repeat(32),
+            subject: 'CN=Corp Issuing CA,O=Corp',
+            expires_at: new Date(NOW.getTime() + 12 * DAY_MS).toISOString(),
+        };
+        const CORP_OLD: MarketCaCertificate = {
+            fingerprint_sha256: 'c3'.repeat(32),
+            subject: 'CN=Corp Old CA,O=Corp',
+            expires_at: new Date(2026, 10, 1, 12, 0).toISOString(),
+        };
+        const INTERNAL = buildMarketSource({ internal_network: true });
+        const INTERNAL_WITH_CERTIFICATES = buildMarketSource({
+            internal_network: true,
+            internal_ca_certificates: [CORP_ROOT, CORP_ISSUING, CORP_OLD],
+        });
+        const SWITCH_OFF_MESSAGE =
+            'Markets on the internal network are turned off on this server: the server administrator must set ' +
+            'PLUGINS_MARKET_INTERNAL_NETWORKS_ENABLED (and PLUGINS_MARKET_INTERNAL_NETWORKS).';
+
+        function networkCell(name: string): HTMLElement {
+            return row(name)!.querySelector<HTMLElement>('.sources__network')!;
+        }
+
+        function networkButtons(name: string): string[][] {
+            return Array.from(networkCell(name).querySelectorAll('app-button button')).map((candidate) => [
+                text(candidate),
+                candidate.getAttribute('aria-label')!,
+            ]);
+        }
+
+        /** Each certificate as its line shows it: subject, fingerprint and expiry. */
+        function certificateLines(name: string): string[][] {
+            return Array.from(networkCell(name).querySelectorAll('li')).map((item) =>
+                Array.from(item.children).map((part) => text(part))
+            );
+        }
+
+        function queued(source: MarketSource): MarketSource {
+            return { ...source, sync: buildMarketSourceSync({ activity: 'queued' }) };
+        }
+
+        beforeEach(() => {
+            vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] });
+            vi.setSystemTime(NOW);
+        });
+
+        it('says a source is on the public internet, and offers to mark it', () => {
+            render([NEVER_SYNCED]);
+
+            expect(text(networkCell('Acme market'))).toBe('Public internet Mark internal');
+            expect(networkButtons('Acme market')).toEqual([['Mark internal', 'Mark internal for Acme market']]);
+        });
+
+        it('says a source on the internal network has no certificates of its own', () => {
+            render([INTERNAL]);
+
+            expect(badges('Acme market')).toContain('Internal network');
+            expect(text(networkCell('Acme market'))).toContain('No CA certificates of its own');
+            expect(networkButtons('Acme market')).toEqual([
+                ['Add certificates', 'Add certificates for Acme market'],
+                ['Unmark internal', 'Unmark internal for Acme market'],
+            ]);
+        });
+
+        it('lists the certificates by subject, short fingerprint and expiry, saying when one is near or past its end', () => {
+            render([INTERNAL_WITH_CERTIFICATES]);
+
+            expect(certificateLines('Acme market')).toEqual([
+                ['CN=Corp Root CA,O=Corp', 'SHA-256 3f2a9c1d…77b0e412', 'Expires on Jan 15, 2028'],
+                ['CN=Corp Issuing CA,O=Corp', 'SHA-256 b2b2b2b2…b2b2b2b2', 'Expires in 12 days, on Dec 7, 2026'],
+                ['CN=Corp Old CA,O=Corp', 'SHA-256 c3c3c3c3…c3c3c3c3', 'Expired on Nov 1, 2026'],
+            ]);
+            expect(networkButtons('Acme market').map(([label]) => label)).toEqual([
+                'Replace certificates',
+                'Remove certificates',
+                'Unmark internal',
+            ]);
+        });
+
+        it('copies the whole fingerprint of a certificate', () => {
+            const writeText = vi.fn(() => Promise.resolve());
+            vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+            render([buildMarketSource({ internal_network: true, internal_ca_certificates: [CORP_ROOT] })]);
+
+            const copy = networkCell('Acme market').querySelector<HTMLButtonElement>('app-copy-button button')!;
+            expect(copy.getAttribute('aria-label')).toBe('Copy the SHA-256 fingerprint of CN=Corp Root CA,O=Corp');
+            copy.click();
+
+            expect(writeText).toHaveBeenCalledExactlyOnceWith(CORP_ROOT.fingerprint_sha256);
+        });
+
+        it('turns the expiry warning on as the day nears, without a new read', () => {
+            const in31Days = { ...CORP_ROOT, expires_at: new Date(NOW.getTime() + 31 * DAY_MS).toISOString() };
+            render([buildMarketSource({ internal_network: true, internal_ca_certificates: [in31Days] })]);
+            expect(certificateLines('Acme market')[0][2]).toBe('Expires on Dec 26, 2026');
+
+            vi.advanceTimersByTime(2 * DAY_MS);
+            fixture.detectChanges();
+
+            expect(certificateLines('Acme market')[0][2]).toBe('Expires in 29 days, on Dec 26, 2026');
+        });
+
+        it('marks a source once confirmed, then follows the sync it queued', () => {
+            render([NEVER_SYNCED]);
+
+            clickInRow('Acme market', 'Mark internal');
+
+            const question = confirm.mock.calls[0][0];
+            expect(question.message).toContain('<strong>Acme market</strong>');
+            expect(question.message).toContain('Do this only for a market that runs there.');
+            expect(question.caution).toContain('The server administrator must allow markets on the internal network');
+            expect(question.confirmText).toBe('Mark internal');
+            const update = http.expectOne(`${SOURCES_URL}4/`);
+            expect(update.request.method).toBe('PATCH');
+            expect(update.request.body).toEqual({ internal_network: true });
+            update.flush(queued(INTERNAL));
+            fixture.detectChanges();
+
+            expect(badges('Acme market')).toEqual(expect.arrayContaining(['Internal network', 'Waiting to sync']));
+            expect(toast.success).toHaveBeenCalledWith(
+                'Acme market is marked as on the internal network. Syncing now.'
+            );
+
+            vi.advanceTimersByTime(3_000);
+            http.expectOne({ url: SOURCES_URL, method: 'GET' }).flush([
+                { ...INTERNAL, sync: buildMarketSourceSync({ status: 'ok', last_attempt_at: NOW.toISOString() }) },
+            ]);
+            fixture.detectChanges();
+            expect(toast.success).toHaveBeenLastCalledWith('Acme market is synced: 0 plugins listed.');
+        });
+
+        it("says in the server's words that it does not allow the mark, and shows the list as it is now", () => {
+            render([NEVER_SYNCED]);
+
+            clickInRow('Acme market', 'Mark internal');
+            http.expectOne(`${SOURCES_URL}4/`).flush(
+                { status_code: 400, code: 'market_internal_network_disabled', message: SWITCH_OFF_MESSAGE },
+                { status: 400, statusText: 'Bad Request' }
+            );
+            http.expectOne({ url: SOURCES_URL, method: 'GET' }).flush([NEVER_SYNCED]);
+            fixture.detectChanges();
+
+            expect(toast.error).toHaveBeenCalledExactlyOnceWith(SWITCH_OFF_MESSAGE);
+            expect(text(networkCell('Acme market'))).toContain('Public internet');
+        });
+
+        it.each<[string, MarketSource, string | undefined]>([
+            [
+                'with certificates, saying they go too',
+                INTERNAL_WITH_CERTIFICATES,
+                'Its CA certificates are removed too.',
+            ],
+            ['without certificates', INTERNAL, undefined],
+        ])('unmarks a source %s once confirmed', (_case, source, caution) => {
+            render([source]);
+
+            clickInRow('Acme market', 'Unmark internal');
+
+            expect(confirm.mock.calls[0][0].caution).toBe(caution);
+            const update = http.expectOne(`${SOURCES_URL}4/`);
+            expect(update.request.method).toBe('PATCH');
+            expect(update.request.body).toEqual({ internal_network: false });
+            update.flush(queued(NEVER_SYNCED));
+            fixture.detectChanges();
+
+            expect(text(networkCell('Acme market'))).toBe('Public internet Mark internal');
+            expect(toast.success).toHaveBeenCalledWith(
+                'Acme market is no longer marked as on the internal network. Syncing now.'
+            );
+        });
+
+        it('removes the certificates once confirmed, keeping the mark', () => {
+            render([INTERNAL_WITH_CERTIFICATES]);
+
+            clickInRow('Acme market', 'Remove certificates');
+
+            expect(confirm.mock.calls[0][0].confirmText).toBe('Remove certificates');
+            const update = http.expectOne(`${SOURCES_URL}4/`);
+            expect(update.request.method).toBe('PATCH');
+            expect(update.request.body).toEqual({ internal_ca_certificates: null });
+            update.flush(queued(INTERNAL));
+            fixture.detectChanges();
+
+            expect(certificateLines('Acme market')).toEqual([]);
+            expect(text(networkCell('Acme market'))).toContain('No CA certificates of its own');
+            expect(toast.success).toHaveBeenCalledWith('The CA certificates of Acme market are removed. Syncing now.');
+        });
+
+        it.each<[string, ConfirmationResult]>([
+            ['Mark internal', false],
+            ['Unmark internal', 'close'],
+            ['Remove certificates', false],
+        ])('changes nothing when %s is not confirmed (%s)', (action, answer) => {
+            confirm.mockReturnValue(of(answer));
+            const source = action === 'Mark internal' ? NEVER_SYNCED : INTERNAL_WITH_CERTIFICATES;
+            render([source]);
+
+            clickInRow('Acme market', action);
+
+            expect(toast.success).not.toHaveBeenCalled();
+            // afterEach: no PATCH was sent.
+        });
+
+        it('adds or replaces the certificates through their dialog, then follows the sync it queued', () => {
+            const saved = queued({ ...INTERNAL, internal_ca_certificates: [CORP_ROOT] });
+            openMarketCaCertificates.mockReturnValue(of(saved));
+            render([INTERNAL]);
+
+            clickInRow('Acme market', 'Add certificates');
+
+            expect(openMarketCaCertificates).toHaveBeenCalledExactlyOnceWith({ source: INTERNAL });
+            expect(certificateLines('Acme market').map(([subject]) => subject)).toEqual(['CN=Corp Root CA,O=Corp']);
+            expect(badges('Acme market')).toContain('Waiting to sync');
+            expect(toast.success).toHaveBeenCalledWith('The CA certificates of Acme market are saved. Syncing now.');
+            vi.advanceTimersByTime(3_000);
+            http.expectOne({ url: SOURCES_URL, method: 'GET' }).flush([saved]);
+        });
+
+        it.each<[string, string | null, string]>([
+            ['market_internal_network_disabled', SWITCH_OFF_MESSAGE, SWITCH_OFF_MESSAGE],
+            [
+                'market_internal_network_disabled',
+                null,
+                'This EpicStaff does not allow markets on the internal network. The server administrator must ' +
+                    'enable PLUGINS_MARKET_INTERNAL_NETWORKS_ENABLED first.',
+            ],
+            [
+                'market_unreachable',
+                'market.corp.example resolves to 10.0.4.7, which is not a public internet address. If this market ' +
+                    'is on your internal network, mark the source as such',
+                'market.corp.example resolves to 10.0.4.7, which is not a public internet address. If this market ' +
+                    'is on your internal network, mark the source as such',
+            ],
+        ])('says why a source fails with %s (stored detail: %s)', (code, detail, expected) => {
+            render([
+                buildMarketSource({
+                    sync: buildMarketSourceSync({
+                        status: 'failing',
+                        error_code: code as MarketSourceSync['error_code'],
+                        error_message: detail,
+                    }),
+                }),
+            ]);
+
+            expect(text(row('Acme market')!.querySelector('.sources__failure'))).toBe(expected);
+        });
+
+        it.each<[string, boolean]>([
+            ['Mark internal', false],
+            ['Unmark internal', true],
+            ['Remove certificates', true],
+        ])('names the source in the %s question as text, never as markup', (action, internal) => {
+            const name = '<img src=x onerror=alert(1)>';
+            const source = internal ? INTERNAL_WITH_CERTIFICATES : NEVER_SYNCED;
+            render([buildMarketSource({ ...source, name })]);
+
+            clickInRow(name, action);
+            http.expectOne(`${SOURCES_URL}4/`).flush(source);
+
+            expect(confirm.mock.calls[0][0].message).toContain('<strong>&lt;img src=x onerror=alert(1)&gt;</strong>');
         });
     });
 

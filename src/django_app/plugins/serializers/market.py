@@ -6,6 +6,7 @@ fingerprint EpicStaff shows is the one `epicstaff-plugin` prints.
 """
 
 from django.utils import timezone
+from drf_spectacular.utils import extend_schema_field
 from epicstaff_plugin.contracts.manifest import Identifier, Version
 from epicstaff_plugin.contracts.market import PUBLIC_KEY_PATTERN
 from epicstaff_plugin.market_signing import MAX_PROBLEMS_PER_ENTRY
@@ -13,6 +14,11 @@ from epicstaff_plugin.signing import PublicKey, SignatureFormatError
 from pydantic import TypeAdapter, ValidationError
 from rest_framework import serializers
 
+from plugins.market.market_internal_ca import (
+    MAX_CA_CERTIFICATES,
+    MAX_CA_CERTIFICATES_BYTES,
+    ca_certificate_facts,
+)
 from plugins.market.market_read_token import READ_TOKEN_RULE, ReadToken
 from plugins.market.market_sync_schedule import LOST_SYNC_AFTER
 from plugins.models import (
@@ -43,7 +49,39 @@ class ReadTokenField(serializers.CharField):
             self.fail("invalid_token")
 
 
-class MarketPreviewRequestSerializer(serializers.Serializer):
+class InternalCaCertificatesField(serializers.CharField):
+    """A PEM bundle of CA certificates, as text. The service checks it
+    (`market_internal_ca_invalid`), so the refusal names the field in `errors`."""
+
+    def __init__(self, **kwargs):
+        super().__init__(
+            allow_null=True,
+            trim_whitespace=False,
+            help_text=(
+                "PEM text of the CA certificates that sign an internal-network market's "
+                f"certificate: at most {MAX_CA_CERTIFICATES} CA certificates (basicConstraints "
+                f"CA:TRUE, not expired) and {MAX_CA_CERTIFICATES_BYTES // 1024} KiB, nothing "
+                "else. Trusted on top of the public roots for this source alone. Allowed only "
+                "with `internal_network`; null removes them."
+            ),
+            **kwargs,
+        )
+
+
+_INTERNAL_NETWORK_HELP = (
+    "The market is on the internal network: it may be at a private, shared (100.64.0.0/10) or "
+    "unique-local address. Needs PLUGINS_MARKET_INTERNAL_NETWORKS_ENABLED on the server."
+)
+
+
+class _InternalNetworkRequestSerializer(serializers.Serializer):
+    internal_network = serializers.BooleanField(default=False, help_text=_INTERNAL_NETWORK_HELP)
+    # Certificates without `internal_network` are refused by the service
+    # (`market_internal_ca_refused`).
+    internal_ca_certificates = InternalCaCertificatesField(required=False)
+
+
+class MarketPreviewRequestSerializer(_InternalNetworkRequestSerializer):
     url = serializers.CharField(help_text="The market's address; `https://` only.")
     read_token = ReadTokenField(
         required=False,
@@ -59,7 +97,7 @@ def _public_key(value: str) -> PublicKey:
         raise serializers.ValidationError(f"Not a minisign public key: {error}.") from None
 
 
-class MarketSourceCreateSerializer(serializers.Serializer):
+class MarketSourceCreateSerializer(_InternalNetworkRequestSerializer):
     url = serializers.CharField(help_text="The address the preview read.")
     public_key = serializers.RegexField(
         PUBLIC_KEY_PATTERN, help_text="The minisign public key the preview showed, unchanged."
@@ -275,6 +313,14 @@ class MarketSourceReadTokenSerializer(serializers.Serializer):
     set_at = serializers.DateTimeField(source="read_token_set_at", allow_null=True)
 
 
+class MarketCaCertificateSerializer(serializers.Serializer):
+    """A stored CA certificate, as `CaCertificateFacts`: never its PEM."""
+
+    fingerprint_sha256 = serializers.CharField(help_text="SHA-256 of the DER form, in hex.")
+    subject = serializers.CharField(help_text="The subject, in RFC 4514 form.")
+    expires_at = serializers.DateTimeField()
+
+
 class MarketSourceSerializer(serializers.Serializer):
     """A source loaded with `MarketSource.objects.with_admin_details()`."""
 
@@ -305,14 +351,37 @@ class MarketSourceSerializer(serializers.Serializer):
         help_text="`manual`: a newer release waits for a Superadmin's review. `automatic`: the "
         "sync installs it when it brings nothing new to approve.",
     )
+    internal_network = serializers.BooleanField(help_text=_INTERNAL_NETWORK_HELP)
+    internal_ca_certificates = serializers.SerializerMethodField(
+        help_text="The source's own CA certificates; empty without any."
+    )
     created_at = serializers.DateTimeField()
     created_by = UserRefSerializer(allow_null=True)
 
+    @extend_schema_field(MarketCaCertificateSerializer(many=True))
+    def get_internal_ca_certificates(self, source) -> list[dict]:
+        return MarketCaCertificateSerializer(
+            ca_certificate_facts(source.internal_ca_certificates), many=True
+        ).data
+
 
 class MarketSourceUpdateSerializer(serializers.Serializer):
-    """What a Superadmin may change on a source: its update policy, from the next sync on."""
+    """What a Superadmin may change on a source, each field optional: its update policy, from
+    the next sync on; whether it is on the internal network; its CA certificates."""
 
-    update_policy = serializers.ChoiceField(choices=MarketUpdatePolicy.choices)
+    update_policy = serializers.ChoiceField(choices=MarketUpdatePolicy.choices, required=False)
+    internal_network = serializers.BooleanField(
+        required=False,
+        help_text=_INTERNAL_NETWORK_HELP + " false removes the CA certificates too.",
+    )
+    internal_ca_certificates = InternalCaCertificatesField(required=False)
+
+    def validate(self, attrs: dict) -> dict:
+        if not attrs:
+            raise serializers.ValidationError(
+                "Give update_policy, internal_network or internal_ca_certificates."
+            )
+        return attrs
 
 
 _IDENTIFIER = TypeAdapter(Identifier)

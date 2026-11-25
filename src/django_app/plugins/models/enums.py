@@ -172,6 +172,9 @@ class MarketFailureCode(models.TextChoices):
     PROTOCOL_UNSUPPORTED = "market_protocol_unsupported"
     OVER_LIMIT = "market_over_limit"
     SYNC_ERROR = "market_sync_error"
+    INTERNAL_NETWORK_DISABLED = "market_internal_network_disabled"
+    INTERNAL_CA_REFUSED = "market_internal_ca_refused"
+    INTERNAL_CA_INVALID = "market_internal_ca_invalid"
 
 
 class MarketUpdatePolicy(models.TextChoices):

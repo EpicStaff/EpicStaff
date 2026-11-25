@@ -28,6 +28,7 @@ from utils.logger import logger
 from plugins.development.development_mode import development_mode_on
 from plugins.exceptions import MarketError
 from plugins.market.market_fetcher import FILE_DEADLINE_SECONDS, FetchBudget, MarketFetcher
+from plugins.market.market_network_access import network_access_for
 from plugins.market.market_read_token import read_credential_for
 from plugins.market.market_url import MarketUrl
 from plugins.models import (
@@ -124,7 +125,8 @@ class MarketMediaService:
         Raises:
             MarketError: `market_url_refused`: the source's address is plain http and plugin
                 development mode is off; `market_access_denied`: its read token can no longer
-                be decrypted. Nothing is downloaded.
+                be decrypted; `market_internal_network_disabled`: the source is on the internal
+                network and the server no longer allows it. Nothing is downloaded.
         """
         wanted = self._wanted(source)
         sha256s = [image.reference.sha256 for image in wanted]
@@ -154,7 +156,11 @@ class MarketMediaService:
             clock=self._clock,
         )
         stored = refused = files = run_bytes = 0
-        with MarketFetcher(budget=budget, credential=read_credential_for(source, url)) as fetcher:
+        with MarketFetcher(
+            budget=budget,
+            credential=read_credential_for(source, url),
+            access=network_access_for(source),
+        ) as fetcher:
             for position, image in enumerate(missing):
                 size = image.reference.size
                 if (

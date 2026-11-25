@@ -29,6 +29,8 @@ const SOURCES_URL = '/api/admin/plugin-market-sources/';
 const PREVIEW = buildMarketSourcePreview();
 /** A made-up read token, built so it is plainly not a credential: 23 characters, ending in `test`. */
 const TOKEN = 'rt-' + 'test'.repeat(5);
+/** What every check and addition sends for a market on the public internet. */
+const PUBLIC_NETWORK = { internal_network: false, internal_ca_certificates: null };
 const ACCESS_DENIED_MESSAGE =
     'https://market.acme.example/market.json answered HTTP 401: this market is private and needs a read token.';
 
@@ -163,7 +165,7 @@ describe('MarketSourceAddDialogComponent', () => {
 
         const preview = http.expectOne(PREVIEW_URL);
         expect(preview.request.method).toBe('POST');
-        expect(preview.request.body).toEqual({ url: 'https://market.acme.example/' });
+        expect(preview.request.body).toEqual({ url: 'https://market.acme.example/', ...PUBLIC_NETWORK });
         preview.flush(PREVIEW);
     });
 
@@ -200,6 +202,7 @@ describe('MarketSourceAddDialogComponent', () => {
         expect(create.request.body).toEqual({
             url: 'https://market.acme.example/catalog/',
             public_key: 'RWQBAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIw==',
+            ...PUBLIC_NETWORK,
         });
         create.flush(created, { status: 201, statusText: 'Created' });
 
@@ -334,7 +337,11 @@ describe('MarketSourceAddDialogComponent', () => {
 
             click('Check market');
             const preview = http.expectOne(PREVIEW_URL);
-            expect(preview.request.body).toEqual({ url: 'https://market.acme.example/', read_token: TOKEN });
+            expect(preview.request.body).toEqual({
+                url: 'https://market.acme.example/',
+                read_token: TOKEN,
+                ...PUBLIC_NETWORK,
+            });
             preview.flush(buildMarketSourcePreview({ access: 'token' }));
             fixture.detectChanges();
 
@@ -344,6 +351,7 @@ describe('MarketSourceAddDialogComponent', () => {
                 url: 'https://market.acme.example/',
                 public_key: PREVIEW.signing_key.public_key,
                 read_token: TOKEN,
+                ...PUBLIC_NETWORK,
             });
             const created = buildMarketSource({ access: 'token' });
             create.flush(created, { status: 201, statusText: 'Created' });
@@ -375,6 +383,7 @@ describe('MarketSourceAddDialogComponent', () => {
                 url: 'https://market.acme.example/',
                 public_key: PREVIEW.signing_key.public_key,
                 read_token: TOKEN,
+                ...PUBLIC_NETWORK,
             });
         });
 
@@ -400,6 +409,7 @@ describe('MarketSourceAddDialogComponent', () => {
                 url: 'https://market.acme.example/',
                 public_key: PREVIEW.signing_key.public_key,
                 read_token: TOKEN,
+                ...PUBLIC_NETWORK,
             });
         });
 
@@ -507,7 +517,246 @@ describe('MarketSourceAddDialogComponent', () => {
             expect(http.expectOne(SOURCES_URL).request.body).toEqual({
                 url: 'https://market.acme.example/',
                 public_key: PREVIEW.signing_key.public_key,
+                ...PUBLIC_NETWORK,
             });
+        });
+    });
+
+    describe('a market on the internal network', () => {
+        const PEM = '-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIUTEST\n-----END CERTIFICATE-----\n';
+        const SWITCH_OFF_MESSAGE =
+            'Markets on the internal network are turned off on this server: the server administrator must set ' +
+            'PLUGINS_MARKET_INTERNAL_NETWORKS_ENABLED (and PLUGINS_MARKET_INTERNAL_NETWORKS).';
+
+        function networkLabel(): HTMLLabelElement {
+            return Array.from(element.querySelectorAll('label')).find(
+                (candidate) => text(candidate) === 'This market is on our internal network'
+            )!;
+        }
+
+        function networkCheckbox(): HTMLInputElement {
+            return networkLabel().querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+        }
+
+        /** What the checkbox's description says, part by part. */
+        function networkDescription(): string[] {
+            return networkCheckbox()
+                .getAttribute('aria-describedby')!
+                .split(' ')
+                .map((id) => text(element.querySelector(`#${id}`)));
+        }
+
+        function toggleNetwork(): void {
+            networkCheckbox().click();
+            fixture.detectChanges();
+        }
+
+        /** The certificates field, found by its label; `null` while it is not shown. */
+        function certificatesInput(): HTMLTextAreaElement | null {
+            const label = Array.from(element.querySelectorAll('label')).find(
+                (candidate) => text(candidate) === 'CA certificate (PEM), optional'
+            );
+            return label ? element.querySelector<HTMLTextAreaElement>(`#${label.htmlFor}`) : null;
+        }
+
+        function typeCertificates(value: string): void {
+            const input = certificatesInput()!;
+            input.value = value;
+            input.dispatchEvent(new Event('input'));
+            fixture.detectChanges();
+        }
+
+        /** What the field's description says: its hint, then what is wrong with it. */
+        function certificatesDescription(): string {
+            const ids = certificatesInput()!.getAttribute('aria-describedby')!.split(' ');
+            return ids.map((id) => text(element.querySelector(`#${id}`))).join(' | ');
+        }
+
+        /** A refusal of the certificates, the problem named at their field as the server sends it. */
+        function certificatesRefusal(code: string, problem: string): object {
+            return {
+                status_code: 400,
+                code,
+                message: 'The CA certificates were refused.',
+                errors: [{ loc: 'internal_ca_certificates', message: problem }],
+            };
+        }
+
+        function refuseCheck(body: object): void {
+            http.expectOne(PREVIEW_URL).flush(body, { status: 400, statusText: 'Bad Request' });
+            fixture.detectChanges();
+        }
+
+        it('says what the mark is for, and asks for certificates only once it is ticked', () => {
+            expect(networkCheckbox().checked).toBe(false);
+            expect(networkDescription()).toEqual([
+                'Only for a market inside your company network. The server administrator must allow such markets first.',
+            ]);
+            expect(certificatesInput()).toBeNull();
+
+            toggleNetwork();
+
+            expect(certificatesInput()!.value).toBe('');
+            expect(certificatesDescription()).toBe(
+                "Paste the certificate authority that signed the market's HTTPS certificate, in PEM format. " +
+                    'EpicStaff trusts it for this market only.'
+            );
+        });
+
+        it('checks and adds the market with the mark and the certificates as pasted', () => {
+            typeUrl('https://market.corp.example/');
+            toggleNetwork();
+            typeCertificates(PEM);
+            click('Check market');
+
+            const preview = http.expectOne(PREVIEW_URL);
+            expect(preview.request.body).toEqual({
+                url: 'https://market.corp.example/',
+                internal_network: true,
+                internal_ca_certificates: PEM,
+            });
+            preview.flush(buildMarketSourcePreview({ url: 'https://market.corp.example/' }));
+            fixture.detectChanges();
+            expect(fact('Network')).toBe('Internal network');
+
+            click('Add source');
+
+            expect(http.expectOne(SOURCES_URL).request.body).toEqual({
+                url: 'https://market.corp.example/',
+                public_key: PREVIEW.signing_key.public_key,
+                internal_network: true,
+                internal_ca_certificates: PEM,
+            });
+        });
+
+        it.each([
+            ['left empty', ''],
+            ['only blank lines', '\n  \n'],
+        ])('sends no certificates when the field is %s', (_case, typed) => {
+            typeUrl('https://market.corp.example/');
+            toggleNetwork();
+            typeCertificates(typed);
+            click('Check market');
+
+            expect(http.expectOne(PREVIEW_URL).request.body).toEqual({
+                url: 'https://market.corp.example/',
+                internal_network: true,
+                internal_ca_certificates: null,
+            });
+        });
+
+        it('drops the certificates typed when the mark is taken off, and sends neither', () => {
+            typeUrl('https://market.acme.example/');
+            toggleNetwork();
+            typeCertificates(PEM);
+
+            toggleNetwork();
+
+            expect(certificatesInput()).toBeNull();
+            click('Check market');
+            const preview = http.expectOne(PREVIEW_URL);
+            expect(preview.request.body).toEqual({ url: 'https://market.acme.example/', ...PUBLIC_NETWORK });
+            preview.flush(PREVIEW);
+            fixture.detectChanges();
+            expect(fact('Network')).toBe('');
+
+            click('Back');
+            toggleNetwork();
+            expect(certificatesInput()!.value).toBe('');
+        });
+
+        it('says at the checkbox that the server does not allow markets on the internal network', () => {
+            typeUrl('https://market.corp.example/');
+            toggleNetwork();
+            click('Check market');
+
+            refuseCheck({ status_code: 400, code: 'market_internal_network_disabled', message: SWITCH_OFF_MESSAGE });
+
+            expect(Array.from(element.querySelectorAll('[role="alert"]')).map((alert) => text(alert))).toEqual([
+                SWITCH_OFF_MESSAGE,
+            ]);
+            expect(networkDescription()).toEqual([
+                'Only for a market inside your company network. The server administrator must allow such markets first.',
+                SWITCH_OFF_MESSAGE,
+            ]);
+            expect(urlInput()!.value).toBe('https://market.corp.example/');
+
+            toggleNetwork();
+            expect(element.querySelector('[role="alert"]')).toBeNull();
+            expect(networkDescription()).toHaveLength(1);
+        });
+
+        it.each([
+            [
+                'market_internal_ca_invalid',
+                "Certificate 1 (CN=market.corp.example) is not a CA certificate (basicConstraints CA:TRUE); give the CA that issued the market's certificate, not the market's certificate itself.",
+            ],
+            ['market_internal_ca_invalid', 'Certificate 1 (CN=Corp Root CA) expired on 2025-01-01T00:00:00+00:00.'],
+            [
+                'market_internal_ca_invalid',
+                'The CA certificates must be PEM blocks only (-----BEGIN CERTIFICATE----- ... -----END CERTIFICATE-----), with nothing else around them.',
+            ],
+            ['market_internal_ca_invalid', '11 certificates were given; a source keeps at most 10.'],
+            ['market_internal_ca_invalid', 'The CA certificates are longer than 64 KiB.'],
+            [
+                'market_internal_ca_refused',
+                'CA certificates are allowed only for a source on the internal network: set internal_network to true.',
+            ],
+        ])('shows a %s problem under the certificates and moves the focus there: %s', async (code, problem) => {
+            // Focus needs the dialog in the document.
+            document.body.appendChild(element);
+            typeUrl('https://market.corp.example/');
+            toggleNetwork();
+            typeCertificates(PEM);
+            click('Check market');
+
+            refuseCheck(certificatesRefusal(code, problem));
+            await fixture.whenStable();
+
+            expect(document.activeElement).toBe(certificatesInput());
+            expect(certificatesInput()!.getAttribute('aria-invalid')).toBe('true');
+            expect(certificatesDescription()).toContain(` | ${problem}`);
+
+            typeCertificates(`${PEM}\n`);
+            expect(certificatesInput()!.getAttribute('aria-invalid')).toBeNull();
+            element.remove();
+        });
+
+        it('keeps a problem with another field in the error box, the certificates unmarked', () => {
+            typeUrl('market.corp.example');
+            toggleNetwork();
+            typeCertificates(PEM);
+            click('Check market');
+
+            refuseCheck({ status_code: 400, code: 'invalid', message: 'url: Enter a valid URL.' });
+
+            expect(alertText()).toBe(PLUGIN_ERROR_MESSAGES.invalid);
+            expect(certificatesInput()!.getAttribute('aria-invalid')).toBeNull();
+        });
+
+        it('lists a problem with the certificates in the error box once past the address step', () => {
+            const problem = 'Certificate 1 (CN=Corp Root CA) expired on 2026-11-25T00:00:00+00:00.';
+            typeUrl('https://market.corp.example/');
+            toggleNetwork();
+            typeCertificates(PEM);
+            click('Check market');
+            http.expectOne(PREVIEW_URL).flush(PREVIEW);
+            fixture.detectChanges();
+
+            click('Add source');
+            http.expectOne(SOURCES_URL).flush(certificatesRefusal('market_internal_ca_invalid', problem), {
+                status: 400,
+                statusText: 'Bad Request',
+            });
+            fixture.detectChanges();
+
+            expect(text(element.querySelector('[role="alert"] span'))).toBe(
+                PLUGIN_ERROR_MESSAGES.market_internal_ca_invalid
+            );
+            expect(Array.from(element.querySelectorAll('[role="alert"] li')).map((item) => text(item))).toEqual([
+                `internal_ca_certificates: ${problem}`,
+            ]);
+            expect(dialogRef.close).not.toHaveBeenCalled();
         });
     });
 

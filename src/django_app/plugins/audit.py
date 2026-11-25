@@ -654,13 +654,25 @@ def log_development_host_unresolved(host: str) -> None:
 _audit_logger = logger.bind(audit=True)
 
 
-def log_market_source_previewed(actor, *, url: str, key: PublicKey, read_token: bool) -> None:
-    """Log a preview; `read_token` says whether one was sent with it, never what it was."""
+def log_market_source_previewed(
+    actor,
+    *,
+    url: str,
+    key: PublicKey,
+    read_token: bool,
+    internal_network: bool,
+    ca_certificates: int,
+) -> None:
+    """Log a preview; `read_token` says whether one was sent with it, never what it was, and
+    `ca_certificates` how many CA certificates were trusted for it."""
     logger.info(
-        "plugins.market.source_previewed actor={actor} key_id={key_id} read_token={read_token}",
+        "plugins.market.source_previewed actor={actor} key_id={key_id} read_token={read_token} "
+        "internal_network={internal_network} ca_certificates={ca_certificates}",
         actor=actor_label(actor),
         key_id=key.display_id,
         read_token=str(read_token).lower(),
+        internal_network=str(internal_network).lower(),
+        ca_certificates=ca_certificates,
     )
     logger.info(
         "plugins.market.source_previewed key_id={key_id} fingerprint={fingerprint}",
@@ -910,6 +922,49 @@ def log_market_read_token_changed(actor, *, source_id: int, change: str) -> None
         source_id=source_id,
         change=change,
     )
+
+
+def log_market_internal_network_changed(
+    actor, *, source_id: int, internal_network: bool, previous: bool, url: str
+) -> None:
+    """Log a source marked as on the internal network, or no longer; `url` on a line of its
+    own, so the log names the address the access was given to."""
+    logger.info(
+        "plugins.market.internal_network_changed actor={actor} source={source_id} "
+        "internal_network={internal_network} was={previous}",
+        actor=actor_label(actor),
+        source_id=source_id,
+        internal_network=str(internal_network).lower(),
+        previous=str(previous).lower(),
+    )
+    _log_market_source_url("internal_network_changed", source_id, url)
+
+
+def log_market_internal_ca_changed(
+    actor, *, source_id: int, fingerprints: list[str], previous: list[str]
+) -> None:
+    """Log a source's CA certificates set, replaced or removed: how many, then the SHA-256
+    fingerprint of each one added and each one removed on a line of its own; never the
+    certificates."""
+    logger.info(
+        "plugins.market.internal_ca_changed actor={actor} source={source_id} "
+        "certificates={count} was={previous}",
+        actor=actor_label(actor),
+        source_id=source_id,
+        count=len(fingerprints),
+        previous=len(previous),
+    )
+    for change, changed in (
+        ("added", [fingerprint for fingerprint in fingerprints if fingerprint not in previous]),
+        ("removed", [fingerprint for fingerprint in previous if fingerprint not in fingerprints]),
+    ):
+        for fingerprint in changed:
+            logger.info(
+                "plugins.market.internal_ca_changed source={source_id} {change}={fingerprint}",
+                source_id=source_id,
+                change=change,
+                fingerprint=fingerprint,
+            )
 
 
 def log_market_key_proposed(*, source_id: int, key: PublicKey, endorsed_by: PublicKey) -> None:

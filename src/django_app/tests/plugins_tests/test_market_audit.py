@@ -55,7 +55,8 @@ def test_a_preview_names_the_superadmin_the_key_and_the_url(
 
     key = market_key.public_key
     assert _lines(log_messages, "plugins.market.source_previewed") == [
-        f"plugins.market.source_previewed {_actor(superadmin_user)} key_id={key.display_id} read_token=false",
+        f"plugins.market.source_previewed {_actor(superadmin_user)} key_id={key.display_id} read_token=false "
+        "internal_network=false ca_certificates=0",
         f"plugins.market.source_previewed key_id={key.display_id} fingerprint={key.fingerprint}",
         f"plugins.market.source_previewed key_id={key.display_id} url={MARKET_URL}",
     ]

@@ -133,6 +133,75 @@
         }
     </ng-template>
     <ng-template
+        appTableCell="network"
+        let-row
+    >
+        @if (entryOf(row); as entry) {
+            <div class="sources__stack sources__network">
+                @if (entry.isInternalNetwork) {
+                    <app-plugin-badge
+                        class="sources__internal-network"
+                        label="Internal network"
+                    />
+                    @if (entry.caCertificates.length > 0) {
+                        <app-market-ca-certificate-list
+                            class="sources__certificates"
+                            [certificates]="entry.caCertificates"
+                            [now]="now()"
+                        />
+                    } @else {
+                        <span class="sources__network-note text-body-small">No CA certificates of its own</span>
+                    }
+                } @else {
+                    <span class="sources__network-note text-body-small">Public internet</span>
+                }
+                <div class="sources__network-actions">
+                    @if (entry.isInternalNetwork) {
+                        <app-button
+                            type="outline-primary"
+                            mod="small"
+                            [ariaLabel]="entry.networkActions.certificatesAriaLabel"
+                            [disabled]="isBusy(entry)"
+                            (click)="editCaCertificates(entry)"
+                        >
+                            {{ entry.networkActions.certificatesLabel }}
+                        </app-button>
+                        @if (entry.caCertificates.length > 0) {
+                            <app-button
+                                type="outline-danger"
+                                mod="small"
+                                [ariaLabel]="entry.networkActions.removeCertificatesAriaLabel"
+                                [disabled]="isBusy(entry)"
+                                (click)="removeCaCertificates(entry)"
+                            >
+                                Remove certificates
+                            </app-button>
+                        }
+                        <app-button
+                            type="outline-danger"
+                            mod="small"
+                            [ariaLabel]="entry.networkActions.unmarkAriaLabel"
+                            [disabled]="isBusy(entry)"
+                            (click)="unmarkInternalNetwork(entry)"
+                        >
+                            Unmark internal
+                        </app-button>
+                    } @else {
+                        <app-button
+                            type="outline-primary"
+                            mod="small"
+                            [ariaLabel]="entry.networkActions.markAriaLabel"
+                            [disabled]="isBusy(entry)"
+                            (click)="markInternalNetwork(entry)"
+                        >
+                            Mark internal
+                        </app-button>
+                    }
+                </div>
+            </div>
+        }
+    </ng-template>
+    <ng-template
         appTableCell="status"
         let-row
     >

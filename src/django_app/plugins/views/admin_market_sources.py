@@ -18,7 +18,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from plugins.exceptions import source_not_found
-from plugins.market.market_source_service import MarketSourceService
+from plugins.market.market_source_service import MarketSourceService, Unchanged
 from plugins.market.market_sync_schedule import MarketSyncSchedule
 from plugins.models import MarketSource
 from plugins.serializers.market import (
@@ -56,7 +56,12 @@ class MarketSourceListView(APIView):
         serializer.is_valid(raise_exception=True)
         body = serializer.validated_data
         source = MarketSourceService().add(
-            body["url"], body["public_key"], request.user, read_token=body.get("read_token")
+            body["url"],
+            body["public_key"],
+            request.user,
+            read_token=body.get("read_token"),
+            internal_network=body["internal_network"],
+            ca_certificates=body.get("internal_ca_certificates"),
         )
         return Response(market_source_details(source.pk), status=status.HTTP_201_CREATED)
 
@@ -73,7 +78,11 @@ class MarketSourcePreviewView(APIView):
         serializer.is_valid(raise_exception=True)
         body = serializer.validated_data
         preview = MarketSourceService().preview(
-            body["url"], request.user, read_token=body.get("read_token")
+            body["url"],
+            request.user,
+            read_token=body.get("read_token"),
+            internal_network=body["internal_network"],
+            ca_certificates=body.get("internal_ca_certificates"),
         )
         return Response(MarketPreviewSerializer(preview).data)
 
@@ -88,12 +97,21 @@ class MarketSourceDetailView(APIView):
 
     @extend_schema(request=MarketSourceUpdateSerializer, responses=MarketSourceSerializer)
     def patch(self, request, source_id: int):
-        """Set the source's update policy; it applies from the next sync on."""
+        """Set the source's update policy (from the next sync on), whether it is on the internal
+        network, and its CA certificates; a change of the last two queues a sync."""
         serializer = MarketSourceUpdateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        MarketSourceService().set_update_policy(
-            source_id, serializer.validated_data["update_policy"], request.user
-        )
+        body = serializer.validated_data
+        service = MarketSourceService()
+        if "internal_network" in body or "internal_ca_certificates" in body:
+            service.set_internal_network(
+                source_id,
+                request.user,
+                internal_network=body.get("internal_network"),
+                ca_certificates=body.get("internal_ca_certificates", Unchanged),
+            )
+        if "update_policy" in body:
+            service.set_update_policy(source_id, body["update_policy"], request.user)
         return Response(market_source_details(source_id))
 
     @extend_schema(responses={204: None})

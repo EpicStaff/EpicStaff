@@ -2,6 +2,7 @@ import io
 import socket
 from importlib import import_module, reload
 
+import httpcore
 import pytest
 from django.conf import settings as django_settings
 from django.core.cache import cache
@@ -479,3 +480,49 @@ def development_host_unresolved(monkeypatch):
     monkeypatch.setattr(development_host, "_resolver", resolver)
     development_host.forget()
     return resolver
+
+
+class MarketHostNetwork:
+    """Stands in for DNS and the socket layer for the market hosts a test names, and only those.
+
+    `answer(host, *addresses)` makes `socket.getaddrinfo` resolve `host` to `addresses`; every
+    other name resolves as usual. A connection to one of those addresses is recorded in
+    `connections` and then refused, so reaching it proves the address check let it through and
+    nothing leaves the machine.
+    """
+
+    def __init__(self, real_resolver, real_connect):
+        self._real_resolver = real_resolver
+        self._real_connect = real_connect
+        self._answers: dict[str, tuple[str, ...]] = {}
+        self.connections: list[tuple[str, int]] = []
+
+    def answer(self, host: str, *addresses: str) -> None:
+        self._answers[host] = addresses
+
+    def resolve(self, host, port, family=0, type=0, proto=0, flags=0):
+        if host not in self._answers:
+            return self._real_resolver(host, port, family, type, proto, flags)
+        return [
+            (socket.AF_INET6 if ":" in address else socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, port))
+            for address in self._answers[host]
+        ]
+
+    def connect(self, backend, host, port, timeout=None, local_address=None, socket_options=None):
+        if not any(host in addresses for addresses in self._answers.values()):
+            return self._real_connect(backend, host, port, timeout, local_address, socket_options)
+        self.connections.append((host, port))
+        raise httpcore.ConnectError(f"the test network refused {host}")
+
+
+@pytest.fixture
+def market_host_network(monkeypatch):
+    """A `MarketHostNetwork` behind the real market transport (`market_transport`); the
+    original `connect_tcp` is kept for every other address."""
+    network = MarketHostNetwork(socket.getaddrinfo, httpcore.SyncBackend.connect_tcp)
+    monkeypatch.setattr(socket, "getaddrinfo", network.resolve)
+    # A function, not the bound method: set on the class, it is called with the backend first.
+    monkeypatch.setattr(
+        httpcore.SyncBackend, "connect_tcp", lambda backend, *args, **kwargs: network.connect(backend, *args, **kwargs)
+    )
+    return network

@@ -1,0 +1,43 @@
+:host {
+    display: block;
+}
+
+.certificates-field {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.certificates-field__label {
+    color: var(--color-text-primary);
+}
+
+// PEM is read line by line: a fixed-width face keeps the base64 lines aligned.
+.certificates-field__input {
+    min-height: 120px;
+    padding: 8px 12px;
+    border: 1px solid var(--color-input-border);
+    border-radius: 4px;
+    background: var(--color-input-background);
+    color: var(--color-text-primary);
+    font-family: monospace;
+    resize: vertical;
+
+    &:focus-visible {
+        outline: none;
+        border-color: var(--accent-color);
+    }
+
+    &[aria-invalid='true'] {
+        border-color: var(--color-status-error);
+    }
+}
+
+.certificates-field__hint {
+    color: var(--color-text-secondary);
+}
+
+.certificates-field__problem {
+    color: var(--color-status-error);
+    overflow-wrap: anywhere;
+}

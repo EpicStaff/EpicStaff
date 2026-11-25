@@ -90,6 +90,86 @@ changed); enter it again.`). Enter it again with **Replace token…**.
 In [plugin development mode](../how-to/local-development.md), a market served over plain
 `http://` receives the token in clear; use a token issued for development there.
 
+### A market on your internal network
+
+A company can run its market inside its own network, at an address such as
+`https://market.internal.example:8443/` that resolves to `192.168.110.80`. EpicStaff refuses such
+an address for an ordinary source. Two people allow it, each for their part:
+
+1. **The server administrator** turns it on for the deployment in `src/.env`, names the networks
+   the markets are on, and restarts EpicStaff. The list is required: there is no "any private
+   address" setting. Name as little as you can, ideally the markets' own addresses:
+
+   ```
+   PLUGINS_MARKET_INTERNAL_NETWORKS_ENABLED=true
+   PLUGINS_MARKET_INTERNAL_NETWORKS=192.168.110.80/32
+   ```
+
+2. **A SuperAdmin** marks the source as on the internal network when adding it (and when
+   checking it first), or later on the source. If the market's certificate comes from the
+   company's own certificate authority, they paste that CA's certificates (PEM) on the source too.
+
+What a source on the internal network may reach:
+
+- Only addresses inside the networks of `PLUGINS_MARKET_INTERNAL_NETWORKS`, and of those only
+  private (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), shared (`100.64.0.0/10`),
+  unique-local (`fc00::/7`) or public ones.
+- Never, for any source: the networks of Django's own container (the subnets of its network
+  interfaces, where `redis`, `crewdb`, `storage` and EpicStaff's other services are, and their
+  gateways, which are the Docker host), read again at every fetch; loopback; link-local
+  (`169.254.0.0/16`, the cloud metadata address `169.254.169.254`, `fe80::/10`); multicast,
+  reserved and unspecified addresses. A refusal for the container's own network does not name the
+  address, so it cannot be used to map that network.
+- Every address the host resolves to must pass: a name that also resolves to a refused address is
+  refused whole.
+- Any port: the rule looks at addresses, so `:8443` in the address is fine.
+
+A market on the Docker host itself is reached at the host's own LAN address (`192.168.110.80`
+above), not through the Docker bridge's gateway, which is refused.
+
+Its certificate: the public roots EpicStaff trusts for every market, plus the source's own CA
+certificates, for this source's connections only. The certificate must still name the market's
+host, and HTTPS, the refusal of redirects and of proxies stay as for every source. Up to 10 CA
+certificates (64 KiB in all) are accepted, each a CA (`basicConstraints CA:TRUE`) that is valid
+now; a private key or any other text is refused, so paste the CA certificates only, never the
+market's key. The source shows each certificate's SHA-256 fingerprint, subject and expiry, never
+the PEM.
+
+What you see when it is not allowed:
+
+- Adding, checking or marking a source while `PLUGINS_MARKET_INTERNAL_NETWORKS_ENABLED` is off
+  answers `market_internal_network_disabled`: *Markets on the internal network are turned off on
+  this server*.
+- If the server administrator turns it off later, the marked sources are kept, but their syncs,
+  installs and updates fail with the same code and message until it is on again or a SuperAdmin
+  clears the mark. Clearing the mark always works, and removes the source's CA certificates.
+- CA certificates for a source that is not marked answer `market_internal_ca_refused`, and
+  certificates that are not accepted `market_internal_ca_invalid`; both say why under
+  `internal_ca_certificates`.
+- A source not marked whose address resolves to an internal address fails with
+  `market_unreachable`; the message says to mark the source, or, with the switch off, that the
+  server administrator must enable it.
+
+Who set or cleared the mark, and each CA certificate added or removed (by fingerprint), is in the
+audit log (`plugins.market.internal_network_changed`, `plugins.market.internal_ca_changed`), with
+the source's address; a preview logs whether it asked for the internal network and how many CA
+certificates it trusted.
+
+**Why it takes both.** A SuperAdmin types a market's address. Without the public-address rule
+that address could make EpicStaff connect to any service on its own network, a database, an
+admin console, or the cloud metadata service that hands out credentials, and report what
+answered. The switch keeps that decision with whoever runs the server, and the required list of
+networks narrows it to where the markets really are. Django's own container networks are refused
+whatever the list says, because EpicStaff's own services and the Docker host sit at private
+addresses too: without that rule, a marked source named `redis` would reach EpicStaff's Redis.
+Loopback and link-local stay refused as well, so a DNS record that is changed or spoofed cannot
+point EpicStaff at itself or at the metadata service. A CA can sign a certificate for any name,
+so a company CA trusted for every connection could vouch for a public market too, and serve a
+market of its own under that market's name; kept on the one source it was given for, it vouches
+for nothing else. The signatures on the market's files are checked whatever CA signed the
+certificate: the certificate protects the connection and the read token, never what is trusted
+in a package.
+
 ## Sync
 
 A sync reads the market's three files again. It replaces the source's listing only when every
@@ -621,7 +701,9 @@ EpicStaff fetches the three JSON files and their signatures from the market's ad
 when you check a market before adding it, six when you add it and on a sync), the images of the
 listing after a sync ([Browse the Store](#browse-the-store)), and one package for each install or
 update from the Store. It fetches only from addresses on the public internet: an address that resolves to a
-loopback, private or link-local network is refused, as is plain HTTP. It follows no redirect,
+loopback, private or link-local network is refused, as is plain HTTP. The one exception is a source
+on the internal network ([A market on your internal
+network](#a-market-on-your-internal-network)). It follows no redirect,
 refuses a compressed answer, and uses no proxy from its environment, so a deployment that reaches
 the internet only through a proxy cannot use markets yet. For a source with a read token, every
 one of these requests carries it, and only these ([Private

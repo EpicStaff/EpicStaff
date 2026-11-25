@@ -871,7 +871,10 @@ export function buildMarketSourceSync(overrides: Partial<MarketSourceSync> = {})
     };
 }
 
-/** The Acme market, public, added and never synced, with no read token and no key proposed; its updates are manual. */
+/**
+ * The Acme market, public, added and never synced, with no read token and no key proposed; its updates are manual, and
+ * it is on the public internet.
+ */
 export function buildMarketSource(overrides: Partial<MarketSource> = {}): MarketSource {
     return {
         id: 4,
@@ -895,6 +898,8 @@ export function buildMarketSource(overrides: Partial<MarketSource> = {}): Market
         created_at: '2026-11-17T09:00:00Z',
         created_by: { id: 1, email: 'admin@example.com' },
         update_policy: 'manual',
+        internal_network: false,
+        internal_ca_certificates: [],
         ...overrides,
     };
 }

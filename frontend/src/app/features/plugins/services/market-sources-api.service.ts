@@ -5,6 +5,7 @@ import { Observable } from 'rxjs';
 import { ConfigService } from '../../../services/config';
 import {
     MarketKeyConfirmRequest,
+    MarketPreviewRequest,
     MarketReadTokenRequest,
     MarketSource,
     MarketSourceCreateRequest,
@@ -36,12 +37,12 @@ export class MarketSourcesApiService {
 
     /**
      * Reads the market at `url` and says who it is, which key signed it and which keys it lists. Saves nothing, the
-     * token included, which is sent only when given. 502 `market_access_denied` when the market is private and the
-     * token is missing or refused.
+     * token and the CA certificates included. 502 `market_access_denied` when the market is private and the token is
+     * missing or refused; 400 `market_internal_network_disabled` for a market on the internal network while the server
+     * does not allow such markets.
      */
-    previewSource(url: string, readToken?: string): Observable<MarketSourcePreview> {
-        const body = readToken ? { url, read_token: readToken } : { url };
-        return this.http.post<MarketSourcePreview>(`${this.baseUrl}preview/`, body);
+    previewSource(request: MarketPreviewRequest): Observable<MarketSourcePreview> {
+        return this.http.post<MarketSourcePreview>(`${this.baseUrl}preview/`, request);
     }
 
     /**
@@ -54,8 +55,11 @@ export class MarketSourcesApiService {
     }
 
     /**
-     * Changes the source's update policy; answers 200 with the source. It takes effect at the next sync; an upgrade
-     * already started goes on. 404 `market_source_not_found` once removed.
+     * Changes the source's update policy, whether it is on the internal network, or its CA certificates; answers 200
+     * with the source. A new policy takes effect at the next sync, and an upgrade already started goes on; a network
+     * change queues a sync (`sync.activity` `queued`). 400 `market_internal_network_disabled` for marking the source or
+     * giving it certificates while the server does not allow markets on the internal network; 404
+     * `market_source_not_found` once removed.
      */
     updateSource(sourceId: number, request: MarketSourceUpdateRequest): Observable<MarketSource> {
         return this.http.patch<MarketSource>(this.sourceUrl(sourceId), request);

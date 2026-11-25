@@ -5,6 +5,7 @@
     [class.secondary]="color() === 'secondary'"
     [disabled]="disabled()"
     [attr.aria-label]="ariaLabel()"
+    [attr.aria-describedby]="ariaDescribedBy()"
     [matTooltip]="ariaLabel() ?? ''"
     (change)="toggleCheckbox($event)"
 />

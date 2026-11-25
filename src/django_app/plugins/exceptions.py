@@ -717,7 +717,20 @@ _MARKET_FAILURE_STATUS = {
     # A sync records it with a reference to the logged error; adding a source answers it when
     # the check's child process ended unexpectedly, which a market's file may have caused.
     MarketFailureCode.SYNC_ERROR: 502,
+    # The source is, or is asked to be, on the internal network while the server's switch
+    # (PLUGINS_MARKET_INTERNAL_NETWORKS_ENABLED) is off: only the server administrator can help.
+    MarketFailureCode.INTERNAL_NETWORK_DISABLED: 400,
+    # CA certificates for a source that is not on the internal network, or that are not a
+    # bundle of valid CA certificates; both name the field in `errors`.
+    MarketFailureCode.INTERNAL_CA_REFUSED: 400,
+    MarketFailureCode.INTERNAL_CA_INVALID: 400,
 }
+# The failures whose `problems` the API answers as `errors`, one `{loc, message}` each.
+_FAILURES_WITH_ERRORS = (
+    MarketFailureCode.INVALID,
+    MarketFailureCode.INTERNAL_CA_REFUSED,
+    MarketFailureCode.INTERNAL_CA_INVALID,
+)
 # How many of an invalid file's problems a stored sync failure names.
 _DESCRIBED_PROBLEMS = 5
 
@@ -727,7 +740,8 @@ class MarketError(CustomAPIExeption):
 
     One type for every market failure, so a sync can record any of them under the same code
     the API answers with. `market_invalid` carries `errors`, one `{loc, message}` per problem,
-    `loc` starting with the file's kind (`index.plugins[0].summary`).
+    `loc` starting with the file's kind (`index.plugins[0].summary`); the internal CA failures
+    carry one, `loc` `internal_ca_certificates`.
     """
 
     def __init__(
@@ -738,7 +752,7 @@ class MarketError(CustomAPIExeption):
         self.default_code = failure_code.value
         self.message = message
         self.problems = tuple(problems)
-        if failure_code == MarketFailureCode.INVALID:
+        if failure_code in _FAILURES_WITH_ERRORS:
             self.errors = [problem.as_dict() for problem in self.problems]
         super().__init__(detail=message)
 
