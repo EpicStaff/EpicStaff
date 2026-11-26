@@ -17,11 +17,11 @@ from .agents import (
 )
 from .ai_providers import (
     BaseTunnelConfigData,
+    DirectConfigData,
     EmbedderConfigData,
     EmbedderData,
     LLMConfigData,
     LLMData,
-    LocalhostConfigData,
     NgrokConfigData,
     WebhookConfigData,
     WebhookTriggerAuthData,
@@ -204,6 +204,7 @@ __all__ = [
     "ConditionGroupData",
     "ContextAttachment",
     "DecisionTableNodeData",
+    "DirectConfigData",
     "EdgeData",
     "EmbedderConfigData",
     "EmbedderData",
@@ -231,7 +232,6 @@ __all__ = [
     # ai_providers
     "LLMConfigData",
     "LLMData",
-    "LocalhostConfigData",
     "LoopResult",
     # tools
     "McpToolData",

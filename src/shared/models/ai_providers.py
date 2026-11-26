@@ -192,15 +192,13 @@ class NgrokConfigData(BaseTunnelConfigData):
         return "ngrok"
 
 
-class LocalhostConfigData(BaseTunnelConfigData):
-    domain: str | None = None
-
+class DirectConfigData(BaseTunnelConfigData):
     @classmethod
     def _tunnel_prefix(cls) -> str:
-        return "localhost"
+        return "direct"
 
 
 class WebhookConfigData(BaseModel):
     ngrok_configs: list[NgrokConfigData] = []
-    localhost_configs: list[LocalhostConfigData] = []
+    direct_configs: list[DirectConfigData] = []
     # other configs

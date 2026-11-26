@@ -48,8 +48,6 @@ class Settings:
     # default.conf.template; src/nginx/tests/check_templates.sh checks the two ports agree).
     NGROK_TARGET_HOST: str = env.str("NGROK_TARGET_HOST", "epicstaff-nginx")
     NGROK_TARGET_PORT: int = env.int("NGROK_TARGET_PORT", 8083)
-    LOCALHOST_TARGET_HOST: str = env.str("LOCALHOST_TARGET_HOST", "localhost")
-    LOCALHOST_TARGET_PORT: int = env.int("LOCALHOST_TARGET_PORT", 8009)
 
     # --- CORS (env key is DJANGO_CORS_ALLOWED_ORIGINS, matching the BaseSettings alias) ---
     CORS_ALLOWED_ORIGINS: str = env.str("DJANGO_CORS_ALLOWED_ORIGINS")

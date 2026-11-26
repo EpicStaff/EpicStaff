@@ -22,6 +22,7 @@ from src.shared.models import (
     ConditionData,
     ConditionGroupData,
     DecisionTableNodeData,
+    DirectConfigData,
     EdgeData,
     EmbedderConfigData,
     EmbedderData,
@@ -32,7 +33,6 @@ from src.shared.models import (
     KnowledgeNodeData,
     LLMConfigData,
     LLMData,
-    LocalhostConfigData,
     McpToolData,
     NaiveRagSearchConfig,
     NgrokConfigData,
@@ -1179,10 +1179,10 @@ class ConverterService(metaclass=SingletonMeta):
 
     def convert_localhost_webhook_config_to_pydantic(
         self, localhost_webhook_config: LocalhostWebhookConfig
-    ) -> LocalhostConfigData:
+    ) -> DirectConfigData:
         auth = self._convert_trigger_auth(localhost_webhook_config.trigger)
 
-        return LocalhostConfigData(
+        return DirectConfigData(
             name=localhost_webhook_config.trigger.path,
             org_id=localhost_webhook_config.trigger.org_id,
             domain=localhost_webhook_config.domain,

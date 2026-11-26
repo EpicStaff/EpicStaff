@@ -29,6 +29,8 @@ Purpose: A standalone, lightweight service (run.py, main.py) that receives incom
 
 Tunneling (TunnelRegistry): Instead of a single static tunnel, the application uses a TunnelRegistry that listens to the REDIS_TUNNEL_CONFIG_CHANNEL to dynamically register, update, or remove multiple Ngrok tunnels on the fly. The tunnels also include an auto-reconnect background task if they fail.
 
+Providers: every registered config gets a provider from `provider_factory.get_provider`, and the registry treats them alike -- a config's path resolves once its provider has connected. An ngrok config (`NgrokConfigData`, id `ngrok:<org_id>:<path>`) starts a real tunnel and writes its public URL to the `tunnel_urls` Redis hash. A direct config (`DirectConfigData`, id `direct:<org_id>:<path>`) opens nothing: callers reach this server on its own public address through nginx, so `DirectTunnel` only marks the path as served. It has no connection settings, cannot fail to start, and writes no URL to Redis.
+
 
 Endpoints:
 
@@ -56,6 +58,8 @@ tunnel_registry.py: Replaces the old webhook_service.py to maintain a pool of mu
 
 
 provider_factory.py / ngrok_tunnel.py: Factories and implementation for configuring robust Ngrok connections.
+
+direct_tunnel.py: The provider of a direct webhook, which has no tunnel to open.
 
 What an ngrok tunnel exposes: every tunnel forwards to `NGROK_TARGET_HOST:NGROK_TARGET_PORT`, by default `epicstaff-nginx:8083` -- nginx's webhook tunnel listener (`src/nginx/templates/default.conf.template`). That listener serves only the routes in `tunnel-routes.snippet.template`: `/webhooks/` (this service: generic webhooks and the Telegram callback) and `/voice/` (the realtime service's Twilio call webhook and MediaStream WebSocket). Every other path is a 404, so the tunnel's public URL never exposes EpicStaff's frontend, API, admin or media. It is always plain HTTP, whatever `NGINX_SSL_MODE` (ngrok ends TLS at its edge), it is not published on the host, and with plugins on it refuses the plugins network. Never point a tunnel at nginx's port 80: that is the whole of EpicStaff, for every organization. A new route that an outside service must reach through the tunnel goes into `tunnel-routes.snippet.template`; `src/nginx/tests/check_templates.sh` checks the listener's routes and that its port matches the `NGROK_TARGET_PORT` default.
 

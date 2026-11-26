@@ -220,7 +220,7 @@ class WebhookTriggerService(metaclass=SingletonMeta):
                 )
 
     def register_webhooks(self) -> bool:
-        ngrok_configs, localhost_configs = [], []
+        ngrok_configs, direct_configs = [], []
         for config in NgrokWebhookConfig.objects.select_related(
             "trigger", "trigger__auth", "trigger__auth__secret"
         ).all():
@@ -235,7 +235,7 @@ class WebhookTriggerService(metaclass=SingletonMeta):
             "trigger", "trigger__auth", "trigger__auth__secret"
         ).all():
             try:
-                localhost_configs.append(
+                direct_configs.append(
                     self.converter_service.convert_localhost_webhook_config_to_pydantic(config)
                 )
             except SecretResolutionError as e:
@@ -243,7 +243,7 @@ class WebhookTriggerService(metaclass=SingletonMeta):
 
         data = WebhookConfigData(
             ngrok_configs=ngrok_configs,
-            localhost_configs=localhost_configs,
+            direct_configs=direct_configs,
         )
 
         redis_client = self.redis_service.redis_client

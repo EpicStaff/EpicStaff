@@ -8,7 +8,7 @@ from app import main as main_module
 from app.core.settings import settings
 from app.main import lifespan
 from app.services.tunnel_registry import TunnelRegistry, UnregisteredWebhookPathError
-from src.shared.models import LocalhostConfigData, NgrokConfigData
+from src.shared.models import DirectConfigData, NgrokConfigData
 from transport_secrets import sealing_cryptographer, seal
 
 
@@ -57,7 +57,7 @@ class _ConnectBlockedUntilKilled:
 
 
 async def _register_fake(registry, tunnel, name):
-    config = LocalhostConfigData(name=name, org_id=1)
+    config = DirectConfigData(name=name, org_id=1)
     with patch("app.services.tunnel_registry.get_provider", return_value=tunnel):
         await registry.register(config)
     return config

@@ -6,7 +6,7 @@ from app.services.tunnel_registry import ConfigsFailedToRegisterError
 from foundation.cryptographer import FernetRotatedCryptographer
 from loguru import logger
 from src.shared.models import (
-    LocalhostConfigData,
+    DirectConfigData,
     NgrokConfigData,
     WebhookConfigData,
     WebhookTriggerAuthData,
@@ -30,8 +30,8 @@ def _auth(kind: str, secret: str) -> WebhookTriggerAuthData:
     )
 
 
-async def _register(registry, path: str, auth=None, org_id: int = 1) -> LocalhostConfigData:
-    config = LocalhostConfigData(name=path, org_id=org_id, auth=auth)
+async def _register(registry, path: str, auth=None, org_id: int = 1) -> DirectConfigData:
+    config = DirectConfigData(name=path, org_id=org_id, auth=auth)
     await registry.register(config)
     return config
 
@@ -244,7 +244,7 @@ async def test_webhook_registered_by_the_first_config_sync_is_forwarded(
 ):
     auth = _auth("webhook", "secret")
     await tunnel_registry.register_many(
-        WebhookConfigData(localhost_configs=[LocalhostConfigData(name="hook", org_id=1, auth=auth)])
+        WebhookConfigData(direct_configs=[DirectConfigData(name="hook", org_id=1, auth=auth)])
     )
 
     response = await unsynced_client.post(

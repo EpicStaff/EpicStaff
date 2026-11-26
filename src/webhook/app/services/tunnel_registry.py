@@ -236,7 +236,7 @@ class TunnelRegistry:
         """
         all_configs = [
             *webhook_config_data.ngrok_configs,
-            *webhook_config_data.localhost_configs,
+            *webhook_config_data.direct_configs,
         ]
         expected_configs = {config.unique_id: config for config in all_configs}
 

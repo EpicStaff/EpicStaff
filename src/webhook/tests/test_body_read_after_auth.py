@@ -13,7 +13,7 @@ auth check runs first, so the same requests get 401/404 and the body is never lo
 """
 
 import pytest
-from src.shared.models import LocalhostConfigData, WebhookTriggerAuthData
+from src.shared.models import DirectConfigData, WebhookTriggerAuthData
 from transport_secrets import seal
 
 NOT_JSON = b"this is not json at all {["
@@ -26,8 +26,8 @@ def _auth(secret: str) -> WebhookTriggerAuthData:
     )
 
 
-async def _register(registry, path: str, auth=None, org_id: int = 1) -> LocalhostConfigData:
-    config = LocalhostConfigData(name=path, org_id=org_id, auth=auth)
+async def _register(registry, path: str, auth=None, org_id: int = 1) -> DirectConfigData:
+    config = DirectConfigData(name=path, org_id=org_id, auth=auth)
     await registry.register(config)
     return config
 
