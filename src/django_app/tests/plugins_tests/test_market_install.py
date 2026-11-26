@@ -20,6 +20,7 @@ from plugins.models import (
     PluginState,
     ReviewState,
 )
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -208,6 +209,100 @@ def test_the_visibility_is_the_one_listed_when_the_install_was_clicked(
     assert PluginPackage.objects.get().market_source_visibility == "private"
 
 
+DECLARED_REPOSITORY = "https://git.example/alice/weather"
+DECLARED_COMMIT = "fedcba9876543210fedcba9876543210fedcba98"
+DECLARED_SOURCE = {"repository": DECLARED_REPOSITORY, "commit": DECLARED_COMMIT}
+
+# (how the market lists the version, the build origin and declared source the package keeps)
+BUILD_LISTINGS = {
+    "built by the market": (
+        {"repository": WEATHER_REPOSITORY, "commit": WEATHER_COMMIT, "built_by": "market"},
+        "market",
+        None,
+    ),
+    "built by the developer, source declared": (
+        {"built_by": "developer", "declared_repository": DECLARED_REPOSITORY, "declared_commit": DECLARED_COMMIT},
+        "developer",
+        DECLARED_SOURCE,
+    ),
+    "built by the developer, nothing declared": ({"built_by": "developer"}, "developer", None),
+    "not stated": ({"repository": WEATHER_REPOSITORY, "commit": WEATHER_COMMIT}, None, None),
+}
+
+
+@pytest.mark.parametrize(("listing", "build_origin", "declared_source"), BUILD_LISTINGS.values(), ids=BUILD_LISTINGS)
+def test_the_package_keeps_who_built_it_and_the_source_the_developer_declares_as_listed(
+    superadmin_client, market, source_id, listing, build_origin, declared_source
+):
+    market.publish("weather", "0.1.0", **listing)
+    _sync(superadmin_client, source_id)
+
+    response = _install(superadmin_client, source_id)
+
+    assert response.status_code == 201, response.content
+    stored = PluginPackage.objects.get()
+    assert stored.market_build_origin == build_origin
+    assert (stored.market_declared_source_repository, stored.market_declared_source_commit) == (
+        (declared_source["repository"], declared_source["commit"]) if declared_source else (None, None)
+    )
+    review = superadmin_client.get(f"{PACKAGES_URL}{response.json()['id']}/review/").json()
+    assert (review["market_build_origin"], review["market_declared_source"]) == (build_origin, declared_source)
+    assert (response.json()["market_build_origin"], response.json()["market_declared_source"]) == (
+        build_origin,
+        declared_source,
+    )
+
+
+def test_who_built_the_package_is_the_one_listed_when_the_install_was_clicked(
+    superadmin_client, market, market_server, source_id
+):
+    market.publish("weather", "0.1.0", repository=WEATHER_REPOSITORY, commit=WEATHER_COMMIT, built_by="market")
+    _sync(superadmin_client, source_id)
+    package = market.read(WEATHER_PACKAGE)
+
+    def relist_as_developer_built_and_sync_then_answer(request):
+        def change(index):
+            version = index["plugins"][0]["versions"][0]
+            version.pop("source")
+            version["build"] = {"by": "developer", "declared_source": DECLARED_SOURCE}
+
+        market.republish("index", change)
+        MarketSyncService().sync(MarketSource.objects.get(pk=source_id), actor=None)
+        return httpx.Response(200, content=package)
+
+    market_server.answers[WEATHER_PACKAGE] = relist_as_developer_built_and_sync_then_answer
+
+    response = _install(superadmin_client, source_id)
+
+    assert response.status_code == 201
+    assert MarketListing.objects.get().entry["versions"][0]["build"]["by"] == "developer"
+    stored = PluginPackage.objects.get()
+    assert (stored.market_build_origin, stored.market_declared_source_repository) == ("market", None)
+
+
+@pytest.mark.parametrize(
+    ("build_origin", "repository", "commit"),
+    [
+        ("market", DECLARED_REPOSITORY, DECLARED_COMMIT),
+        (None, DECLARED_REPOSITORY, DECLARED_COMMIT),
+        ("developer", DECLARED_REPOSITORY, None),
+        ("developer", None, DECLARED_COMMIT),
+    ],
+    ids=["with a market build", "with no build stated", "repository alone", "commit alone"],
+)
+def test_the_database_refuses_a_declared_source_the_protocol_does_not_allow(
+    superadmin_client, weather_listed, build_origin, repository, commit
+):
+    package_id = _install(superadmin_client, weather_listed).json()["id"]
+
+    with pytest.raises(IntegrityError), transaction.atomic():
+        PluginPackage.objects.filter(pk=package_id).update(
+            market_build_origin=build_origin,
+            market_declared_source_repository=repository,
+            market_declared_source_commit=commit,
+        )
+
+
 # ---- trust comes from the source's pinned keys, and only for this install ----
 
 
@@ -225,6 +320,7 @@ def test_the_market_key_makes_only_the_install_trusted_not_an_upload_of_the_same
 
     assert (uploaded["trust"], uploaded["signature"]) == ("untrusted", "unknown_key")
     assert (uploaded["market_source"], uploaded["market_source_visibility"]) == (None, None)
+    assert (uploaded["market_build_origin"], uploaded["market_declared_source"]) == (None, None)
     assert PluginPackage.objects.get(pk=uploaded["id"]).signer_public_key is None
 
 

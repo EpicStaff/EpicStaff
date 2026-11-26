@@ -64,6 +64,8 @@ export function buildPackageReview(overrides: Partial<PackageReview> = {}): Pack
         approved_by: null,
         market_source: null,
         market_source_visibility: null,
+        market_build_origin: null,
+        market_declared_source: null,
         is_upgrade: false,
         current_version: null,
         contents: {
@@ -741,6 +743,7 @@ export function buildUpgradeReview(overrides: Partial<PluginUpgradeReview> = {})
         from_version: '0.6.0',
         replaces_version: null,
         trust_change: 'none',
+        build_change: 'none',
         maintenance: true,
         backend: 'unchanged',
         database: 'unchanged',

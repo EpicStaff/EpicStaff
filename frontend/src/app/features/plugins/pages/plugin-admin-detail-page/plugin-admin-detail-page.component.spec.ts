@@ -1694,6 +1694,15 @@ describe('PluginAdminDetailPageComponent automatic updates', () => {
             ],
         ],
         [
+            'held for review because the developer built it, where the market built the installed version',
+            {
+                policy: 'automatic',
+                automatic: buildAutomaticUpdateAttempt({ reasons: ['build_origin_changed', 'signer'] }),
+            },
+            'Needs review: it was not installed automatically because of:',
+            ['Now built by the developer', 'Signer changed'],
+        ],
+        [
             'held for review without a reason named',
             { policy: 'automatic', automatic: buildAutomaticUpdateAttempt({ reasons: [] }) },
             'Needs review: it was not installed automatically.',

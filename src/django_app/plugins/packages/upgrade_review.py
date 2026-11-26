@@ -148,6 +148,7 @@ class UpgradeReview:
     from_version: str
     replaces_version: str | None
     trust_change: str
+    build_change: str
     maintenance: bool
     backend: str
     database: str
@@ -202,6 +203,7 @@ def review_upgrade(package: PluginPackage) -> PackageUpgradeReview | None:
         from_version=current.version,
         replaces_version=upgrade.to_version if upgrade is not None and upgrade.failed else None,
         trust_change=_trust_change(baseline, package),
+        build_change=_build_change(baseline, package),
         maintenance=maintenance,
         backend="added" if current_manifest.backend is None and new.backend else "unchanged",
         database=_database_change(current_manifest, new),
@@ -241,6 +243,21 @@ def _trust_change(baseline: PluginPackage, new: PluginPackage) -> str:
     if new.trust == Trust.TRUSTED:
         return "became_trusted"
     return "none"
+
+
+def _build_change(baseline: PluginPackage, new: PluginPackage) -> str:
+    """Whether another party built the new version than the baseline, as the market's listings
+    said. `unknown_to_developer`: a developer build over a market package whose build is not
+    recorded (installed before EpicStaff kept it, or from a listing that did not say), which may
+    have been built by the market. `none` when both say the same, the new listing does not say,
+    or the baseline came from an upload."""
+    before, after = baseline.market_build_origin, new.market_build_origin
+    if before is None:
+        from_a_market = baseline.market_source_url is not None
+        return "unknown_to_developer" if from_a_market and after == "developer" else "none"
+    if after is None or before == after:
+        return "none"
+    return "market_to_developer" if after == "developer" else "developer_to_market"
 
 
 def _database_change(current: PluginManifest, new: PluginManifest) -> str:
@@ -351,6 +368,9 @@ def _backup_required(upgrade: PluginUpgrade | None, database: PluginDatabase | N
     return database is not None and database.ready_at is not None
 
 
+_BUILD_CHANGES_TO_THE_DEVELOPER = frozenset({"market_to_developer", "unknown_to_developer"})
+
+
 @dataclass(frozen=True)
 class AutomaticUpdateBlocker:
     """Something new a version brings that a Superadmin must approve, so the market sync never
@@ -390,6 +410,14 @@ AUTOMATIC_UPDATE_BLOCKERS: dict[str, AutomaticUpdateBlocker] = {
     # A new signer, or a change of trust, is a key rotation a person confirms.
     "signer": AutomaticUpdateBlocker(
         ("trust_change",), lambda upgrade: upgrade.review.trust_change != "none"
+    ),
+    # A version the developer built and uploaded, where the installed one was built by the
+    # market from its source, is weaker evidence of what it contains: a person confirms it. So
+    # where the installed market package's build is not recorded, as it may have been the
+    # market's. The reverse is stronger evidence and holds nothing.
+    "build_origin_changed": AutomaticUpdateBlocker(
+        ("build_change",),
+        lambda upgrade: upgrade.review.build_change in _BUILD_CHANGES_TO_THE_DEVELOPER,
     ),
     # What EpicStaff's own pages show of the plugin, outside its frame: a release that renames
     # it, redraws its icons, changes its menu or rewords what people read about it could pass

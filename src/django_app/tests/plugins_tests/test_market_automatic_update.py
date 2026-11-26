@@ -354,6 +354,48 @@ def test_each_blocker_holds_the_release_and_the_system_rejects_its_own_package(
     assert _requests(market_server, "0.1.1") == downloads
 
 
+WEATHER_REPOSITORY = "https://git.example/open-skies/weather"
+BUILT_BY_THE_MARKET = {"repository": WEATHER_REPOSITORY, "commit": "0123456789abcdef0123456789abcdef01234567", "built_by": "market"}
+BUILT_BY_THE_DEVELOPER = {
+    "built_by": "developer",
+    "declared_repository": WEATHER_REPOSITORY,
+    "declared_commit": "fedcba9876543210fedcba9876543210fedcba98",
+}
+NOT_STATED = {}
+
+
+@pytest.mark.parametrize(
+    ("installed", "offered", "held"),
+    [
+        (BUILT_BY_THE_MARKET, BUILT_BY_THE_DEVELOPER, True),
+        (BUILT_BY_THE_DEVELOPER, BUILT_BY_THE_MARKET, False),
+        (BUILT_BY_THE_DEVELOPER, BUILT_BY_THE_DEVELOPER, False),
+        (NOT_STATED, BUILT_BY_THE_DEVELOPER, True),
+        (BUILT_BY_THE_MARKET, NOT_STATED, False),
+    ],
+    ids=["market to developer", "developer to market", "developer to developer", "unstated to developer", "market to unstated"],
+)
+def test_a_release_the_developer_built_holds_for_review_over_one_the_market_built_or_did_not_say(
+    superadmin_client, market, automatic, installed, offered, held, django_capture_on_commit_callbacks
+):
+    market.publish("weather", "0.1.0", **installed)
+    run_sync(automatic)
+    install_and_approve(superadmin_client, automatic, "0.1.0", django_capture_on_commit_callbacks, "weather")
+    mark_running(Plugin.objects.get(identifier="weather"))
+    market.publish("weather", "0.1.1", **offered)
+
+    _sync(automatic, django_capture_on_commit_callbacks)
+
+    if held:
+        assert _current_version() == "0.1.0"
+        assert (_attempt().outcome, _attempt().reasons) == ("held", ["build_origin_changed"])
+        assert _market_update(superadmin_client)["automatic"]["reasons"] == ["build_origin_changed"]
+    else:
+        assert _current_version() == "0.1.1"
+        assert _attempt() is None
+        assert PluginPackage.objects.get(version="0.1.1").market_build_origin == offered.get("built_by")
+
+
 def test_a_menu_icon_redrawn_under_the_same_name_holds_the_release(
     superadmin_client, install, market, market_key, automatic, django_capture_on_commit_callbacks
 ):

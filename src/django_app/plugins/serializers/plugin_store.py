@@ -6,7 +6,7 @@ the client shows plain fields as text and renders Markdown with its own sanitize
 
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema_field
-from epicstaff_plugin.contracts.market import SLUG_PATTERN, SOURCE_VISIBILITIES
+from epicstaff_plugin.contracts.market import BUILD_ORIGINS, SLUG_PATTERN, SOURCE_VISIBILITIES
 from rest_framework import serializers
 
 from plugins.access.organization_plugin_state import OrganizationStatus
@@ -15,6 +15,7 @@ from plugins.models import PluginState
 from plugins.packages.package_provenance import InstallBlocker, InstallBlockerCode
 from plugins.packages.review import access_warnings, action_label, resource_label
 from plugins.serializers.common import (
+    DeclaredSourceSerializer,
     StoreAccessSerializer,
     StoreOutboundHostSerializer,
     StoreWarningSerializer,
@@ -267,6 +268,23 @@ class StoreBuildSourceSerializer(serializers.Serializer):
     )
 
 
+class StoreBuildSerializer(serializers.Serializer):
+    """Who built the release's package, as the market's signed index says."""
+
+    by = serializers.ChoiceField(
+        choices=BUILD_ORIGINS,
+        help_text="`market`: the market built the package from `build_source`. `developer`: the "
+        "developer built and uploaded it, and the market checked, reviewed and re-signed it; "
+        "`build_source` is then null.",
+    )
+    declared_source = DeclaredSourceSerializer(
+        allow_null=True,
+        help_text="Only with `developer`: the repository and commit the developer says the "
+        "package was built from. Declared by the developer, not verified. Null with a market "
+        "build, and when the developer declares none.",
+    )
+
+
 class StoreRevocationSerializer(serializers.Serializer):
     reason = serializers.CharField()
     replacement_version = serializers.CharField(allow_null=True)
@@ -285,6 +303,12 @@ class StoreReleaseSerializer(serializers.Serializer):
     checks = StoreChecksSerializer(source="entry.checks", allow_null=True)
     review = StoreReviewSerializer(source="entry.review", allow_null=True)
     build_source = StoreBuildSourceSerializer(source="entry.source", allow_null=True)
+    build = StoreBuildSerializer(
+        source="entry.build",
+        allow_null=True,
+        help_text="Who built the package. Null when the market's index does not say (a market "
+        "built by hand may leave it out, and an older one does).",
+    )
     deprecated = serializers.CharField(
         source="entry.deprecated.message",
         allow_null=True,

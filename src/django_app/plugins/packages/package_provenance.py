@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from epicstaff_plugin.contracts.manifest import PluginManifest
-from epicstaff_plugin.contracts.market import SourceVisibility
+from epicstaff_plugin.contracts.market import BuildOrigin, DeclaredSource, SourceVisibility
 from epicstaff_plugin.signing import PublicKey, SignatureVerdict, TrustedKey
 
 from plugins.exceptions import (
@@ -41,6 +41,9 @@ class MarketRelease:
     Frozen at the click, so a sync running during the download cannot change what the package
     is checked against. `source_visibility` is what the market reported about the repository
     the version was built from (`public` or `private`); None when the listing does not say.
+    `build_origin` is who built the package (`market` or `developer`), None when the listing
+    does not say; `declared_source` is the repository and commit the developer says they built
+    it from, only with `developer`, and nobody verified it.
     """
 
     source_id: int
@@ -53,6 +56,8 @@ class MarketRelease:
     size: int
     index_sequence: int | None
     source_visibility: SourceVisibility | None
+    build_origin: BuildOrigin | None
+    declared_source: DeclaredSource | None
 
 
 @dataclass(frozen=True)
@@ -354,17 +359,31 @@ class PackageProvenance:
                 "market_source_id": None,
                 "market_source_url": None,
                 "market_source_visibility": None,
+                **_build_fields(None),
             }
         release = self.market.release
         return {
             "market_source_id": self.market.source_id,
             "market_source_url": self.market.source_url,
             "market_source_visibility": release.source_visibility if release is not None else None,
+            **_build_fields(release),
         }
 
     @property
     def market_source_id(self) -> int | None:
         return self.market.source_id if self.market is not None else None
+
+
+def _build_fields(release: MarketRelease | None) -> dict:
+    """Who built the package and the source the developer declares, as `release` lists them;
+    all None for an upload."""
+    build_origin = release.build_origin if release is not None else None
+    declared = release.declared_source if release is not None else None
+    return {
+        "market_build_origin": build_origin,
+        "market_declared_source_repository": declared.repository if declared is not None else None,
+        "market_declared_source_commit": declared.commit if declared is not None else None,
+    }
 
 
 def pinned_source_keys(source_id: int) -> list[PublicKey]:

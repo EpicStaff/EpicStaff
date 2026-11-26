@@ -32,6 +32,20 @@ def market_source_ref(row) -> dict | None:
     }
 
 
+class DeclaredSourceSerializer(serializers.Serializer):
+    """The repository and commit a developer says they built an uploaded package from.
+
+    Declared by the developer, not verified: the market never fetched or built it.
+    """
+
+    repository = serializers.CharField(
+        help_text="The repository the developer names. Declared by the developer, not verified."
+    )
+    commit = serializers.CharField(
+        help_text="The commit the developer names. Declared by the developer, not verified."
+    )
+
+
 # What a release lets a plugin do, as the Store's release and the organization's installed
 # release both show it.
 

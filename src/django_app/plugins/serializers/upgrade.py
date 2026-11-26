@@ -237,6 +237,16 @@ class UpgradeReviewSerializer(serializers.Serializer):
     trust_change = serializers.ChoiceField(
         choices=["none", "became_untrusted", "became_trusted", "signer_changed"]
     )
+    build_change = serializers.ChoiceField(
+        choices=["none", "market_to_developer", "unknown_to_developer", "developer_to_market"],
+        help_text="Who built the new version compared with the baseline, as the market's "
+        "listings said: `market_to_developer` when the market built the baseline from source "
+        "and the developer built and uploaded the new version, `developer_to_market` the "
+        "reverse. `unknown_to_developer`: the developer built the new version, and the "
+        "baseline came from a market whose build EpicStaff did not record (installed before "
+        "it kept it, or its listing did not say). `none` when both were built by the same "
+        "party, the new listing does not say, or the baseline was uploaded by hand.",
+    )
     maintenance = serializers.BooleanField()
     backend = serializers.ChoiceField(choices=["unchanged", "added"])
     database = serializers.ChoiceField(choices=["unchanged", "added", "none"])

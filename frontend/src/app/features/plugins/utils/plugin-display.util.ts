@@ -178,6 +178,7 @@ export const PLUGIN_AUTOMATIC_UPDATE_BLOCKER_LABELS: Readonly<Record<PluginAutom
     publisher: 'Publisher changed',
     icons: 'Icons changed',
     texts: 'Texts reworded',
+    build_origin_changed: 'Now built by the developer',
 };
 
 /** A blocker's label; a code this page does not know as the server sent it. */

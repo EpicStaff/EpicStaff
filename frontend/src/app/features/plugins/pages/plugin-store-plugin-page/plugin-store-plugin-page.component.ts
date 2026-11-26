@@ -12,6 +12,7 @@ import { ActiveOrgService } from '../../../../services/auth/active-org.service';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { MarketScreenshotsComponent } from '../../components/market-screenshots/market-screenshots.component';
 import { PluginBadgeComponent } from '../../components/plugin-badge/plugin-badge.component';
+import { PluginBuildOriginComponent } from '../../components/plugin-build-origin/plugin-build-origin.component';
 import { PluginIconComponent } from '../../components/plugin-icon/plugin-icon.component';
 import { PluginSourceNotPublicComponent } from '../../components/plugin-source-not-public/plugin-source-not-public.component';
 import { PluginStoreAccessFactsComponent } from '../../components/plugin-store-access-facts/plugin-store-access-facts.component';
@@ -54,12 +55,13 @@ interface ShownVersion {
 /**
  * `/plugin-store/:sourceId/:identifier`: one plugin as a source lists it, for anyone in the organization. What it is
  * (description, screenshots), what its installable release asks for in plain words (permissions for people, access
- * to EpicStaff, outbound hosts, a database of its own) with the review's warnings, the market's checks and review and
- * the commit it was built from, its stable versions with their changelogs, what data it sends where, and its links.
- * A SuperAdmin can install it from here, as from the Store, and update it to the newer version its own source offers
- * (the same download and review; the upgrade review then marks what the version adds). While the source's listing has
- * expired, the page says so and both wait for a sync; while the plugin id is installed, or waits for review, from
- * another source or an upload, Install waits and the page says why (a plugin id comes from one source only).
+ * to EpicStaff, outbound hosts, a database of its own) with the review's warnings, the market's checks and review,
+ * who built it and the commit the market built it from, its stable versions with their changelogs, what data it sends
+ * where, and its links. A SuperAdmin can install it from here, as from the Store, and update it to the newer version
+ * its own source offers (the same download and review; the upgrade review then marks what the version adds). While the
+ * source's listing has expired, the page says so and both wait for a sync; while the plugin id is installed, or waits
+ * for review, from another source or an upload, Install waits and the page says why (a plugin id comes from one source
+ * only).
  *
  * Inside an organization, the organization panel shows the plugin's status there and what the caller may do about it
  * (add, remove, add back, request); after any of it the page shows the answer and reloads the Apps list.
@@ -76,6 +78,7 @@ interface ShownVersion {
         MarketScreenshotsComponent,
         MatTooltip,
         PluginBadgeComponent,
+        PluginBuildOriginComponent,
         PluginIconComponent,
         PluginSourceNotPublicComponent,
         PluginStoreAccessFactsComponent,
@@ -157,6 +160,8 @@ export class PluginStorePluginPageComponent {
     protected readonly descriptionHtml = computed(() => markdownOrNull(this.plugin()?.description));
     protected readonly dataDisclosureHtml = computed(() => markdownOrNull(this.plugin()?.data_disclosure));
     protected readonly buildRepositoryUrl = computed(() => httpsUrlOrNull(this.release()?.build_source?.repository));
+    /** The developer built and uploaded the release: there is no source the market built it from. */
+    protected readonly isDeveloperBuild = computed(() => this.release()?.build?.by === 'developer');
     protected readonly versions = computed<ShownVersion[]>(() =>
         (this.plugin()?.versions ?? []).map((version) => ({
             version,

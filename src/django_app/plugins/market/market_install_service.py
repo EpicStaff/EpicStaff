@@ -280,6 +280,8 @@ def _resolve_release(source: MarketSource, plugin_identifier: str, version: str)
         size=entry.package.size,
         index_sequence=source.index_sequence,
         source_visibility=entry.source.visibility if entry.source is not None else None,
+        build_origin=entry.build.by if entry.build is not None else None,
+        declared_source=entry.build.declared_source if entry.build is not None else None,
     )
 
 

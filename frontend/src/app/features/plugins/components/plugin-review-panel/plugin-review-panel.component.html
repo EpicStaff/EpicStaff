@@ -92,6 +92,11 @@
                         {{ source.url }} (source removed)
                     }
                     <app-plugin-source-not-public [visibility]="reviewed.market_source_visibility" />
+                    <app-plugin-build-origin
+                        class="review__build-origin"
+                        [build]="reviewed.market_build_origin"
+                        [declaredSource]="reviewed.market_declared_source"
+                    />
                 </dd>
             }
         </dl>

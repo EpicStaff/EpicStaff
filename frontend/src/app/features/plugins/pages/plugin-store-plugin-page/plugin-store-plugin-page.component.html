@@ -233,6 +233,15 @@
                                     Not reported
                                 }
                             </dd>
+                            @if (current.build; as build) {
+                                <dt>Build</dt>
+                                <dd>
+                                    <app-plugin-build-origin
+                                        [build]="build.by"
+                                        [declaredSource]="build.declared_source"
+                                    />
+                                </dd>
+                            }
                             <dt>Built from</dt>
                             <dd>
                                 @if (current.build_source; as build) {
@@ -255,6 +264,8 @@
                                         }
                                     }
                                     <app-plugin-source-not-public [visibility]="build.visibility" />
+                                } @else if (isDeveloperBuild()) {
+                                    Not built from source
                                 } @else {
                                     Not reported
                                 }

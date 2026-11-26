@@ -87,6 +87,7 @@ export function buildStoreRelease(overrides: Partial<PluginStoreRelease> = {}): 
         checks: { passed: true },
         review: { mode: 'human', reviewed_at: '2026-11-02T10:00:00Z' },
         build_source: buildStoreBuildSource(),
+        build: { by: 'market', declared_source: null },
         deprecated: null,
         revoked: false,
         ...overrides,

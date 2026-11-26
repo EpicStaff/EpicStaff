@@ -625,6 +625,7 @@ version:
 | `database` | Adds a database | Has a database the installed version does not |
 | `backend` | Adds a backend | Has a backend the installed version does not |
 | `signer` | Signer changed | Is signed with another key than the installed version, or is Trusted where the installed version is not, or the reverse |
+| `build_origin_changed` | Now built by the developer | Was built and uploaded by the developer, where the installed version was built by the market from source, or came from a market before build origins were recorded |
 | `navigation` | App menu changed | Changes the app's menu in any way: an entry's label, path, icon file or permission, their order, or a menu added or dropped |
 | `name` | Name changed | Has another name |
 | `description` | Description changed | Has another description |

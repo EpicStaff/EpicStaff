@@ -3,7 +3,7 @@ import base64
 from django.db.models import Count
 from drf_spectacular.utils import extend_schema_field
 from epicstaff_plugin.contracts.manifest import PluginManifest
-from epicstaff_plugin.contracts.market import SOURCE_VISIBILITIES
+from epicstaff_plugin.contracts.market import BUILD_ORIGINS, SOURCE_VISIBILITIES
 from epicstaff_plugin.contracts.versions import is_newer
 from epicstaff_plugin.package_layout import NAVIGATION_ICONS_DIRECTORY
 from rest_framework import serializers
@@ -46,6 +46,7 @@ from plugins.packages.upgrade_review import (
     review_upgrade,
 )
 from plugins.serializers.common import (
+    DeclaredSourceSerializer,
     MarketSourceRefSerializer,
     UserRefSerializer,
     market_source_ref,
@@ -150,6 +151,19 @@ class PackageReviewSerializer(serializers.ModelSerializer):
         "update). `private`: the source link cannot be checked, the market's review is what "
         "is trusted. Null for an upload, and when the listing does not say.",
     )
+    market_build_origin = serializers.ChoiceField(
+        choices=BUILD_ORIGINS,
+        allow_null=True,
+        help_text="Who built the package, as the market's listing said when the install began "
+        "(by hand or by an automatic update). `market`: built from the source in "
+        "`market_source`'s listing. `developer`: built and uploaded by the developer, then "
+        "checked, reviewed and re-signed by the market. Null for an upload, and when the "
+        "listing does not say.",
+    )
+    market_declared_source = serializers.SerializerMethodField(
+        help_text="Only with a `developer` build: the repository and commit the developer says "
+        "the package was built from. Declared by the developer, not verified. Null otherwise."
+    )
     uploaded_by = UserRefSerializer(allow_null=True)
     approved_by = UserRefSerializer(allow_null=True)
     is_upgrade = serializers.SerializerMethodField()
@@ -182,6 +196,8 @@ class PackageReviewSerializer(serializers.ModelSerializer):
             "signer",
             "market_source",
             "market_source_visibility",
+            "market_build_origin",
+            "market_declared_source",
             "review_state",
             "sha256",
             "size",
@@ -247,6 +263,15 @@ class PackageReviewSerializer(serializers.ModelSerializer):
     def get_market_source(self, package: PluginPackage) -> dict | None:
         """The market source the package was downloaded from; null for an upload."""
         return market_source_ref(package)
+
+    @extend_schema_field(DeclaredSourceSerializer(allow_null=True))
+    def get_market_declared_source(self, package: PluginPackage) -> dict | None:
+        if package.market_declared_source_repository is None:
+            return None
+        return {
+            "repository": package.market_declared_source_repository,
+            "commit": package.market_declared_source_commit,
+        }
 
     def get_is_upgrade(self, package: PluginPackage) -> bool:
         """Whether approving the package upgrades an installed plugin."""

@@ -217,6 +217,48 @@ def test_the_trust_change_is_shown(weather, newer, superadmin_client, baseline_t
     assert _review(superadmin_client, package)["upgrade"]["trust_change"] == expected
 
 
+MARKET_URL = "https://market.example/epicstaff/"
+
+
+@pytest.mark.parametrize(
+    ("baseline_market_url", "baseline_origin", "new_origin", "expected"),
+    [
+        (MARKET_URL, "market", "developer", "market_to_developer"),
+        (MARKET_URL, "developer", "market", "developer_to_market"),
+        (MARKET_URL, "market", "market", "none"),
+        (MARKET_URL, "developer", "developer", "none"),
+        (MARKET_URL, None, "developer", "unknown_to_developer"),
+        (MARKET_URL, None, "market", "none"),
+        (MARKET_URL, "market", None, "none"),
+        (MARKET_URL, None, None, "none"),
+        (None, None, "developer", "none"),
+        (None, None, None, "none"),
+    ],
+    ids=[
+        "market to developer",
+        "developer to market",
+        "market to market",
+        "developer to developer",
+        "unrecorded market build to developer",
+        "unrecorded market build to market",
+        "market to not stated",
+        "neither stated",
+        "uploaded baseline to developer",
+        "uploaded baseline, nothing stated",
+    ],
+)
+def test_the_build_change_is_shown(
+    weather, newer, superadmin_client, baseline_market_url, baseline_origin, new_origin, expected
+):
+    package = newer()
+    PluginPackage.objects.filter(pk=weather.current_package_id).update(
+        market_source_url=baseline_market_url, market_build_origin=baseline_origin
+    )
+    PluginPackage.objects.filter(pk=package.pk).update(market_build_origin=new_origin)
+
+    assert _review(superadmin_client, package)["upgrade"]["build_change"] == expected
+
+
 def test_user_permissions_settings_and_limits_changes_are_listed(weather, newer, superadmin_client):
     region = {"key": "region", "type": "string", "label": "Region", "description": "Where.", "required": True}
     package = newer(
@@ -431,6 +473,7 @@ NOTHING_NEW = PackageUpgradeReview(
         from_version="0.1.0",
         replaces_version=None,
         trust_change="none",
+        build_change="none",
         maintenance=False,
         backend="unchanged",
         database="none",
@@ -484,6 +527,9 @@ def _changed(growth=None, **review_changes) -> PackageUpgradeReview:
         (_changed(trust_change="signer_changed"), ["signer"]),
         (_changed(trust_change="became_untrusted"), ["signer"]),
         (_changed(trust_change="became_trusted"), ["signer"]),
+        (_changed(build_change="market_to_developer"), ["build_origin_changed"]),
+        (_changed(build_change="unknown_to_developer"), ["build_origin_changed"]),
+        (_changed(build_change="developer_to_market"), []),
         (_changed(migrations_added=["002_conditions.sql"]), ["migrations"]),
         (_changed(has_upgrade_hook=True, hooks_added=["upgrade"]), ["upgrade_hook"]),
         (_changed(hooks_added=["install", "org_removed"], hooks_removed=["upgrade"]), []),

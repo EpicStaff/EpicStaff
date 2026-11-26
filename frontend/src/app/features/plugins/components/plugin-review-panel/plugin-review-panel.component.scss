@@ -114,6 +114,12 @@
         overflow-wrap: anywhere;
     }
 
+    // Spaced from the source only when it shows something: it renders nothing when the market does not say.
+    &__build-origin:not(:empty) {
+        display: block;
+        margin-top: var(--space-xs);
+    }
+
     &__digest {
         word-break: break-all;
     }

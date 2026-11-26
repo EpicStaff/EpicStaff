@@ -19,11 +19,24 @@ const TRUST_CHANGE_TEXTS: Readonly<Record<PluginUpgradeReview['trust_change'], s
     signer_changed: 'This version is signed by a different trusted key than the installed one.',
 };
 
+/** Who builds this version, when that differs from the installed one; a build by the developer is a warning. */
+const BUILD_CHANGE_NOTES: Readonly<
+    Record<PluginUpgradeReview['build_change'], { readonly text: string; readonly warning: boolean } | null>
+> = {
+    none: null,
+    market_to_developer: { text: 'Build changed: now built by the developer', warning: true },
+    developer_to_market: { text: 'Build changed: now built by the market from source', warning: false },
+    unknown_to_developer: {
+        text: "Build changed: now built by the developer (the installed version doesn't say who built it)",
+        warning: true,
+    },
+};
+
 /**
  * What upgrading the installed plugin to a pending package means: the version it comes from (and the failed upgrade it
- * replaces), the access it adds, which the SuperAdmin approves with a checkbox when the server asks for it, the other
- * changes, the backup taken first, the organizations that go offline, and whether Cancel stays possible. Everything
- * comes from the server's review; nothing here compares versions.
+ * replaces), a change of signer or of who builds it, the access it adds, which the SuperAdmin approves with a checkbox
+ * when the server asks for it, the other changes, the backup taken first, the organizations that go offline, and
+ * whether Cancel stays possible. Everything comes from the server's review; nothing here compares versions.
  */
 @Component({
     selector: 'app-plugin-upgrade-review',
@@ -49,6 +62,7 @@ export class PluginUpgradeReviewComponent {
         return `Upgrade from ${upgrade.from_version}${replaces}`;
     });
     protected readonly trustChangeText = computed(() => TRUST_CHANGE_TEXTS[this.upgrade().trust_change]);
+    protected readonly buildChangeNote = computed(() => BUILD_CHANGE_NOTES[this.upgrade().build_change]);
     protected readonly hasGrowth = computed(() => {
         const growth = this.accessGrowth();
         if (!growth) return false;

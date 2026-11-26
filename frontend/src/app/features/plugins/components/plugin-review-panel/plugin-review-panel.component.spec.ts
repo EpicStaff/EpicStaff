@@ -277,6 +277,40 @@ describe('PluginReviewPanelComponent', () => {
             expect(signatureFacts()).toContain('Source: Acme market · https://market.acme.example/');
         });
 
+        it('says who built a version the market sent, with the source the developer declares as not verified', () => {
+            render(
+                buildPackageReview({
+                    market_source: buildPluginMarketSourceRef(),
+                    market_build_origin: 'developer',
+                    market_declared_source: {
+                        repository: 'https://git.acme.example/weather',
+                        commit: 'fedcba9876543210fedcba9876543210fedcba98',
+                    },
+                })
+            );
+
+            expect(signatureFacts()).toContain(
+                'Source: Acme market · https://market.acme.example/ Built by the developer The market checked and ' +
+                    'reviewed the package the developer uploaded; it did not build it from source. Declared source: ' +
+                    'https://git.acme.example/weather · commit fedcba9876543210fedcba9876543210fedcba98 — declared ' +
+                    'by the developer, not verified.'
+            );
+        });
+
+        it('says the market built a version from source', () => {
+            render(buildPackageReview({ market_source: buildPluginMarketSourceRef(), market_build_origin: 'market' }));
+
+            expect(signatureFacts()).toContain(
+                'Source: Acme market · https://market.acme.example/ Built by the market from source'
+            );
+        });
+
+        it('says nothing of who built it when the market does not say', () => {
+            render(buildPackageReview({ market_source: buildPluginMarketSourceRef(), market_build_origin: null }));
+
+            expect(signatureFacts()).toContain('Source: Acme market · https://market.acme.example/');
+        });
+
         it('names no source for an uploaded package', () => {
             render(buildPackageReview({ market_source: null }));
 
@@ -584,6 +618,34 @@ describe('PluginReviewPanelComponent', () => {
             render(buildUpgradePackageReview({ upgrade: buildUpgradeReview(upgrade) }));
 
             expect(changes()).toEqual(['Migrations: 003_place_conditions.sql', 'Hooks: upgrade (new)', line]);
+        });
+
+        it.each<[string, PluginUpgradeReview['build_change'], string | null, boolean]>([
+            [
+                'as a warning, built by the developer now',
+                'market_to_developer',
+                'Build changed: now built by the developer',
+                true,
+            ],
+            [
+                'built by the market from source now',
+                'developer_to_market',
+                'Build changed: now built by the market from source',
+                false,
+            ],
+            [
+                'as a warning, built by the developer now where the installed version does not say',
+                'unknown_to_developer',
+                "Build changed: now built by the developer (the installed version doesn't say who built it)",
+                true,
+            ],
+            ['nothing when who builds it stays the same', 'none', null, false],
+        ])('says a change of who builds it: %s', (_case, buildChange, note, warning) => {
+            render(buildUpgradePackageReview({ upgrade: buildUpgradeReview({ build_change: buildChange }) }));
+
+            const shown = element.querySelector('.upgrade__build-change');
+            expect(shown?.textContent?.trim() ?? null).toBe(note);
+            expect(shown?.classList.contains('upgrade__warning') ?? false).toBe(warning);
         });
 
         it('shows the places of reworded texts as text, never as markup', () => {

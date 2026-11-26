@@ -726,6 +726,62 @@ def test_the_build_source_says_whether_the_repository_is_public_or_private_or_un
     }
 
 
+DECLARED_REPOSITORY = "https://git.example/alice/weather"
+DECLARED_COMMIT = "fedcba9876543210fedcba9876543210fedcba98"
+
+# (how the market lists the version, the release's `build`, the release's `build_source`)
+BUILD_LISTINGS = {
+    "built by the market": (
+        {"repository": WEATHER_REPOSITORY, "commit": WEATHER_COMMIT, "built_by": "market"},
+        {"by": "market", "declared_source": None},
+        WEATHER_COMMIT,
+    ),
+    "built by the developer, source declared": (
+        {"built_by": "developer", "declared_repository": DECLARED_REPOSITORY, "declared_commit": DECLARED_COMMIT},
+        {"by": "developer", "declared_source": {"repository": DECLARED_REPOSITORY, "commit": DECLARED_COMMIT}},
+        None,
+    ),
+    "built by the developer, nothing declared": (
+        {"built_by": "developer"},
+        {"by": "developer", "declared_source": None},
+        None,
+    ),
+    "not stated": ({"repository": WEATHER_REPOSITORY, "commit": WEATHER_COMMIT}, None, WEATHER_COMMIT),
+}
+
+
+@pytest.mark.parametrize(("listing", "build", "built_from_commit"), BUILD_LISTINGS.values(), ids=BUILD_LISTINGS)
+def test_the_release_says_who_built_it_and_never_shows_a_declared_source_as_built_from(
+    member_client, superadmin_client, market, source_id, listing, build, built_from_commit
+):
+    market.publish("weather", **listing)
+    _sync(superadmin_client, source_id)
+
+    release = member_client.get(_page_url(source_id)).json()["release"]
+
+    assert release["build"] == build
+    build_source = release["build_source"]
+    assert (build_source["commit"] if build_source else None) == built_from_commit
+
+
+def test_a_builder_this_epicstaff_does_not_know_is_read_as_not_stated(
+    member_client, superadmin_client, market, source_id
+):
+    market.publish("weather", built_by="developer")
+
+    def a_later_builder(index):
+        index["plugins"][0]["versions"][0]["build"] = {"by": "a-later-builder"}
+
+    market.republish("index", a_later_builder)
+    _sync(superadmin_client, source_id)
+    # The sync stores the index as this EpicStaff reads it.
+    assert MarketListing.objects.get().entry["versions"][0]["build"] is None
+
+    release = member_client.get(_page_url(source_id)).json()["release"]
+
+    assert (release["version"], release["build"]) == ("0.1.0", None)
+
+
 def test_the_page_shows_only_the_screenshots_that_are_stored_in_the_market_s_order(
     member_client, weather_releases, market
 ):

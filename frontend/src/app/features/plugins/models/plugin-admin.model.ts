@@ -15,6 +15,18 @@ export type PluginReviewState = 'pending' | 'approved' | 'rejected';
  */
 export type PluginSourceVisibility = 'public' | 'private';
 
+/**
+ * Who built a market release, as the market's signed index says: `market`, from source; `developer`, who uploaded a
+ * package they built, which the market checked and reviewed but did not build.
+ */
+export type PluginBuildOrigin = 'market' | 'developer';
+
+/** The repository and commit a developer says they built an uploaded package from. Nobody verified it. */
+export interface PluginDeclaredSource {
+    repository: string;
+    commit: string;
+}
+
 /** `uninstalling`: uninstalled, its data kept until `purge_after`; `purging`: being deleted. A deleted plugin is gone. */
 export type PluginState =
     | 'uploaded'
@@ -197,6 +209,11 @@ export interface PluginUpgradeReview {
     /** The failed upgrade's target this package replaces; the new access is shown against it. */
     replaces_version: string | null;
     trust_change: 'none' | 'became_untrusted' | 'became_trusted' | 'signer_changed';
+    /**
+     * Who builds this version compared with the installed one. `unknown_to_developer`: the developer built this one,
+     * and the installed one was installed before EpicStaff recorded who built it. `none` also when this one does not say.
+     */
+    build_change: 'none' | 'market_to_developer' | 'developer_to_market' | 'unknown_to_developer';
     /** The plugin goes offline while it is upgraded (it has a backend now). */
     maintenance: boolean;
     backend: 'unchanged' | 'added';
@@ -262,6 +279,10 @@ export interface PackageReview {
     market_source: PluginMarketSourceRef | null;
     /** The visibility of the repository the market built this version from; `null` for an upload or when not said. */
     market_source_visibility: PluginSourceVisibility | null;
+    /** Who built this version, as the market says; `null` for an upload or when the market does not say. */
+    market_build_origin: PluginBuildOrigin | null;
+    /** What the developer says they built it from; only with `developer`, and not verified by anyone. */
+    market_declared_source: PluginDeclaredSource | null;
     is_upgrade: boolean;
     current_version: string | null;
     contents: PluginPackageContents;
@@ -381,7 +402,8 @@ export interface PluginDevelopmentPorts {
  * `user_permission_defaults`: built-in roles get a permission by default they did not have; `signer`: the package is
  * signed by another key, or its trust changed; `navigation`: any change to the app menu; `publisher`: its name or
  * address; `icons`: the plugin icon or a menu icon redrawn, or a new menu icon; `texts`: reworded permission
- * descriptions, setting labels, descriptions or allowed values, or access and host reasons. A code this page does not
+ * descriptions, setting labels, descriptions or allowed values, or access and host reasons; `build_origin_changed`:
+ * the developer built this version, and the market built the installed one from source or it does not say who did. A code this page does not
  * know is shown as the server sent it.
  */
 export type PluginAutomaticUpdateBlocker =
@@ -401,7 +423,8 @@ export type PluginAutomaticUpdateBlocker =
     | 'description'
     | 'publisher'
     | 'icons'
-    | 'texts';
+    | 'texts'
+    | 'build_origin_changed';
 
 /**
  * EpicStaff's automatic attempt at the offered version. `held`: it asks for something new, so it waits for review

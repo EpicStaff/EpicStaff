@@ -262,14 +262,69 @@ describe('PluginStorePluginPageComponent', () => {
         ).toEqual(['Runs code in the sandbox.']);
     });
 
-    it("shows the market's checks and review, and the commit the release was built from", async () => {
+    it("shows the market's checks and review, who built the release, and the commit it was built from", async () => {
         await render();
 
         expect(facts('Checks and review')).toEqual([
             'Market checks: Passed',
             'Review: Reviewed by a person on Nov 2, 2026',
+            'Build: Built by the market from source',
             'Built from: https://git.acme.example/weather · commit 0123456789abcdef0123456789abcdef01234567 · tag v1.2.0 signed by Acme release key',
         ]);
+    });
+
+    describe('who built the release', () => {
+        /** The "Build" and "Built from" facts. */
+        function buildFacts(): string[] {
+            return facts('Checks and review').filter(
+                (fact) => fact.startsWith('Build:') || fact.startsWith('Built from:')
+            );
+        }
+
+        it('says the developer built an uploaded release, with the source they declare as not verified', async () => {
+            await render(
+                buildStorePlugin({
+                    release: buildStoreRelease({
+                        build_source: null,
+                        build: {
+                            by: 'developer',
+                            declared_source: {
+                                repository: 'https://git.acme.example/weather',
+                                commit: 'fedcba9876543210fedcba9876543210fedcba98',
+                            },
+                        },
+                    }),
+                })
+            );
+
+            expect(buildFacts()).toEqual([
+                'Build: Built by the developer The market checked and reviewed the package the developer ' +
+                    'uploaded; it did not build it from source. Declared source: https://git.acme.example/weather · ' +
+                    'commit fedcba9876543210fedcba9876543210fedcba98 — declared by the developer, not verified.',
+                'Built from: Not built from source',
+            ]);
+        });
+
+        it('says "Not reported" where a release the market built names no source', async () => {
+            await render(buildStorePlugin({ release: buildStoreRelease({ build_source: null }) }));
+
+            expect(buildFacts()).toEqual(['Build: Built by the market from source', 'Built from: Not reported']);
+        });
+
+        it('shows no Build fact for an older market that does not say, and keeps where it was built from', async () => {
+            await render(buildStorePlugin({ release: buildStoreRelease({ build: null }) }));
+
+            expect(buildFacts()).toEqual([
+                'Built from: https://git.acme.example/weather · commit 0123456789abcdef0123456789abcdef01234567 · ' +
+                    'tag v1.2.0 signed by Acme release key',
+            ]);
+        });
+
+        it('says "Not reported" when neither who built it nor where from is said', async () => {
+            await render(buildStorePlugin({ release: buildStoreRelease({ build: null, build_source: null }) }));
+
+            expect(buildFacts()).toEqual(['Built from: Not reported']);
+        });
     });
 
     describe('a release built from a private repository', () => {

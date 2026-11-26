@@ -1,5 +1,7 @@
 import {
     PluginAction,
+    PluginBuildOrigin,
+    PluginDeclaredSource,
     PluginGrantState,
     PluginGrantSuspensionCause,
     PluginSourceVisibility,
@@ -197,6 +199,15 @@ export interface PluginStoreBuildSource {
     visibility?: PluginSourceVisibility | null;
 }
 
+/**
+ * Who built a release, as the market's signed index says. `declared_source` comes only with `developer`: what the
+ * developer says they built it from, which nobody verified, so it is never shown as `build_source`.
+ */
+export interface PluginStoreBuild {
+    by: PluginBuildOrigin;
+    declared_source: PluginDeclaredSource | null;
+}
+
 /** Why the source pulled a version back, and what to install instead. */
 export interface PluginStoreRevocation {
     reason: string;
@@ -217,7 +228,10 @@ export interface PluginStoreRelease {
     warnings: PluginStoreWarning[];
     checks: PluginStoreChecks | null;
     review: PluginStoreReview | null;
+    /** The commit the market built it from; `null` for a release the developer built, or when the market won't say. */
     build_source: PluginStoreBuildSource | null;
+    /** `null` when the market does not say, as for older markets and hand-built indexes. */
+    build: PluginStoreBuild | null;
     /** Why the market says not to install it any more; `null` while it does not. */
     deprecated: string | null;
     /** The source revoked it: it cannot be installed. */
