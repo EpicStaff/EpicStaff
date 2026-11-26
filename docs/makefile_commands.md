@@ -323,9 +323,9 @@ API are on different origins (see [setup/cors.md](setup/cors.md)), and the SMTP 
 (see [rbac/password_recovery.md](rbac/password_recovery.md)). Left blank, email falls back to
 the console backend and self-service password reset is disabled. The development defaults
 (`--dev`) set `DJANGO_EMAIL_HOST=mailpit`, a mail catcher with a web UI on port 8025 — never
-deploy publicly with it, or password-reset tokens go there instead of to users. The webhook
-tunnel values (`WEBHOOK_USE_TUNNEL`, `WEBHOOK_NGROK_AUTHTOKEN`, `WEBHOOK_NGROK_DOMAIN`) only
-matter if you expose webhooks through ngrok.
+deploy publicly with it, or password-reset tokens go there instead of to users. ngrok webhook
+tunnels have no setting in `src/.env`: each webhook trigger carries its own ngrok token and
+domain, and anyone allowed to create webhook triggers can open one.
 
 ---
 

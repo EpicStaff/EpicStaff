@@ -19,10 +19,6 @@ else:
 
 
 class Settings:
-    # --- Tunnel ---
-    WEBHOOK_TUNNEL: str | None = env.str("WEBHOOK_TUNNEL", None)
-    NGROK_DOMAIN: str | None = env.str("WEBHOOK_NGROK_DOMAIN", None)
-
     # --- Server ---
     WEBHOOK_PORT: int = env.int("WEBHOOK_PORT")
     LOG_LEVEL: str = env.log_level("WEBHOOK_LOG_LEVEL")
