@@ -324,8 +324,9 @@ API are on different origins (see [setup/cors.md](setup/cors.md)), and the SMTP 
 the console backend and self-service password reset is disabled. The development defaults
 (`--dev`) set `DJANGO_EMAIL_HOST=mailpit`, a mail catcher with a web UI on port 8025 — never
 deploy publicly with it, or password-reset tokens go there instead of to users. ngrok webhook
-tunnels have no setting in `src/.env`: each webhook trigger carries its own ngrok token and
-domain, and anyone allowed to create webhook triggers can open one.
+tunnels have no setting in `src/.env`: each webhook trigger carries its own ngrok domain and a
+link to the secret holding its ngrok token. Opening a tunnel needs permission to create webhook
+triggers and to use that secret; of the built-in roles, only Org Admin has both.
 
 ---
 
