@@ -64,6 +64,27 @@
       "title": "Database",
       "type": "object"
     },
+    "DeclaredSource": {
+      "description": "The repository and commit a developer says they built an uploaded package from.\n\nNobody checked it: the market never fetches it, and a reader shows it as declared by the\ndeveloper, not verified. It is never a version's `source`, which older readers show as the\nsource the package was built from.",
+      "properties": {
+        "repository": {
+          "maxLength": 2048,
+          "title": "Repository",
+          "type": "string"
+        },
+        "commit": {
+          "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$",
+          "title": "Commit",
+          "type": "string"
+        }
+      },
+      "required": [
+        "repository",
+        "commit"
+      ],
+      "title": "DeclaredSource",
+      "type": "object"
+    },
     "Deprecation": {
       "description": "Why a version should no longer be installed.",
       "properties": {
@@ -295,6 +316,24 @@
     },
     "IndexVersion": {
       "description": "One published version of a plugin.",
+      "if": {
+        "properties": {
+          "build": {
+            "properties": {
+              "by": {
+                "const": "developer"
+              }
+            },
+            "required": [
+              "by"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "build"
+        ]
+      },
       "properties": {
         "version": {
           "maxLength": 64,
@@ -416,6 +455,18 @@
             }
           ],
           "default": null
+        },
+        "build": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VersionBuild"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Who built the package. Absent: not stated (a market built by hand may leave it out)."
         }
       },
       "required": [
@@ -425,6 +476,13 @@
         "platform",
         "user_permissions"
       ],
+      "then": {
+        "properties": {
+          "source": {
+            "type": "null"
+          }
+        }
+      },
       "title": "IndexVersion",
       "type": "object"
     },
@@ -635,6 +693,64 @@
         "viewer"
       ],
       "title": "UserPermissionDefaults",
+      "type": "object"
+    },
+    "VersionBuild": {
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "by": {
+                "const": "developer"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "declared_source": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/DeclaredSource"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Only with `by: developer`: the repository and commit the developer says the package was built from. Declared by the developer, not verified."
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "by": {
+                "const": "market"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "declared_source": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ],
+      "description": "Who built a version's package. Absent from a version: not stated.",
+      "properties": {
+        "by": {
+          "description": "`market`: the market built the package from the version's `source`. `developer`: the developer built and uploaded it, and the market checked, reviewed and re-signed it; such a version has no `source`. A reader takes any other string as a builder a later protocol added, and reads the version as if `build` were absent.",
+          "title": "By",
+          "type": "string"
+        }
+      },
+      "required": [
+        "by"
+      ],
+      "title": "VersionBuild",
       "type": "object"
     },
     "VersionSource": {

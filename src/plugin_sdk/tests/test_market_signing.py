@@ -27,7 +27,17 @@ from epicstaff_plugin.market_signing import (
     sign_market_file,
 )
 from epicstaff_plugin.problems import Problem
-from epicstaff_plugin.signing import PublicKey, SecretKey, generate_secret_key, sign
+from epicstaff_plugin.signing import (
+    KeyProofChallenge,
+    PublicKey,
+    SecretKey,
+    SignatureFile,
+    generate_secret_key,
+    market_key_proof_comment,
+    parse_key_proof_challenge,
+    sign,
+    sign_key_proof,
+)
 
 PLATFORM = {"frame_protocol": 1, "gateway_context": 1, "hook_api": 1}
 USER_PERMISSIONS = [
@@ -1220,3 +1230,130 @@ def test_a_self_signed_market_nested_deeper_than_json_is_read_is_invalid(market_
         read_market_self_signed(raw, _signature_with_comment(raw, market_key, market_trusted_comment()))
 
     assert refused.value.code == "invalid"
+
+
+ORIGIN = "https://market.example.com"
+DEVELOPER = "0b1c2d3e-4f50-4617-8829-3a4b5c6d7e8f"
+NONCE = "5f0c8e2a9b7d4c1e3f6a8b0d2c4e6f81a3b5c7d9e1f20416283a4c5e6f708192"
+CHALLENGE_LINE = f"market-key-proof origin={ORIGIN} developer={DEVELOPER} nonce={NONCE}"
+
+
+@pytest.mark.parametrize(
+    ("origin", "developer", "nonce", "expected"),
+    [
+        (ORIGIN, DEVELOPER, NONCE, CHALLENGE_LINE),
+        ("https://market.example.com:8443", "alice", "ab" * 16, f"market-key-proof origin=https://market.example.com:8443 developer=alice nonce={'ab' * 16}"),
+        ("http://localhost:8080", "dev_1.x", "0" * 128, f"market-key-proof origin=http://localhost:8080 developer=dev_1.x nonce={'0' * 128}"),
+        ("http://127.0.0.1", "d", "ff" * 16, f"market-key-proof origin=http://127.0.0.1 developer=d nonce={'ff' * 16}"),
+    ],
+)
+def test_the_key_proof_comment_names_the_market_the_developer_and_the_nonce(origin, developer, nonce, expected):
+    assert market_key_proof_comment(origin, developer, nonce) == expected
+
+
+@pytest.mark.parametrize(
+    ("origin", "developer", "nonce"),
+    [
+        ("https://Market.example.com", DEVELOPER, NONCE),
+        ("https://market.example.com/", DEVELOPER, NONCE),
+        ("https://market.example.com/api", DEVELOPER, NONCE),
+        ("http://market.example.com", DEVELOPER, NONCE),
+        ("market.example.com", DEVELOPER, NONCE),
+        (ORIGIN, "alice developer=mallory", NONCE),
+        (ORIGIN, "", NONCE),
+        (ORIGIN, "a" * 65, NONCE),
+        (ORIGIN, "-alice", NONCE),
+        (ORIGIN, DEVELOPER, "ab" * 15),
+        (ORIGIN, DEVELOPER, "0" * 130),
+        (ORIGIN, DEVELOPER, NONCE.upper()),
+        (ORIGIN, DEVELOPER, NONCE + "a"),
+        (ORIGIN, DEVELOPER, NONCE + " nonce=00"),
+    ],
+    ids=[
+        "upper-case host",
+        "trailing slash",
+        "path",
+        "http to another host",
+        "no scheme",
+        "developer with a space",
+        "empty developer",
+        "developer too long",
+        "developer starting with a dash",
+        "nonce too short",
+        "nonce too long",
+        "upper-case nonce",
+        "odd nonce",
+        "nonce with a space",
+    ],
+)
+def test_a_key_proof_comment_part_out_of_its_form_is_refused(origin, developer, nonce):
+    with pytest.raises(ValueError):
+        market_key_proof_comment(origin, developer, nonce)
+
+
+@pytest.mark.parametrize("ending", ["", "\n", "\r\n"], ids=["none", "line feed", "carriage return"])
+def test_a_challenge_is_read_with_or_without_its_line_break(ending):
+    challenge = parse_key_proof_challenge(CHALLENGE_LINE + ending)
+
+    assert challenge == KeyProofChallenge(ORIGIN, DEVELOPER, NONCE)
+    assert challenge.message == (CHALLENGE_LINE + "\n").encode()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "\n",
+        CHALLENGE_LINE + "\n\n",
+        CHALLENGE_LINE + "\nmarket-key-proof origin=https://other.example developer=x nonce=" + "00" * 16,
+        " " + CHALLENGE_LINE,
+        CHALLENGE_LINE.replace("market-key-proof", "market-key-proof2"),
+        CHALLENGE_LINE.replace(" developer=", "  developer="),
+        f"market-key-proof developer={DEVELOPER} origin={ORIGIN} nonce={NONCE}",
+        CHALLENGE_LINE.replace(ORIGIN, "https://market.example.com/path"),
+    ],
+    ids=[
+        "empty",
+        "blank line",
+        "two line breaks",
+        "two challenges",
+        "leading space",
+        "other prefix",
+        "double space",
+        "parts out of order",
+        "origin with a path",
+    ],
+)
+def test_text_that_is_not_one_challenge_line_is_refused(text):
+    with pytest.raises(ValueError):
+        parse_key_proof_challenge(text)
+
+
+def test_a_key_proof_verifies_over_the_challenge_and_carries_it_as_its_trusted_comment(market_key):
+    challenge = parse_key_proof_challenge(CHALLENGE_LINE)
+
+    proof = SignatureFile.from_text(sign_key_proof(challenge, market_key))
+
+    assert proof.trusted_comment == CHALLENGE_LINE
+    assert proof.verifies_with(market_key.public_key, (CHALLENGE_LINE + "\n").encode())
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        f"market-key-proof origin=https://other.example.com developer={DEVELOPER} nonce={NONCE}",
+        f"market-key-proof origin={ORIGIN} developer=mallory nonce={NONCE}",
+        f"market-key-proof origin={ORIGIN} developer={DEVELOPER} nonce={'00' * 32}",
+    ],
+    ids=["another market", "another developer", "another nonce"],
+)
+def test_a_key_proof_does_not_verify_for_another_challenge(market_key, other):
+    proof = SignatureFile.from_text(sign_key_proof(parse_key_proof_challenge(CHALLENGE_LINE), market_key))
+
+    assert not proof.verifies_with(market_key.public_key, (other + "\n").encode())
+
+
+def test_a_key_proof_does_not_verify_with_another_key(market_key):
+    proof = SignatureFile.from_text(sign_key_proof(parse_key_proof_challenge(CHALLENGE_LINE), market_key))
+
+    assert not proof.verifies_with(generate_secret_key().public_key, (CHALLENGE_LINE + "\n").encode())

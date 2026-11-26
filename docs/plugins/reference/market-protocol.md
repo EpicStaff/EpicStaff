@@ -130,9 +130,65 @@ A version:
 | `deprecated` | no | `{message}`: why it should no longer be installed |
 | `review` | no | `{mode: automatic or human, reviewed_at}` |
 | `checks` | no | `{passed}`: the outcome of the market's automatic checks |
+| `build` | no | `{by, declared_source?}`: who built the package ([Who built a version](#who-built-a-version)). Absent: not stated |
 
 The latest version of a plugin on a channel is its highest version in SemVer order, with
 [the same precedence](compatibility-and-versioning.md) EpicStaff uses for uploads.
+
+### Who built a version
+
+A market either builds a package from source itself, or takes one the developer built, signed
+and uploaded, checks and reviews it, and publishes it re-signed with the market's key. `build`
+says which. Every package a market lists is signed by the market's key either way; the
+developer's own signature is never published.
+
+| Field | Required | Meaning |
+|---|---|---|
+| `build.by` | yes | `market`: the market built the package from the version's `source`. `developer`: the developer built and uploaded it |
+| `build.declared_source` | no | `{repository, commit}`: the https repository and the commit (40 or 64 lower-case hexadecimal digits) the developer says the package was built from. Nobody checked it: the market never fetches it |
+
+The rules, which a reader applies to each version entry (an entry that breaks one is left out,
+like any entry it cannot read):
+
+- `by` is a string. `market` and `developer` are the builders this version of the protocol
+  knows; a reader takes any other string as one a later version added and reads the version as
+  if `build` were absent, so the version stays listed. A `by` that is not a string, or a missing
+  `by`, makes the version unreadable;
+- a version with `by: developer` has no `source`. A repository the developer names goes in
+  `declared_source`, never in `source`: an older reader shows `source` as where the package was
+  built from;
+- `declared_source` is allowed only with `by: developer`;
+- an absent `build` says nothing about who built the package. A market built by hand with the
+  SDK may leave it out; a market service always sets it.
+
+The field is optional and adds nothing an older EpicStaff must read: it ignores `build`, and the
+protocol stays at 1.
+
+**How a reader labels a version:**
+
+| `build` | Label | Also shown |
+|---|---|---|
+| `{by: market}` | "Built by the market from source" | `source`, as "Built from" |
+| `{by: developer}` | "Built by the developer" | `declared_source`, when present, as "Declared source", labelled "declared by the developer, not verified" |
+| absent | No build label | `source`, as "Built from", when present |
+
+A declared source is never shown as verified, nor as the source a package was built from.
+
+## Key proof
+
+A market service that takes uploads accepts a package only when it is signed by a key registered
+to the uploader's account, and registers a key only with a proof that the developer holds its
+secret key. The proof is bound to one market, one account and one challenge:
+
+| Part | Exactly |
+|---|---|
+| Challenge line | `market-key-proof origin=<origin> developer=<developer id> nonce=<nonce>`, single spaces, in this order. `<origin>` is the market's own origin: `https://`, a lower-case host of letters, digits, `.` and `-`, and a port only when it is not 443, with nothing after it (`http://localhost` or `http://127.0.0.1` for a market in development). `<developer id>` is 1–64 letters, digits, `.`, `_` or `-`, starting with a letter or digit. `<nonce>` is 32 to 128 lower-case hexadecimal digits, an even number |
+| Signed message | The challenge line in UTF-8 followed by one line feed (`\n`), and nothing else |
+| Signature | A minisign signature over the pre-hashed message (algorithm `ED`), as [Signatures](#signatures) describes; a legacy, not pre-hashed one is refused |
+| Trusted comment | The challenge line itself, without the line feed |
+| The market's `challenge` field | The trusted comment followed by `\n`: the exact bytes to sign. A file holding them signs the same with `minisign -S -m <file> -t "<challenge line>"` |
+
+`epicstaff-plugin market key-proof` makes such a proof ([CLI](cli.md#epicstaff-plugin-market-key-proof)).
 
 ## `revocations.json`
 

@@ -8,6 +8,8 @@ from epicstaff_plugin.problems import Problem
 EXIT_OK = 0
 EXIT_INVALID = 1
 EXIT_USAGE = 2
+# `market upload --wait` only: the market accepted the upload, but the wait ended before it decided.
+EXIT_OUTCOME_UNKNOWN = 3
 
 
 class UsageError(Exception):

@@ -8,6 +8,7 @@ from pathlib import Path
 from epicstaff_plugin.cli.keys import read_secret_key
 from epicstaff_plugin.cli.output import EXIT_INVALID, EXIT_OK, UsageError, print_problems
 from epicstaff_plugin.contracts.market import (
+    BuildOrigin,
     Channel,
     MarketAccess,
     SourceVisibility,
@@ -76,6 +77,9 @@ def market_add(
     commit: str | None,
     tag: str | None,
     source_visibility: SourceVisibility | None,
+    built_by: BuildOrigin | None,
+    declared_repository: str | None,
+    declared_commit: str | None,
     valid_for_days: int,
 ) -> int:
     if not package_path.is_file():
@@ -89,6 +93,9 @@ def market_add(
         commit=commit,
         tag=tag,
         visibility=source_visibility,
+        built_by=built_by,
+        declared_repository=declared_repository,
+        declared_commit=declared_commit,
         valid_for_days=valid_for_days,
     )
     try:

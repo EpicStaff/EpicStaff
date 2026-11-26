@@ -104,6 +104,7 @@ You need Python 3.12 or 3.13 with [uv](https://docs.astral.sh/uv/), and Node.js 
 | Page | What it covers |
 |---|---|
 | [Publish a market](how-to/publish-a-market.md) | A market's key, `epicstaff-plugin market init`, `add`, `listing` and `check`, a plugin's description and images for the Store, hosting the folder, publishing again |
+| [Upload a plugin to a market](how-to/upload-to-a-market.md) | A market service that takes uploads: registering your signing key with a key proof, a developer API token, `epicstaff-plugin market login`, `upload` and `upload-status`, the review, uploading from CI, leaked keys and tokens |
 | [Market protocol](reference/market-protocol.md) | The market's files, every field and rule, images, what the Store shows, signatures and trusted comments, fingerprints, what EpicStaff checks and how it fetches, updates from a plugin's source |
 | [`market.schema.json`](reference/market/market.schema.json), [`index.schema.json`](reference/market/index.schema.json), [`revocations.schema.json`](reference/market/revocations.schema.json) | The market files as JSON Schema |
 

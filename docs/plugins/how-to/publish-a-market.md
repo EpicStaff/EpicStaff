@@ -73,6 +73,12 @@ names the sequence of the folder's `revocations.json`, and it is valid for 30 mo
 can't be checked; `--source-visibility public` says it can. Every option is in the
 [command-line reference](../reference/cli.md#epicstaff-plugin-market-add).
 
+To say who built the package, add `--built-by market` when you built it from `--commit`, or
+`--built-by developer` when its developer built it and handed it to you. A package the developer
+built has no source commit: give the repository and commit they name with
+`--declared-repository` and `--declared-commit` instead, which EpicStaff shows as declared by the
+developer, not verified ([Who built a version](../reference/market-protocol.md#who-built-a-version)).
+
 The plugin's name and publisher come from the manifest of its newest version. The summary is the
 one you give, else the one already listed, else the manifest's description shortened to 160
 characters. The description follows the newest version's manifest until you set one with

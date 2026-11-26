@@ -46,6 +46,7 @@ from epicstaff_plugin.contracts.market import (
     MEDIA_KINDS,
     PACKAGES_DIRECTORY,
     REVOCATIONS_FILE_NAME,
+    BuildOrigin,
     Channel,
     IndexPlugin,
     MarketAccess,
@@ -142,6 +143,13 @@ class ListingOptions:
     description shortened to `MAX_SUMMARY_LENGTH`. `repository` is the plugin's repository;
     with `commit` (and optionally `tag` and `visibility`) it is also the version's `source`.
     `visibility` is whether the repository is public or private; left out, it is unknown.
+
+    `built_by` is the version's `build.by`: `market` (built from `source`, so `commit` is
+    needed) or `developer` (built and handed over by the developer, so no `commit`); left out, the
+    index does not say.
+    `declared_repository` and `declared_commit`, given together and only with `developer`, are
+    the source the developer says they built from (`build.declared_source`), published as
+    declared, not verified.
     """
 
     summary: str | None = None
@@ -151,6 +159,9 @@ class ListingOptions:
     commit: str | None = None
     tag: str | None = None
     visibility: SourceVisibility | None = None
+    built_by: BuildOrigin | None = None
+    declared_repository: str | None = None
+    declared_commit: str | None = None
     valid_for_days: int = DEFAULT_VALID_FOR_DAYS
 
 
@@ -1506,7 +1517,7 @@ def _updated_index(
         "channel": options.channel,
         "released_at": format_timestamp(now),
         "package": {"path": package_path, "sha256": sha256, "size": size},
-        **_present(source=_source(options)),
+        **_present(source=_source(options), build=_build(options)),
         "platform": manifest.platform.model_dump(mode="json"),
         "access": [declaration.model_dump(mode="json") for declaration in manifest.access],
         "user_permissions": [
@@ -1598,6 +1609,37 @@ def _source(options: ListingOptions) -> dict[str, str] | None:
         "repository": options.repository,
         "commit": options.commit,
         **_present(tag=options.tag, visibility=options.visibility),
+    }
+
+
+def _build(options: ListingOptions) -> dict[str, Any] | None:
+    """The version's `build`, under the rules `IndexVersion` and `VersionBuild` apply, refused
+    here with the options' own words."""
+    declared = (options.declared_repository, options.declared_commit)
+    if any(part is not None for part in declared) and options.built_by != "developer":
+        raise MarketFolderError("a declared source needs the developer as the builder")
+    if (options.declared_repository is None) != (options.declared_commit is None):
+        raise MarketFolderError("a declared source needs both its repository and its commit")
+    if options.built_by == "developer" and options.commit is not None:
+        raise MarketFolderError(
+            "a package the developer built has no source commit; give the repository and commit "
+            "they name as the declared source"
+        )
+    if options.built_by == "market" and options.commit is None:
+        raise MarketFolderError(
+            "a package the market built names the commit it was built from; give --repository "
+            "and --commit"
+        )
+    if options.built_by is None:
+        return None
+    if options.declared_repository is None or options.declared_commit is None:
+        return {"by": options.built_by}
+    return {
+        "by": options.built_by,
+        "declared_source": {
+            "repository": options.declared_repository,
+            "commit": options.declared_commit,
+        },
     }
 
 

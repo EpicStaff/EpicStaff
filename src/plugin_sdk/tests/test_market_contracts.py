@@ -2,12 +2,15 @@
 market file must follow (protocol version, relative paths, timestamps, versions, keys)."""
 
 import copy
+import json
 
+import jsonschema
 import pytest
 from pydantic import ValidationError
 
 from conftest import REPO_ROOT
 from epicstaff_plugin.contracts.market import (
+    IndexPlugin,
     MarketDocument,
     MarketIndex,
     RevocationList,
@@ -569,3 +572,134 @@ def test_images_within_their_kind_s_rules_are_accepted(field, value):
 )
 def test_an_image_breaking_its_kind_s_rules_is_refused(changes, location):
     assert location in _refused(MarketIndex, _index_with_plugin(**changes))
+
+
+DECLARED = {"repository": "https://github.com/acme/weather", "commit": "89abcdef0123456789abcdef0123456789abcdef"}
+INDEX_SCHEMA = jsonschema.Draft202012Validator(json.loads((SCHEMA_DIRECTORY / "index.schema.json").read_text()))
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {},
+        {"build": None},
+        {"source": SOURCE, "build": {"by": "market"}},
+        {"build": {"by": "market"}},
+        {"build": {"by": "market", "declared_source": None}},
+        {"build": {"by": "developer"}},
+        {"build": {"by": "developer", "declared_source": DECLARED}},
+        {"source": None, "build": {"by": "developer"}},
+        {"build": {"by": "developer", "signed_by_key": "K1"}},
+    ],
+    ids=[
+        "not stated",
+        "null",
+        "market with source",
+        "market without source",
+        "market with null declaration",
+        "developer",
+        "developer with declaration",
+        "developer with null source",
+        "unknown build field",
+    ],
+)
+def test_a_version_build_the_rules_allow_is_read_by_the_model_and_the_published_schema(changes):
+    document = _index_with_version(**changes)
+
+    MarketIndex.model_validate(document)
+    INDEX_SCHEMA.validate(document)
+
+
+@pytest.mark.parametrize(
+    ("changes", "location"),
+    [
+        ({"source": SOURCE, "build": {"by": "developer"}}, "plugins.0.versions.0"),
+        ({"source": SOURCE, "build": {"by": "developer", "declared_source": DECLARED}}, "plugins.0.versions.0"),
+        ({"build": {"by": "market", "declared_source": DECLARED}}, "plugins.0.versions.0.build"),
+        ({"build": {"by": 5}}, "plugins.0.versions.0.build.by"),
+        ({"build": {"by": None}}, "plugins.0.versions.0.build.by"),
+        ({"build": {}}, "plugins.0.versions.0.build.by"),
+        ({"build": "developer"}, "plugins.0.versions.0.build"),
+        (
+            {"build": {"by": "developer", "declared_source": {**DECLARED, "commit": "v1.0.0"}}},
+            "plugins.0.versions.0.build.declared_source.commit",
+        ),
+        (
+            {"build": {"by": "developer", "declared_source": {"repository": DECLARED["repository"]}}},
+            "plugins.0.versions.0.build.declared_source.commit",
+        ),
+    ],
+    ids=[
+        "developer with source",
+        "developer with source and declaration",
+        "declaration on a market build",
+        "builder not a string",
+        "null builder",
+        "no builder",
+        "not an object",
+        "declared commit not a commit",
+        "declared commit missing",
+    ],
+)
+def test_a_version_build_breaking_a_rule_is_refused_by_the_model_and_the_published_schema(changes, location):
+    document = _index_with_version(**changes)
+
+    assert _refused(MarketIndex, document) == [location]
+    assert not INDEX_SCHEMA.is_valid(document)
+
+
+def test_a_dumped_build_leaves_out_an_absent_declaration_rather_than_writing_null():
+    index = MarketIndex.model_validate(_index_with_version(build={"by": "developer"}))
+
+    assert index.plugins[0].versions[0].build.model_dump(mode="json") == {"by": "developer"}
+
+
+def test_a_declared_repository_is_an_https_url():
+    # As for every URL of the protocol, https is the model's rule; the schema caps the length only.
+    declared = {**DECLARED, "repository": "http://github.com/acme/weather"}
+
+    assert _refused(MarketIndex, _index_with_version(build={"by": "developer", "declared_source": declared})) == [
+        "plugins.0.versions.0.build.declared_source.repository"
+    ]
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        {"by": "ci"},
+        {"by": "Market"},
+        {"by": "ci", "declared_source": DECLARED},
+        {"by": "ci", "declared_source": "anything a later protocol says"},
+    ],
+    ids=["new builder", "other case", "new builder with a declaration", "new builder with a new shape"],
+)
+@pytest.mark.parametrize("source", [None, SOURCE], ids=["no source", "source"])
+def test_a_builder_this_protocol_does_not_know_reads_as_not_stated_and_keeps_the_version(build, source):
+    document = _index_with_version(build=build, **({"source": source} if source else {}))
+
+    version = MarketIndex.model_validate(document).plugins[0].versions[0]
+
+    assert version.build is None
+    assert (version.source is not None) == (source is not None)
+    INDEX_SCHEMA.validate(document)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {},
+        {"source": SOURCE, "build": {"by": "market"}},
+        {"build": {"by": "developer"}},
+        {"build": {"by": "developer", "declared_source": DECLARED}},
+    ],
+    ids=["not stated", "market", "developer", "developer with declaration"],
+)
+def test_a_plugin_entry_round_trips_through_its_json_dump_with_its_build(changes):
+    # EpicStaff stores a listing as `IndexPlugin.model_dump(mode="json")` and reads it back.
+    plugin = MarketIndex.model_validate(_index_with_version(**changes)).plugins[0]
+
+    stored = plugin.model_dump(mode="json")
+    read_back = IndexPlugin.model_validate(stored)
+
+    assert read_back == plugin
+    assert read_back.versions[0].build == plugin.versions[0].build

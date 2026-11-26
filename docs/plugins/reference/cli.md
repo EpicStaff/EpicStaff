@@ -34,6 +34,11 @@ own virtual environment, where your backend's lock is installed
 | [`market finish-rotation`](#epicstaff-plugin-market-finish-rotation) | Switches to the announced key: re-signs packages and files with it and drops the old key |
 | [`market check`](#epicstaff-plugin-market-check) | Checks a market folder as EpicStaff would, packages and images included |
 | [`market schema`](#epicstaff-plugin-market-schema) | Writes the JSON Schemas of the market files |
+| [`market login`](#epicstaff-plugin-market-login) | Checks a developer API token with a market service and keeps it for that market |
+| [`market logout`](#epicstaff-plugin-market-logout) | Forgets the token kept for a market |
+| [`market upload`](#epicstaff-plugin-market-upload) | Uploads a package you built and signed to a market service, for its review |
+| [`market upload-status`](#epicstaff-plugin-market-upload-status) | Shows the state of an upload |
+| [`market key-proof`](#epicstaff-plugin-market-key-proof) | Signs a market's key-proof challenge, to register your public key with it |
 | [`dev`](#epicstaff-plugin-dev) | Runs your plugin's backend on your machine, for an EpicStaff in development mode |
 
 ## Exit codes and output
@@ -45,6 +50,7 @@ Every command exits with:
 | `0` | It succeeded. `verify` also exits `0` for an Untrusted package; `dev` when you stop it |
 | `1` | The source or package breaks a rule, or `dev` could not start |
 | `2` | It was called wrongly: a missing file, a bad option, an output that already exists |
+| `3` | `market upload --wait` only: the market accepted the upload, but the wait ended before it decided ([`market upload`](#epicstaff-plugin-market-upload)) |
 
 A rule a package breaks is printed on standard output as one `loc: message` line per problem,
 with the same `loc` EpicStaff's upload answers with ([Manifest and package
@@ -221,7 +227,7 @@ refuses is printed as `loc: message` lines, exit `1`, and nothing is written.
 
 ## `epicstaff-plugin market add`
 
-Usage: `epicstaff-plugin market add <directory> <package> --key <secret key> [--summary <text>] [--channel stable|beta] [--changelog <file>] [--repository <url>] [--commit <commit>] [--tag <tag>] [--source-visibility public|private] [--valid-for-days <days>]`
+Usage: `epicstaff-plugin market add <directory> <package> --key <secret key> [--summary <text>] [--channel stable|beta] [--changelog <file>] [--repository <url>] [--commit <commit>] [--tag <tag>] [--source-visibility public|private] [--built-by market|developer] [--declared-repository <url> --declared-commit <commit>] [--valid-for-days <days>]`
 
 | Argument | Meaning |
 |---|---|
@@ -235,6 +241,8 @@ Usage: `epicstaff-plugin market add <directory> <package> --key <secret key> [--
 | `--commit <commit>` | The commit the package was built from, 40 or 64 lower-case hexadecimal digits. Needs `--repository` (exit `2` otherwise); both become the version's `source` |
 | `--tag <tag>` | The tag of that commit. Needs `--commit` (exit `2` otherwise) |
 | `--source-visibility public` or `--source-visibility private` | Whether the repository is public or private, written as the source's `visibility`. Needs `--commit` (exit `2` otherwise). Left out, the visibility is unknown |
+| `--built-by market` or `--built-by developer` | Who built the package, written as the version's [`build`](market-protocol.md#who-built-a-version). `market`: you built it from `--commit`. `developer`: its developer built it and handed it to you; such a version has no source, so `--commit` with it is exit `2`. Left out, the index does not say |
+| `--declared-repository <url>`, `--declared-commit <commit>` | The `https://` repository and commit the developer says they built from, written as `build.declared_source`. Both together, and only with `--built-by developer` (exit `2` otherwise). Published, and shown as declared by the developer, not verified |
 | `--valid-for-days <days>` | Days until the index expires, 1–365. Default `30` |
 
 ```bash
@@ -472,6 +480,164 @@ uv run --frozen --project src/plugin_sdk epicstaff-plugin market schema --out-di
 
 It prints `wrote <file>` for each. The [published schemas](market-protocol.md) are generated this
 way.
+
+## `epicstaff-plugin market login`
+
+Usage: `epicstaff-plugin market login --market <url> [--token-stdin] [--allow-http]`
+
+Uploading to a market service takes a developer API token, created in the market's console and
+shown once. `login` checks it with the market and keeps it for the market's address.
+
+| Argument | Meaning |
+|---|---|
+| `--market <url>` | Required. The market's address, its origin alone, such as `https://market.example.com`. Only `https://` is accepted |
+| `--token-stdin` | Read the token from standard input (one line). Without it, `login` asks for it without echoing it. The token is never an argument, so it stays out of your shell history |
+| `--allow-http` | Accept an `http://` address on `localhost` or `127.0.0.1`, for a market in development. Any other `http://` address is exit `2` |
+
+```bash
+epicstaff-plugin market login --market https://market.example.com
+printf '%s\n' "$MARKET_TOKEN" | epicstaff-plugin market login --market https://market.example.com --token-stdin
+```
+
+```
+logged in to Acme market at https://market.example.com as alice (github)
+token: laptop, expires 2027-02-24T10:00:00Z
+stored in /home/you/.config/epicstaff-plugin/market-credentials.json
+```
+
+It calls the market's `GET /api/cli/whoami` with the token and keeps it only when the market
+accepts it. A `note:` line follows when the market does not accept uploads now, or when
+`EPICSTAFF_MARKET_TOKEN` is set, since that variable is used instead of the kept token.
+
+| Exit | Meaning |
+|---|---|
+| `0` | The market accepted the token, and it is kept |
+| `1` | The market refused it: `refused: <code>: <message>` (`token_invalid`, `token_expired`, `token_revoked`, `developer_blocked`), or answered with a redirect, which is never followed. Nothing is kept |
+| `2` | The address is not allowed, the text is not a developer API token (they start with `esm_dt_`), or the credentials file cannot be used |
+
+**Where the token is kept.** Tokens are kept per market origin, in
+`$XDG_CONFIG_HOME/epicstaff-plugin/market-credentials.json` (`~/.config/...` when
+`XDG_CONFIG_HOME` is not set), or `%APPDATA%\epicstaff-plugin\market-credentials.json` on
+Windows. The directory is made `0700` and the file is written `0600`, all at once. The origin is
+lower-cased and a default port dropped, so `https://Market.Example.com:443/` and
+`https://market.example.com` are the same market. On Linux and macOS the commands refuse a file
+another user may read or write, or that is not yours, as ssh does: revoke the tokens it held if
+someone else may have read them, then `chmod 600` it or log in again.
+
+`EPICSTAFF_MARKET_TOKEN`, when set, is used for every market and is never written: set it from a
+secret in CI.
+
+## `epicstaff-plugin market logout`
+
+Usage: `epicstaff-plugin market logout --market <url> [--allow-http]`
+
+| Argument | Meaning |
+|---|---|
+| `--market <url>` | Required. The market whose token to forget |
+| `--allow-http` | As for [`market login`](#epicstaff-plugin-market-login) |
+
+It removes the kept token and prints `removed the token stored for <origin>`, or
+`no token is stored for <origin>`. The token itself still works until it expires: revoke it in the
+market's console to stop it now.
+
+## `epicstaff-plugin market upload`
+
+Usage: `epicstaff-plugin market upload <package> --market <url> [--spa-lock <file>] [--repository <url> --commit <commit>] [--wait] [--wait-timeout <minutes>] [--allow-http]`
+
+| Argument | Meaning |
+|---|---|
+| `<package>` | The `.esplugin` file, signed with a key you registered with the market ([`market key-proof`](#epicstaff-plugin-market-key-proof)) |
+| `--market <url>` | Required. The market's address. The token kept for exactly this origin is used, or `EPICSTAFF_MARKET_TOKEN` |
+| `--spa-lock <file>` | The single-page app's `package-lock.json`, sent as its declared lock: the market checks the app's dependencies against it. Default: `./spa/package-lock.json` when the package has an app and the file exists |
+| `--repository <url>`, `--commit <commit>` | The `https://` repository and commit (40 or 64 lower-case hexadecimal digits) you built from. Both or neither (exit `2` otherwise). Published in the market's index as declared by you, not verified |
+| `--wait` | After the upload is accepted, wait until it is in review, published, failed or rejected, asking every 5 seconds and backing off to 30, or longer when the market answers `429` with a `Retry-After` in seconds. It waits through `verifying`, `checking` and `approved` |
+| `--wait-timeout <minutes>` | How long `--wait` waits, 1–1440 minutes. Default `30` |
+| `--allow-http` | As for [`market login`](#epicstaff-plugin-market-login) |
+
+```bash
+epicstaff-plugin market upload weather-0.7.0.esplugin --market https://market.example.com --repository https://github.com/acme/weather --commit 3f2a9c1d0b8e7f6a5c4d3e2f1a0b9c8d7e6f5a4b --wait
+```
+
+```
+package: weather 0.7.0, signed with key 41B1052724E3F245
+note: the declared source is published in the market's index, shown as declared by you and not verified
+uploaded weather 0.7.0: release 0b1c2d3e-4f50-4617-8829-3a4b5c6d7e8f, state verifying
+status: https://market.example.com/api/cli/uploads/0b1c2d3e-4f50-4617-8829-3a4b5c6d7e8f
+state: checking
+state: in_review
+release: 0b1c2d3e-4f50-4617-8829-3a4b5c6d7e8f
+plugin: weather 0.7.0
+state: in_review
+checks: passed (high 0, medium 2)
+review: uploaded_package
+```
+
+Before anything is sent, the package is read with the rules EpicStaff applies at upload (a
+package that breaks one is `invalid` and `loc: message` lines, exit `1`), and must carry a
+signature that names it (unsigned is exit `2`, with the `sign` command to run). When the package
+has an app and no lock is sent, a `warning:` line says the market will block it.
+
+The package goes to the market's `POST /api/cli/uploads` as a streamed multipart body. Only
+`https://` is spoken; a redirect is never followed; the token goes only to the origin it was
+kept for, and is never printed.
+
+| Exit | Meaning |
+|---|---|
+| `0` | The market accepted the upload (`202`). With `--wait`: it reached review or was published |
+| `1` | The market refused it: `refused: <code>: <message>`, plus `try again in <n> seconds` (or `try again after <date>`) when it says so. With `--wait`: the upload failed or was rejected |
+| `2` | A wrong call: the address, an unsigned package, a declared source out of its form, a missing `--spa-lock` file, no token for the market |
+| `3` | With `--wait`: the upload was accepted, but the wait ended before a decision. The timeout passed; the market did not answer 10 times in a row; it refused the status read (an expired or revoked token, say); it reported a state this tool does not know, which is printed; or you stopped it. The last line is the `market upload-status` command to follow it |
+
+The market's refusal codes: `signature_missing`, `signature_invalid`,
+`signature_comment_mismatch`, `package_invalid`, `invalid_declared_source` (400);
+`key_not_registered`, `key_not_yours`, `key_revoked`, `uploads_not_allowed` (403);
+`package_already_uploaded`, `version_already_published`, `version_spent`,
+`origin_not_allowed_for_plugin`, `plugin_claimed_for_uploads` (409); `upload_too_large` (413);
+`too_many_uploads` (429). A package is accepted once: send a new version, not the same package
+again.
+
+## `epicstaff-plugin market upload-status`
+
+Usage: `epicstaff-plugin market upload-status <release_id> --market <url> [--allow-http]`
+
+| Argument | Meaning |
+|---|---|
+| `<release_id>` | The release id `market upload` printed |
+| `--market <url>` | Required. The market it was uploaded to |
+| `--allow-http` | As for [`market login`](#epicstaff-plugin-market-login) |
+
+It prints `release:`, `plugin:`, `state:` and, when the market reports them, `failure:`,
+`checks:`, `review:` and `published at:` lines. The states are `verifying`, `checking`,
+`in_review`, `approved`, `published`, `failed` and `rejected`. Exit `0` when the market answered,
+`1` when it refused (`not_found` for an upload that is not yours), `2` for a wrong call.
+
+## `epicstaff-plugin market key-proof`
+
+Usage: `epicstaff-plugin market key-proof --key <secret key> (--challenge-file <file> | --challenge <text>)`
+
+A market accepts uploads signed only by keys you registered with it, and registering a key takes
+a proof that you hold it: the market's console gives you a challenge, you sign it, and paste the
+public key and the proof back.
+
+| Argument | Meaning |
+|---|---|
+| `--key <secret key>` | Required. The unencrypted minisign secret key to register |
+| `--challenge-file <file>` | A file holding the challenge |
+| `--challenge <text>` | The challenge itself, or `-` to read it from standard input |
+
+```bash
+epicstaff-plugin market key-proof --key ~/keys/acme-plugins.key --challenge-file key-proof.challenge
+```
+
+A challenge is one line, `market-key-proof origin=<market origin> developer=<your developer id> nonce=<hex>`.
+The proof, printed on standard output, is a minisign signature of that line and a line feed,
+with the line as its trusted comment, so it is good for that market, that account and that
+challenge only. Standard error names the market, the developer id and the key: check they are
+yours before you paste, since a proof for another developer id registers your key to their
+account. Text that is not a challenge is exit `2`.
+
+To prove a password-protected key, sign with minisign itself:
+[Register your signing key](../how-to/upload-to-a-market.md#2-register-your-signing-key).
 
 ## `epicstaff-plugin dev`
 

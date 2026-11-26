@@ -1,0 +1,64 @@
+"""`epicstaff-plugin market key-proof`: sign a market's key-proof challenge, so the market can
+register your public key as one that signs your uploads.
+
+The proof is printed on standard output, to paste into the market's console with the public
+key. What it binds (the market, your developer id and the key) goes to standard error, so read
+it before you paste: a challenge naming another developer id would register your key to that
+account.
+"""
+
+import sys
+from pathlib import Path
+
+from epicstaff_plugin.cli.keys import read_secret_key
+from epicstaff_plugin.cli.output import EXIT_OK, UsageError
+from epicstaff_plugin.signing import parse_key_proof_challenge, sign_key_proof
+
+# A challenge is one line of about 200 characters; this bounds what is read for it.
+MAX_CHALLENGE_BYTES = 4096
+STANDARD_INPUT = "-"
+
+
+def market_key_proof(key_path: Path, challenge_file: Path | None, challenge: str | None) -> int:
+    challenge_text = _challenge_text(challenge_file, challenge)
+    try:
+        parsed = parse_key_proof_challenge(challenge_text)
+    except ValueError as error:
+        raise UsageError(f"the challenge: {error}") from None
+    secret_key = read_secret_key(key_path)
+    public_key = secret_key.public_key
+    sys.stdout.write(sign_key_proof(parsed, secret_key))
+    print(
+        f"signed the key proof for developer {parsed.developer} at {parsed.origin} with key "
+        f"{public_key.display_id} ({public_key.fingerprint})",
+        file=sys.stderr,
+    )
+    print(f"public key: {public_key.to_text()}", file=sys.stderr)
+    print(
+        "Paste the public key and the proof above into the market's console. Check that the "
+        "market and developer id are yours first.",
+        file=sys.stderr,
+    )
+    return EXIT_OK
+
+
+def _challenge_text(challenge_file: Path | None, challenge: str | None) -> str:
+    if challenge is not None and challenge != STANDARD_INPUT:
+        return challenge
+    try:
+        if challenge == STANDARD_INPUT:
+            data = sys.stdin.buffer.read(MAX_CHALLENGE_BYTES + 1)
+        elif challenge_file is not None:
+            with challenge_file.open("rb") as file:
+                data = file.read(MAX_CHALLENGE_BYTES + 1)
+        else:
+            raise UsageError("give the challenge with --challenge-file or --challenge")
+    except OSError as error:
+        source = "from standard input" if challenge == STANDARD_INPUT else str(challenge_file)
+        raise UsageError(f"cannot read the challenge {source}: {error.strerror}") from None
+    if len(data) > MAX_CHALLENGE_BYTES:
+        raise UsageError("the challenge is longer than a market's challenge can be")
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise UsageError("the challenge is not UTF-8 text") from None

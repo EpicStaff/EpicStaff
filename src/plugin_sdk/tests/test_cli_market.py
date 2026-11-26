@@ -886,3 +886,124 @@ def test_check_refuses_an_image_reference_epicstaff_would_drop(listed, market_ke
     lines = capsys.readouterr().out.splitlines()
     assert lines[0] == "invalid"
     assert [line.split(": ")[0] for line in lines[1:]] == ["index.plugins[0].screenshots[0]"]
+
+
+DECLARED_COMMIT = "89abcdef0123456789abcdef0123456789abcdef"
+
+
+@pytest.mark.parametrize(
+    ("options", "build", "source"),
+    [
+        ([], None, None),
+        (
+            ["--repository", "https://github.com/acme/weather", "--commit", COMMIT, "--built-by", "market"],
+            {"by": "market"},
+            {"repository": "https://github.com/acme/weather", "commit": COMMIT},
+        ),
+        (["--built-by", "developer"], {"by": "developer"}, None),
+        (
+            [
+                "--built-by",
+                "developer",
+                "--declared-repository",
+                "https://github.com/acme/weather",
+                "--declared-commit",
+                DECLARED_COMMIT,
+            ],
+            {
+                "by": "developer",
+                "declared_source": {"repository": "https://github.com/acme/weather", "commit": DECLARED_COMMIT},
+            },
+            None,
+        ),
+    ],
+    ids=["not stated", "market from source", "developer", "developer with a declared source"],
+)
+def test_add_states_who_built_the_package_and_check_and_the_schema_accept_it(
+    market, package, market_key, options, build, source, capsys
+):
+    assert _add(market, package, market_key[0], *options) == 0
+
+    version = _index(market)["plugins"][0]["versions"][0]
+    assert version.get("build") == build
+    assert version.get("source") == source
+    schema = json.loads((SCHEMA_DIRECTORY / "index.schema.json").read_text())
+    jsonschema.Draft202012Validator(schema).validate(_index(market))
+    capsys.readouterr()
+    assert main(["market", "check", str(market)]) == 0
+    assert capsys.readouterr().out.startswith("valid: ")
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        (
+            ["--repository", "https://github.com/acme/weather", "--commit", COMMIT, "--built-by", "developer"],
+            "a package the developer built has no source commit",
+        ),
+        (
+            ["--declared-repository", "https://github.com/acme/weather", "--declared-commit", DECLARED_COMMIT],
+            "a declared source needs the developer as the builder",
+        ),
+        (
+            [
+                "--built-by",
+                "market",
+                "--declared-repository",
+                "https://github.com/acme/weather",
+                "--declared-commit",
+                DECLARED_COMMIT,
+            ],
+            "a declared source needs the developer as the builder",
+        ),
+        (
+            ["--built-by", "developer", "--declared-repository", "https://github.com/acme/weather"],
+            "a declared source needs both its repository and its commit",
+        ),
+        (
+            ["--built-by", "developer", "--declared-commit", DECLARED_COMMIT],
+            "a declared source needs both its repository and its commit",
+        ),
+        (["--built-by", "market"], "a package the market built names the commit it was built from"),
+        (
+            ["--repository", "https://github.com/acme/weather", "--built-by", "market"],
+            "a package the market built names the commit it was built from",
+        ),
+    ],
+    ids=[
+        "developer with a commit",
+        "declared without a builder",
+        "declared on a market build",
+        "declared repository alone",
+        "declared commit alone",
+        "market without a commit",
+        "market with a repository but no commit",
+    ],
+)
+def test_build_options_that_do_not_go_together_are_usage_errors_and_write_nothing(
+    market, package, market_key, options, message, capsys
+):
+    before = _snapshot(market)
+
+    assert _add(market, package, market_key[0], *options) == 2
+
+    assert message in capsys.readouterr().err
+    assert _snapshot(market) == before
+
+
+def test_a_declared_source_the_index_refuses_is_reported_and_writes_nothing(market, package, market_key, capsys):
+    options = ["--built-by", "developer", "--declared-repository", "http://github.com/acme/weather"]
+    options += ["--declared-commit", DECLARED_COMMIT]
+    before = _snapshot(market)
+
+    assert _add(market, package, market_key[0], *options) == 1
+
+    assert capsys.readouterr().out.startswith("index.plugins[0].versions[0].build.declared_source.repository: ")
+    assert _snapshot(market) == before
+
+
+def test_a_builder_other_than_market_or_developer_is_refused_by_the_parser(market, package, market_key, capsys):
+    with pytest.raises(SystemExit) as exited:
+        _add(market, package, market_key[0], "--built-by", "ci")
+
+    assert exited.value.code == 2

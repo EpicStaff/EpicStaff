@@ -146,6 +146,8 @@ CHANNELS: tuple[str, ...] = get_args(Channel)
 ReviewMode = Literal["automatic", "human"]
 SourceVisibility = Literal["public", "private"]
 SOURCE_VISIBILITIES: tuple[str, ...] = get_args(SourceVisibility)
+BuildOrigin = Literal["market", "developer"]
+BUILD_ORIGINS: tuple[BuildOrigin, ...] = get_args(BuildOrigin)
 ALL_VERSIONS = "*"
 MediaKind = Literal["icon", "screenshot"]
 
@@ -498,6 +500,91 @@ class VersionSource(_MarketPart):
     )
 
 
+class DeclaredSource(_MarketPart):
+    """The repository and commit a developer says they built an uploaded package from.
+
+    Nobody checked it: the market never fetches it, and a reader shows it as declared by the
+    developer, not verified. It is never a version's `source`, which older readers show as the
+    source the package was built from.
+    """
+
+    repository: HttpsUrl
+    commit: Annotated[str, StringConstraints(pattern=COMMIT_PATTERN)]
+
+
+def _declared_source_by_builder(schema: dict[str, Any]) -> None:
+    """Check `declared_source` as the model does: its shape with the developer, absent (or
+    `null`) with the market, and nothing with a builder this protocol does not know, since
+    `IndexVersion` reads such a `build` as not stated."""
+    declared_source = schema["properties"].pop("declared_source")
+    schema["allOf"] = [
+        {
+            "if": {"properties": {"by": {"const": "developer"}}},
+            "then": {"properties": {"declared_source": declared_source}},
+        },
+        {
+            "if": {"properties": {"by": {"const": "market"}}},
+            "then": {"properties": {"declared_source": {"type": "null"}}},
+        },
+    ]
+
+
+def _any_builder_name(schema: dict[str, Any]) -> None:
+    # The schema takes any string, as a reader does; the known ones are in the description.
+    schema.pop("enum", None)
+    schema["type"] = "string"
+
+
+class VersionBuild(_MarketPart):
+    """Who built a version's package. Absent from a version: not stated."""
+
+    model_config = ConfigDict(json_schema_extra=_declared_source_by_builder)
+
+    by: BuildOrigin = Field(
+        description=(
+            "`market`: the market built the package from the version's `source`. `developer`: "
+            "the developer built and uploaded it, and the market checked, reviewed and re-signed "
+            "it; such a version has no `source`. A reader takes any other string as a builder a "
+            "later protocol added, and reads the version as if `build` were absent."
+        ),
+        json_schema_extra=_any_builder_name,
+    )
+    declared_source: DeclaredSource | None = Field(
+        default=None,
+        exclude_if=lambda declared: declared is None,
+        description=(
+            "Only with `by: developer`: the repository and commit the developer says the package "
+            "was built from. Declared by the developer, not verified."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _declared_only_by_the_developer(self) -> "VersionBuild":
+        if self.declared_source is not None and self.by != "developer":
+            raise _rule_error(
+                "declared_source_needs_developer",
+                "declared_source is allowed only when the developer built the package",
+            )
+        return self
+
+
+# A version the developer built has no `source`: older readers would show a declared repository
+# there as the one it was built from. `null` is accepted as absent, as the model reads it.
+_NO_SOURCE_WHEN_THE_DEVELOPER_BUILT: dict[str, Any] = {
+    "if": {
+        "properties": {
+            "build": {
+                "type": "object",
+                "properties": {"by": {"const": "developer"}},
+                "required": ["by"],
+            }
+        },
+        "required": ["build"],
+    },
+    "then": {"properties": {"source": {"type": "null"}}},
+}
+
+
 class Deprecation(_MarketPart):
     """Why a version should no longer be installed."""
 
@@ -520,6 +607,8 @@ class Checks(_MarketPart):
 class IndexVersion(_MarketPart):
     """One published version of a plugin."""
 
+    model_config = ConfigDict(json_schema_extra=_NO_SOURCE_WHEN_THE_DEVELOPER_BUILT)
+
     version: Version
     channel: Channel = "stable"
     released_at: Timestamp
@@ -540,6 +629,33 @@ class IndexVersion(_MarketPart):
     deprecated: Deprecation | None = None
     review: Review | None = None
     checks: Checks | None = None
+    build: VersionBuild | None = Field(
+        default=None,
+        description=(
+            "Who built the package. Absent: not stated (a market built by hand may leave it out)."
+        ),
+    )
+
+    @field_validator("build", mode="before")
+    @classmethod
+    def _unknown_builder_is_not_stated(cls, value: Any) -> Any:
+        # A builder a later protocol adds must not make the version unreadable: it is read as
+        # "not stated". A `by` that is not a string at all is still refused.
+        if isinstance(value, dict):
+            builder = value.get("by")
+            if isinstance(builder, str) and builder not in BUILD_ORIGINS:
+                return None
+        return value
+
+    @model_validator(mode="after")
+    def _no_source_when_the_developer_built(self) -> "IndexVersion":
+        if self.build is not None and self.build.by == "developer" and self.source is not None:
+            raise _rule_error(
+                "source_of_a_developer_build",
+                "a version the developer built has no source; a repository they name is "
+                "build.declared_source",
+            )
+        return self
 
 
 class IndexPluginDetails(_MarketPart):

@@ -13,6 +13,12 @@ EpicStaff accepts, and verify signatures `epicstaff-plugin sign` makes:
 The trusted comment of a package signature names the plugin, its version and the SHA-256
 of `CONTENTS.json`, so a signature cannot be moved onto another package.
 
+A key proof shows a market that whoever registers a public key holds its secret key: the
+developer signs the market's challenge, a single line `market-key-proof origin=<market origin>
+developer=<developer id> nonce=<hex>`, and the signature's trusted comment is that same line, so
+the proof is bound to one market, one account and one challenge
+(`market_key_proof_comment`, `sign_key_proof`).
+
 This module is the only implementation of signature checks; EpicStaff and the CLI both use
 `evaluate_package_signature`.
 """
@@ -51,6 +57,20 @@ MAX_COMMENT_LENGTH = 1024
 FINGERPRINT_PREFIX = "SHA256:"
 
 TRUSTED_KEY_NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+KEY_PROOF_COMMENT_PREFIX = "market-key-proof"
+KEY_PROOF_SIGNATURE_COMMENT = "key proof from epicstaff-plugin"
+# The market's own origin: `https://` (or `http://` for a market on this machine), a lower-case
+# host and an optional port, nothing after it.
+KEY_PROOF_ORIGIN_PATTERN = re.compile(
+    r"^(?:https://[a-z0-9.-]+|http://(?:localhost|127\.0\.0\.1))(?::[0-9]{1,5})?$"
+)
+KEY_PROOF_DEVELOPER_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+KEY_PROOF_NONCE_PATTERN = re.compile(r"^(?:[0-9a-f]{2}){16,64}$")
+_KEY_PROOF_CHALLENGE_PATTERN = re.compile(
+    rf"^{KEY_PROOF_COMMENT_PREFIX} origin=(?P<origin>\S+) developer=(?P<developer>\S+) "
+    r"nonce=(?P<nonce>\S+)$"
+)
 
 Trust = Literal["trusted", "untrusted"]
 SignatureStatus = Literal["valid", "absent", "unknown_key"]
@@ -314,6 +334,83 @@ def sign_package(contents: bytes, plugin_id: str, version: str, secret_key: Secr
         secret_key,
         trusted_comment=package_trusted_comment(plugin_id, version, contents),
         untrusted_comment=PACKAGE_SIGNATURE_COMMENT,
+    )
+
+
+def market_key_proof_comment(origin: str, developer: str, nonce: str) -> str:
+    """Return the trusted comment of a key proof, which is also the challenge it signs.
+
+    `origin` is the market's origin as it names itself (`https://market.example.com`), `developer`
+    the developer's id in that market and `nonce` the challenge's random part, in lower-case hex.
+
+    Raises:
+        ValueError: A part is not in its form, so the line would not be one the market issued.
+    """
+    if not KEY_PROOF_ORIGIN_PATTERN.match(origin):
+        raise ValueError(
+            "the origin must be https:// (or http://localhost), a lower-case host and an "
+            "optional port, with nothing after it"
+        )
+    if not KEY_PROOF_DEVELOPER_PATTERN.match(developer):
+        raise ValueError("the developer id must be 1-64 letters, digits, '.', '_' or '-'")
+    if not KEY_PROOF_NONCE_PATTERN.match(nonce):
+        raise ValueError("the nonce must be 32 to 128 lower-case hexadecimal digits")
+    return f"{KEY_PROOF_COMMENT_PREFIX} origin={origin} developer={developer} nonce={nonce}"
+
+
+@dataclass(frozen=True)
+class KeyProofChallenge:
+    """A market's key-proof challenge: the market, the account and the nonce it binds."""
+
+    origin: str
+    developer: str
+    nonce: str
+
+    def __post_init__(self) -> None:
+        # Checks each part's form, so every challenge has a comment.
+        market_key_proof_comment(self.origin, self.developer, self.nonce)
+
+    @property
+    def comment(self) -> str:
+        """The trusted comment the proof carries: the challenge line itself."""
+        return market_key_proof_comment(self.origin, self.developer, self.nonce)
+
+    @property
+    def message(self) -> bytes:
+        """The bytes the proof signs: the challenge line and one line feed, in UTF-8.
+
+        A `.challenge` file holding exactly these bytes signs the same with
+        `minisign -S -m <file> -t "<comment>"`.
+        """
+        return (self.comment + "\n").encode("utf-8")
+
+
+def parse_key_proof_challenge(text: str) -> KeyProofChallenge:
+    """Read a key-proof challenge as a market gives it: one line, a final line break allowed.
+
+    Raises:
+        ValueError: The text is not one challenge line, or a part of it is not in its form.
+    """
+    line = text.removesuffix("\n").removesuffix("\r")
+    if not line or "\n" in line or "\r" in line:
+        raise ValueError("a key-proof challenge is a single line")
+    match = _KEY_PROOF_CHALLENGE_PATTERN.match(line)
+    if match is None:
+        raise ValueError(
+            f"a key-proof challenge reads '{KEY_PROOF_COMMENT_PREFIX} origin=<origin> "
+            "developer=<id> nonce=<hex>'"
+        )
+    return KeyProofChallenge(match["origin"], match["developer"], match["nonce"])
+
+
+def sign_key_proof(challenge: KeyProofChallenge, secret_key: SecretKey) -> str:
+    """Return the key proof for `challenge`: a minisign signature over `challenge.message`
+    whose trusted comment is the challenge line."""
+    return sign(
+        challenge.message,
+        secret_key,
+        trusted_comment=challenge.comment,
+        untrusted_comment=KEY_PROOF_SIGNATURE_COMMENT,
     )
 
 
