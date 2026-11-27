@@ -6,7 +6,6 @@ from rbac.scoping.fields import (
     resolve_active_org_id,
 )
 from rest_framework import serializers
-from rest_framework.exceptions import APIException
 from tables.models.secret_models import Secret
 from tables.models.webhook_models import (
     NgrokWebhookConfig,
@@ -71,15 +70,17 @@ class WebhookTriggerNestedSerializer(
         required=False,
         write_only=True,
     )
+    # The hex form, as it appears in the trigger's URLs.
+    public_id = serializers.UUIDField(format="hex", read_only=True)
 
     @transaction.atomic
     def create(self, validated_data):
         from tables.services.webhook_trigger_service import WebhookTriggerService
 
         # A true create — always inserts a new row. `validate()` already
-        # rejects any `path` duplicate before we get here (path is globally
-        # unique regardless of provider_type), so this always creates a
-        # brand-new WebhookTrigger row. No existing-row lookup/merge/
+        # rejects a `path` the organization holds before we get here (path is
+        # unique per organization regardless of provider_type), so this always
+        # creates a brand-new WebhookTrigger row. No existing-row lookup/merge/
         # config-deletion here — that get-or-create behavior used to
         # hijack another provider's row on a path collision.
         request = self.context.get("request")
@@ -159,35 +160,16 @@ class WebhookTriggerNestedSerializer(
         self._resync_telegram_nodes(trigger, saved_change="The secret")
         return True
 
-    def _resync_telegram_nodes(self, trigger: WebhookTrigger, saved_change: str) -> None:
+    @staticmethod
+    def _resync_telegram_nodes(trigger: WebhookTrigger, saved_change: str) -> None:
         from tables.services.telegram_trigger_service import TelegramTriggerService
 
-        telegram_service = TelegramTriggerService()
-        registration_failures: list[str] = []
-        for node in trigger.telegram_trigger_nodes.all():
-            try:
-                telegram_service.register_telegram_trigger(telegram_trigger_instance=node)
-            except Exception as e:
-                # An APIException detail is a message we wrote; the text of
-                # any other exception is unvetted and may carry a secret.
-                message = str(e.detail) if isinstance(e, APIException) else type(e).__name__
-                logger.warning(
-                    "[WebhookTrigger] Telegram re-registration failed for node {} "
-                    "(trigger {}): {}. {} was still saved; registration will need "
-                    "to be retried.",
-                    node.pk,
-                    trigger.pk,
-                    message,
-                    saved_change,
-                )
-                registration_failures.append(f"node {node.pk}: {message}")
-
-        if registration_failures:
-            trigger._telegram_registration_warning = (
-                f"{saved_change} was saved, but re-registering it with Telegram "
-                "failed for one or more nodes and will need to be retried: "
-                + "; ".join(registration_failures)
-            )
+        warning = TelegramTriggerService().reregister_trigger_nodes(
+            trigger, saved_change=saved_change
+        )
+        if warning:
+            # Read by to_representation, which adds it to the response.
+            trigger._telegram_registration_warning = warning
 
     def update(self, instance, validated_data):
         from tables.services.webhook_trigger_service import WebhookTriggerService
@@ -200,13 +182,16 @@ class WebhookTriggerNestedSerializer(
         old_path = instance.path
         instance.path = validated_data.get("path", instance.path)
         instance.provider_type = new_provider
+        path_changed = instance.path != old_path
+        if path_changed:
+            # The old one-segment URL named the old path; the new path never had one.
+            instance.legacy_path_route = False
         instance.save()
 
         ngrok_data = validated_data.get("ngrok_config")
 
         service = WebhookTriggerService()
         service.sync_provider_config(instance, ngrok_data)
-        path_changed = instance.path != old_path
         if path_changed:
             # The path is the trigger's, so no config row is saved for a rename alone.
             service.register_webhooks_after_commit(f"WebhookTrigger ID: {instance.pk} renamed")
@@ -224,15 +209,23 @@ class WebhookTriggerNestedSerializer(
         ngrok = getattr(instance, "ngrok", None)
         rep["ngrok_config"] = NgrokConfigInlineSerializer(ngrok).data if ngrok else None
         try:
-            from tables.services.webhook_trigger_service import WebhookTriggerService
+            from tables.services.webhook_trigger_service import (
+                WebhookTriggerService,
+                build_legacy_webhook_url,
+                build_webhook_url,
+            )
 
             base_url = WebhookTriggerService().get_tunnel_url_for_trigger(instance)
-            rep["live_url"] = (
-                f"{base_url.rstrip('/')}/webhooks/{instance.path}" if base_url is not None else None
-            )
+            if base_url is None:
+                rep["live_url"] = None
+                rep["legacy_url"] = None
+            else:
+                rep["live_url"] = build_webhook_url(base_url, instance)
+                rep["legacy_url"] = build_legacy_webhook_url(base_url, instance)
         except Exception:
             logger.exception("Failed to resolve live_url for WebhookTrigger id=%s", instance.pk)
             rep["live_url"] = None
+            rep["legacy_url"] = None
 
         auth = getattr(instance, "auth", None)
         # The id only, never the name or value: an edit form pre-selects it and
@@ -274,9 +267,15 @@ class WebhookTriggerNestedSerializer(
         ngrok = data.get("ngrok_config")
 
         path = data.get("path", self.instance.path if self.instance else None)
+        if self.instance is not None:
+            org_id = self.instance.org_id
+        else:
+            request = self.context.get("request")
+            org_id = resolve_active_org_id(request) if request is not None else None
         try:
             validate_path_uniqueness(
                 path=path,
+                org_id=org_id,
                 exclude_pk=self.instance.pk if self.instance else None,
             )
         except DjangoValidationError as e:
@@ -374,10 +373,12 @@ class WebhookTriggerNestedSerializer(
             "ngrok_config",
             "auth_secret_id",
             "auth_kind",
+            "public_id",
+            "legacy_path_route",
             "created_by",
             "created_at",
         ]
-        read_only_fields = ["created_by", "created_at"]
+        read_only_fields = ["public_id", "legacy_path_route", "created_by", "created_at"]
         # Replaces the generated validators to drop DRF's unique-path check, which
         # `validate_path_uniqueness` does with its own message. The format check stays.
         extra_kwargs = {"path": {"validators": [webhook_path_validator]}}

@@ -37,6 +37,7 @@ from rbac.authorship import (
     LastEditDestroyViewSetMixin,
     LastEditTracker,
     authorship_prefetches,
+    record_last_edit,
     resolve_author,
 )
 from rbac.models import ApiKey
@@ -374,6 +375,7 @@ from tables.swagger_schemas.webhook_schemas import (
     WEBHOOK_TRIGGER_NODE_PARTIAL_UPDATE,
     WEBHOOK_TRIGGER_NODE_UPDATE,
     WEBHOOK_TRIGGER_PARTIAL_UPDATE,
+    WEBHOOK_TRIGGER_STOP_LEGACY_URL_POST,
     WEBHOOK_TRIGGER_UPDATE,
 )
 from tables.utils.helpers import natural_sort_key
@@ -2499,6 +2501,8 @@ class WebhookTriggerViewSet(
     rbac_action_map = {
         **DEFAULT_ACTION_MAP,
         "flows_using_trigger": Permission.READ,
+        # Changes which URLs reach the trigger, so it is permitted like an update.
+        "stop_legacy_url": Permission.UPDATE,
         **RECYCLE_BIN_ACTION_MAP,
     }
     recycle_bin_resource_key = RecycleBinSource.WEBHOOK_TRIGGER
@@ -2533,15 +2537,43 @@ class WebhookTriggerViewSet(
         # before any body-dependent check, so a caller without USE always gets the
         # same 403.
         instance = self.get_object()
-        if TriggerNodeInspector.has_any_attached_to_webhook_trigger(instance):
-            trigger_node_access.assert_may_write(request.user, instance.org_id)
+        self._assert_may_write_attached_trigger_nodes(request, instance)
 
         return super().update(request, *args, **kwargs)
+
+    @staticmethod
+    def _assert_may_write_attached_trigger_nodes(request, trigger: WebhookTrigger) -> None:
+        if TriggerNodeInspector.has_any_attached_to_webhook_trigger(trigger):
+            trigger_node_access.assert_may_write(request.user, trigger.org_id)
 
     def perform_update(self, serializer):
         self.run_secret_use_check(serializer.instance, serializer.validated_data)
         trigger = serializer.save()
         self._wait_for_tunnel_url(trigger)
+
+    @extend_schema(**WEBHOOK_TRIGGER_STOP_LEGACY_URL_POST)
+    @action(detail=True, methods=["post"], url_path="stop-legacy-url")
+    def stop_legacy_url(self, request, pk=None):
+        """Stop the trigger answering on its old one-segment URL; a no-op once stopped."""
+        trigger = self.get_object()
+        # Like update(): ending a URL decides whether the attached nodes receive deliveries.
+        self._assert_may_write_attached_trigger_nodes(request, trigger)
+        if WebhookTriggerService().stop_legacy_url(trigger):
+            record_last_edit(trigger, request.user)
+            record_user_action(action=UserAction.UPDATED, org_id=trigger.org_id, target=trigger)
+            # The prefetched last edit predates this one; as DRF's update() does, drop it.
+            trigger._prefetched_objects_cache = {}
+            # Bots registered before the upgrade still call the old URL, and nothing else
+            # moves them: point them at the new one, which the webhook service always serves.
+            warning = TelegramTriggerService().reregister_trigger_nodes(
+                trigger, saved_change="Stopping the old URL"
+            )
+            if warning:
+                # Read by the serializer's to_representation, as after a rename.
+                trigger._telegram_registration_warning = warning
+        else:
+            mark_request_handled()
+        return Response(self.get_serializer(trigger).data)
 
     @extend_schema(**WEBHOOK_TRIGGER_FLOWS_GET)
     @action(detail=True, methods=["get"], url_path="flows")

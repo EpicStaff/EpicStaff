@@ -20,6 +20,10 @@ from app.services.tunnel_registry import (
     UnregisteredWebhookPathError,
 )
 
+TRIGGER_ID = "3f6c1a9e0b2d4c8e9a7f5b1d2e3c4a6b"
+OTHER_TRIGGER_ID = "9d8e7f6a5b4c4d2e8f0a9b8c7d6e5f4a"
+THIRD_TRIGGER_ID = "5a4b3c2d1e0f4a9b8c7d6e5f4a3b2c1d"
+
 
 async def _published_tunnel_urls(redis_service) -> dict[str, str]:
     """The tunnel URLs Django reads to show each webhook's public address."""
@@ -29,7 +33,9 @@ async def _published_tunnel_urls(redis_service) -> dict[str, str]:
 async def test_a_direct_webhook_is_served_without_publishing_a_url(tunnel_registry, redis_service):
     """A direct webhook has no tunnel of its own: Django builds its address from its own
     setting, so nothing is written for Django to read."""
-    config = DirectConfigData(name="hook", org_id=1, auth=_hook_auth("secret"))
+    config = DirectConfigData(
+        name="hook", org_id=1, public_id=TRIGGER_ID, auth=_hook_auth("secret")
+    )
 
     await tunnel_registry.register_many(WebhookConfigData(direct_configs=[config]))
     await tunnel_registry.republish_tunnel_urls()
@@ -44,7 +50,9 @@ async def test_a_direct_webhook_is_served_without_publishing_a_url(tunnel_regist
 
 def test_a_direct_webhook_is_identified_by_its_provider_organization_and_path():
     """Django derives the same id for the trigger, so the two must agree on its parts."""
-    assert DirectConfigData(name="orders/new", org_id=7).unique_id == "direct:7:orders/new"
+    config = DirectConfigData(name="orders", org_id=7, public_id=TRIGGER_ID)
+
+    assert config.unique_id == "direct:7:orders"
 
 
 async def test_ngrok_tunnel_is_started_with_its_config_and_fully_torn_down(
@@ -53,6 +61,7 @@ async def test_ngrok_tunnel_is_started_with_its_config_and_fully_torn_down(
     config = NgrokConfigData(
         name="hook",
         org_id=1,
+        public_id=TRIGGER_ID,
         auth_token=seal("secret-token"),
         domain="my.ngrok.app",
         region="us",
@@ -90,8 +99,12 @@ async def test_ngrok_config_whose_token_cannot_be_decrypted_is_not_registered(
     tunnel_registry, redis_service, ngrok_environment, auth_token
 ):
     """Its error names the config, never the token, and the other configs still sync."""
-    broken = NgrokConfigData(name="broken", org_id=1, auth_token=auth_token)
-    healthy = DirectConfigData(name="healthy", org_id=1, auth=_hook_auth("secret"))
+    broken = NgrokConfigData(
+        name="broken", org_id=1, public_id=TRIGGER_ID, auth_token=auth_token
+    )
+    healthy = DirectConfigData(
+        name="healthy", org_id=1, public_id=OTHER_TRIGGER_ID, auth=_hook_auth("secret")
+    )
     logged: list[str] = []
     sink_id = logger.add(logged.append, format="{message}")
     try:
@@ -104,7 +117,7 @@ async def test_ngrok_config_whose_token_cannot_be_decrypted_is_not_registered(
 
     assert raised.value.failed_ids == [broken.unique_id]
     ngrok_environment.ngrok.connect.assert_not_called()
-    assert await _path_answer(tunnel_registry, "healthy") == "secret"
+    assert await _path_answer(tunnel_registry, "healthy", OTHER_TRIGGER_ID) == "secret"
     assert await _published_tunnel_urls(redis_service) == {}
     [error_line] = [line for line in logged if broken.unique_id in line]
     assert "could not be decrypted" in error_line
@@ -112,7 +125,7 @@ async def test_ngrok_config_whose_token_cannot_be_decrypted_is_not_registered(
 
 
 def _ngrok_config(auth_token: str) -> NgrokConfigData:
-    return NgrokConfigData(name="hook", org_id=1, auth_token=auth_token)
+    return NgrokConfigData(name="hook", org_id=1, public_id=TRIGGER_ID, auth_token=auth_token)
 
 
 async def _sync(tunnel_registry, config: NgrokConfigData) -> None:
@@ -170,7 +183,11 @@ async def test_an_ngrok_restart_with_a_token_ngrok_rejects_fails_closed(
     config must then fail to register like an undecryptable one, not be served by a
     tunnel that never came up while the closed tunnel's URL stays published."""
     hook = NgrokConfigData(
-        name="hook", org_id=1, auth_token=seal("valid-token"), auth=_hook_auth("old-secret")
+        name="hook",
+        org_id=1,
+        public_id=TRIGGER_ID,
+        auth_token=seal("valid-token"),
+        auth=_hook_auth("old-secret"),
     )
     await tunnel_registry.register_many(WebhookConfigData(ngrok_configs=[hook]))
     ngrok_environment.ngrok.connect.side_effect = PyngrokNgrokError(
@@ -207,7 +224,7 @@ def _direct_config(sealed_secret: str) -> DirectConfigData:
     auth = WebhookTriggerAuthData(
         kind="webhook", header_name="EPICSTAFF_API_KEY", secret=sealed_secret
     )
-    return DirectConfigData(name="hook", org_id=1, auth=auth)
+    return DirectConfigData(name="hook", org_id=1, public_id=TRIGGER_ID, auth=auth)
 
 
 async def _sync_logged(tunnel_registry, config: DirectConfigData) -> list[str]:
@@ -228,7 +245,7 @@ async def test_resealing_the_same_auth_secret_is_not_an_auth_update(tunnel_regis
     logged = await _sync_logged(tunnel_registry, _direct_config(seal("hook-secret")))
 
     assert not any("updated without tunnel restart" in line for line in logged)
-    _, routed_config = await tunnel_registry.resolve_by_path("hook")
+    _, routed_config = await tunnel_registry.resolve_by_path(f"{TRIGGER_ID}/hook")
     assert routed_config.auth.secret == first.auth.secret
 
 
@@ -240,7 +257,7 @@ async def test_a_new_auth_secret_is_swapped_in_without_a_restart(tunnel_registry
 
     assert any("updated without tunnel restart" in line for line in logged)
     assert not any("changed. Restarting" in line for line in logged)
-    _, routed_config = await tunnel_registry.resolve_by_path("hook")
+    _, routed_config = await tunnel_registry.resolve_by_path(f"{TRIGGER_ID}/hook")
     assert routed_config.auth.secret == rotated.auth.secret
     assert all("new-secret" not in line and rotated.auth.secret not in line for line in logged)
 
@@ -249,8 +266,8 @@ def _hook_auth(secret: str) -> WebhookTriggerAuthData:
     return WebhookTriggerAuthData(kind="webhook", header_name="X-Key", secret=seal(secret))
 
 
-async def _routed_secret(tunnel_registry, path: str) -> str:
-    _, config = await tunnel_registry.resolve_by_path(path)
+async def _routed_secret(tunnel_registry, path: str, public_id: str = TRIGGER_ID) -> str:
+    _, config = await tunnel_registry.resolve_by_path(f"{public_id}/{path}")
     return sealing_cryptographer().decrypt(config.auth.secret)
 
 
@@ -260,10 +277,21 @@ async def test_a_failed_ngrok_restart_stops_serving_the_superseded_config_and_ap
     """A rotated token that cannot be used must not leave the old tunnel accepting the
     old auth secret; the other changes of the same set still apply."""
     hook = NgrokConfigData(
-        name="hook", org_id=1, auth_token=seal("old-token"), auth=_hook_auth("old-secret")
+        name="hook",
+        org_id=1,
+        public_id=TRIGGER_ID,
+        auth_token=seal("old-token"),
+        auth=_hook_auth("old-secret"),
     )
-    rotated = DirectConfigData(name="rotated", org_id=1, auth=_hook_auth("old-secret"))
-    deleted = DirectConfigData(name="deleted", org_id=1, auth=_hook_auth("secret"))
+    rotated = DirectConfigData(
+        name="rotated",
+        org_id=1,
+        public_id=OTHER_TRIGGER_ID,
+        auth=_hook_auth("old-secret"),
+    )
+    deleted = DirectConfigData(
+        name="deleted", org_id=1, public_id=THIRD_TRIGGER_ID, auth=_hook_auth("secret")
+    )
     await tunnel_registry.register_many(
         WebhookConfigData(ngrok_configs=[hook], direct_configs=[rotated, deleted])
     )
@@ -283,11 +311,11 @@ async def test_a_failed_ngrok_restart_stops_serving_the_superseded_config_and_ap
 
     assert raised.value.failed_ids == [hook.unique_id]
     with pytest.raises(UnavailableWebhookPathError):
-        await tunnel_registry.resolve_by_path("hook")
+        await tunnel_registry.resolve_by_path(f"{TRIGGER_ID}/hook")
     ngrok_environment.ngrok.disconnect.assert_called_once()
-    assert await _routed_secret(tunnel_registry, "rotated") == "new-secret"
+    assert await _routed_secret(tunnel_registry, "rotated", OTHER_TRIGGER_ID) == "new-secret"
     with pytest.raises(UnregisteredWebhookPathError):
-        await tunnel_registry.resolve_by_path("deleted")
+        await tunnel_registry.resolve_by_path(f"{THIRD_TRIGGER_ID}/deleted")
     assert await _published_tunnel_urls(redis_service) == {}
 
     await tunnel_registry.register_many(
@@ -308,6 +336,7 @@ async def test_a_restart_whose_url_cannot_be_published_stops_serving_the_superse
     hook = NgrokConfigData(
         name="hook",
         org_id=1,
+        public_id=TRIGGER_ID,
         auth_token=seal("token"),
         domain="old.ngrok.app",
         auth=_hook_auth("old-secret"),
@@ -341,11 +370,19 @@ async def test_a_failed_path_answers_unavailable_while_the_rest_of_the_set_regis
     """Registering a tunnel can take seconds; the path of a config that already failed
     must answer as unavailable meanwhile, not as unknown, or senders drop the URL."""
     hook = NgrokConfigData(
-        name="hook", org_id=1, auth_token=seal("old-token"), auth=_hook_auth("old-secret")
+        name="hook",
+        org_id=1,
+        public_id=TRIGGER_ID,
+        auth_token=seal("old-token"),
+        auth=_hook_auth("old-secret"),
     )
     await tunnel_registry.register_many(WebhookConfigData(ngrok_configs=[hook]))
     slow = NgrokConfigData(
-        name="slow", org_id=1, auth_token=seal("slow-token"), auth=_hook_auth("secret")
+        name="slow",
+        org_id=1,
+        public_id=OTHER_TRIGGER_ID,
+        auth_token=seal("slow-token"),
+        auth=_hook_auth("secret"),
     )
     slow_registration_started = asyncio.Event()
     finish_slow_registration = asyncio.Event()
@@ -372,19 +409,20 @@ async def test_a_failed_path_answers_unavailable_while_the_rest_of_the_set_regis
         await asyncio.wait_for(slow_registration_started.wait(), timeout=3)
 
         with pytest.raises(UnavailableWebhookPathError):
-            await tunnel_registry.resolve_by_path("hook")
+            await tunnel_registry.resolve_by_path(f"{TRIGGER_ID}/hook")
     finally:
         finish_slow_registration.set()
         with pytest.raises(ConfigsFailedToRegisterError):
             await applying
 
-    assert await _routed_secret(tunnel_registry, "slow") == "secret"
+    assert await _routed_secret(tunnel_registry, "slow", OTHER_TRIGGER_ID) == "secret"
 
 
-async def _path_answer(tunnel_registry, path: str) -> str:
-    """How a request to `path` is answered: the secret it is checked against, or why not."""
+async def _path_answer(tunnel_registry, path: str, public_id: str = TRIGGER_ID) -> str:
+    """How a request to `<public_id>/<path>` is answered: the secret it is checked against,
+    or why not."""
     try:
-        return await _routed_secret(tunnel_registry, path)
+        return await _routed_secret(tunnel_registry, path, public_id)
     except UnregisteredWebhookPathError:
         return "unregistered"
     except UnavailableWebhookPathError:
@@ -410,7 +448,11 @@ async def test_the_path_of_a_failed_config_django_no_longer_has_is_unregistered(
     tunnel_registry, ngrok_environment, next_configs, expect_failure, renamed_path_answer
 ):
     failed = NgrokConfigData(
-        name="hook", org_id=1, auth_token="gAAAAAforged-ngrok-token", auth=_hook_auth("secret")
+        name="hook",
+        org_id=1,
+        public_id=TRIGGER_ID,
+        auth_token="gAAAAAforged-ngrok-token",
+        auth=_hook_auth("secret"),
     )
     with pytest.raises(ConfigsFailedToRegisterError):
         await tunnel_registry.register_many(WebhookConfigData(ngrok_configs=[failed]))
@@ -430,7 +472,11 @@ async def test_a_config_failing_on_every_sync_logs_one_error_then_warnings_with_
     tunnel_registry, ngrok_environment
 ):
     failing = NgrokConfigData(
-        name="hook", org_id=1, auth_token="gAAAAAforged-ngrok-token", auth=_hook_auth("secret")
+        name="hook",
+        org_id=1,
+        public_id=TRIGGER_ID,
+        auth_token="gAAAAAforged-ngrok-token",
+        auth=_hook_auth("secret"),
     )
     logged = []
     sink_id = logger.add(logged.append, level="WARNING", format="{message}")
@@ -511,6 +557,7 @@ async def test_while_a_restarted_tunnel_starts_its_old_secret_and_old_path_are_n
     hook = NgrokConfigData(
         name="hook",
         org_id=1,
+        public_id=TRIGGER_ID,
         auth_token=seal("token"),
         domain="old.ngrok.app",
         auth=_hook_auth("old-secret"),
@@ -546,11 +593,17 @@ async def test_an_auth_rotation_applies_while_another_configs_tunnel_is_still_st
     restarting = NgrokConfigData(
         name="restarting",
         org_id=1,
+        public_id=TRIGGER_ID,
         auth_token=seal("token"),
         domain="old.ngrok.app",
         auth=_hook_auth("secret"),
     )
-    rotated = DirectConfigData(name="rotated", org_id=2, auth=_hook_auth("old-secret"))
+    rotated = DirectConfigData(
+        name="rotated",
+        org_id=2,
+        public_id=OTHER_TRIGGER_ID,
+        auth=_hook_auth("old-secret"),
+    )
     await tunnel_registry.register_many(
         WebhookConfigData(ngrok_configs=[restarting], direct_configs=[rotated])
     )
@@ -568,10 +621,90 @@ async def test_an_auth_rotation_applies_while_another_configs_tunnel_is_still_st
     try:
         await asyncio.wait_for(started.wait(), timeout=3)
 
-        assert await _path_answer(tunnel_registry, "rotated") == "new-secret"
+        assert await _path_answer(tunnel_registry, "rotated", OTHER_TRIGGER_ID) == "new-secret"
     finally:
         release.set()
         await applying
 
-    assert await _path_answer(tunnel_registry, "rotated") == "new-secret"
+    assert await _path_answer(tunnel_registry, "rotated", OTHER_TRIGGER_ID) == "new-secret"
     assert await _path_answer(tunnel_registry, "restarting") == "secret"
+
+
+async def test_clearing_the_legacy_route_ends_the_old_url_without_restarting_the_tunnel(
+    tunnel_registry, ngrok_environment
+):
+    """Stopping a trigger's old URL is a routing change: its ngrok tunnel keeps running."""
+    hook = NgrokConfigData(
+        name="hook",
+        org_id=1,
+        public_id=TRIGGER_ID,
+        legacy_path_route=True,
+        auth_token=seal("token"),
+        auth=_hook_auth("secret"),
+    )
+    await tunnel_registry.register_many(WebhookConfigData(ngrok_configs=[hook]))
+    _, before = await tunnel_registry.resolve_by_path("hook")
+
+    await tunnel_registry.register_many(
+        WebhookConfigData(
+            ngrok_configs=[
+                hook.model_copy(update={"legacy_path_route": False, "auth_token": seal("token")})
+            ]
+        )
+    )
+
+    assert before.unique_id == hook.unique_id
+    with pytest.raises(UnregisteredWebhookPathError):
+        await tunnel_registry.resolve_by_path("hook")
+    assert await _path_answer(tunnel_registry, "hook") == "secret"
+    assert ngrok_environment.ngrok.connect.call_count == 1
+    ngrok_environment.ngrok.disconnect.assert_not_called()
+
+
+async def test_a_failed_legacy_config_makes_both_its_urls_unavailable_and_no_other_triggers(
+    tunnel_registry, ngrok_environment
+):
+    failed = NgrokConfigData(
+        name="hook",
+        org_id=1,
+        public_id=TRIGGER_ID,
+        legacy_path_route=True,
+        auth_token="gAAAAAforged-ngrok-token",
+        auth=_hook_auth("secret"),
+    )
+    with pytest.raises(ConfigsFailedToRegisterError):
+        await tunnel_registry.register_many(WebhookConfigData(ngrok_configs=[failed]))
+
+    assert await _path_answer(tunnel_registry, "hook") == "unavailable"
+    with pytest.raises(UnavailableWebhookPathError):
+        await tunnel_registry.resolve_by_path("hook")
+    # Another trigger's id with the same path is not this webhook: it is unknown.
+    assert await _path_answer(tunnel_registry, "hook", OTHER_TRIGGER_ID) == "unregistered"
+
+
+async def test_a_new_public_id_on_the_same_config_moves_its_url_without_restarting_the_tunnel(
+    tunnel_registry, ngrok_environment
+):
+    """A trigger deleted and created again with the same path keeps its config id but has a
+    new public id: only the URL that reaches it changes, so its tunnel keeps running."""
+    hook = NgrokConfigData(
+        name="hook",
+        org_id=1,
+        public_id=TRIGGER_ID,
+        auth_token=seal("token"),
+        auth=_hook_auth("secret"),
+    )
+    await tunnel_registry.register_many(WebhookConfigData(ngrok_configs=[hook]))
+
+    await tunnel_registry.register_many(
+        WebhookConfigData(
+            ngrok_configs=[
+                hook.model_copy(update={"public_id": OTHER_TRIGGER_ID, "auth_token": seal("token")})
+            ]
+        )
+    )
+
+    assert await _path_answer(tunnel_registry, "hook") == "unregistered"
+    assert await _path_answer(tunnel_registry, "hook", OTHER_TRIGGER_ID) == "secret"
+    assert ngrok_environment.ngrok.connect.call_count == 1
+    ngrok_environment.ngrok.disconnect.assert_not_called()

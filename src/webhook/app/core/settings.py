@@ -73,7 +73,11 @@ class Settings:
 
     @property
     def webhook_empty_json_paths_set(self) -> set[str]:
-        return {p.strip() for p in (self.WEBHOOK_EMPTY_JSON_PATHS or "").split(",") if p.strip()}
+        """Trigger paths answered with `{}`, on both the id-prefixed and the legacy URL."""
+        paths = (
+            path.strip().strip("/") for path in (self.WEBHOOK_EMPTY_JSON_PATHS or "").split(",")
+        )
+        return {path for path in paths if path}
 
 
 try:

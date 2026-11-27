@@ -1,4 +1,5 @@
 import itertools
+import uuid
 from unittest import mock
 
 import pytest
@@ -429,32 +430,26 @@ class TestWebhookTriggerOrgIsolation:
         )
         assert own_detail.status_code == 200
 
-    def test_reusing_path_of_another_orgs_trigger_is_rejected(
-        self, auth_client, other_org
+    def test_two_orgs_can_each_create_a_trigger_with_the_same_path(
+        self, auth_client, other_org_client, default_org, other_org
     ):
-        """
-        Path is a global namespace, but a trigger already claimed by another
-        org (same path + provider_type) must be rejected exactly like a
-        non-existent row. This is enforced by
-        WebhookTriggerNestedSerializer.validate()'s (path, provider_type)
-        uniqueness check, exercised via /api/webhook-triggers/ (the actual
-        trigger-creation flow now that nodes only reference an existing
-        trigger by id).
-        """
-        WebhookTrigger.objects.create(
-            path="claimed-by-other-org", provider_type=None, org=other_org
-        )
-
-        response = auth_client.post(
+        """A path is unique per organization: every URL carries its trigger's own id."""
+        own = auth_client.post(
             reverse("webhooktrigger-list"),
-            {"path": "claimed-by-other-org", "provider_type": None},
+            {"path": "same-path-two-orgs", "provider_type": None},
             format="json",
         )
-        assert response.status_code == 400
-        # the other org's row must not have been reused or mutated
-        assert (
-            WebhookTrigger.objects.filter(path="claimed-by-other-org").count() == 1
+        other = other_org_client.post(
+            reverse("webhooktrigger-list"),
+            {"path": "same-path-two-orgs", "provider_type": None},
+            format="json",
         )
+
+        assert own.status_code == 201, own.json()
+        assert other.status_code == 201, other.json()
+        assert set(
+            WebhookTrigger.objects.filter(path="same-path-two-orgs").values_list("org_id", flat=True)
+        ) == {default_org.id, other_org.id}
 
     def test_creating_node_with_webhook_trigger_int_ref_to_other_org_is_rejected(
         self, auth_client, graph: Graph, other_org
@@ -852,11 +847,9 @@ class TestWebhookTriggerCreateDoesNotMerge:
     def test_same_path_different_provider_type_is_rejected(
         self, auth_client, default_org
     ):
-        """Behavior change: the model's constraint is now `unique=True` on
-        `path` alone — two different providers are NO LONGER allowed to
-        share a path. POSTing a new provider_type for an existing path must
-        be rejected, not create a sibling row or hijack/mutate the existing
-        one."""
+        """Within an organization a path is unique whatever the provider.
+        POSTing a new provider_type for an existing path must be rejected, not
+        create a sibling row or hijack/mutate the existing one."""
         existing = WebhookTrigger.objects.create(
             path="shared-path-diff-provider",
             provider_type=ProviderType.DIRECT,
@@ -909,22 +902,167 @@ class TestWebhookTriggerCreateDoesNotMerge:
 
 
 @pytest.mark.django_db
+class TestWebhookTriggerPathPerOrganization:
+    def test_the_same_org_cannot_create_a_path_twice(
+        self, auth_client, other_org_client
+    ):
+        other_org_client.post(
+            reverse("webhooktrigger-list"), {"path": "twice-in-one-org"}, format="json"
+        )
+        first = auth_client.post(
+            reverse("webhooktrigger-list"), {"path": "twice-in-one-org"}, format="json"
+        )
+
+        second = auth_client.post(
+            reverse("webhooktrigger-list"), {"path": "twice-in-one-org"}, format="json"
+        )
+
+        assert first.status_code == 201, first.json()
+        assert second.status_code == 400, second.json()
+        message = second.json()["message"]
+        assert "A webhook trigger with this path already exists." in message
+        # Another organization holds the path too; the refusal must not say so.
+        assert "organization" not in message.lower() and "other" not in message.lower()
+
+    def test_renaming_a_legacy_trigger_ends_its_old_url(self, auth_client, default_org):
+        trigger = WebhookTrigger.objects.create(
+            path="old-url-path", org=default_org, legacy_path_route=True
+        )
+
+        response = auth_client.patch(
+            _trigger_detail(trigger), {"path": "new-url-path"}, format="json"
+        )
+
+        assert response.status_code == 200, response.json()
+        assert response.json()["legacy_path_route"] is False
+        trigger.refresh_from_db()
+        assert (trigger.path, trigger.legacy_path_route) == ("new-url-path", False)
+
+    @pytest.mark.parametrize(
+        "payload",
+        [{"path": "kept-old-url-path"}, {"provider_type": "direct"}],
+        ids=["same-path", "other-field"],
+    )
+    def test_an_update_that_keeps_the_path_keeps_the_old_url(
+        self, auth_client, default_org, payload
+    ):
+        trigger = WebhookTrigger.objects.create(
+            path="kept-old-url-path", org=default_org, legacy_path_route=True
+        )
+
+        response = auth_client.patch(_trigger_detail(trigger), payload, format="json")
+
+        assert response.status_code == 200, response.json()
+        trigger.refresh_from_db()
+        assert trigger.legacy_path_route is True
+
+    def test_the_old_url_cannot_be_turned_on_when_creating(self, auth_client):
+        response = auth_client.post(
+            reverse("webhooktrigger-list"),
+            {"path": "wants-old-url", "legacy_path_route": True},
+            format="json",
+        )
+
+        assert response.status_code == 201, response.json()
+        assert response.json()["legacy_path_route"] is False
+        assert WebhookTrigger.objects.get(pk=response.json()["id"]).legacy_path_route is False
+
+    @pytest.mark.parametrize(
+        ("stored", "requested"), [(False, True), (True, False)], ids=["turn-on", "turn-off"]
+    )
+    def test_the_old_url_cannot_be_changed_by_an_update(
+        self, auth_client, default_org, stored, requested
+    ):
+        trigger = WebhookTrigger.objects.create(
+            path="fixed-old-url", org=default_org, legacy_path_route=stored
+        )
+
+        response = auth_client.patch(
+            _trigger_detail(trigger), {"legacy_path_route": requested}, format="json"
+        )
+
+        assert response.status_code == 200, response.json()
+        trigger.refresh_from_db()
+        assert trigger.legacy_path_route is stored
+
+
+@pytest.mark.django_db
+class TestWebhookTriggerPublicId:
+    """The first segment of the trigger's URL: generated once, then fixed for its life."""
+
+    def test_a_created_trigger_gets_a_public_id_the_request_cannot_choose(self, auth_client):
+        requested_id = uuid.uuid4()
+
+        response = auth_client.post(
+            reverse("webhooktrigger-list"),
+            {"path": "gets-an-id", "public_id": str(requested_id)},
+            format="json",
+        )
+
+        assert response.status_code == 201, response.json()
+        trigger = WebhookTrigger.objects.get(pk=response.json()["id"])
+        assert trigger.public_id != requested_id
+        assert response.json()["public_id"] == trigger.public_id.hex
+
+    @pytest.mark.parametrize(
+        ("make_trigger", "payload"),
+        [
+            (_direct_trigger, {"path": "renamed-keeps-id"}),
+            (_ngrok_trigger, {"provider_type": "direct"}),
+            (_direct_trigger, {"public_id": "0123456789abcdef0123456789abcdef"}),
+        ],
+        ids=["rename", "provider-switch", "requested-id"],
+    )
+    def test_an_update_keeps_the_public_id(self, auth_client, default_org, make_trigger, payload):
+        trigger = make_trigger(default_org, "keeps-its-id")
+        original_id = trigger.public_id
+
+        response = auth_client.patch(_trigger_detail(trigger), payload, format="json")
+
+        assert response.status_code == 200, response.json()
+        assert response.json()["public_id"] == original_id.hex
+        trigger.refresh_from_db()
+        assert trigger.public_id == original_id
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("tunnel_url", "telegram_linked", "expected_live_url"),
+    ("tunnel_url", "telegram_linked", "legacy_path_route", "expected_urls"),
     [
-        ("https://abcd1234.ngrok-free.app", False, "https://abcd1234.ngrok-free.app/webhooks/my-trigger-path"),
-        # Telegram-linked triggers are routed by the same bare path.
-        ("https://abcd1234.ngrok-free.app", True, "https://abcd1234.ngrok-free.app/webhooks/my-trigger-path"),
+        (
+            "https://abcd1234.ngrok-free.app",
+            False,
+            False,
+            ("https://abcd1234.ngrok-free.app/webhooks/{public_id}/my-trigger-path", None),
+        ),
+        # Telegram-linked triggers are routed the same way.
+        (
+            "https://abcd1234.ngrok-free.app",
+            True,
+            False,
+            ("https://abcd1234.ngrok-free.app/webhooks/{public_id}/my-trigger-path", None),
+        ),
+        # A trigger from before the upgrade also shows the old URL it still answers on.
+        (
+            "https://abcd1234.ngrok-free.app/",
+            False,
+            True,
+            (
+                "https://abcd1234.ngrok-free.app/webhooks/{public_id}/my-trigger-path",
+                "https://abcd1234.ngrok-free.app/webhooks/my-trigger-path",
+            ),
+        ),
         # No tunnel yet: no URL rather than "None/<path>".
-        (None, False, None),
+        (None, False, True, (None, None)),
     ],
-    ids=["tunnel-up", "telegram-linked", "no-tunnel"],
+    ids=["tunnel-up", "telegram-linked", "legacy", "no-tunnel"],
 )
-def test_live_url_is_the_tunnel_base_plus_the_webhook_route(
-    auth_client, default_org, tunnel_url, telegram_linked, expected_live_url
+def test_live_url_is_the_tunnel_base_plus_the_trigger_id_and_path(
+    auth_client, default_org, tunnel_url, telegram_linked, legacy_path_route, expected_urls
 ):
-    """The webhook service routes POST /webhooks/<path>, so that is the URL to show."""
+    """The webhook service routes POST /webhooks/<public id>/<path>, so that is the URL to show."""
     trigger = _ngrok_trigger(default_org, "my-trigger-path")
+    WebhookTrigger.objects.filter(pk=trigger.pk).update(legacy_path_route=legacy_path_route)
     if telegram_linked:
         TelegramTriggerNode.objects.create(
             node_name="tg-live-url-node",
@@ -939,7 +1077,14 @@ def test_live_url_is_the_tunnel_base_plus_the_webhook_route(
         response = auth_client.get(_trigger_detail(trigger))
 
     assert response.status_code == 200, response.json()
-    assert response.json()["live_url"] == expected_live_url
+    expected_live_url, expected_legacy_url = (
+        None if url is None else url.format(public_id=trigger.public_id.hex)
+        for url in expected_urls
+    )
+    assert (response.json()["live_url"], response.json()["legacy_url"]) == (
+        expected_live_url,
+        expected_legacy_url,
+    )
 
 
 @pytest.mark.django_db
@@ -1051,7 +1196,7 @@ class TestCrossTypeTriggerNodeConflictValidation:
         from tables.models.session_models import Session
 
         trigger = WebhookTrigger.objects.create(
-            path="single-attach-api-path", provider_type=None, org=default_org
+            path="single-attach-api-path", provider_type=ProviderType.DIRECT, org=default_org
         )
         webhook_create = auth_client.post(
             reverse("webhooktriggernode-list"),
@@ -1104,7 +1249,7 @@ class TestCrossTypeTriggerNodeConflictValidation:
                 {
                     "path": trigger.path,
                     "payload": {"m": 1},
-                    "config_id": None,
+                    "config_id": f"direct:{default_org.id}:{trigger.path}",
                 }
             )
         }

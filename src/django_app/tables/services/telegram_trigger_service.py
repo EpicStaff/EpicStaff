@@ -40,7 +40,7 @@ from tables.services.webhook_reachability import (
     TELEGRAM_NEEDS_PUBLIC_HTTPS,
     trigger_has_public_https_url,
 )
-from tables.services.webhook_trigger_service import WebhookTriggerService
+from tables.services.webhook_trigger_service import WebhookTriggerService, build_webhook_url
 from tables.validators.telegram_secret_token_validator import (
     validate_telegram_secret_token,
 )
@@ -56,9 +56,13 @@ TELEGRAM_API_TIMEOUT_SECONDS = 10
 WEBHOOK_INFO_CONNECT_READ_TIMEOUT_SECONDS = (3, 5)
 
 
-def build_telegram_callback_url(tunnel_url: str, webhook_trigger_path: str) -> str:
-    """Return the URL Telegram must call for a trigger path: `<tunnel>/webhooks/<path>/`."""
-    return f"{tunnel_url}/webhooks/{webhook_trigger_path}/"
+def build_telegram_callback_url(tunnel_url: str, webhook_trigger: WebhookTrigger) -> str:
+    """Return the URL Telegram must call for a trigger: `<tunnel>/webhooks/<public id>/<path>/`.
+
+    A bot still registered at the old `<tunnel>/webhooks/<path>/` keeps being served while
+    the trigger has its legacy route, and the webhook-info panel reports it as a mismatch.
+    """
+    return f"{build_webhook_url(tunnel_url, webhook_trigger)}/"
 
 
 def _is_same_callback_url(registered_url: str, expected_url: str) -> bool:
@@ -431,7 +435,7 @@ class TelegramTriggerService(metaclass=SingletonMeta):
                 status_code=503,
             )
 
-        telegram_webhook_url = build_telegram_callback_url(webhook_tunnel_url, webhook_trigger.path)
+        telegram_webhook_url = build_telegram_callback_url(webhook_tunnel_url, webhook_trigger)
 
         recorded_as_registered = (
             not force
@@ -534,6 +538,49 @@ class TelegramTriggerService(metaclass=SingletonMeta):
             )
         except Exception:
             logger.exception("Error registering telegram bot {id_}", id_=node_id)
+
+    def reregister_trigger_nodes(self, trigger: WebhookTrigger, saved_change: str) -> str | None:
+        """Register the trigger's live Telegram nodes again after a saved change to the trigger.
+
+        A change to the URL or the secret must reach Telegram's `setWebhook` at once, not on
+        the next unrelated node save. The change is already saved and stays saved, so a
+        failure is reported, not raised. Call it outside a transaction: it makes HTTP calls
+        to Telegram, and the webhook service must already serve the URL it registers.
+
+        Args:
+            saved_change: Names the change in the warning and the log, e.g. "The new path".
+
+        Returns:
+            A warning naming every node that failed, for the API response; None if none did.
+        """
+        registration_failures: list[str] = []
+        for node in trigger.telegram_trigger_nodes.all():
+            try:
+                self.register_telegram_trigger(telegram_trigger_instance=node)
+            except Exception as error:
+                # An APIException detail is a message we wrote; the text of
+                # any other exception is unvetted and may carry a secret.
+                message = (
+                    str(error.detail) if isinstance(error, APIException) else type(error).__name__
+                )
+                logger.warning(
+                    "[WebhookTrigger] Telegram re-registration failed for node {} "
+                    "(trigger {}): {}. {} was still saved; registration will need "
+                    "to be retried.",
+                    node.pk,
+                    trigger.pk,
+                    message,
+                    saved_change,
+                )
+                registration_failures.append(f"node {node.pk}: {message}")
+
+        if not registration_failures:
+            return None
+        return (
+            f"{saved_change} was saved, but re-registering it with Telegram "
+            "failed for one or more nodes and will need to be retried: "
+            + "; ".join(registration_failures)
+        )
 
     def handle_telegram_trigger(
         self,
@@ -810,4 +857,4 @@ class TelegramTriggerService(metaclass=SingletonMeta):
         tunnel_url = self.webhook_trigger_service.get_tunnel_url_for_trigger(webhook_trigger)
         if not tunnel_url:
             return None
-        return build_telegram_callback_url(tunnel_url, webhook_trigger.path)
+        return build_telegram_callback_url(tunnel_url, webhook_trigger)

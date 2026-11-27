@@ -1168,9 +1168,12 @@ class ConverterService(metaclass=SingletonMeta):
         )
         auth = self._convert_trigger_auth(ngrok_webhook_config.trigger)
 
+        trigger = ngrok_webhook_config.trigger
         return NgrokConfigData(
-            name=ngrok_webhook_config.trigger.path,
-            org_id=ngrok_webhook_config.trigger.org_id,
+            name=trigger.path,
+            org_id=trigger.org_id,
+            public_id=trigger.public_id.hex,
+            legacy_path_route=trigger.legacy_path_route,
             auth_token=auth_token,
             domain=ngrok_webhook_config.domain,
             region=ngrok_webhook_config.region,
@@ -1182,9 +1185,12 @@ class ConverterService(metaclass=SingletonMeta):
     ) -> DirectConfigData:
         auth = self._convert_trigger_auth(direct_webhook_config.trigger)
 
+        trigger = direct_webhook_config.trigger
         return DirectConfigData(
-            name=direct_webhook_config.trigger.path,
-            org_id=direct_webhook_config.trigger.org_id,
+            name=trigger.path,
+            org_id=trigger.org_id,
+            public_id=trigger.public_id.hex,
+            legacy_path_route=trigger.legacy_path_route,
             auth=auth,
         )
 

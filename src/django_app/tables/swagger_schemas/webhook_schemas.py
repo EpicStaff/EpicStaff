@@ -74,6 +74,26 @@ WEBHOOK_TRIGGER_PARTIAL_UPDATE = {
     "description": _WEBHOOK_TRIGGER_AUTH_DESCRIPTION + _ATTACHED_TRIGGER_USE_DESCRIPTION
 }
 
+WEBHOOK_TRIGGER_STOP_LEGACY_URL_POST = {
+    "summary": "Stop the trigger answering on its old one-segment URL.",
+    "description": (
+        "A trigger that existed before webhook URLs carried the trigger's id also answers "
+        "on its old URL `<base>/webhooks/<path>` (`legacy_url`, `legacy_path_route: true`). "
+        "This ends that for good: the old URL answers 404 once the webhook service has the "
+        "new configs, and nothing turns it back on. `live_url` "
+        "(`<base>/webhooks/<public_id>/<path>`) keeps working. The Telegram trigger nodes "
+        "attached to the trigger are registered again at that URL; when that fails for any "
+        "node, the stop still holds and the 200 response carries a "
+        "`telegram_registration_warning` naming the nodes to retry. Calling it "
+        "again, or on a trigger that never had the old URL, changes nothing, registers "
+        "nothing and returns the same 200. Needs update permission on webhooks; a trigger that a live webhook or "
+        "Telegram trigger node is attached to also needs USE on flows, as for an update "
+        "(403 `trigger_nodes_require_use_permission`). Another organization's trigger is a "
+        "404. Takes no body; returns the trigger."
+    ),
+    "request": None,
+}
+
 WEBHOOK_TRIGGER_FLOWS_GET = {
     "summary": "List the flows that hold a trigger node on this webhook trigger.",
     "description": (
@@ -143,7 +163,9 @@ TELEGRAM_TRIGGER_NODE_WEBHOOK_INFO_GET = {
     "description": (
         "Calls Telegram's `getWebhookInfo` for the node's bot key (one attempt, short "
         "timeout) and compares the result with this node's own callback URL "
-        "(`<tunnel>/webhooks/<path>/`). Telegram keeps only the last `setWebhook` URL "
+        "(`<tunnel>/webhooks/<public_id>/<path>/`). A bot still registered at "
+        "the old `<tunnel>/webhooks/<path>/` reports `is_match: false`; registering it again "
+        "moves it to the new URL. Telegram keeps only the last `setWebhook` URL "
         "per bot key, so when several Telegram trigger nodes share a key only one of "
         "them receives messages -- `is_match: false` flags a node that is not it. "
         "`registered_url` is null when Telegram has no webhook set. `expected_url` is "

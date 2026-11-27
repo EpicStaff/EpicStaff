@@ -1,4 +1,5 @@
 import asyncio
+import re
 
 from fastapi import Request
 from foundation.cryptographer import AbstractCryptographer, CryptographerError
@@ -8,10 +9,22 @@ from src.shared.models import BaseTunnelConfigData, WebhookConfigData
 from app.providers.provider_factory import get_provider
 from app.providers.tunnels.base import AbstractTunnelProvider
 
+# A route a request can name: (trigger public id, trigger path) for /webhooks/<id>/<path>,
+# (None, trigger path) for the one-segment /webhooks/<path> of a legacy trigger.
+WebhookRoute = tuple[str | None, str]
+
+# The only form of a public id in a URL: a UUID as 32 hex characters, no dashes.
+_PUBLIC_ID_PATTERN = re.compile(r"[0-9a-f]{32}")
+
 
 class AmbiguousWebhookPathError(Exception):
-    """Raised when a requested path matches more than one registered tunnel
-    config in the pool.
+    """Raised when a requested route matches more than one registered tunnel config.
+
+    Public ids are unique and Django allows one live legacy trigger per path, so this only
+    happens when a config set was read across a concurrent change: Django reads the ngrok
+    and direct configs in separate queries, so a trigger switching provider in between is
+    in both lists. The next set resolves it. Routing to either could check the request
+    against a superseded config, so the request is refused.
     """
 
     def __init__(self, path: str, matched_ids: list[str]):
@@ -21,6 +34,38 @@ class AmbiguousWebhookPathError(Exception):
             f"Path '{path}' matches multiple registered tunnel configs "
             f"{matched_ids} -- refusing to guess which one owns this request."
         )
+
+
+def _normalize_path(path: str | None) -> str:
+    return (path or "").strip("/")
+
+
+def _routes_of(config: BaseTunnelConfigData) -> set[WebhookRoute]:
+    """The routes a config answers on."""
+    trigger_path = _normalize_path(config.name)
+    routes: set[WebhookRoute] = {(config.public_id.lower(), trigger_path)}
+    if config.legacy_path_route:
+        routes.add((None, trigger_path))
+    return routes
+
+
+def _requested_route(path: str) -> WebhookRoute | None:
+    """Parse the URL path after /webhooks/; None when it has neither form.
+
+    A trigger path never contains "/", so one segment is always the legacy form and two
+    are always <public id>/<path>. The id is compared case-insensitively.
+    """
+    segments = _normalize_path(path).split("/")
+    if any(segment == "" for segment in segments):
+        return None
+    if len(segments) == 1:
+        return (None, segments[0])
+    if len(segments) == 2:
+        public_id = segments[0].lower()
+        if _PUBLIC_ID_PATTERN.fullmatch(public_id) is None:
+            return None
+        return (public_id, segments[1])
+    return None
 
 
 def _opened(sealed: str, cryptographer: AbstractCryptographer) -> object:
@@ -40,15 +85,16 @@ def _connection_fingerprint(
 ) -> dict:
     """Fields that identify the tunnel's OWN connection parameters (name,
     auth token, domain, region, ...) -- as opposed to the inbound-request
-    auth strategy (`auth`), which can change without needing to restart the
-    tunnel itself (see `TunnelRegistry._apply_without_restarts`).
+    auth strategy (`auth`) and the routes it answers on (`public_id`,
+    `legacy_path_route`), which can change without needing to restart the tunnel itself (see
+    `TunnelRegistry._apply_without_restarts`).
 
     A sealed `auth_token` is compared as plaintext: Django seals it afresh on every
     publish, so its ciphertext changes even when the token does not. An undecryptable
     token always counts as changed, so its config takes the restart path and its
     registration reports the failure.
     """
-    fingerprint = config.model_dump(exclude={"auth"})
+    fingerprint = config.model_dump(exclude={"auth", "public_id", "legacy_path_route"})
     if fingerprint.get("auth_token"):
         fingerprint["auth_token"] = _opened(fingerprint["auth_token"], cryptographer)
     return fingerprint
@@ -131,9 +177,9 @@ class TunnelRegistry:
         self._cryptographer = cryptographer
         self._redis_service = redis_service
         self._has_full_config_set = False
-        # Normalized paths of the configs that failed to register: those of the last applied
-        # set, plus those that failed so far in the set being applied.
-        self._unavailable_paths: frozenset[str] = frozenset()
+        # Routes of the configs that failed to register: those of the last applied set,
+        # plus those that failed so far in the set being applied.
+        self._unavailable_routes: frozenset[WebhookRoute] = frozenset()
         # Consecutive failed registration attempts of each config that is failing now, so a
         # config failing on every sync logs one error, then a warning per sync with the
         # attempt count.
@@ -223,7 +269,7 @@ class TunnelRegistry:
         new auth and path of every tunnel to restart take effect together, before the
         first (slow) tunnel start, so no request is checked against a superseded secret
         while tunnels start. A config whose (re)registration fails is unregistered too
-        rather than left on a tunnel that did not restart; its path answers as unavailable
+        rather than left on a tunnel that did not restart; its routes answer as unavailable
         until a later set registers it. One failure does not stop the rest of the set
         applying.
 
@@ -260,9 +306,10 @@ class TunnelRegistry:
             self._has_full_config_set = True
             # Replaced rather than kept growing: the path of a failed config that Django
             # has since deleted or renamed is no longer a webhook at all.
-            self._unavailable_paths = frozenset(
-                self._normalize_path(expected_configs[unique_id].name)
+            self._unavailable_routes = frozenset(
+                route
                 for unique_id in failed_attempts
+                for route in _routes_of(expected_configs[unique_id])
             )
             self._failed_attempts = failed_attempts
             logger.debug("Current pool synced. Active tunnels: {}", list(self._tunnel_pool.keys()))
@@ -280,6 +327,8 @@ class TunnelRegistry:
         secret, or answered on a path, that the set has already replaced. So configs
         missing from the set leave the pool, an auth-only change is swapped in, and a
         config whose tunnel must restart is swapped into its running tunnel's pool entry.
+        Changed routes (`public_id`, `legacy_path_route`) are swapped in like an auth
+        change: they only change which URLs reach the config, not the tunnel.
         The running tunnel keeps forwarding requests meanwhile, which is safe because a
         request is matched by its path and checked against the auth of the config in the
         pool, now the new one. The path cannot differ: it is part of `unique_id`, so a
@@ -315,6 +364,9 @@ class TunnelRegistry:
                 ):
                     self._tunnel_pool[unique_id] = (tunnel, expected_config)
                     logger.info("Auth config for {} updated without tunnel restart.", unique_id)
+                elif _routes_of(active_config) != _routes_of(expected_config):
+                    self._tunnel_pool[unique_id] = (tunnel, expected_config)
+                    logger.info("Routes of {} updated without tunnel restart.", unique_id)
         for unique_id, _ in removed:
             logger.info("Tunnel {} removed from DB. Shutting down...", unique_id)
         return removed, to_start
@@ -324,16 +376,13 @@ class TunnelRegistry:
 
         Its pool entry, if any, is the tunnel it was meant to replace, serving it until the
         restart finished; that tunnel runs with the superseded connection settings (a
-        revoked ngrok token, say), so the entry leaves the pool. Its path turns unavailable
-        in the same lock
-        acquisition: the rest of the set may take seconds to register, and in between the
-        path must answer as unavailable, not as unknown.
+        revoked ngrok token, say), so the entry leaves the pool. Its routes turn unavailable
+        in the same lock acquisition: the rest of the set may take seconds to register, and
+        in between they must answer as unavailable, not as unknown.
         """
         async with self._lock:
             superseded = self._tunnel_pool.pop(unique_id, None)
-            self._unavailable_paths = self._unavailable_paths | {
-                self._normalize_path(failed_config.name)
-            }
+            self._unavailable_routes = self._unavailable_routes | _routes_of(failed_config)
         if superseded is not None:
             superseded_tunnel, _ = superseded
             await self._shut_down(unique_id, superseded_tunnel)
@@ -365,42 +414,33 @@ class TunnelRegistry:
         for unique_id, url in urls.items():
             await self._redis_service.set_tunnel_url(unique_id, url)
 
-    @staticmethod
-    def _normalize_path(path: str | None) -> str:
-        return (path or "").strip("/")
-
     async def resolve_by_path(self, path: str) -> tuple[str, BaseTunnelConfigData]:
-        """Resolve the unique_id and config based purely on the requested path.
+        """Resolve the URL path after /webhooks/ to the unique_id and config serving it.
 
-        This eliminates reliance on spoofable Host headers. `path` is a
-        user-chosen string (validated only by the permissive regex
-        `^[a-zA-Z0-9]{1}[a-zA-Z0-9-_]*$` on the Django side), not a
-        cryptographically unguessable secret. Cross-org collisions on it
-        are now prevented structurally: Django's `WebhookTrigger` model
-        enforces a DB-level uniqueness constraint on `path` alone (see the
-        `unique=True` on `WebhookTrigger.path` and its accompanying
-        migration), so two different orgs -- regardless of provider type
-        -- can no longer register the same path at all. The
-        `AmbiguousWebhookPathError` fallback below remains as defense-in-depth
-        for this FastAPI service -- it should no longer be reachable via a
-        legitimate cross-org registration attempt.
+        Routing uses the path alone, never the spoofable Host header:
+        - `<public id>/<trigger path>` reaches the config with that public id (32 hex
+          characters, any case) and that path; the id of another trigger, or this
+          trigger's id with another path, reaches nothing;
+        - `<trigger path>` reaches only a config with `legacy_path_route` set;
+        - anything else (empty, an id in another form, three or more segments) reaches
+          nothing.
+        Surrounding slashes are ignored.
 
-        `config.name` (the matching field) carries no org information --
-        only `unique_id` does -- so two configs from different orgs (or
-        different providers) can legitimately share the same `name`. When
-        more than one pool entry matches, there is nothing in the request to
-        disambiguate with, so this fails closed via
-        `AmbiguousWebhookPathError` instead of returning an arbitrary match.
+        Raises:
+            UnregisteredWebhookPathError: No config answers on the route.
+            UnavailableWebhookPathError: The route's config failed to register.
+            AmbiguousWebhookPathError: More than one config answers on the route.
         """
-        requested_path = self._normalize_path(path)
+        requested_path = _normalize_path(path)
+        route = _requested_route(path)
 
         async with self._lock:
             matches = [
                 (unique_id, config)
                 for unique_id, (tunnel, config) in self._tunnel_pool.items()
-                if self._normalize_path(config.name) == requested_path
+                if route is not None and route in _routes_of(config)
             ]
-            is_unavailable = requested_path in self._unavailable_paths
+            is_unavailable = route is not None and route in self._unavailable_routes
 
         if not matches and is_unavailable:
             raise UnavailableWebhookPathError(path=requested_path)
@@ -411,8 +451,9 @@ class TunnelRegistry:
         if len(matches) > 1:
             matched_ids = [unique_id for unique_id, _ in matches]
             logger.error(
-                f"Ambiguous webhook path '{requested_path}' matches multiple "
-                f"registered configs: {matched_ids}"
+                "Ambiguous webhook path '{}' matches multiple registered configs: {}",
+                requested_path,
+                matched_ids,
             )
             raise AmbiguousWebhookPathError(path=requested_path, matched_ids=matched_ids)
 

@@ -1200,7 +1200,9 @@ class TestTwilioOnDirectTrigger:
         )
 
         assert response.status_code == 200, response.json()
-        assert response.json()["live_url"] == "https://staff.example.com/webhooks/voice-switch-allowed"
+        assert response.json()["live_url"] == (
+            f"https://staff.example.com/webhooks/{trigger.public_id.hex}/voice-switch-allowed"
+        )
 
     def test_trigger_without_a_channel_switches_to_direct_without_public_https(
         self, auth_client, default_org, server_without_public_https

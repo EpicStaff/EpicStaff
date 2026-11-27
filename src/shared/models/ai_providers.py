@@ -157,8 +157,19 @@ class WebhookTriggerAuthData(BaseModel):
 
 
 class BaseTunnelConfigData(BaseModel):
+    """One webhook trigger as Django sends it to the webhook service.
+
+    The trigger answers on /webhooks/<public_id>/<name>, and also on /webhooks/<name> while
+    `legacy_path_route` is set. Django keeps at most one live trigger per path with that
+    flag, so the one-segment URL never names more than one trigger.
+    """
+
     name: str
+    """The trigger's path; never contains "/"."""
     org_id: int | None = None
+    public_id: str
+    """The trigger's public id as 32 lowercase hex characters: public, fixed, unique."""
+    legacy_path_route: bool = False
 
     auth: WebhookTriggerAuthData | None = None
 
@@ -173,7 +184,7 @@ class BaseTunnelConfigData(BaseModel):
         The `org_id` segment is load-bearing, not cosmetic: it is the only
         thing that keeps two different orgs' tunnel configs from colliding
         on the same registry/Redis key when they happen to choose an
-        identical `path` (see `org_id` docstring above). `org_id=None`
+        identical `path`. `org_id=None`
         renders as the literal string `"none"` -- kept distinguishable from
         a real id rather than silently collapsing to the pre-org-aware
         2-part format.

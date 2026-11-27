@@ -65,13 +65,17 @@ async def handle_webhook(
         ) from e
     except AmbiguousWebhookPathError as e:
         logger.error(str(e))
+        # Only a config set read across a concurrent change in Django gets here, and the
+        # next set resolves it, so the sender is asked to retry.
         raise HTTPException(
-            status_code=409,
-            detail=(
-                f"Path '{custom_path}' is registered by more than one tunnel "
-                "config; refusing to route ambiguously."
-            ),
+            status_code=503,
+            detail="Webhook is temporarily unavailable",
+            headers={"Retry-After": RETRY_AFTER_SECONDS},
         ) from e
+
+    # Django matches the event's path against the trigger path in `config_id`, so the
+    # event carries that path, not the URL path with the trigger's public id.
+    trigger_path = config.name.strip("/")
 
     auth = config.auth
     if auth is None:
@@ -127,7 +131,7 @@ async def handle_webhook(
 
     try:
         await redis.publish_webhook(
-            path=custom_path,
+            path=trigger_path,
             payload=payload,
             config_id=config_id,
         )
@@ -141,7 +145,7 @@ async def handle_webhook(
             headers={"Retry-After": RETRY_AFTER_SECONDS},
         ) from e
 
-    if custom_path in settings.webhook_empty_json_paths_set:
+    if trigger_path in settings.webhook_empty_json_paths_set:
         return {}
 
     return {"status": "success", "message": "Webhook received", "config_id": config_id}

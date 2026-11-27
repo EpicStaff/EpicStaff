@@ -160,8 +160,9 @@ class WebhookTriggerAuth(SoftDeleteFields):
 
 
 # Every writer of `WebhookTrigger.path` must apply this, including serializers that
-# replace the generated field validators: the webhook service matches paths with "/"
-# stripped, so a path with "/" could collide with another organization's path.
+# replace the generated field validators: the webhook service reads one URL segment as
+# a legacy path and two as <trigger public id>/<path>, so a path with "/" would be
+# routed as another trigger's id or as an old URL.
 webhook_path_validator = RegexValidator(
     regex=r"^[a-zA-Z0-9]{1}[a-zA-Z0-9-_]*$",
     message="Path may only contain letters, numbers, hyphens, and underscores, and must start with a letter or number.",
@@ -169,10 +170,12 @@ webhook_path_validator = RegexValidator(
 
 
 class WebhookTrigger(OrgScopedModel, LastEditTrackedModel, SoftDeleteMixin):
-    """A public webhook endpoint. `path` is the routing key, unique among live
-    triggers across all organizations. In the recycle bin its tunnel and auth are
-    binned with it, and flow nodes and Twilio channels keep their link to it
-    (soft_delete_keeps_references) so a restore reconnects them.
+    """A public webhook endpoint, reached at /webhooks/<public_id hex>/<path>.
+
+    `path` is unique among the live triggers of its organization; two organizations
+    may use the same path, and `public_id` tells their URLs apart. In the recycle bin
+    its tunnel and auth are binned with it, and flow nodes and Twilio channels keep
+    their link to it (soft_delete_keeps_references) so a restore reconnects them.
     """
 
     soft_delete_keeps_references: ClassVar[bool] = True
@@ -187,6 +190,14 @@ class WebhookTrigger(OrgScopedModel, LastEditTrackedModel, SoftDeleteMixin):
     # Nullable because triggers created before this column existed have no known
     # creation time; they stay NULL rather than getting a guessed one.
     created_at = models.DateTimeField(auto_now_add=True, null=True)
+    # The first segment of the trigger's URL. Public: it names the trigger, the trigger's
+    # auth secret authenticates the sender. Fixed for the trigger's life, since every URL
+    # handed to a sender holds it; an imported trigger is a new trigger with a new id.
+    public_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    # The trigger also answers on the old one-segment URL /webhooks/<path>, which
+    # senders configured before URLs carried the trigger's id still call. Only triggers
+    # that existed at that upgrade have it; once cleared it is never set again.
+    legacy_path_route = models.BooleanField(default=False, editable=False)
 
     class Meta(OrgScopedModel.Meta):
         abstract = False
@@ -195,7 +206,15 @@ class WebhookTrigger(OrgScopedModel, LastEditTrackedModel, SoftDeleteMixin):
         constraints = [
             soft_delete_consistency_constraint(),
             models.UniqueConstraint(
-                fields=["path"], condition=models.Q(active=True), name="unique_live_webhook_path"
+                fields=["org", "path"],
+                condition=models.Q(active=True),
+                name="unique_live_webhook_path_per_org",
+            ),
+            # The old URL names no trigger id, so one live trigger at most may answer it.
+            models.UniqueConstraint(
+                fields=["path"],
+                condition=models.Q(active=True, legacy_path_route=True),
+                name="unique_live_legacy_webhook_path",
             ),
         ]
 

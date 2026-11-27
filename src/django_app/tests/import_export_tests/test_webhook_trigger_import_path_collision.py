@@ -1,11 +1,11 @@
-"""Importing a webhook trigger whose path another org already holds.
+"""Importing a webhook trigger whose path is already used.
 
-`WebhookTrigger.path` is globally unique because the `webhook` service
-resolves inbound requests by bare path. An import must never take over or
-disturb the owner's trigger, and it must not fail either: the importing org
-gets a trigger under a free org-suffixed path, and its nodes point at that
-trigger. A same-org trigger with the path, or with the org-suffixed path an
-earlier import gave it, is reused.
+A path is unique among an organization's live triggers, and the URL carries the
+trigger's own public id. A path another organization holds is kept: the import never
+touches that organization's trigger. A path the importing organization holds
+reuses its trigger, or, when the trigger itself is imported, gets a free `path-N`.
+An imported trigger is a new trigger: it gets a new public id and never answers on
+the old one-segment URL.
 """
 
 import copy
@@ -26,20 +26,25 @@ from tables.models import Graph, PythonCode, WebhookTrigger, WebhookTriggerNode
 from tables.services.webhook_trigger_service import (
     WEBHOOK_TRIGGER_PATH_MAX_LENGTH,
     find_available_path,
-    organization_suffixed_path,
 )
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 
-def _build_source_graph(org, path):
+def _build_source_graph(org, path, **trigger_fields):
     graph = Graph.objects.create(name="src-webhook-graph", org=org)
-    trigger = WebhookTrigger.objects.create(path=path, org=org)
+    trigger = WebhookTrigger.objects.create(path=path, org=org, **trigger_fields)
     code = PythonCode.objects.create(code="def main(): ...", entrypoint="main")
     node = WebhookTriggerNode.objects.create(
         graph=graph, node_name="wt", webhook_trigger=trigger, python_code=code
     )
     return graph, node
+
+
+def _export_graph(export_service, graph):
+    return export_service.export_entities(
+        EntityType.GRAPH, [graph.id], policy=UNRESTRICTED_EXPORT_POLICY
+    ).data
 
 
 def _import_graph(export_data, org):
@@ -56,121 +61,72 @@ def _import_graph(export_data, org):
 
 @pytest.mark.django_db
 class TestWebhookTriggerImportPathCollision:
-    def test_cross_org_collision_imports_under_org_suffixed_path(
-        self, acme, beta, export_service
-    ):
-        source_graph, source_node = _build_source_graph(acme, path="collision-path")
-        export_data = export_service.export_entities(
-            EntityType.GRAPH, [source_graph.id], policy=UNRESTRICTED_EXPORT_POLICY
-        ).data
+    def test_a_path_another_org_holds_is_kept(self, acme, beta, export_service):
+        source_graph, source_node = _build_source_graph(
+            acme, path="collision-path", legacy_path_route=True
+        )
 
-        imported_node = _import_graph(export_data, beta)
+        imported_node = _import_graph(_export_graph(export_service, source_graph), beta)
 
         imported_trigger = imported_node.webhook_trigger
         assert imported_trigger.org_id == beta.id
-        assert imported_trigger.path == f"collision-path-org{beta.id}"
+        assert imported_trigger.path == "collision-path"
         assert imported_trigger.id != source_node.webhook_trigger_id
+        assert imported_trigger.legacy_path_route is False
         # The owner's trigger is untouched.
-        owner_trigger = WebhookTrigger.objects.get(path="collision-path")
-        assert owner_trigger.id == source_node.webhook_trigger_id
-        assert owner_trigger.org_id == acme.id
+        owner_trigger = WebhookTrigger.objects.get(pk=source_node.webhook_trigger_id)
+        assert imported_trigger.public_id != owner_trigger.public_id
+        assert (owner_trigger.org_id, owner_trigger.path, owner_trigger.legacy_path_route) == (
+            acme.id,
+            "collision-path",
+            True,
+        )
 
-    def test_same_org_import_reuses_existing_trigger(self, acme, export_service):
+    def test_a_flow_imported_into_its_own_org_reuses_the_trigger(self, acme, export_service):
         source_graph, source_node = _build_source_graph(acme, path="own-path")
-        export_data = export_service.export_entities(
-            EntityType.GRAPH, [source_graph.id], policy=UNRESTRICTED_EXPORT_POLICY
-        ).data
         triggers_before = WebhookTrigger.objects.count()
 
-        imported_node = _import_graph(export_data, acme)
+        imported_node = _import_graph(_export_graph(export_service, source_graph), acme)
 
         assert imported_node.webhook_trigger_id == source_node.webhook_trigger_id
         assert WebhookTrigger.objects.count() == triggers_before
 
-    def test_reimport_into_same_org_reuses_renamed_trigger(self, acme, beta, export_service):
+    def test_reimporting_into_another_org_reuses_the_trigger_the_first_import_made(
+        self, acme, beta, export_service
+    ):
         source_graph, _ = _build_source_graph(acme, path="popular-path")
-        export_data = export_service.export_entities(
-            EntityType.GRAPH, [source_graph.id], policy=UNRESTRICTED_EXPORT_POLICY
-        ).data
+        export_data = _export_graph(export_service, source_graph)
 
         first_trigger = _import_graph(export_data, beta).webhook_trigger
         second_trigger = _import_graph(export_data, beta).webhook_trigger
 
-        assert first_trigger.path == f"popular-path-org{beta.id}"
         assert second_trigger.id == first_trigger.id
         assert WebhookTrigger.objects.filter(org=beta).count() == 1
-        assert WebhookTrigger.objects.filter(path__startswith="popular-path").count() == 2
 
-    def test_collisions_in_different_orgs_get_distinct_paths(
-        self, acme, beta, default_org, export_service
+    def test_a_trigger_imported_on_its_own_into_an_org_holding_its_path_gets_a_free_one(
+        self, acme, export_service
     ):
-        source_graph, _ = _build_source_graph(acme, path="popular-path")
+        own_trigger = WebhookTrigger.objects.create(path="taken-in-org", org=acme)
         export_data = export_service.export_entities(
-            EntityType.GRAPH, [source_graph.id], policy=UNRESTRICTED_EXPORT_POLICY
+            EntityType.WEBHOOK_TRIGGER, [own_trigger.id], policy=UNRESTRICTED_EXPORT_POLICY
         ).data
 
-        beta_trigger = _import_graph(export_data, beta).webhook_trigger
-        default_org_trigger = _import_graph(export_data, default_org).webhook_trigger
-
-        assert beta_trigger.path == f"popular-path-org{beta.id}"
-        assert beta_trigger.org_id == beta.id
-        assert default_org_trigger.path == f"popular-path-org{default_org.id}"
-        assert default_org_trigger.org_id == default_org.id
-
-    def test_org_suffixed_path_squatted_by_other_org_is_not_reused(
-        self, acme, beta, export_service
-    ):
-        source_graph, _ = _build_source_graph(acme, path="squat-path")
-        squatter = WebhookTrigger.objects.create(path=f"squat-path-org{beta.id}", org=acme)
-        export_data = export_service.export_entities(
-            EntityType.GRAPH, [source_graph.id], policy=UNRESTRICTED_EXPORT_POLICY
-        ).data
-
-        imported_trigger = _import_graph(export_data, beta).webhook_trigger
-
-        assert imported_trigger.id != squatter.id
-        assert imported_trigger.org_id == beta.id
-        assert imported_trigger.path == f"squat-path-org{beta.id}-2"
-        squatter.refresh_from_db()
-        assert squatter.org_id == acme.id
-        assert squatter.path == f"squat-path-org{beta.id}"
-
-    def test_free_path_from_other_org_export_stays_unchanged(
-        self, acme, beta, export_service
-    ):
-        source_graph, source_node = _build_source_graph(acme, path="free-path")
-        export_data = export_service.export_entities(
-            EntityType.GRAPH, [source_graph.id], policy=UNRESTRICTED_EXPORT_POLICY
-        ).data
-        # The exporting org renames its trigger, so the exported path is free again.
-        WebhookTrigger.objects.filter(id=source_node.webhook_trigger_id).update(
-            path="free-path-renamed"
+        id_mapper, _ = ImportService(entity_registry).import_data(
+            copy.deepcopy(export_data),
+            EntityType.WEBHOOK_TRIGGER,
+            settings=ImportSettings(),
+            org_id=acme.id,
         )
 
-        imported_trigger = _import_graph(export_data, beta).webhook_trigger
+        [imported_id] = id_mapper.get_created_ids(EntityType.WEBHOOK_TRIGGER)
+        imported_trigger = WebhookTrigger.objects.get(pk=imported_id)
+        assert (imported_trigger.org_id, imported_trigger.path) == (acme.id, "taken-in-org-2")
+        assert imported_trigger.public_id != own_trigger.public_id
+        own_public_id = own_trigger.public_id
+        own_trigger.refresh_from_db()
+        assert (own_trigger.path, own_trigger.public_id) == ("taken-in-org", own_public_id)
 
-        assert imported_trigger.path == "free-path"
-        assert imported_trigger.org_id == beta.id
-        assert imported_trigger.id != source_node.webhook_trigger_id
-
-    def test_long_colliding_path_is_truncated_and_reused_on_reimport(
-        self, acme, beta, export_service
-    ):
-        long_path = "a" * WEBHOOK_TRIGGER_PATH_MAX_LENGTH
-        source_graph, _ = _build_source_graph(acme, path=long_path)
-        export_data = export_service.export_entities(
-            EntityType.GRAPH, [source_graph.id], policy=UNRESTRICTED_EXPORT_POLICY
-        ).data
-
-        first_trigger = _import_graph(export_data, beta).webhook_trigger
-        second_trigger = _import_graph(export_data, beta).webhook_trigger
-
-        suffix = f"-org{beta.id}"
-        assert len(first_trigger.path) == WEBHOOK_TRIGGER_PATH_MAX_LENGTH
-        assert first_trigger.path == long_path[: -len(suffix)] + suffix
-        assert second_trigger.id == first_trigger.id
-
-    def test_partial_import_renames_cross_org_colliding_path(self, acme, beta):
+    def test_a_pasted_node_keeps_a_path_another_org_holds(self, acme, beta):
         _, source_node = _build_source_graph(acme, path="pasted-path")
         export_result = GraphPartialExportService(entity_registry).export(
             [NodeRef(entity_type=EntityType.WEBHOOK_TRIGGER_NODE, node_id=source_node.id)],
@@ -186,33 +142,45 @@ class TestWebhookTriggerImportPathCollision:
 
         [pasted_node] = result.content["webhook_trigger_node_list"]
         pasted_trigger = WebhookTrigger.objects.get(pk=pasted_node["webhook_trigger"])
-        assert pasted_trigger.org_id == beta.id
-        assert pasted_trigger.path == f"pasted-path-org{beta.id}"
-        assert WebhookTrigger.objects.get(path="pasted-path").org_id == acme.id
+        assert (pasted_trigger.org_id, pasted_trigger.path) == (beta.id, "pasted-path")
+        assert WebhookTrigger.objects.get(pk=source_node.webhook_trigger_id).org_id == acme.id
+
+    def test_the_export_carries_neither_the_old_url_flag_nor_the_public_id(
+        self, acme, export_service
+    ):
+        source_graph, _ = _build_source_graph(acme, path="exported-path", legacy_path_route=True)
+
+        export_data = _export_graph(export_service, source_graph)
+
+        [exported_trigger] = export_data[EntityType.WEBHOOK_TRIGGER]
+        assert set(exported_trigger) == {"id", "path", "provider_type"}
 
 
 @pytest.mark.django_db
 class TestFindAvailablePath:
-    def test_free_path_is_returned_unchanged(self, beta):
-        assert find_available_path("free-path", beta.id) == "free-path"
+    def test_a_path_only_another_org_holds_is_returned_unchanged(self, acme, beta):
+        WebhookTrigger.objects.create(path="busy-elsewhere", org=acme)
 
-    def test_taken_suffixed_path_moves_to_next_counter(self, acme, beta):
-        WebhookTrigger.objects.create(path="busy", org=acme)
-        # Another org happens to hold the literal first-choice rename target.
-        WebhookTrigger.objects.create(path=f"busy-org{beta.id}", org=acme)
+        assert find_available_path("busy-elsewhere", beta.id) == "busy-elsewhere"
 
-        assert find_available_path("busy", beta.id) == f"busy-org{beta.id}-2"
+    def test_a_path_the_org_holds_moves_to_the_next_free_number(self, beta):
+        WebhookTrigger.objects.create(path="busy", org=beta)
+        WebhookTrigger.objects.create(path="busy-2", org=beta)
 
-    def test_long_path_counter_suffix_is_kept_whole(self, acme, beta):
+        assert find_available_path("busy", beta.id) == "busy-3"
+
+    def test_a_binned_trigger_does_not_hold_its_path(self, beta):
+        WebhookTrigger.objects.create(path="binned", org=beta).delete()
+
+        assert find_available_path("binned", beta.id) == "binned"
+
+    def test_a_long_path_is_shortened_so_the_number_fits(self, beta):
         long_path = "b" * WEBHOOK_TRIGGER_PATH_MAX_LENGTH
-        WebhookTrigger.objects.create(path=long_path, org=acme)
-        WebhookTrigger.objects.create(path=organization_suffixed_path(long_path, beta.id), org=acme)
+        WebhookTrigger.objects.create(path=long_path, org=beta)
 
-        counter_suffix = f"-org{beta.id}-2"
         result = find_available_path(long_path, beta.id)
 
-        assert len(result) == WEBHOOK_TRIGGER_PATH_MAX_LENGTH
-        assert result == long_path[: -len(counter_suffix)] + counter_suffix
+        assert result == "b" * (WEBHOOK_TRIGGER_PATH_MAX_LENGTH - 2) + "-2"
 
 
 @pytest.mark.django_db
@@ -221,25 +189,18 @@ class TestWebhookTriggerFindExisting:
         strategy = entity_registry.get_strategy(EntityType.WEBHOOK_TRIGGER)
         return strategy.find_existing({"path": path}, IDMapper(), org_id=org_id)
 
-    def test_exact_path_is_preferred_over_org_suffixed_rename(self, beta):
-        exact = WebhookTrigger.objects.create(path="both", org=beta)
-        WebhookTrigger.objects.create(path=f"both-org{beta.id}", org=beta)
+    def test_the_orgs_trigger_with_the_path_is_found(self, acme, beta):
+        WebhookTrigger.objects.create(path="both", org=acme)
+        own = WebhookTrigger.objects.create(path="both", org=beta)
 
-        assert self._find_existing("both", beta.id) == exact
-
-    def test_org_suffixed_rename_of_own_org_is_found(self, acme, beta):
-        WebhookTrigger.objects.create(path="renamed", org=acme)
-        renamed = WebhookTrigger.objects.create(path=f"renamed-org{beta.id}", org=beta)
-
-        assert self._find_existing("renamed", beta.id) == renamed
+        assert self._find_existing("both", beta.id) == own
 
     def test_other_orgs_triggers_are_never_returned(self, acme, beta):
         WebhookTrigger.objects.create(path="foreign", org=acme)
-        WebhookTrigger.objects.create(path=f"foreign-org{beta.id}", org=acme)
 
         assert self._find_existing("foreign", beta.id) is None
 
-    def test_without_org_only_the_exact_path_matches(self, beta):
-        WebhookTrigger.objects.create(path=f"unscoped-org{beta.id}", org=beta)
+    def test_an_earlier_org_suffixed_rename_is_not_taken_for_the_path(self, beta):
+        WebhookTrigger.objects.create(path=f"renamed-org{beta.id}", org=beta)
 
-        assert self._find_existing("unscoped", None) is None
+        assert self._find_existing("renamed", beta.id) is None

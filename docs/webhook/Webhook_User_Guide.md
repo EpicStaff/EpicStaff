@@ -44,7 +44,17 @@ Ngrok configuration you linked.
 
 3. **Combine them**  
    - Your final public webhook URL has the format:  
-     `[Base URL]/webhooks/[path]/`
+     `[Base URL]/webhooks/[trigger id]/[path]`  
+     The trigger id is a 32-character code the trigger gets when it is
+     created; `live_url` already contains it. It never changes, not even when
+     you rename the path. It is not a secret -- the trigger's secret still
+     authenticates every request. An imported trigger is a new trigger and gets
+     a new id, so give its senders the new `live_url`.
+   - Triggers created before URLs carried the trigger id also answer on
+     the old `[Base URL]/webhooks/[path]`, shown as `legacy_url`, so senders
+     set up with it keep working. Once every sender uses the new URL, stop the
+     old one (`POST /api/webhook-triggers/{id}/stop-legacy-url/`); renaming the
+     path stops it too. It cannot be turned back on.
 
 Step 3: Send Data to the URL
 ----------------------------
@@ -54,7 +64,7 @@ a JSON body to your final URL.
 Example:
 
 ```http
-POST https://your-custom-domain.ngrok.app/webhooks/x7k2mQ9vLp3z/
+POST https://your-custom-domain.ngrok.app/webhooks/3f6c1a9e0b2d4c8e9a7f5b1d2e3c4a6b/x7k2mQ9vLp3z
 Content-Type: application/json
 
 {

@@ -17,6 +17,7 @@ from src.shared.models import DirectConfigData, WebhookTriggerAuthData
 from transport_secrets import seal
 
 NOT_JSON = b"this is not json at all {["
+TRIGGER_ID = "3f6c1a9e0b2d4c8e9a7f5b1d2e3c4a6b"
 
 
 def _auth(secret: str) -> WebhookTriggerAuthData:
@@ -27,7 +28,7 @@ def _auth(secret: str) -> WebhookTriggerAuthData:
 
 
 async def _register(registry, path: str, auth=None, org_id: int = 1) -> DirectConfigData:
-    config = DirectConfigData(name=path, org_id=org_id, auth=auth)
+    config = DirectConfigData(name=path, org_id=org_id, public_id=TRIGGER_ID, auth=auth)
     await registry.register(config)
     return config
 
@@ -47,7 +48,7 @@ async def test_unauthenticated_request_is_rejected_before_body_is_parsed(
     await _register(tunnel_registry, "authed-hook", auth=_auth("correct-secret"))
 
     response = await client.post(
-        "/webhooks/authed-hook",
+        f"/webhooks/{TRIGGER_ID}/authed-hook",
         content=NOT_JSON,
         headers={"Content-Type": "application/json", **headers},
     )
@@ -75,7 +76,7 @@ async def test_path_without_auth_is_rejected_before_body_is_parsed(
     await _register(tunnel_registry, "no-auth-hook", auth=None)
 
     response = await client.post(
-        "/webhooks/no-auth-hook",
+        f"/webhooks/{TRIGGER_ID}/no-auth-hook",
         content=NOT_JSON,
         headers={"Content-Type": "application/json"},
     )
@@ -97,7 +98,7 @@ async def test_authenticated_request_with_undecodable_body_returns_400(
     await _register(tunnel_registry, "authed-hook", auth=_auth("correct-secret"))
 
     response = await client.post(
-        "/webhooks/authed-hook",
+        f"/webhooks/{TRIGGER_ID}/authed-hook",
         content=content,
         headers={"Content-Type": "application/json", "EPICSTAFF_API_KEY": "correct-secret"},
     )
@@ -113,7 +114,7 @@ async def test_authenticated_request_with_non_object_json_returns_400(
     await _register(tunnel_registry, "authed-hook", auth=_auth("correct-secret"))
 
     response = await client.post(
-        "/webhooks/authed-hook",
+        f"/webhooks/{TRIGGER_ID}/authed-hook",
         json=body,
         headers={"EPICSTAFF_API_KEY": "correct-secret"},
     )

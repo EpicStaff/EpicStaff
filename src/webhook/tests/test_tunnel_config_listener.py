@@ -6,6 +6,7 @@ brings it back for every client at once, the way a Redis restart does.
 
 import asyncio
 import json
+import uuid
 
 import pytest
 from fakeredis import FakeAsyncRedis, FakeServer
@@ -24,6 +25,12 @@ from app.services.redis_service import RedisService
 from app.services.tunnel_config_listener import TunnelConfigListener
 from app.services.tunnel_registry import UnavailableWebhookPathError, UnregisteredWebhookPathError
 from transport_secrets import seal, sealing_cryptographer
+
+
+def _public_id(path: str) -> str:
+    """A distinct public id per webhook path, as every trigger has its own."""
+    return uuid.uuid5(uuid.NAMESPACE_URL, path).hex
+
 
 POLL_SECONDS = 0.02
 # What `_secret_for` reports for the path of a config that failed to register.
@@ -141,14 +148,14 @@ async def start_listener(redis_service, tunnel_registry):
 
 def _hook(path: str, secret: str = "secret") -> DirectConfigData:
     auth = WebhookTriggerAuthData(kind="webhook", header_name="X-Key", secret=seal(secret))
-    return DirectConfigData(name=path, org_id=1, auth=auth)
+    return DirectConfigData(name=path, org_id=1, public_id=_public_id(path), auth=auth)
 
 
 async def _secret_for(tunnel_registry, path: str) -> str | None:
     """The plaintext secret a request to `path` is checked against; None if unrouted,
     UNAVAILABLE if its config failed to register."""
     try:
-        _, config = await tunnel_registry.resolve_by_path(path)
+        _, config = await tunnel_registry.resolve_by_path(f"{_public_id(path)}/{path}")
     except UnregisteredWebhookPathError:
         return None
     except UnavailableWebhookPathError:
@@ -373,7 +380,9 @@ async def test_cancellation_stops_the_listener(fake_server, django, start_listen
 
 def _ngrok_hook(auth_token: str, secret: str, path: str = "hook") -> NgrokConfigData:
     auth = WebhookTriggerAuthData(kind="webhook", header_name="X-Key", secret=seal(secret))
-    return NgrokConfigData(name=path, org_id=1, auth_token=auth_token, auth=auth)
+    return NgrokConfigData(
+        name=path, org_id=1, public_id=_public_id(path), auth_token=auth_token, auth=auth
+    )
 
 
 async def test_a_config_that_fails_to_register_is_retried_without_making_the_listener_unhealthy(

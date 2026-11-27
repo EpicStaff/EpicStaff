@@ -151,10 +151,12 @@ class TestDirectTriggerApi:
         assert response.status_code == 201, response.json()
         body = response.json()
         assert body["provider_type"] == "direct"
-        assert body["live_url"] == f"{PUBLIC_BASE_URL}/webhooks/orders"
+        trigger = WebhookTrigger.objects.get(pk=body["id"])
+        assert body["live_url"] == f"{PUBLIC_BASE_URL}/webhooks/{trigger.public_id.hex}/orders"
+        # A new trigger never answers on the old one-segment URL.
+        assert body["legacy_url"] is None
         assert body["ngrok_config"] is None
         assert "localhost_config" not in body and "direct_config" not in body
-        trigger = WebhookTrigger.objects.get(pk=body["id"])
         assert _config_models_of(trigger) == {DirectWebhookConfig}
 
     def test_the_old_provider_name_is_refused(self, auth_client):
@@ -230,7 +232,7 @@ class TestDirectTriggerApi:
         assert body["provider_type"] == "direct"
         # The response describes the trigger as it now is, not the tunnel it just dropped.
         assert body["ngrok_config"] is None
-        assert body["live_url"] == f"{PUBLIC_BASE_URL}/webhooks/orders"
+        assert body["live_url"] == f"{PUBLIC_BASE_URL}/webhooks/{trigger.public_id.hex}/orders"
 
 
 @pytest.mark.django_db
@@ -613,7 +615,10 @@ class TestSwitchingToDirectWithoutPublicHttps:
         )
 
         assert response.status_code == 200, response.json()
-        assert response.json()["live_url"] == f"{PUBLIC_BASE_URL}/webhooks/orders"
+        assert (
+            response.json()["live_url"]
+            == f"{PUBLIC_BASE_URL}/webhooks/{trigger.public_id.hex}/orders"
+        )
         assert _config_models_of(trigger) == {DirectWebhookConfig}
 
     def test_a_trigger_that_is_already_direct_can_still_be_renamed(
