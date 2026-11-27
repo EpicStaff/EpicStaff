@@ -7,6 +7,7 @@ import { WebhookTriggerModel } from '@shared/models';
 import { Subject } from 'rxjs';
 
 import { ConfigService } from '../../../services/config';
+import { ToastComponent } from '../../../services/notifications';
 import { WebhookTriggerDialogComponent, WebhookTriggerDialogData } from './webhook-trigger-dialog.component';
 
 const TRIGGER_URL = '/api/webhook-triggers/4/';
@@ -212,6 +213,43 @@ describe('WebhookTriggerDialogComponent', () => {
             expect(request.request.method).toBe('POST');
             expect(request.request.body).toEqual({ path: 'invoices', provider_type: 'direct', auth_kind: 'webhook' });
             request.flush(saved);
+            expect(setup.close).toHaveBeenCalledExactlyOnceWith(saved);
+        });
+    });
+
+    describe('saving a change Telegram has to be told about', () => {
+        const REGISTRATION_WARNING =
+            'The new path was saved, but re-registering it with Telegram failed for one or more nodes and will need ' +
+            'to be retried: node 12: Telegram answered 401 Unauthorized.';
+
+        function warningToasts(toasts: ComponentFixture<ToastComponent>): string[] {
+            toasts.detectChanges();
+            const host = toasts.nativeElement as HTMLElement;
+            return Array.from(host.querySelectorAll('.toast-item.warning .toast-message'), (message) =>
+                (message.textContent ?? '').trim()
+            );
+        }
+
+        it.each<[string, WebhookTriggerModel, string[]]>([
+            [
+                'warns with the server text when registering the bot again failed',
+                { ...TRIGGER, path: 'orders-v2', telegram_registration_warning: REGISTRATION_WARNING },
+                [REGISTRATION_WARNING],
+            ],
+            ['shows no warning when registering worked', { ...TRIGGER, path: 'orders-v2' }, []],
+        ])('%s, and closes with the saved trigger either way', (_case, saved, expectedWarnings) => {
+            const setup = render({ trigger: TRIGGER });
+            const toasts = TestBed.createComponent(ToastComponent);
+            toasts.detectChanges();
+
+            typeInto(setup, 'path', 'orders-v2');
+            clickButton(setup.host, 'Save');
+            const request = setup.httpMock.expectOne(TRIGGER_URL);
+            expect(request.request.method).toBe('PATCH');
+            expect(request.request.body.path).toBe('orders-v2');
+            request.flush(saved);
+
+            expect(warningToasts(toasts)).toEqual(expectedWarnings);
             expect(setup.close).toHaveBeenCalledExactlyOnceWith(saved);
         });
     });

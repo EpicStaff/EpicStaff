@@ -8,6 +8,7 @@ import { RealtimeChannel, TwilioChannel, WebhookTriggerModel } from '@shared/mod
 import { RealtimeChannelService, SecretsApiService, TwilioPhoneNumber, WebhookTriggerService } from '@shared/services';
 import { NEVER, Observable, of, Subject, throwError } from 'rxjs';
 
+import { ToastService } from '../../../../../services/notifications';
 import { AgentDefinitionsApiService } from '../../../../agent-definitions/services/agent-definitions-api.service';
 import { AddEditChannelDialogComponent } from './add-edit-channel-dialog.component';
 
@@ -110,6 +111,8 @@ interface DialogSetup {
     channel?: RealtimeChannel;
     getPhoneNumbersForChannel?: PhoneNumberLookup;
     configureWebhook?: () => Observable<unknown>;
+    /** Answers saving the trigger edited in the dialog; left out, that save stays in flight. */
+    updateWebhookTrigger?: () => Observable<WebhookTriggerModel>;
 }
 
 /**
@@ -120,7 +123,12 @@ interface DialogSetup {
  */
 function render(
     createTwilioChannel: TwilioSave,
-    { channel, getPhoneNumbersForChannel = () => of([]), configureWebhook = () => of({}) }: DialogSetup = {}
+    {
+        channel,
+        getPhoneNumbersForChannel = () => of([]),
+        configureWebhook = () => of({}),
+        updateWebhookTrigger = () => NEVER,
+    }: DialogSetup = {}
 ): ComponentFixture<AddEditChannelDialogComponent> {
     TestBed.configureTestingModule({
         providers: [
@@ -145,7 +153,10 @@ function render(
                 } as unknown as RealtimeChannelService,
             },
             { provide: AgentDefinitionsApiService, useValue: { getAgentDefinitions: () => of([]) } },
-            { provide: WebhookTriggerService, useValue: { getById: () => of(TRIGGER) } },
+            {
+                provide: WebhookTriggerService,
+                useValue: { getById: () => of(TRIGGER), update: updateWebhookTrigger },
+            },
             {
                 provide: SecretsApiService,
                 useValue: { getSecrets: () => of([]), getBinnedSecrets: () => of([]) } as unknown as SecretsApiService,
@@ -329,5 +340,46 @@ describe('AddEditChannelDialogComponent webhook setup on save', () => {
             'Channel saved but the Twilio phone numbers failed to load, so the webhook was not configured.'
         );
         expect(TestBed.inject(DialogRef).close).not.toHaveBeenCalled();
+    });
+});
+
+describe('AddEditChannelDialogComponent saving a trigger Telegram has to be told about', () => {
+    const REGISTRATION_WARNING =
+        'The new path was saved, but re-registering it with Telegram failed for one or more nodes and will need ' +
+        'to be retried: node 12: Telegram answered 401 Unauthorized.';
+
+    beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+    afterEach(() => vi.unstubAllGlobals());
+
+    /** The warning toasts the app shows now. */
+    function warningToasts(): string[] {
+        let shown: string[] = [];
+        TestBed.inject(ToastService)
+            .toasts$.subscribe((toasts) => {
+                shown = toasts.filter((toast) => toast.type === 'warning').map((toast) => toast.message);
+            })
+            .unsubscribe();
+        return shown;
+    }
+
+    it.each<[string, WebhookTriggerModel, string[]]>([
+        [
+            'warns once with the server text when registering the bot again failed',
+            { ...TRIGGER, path: 'voice-v2', telegram_registration_warning: REGISTRATION_WARNING },
+            [REGISTRATION_WARNING],
+        ],
+        ['shows no warning when registering worked', { ...TRIGGER, path: 'voice-v2' }, []],
+    ])('%s', (_case, saved, expectedWarnings) => {
+        const fixture = render(saveAsSent, {
+            channel: EDITED_CHANNEL,
+            getPhoneNumbersForChannel: () => of([SUPPORT_PHONE]),
+            updateWebhookTrigger: () => of(saved),
+        });
+        fixture.componentInstance.form.patchValue({ webhook_trigger: { ...TRIGGER, path: 'voice-v2' } });
+
+        submit(fixture);
+
+        expect(warningToasts()).toEqual(expectedWarnings);
+        expect(TestBed.inject(DialogRef).close).toHaveBeenCalledWith(true);
     });
 });

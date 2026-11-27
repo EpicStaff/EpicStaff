@@ -30,13 +30,31 @@ export interface WebhookTriggerModel extends Partial<AuthorshipFields> {
     provider_type: WebhookProviderType | null;
     /** Set only for an ngrok trigger. */
     ngrok_config: NgrokConfigInline | null;
-    /** Where requests reach the trigger; a direct trigger has it at once, an ngrok one once its tunnel is up. */
+    /**
+     * Where requests reach the trigger (`<base>/webhooks/<public id>/<path>`); a direct trigger has it at once, an
+     * ngrok one once its tunnel is up. Null while no base URL is known.
+     */
     live_url?: string | null;
+    /** Read-only id that makes the trigger's URL unique; shown only inside `live_url`, never on its own. */
+    public_id?: string;
+    /**
+     * Read-only. The URL from before triggers had their own id (`<base>/webhooks/<path>`), while it still answers;
+     * null once stopped (by the user, or by a path rename) and for triggers created since.
+     */
+    legacy_url?: string | null;
+    /** Read-only: whether the old URL is still served. */
+    legacy_path_route?: boolean;
     auth_kind?: WebhookTriggerAuthKind;
     auth_secret_id?: number | null;
     auth?: WebhookTriggerAuth | null;
     /** Read-only ISO 8601 creation time; null for triggers created before it was recorded. */
     created_at?: string | null;
+    /**
+     * Read-only, only on the answer to a write (stopping the old URL, or changing the path or the auth secret):
+     * the change was saved, but registering the trigger's Telegram bot at its URL again failed and has to be
+     * retried. Absent when there was nothing to register or registering worked.
+     */
+    telegram_registration_warning?: string;
 }
 
 /** How a trigger is named on screen: an ngrok trigger by its tunnel name, any other (or one without a name) by its path. */
@@ -58,7 +76,8 @@ export interface WebhookTriggerFlowsResponse {
 }
 
 // Body of `POST`/`PATCH /webhook-triggers/`: only the writable fields. The read-only ones
-// (`id`, `live_url`, `auth`, the author, the creation time, the last edit) are never sent back.
+// (`id`, `live_url`, `public_id`, `legacy_url`, `legacy_path_route`, `auth`, the author, the creation time, the
+// last edit, `telegram_registration_warning`) are never sent back.
 // `ngrok_config` is sent only for an ngrok trigger: the backend refuses it on a direct one.
 export type WebhookTriggerPayload = Pick<
     WebhookTriggerModel,

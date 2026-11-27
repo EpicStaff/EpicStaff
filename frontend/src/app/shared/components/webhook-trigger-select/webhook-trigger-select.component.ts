@@ -168,6 +168,11 @@ export class WebhookTriggerSelectComponent implements ControlValueAccessor, OnIn
         return `${webhookTriggerName(t)} (${t.provider_type ?? 'none'})`;
     }
 
+    /** Moves the keyboard focus to the field's button (a disabled field takes none). */
+    focus(): void {
+        this.triggerBtn.nativeElement.focus();
+    }
+
     toggle(): void {
         if (this.controlDisabled() || this.isReadonlyView()) return;
         this.open() ? this.close() : this.openDropdown();

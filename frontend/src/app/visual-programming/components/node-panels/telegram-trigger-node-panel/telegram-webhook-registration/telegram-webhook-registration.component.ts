@@ -83,6 +83,19 @@ function describeBlocker(blocker: TelegramRegistrationBlocker, readonly: boolean
     return readonly ? problem : `${problem} ${fix}`;
 }
 
+/**
+ * A mismatch that still delivers: the bot is registered at the trigger's old URL, which is still
+ * served. Telegram reports the registered URL with a trailing slash; `legacy_url` comes without one.
+ */
+function registrationUsesLegacyUrl(info: TelegramWebhookInfo, legacyUrl: string | null): boolean {
+    if (info.is_match !== false || info.registered_url == null || legacyUrl == null) return false;
+    return withoutTrailingSlash(info.registered_url) === withoutTrailingSlash(legacyUrl);
+}
+
+function withoutTrailingSlash(url: string): string {
+    return url.replace(/\/+$/, '');
+}
+
 function loaded(info: TelegramWebhookInfo, registerAttempt: TelegramRegisterAttempt = 'idle'): TelegramWebhookCheck {
     return { state: 'loaded', info, registerAttempt };
 }
@@ -172,6 +185,11 @@ export class TelegramWebhookRegistrationComponent {
      * node): Register (a trigger node write) is hidden and blockers get no how-to.
      */
     readonly readonly = input<boolean>(false);
+    /**
+     * The saved webhook trigger's old URL (`legacy_url`) while it is still served, else null. A bot
+     * registered there differs from this trigger's URL but still receives messages.
+     */
+    readonly legacyUrl = input<string | null>(null);
 
     protected readonly canCheck = computed(() => this.backendId() != null && this.botKeySecretId() != null);
     /** Before the first fetch emits, show what the inputs already imply instead of a placeholder. */
@@ -190,6 +208,11 @@ export class TelegramWebhookRegistrationComponent {
     protected readonly isMismatch = computed(() => {
         const info = this.info();
         return info?.registered_url != null && info.is_match === false;
+    });
+    /** A mismatch that still delivers: the bot is registered at this trigger's old URL, which is still served. */
+    protected readonly isRegisteredAtLegacyUrl = computed(() => {
+        const info = this.info();
+        return info != null && registrationUsesLegacyUrl(info, this.legacyUrl());
     });
     /** A URL is registered but this trigger's own URL is unknown, so the two cannot be compared. */
     protected readonly isUncomparable = computed(() => {
@@ -372,7 +395,11 @@ export class TelegramWebhookRegistrationComponent {
         if (info.registration_blocker) return 'The webhook cannot be registered.';
         if (info.is_match === true) return 'Telegram is delivering to this trigger.';
         if (info.registered_url == null) return 'No webhook registered for this bot key.';
-        if (info.is_match === false) return 'This bot key is registered to a different URL.';
+        if (info.is_match === false) {
+            return registrationUsesLegacyUrl(info, this.legacyUrl())
+                ? "This bot is registered at this trigger's old URL."
+                : 'This bot key is registered to a different URL.';
+        }
         return 'Webhook registration checked.';
     }
 }

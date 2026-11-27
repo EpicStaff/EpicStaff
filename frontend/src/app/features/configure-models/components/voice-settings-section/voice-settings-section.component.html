@@ -131,6 +131,10 @@
                             </div>
                         }
                     </div>
+                    <!-- Shown only: the trigger is managed under Webhook Triggers, where its old URL can be stopped. -->
+                    @if (channel.twilio?.webhook_trigger; as trigger) {
+                        <app-webhook-legacy-url [trigger]="trigger" />
+                    }
 
                     @if (getStreamUrl(channel); as url) {
                         <div class="channel-card__stream-url">

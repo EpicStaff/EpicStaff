@@ -5,8 +5,8 @@ import { ApplicationRef } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { AuthorshipDetailsDialogService, ConfirmationDialogService } from '@shared/components';
-import { RealtimeChannel } from '@shared/models';
-import { RealtimeChannelService } from '@shared/services';
+import { RealtimeChannel, WebhookTriggerModel } from '@shared/models';
+import { RealtimeChannelService, WebhookTriggerService } from '@shared/services';
 import { of, Subject } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
@@ -46,6 +46,8 @@ function configure(canWrite: boolean, channels: RealtimeChannel[], open?: Return
             { provide: ConfirmationDialogService, useValue: {} },
             { provide: ToastService, useValue: {} },
             { provide: PermissionsService, useValue: { can: () => canWrite } },
+            // The cards only show their triggers' URLs; nothing here changes a trigger.
+            { provide: WebhookTriggerService, useValue: {} },
             ...(open ? [{ provide: AuthorshipDetailsDialogService, useValue: { open } }] : []),
         ],
     });
@@ -92,6 +94,55 @@ class ResizeObserverStub {
 
 beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
 afterEach(() => vi.unstubAllGlobals());
+
+describe('VoiceSettingsSectionComponent Twilio channel card URLs', () => {
+    const LIVE_URL = 'https://epicstaff.example.com/webhooks/0123456789abcdef0123456789abcdef/voice';
+    const OLD_URL = 'https://epicstaff.example.com/webhooks/voice';
+
+    function twilioChannel(webhookTrigger: WebhookTriggerModel): RealtimeChannel {
+        return channel(8, {
+            twilio: {
+                channel: 8,
+                account_sid: 'AC123',
+                auth_token_secret_id: null,
+                phone_number: '+15550100',
+                webhook_trigger: webhookTrigger,
+            },
+        });
+    }
+
+    const TRIGGER: WebhookTriggerModel = {
+        id: 4,
+        path: 'voice',
+        provider_type: 'direct',
+        ngrok_config: null,
+        live_url: LIVE_URL,
+    };
+
+    it('shows the old URL the channel trigger still answers on, with no Stop button', () => {
+        const { fixture } = render(true, [twilioChannel({ ...TRIGGER, legacy_url: OLD_URL, legacy_path_route: true })]);
+        const card = (fixture.nativeElement as HTMLElement).querySelector('.channel-card')!;
+
+        expect(card.textContent).toContain(LIVE_URL);
+        expect(card.textContent).toContain('Old URL still active');
+        expect(card.textContent).toContain(OLD_URL);
+        expect(card.textContent).not.toContain('Stop old URL');
+    });
+
+    it('shows no old URL line for a trigger without one', () => {
+        const { fixture } = render(true, [twilioChannel({ ...TRIGGER, legacy_url: null, legacy_path_route: false })]);
+
+        expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('Old URL still active');
+    });
+
+    it('shows the stream URL on the server host, without the trigger path', () => {
+        const twilio = twilioChannel({ ...TRIGGER, legacy_url: null });
+        const { fixture } = render(true, [twilio]);
+        const streamUrl = (fixture.nativeElement as HTMLElement).querySelector('.channel-card__stream-url code')!;
+
+        expect(streamUrl.textContent?.trim()).toBe(`wss://epicstaff.example.com/voice/${twilio.token}/stream`);
+    });
+});
 
 describe('VoiceSettingsSectionComponent "View Details"', () => {
     it('puts the ⋮ button before Edit and Delete', () => {

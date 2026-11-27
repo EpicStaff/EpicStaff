@@ -5,8 +5,9 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormBuilder, FormGroup, ReactiveFormsModule } from '@angular/forms';
 import { EnterSubmitDirective } from '@shared/directives';
 import { WebhookTriggerModel } from '@shared/models';
-import { extractHttpErrorMessage, isClientError } from '@shared/utils';
+import { extractHttpErrorMessage, isClientError, showTelegramRegistrationWarning } from '@shared/utils';
 
+import { ToastService } from '../../../services/notifications';
 import { WebhookTriggerService } from '../../services/webhook-trigger/webhook-trigger.service';
 import { ButtonComponent } from '../buttons';
 import { ErrorBannerComponent } from '../error-banner/error-banner.component';
@@ -35,6 +36,7 @@ export class WebhookTriggerDialogComponent implements OnInit {
     private fb = inject(FormBuilder);
     private dialogRef = inject(DialogRef<WebhookTriggerModel | null>);
     private service = inject(WebhookTriggerService);
+    private toastService = inject(ToastService);
     private destroyRef = inject(DestroyRef);
 
     data: WebhookTriggerDialogData = inject(DIALOG_DATA);
@@ -72,7 +74,10 @@ export class WebhookTriggerDialogComponent implements OnInit {
         const request$ = trigger.id ? this.service.update(trigger.id, trigger) : this.service.create(trigger);
 
         request$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
-            next: (saved) => this.dialogRef.close(saved),
+            next: (saved) => {
+                showTelegramRegistrationWarning(this.toastService, saved);
+                this.dialogRef.close(saved);
+            },
             error: (err: HttpErrorResponse) => {
                 const fallback = 'Failed to save webhook trigger.';
                 this.errorMessage.set(isClientError(err) ? extractHttpErrorMessage(err, fallback) : fallback);

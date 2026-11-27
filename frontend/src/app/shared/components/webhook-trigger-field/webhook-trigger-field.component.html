@@ -22,6 +22,10 @@
     @if (selectedExistingTrigger()?.live_url) {
         <p class="wt-hint">Live URL: {{ selectedExistingTrigger()!.live_url }}</p>
     }
+    <!-- Shown only: the trigger is managed under Settings > Webhook Triggers, where its old URL can be stopped. -->
+    @if (selectedExistingTrigger(); as trigger) {
+        <app-webhook-legacy-url [trigger]="trigger" />
+    }
 } @else {
     <form
         [formGroup]="form"

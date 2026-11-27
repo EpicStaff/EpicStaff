@@ -22,9 +22,15 @@ import {
     TwilioPhoneNumber,
     WebhookTriggerService,
 } from '@shared/services';
-import { extractHttpErrorMessage, isClientError, trackPickedSecrets } from '@shared/utils';
+import {
+    extractHttpErrorMessage,
+    isClientError,
+    showTelegramRegistrationWarning,
+    trackPickedSecrets,
+} from '@shared/utils';
 import { map, Observable, of, switchMap, tap } from 'rxjs';
 
+import { ToastService } from '../../../../../services/notifications';
 import { AgentDefinition } from '../../../../agent-definitions/models/agent-definition.model';
 import { AgentDefinitionsApiService } from '../../../../agent-definitions/services/agent-definitions-api.service';
 
@@ -57,6 +63,7 @@ export class AddEditChannelDialogComponent implements OnInit {
     private agentDefinitionsApi = inject(AgentDefinitionsApiService);
     private webhookTriggerService = inject(WebhookTriggerService);
     private secretsStorageService = inject(SecretsStorageService);
+    private toastService = inject(ToastService);
     private destroyRef = inject(DestroyRef);
 
     data: AddEditChannelDialogData = inject(DIALOG_DATA);
@@ -303,7 +310,9 @@ export class AddEditChannelDialogComponent implements OnInit {
         }
         const existingId = value.id ?? this.createdTriggerId();
         return existingId
-            ? this.webhookTriggerService.update(existingId, { ...value, id: existingId })
+            ? this.webhookTriggerService
+                  .update(existingId, { ...value, id: existingId })
+                  .pipe(tap((saved) => showTelegramRegistrationWarning(this.toastService, saved)))
             : this.webhookTriggerService.create(value);
     }
 

@@ -23,6 +23,9 @@ import {
     ConfirmationDialogService,
     FetchErrorStateComponent,
     LoadingSpinnerComponent,
+    WebhookLegacyUrlComponent,
+    WebhookLegacyUrlStopCheck,
+    WebhookLegacyUrlStopDecision,
     WebhookTriggerDialogComponent,
     WebhookTriggerDialogData,
 } from '@shared/components';
@@ -30,13 +33,20 @@ import { HasPermissionDirective } from '@shared/directives';
 import { ActionCode, ResourceCode, WebhookTriggerModel, webhookTriggerName } from '@shared/models';
 import { WebhookTriggerService } from '@shared/services';
 import { movedToRecycleBinMessage, takeQueryParams } from '@shared/utils';
-import { finalize } from 'rxjs';
+import { finalize, map } from 'rxjs';
 
 import { LoadingState } from '../../../../core/enums/loading-state.enum';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
 import { RecycleBinSettingsService } from '../../../../services/recycle-bin';
-import { WebhookTriggerEditPermissionService } from '../../services/webhook-trigger-edit-permission.service';
+import {
+    WebhookTriggerEditDecision,
+    WebhookTriggerEditPermissionService,
+} from '../../services/webhook-trigger-edit-permission.service';
+
+/** Why a pressed "Stop old URL" goes no further, as the read-only Edit dialog explains it for an edit. */
+const STOP_LEGACY_URL_NEEDS_FLOWS_USE_MESSAGE =
+    "You can't stop the old URL because flows use this trigger and you don't have the Use permission on flows.";
 
 @Component({
     selector: 'app-webhook-triggers-section',
@@ -51,6 +61,7 @@ import { WebhookTriggerEditPermissionService } from '../../services/webhook-trig
         CdkMenu,
         CdkMenuItem,
         MatTooltip,
+        WebhookLegacyUrlComponent,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -78,6 +89,19 @@ export class WebhookTriggersSectionComponent implements OnInit {
     protected readonly isEditCheckPending = signal(false);
 
     displayedTriggers = computed(() => this.triggers().map((t) => ({ ...t, name: webhookTriggerName(t) })));
+    /**
+     * Shows "Stop old URL" to a user who may update webhook triggers, as the Edit button is shown. Like Edit, the
+     * press then checks the flows using the trigger (`legacyUrlStopCheck`): the backend also wants Flows:Use for them.
+     */
+    protected readonly canUpdateTriggers = computed(() =>
+        this.permissions.can(ResourceCode.Webhooks, ActionCode.Update)
+    );
+    /**
+     * The decision a pressed Edit gets, applied to "Stop old URL": where Edit opens read-only, the stop is refused
+     * with the reason instead of asking for a confirmation that the backend would answer with a 403.
+     */
+    protected readonly legacyUrlStopCheck: WebhookLegacyUrlStopCheck = (triggerId) =>
+        this.editPermission.decideEdit(triggerId).pipe(map((decision) => this.toStopDecision(decision)));
 
     // Below the ⋮ button, right edges aligned; flips above when there is no room.
     protected readonly menuPositions: ConnectedPosition[] = [
@@ -186,6 +210,25 @@ export class WebhookTriggersSectionComponent implements OnInit {
         event.stopPropagation();
         menuTrigger.close();
         menuTriggerButton.focus();
+    }
+
+    /** Shows the stopped trigger at once; the service's change notice then reloads the list as for any edit. */
+    protected onLegacyUrlStopped(updated: WebhookTriggerModel): void {
+        this.triggers.update((list) => list.map((trigger) => (trigger.id === updated.id ? updated : trigger)));
+    }
+
+    private toStopDecision(decision: WebhookTriggerEditDecision): WebhookLegacyUrlStopDecision {
+        switch (decision) {
+            case 'edit':
+                return { allowed: true };
+            case 'view':
+                return { allowed: false, reason: STOP_LEGACY_URL_NEEDS_FLOWS_USE_MESSAGE };
+            case 'gone':
+                this.refresh();
+                return { allowed: false, reason: null };
+            case 'explained':
+                return { allowed: false, reason: null };
+        }
     }
 
     onDelete(trigger: WebhookTriggerModel): void {

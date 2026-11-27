@@ -12,7 +12,12 @@ import {
 } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
-import { ConfirmationDialogService, ConfirmationResult, JsonEditorComponent } from '@shared/components';
+import {
+    ConfirmationDialogService,
+    ConfirmationResult,
+    JsonEditorComponent,
+    WebhookLegacyUrlComponent,
+} from '@shared/components';
 import { ActionCode, NodeType, WebhookTriggerModel } from '@shared/models';
 import { SecretsStorageService } from '@shared/services';
 import { of } from 'rxjs';
@@ -268,6 +273,8 @@ describe('TelegramTriggerNodePanelComponent template', () => {
     ): ComponentFixture<TelegramTriggerNodePanelComponent> {
         TestBed.configureTestingModule({
             providers: [
+                // For the old-URL line's trigger service; nothing here sends a request.
+                provideHttpClient(),
                 { provide: FLOW_EDITOR_PREVIEW, useValue: false },
                 {
                     provide: PermissionsService,
@@ -289,7 +296,10 @@ describe('TelegramTriggerNodePanelComponent template', () => {
             ],
         });
         TestBed.overrideComponent(TelegramTriggerNodePanelComponent, {
-            set: { imports: [TelegramWebhookRegistrationStubComponent], schemas: [NO_ERRORS_SCHEMA] },
+            set: {
+                imports: [TelegramWebhookRegistrationStubComponent, WebhookLegacyUrlComponent],
+                schemas: [NO_ERRORS_SCHEMA],
+            },
         });
         const node = registrationNode();
         TestBed.inject(SavedFlowStateService).setSavedFlow({ nodes: [node], connections: [] });
@@ -424,6 +434,56 @@ describe('TelegramTriggerNodePanelComponent template', () => {
             resolveTrigger(fixture, trigger({ provider_type: 'direct', live_url: DIRECT_URL }));
 
             expect(statusText(fixture)?.toLowerCase()).not.toContain('tunnel');
+            fixture.destroy();
+        });
+
+        it.each<[string, Partial<WebhookTriggerModel>]>([
+            ['an ngrok', {}],
+            ['a direct', { provider_type: 'direct' }],
+        ])(
+            'shows the old URL that %s trigger still answers on, with no Stop button: it is managed in Settings',
+            (_, overrides) => {
+                const oldUrl = 'https://epicstaff.example.com/webhooks/bot';
+                const fixture = render(signal(true));
+
+                resolveTrigger(
+                    fixture,
+                    trigger({
+                        live_url: 'https://epicstaff.example.com/webhooks/0123456789abcdef0123456789abcdef/bot',
+                        legacy_url: oldUrl,
+                        legacy_path_route: true,
+                        ...overrides,
+                    })
+                );
+
+                const status = statusText(fixture);
+                expect(status).toContain('Old URL still active');
+                expect(status).toContain(oldUrl);
+                expect(status).not.toContain('Stop old URL');
+                fixture.destroy();
+            }
+        );
+
+        it('says the old URL is still active while the tunnel is down and its address is unknown', () => {
+            const fixture = render(signal(true));
+
+            resolveTrigger(fixture, trigger({ live_url: null, legacy_url: null, legacy_path_route: true }));
+
+            const status = statusText(fixture);
+            expect(status).toContain('Old URL still active');
+            expect(status).toContain('The address is not available right now.');
+            fixture.destroy();
+        });
+
+        it('shows no old URL line for a trigger without an old URL', () => {
+            const fixture = render(signal(true));
+
+            resolveTrigger(
+                fixture,
+                trigger({ provider_type: 'direct', live_url: DIRECT_URL, legacy_url: null, legacy_path_route: false })
+            );
+
+            expect(statusText(fixture)).toBe(`Webhook URL ready ${DIRECT_URL}`);
             fixture.destroy();
         });
     });

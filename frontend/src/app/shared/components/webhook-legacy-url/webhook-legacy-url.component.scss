@@ -1,0 +1,57 @@
+// The line is the flex child of the host's layout: a trigger without an old URL adds no gap there.
+:host {
+    display: contents;
+}
+
+.legacy-url {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+
+    &__header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+    }
+
+    &__label {
+        font-size: var(--text-body-small-large-size);
+        font-weight: var(--text-body-small-large-weight);
+        line-height: var(--text-body-small-large-line-height);
+        color: var(--color-warning);
+    }
+
+    &__value-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    &__value {
+        flex: 1;
+        min-width: 0;
+        font-size: var(--text-body-small-size);
+        font-weight: var(--text-body-small-weight);
+        line-height: var(--text-body-small-line-height);
+        color: var(--color-text-secondary);
+        word-break: break-all;
+    }
+
+    &__note {
+        margin: 0;
+        font-size: var(--text-body-small-size);
+        font-weight: var(--text-body-small-weight);
+        line-height: var(--text-body-small-line-height);
+        color: var(--color-text-secondary);
+    }
+
+    &__error {
+        margin: 0;
+        font-size: var(--text-body-small-size);
+        font-weight: var(--text-body-small-weight);
+        line-height: var(--text-body-small-line-height);
+        color: var(--color-error);
+        word-break: break-word;
+    }
+}

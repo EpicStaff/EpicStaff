@@ -1,0 +1,39 @@
+@if (isOldRouteActive()) {
+    <div class="legacy-url">
+        <div class="legacy-url__header">
+            <span class="legacy-url__label">Old URL still active</span>
+            @if (canStop()) {
+                <!-- ariaDisabled, not disabled: the focused button keeps the focus while the stop is answered. -->
+                <app-button
+                    type="outline-danger"
+                    mod="small"
+                    [ariaDisabled]="isStopping()"
+                    (click)="stop()"
+                >
+                    Stop old URL
+                </app-button>
+            }
+        </div>
+        @if (legacyUrl(); as url) {
+            <div class="legacy-url__value-row">
+                <span class="legacy-url__value">{{ url }}</span>
+                @if (copyable()) {
+                    <app-copy-button
+                        [text]="url"
+                        ariaLabel="Copy old URL"
+                    />
+                }
+            </div>
+        } @else {
+            <p class="legacy-url__note">The address is not available right now.</p>
+        }
+        @if (errorMessage(); as message) {
+            <p
+                class="legacy-url__error"
+                role="alert"
+            >
+                {{ message }}
+            </p>
+        }
+    </div>
+}

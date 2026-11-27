@@ -25,6 +25,7 @@ import {
     SelectComponent,
     SelectItem,
     ValidationErrorsComponent,
+    WebhookLegacyUrlComponent,
     WebhookTriggerSelectComponent,
 } from '@shared/components';
 import { ActionCode, NodeType, ResourceCode, WebhookTriggerModel, WebhookTriggerWrite } from '@shared/models';
@@ -84,6 +85,7 @@ export const INSERT_EXAMPLE_NO_FIELDS_REASON = 'Select fields first';
         RunTestPayloadButtonComponent,
         MissingReferenceNoteComponent,
         DiffFieldMarkComponent,
+        WebhookLegacyUrlComponent,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -108,6 +110,14 @@ export class TelegramTriggerNodePanelComponent extends BaseSidePanel<TelegramTri
     selectedFields = signal<DisplayedTelegramField[]>([]);
     /** The picked trigger as the select resolved it: null with none, or with one in the recycle bin. */
     private readonly resolvedTrigger = signal<WebhookTriggerModel | null>(null);
+    /**
+     * The picked trigger while its old URL still answers (Telegram may still deliver there), else null; also while
+     * the address is unknown (no base URL), which the old URL line says.
+     */
+    protected readonly legacyUrlTrigger = computed(() => {
+        const trigger = this.resolvedTrigger();
+        return trigger?.legacy_path_route ? trigger : null;
+    });
 
     /** No status without a live trigger: "not connected" would blame the tunnel for a missing or binned one. */
     webhookStatusDisplay = computed<WebhookStatus | null>(() => {
@@ -143,6 +153,16 @@ export class TelegramTriggerNodePanelComponent extends BaseSidePanel<TelegramTri
     protected readonly savedBotKeySecretId = computed(
         () => this.savedNode()?.data.telegram_bot_api_key_secret_id ?? null
     );
+    /**
+     * The old URL of the saved webhook trigger while it is still served. Only when the picked trigger is the saved
+     * one: the registration check compares against the saved trigger, not an unsaved pick.
+     */
+    protected readonly savedTriggerLegacyUrl = computed<string | null>(() => {
+        const trigger = this.resolvedTrigger();
+        const savedTriggerId = toWebhookTriggerId(this.savedNode()?.data.webhook_trigger ?? null);
+        if (trigger?.id == null || trigger.id !== savedTriggerId) return null;
+        return trigger.legacy_url ?? null;
+    });
 
     /** The Telegram registration check reads the saved node, so flag edits it cannot reflect yet. */
     protected readonly hasUnsavedConnectionChanges = computed(() => {

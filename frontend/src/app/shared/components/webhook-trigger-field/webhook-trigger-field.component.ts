@@ -35,6 +35,7 @@ import { WebhookTriggerService } from '../../services/webhook-trigger/webhook-tr
 import { BinnedSecretNoteComponent } from '../binned-secret-note/binned-secret-note.component';
 import { CustomInputComponent } from '../form-input/form-input.component';
 import { SelectComponent, SelectItem } from '../select/select.component';
+import { WebhookLegacyUrlComponent } from '../webhook-legacy-url/webhook-legacy-url.component';
 
 export const WEBHOOK_NAME_PATTERN = /^[A-Za-z0-9\-._~/]*$/;
 
@@ -59,7 +60,13 @@ type Mode = 'existing' | 'new';
 
 @Component({
     selector: 'app-webhook-trigger-field',
-    imports: [BinnedSecretNoteComponent, ReactiveFormsModule, CustomInputComponent, SelectComponent],
+    imports: [
+        BinnedSecretNoteComponent,
+        ReactiveFormsModule,
+        CustomInputComponent,
+        SelectComponent,
+        WebhookLegacyUrlComponent,
+    ],
     templateUrl: './webhook-trigger-field.component.html',
     styleUrls: ['./webhook-trigger-field.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,

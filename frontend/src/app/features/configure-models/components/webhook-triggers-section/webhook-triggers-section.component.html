@@ -119,6 +119,13 @@
                             </div>
                         </div>
                     }
+                    <app-webhook-legacy-url
+                        [trigger]="trigger"
+                        [canStop]="canUpdateTriggers()"
+                        [stopCheck]="legacyUrlStopCheck"
+                        [focusAfterStop]="menuTriggerButton"
+                        (stopped)="onLegacyUrlStopped($event)"
+                    />
                 </div>
             }
         </div>

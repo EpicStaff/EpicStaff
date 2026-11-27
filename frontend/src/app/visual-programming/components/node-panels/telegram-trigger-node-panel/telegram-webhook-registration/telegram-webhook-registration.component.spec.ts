@@ -24,6 +24,14 @@ const MATCH_SUMMARY = 'Telegram is delivering to this trigger.';
 const GENERIC_REGISTER_ERROR = "Couldn't register the webhook. Press Check to see the current status, then try again.";
 const BOT_KEY_REJECTED_TEXT = 'Telegram rejected this bot key. Check the secret selected as the bot key on this node.';
 const BOT_KEY_REJECTED_BODY = { status_code: 422, code: 'telegram_bot_key_rejected', message: 'raw server text' };
+// An upgraded trigger's old URL, as `legacy_url` gives it (no trailing slash) and as Telegram reports it (with one).
+const LEGACY_URL = 'https://this-tunnel.ngrok.app/webhooks/this-path';
+const OTHER_TRIGGER_LEGACY_URL = 'https://other-tunnel.ngrok.app/webhooks/other-path';
+const LEGACY_REGISTRATION_TEXT =
+    "This bot is registered at this trigger's old URL. It keeps receiving messages while the old URL is active.";
+const LEGACY_REGISTER_SENTENCE = 'Press Register to move it to the new URL.';
+const MISMATCH_TEXT =
+    'This bot key is registered to a different URL. Telegram delivers messages only to the last registered URL, so this trigger will not receive messages.';
 const TAKEOVER_HINT =
     'Telegram keeps only one webhook per bot key. Press Register to point it at this trigger instead (the other URL will stop receiving messages).';
 
@@ -77,6 +85,7 @@ function setup(
         botKeySecretId: number | null;
         hasUnsavedConnectionChanges?: boolean;
         readonly?: boolean;
+        legacyUrl?: string | null;
     },
     response: () => Observable<TelegramWebhookInfo> = () => of(webhookInfo()),
     registerResponse: () => Observable<TelegramWebhookInfo> = () => of(webhookInfo())
@@ -94,6 +103,7 @@ function setup(
     fixture.componentRef.setInput('botKeySecretId', inputs.botKeySecretId);
     fixture.componentRef.setInput('hasUnsavedConnectionChanges', inputs.hasUnsavedConnectionChanges ?? false);
     fixture.componentRef.setInput('readonly', inputs.readonly ?? false);
+    fixture.componentRef.setInput('legacyUrl', inputs.legacyUrl ?? null);
     fixture.detectChanges();
     const normalized = (selector: string) => (): string =>
         query(fixture, selector)?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
@@ -398,6 +408,61 @@ describe('TelegramWebhookRegistrationComponent', () => {
 
         expect(text()).toContain('This status reflects the last saved configuration');
         fixture.destroy();
+    });
+
+    describe('bot registered at the old URL', () => {
+        it.each([
+            ['with the trailing slash Telegram adds', `${LEGACY_URL}/`],
+            ['without a trailing slash', LEGACY_URL],
+        ])('says the bot still receives messages and offers Register, registered %s', (_label, registeredUrl) => {
+            const { fixture, text, announcement } = setup(
+                { backendId: 12, botKeySecretId: 5, legacyUrl: LEGACY_URL },
+                () => of(webhookInfo({ registered_url: registeredUrl, is_match: false }))
+            );
+
+            expect(text()).toContain(`${LEGACY_REGISTRATION_TEXT} ${LEGACY_REGISTER_SENTENCE}`);
+            expect(text()).not.toContain('will not receive messages');
+            expect(text()).not.toContain(TAKEOVER_HINT);
+            expect(registerButton(fixture)?.disabled).toBe(false);
+            expect(query(fixture, '.telegram-registration__expected-url')?.textContent?.trim()).toBe(EXPECTED_URL);
+            expect(announcement()).toBe("This bot is registered at this trigger's old URL.");
+            fixture.destroy();
+        });
+
+        it('tells a user who cannot change the flow only that the bot still receives messages', () => {
+            const { fixture, text } = setup(
+                { backendId: 12, botKeySecretId: 5, legacyUrl: LEGACY_URL, readonly: true },
+                () => of(webhookInfo({ registered_url: `${LEGACY_URL}/`, is_match: false }))
+            );
+
+            expect(text()).toContain(LEGACY_REGISTRATION_TEXT);
+            expect(text()).not.toContain('Press Register');
+            expect(registerButton(fixture)).toBeNull();
+            fixture.destroy();
+        });
+
+        it('keeps the different-URL warning for a URL that is neither this trigger URL nor its old one', () => {
+            const { fixture, text } = setup({ backendId: 12, botKeySecretId: 5, legacyUrl: LEGACY_URL }, () =>
+                of(webhookInfo({ registered_url: `${OTHER_TRIGGER_LEGACY_URL}/`, is_match: false }))
+            );
+
+            expect(text()).toContain(MISMATCH_TEXT);
+            expect(text()).toContain(TAKEOVER_HINT);
+            expect(text()).not.toContain("this trigger's old URL");
+            expect(registerButton(fixture)?.disabled).toBe(false);
+            fixture.destroy();
+        });
+
+        // Without a served old URL, an old-form registered URL is just a different URL.
+        it('keeps the different-URL warning for an old-form URL when the trigger has no old URL', () => {
+            const { fixture, text } = setup({ backendId: 12, botKeySecretId: 5, legacyUrl: null }, () =>
+                of(webhookInfo({ registered_url: `${LEGACY_URL}/`, is_match: false }))
+            );
+
+            expect(text()).toContain(MISMATCH_TEXT);
+            expect(text()).not.toContain("this trigger's old URL");
+            fixture.destroy();
+        });
     });
 
     describe('live region', () => {

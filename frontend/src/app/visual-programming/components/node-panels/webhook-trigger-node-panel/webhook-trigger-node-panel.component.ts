@@ -5,6 +5,7 @@ import {
     Component,
     computed,
     effect,
+    ElementRef,
     inject,
     input,
     signal,
@@ -21,9 +22,11 @@ import {
     ExecutionTimeoutFormField,
     HintMessageComponent,
     ValidationErrorsComponent,
+    WebhookLegacyUrlComponent,
+    WebhookLegacyUrlFocusTarget,
     WebhookTriggerSelectComponent,
 } from '@shared/components';
-import { ResourceCode, toSecretIds, WebhookTriggerModel } from '@shared/models';
+import { ActionCode, ResourceCode, toSecretIds, WebhookTriggerModel } from '@shared/models';
 import { ExecutionTimeoutLimitsStorageService, SecretsStorageService } from '@shared/services';
 import { codeSuggestionKeyLabel, SECRET_CODE_NEEDS_USE_MESSAGE } from '@shared/utils';
 
@@ -87,6 +90,7 @@ export const RUN_PYTHON_CODE_LABEL = 'Run python code';
         CodeDiffViewComponent,
         HintMessageComponent,
         StorageGrantsFieldComponent,
+        WebhookLegacyUrlComponent,
     ],
     templateUrl: 'webhook-trigger-node-panel.component.html',
     styleUrls: ['webhook-trigger-node-panel.component.scss'],
@@ -108,6 +112,7 @@ export class WebhookTriggerNodePanelComponent extends BaseSidePanel<WebhookTrigg
     /** Rendered by the panel shell in its header. */
     public readonly headerActionsTemplate = viewChild<TemplateRef<unknown>>('headerActionsTpl');
     private readonly triggerSelect = viewChild(WebhookTriggerSelectComponent);
+    private readonly copyUrlButton = viewChild<ElementRef<HTMLButtonElement>>('copyUrlButton');
 
     public readonly isFormCollapsed = signal<boolean>(false);
     protected readonly expandedPane = signal<WebhookExpandedPane>('code');
@@ -225,6 +230,25 @@ export class WebhookTriggerNodePanelComponent extends BaseSidePanel<WebhookTrigg
         const t = this.selectedTrigger();
         return !!t && !t.live_url;
     });
+    /**
+     * Stopping the trigger's old URL changes the trigger: Webhooks:Update, and, as it decides whether this node gets
+     * deliveries, a trigger node the user may change (Flows:Update and Flows:Use, outside a preview; the backend
+     * requires Flows:Use for a trigger with nodes attached). A storage grant lock does not count: it concerns the
+     * node's file access, not its trigger.
+     */
+    protected readonly canStopLegacyUrl = computed(
+        () =>
+            this.flowReadOnly.canEditTriggerNodes() &&
+            this.permissionsService.can(ResourceCode.Webhooks, ActionCode.Update)
+    );
+    /** Takes the focus after a stop: the copy button of the trigger URL, else the trigger field. */
+    protected readonly legacyUrlFocusTarget: WebhookLegacyUrlFocusTarget = {
+        focus: () => {
+            const copyButton = this.copyUrlButton();
+            if (copyButton) copyButton.nativeElement.focus();
+            else this.triggerSelect()?.focus();
+        },
+    };
 
     constructor() {
         super();
@@ -241,6 +265,12 @@ export class WebhookTriggerNodePanelComponent extends BaseSidePanel<WebhookTrigg
 
     onTriggerResolved(trigger: WebhookTriggerModel | null): void {
         this.selectedTrigger.set(trigger);
+    }
+
+    /** A stop answered after another trigger was picked is not shown: it would replace the new pick. */
+    protected onLegacyUrlStopped(stopped: WebhookTriggerModel): void {
+        if (stopped.id !== this.selectedTrigger()?.id) return;
+        this.selectedTrigger.set(stopped);
     }
 
     // Fixed to the accent purple regardless of the node's own (green) identity color --

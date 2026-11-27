@@ -17,7 +17,7 @@ import { of, Subject } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ConfigService } from '../../../../services/config';
-import { ToastService } from '../../../../services/notifications';
+import { ToastComponent, ToastService } from '../../../../services/notifications';
 import { RecycleBinSettingsService } from '../../../../services/recycle-bin';
 import { WebhookTriggersSectionComponent } from './webhook-triggers-section.component';
 
@@ -420,6 +420,324 @@ describe('WebhookTriggersSectionComponent "Edit"', () => {
 
         expectEditDialogOpened(open, triggerWithoutId);
         httpMock.expectNone(() => true);
+    });
+});
+
+describe('WebhookTriggersSectionComponent old URL', () => {
+    const LIST_URL = '/api/webhook-triggers/';
+    const STOP_URL = '/api/webhook-triggers/7/stop-legacy-url/';
+    const OLD_URL = 'https://epicstaff.example.com/webhooks/invoices';
+    const UPGRADED_TRIGGER: WebhookTriggerModel = {
+        id: 7,
+        path: 'invoices',
+        provider_type: 'direct',
+        ngrok_config: null,
+        live_url: 'https://epicstaff.example.com/webhooks/0123456789abcdef0123456789abcdef/invoices',
+        legacy_url: OLD_URL,
+        legacy_path_route: true,
+        auth: { kind: 'webhook', secret_tail: 'a1b2', secret_id: 3 },
+    };
+    const STOPPED_TRIGGER: WebhookTriggerModel = { ...UPGRADED_TRIGGER, legacy_url: null, legacy_path_route: false };
+    const TELEGRAM_REGISTRATION_WARNING =
+        'Stopping the old URL was saved, but re-registering it with Telegram failed for one or more nodes and will ' +
+        'need to be retried: node 12: Telegram answered 401 Unauthorized.';
+
+    let fixture: ComponentFixture<WebhookTriggersSectionComponent>;
+    let httpMock: HttpTestingController;
+    let overlay: HTMLElement;
+    let toasts: ComponentFixture<ToastComponent>;
+
+    function open(triggers: WebhookTriggerModel[], canUpdate = true, canUseFlows = true): void {
+        TestBed.configureTestingModule({
+            providers: [
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                provideRouter([]),
+                { provide: ConfigService, useValue: { apiUrl: '/api/' } as unknown as ConfigService },
+                { provide: RecycleBinSettingsService, useValue: { retentionDays: signal(7) } },
+                {
+                    provide: PermissionsService,
+                    useValue: {
+                        can: (resource: ResourceCode, action: ActionCode) => {
+                            if (resource === ResourceCode.Webhooks && action === ActionCode.Update) return canUpdate;
+                            if (resource === ResourceCode.Flows && action === ActionCode.Use) return canUseFlows;
+                            return true;
+                        },
+                    },
+                },
+            ],
+        });
+        httpMock = TestBed.inject(HttpTestingController);
+        overlay = TestBed.inject(OverlayContainer).getContainerElement();
+        fixture = TestBed.createComponent(WebhookTriggersSectionComponent);
+        toasts = TestBed.createComponent(ToastComponent);
+        fixture.detectChanges();
+        toasts.detectChanges();
+        httpMock.expectOne(LIST_URL).flush({ results: triggers });
+        fixture.detectChanges();
+    }
+
+    /** The warning toasts on screen, as the app shell's toast area shows them. */
+    function warningToasts(): string[] {
+        toasts.detectChanges();
+        const toastArea = toasts.nativeElement as HTMLElement;
+        return Array.from(toastArea.querySelectorAll('.toast-item.warning .toast-message'), (message) =>
+            (message.textContent ?? '').trim()
+        );
+    }
+
+    afterEach(() => httpMock.verify());
+
+    function host(): HTMLElement {
+        return fixture.nativeElement as HTMLElement;
+    }
+
+    function oldUrlLine(): HTMLElement | null {
+        return host().querySelector('.legacy-url');
+    }
+
+    function stopButton(): HTMLButtonElement | null {
+        return (
+            Array.from(host().querySelectorAll<HTMLButtonElement>('button')).find(
+                (button) => button.textContent?.trim() === 'Stop old URL'
+            ) ?? null
+        );
+    }
+
+    function pressStop(): void {
+        stopButton()!.click();
+        fixture.detectChanges();
+    }
+
+    function answerConfirmation(choice: 'confirm' | 'cancel'): void {
+        overlay.querySelector<HTMLButtonElement>(`.${choice}-button`)!.click();
+        fixture.detectChanges();
+    }
+
+    it('shows the old URL of an upgraded trigger under its live URL, and nothing for a trigger without one', () => {
+        open([UPGRADED_TRIGGER, { ...STOPPED_TRIGGER, id: 8, path: 'orders' }]);
+
+        const cards = host().querySelectorAll('.trigger-card');
+        expect(cards[0].textContent).toContain('Old URL still active');
+        expect(cards[0].textContent).toContain(OLD_URL);
+        expect(cards[1].textContent).not.toContain('Old URL still active');
+        expect(cards[1].textContent).not.toContain('Stop old URL');
+    });
+
+    it('asks first, then stops the old URL and drops the line', () => {
+        open([UPGRADED_TRIGGER]);
+
+        pressStop();
+        expect(overlay.textContent).toContain('Stop old URL?');
+        expect(overlay.textContent).toContain('Senders still using the old URL will get 404. This cannot be undone.');
+        answerConfirmation('confirm');
+
+        const request = httpMock.expectOne(STOP_URL);
+        expect(request.request.method).toBe('POST');
+        expect(request.request.body).toBeNull();
+        request.flush(STOPPED_TRIGGER);
+        fixture.detectChanges();
+
+        expect(oldUrlLine()).toBeNull();
+        // The list reloads after the change, as after any edit; the server still answers without the old URL.
+        httpMock.expectOne(LIST_URL).flush({ results: [STOPPED_TRIGGER] });
+        fixture.detectChanges();
+        expect(oldUrlLine()).toBeNull();
+        expect(host().textContent).toContain(STOPPED_TRIGGER.live_url);
+    });
+
+    it.each<[string, WebhookTriggerModel, string[]]>([
+        [
+            'warns with the server text when moving the Telegram bot to the new URL failed',
+            {
+                ...STOPPED_TRIGGER,
+                auth: { kind: 'telegram', secret_tail: 'a1b2', secret_id: 3 },
+                telegram_registration_warning: TELEGRAM_REGISTRATION_WARNING,
+            },
+            [TELEGRAM_REGISTRATION_WARNING],
+        ],
+        ['shows no warning when there was nothing to move or it worked', STOPPED_TRIGGER, []],
+    ])('%s, and drops the old URL line either way', (_case, answer, expectedWarnings) => {
+        open([{ ...UPGRADED_TRIGGER, auth: answer.auth }]);
+
+        pressStop();
+        answerConfirmation('confirm');
+        httpMock.expectOne(STOP_URL).flush(answer);
+        fixture.detectChanges();
+        expect(oldUrlLine()).toBeNull();
+        // The list reloads after the change; the warning is shown once for the one request, not again on reload.
+        httpMock.expectOne(LIST_URL).flush({ results: [STOPPED_TRIGGER] });
+        fixture.detectChanges();
+
+        expect(warningToasts()).toEqual(expectedWarnings);
+        expect(oldUrlLine()).toBeNull();
+    });
+
+    it.each<[string, WebhookTriggerModel['auth'], string]>([
+        [
+            'a Telegram trigger',
+            { kind: 'telegram', secret_tail: 'a1b2', secret_id: 3 },
+            'Senders still using the old URL will get 404. Telegram bots on this trigger, if any, are registered again at the new URL. This cannot be undone.',
+        ],
+        [
+            // A trigger without auth may have Telegram nodes, which the backend moves to the new URL as well.
+            'a trigger without auth',
+            null,
+            'Senders still using the old URL will get 404. Telegram bots on this trigger, if any, are registered again at the new URL. This cannot be undone.',
+        ],
+        [
+            'a plain webhook trigger',
+            { kind: 'webhook', secret_tail: 'a1b2', secret_id: 3 },
+            'Senders still using the old URL will get 404. This cannot be undone.',
+        ],
+        [
+            'a Twilio trigger',
+            { kind: 'twilio', secret_tail: 'a1b2', secret_id: 3 },
+            'Senders still using the old URL will get 404. This cannot be undone.',
+        ],
+    ])('asks with the confirmation text for %s', (_label, auth, message) => {
+        open([{ ...UPGRADED_TRIGGER, auth }]);
+
+        pressStop();
+
+        // The plain text is not a prefix of the Telegram one, so each case pins its own sentence list.
+        const shown = overlay.textContent?.replace(/\s+/g, ' ') ?? '';
+        expect(shown).toContain(message);
+        if (!message.includes('Telegram')) expect(shown).not.toContain('Telegram');
+        answerConfirmation('cancel');
+    });
+
+    it('confirms the stop with a success message and leaves the focus on the card, not on the page', () => {
+        open([UPGRADED_TRIGGER]);
+        document.body.appendChild(fixture.nativeElement);
+
+        stopButton()!.focus();
+        pressStop();
+        answerConfirmation('confirm');
+        httpMock.expectOne(STOP_URL).flush(STOPPED_TRIGGER);
+        // The answer arrives outside the zone: render it, then run the app's render pass, which moves the focus.
+        fixture.detectChanges();
+        TestBed.inject(ApplicationRef).tick();
+        httpMock.expectOne(LIST_URL).flush({ results: [STOPPED_TRIGGER] });
+        fixture.detectChanges();
+
+        toasts.detectChanges();
+        const successToasts = Array.from(
+            (toasts.nativeElement as HTMLElement).querySelectorAll('.toast-item.success .toast-message'),
+            (message) => (message.textContent ?? '').trim()
+        );
+        expect(successToasts).toEqual(['Old URL stopped.']);
+        expect(document.activeElement).not.toBe(document.body);
+        expect(document.activeElement?.getAttribute('aria-label')).toBe('More actions');
+        (fixture.nativeElement as HTMLElement).remove();
+    });
+
+    describe('for a user who may update webhook triggers but not use flows', () => {
+        const FLOWS_URL = '/api/webhook-triggers/7/flows/';
+
+        it('explains instead of asking, and sends no stop, when flows use the trigger', () => {
+            open([UPGRADED_TRIGGER], true, false);
+
+            pressStop();
+            httpMock.expectOne(FLOWS_URL).flush({ flow_count: 1, flows: [{ id: 3, name: 'Billing' }] });
+            fixture.detectChanges();
+
+            expect(overlay.textContent).not.toContain('Stop old URL?');
+            httpMock.expectNone(STOP_URL);
+            expect(oldUrlLine()?.querySelector('[role="alert"]')?.textContent?.trim()).toBe(
+                "You can't stop the old URL because flows use this trigger and you don't have the Use permission on flows."
+            );
+            expect(oldUrlLine()?.textContent).toContain(OLD_URL);
+        });
+
+        it('asks and stops as usual when no flow uses the trigger', () => {
+            open([UPGRADED_TRIGGER], true, false);
+
+            pressStop();
+            httpMock.expectOne(FLOWS_URL).flush({ flow_count: 0, flows: [] });
+            // The answer arrives outside the zone; the confirmation renders on the app's render pass.
+            TestBed.inject(ApplicationRef).tick();
+            expect(overlay.textContent).toContain('Stop old URL?');
+            answerConfirmation('confirm');
+
+            httpMock.expectOne(STOP_URL).flush(STOPPED_TRIGGER);
+            fixture.detectChanges();
+            httpMock.expectOne(LIST_URL).flush({ results: [STOPPED_TRIGGER] });
+            fixture.detectChanges();
+            expect(oldUrlLine()).toBeNull();
+        });
+    });
+
+    it('sends nothing when the confirmation is cancelled', () => {
+        open([UPGRADED_TRIGGER]);
+
+        pressStop();
+        answerConfirmation('cancel');
+
+        httpMock.expectNone(STOP_URL);
+        expect(oldUrlLine()?.textContent).toContain(OLD_URL);
+    });
+
+    it('shows the server message and keeps the line when the trigger is gone', () => {
+        open([UPGRADED_TRIGGER]);
+
+        pressStop();
+        answerConfirmation('confirm');
+        httpMock
+            .expectOne(STOP_URL)
+            .flush(
+                { status_code: 404, code: 'not_found', message: 'No WebhookTrigger matches the given query.' },
+                { status: 404, statusText: 'Not Found' }
+            );
+        fixture.detectChanges();
+
+        expect(oldUrlLine()?.textContent).toContain(OLD_URL);
+        expect(host().querySelector('[role="alert"]')?.textContent?.trim()).toBe(
+            'No WebhookTrigger matches the given query.'
+        );
+        expect(stopButton()!.disabled).toBe(false);
+    });
+
+    it('keeps the line and adds no second message for a 403, which the app-wide 403 handling shows', () => {
+        open([UPGRADED_TRIGGER]);
+
+        pressStop();
+        answerConfirmation('confirm');
+        httpMock.expectOne(STOP_URL).flush(
+            {
+                status_code: 403,
+                code: 'trigger_nodes_require_use_permission',
+                message: 'Trigger nodes start flow runs, so editing them requires the Use permission on flows.',
+            },
+            { status: 403, statusText: 'Forbidden' }
+        );
+        fixture.detectChanges();
+
+        expect(oldUrlLine()?.textContent).toContain(OLD_URL);
+        expect(host().querySelector('[role="alert"]')).toBeNull();
+    });
+
+    it('shows the old URL but no Stop button to a user who cannot edit webhook triggers', () => {
+        open([UPGRADED_TRIGGER], false);
+
+        expect(oldUrlLine()?.textContent).toContain(OLD_URL);
+        expect(stopButton()).toBeNull();
+    });
+
+    it('drops the line once a path rename is saved, which ends the old URL', () => {
+        open([UPGRADED_TRIGGER]);
+        const renamed: WebhookTriggerModel = { ...STOPPED_TRIGGER, path: 'invoices-v2' };
+        vi.spyOn(TestBed.inject(Dialog), 'open').mockReturnValue({
+            closed: of(renamed),
+        } as unknown as DialogRef<unknown, unknown>);
+
+        (host().querySelector('[aria-label="Edit invoices"]') as HTMLButtonElement).click();
+        fixture.detectChanges();
+        httpMock.expectOne(LIST_URL).flush({ results: [renamed] });
+        fixture.detectChanges();
+
+        expect(oldUrlLine()).toBeNull();
+        expect(host().querySelector('.trigger-card__name')?.textContent?.trim()).toBe('invoices-v2');
     });
 });
 

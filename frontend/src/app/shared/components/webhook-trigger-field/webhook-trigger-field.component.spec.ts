@@ -480,3 +480,57 @@ describe('WebhookTriggerFieldComponent', () => {
         });
     });
 });
+
+@Component({
+    template: `<app-webhook-trigger-field [formControl]="control" />`,
+    imports: [ReactiveFormsModule, WebhookTriggerFieldComponent],
+})
+class PickExistingHostComponent {
+    readonly control = new FormControl<WebhookTriggerWrite | null>(null);
+}
+
+describe('WebhookTriggerFieldComponent with an existing trigger picked', () => {
+    const OLD_URL = 'https://epicstaff.example.com/webhooks/invoices';
+
+    function renderPicked(trigger: WebhookTriggerModel): ComponentFixture<PickExistingHostComponent> {
+        TestBed.configureTestingModule({
+            providers: [
+                {
+                    provide: WebhookTriggerService,
+                    useValue: { list: () => of([trigger]), changed$: new Subject<void>() },
+                },
+                {
+                    provide: SecretsStorageService,
+                    useValue: { secrets: signal([]), getSecrets: () => of([]), selectItems: () => [] },
+                },
+            ],
+        });
+        const fixture = TestBed.createComponent(PickExistingHostComponent);
+        fixture.componentInstance.control.setValue(trigger.id!);
+        fixture.detectChanges();
+        return fixture;
+    }
+
+    it('shows the old URL the trigger still answers on, under its live URL, with no Stop button', () => {
+        const fixture = renderPicked({
+            ...DIRECT_TRIGGER,
+            live_url: 'https://epicstaff.example.com/webhooks/0123456789abcdef0123456789abcdef/invoices',
+            legacy_url: OLD_URL,
+            legacy_path_route: true,
+        });
+        const host = fixture.nativeElement as HTMLElement;
+
+        expect(host.textContent).toContain(
+            'Live URL: https://epicstaff.example.com/webhooks/0123456789abcdef0123456789abcdef/invoices'
+        );
+        expect(host.textContent).toContain('Old URL still active');
+        expect(host.textContent).toContain(OLD_URL);
+        expect(host.textContent).not.toContain('Stop old URL');
+    });
+
+    it('shows no old URL line for a trigger without one', () => {
+        const fixture = renderPicked({ ...DIRECT_TRIGGER, legacy_url: null, legacy_path_route: false });
+
+        expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('Old URL still active');
+    });
+});

@@ -12,7 +12,10 @@ const LOADED_TRIGGER: WebhookTriggerModel = {
     path: 'orders',
     provider_type: 'direct',
     ngrok_config: null,
-    live_url: 'https://epicstaff.example.com/webhooks/orders',
+    live_url: 'https://epicstaff.example.com/webhooks/0123456789abcdef0123456789abcdef/orders',
+    public_id: '0123456789abcdef0123456789abcdef',
+    legacy_url: 'https://epicstaff.example.com/webhooks/orders',
+    legacy_path_route: true,
     auth: { kind: 'webhook', secret_tail: '…a1b2', secret_id: null },
     created_by: { id: 2, display_name: 'Grace Hopper', avatar_url: null },
     created_at: '2026-09-15T08:00:00Z',
@@ -20,7 +23,18 @@ const LOADED_TRIGGER: WebhookTriggerModel = {
     last_edited_at: '2026-10-01T09:30:00Z',
 };
 
-const READ_ONLY_KEYS = ['id', 'live_url', 'auth', 'created_by', 'created_at', 'last_edited_by', 'last_edited_at'];
+const READ_ONLY_KEYS = [
+    'id',
+    'live_url',
+    'public_id',
+    'legacy_url',
+    'legacy_path_route',
+    'auth',
+    'created_by',
+    'created_at',
+    'last_edited_by',
+    'last_edited_at',
+];
 
 describe('WebhookTriggerService payloads', () => {
     let service: WebhookTriggerService;
@@ -50,6 +64,17 @@ describe('WebhookTriggerService payloads', () => {
             expect(request.request.body).not.toHaveProperty(key);
         }
         request.flush(LOADED_TRIGGER);
+    });
+
+    it('sends none of the read-only fields when a loaded trigger is posted as a new one', () => {
+        service.create({ ...LOADED_TRIGGER, id: undefined, path: 'orders-copy' }).subscribe();
+
+        const request = httpMock.expectOne('/api/webhook-triggers/');
+        expect(request.request.method).toBe('POST');
+        for (const key of READ_ONLY_KEYS) {
+            expect(request.request.body).not.toHaveProperty(key);
+        }
+        request.flush({ ...LOADED_TRIGGER, id: 6, path: 'orders-copy', legacy_url: null });
     });
 
     it('creates a direct trigger without ngrok_config, which the backend refuses for it', () => {
@@ -106,6 +131,57 @@ describe('WebhookTriggerService payloads', () => {
         expect(request.request.body).toHaveProperty('auth_secret_id', 12);
         expect(request.request.body).not.toHaveProperty('auth_kind');
         request.flush(LOADED_TRIGGER);
+    });
+});
+
+describe('WebhookTriggerService stopLegacyUrl', () => {
+    let service: WebhookTriggerService;
+    let httpMock: HttpTestingController;
+
+    beforeEach(() => {
+        TestBed.configureTestingModule({
+            providers: [
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                { provide: ConfigService, useValue: { apiUrl: '/api/' } as unknown as ConfigService },
+            ],
+        });
+        service = TestBed.inject(WebhookTriggerService);
+        httpMock = TestBed.inject(HttpTestingController);
+    });
+
+    afterEach(() => httpMock.verify());
+
+    it('POSTs to the stop-legacy-url action with no body and returns the trigger without its old URL', () => {
+        let result: WebhookTriggerModel | undefined;
+        service.stopLegacyUrl(5).subscribe((trigger) => (result = trigger));
+
+        const request = httpMock.expectOne('/api/webhook-triggers/5/stop-legacy-url/');
+        expect(request.request.method).toBe('POST');
+        expect(request.request.body).toBeNull();
+        request.flush({ ...LOADED_TRIGGER, legacy_url: null, legacy_path_route: false });
+
+        expect(result?.legacy_url).toBeNull();
+    });
+
+    it('tells the trigger lists to reload once the old URL is stopped, and not when stopping fails', () => {
+        let notices = 0;
+        service.changed$.subscribe(() => notices++);
+
+        service.stopLegacyUrl(5).subscribe({ error: () => undefined });
+        httpMock
+            .expectOne('/api/webhook-triggers/5/stop-legacy-url/')
+            .flush(
+                { status_code: 404, code: 'not_found', message: 'Not found.' },
+                { status: 404, statusText: 'Not Found' }
+            );
+        expect(notices).toBe(0);
+
+        service.stopLegacyUrl(5).subscribe();
+        httpMock
+            .expectOne('/api/webhook-triggers/5/stop-legacy-url/')
+            .flush({ ...LOADED_TRIGGER, legacy_url: null, legacy_path_route: false });
+        expect(notices).toBe(1);
     });
 });
 

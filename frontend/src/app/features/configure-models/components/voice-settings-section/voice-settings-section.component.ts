@@ -22,6 +22,7 @@ import {
     ConfirmationDialogService,
     FetchErrorStateComponent,
     LoadingSpinnerComponent,
+    WebhookLegacyUrlComponent,
 } from '@shared/components';
 import { HasPermissionDirective } from '@shared/directives';
 import { ActionCode, RealtimeChannel, ResourceCode } from '@shared/models';
@@ -52,6 +53,7 @@ import {
         CdkMenu,
         CdkMenuItem,
         MatTooltip,
+        WebhookLegacyUrlComponent,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -136,8 +138,12 @@ export class VoiceSettingsSectionComponent implements OnInit {
     getStreamUrl(channel: RealtimeChannel): string | null {
         const liveUrl = channel.twilio?.webhook_trigger?.live_url;
         if (!liveUrl) return null;
-        const base = liveUrl.replace(/^https?:\/\//, '').replace(/\/$/, '');
-        return `wss://${base}/voice/${channel.token}/stream`;
+        // Only the host: the stream is served at the server's /voice/, not under the trigger's own URL.
+        try {
+            return `wss://${new URL(liveUrl).host}/voice/${channel.token}/stream`;
+        } catch {
+            return null;
+        }
     }
 
     onAddChannel(): void {

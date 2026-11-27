@@ -67,6 +67,17 @@ export class WebhookTriggerService {
             .pipe(tap(() => this.changed$.next()));
     }
 
+    /**
+     * Stops the trigger answering on its old URL (`legacy_url`); cannot be undone. Returns the trigger as it is now,
+     * with `legacy_url: null`. Repeating it on a stopped trigger is harmless. The answer may carry
+     * `telegram_registration_warning`, which the caller shows (`showTelegramRegistrationWarning`), as for `update()`.
+     */
+    stopLegacyUrl(id: number): Observable<WebhookTriggerModel> {
+        return this.http
+            .post<WebhookTriggerModel>(`${this.apiUrl}${id}/stop-legacy-url/`, null, { headers: this.headers })
+            .pipe(tap(() => this.changed$.next()));
+    }
+
     delete(id: number): Observable<void> {
         return this.http
             .delete<void>(`${this.apiUrl}${id}/`, { headers: this.headers })

@@ -123,6 +123,7 @@
                                 {{ url }}
                             </span>
                             <button
+                                #copyUrlButton
                                 type="button"
                                 class="copy-button"
                                 (click)="copyWebhookUrl()"
@@ -138,6 +139,15 @@
                         </div>
                     } @else if (webhookInvalid()) {
                         <div class="webhook-warning">Webhook is not registered. Check the trigger configuration.</div>
+                    }
+                    @if (selectedTrigger(); as trigger) {
+                        <app-webhook-legacy-url
+                            [trigger]="trigger"
+                            [canStop]="canStopLegacyUrl()"
+                            [copyable]="true"
+                            [focusAfterStop]="legacyUrlFocusTarget"
+                            (stopped)="onLegacyUrlStopped($event)"
+                        />
                     }
 
                     <app-diff-field-mark [diffField]="'python_code.secret_names'">
