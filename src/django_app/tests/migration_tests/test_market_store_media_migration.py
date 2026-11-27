@@ -10,7 +10,6 @@ from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.utils import timezone
 from epicstaff_plugin.contracts.market import IndexPlugin
-from plugins.models import MarketListing
 
 BEFORE = [("plugins", "0014_market_install_provenance")]
 AFTER = [("plugins", "0015_market_store_media")]
@@ -82,11 +81,13 @@ def test_forward_fills_the_columns_and_drops_images_named_by_bare_path():
                 synced_at=timezone.now(),
             )
 
-        _migrate(AFTER)
+        # The listing as it stands after 0015, not the current model: a later migration's column
+        # does not exist yet at this point of the history.
+        new_listing_model = _migrate(AFTER).get_model("plugins", "MarketListing")
 
         columns = {
             row[0]: row[1:]
-            for row in MarketListing.objects.values_list(
+            for row in new_listing_model.objects.values_list(
                 "plugin_identifier", "categories", "publisher_name", "icon_sha256", "screenshot_sha256s"
             )
         }
@@ -95,9 +96,9 @@ def test_forward_fills_the_columns_and_drops_images_named_by_bare_path():
             "hashed": (["forecasts", "maps"], "Open Skies", ICON_SHA256, [SCREENSHOT_SHA256]),
             "bare": (["forecasts", "maps"], "Open Skies", None, []),
         }
-        old = MarketListing.objects.get(plugin_identifier="old").entry
+        old = new_listing_model.objects.get(plugin_identifier="old").entry
         assert (old["icon"], old["screenshots"]) == (None, [])
-        for listing in MarketListing.objects.all():
+        for listing in new_listing_model.objects.all():
             IndexPlugin.model_validate(listing.entry)
     finally:
         _migrate(_leaves())

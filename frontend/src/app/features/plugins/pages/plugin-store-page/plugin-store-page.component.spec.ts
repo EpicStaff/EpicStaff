@@ -273,6 +273,19 @@ describe('PluginStorePageComponent', () => {
             expect(text(element().querySelector('.store__count'))).toBe('3 plugins');
         });
 
+        it('shows the newest version a source offers, badged Beta when it is a beta one', async () => {
+            await render([
+                buildStoreListing({ offered_version: '1.3.0-beta.1', offered_channel: 'beta' }),
+                buildStoreListing({ source: { id: 5, name: 'Beacon market' } }),
+            ]);
+
+            expect(cards()).toEqual([
+                'Weather | Acme Labs · Acme market · 1.3.0-beta.1 | Forecasts for the places your organization cares about.',
+                'Weather | Acme Labs · Beacon market · 1.2.0 | Forecasts for the places your organization cares about.',
+            ]);
+            expect(badges()).toEqual([['Beta'], []]);
+        });
+
         it("opens the plugin's page from its card", async () => {
             await render([buildStoreListing({ source: { id: 5, name: 'Beacon market' } })]);
 
@@ -673,6 +686,58 @@ describe('PluginStorePageComponent', () => {
             expect(status()).toBe('Downloading Weather 1.2.0 from Acme market…');
 
             request.flush(buildPackageReview());
+        });
+
+        describe('a beta version', () => {
+            const betaWeather = buildStoreListing({ offered_version: '1.3.0-beta.1', offered_channel: 'beta' });
+
+            it('says it is a beta version next to its Install, which it describes', async () => {
+                await render([betaWeather, atlas]);
+
+                const [betaAction, stableAction] = Array.from(
+                    element().querySelectorAll('app-plugin-store-install-action')
+                );
+                const notice = betaAction.querySelector('.install-action__beta')!;
+                expect(text(notice)).toBe('This is a beta version');
+                expect(installButton('Weather')!.getAttribute('aria-describedby')!.split(' ')).toContain(notice.id);
+                expect(stableAction.querySelector('.install-action__beta')).toBeNull();
+            });
+
+            it('downloads the beta version the card shows', async () => {
+                const request = await startInstall([betaWeather], 'Weather');
+
+                expect(request.request.body).toEqual({
+                    source_id: 4,
+                    plugin_identifier: 'weather',
+                    version: '1.3.0-beta.1',
+                });
+                request.flush(buildPackageReview({ version: '1.3.0-beta.1', market_channel: 'beta' }));
+            });
+
+            it('shows a plugin with beta versions only at its beta version, badged, and installs that version', async () => {
+                const betaOnly = buildStoreListing({
+                    version: null,
+                    offered_version: '0.1.0-beta.3',
+                    offered_channel: 'beta',
+                });
+                await render([betaOnly]);
+
+                expect(cards()).toEqual([
+                    'Weather | Acme Labs · Acme market · 0.1.0-beta.3 | Forecasts for the places your organization ' +
+                        'cares about.',
+                ]);
+                expect(badges()).toEqual([['Beta']]);
+                installButton('Weather')!.click();
+                detectChanges();
+                const request = expectInstallRequest();
+
+                expect(request.request.body).toEqual({
+                    source_id: 4,
+                    plugin_identifier: 'weather',
+                    version: '0.1.0-beta.3',
+                });
+                request.flush(buildPackageReview({ version: '0.1.0-beta.3', market_channel: 'beta' }));
+            });
         });
 
         it('runs one install at a time: every Install waits while one downloads', async () => {

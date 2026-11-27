@@ -561,6 +561,78 @@ def test_an_update_policy_that_is_not_one_of_the_two_is_refused(superadmin_clien
     assert (source.update_policy, source.name) == ("manual", MARKET_NAME)
 
 
+# ---- the beta opt-in ----
+
+
+def test_a_new_source_offers_no_beta_versions(superadmin_client, market_server, market_key):
+    added = _add(superadmin_client, market_key.public_key.to_text()).json()
+
+    assert added["include_beta"] is False
+    assert superadmin_client.get(SOURCES_URL).json()[0]["include_beta"] is False
+
+
+@pytest.mark.parametrize(
+    ("previous", "include", "queued"),
+    [(False, True, True), (True, False, False), (True, True, False), (False, False, False)],
+    ids=["turned on", "turned off", "already on", "already off"],
+)
+def test_setting_the_beta_opt_in_answers_the_source_and_queues_a_sync_only_when_turned_on(
+    superadmin_client, superadmin_user, existing_source, log_messages, sync_stream,
+    django_capture_on_commit_callbacks, previous, include, queued,
+):
+    MarketSource.objects.filter(pk=existing_source).update(include_beta=previous)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        response = superadmin_client.patch(f"{SOURCES_URL}{existing_source}/", {"include_beta": include}, format="json")
+
+    assert response.status_code == 200, response.content
+    assert response.json() == superadmin_client.get(f"{SOURCES_URL}{existing_source}/").json()
+    assert response.json()["include_beta"] is include
+    assert response.json()["sync"]["activity"] == ("queued" if queued else "idle")
+    source = MarketSource.objects.get(pk=existing_source)
+    assert (source.include_beta, source.update_policy, source.sync_queued_at is not None) == (
+        include, "manual", queued
+    )
+    assert sync_entries(sync_stream) == (
+        [{"source_id": str(existing_source), "requested_by": str(superadmin_user.id)}] if queued else []
+    )
+    assert len([line for line in log_messages if line.startswith("plugins.market.beta_changed")]) == 1
+
+
+def test_turning_beta_on_while_a_sync_runs_asks_for_one_more(superadmin_client, superadmin_user, existing_source):
+    MarketSource.objects.filter(pk=existing_source).update(sync_started_at=timezone.now())
+
+    response = superadmin_client.patch(f"{SOURCES_URL}{existing_source}/", {"include_beta": True}, format="json")
+
+    assert response.status_code == 200, response.content
+    source = MarketSource.objects.get(pk=existing_source)
+    assert (source.sync_rerun_requested_at is not None, source.sync_rerun_requested_by_id) == (True, superadmin_user.pk)
+
+
+def test_the_update_policy_and_the_beta_opt_in_are_set_in_one_call(superadmin_client, existing_source):
+    response = superadmin_client.patch(
+        f"{SOURCES_URL}{existing_source}/", {"update_policy": "automatic", "include_beta": True}, format="json"
+    )
+
+    assert response.status_code == 200, response.content
+    assert (response.json()["update_policy"], response.json()["include_beta"]) == ("automatic", True)
+
+
+@pytest.mark.parametrize("body", [{"include_beta": None}, {"include_beta": "sometimes"}])
+def test_a_beta_opt_in_that_is_not_a_boolean_is_refused(superadmin_client, existing_source, body):
+    response = superadmin_client.patch(f"{SOURCES_URL}{existing_source}/", body, format="json")
+
+    assert response.status_code == 400
+    assert MarketSource.objects.get(pk=existing_source).include_beta is False
+
+
+def test_opting_in_an_unknown_source_is_not_found(superadmin_client):
+    response = superadmin_client.patch(f"{SOURCES_URL}999/", {"include_beta": True}, format="json")
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "market_source_not_found"
+
+
 # ---- a market in the middle of a key rotation ----
 
 
@@ -840,11 +912,12 @@ ADMIN_MARKET_ENDPOINTS = [
 ]
 TOKEN = "s3cr3t-Read-Token_0123456789abcdef"
 PROPOSED_KEY = generate_secret_key()
-# A body a call that got through would act on: it would add a source, make it automatic, pin
-# the proposed key or store a read token.
+# A body a call that got through would act on: it would add a source, make it automatic, opt
+# it in to beta versions, pin the proposed key or store a read token.
 REFUSED_BODY = {
     "url": MARKET_URL,
     "update_policy": "automatic",
+    "include_beta": True,
     "public_key": PROPOSED_KEY.public_key.to_text(),
     "read_token": TOKEN,
 }
@@ -875,7 +948,11 @@ def gated_source(superadmin_client, market_server, market, market_key):
 def _untouched(source_id):
     return (
         MarketSource.objects.filter(
-            pk=source_id, sync_queued_at__isnull=True, update_policy="manual", read_token_encrypted="sealed"
+            pk=source_id,
+            sync_queued_at__isnull=True,
+            update_policy="manual",
+            include_beta=False,
+            read_token_encrypted="sealed",
         ).exists()
         and MarketSourceKey.objects.get(public_key=PROPOSED_KEY.public_key.to_text()).status == "proposed"
     )

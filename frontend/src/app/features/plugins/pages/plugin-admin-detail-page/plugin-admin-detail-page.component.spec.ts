@@ -36,6 +36,7 @@ import { PluginStoreApiService } from '../../services/plugin-store-api.service';
 import { PluginsAdminStorageService } from '../../services/plugins-admin-storage.service';
 import {
     buildAutomaticUpdateAttempt,
+    buildBetaMarketUpdateWithStable,
     buildFailedMigrationUpgrade,
     buildMigratingUpgrade,
     buildPackageReview,
@@ -44,6 +45,7 @@ import {
     buildPluginDetail,
     buildPluginDevelopment,
     buildPluginDevelopmentTarget,
+    buildPluginMarketDeprecation,
     buildPluginMarketRevocation,
     buildPluginMarketSourceRef,
     buildPluginMarketUpdate,
@@ -202,6 +204,10 @@ describe('PluginAdminDetailPageComponent source of the plugin', () => {
         return line ? (line.textContent?.replace(/\s+/g, ' ').trim() ?? '') : null;
     }
 
+    function headerText(): string {
+        return element.querySelector('.detail__header')?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+    }
+
     beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
 
     afterEach(() => vi.unstubAllGlobals());
@@ -226,6 +232,42 @@ describe('PluginAdminDetailPageComponent source of the plugin', () => {
         render(buildPluginDetail({ market_source: null }));
 
         expect(sourceLine()).toBeNull();
+    });
+
+    it('says when the market no longer lists the plugin, and that its updates still arrive', () => {
+        render(buildPluginDetail({ market_source: buildPluginMarketSourceRef(), market_listed: false }));
+
+        expect(headerText()).toContain('No longer listed in Acme market; updates still arrive from it');
+    });
+
+    it.each([
+        ['still listed', buildPluginMarketSourceRef(), true],
+        ['whose listing is not known', buildPluginMarketSourceRef(), null],
+        ['from a removed source', buildRemovedMarketSourceRef(), null],
+        ['uploaded', null, null],
+    ])('says nothing of the listing of a plugin %s', (_case, marketSource, listed) => {
+        render(buildPluginDetail({ market_source: marketSource, market_listed: listed }));
+
+        expect(headerText()).not.toContain('No longer listed');
+    });
+
+    it('says when the market deprecated the version the plugin runs, with its message as text', () => {
+        render(
+            buildPluginDetail({
+                market_source: buildPluginMarketSourceRef(),
+                market_deprecation: buildPluginMarketDeprecation({ message: '<b>Use Weather Pro</b>' }),
+            })
+        );
+
+        const notice = element.querySelector('app-plugin-deprecation-notice');
+        expect(notice?.textContent?.trim()).toBe('Version 0.1.0 is deprecated by Acme market: <b>Use Weather Pro</b>');
+        expect(notice?.querySelector('b')).toBeNull();
+    });
+
+    it('shows no deprecation while the market has not deprecated the version', () => {
+        render(buildPluginDetail({ market_source: buildPluginMarketSourceRef() }));
+
+        expect(element.querySelector('app-plugin-deprecation-notice')).toBeNull();
     });
 });
 
@@ -1120,6 +1162,17 @@ describe('PluginAdminDetailPageComponent update from the market source', () => {
         refresh();
     }
 
+    /** The banner's buttons, as their labels read. */
+    function updateActions(): string[] {
+        return Array.from(updateBanner()!.querySelectorAll('.update__actions button')).map((button) => text(button));
+    }
+
+    function updateAction(label: string): HTMLButtonElement {
+        return Array.from(updateBanner()!.querySelectorAll<HTMLButtonElement>('.update__actions button')).find(
+            (button) => text(button) === label
+        )!;
+    }
+
     function expectInstall(): TestRequest {
         return http.expectOne((request) => request.method === 'POST' && request.url === INSTALL_URL);
     }
@@ -1165,6 +1218,99 @@ describe('PluginAdminDetailPageComponent update from the market source', () => {
         );
         expect(updateButton().disabled).toBe(false);
         expect(updateBanner()!.querySelector('.update__blocked')).toBeNull();
+    });
+
+    it.each<[string, PluginMarketUpdate, string, string]>([
+        [
+            'a beta version, saying so',
+            buildPluginMarketUpdate({ version: '1.1.0-beta.2', channel: 'beta' }),
+            "Beta version 1.1.0-beta.2 is available from Beacon market · released Nov 1, 2026 · See what's new",
+            'Downloading beta version 1.1.0-beta.2 from Beacon market…',
+        ],
+        [
+            'a stable version, as a plain version',
+            buildPluginMarketUpdate({ version: '1.0.1', channel: 'stable' }),
+            "Version 1.0.1 is available from Beacon market · released Nov 1, 2026 · See what's new",
+            'Downloading version 1.0.1 from Beacon market…',
+        ],
+    ])('names %s before it is downloaded, and while it downloads', (_case, update, line, status) => {
+        render({ ...UPDATABLE, market_update: update });
+
+        expect(text(updateBanner()?.querySelector('.update__text'))).toBe(line);
+
+        clickReviewUpdate();
+        const install = expectInstall();
+        expect(text(element.querySelector('.update [role="status"]'))).toBe(status);
+        install.flush(buildUpgradePackageReview());
+    });
+
+    describe('the stable release offered beside a beta on an automatic source', () => {
+        it.each<[string, PluginMarketUpdate, string[]]>([
+            ['a coming sync installs it', buildBetaMarketUpdateWithStable(), ['Review update']],
+            [
+                'its automatic update was held for review',
+                buildBetaMarketUpdateWithStable({
+                    automatic: buildAutomaticUpdateAttempt({ outcome: 'held' }),
+                    will_install_automatically: false,
+                }),
+                ['Review update', 'Review update to 1.0.1'],
+            ],
+            [
+                'its automatic update failed',
+                buildBetaMarketUpdateWithStable({
+                    automatic: buildAutomaticUpdateAttempt({ outcome: 'failed', reasons: [], message: null }),
+                    will_install_automatically: false,
+                }),
+                ['Review update', 'Review update to 1.0.1'],
+            ],
+            [
+                'no sync installs it by itself',
+                buildBetaMarketUpdateWithStable({ will_install_automatically: false }),
+                ['Review update', 'Review update to 1.0.1'],
+            ],
+            ['there is none', buildPluginMarketUpdate({ version: '1.1.0-beta.2', channel: 'beta' }), ['Review update']],
+        ])('offers it for review by hand only when %s does not install it', (_case, update, actions) => {
+            render({ ...UPDATABLE, market_update: update });
+
+            expect(updateActions()).toEqual(actions);
+        });
+
+        it('downloads the stable release on "Review update to 1.0.1", then opens its upgrade review', () => {
+            render({
+                ...UPDATABLE,
+                market_update: buildBetaMarketUpdateWithStable({
+                    automatic: buildAutomaticUpdateAttempt({ outcome: 'held' }),
+                    will_install_automatically: false,
+                }),
+            });
+
+            updateAction('Review update to 1.0.1').click();
+            refresh();
+            const install = expectInstall();
+            expect(install.request.body).toEqual({ source_id: 9, plugin_identifier: 'weather', version: '1.0.1' });
+            expect(updateActions()).toEqual(['Review update', 'Downloading…']);
+            expect(updateAction('Review update').getAttribute('aria-disabled')).toBe('true');
+            expect(text(element.querySelector('.update [role="status"]'))).toBe(
+                'Downloading version 1.0.1 from Beacon market…'
+            );
+
+            const review = buildUpgradePackageReview({ version: '1.0.1', current_version: '0.1.0' });
+            install.flush(review);
+            refresh();
+            expect(dialogs.opened).toEqual([{ review }]);
+        });
+
+        it("waits, as the beta's Review update does, while another version waits for review", () => {
+            render({
+                ...UPDATABLE,
+                pending_package: { id: 31, version: '0.9.0', trust: 'trusted' },
+                market_update: buildBetaMarketUpdateWithStable({ will_install_automatically: false }),
+            });
+
+            const stableAction = updateAction('Review update to 1.0.1');
+            expect(stableAction.disabled).toBe(true);
+            expect(stableAction.getAttribute('aria-describedby')).toBe(updateButton().getAttribute('aria-describedby'));
+        });
     });
 
     it("links See what's new to the plugin's page in the Store, where its changelog is", () => {
@@ -1488,6 +1634,15 @@ describe('PluginAdminDetailPageComponent revocation by the market', () => {
         expect(warningButtons()).toEqual(buttons);
     });
 
+    it.each<[string, PluginMarketUpdate['channel'], string]>([
+        ['a beta version, saying so', 'beta', 'Review update to 1.1.0-beta.2 (beta)'],
+        ['a stable version, as a plain version', 'stable', 'Review update to 1.1.0-beta.2'],
+    ])('offers to review an update to %s', (_case, channel, button) => {
+        render({ ...REVOKED, market_update: buildPluginMarketUpdate({ version: '1.1.0-beta.2', channel }) });
+
+        expect(warningButtons()[0]).toBe(button);
+    });
+
     it('downloads the offered version on Review update, as the update banner does', () => {
         render(REVOKED);
 
@@ -1703,6 +1858,43 @@ describe('PluginAdminDetailPageComponent automatic updates', () => {
             ['Now built by the developer', 'Signer changed'],
         ],
         [
+            'a stable release a coming sync installs, while a beta is offered',
+            buildBetaMarketUpdateWithStable(),
+            '1.0.1 will install automatically on a coming sync if it asks for nothing new; beta 1.1.0-beta.2 ' +
+                'available.',
+            [],
+        ],
+        [
+            'a stable release held for review, while a beta is offered',
+            buildBetaMarketUpdateWithStable({
+                automatic: buildAutomaticUpdateAttempt({ reasons: ['build_origin_changed'] }),
+                will_install_automatically: false,
+            }),
+            'Needs review: 1.0.1 was not installed automatically because of:',
+            ['Now built by the developer'],
+        ],
+        [
+            'a stable release that failed to install, while a beta is offered',
+            buildBetaMarketUpdateWithStable({
+                automatic: buildAutomaticUpdateAttempt({
+                    outcome: 'failed',
+                    reasons: [],
+                    message: 'The download timed out.',
+                }),
+                will_install_automatically: false,
+            }),
+            'Automatic update to 1.0.1 failed: The download timed out. It is not tried again automatically. Review ' +
+                'the update to 1.0.1 to install it yourself.',
+            [],
+        ],
+        [
+            'a stable release a coming sync installs, while a pre-release labelled stable is offered',
+            { ...buildBetaMarketUpdateWithStable(), version: '1.1.0-rc.1', channel: 'stable' },
+            '1.0.1 will install automatically on a coming sync if it asks for nothing new; pre-release 1.1.0-rc.1 ' +
+                'available.',
+            [],
+        ],
+        [
             'held for review without a reason named',
             { policy: 'automatic', automatic: buildAutomaticUpdateAttempt({ reasons: [] }) },
             'Needs review: it was not installed automatically.',
@@ -1737,6 +1929,15 @@ describe('PluginAdminDetailPageComponent automatic updates', () => {
 
         expect(text(element.querySelector('.update__automatic'))).toBe(note);
         expect(reasons()).toEqual(labels);
+    });
+
+    it('says nothing of an automatic install while no sync installs the stable release offered beside a beta', () => {
+        render(offered(buildBetaMarketUpdateWithStable({ will_install_automatically: false })));
+
+        expect(text(element.querySelector('.update__text'))).toMatch(
+            /^Beta version 1\.1\.0-beta\.2 is available from /
+        );
+        expect(element.querySelector('.update__automatic')).toBeNull();
     });
 
     it('says nothing of an automatic install while no coming sync installs the version by itself', () => {

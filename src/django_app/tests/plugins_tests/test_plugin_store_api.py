@@ -269,6 +269,8 @@ def test_a_row_has_the_listing_s_fields_and_the_icon_once_it_is_stored(
         "publisher_name": "Open Skies",
         "categories": ["forecasts"],
         "version": "0.1.0",
+        "offered_version": "0.1.0",
+        "offered_channel": "stable",
         "icon_url": f"/api/plugin-store/media/{icon_sha256}/",
         "installed": None,
         "organization_status": "unavailable",
@@ -879,7 +881,11 @@ def test_a_superadmin_is_offered_the_update_on_the_page_of_the_bound_source_only
     bound, other = weather_update_offered
     client = client_as(superadmin)
 
-    assert client.get(_page_url(bound)).json()["update"] == {"version": "0.2.0", "index_expired": False}
+    assert client.get(_page_url(bound)).json()["update"] == {
+        "version": "0.2.0",
+        "channel": "stable",
+        "index_expired": False,
+    }
     assert client.get(_page_url(other)).json()["update"] is None
 
 
@@ -899,7 +905,7 @@ def test_the_update_says_when_the_source_s_index_has_expired(client_as, superadm
 
     update = client_as(superadmin).get(_page_url(bound)).json()["update"]
 
-    assert update == {"version": "0.2.0", "index_expired": True}
+    assert update == {"version": "0.2.0", "channel": "stable", "index_expired": True}
 
 
 @pytest.mark.parametrize(
@@ -1055,8 +1061,9 @@ def test_the_list_query_count_does_not_grow_with_listings_sources_installs_or_gr
     assert filtered == one
     # Membership, the count, the page, the organization's grants; for the grants in use, their
     # plugins with their pending packages and open upgrades, the revocation notices, and the
-    # bound listings, sources, automatic update attempts and automatic upgrades of the updates.
-    assert one == 12
+    # bound listings, sources, automatic update attempts and automatic upgrades of the updates;
+    # then the rows' versions and their sources' revocations, for the version each row offers.
+    assert one == 14
 
 
 def test_each_row_says_whether_its_source_s_index_expired_in_the_same_three_queries(
@@ -1074,8 +1081,9 @@ def test_each_row_says_whether_its_source_s_index_expired_in_the_same_three_quer
         rows = member_client.get(STORE_URL).json()["results"]
 
     assert {row["plugin_identifier"]: row["index_expired"] for row in rows} == {"alpha": True, "bravo": False}
-    # Membership, the count, the page and the organization's grants (it has none).
-    assert len(captured) == current == 4
+    # Membership, the count, the page, the organization's grants (it has none), the rows'
+    # versions and their sources' revocations.
+    assert len(captured) == current == 6
 
 
 def test_the_list_query_count_does_not_grow_with_plugins_installed_from_uploads(
@@ -1101,7 +1109,8 @@ def test_the_page_and_facets_query_counts_are_fixed(member_client, weather_relea
 def test_without_an_organization_no_membership_is_read(client_as, member_only, weather_releases):
     client = client_as(member_only)
 
-    assert _queries(client, STORE_URL) == 2
+    # The count, the page, the rows' versions and their sources' revocations.
+    assert _queries(client, STORE_URL) == 4
     assert _queries(client, _page_url(weather_releases)) == 2
 
 

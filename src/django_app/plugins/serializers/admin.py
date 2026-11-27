@@ -3,7 +3,7 @@ import base64
 from django.db.models import Count
 from drf_spectacular.utils import extend_schema_field
 from epicstaff_plugin.contracts.manifest import PluginManifest
-from epicstaff_plugin.contracts.market import BUILD_ORIGINS, SOURCE_VISIBILITIES
+from epicstaff_plugin.contracts.market import BUILD_ORIGINS, CHANNELS, SOURCE_VISIBILITIES
 from epicstaff_plugin.contracts.versions import is_newer
 from epicstaff_plugin.package_layout import NAVIGATION_ICONS_DIRECTORY
 from rest_framework import serializers
@@ -18,6 +18,10 @@ from plugins.lifecycle.plugin_actions import (
     allowed_plugin_actions,
 )
 from plugins.lifecycle.plugin_purge_service import purge_progress
+from plugins.market.market_deprecation_notices import (
+    BoundListingNotice,
+    bound_listing_notices_for,
+)
 from plugins.market.market_revocation_notices import revocation_notices_for
 from plugins.market.market_updates import MarketUpdate, market_update_of
 from plugins.models import (
@@ -164,6 +168,13 @@ class PackageReviewSerializer(serializers.ModelSerializer):
         help_text="Only with a `developer` build: the repository and commit the developer says "
         "the package was built from. Declared by the developer, not verified. Null otherwise."
     )
+    market_channel = serializers.ChoiceField(
+        choices=CHANNELS,
+        allow_null=True,
+        help_text="The channel the market's listing published the version on when the install "
+        "began. `beta`: a pre-release a Superadmin chose to install from a source opted in to "
+        "beta versions. Null for an upload.",
+    )
     uploaded_by = UserRefSerializer(allow_null=True)
     approved_by = UserRefSerializer(allow_null=True)
     is_upgrade = serializers.SerializerMethodField()
@@ -198,6 +209,7 @@ class PackageReviewSerializer(serializers.ModelSerializer):
             "market_source_visibility",
             "market_build_origin",
             "market_declared_source",
+            "market_channel",
             "review_state",
             "sha256",
             "size",
@@ -379,33 +391,69 @@ class AutomaticUpdateAttemptSerializer(serializers.Serializer):
     attempted_at = serializers.DateTimeField()
 
 
+_INDEX_EXPIRED_HELP = (
+    "The source's index has expired: the install refuses the update until the source syncs a "
+    "fresh index."
+)
+_AUTOMATIC_ATTEMPT_HELP = (
+    "The automatic update of this version that was held or failed; null when none was tried, "
+    "and on a version an automatic update may not install (a beta or a pre-release)."
+)
+_WILL_INSTALL_HELP = (
+    "A coming sync of the source installs this version by itself, unless the package turns out "
+    "to need a review: a stable SemVer release, the policy is `automatic`, the index is "
+    "current, the plugin runs with no open upgrade and no package waiting for review, and no "
+    "automatic update of this version was held, failed or started before."
+)
+
+
+class AutomaticStableUpdateSerializer(serializers.Serializer):
+    """The version an automatic update of the source would install instead of the offered one."""
+
+    version = serializers.CharField()
+    channel = serializers.ChoiceField(choices=CHANNELS, help_text="Always `stable`.")
+    released_at = serializers.DateTimeField()
+    index_expired = serializers.BooleanField(help_text=_INDEX_EXPIRED_HELP)
+    automatic = AutomaticUpdateAttemptSerializer(allow_null=True, help_text=_AUTOMATIC_ATTEMPT_HELP)
+    will_install_automatically = serializers.BooleanField(help_text=_WILL_INSTALL_HELP)
+
+
 class MarketUpdateSerializer(serializers.Serializer):
     """The newer version a plugin's bound market source offers (`market_updates`)."""
 
     version = serializers.CharField()
-    released_at = serializers.DateTimeField()
-    index_expired = serializers.BooleanField(
-        help_text=(
-            "The source's index has expired: the install refuses the update until the source "
-            "syncs a fresh index."
-        )
+    channel = serializers.ChoiceField(
+        choices=CHANNELS,
+        help_text="`beta` only from a source opted in to beta versions; a beta is never "
+        "installed automatically.",
     )
+    released_at = serializers.DateTimeField()
+    index_expired = serializers.BooleanField(help_text=_INDEX_EXPIRED_HELP)
     policy = serializers.ChoiceField(
         choices=MarketUpdatePolicy.choices,
-        help_text="The source's update policy: `automatic` installs the version on the next "
-        "sync when it brings nothing new to approve.",
+        help_text="The source's update policy: `automatic` installs a stable release on the "
+        "next sync when it brings nothing new to approve.",
     )
-    automatic = AutomaticUpdateAttemptSerializer(
+    automatic = AutomaticUpdateAttemptSerializer(allow_null=True, help_text=_AUTOMATIC_ATTEMPT_HELP)
+    will_install_automatically = serializers.BooleanField(help_text=_WILL_INSTALL_HELP)
+    automatic_stable = AutomaticStableUpdateSerializer(
         allow_null=True,
-        help_text="The automatic update of this version that was held or failed; null when "
-        "none was tried.",
+        help_text="Only on an `automatic` source whose offered version an automatic update may "
+        "not install (a beta, or a pre-release however it is labelled): the highest stable "
+        "release it would install instead, with its own automatic facts; null when there is "
+        "none, and on every other offer.",
     )
-    will_install_automatically = serializers.BooleanField(
-        help_text="A coming sync of the source installs this version by itself, unless the "
-        "package turns out to need a review: the policy is `automatic`, the index is current, "
-        "the plugin runs with no open upgrade and no package waiting for review, and no "
-        "automatic update of this version was held, failed or started before."
+
+
+class MarketDeprecationSerializer(serializers.Serializer):
+    """The bound market source deprecated the version the plugin runs. Advice only: the plugin
+    keeps running. The message is the market's text: show it as text, never as markup."""
+
+    version = serializers.CharField(help_text="The deprecated version, the one the plugin runs.")
+    message = serializers.CharField(
+        help_text="Why, in the market's words; plain text, at most 200."
     )
+    market_name = serializers.CharField(help_text="The source's name.")
 
 
 class MarketRevocationSerializer(serializers.Serializer):
@@ -444,9 +492,10 @@ class MarketRevocationSerializer(serializers.Serializer):
 class PluginSummarySerializer(serializers.ModelSerializer):
     """A plugin in the SuperAdmin list; expects a `Plugin.objects.with_summary()` row.
 
-    A list passes `market_updates` (`market_updates_for`) and `market_revocations`
-    (`revocation_notices_for`), both by plugin id, in the context, so `market_update` and
-    `market_revocation` cost no query per plugin; without them each plugin computes its own.
+    A list passes `market_updates` (`market_updates_for`), `market_revocations`
+    (`revocation_notices_for`) and `market_listing_notices` (`bound_listing_notices_for`), all by
+    plugin id, in the context, so `market_update`, `market_revocation`, `market_deprecation`
+    and `market_listed` cost no query per plugin; without them each plugin computes its own.
     """
 
     trust = serializers.SerializerMethodField()
@@ -468,6 +517,8 @@ class PluginSummarySerializer(serializers.ModelSerializer):
     market_source = serializers.SerializerMethodField()
     market_update = serializers.SerializerMethodField()
     market_revocation = serializers.SerializerMethodField()
+    market_deprecation = serializers.SerializerMethodField()
+    market_listed = serializers.SerializerMethodField()
 
     class Meta:
         model = Plugin
@@ -489,9 +540,15 @@ class PluginSummarySerializer(serializers.ModelSerializer):
             "market_source",
             "market_update",
             "market_revocation",
+            "market_deprecation",
+            "market_listed",
             "created_at",
         ]
         read_only_fields = fields
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._listing_notices: dict[int, BoundListingNotice | None] = {}
 
     @extend_schema_field(MarketUpdateSerializer(allow_null=True))
     def get_market_update(self, plugin: Plugin) -> dict | None:
@@ -516,6 +573,32 @@ class PluginSummarySerializer(serializers.ModelSerializer):
             else revocation_notices_for([plugin])[plugin.pk]
         )
         return MarketRevocationSerializer(notice).data if notice is not None else None
+
+    @extend_schema_field(MarketDeprecationSerializer(allow_null=True))
+    def get_market_deprecation(self, plugin: Plugin) -> dict | None:
+        """The bound market source's deprecation of the version the plugin runs, from its
+        listing as the last sync stored it, listed or not; null when it is not deprecated, the
+        plugin came from an upload or its source was removed."""
+        notice = self._listing_notice(plugin)
+        if notice is None or notice.deprecation is None:
+            return None
+        return MarketDeprecationSerializer(notice.deprecation).data
+
+    @extend_schema_field(serializers.BooleanField(allow_null=True))
+    def get_market_listed(self, plugin: Plugin) -> bool | None:
+        """Whether the bound market source still lists the plugin. `false`: the Store no longer
+        shows it, but updates still arrive from the source. Null for an upload, a removed
+        source, or a source whose index no longer has the plugin at all."""
+        notice = self._listing_notice(plugin)
+        return notice.listed if notice is not None else None
+
+    def _listing_notice(self, plugin: Plugin) -> BoundListingNotice | None:
+        notices = self.context.get("market_listing_notices")
+        if notices is not None:
+            return notices[plugin.pk]
+        if plugin.pk not in self._listing_notices:
+            self._listing_notices[plugin.pk] = bound_listing_notices_for([plugin])[plugin.pk]
+        return self._listing_notices[plugin.pk]
 
     @extend_schema_field(MarketSourceRefSerializer(allow_null=True))
     def get_market_source(self, plugin: Plugin) -> dict | None:

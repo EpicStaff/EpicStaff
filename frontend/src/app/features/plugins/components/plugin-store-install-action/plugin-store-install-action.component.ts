@@ -15,7 +15,8 @@ import { pluginStoreInstallBlockerText } from '../../utils/plugin-store-display.
  * link to the plugin's page while it is uninstalled with its data kept (its page offers Reinstall), and nothing while
  * it is installed from this listing's source (the listing's badge says so). While another source or an upload has the
  * identifier (`blocker`), Install shows but waits, its tooltip saying why: a plugin id comes from one source only.
- * Install waits, keeping the focus, while `blockedReason` says why (it wins over the blocker's own text).
+ * Install waits, keeping the focus, while `blockedReason` says why (it wins over the blocker's own text). A beta
+ * version's Install has "This is a beta version" next to it, which also describes the button.
  * Reads the install state of the page's
  * {@link PluginStoreInstallFlowService}; the page runs the install on `installRequested`.
  */
@@ -53,6 +54,15 @@ export class PluginStoreInstallActionComponent {
         const reason = this.waitReason();
         if (reason === null) return this.flow.installTooltip(this.target());
         return this.reasonShownNearby() ? '' : reason;
+    });
+    protected readonly isBeta = computed(() => this.target().channel === 'beta');
+    /** Two sources may list the same plugin, and a page may show several listings: the id names the listing. */
+    protected readonly betaNoticeId = computed(
+        () => `install-beta-${this.target().source.id}-${this.target().plugin_identifier}`
+    );
+    protected readonly describedBy = computed(() => {
+        const ids = [this.blockedReasonId(), this.isBeta() ? this.betaNoticeId() : null];
+        return ids.filter((id) => id !== null).join(' ') || null;
     });
     /** Names the plugin, which the visible "Uninstalled — data kept" leaves out, for the link to its page. */
     protected readonly uninstalledLinkLabel = computed(

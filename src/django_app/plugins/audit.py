@@ -913,6 +913,19 @@ def log_market_update_policy_changed(actor, *, source_id: int, policy: str, prev
     )
 
 
+def log_market_beta_changed(actor, *, source_id: int, include: bool, previous: bool) -> None:
+    """Log a Superadmin opting a source in to its beta versions, or out, with the previous
+    setting, also when it does not change."""
+    logger.info(
+        "plugins.market.beta_changed actor={actor} source={source_id} include_beta={include} "
+        "was={previous}",
+        actor=actor_label(actor),
+        source_id=source_id,
+        include=str(include).lower(),
+        previous=str(previous).lower(),
+    )
+
+
 def log_market_read_token_changed(actor, *, source_id: int, change: str) -> None:
     """Log a source's read token `set`, `replaced` or `removed`: never its text, its last
     characters or its ciphertext."""

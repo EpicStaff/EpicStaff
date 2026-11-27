@@ -37,6 +37,11 @@
                             {{ source.url }} · Source removed: updates unavailable
                         }
                     </span>
+                    @if (source.name && current.market_listed === false) {
+                        <span class="detail__muted detail__source text-body-small">
+                            No longer listed in {{ source.name }}; updates still arrive from it
+                        </span>
+                    }
                 }
             </div>
             <div class="detail__badges">
@@ -70,6 +75,7 @@
                 [revocation]="revocation"
                 [pluginName]="current.name"
                 [updateVersion]="marketUpdate()?.update.version ?? null"
+                [updateChannel]="marketUpdate()?.update.channel ?? 'stable'"
                 [updateBlockedBy]="marketUpdate()?.block ? updateBlockId : null"
                 [downloading]="isDownloadingUpdate()"
                 [canSuspend]="current.grant_count > 0"
@@ -79,6 +85,10 @@
                 (suspendInOrganizations)="showOrganizations()"
                 (uninstall)="runAction('uninstall')"
             />
+        }
+
+        @if (current.market_deprecation; as deprecation) {
+            <app-plugin-deprecation-notice [deprecation]="deprecation" />
         }
 
         <app-plugin-lifecycle-banner
@@ -93,7 +103,7 @@
             >
                 <div class="update__line">
                     <span class="update__text">
-                        Version {{ offer.update.version }} is available from {{ offer.sourceName }}
+                        {{ offer.versionLabel }} {{ offer.update.version }} is available from {{ offer.sourceName }}
                         <span class="update__released">
                             · released {{ offer.update.released_at | date: 'mediumDate' }}</span
                         >
@@ -105,16 +115,34 @@
                             >See what's new</a
                         >
                     </span>
-                    <app-button
-                        type="primary"
-                        mod="small"
-                        [disabled]="offer.block !== null"
-                        [ariaDisabled]="isDownloadingUpdate()"
-                        [ariaDescribedby]="offer.block ? updateBlockId : null"
-                        (click)="reviewMarketUpdate()"
-                    >
-                        {{ isDownloadingUpdate() ? 'Downloading…' : 'Review update' }}
-                    </app-button>
+                    <div class="update__actions">
+                        <app-button
+                            type="primary"
+                            mod="small"
+                            [disabled]="offer.block !== null"
+                            [ariaDisabled]="isDownloadingUpdate()"
+                            [ariaDescribedby]="offer.block ? updateBlockId : null"
+                            (click)="reviewMarketUpdate()"
+                        >
+                            {{ downloadingVersion() === offer.update.version ? 'Downloading…' : 'Review update' }}
+                        </app-button>
+                        @if (offer.stableVersion; as stableVersion) {
+                            <app-button
+                                type="outline-primary"
+                                mod="small"
+                                [disabled]="offer.block !== null"
+                                [ariaDisabled]="isDownloadingUpdate()"
+                                [ariaDescribedby]="offer.block ? updateBlockId : null"
+                                (click)="reviewMarketUpdate(stableVersion)"
+                            >
+                                {{
+                                    downloadingVersion() === stableVersion
+                                        ? 'Downloading…'
+                                        : 'Review update to ' + stableVersion
+                                }}
+                            </app-button>
+                        }
+                    </div>
                 </div>
                 @if (offer.automatic; as automatic) {
                     <p

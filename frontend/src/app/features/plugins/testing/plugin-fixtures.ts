@@ -15,8 +15,10 @@ import {
     PluginBackupList,
     PluginDetail,
     PluginGrant,
+    PluginMarketDeprecation,
     PluginMarketRevocation,
     PluginMarketSourceRef,
+    PluginMarketStableUpdate,
     PluginMarketUpdate,
     PluginOrgRemovedJob,
     PluginPurgeProgress,
@@ -66,6 +68,7 @@ export function buildPackageReview(overrides: Partial<PackageReview> = {}): Pack
         market_source_visibility: null,
         market_build_origin: null,
         market_declared_source: null,
+        market_channel: null,
         is_upgrade: false,
         current_version: null,
         contents: {
@@ -132,6 +135,8 @@ export function buildPluginSummary(overrides: Partial<PluginSummary> = {}): Plug
         market_source: null,
         market_update: null,
         market_revocation: null,
+        market_deprecation: null,
+        market_listed: null,
         ...overrides,
     };
 }
@@ -143,13 +148,38 @@ export function buildPluginSummary(overrides: Partial<PluginSummary> = {}): Plug
 export function buildPluginMarketUpdate(overrides: Partial<PluginMarketUpdate> = {}): PluginMarketUpdate {
     return {
         version: '0.2.0',
+        channel: 'stable',
         released_at: '2026-11-01T09:00:00Z',
         index_expired: false,
         policy: 'manual',
         automatic: null,
         will_install_automatically: false,
+        automatic_stable: null,
         ...overrides,
     };
+}
+
+/**
+ * An automatic source offers the beta Weather 1.1.0-beta.2, which no automatic update installs, and the stable 1.0.1,
+ * which a coming sync installs by itself.
+ */
+export function buildBetaMarketUpdateWithStable(
+    stableOverrides: Partial<PluginMarketStableUpdate> = {}
+): PluginMarketUpdate {
+    return buildPluginMarketUpdate({
+        version: '1.1.0-beta.2',
+        channel: 'beta',
+        policy: 'automatic',
+        automatic_stable: {
+            version: '1.0.1',
+            channel: 'stable',
+            released_at: '2026-11-10T09:00:00Z',
+            index_expired: false,
+            automatic: null,
+            will_install_automatically: true,
+            ...stableOverrides,
+        },
+    });
 }
 
 /** The automatic attempt at the offered version, held for review because it reaches a new outbound host. */
@@ -179,6 +209,18 @@ export function buildPluginMarketRevocation(overrides: Partial<PluginMarketRevoc
         market_name: 'Acme market',
         source_removed: false,
         found_at: '2026-11-18T09:15:00Z',
+        ...overrides,
+    };
+}
+
+/** The Acme market deprecated the installed Weather 0.1.0, pointing to its successor. */
+export function buildPluginMarketDeprecation(
+    overrides: Partial<PluginMarketDeprecation> = {}
+): PluginMarketDeprecation {
+    return {
+        version: '0.1.0',
+        message: 'Use Weather Pro instead.',
+        market_name: 'Acme market',
         ...overrides,
     };
 }
@@ -901,6 +943,7 @@ export function buildMarketSource(overrides: Partial<MarketSource> = {}): Market
         created_at: '2026-11-17T09:00:00Z',
         created_by: { id: 1, email: 'admin@example.com' },
         update_policy: 'manual',
+        include_beta: false,
         internal_network: false,
         internal_ca_certificates: [],
         ...overrides,

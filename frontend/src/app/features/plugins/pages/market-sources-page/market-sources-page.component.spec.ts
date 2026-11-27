@@ -1012,6 +1012,118 @@ describe('MarketSourcesPageComponent', () => {
         });
     });
 
+    describe('beta versions', () => {
+        const OFFERING_BETA = buildMarketSource({ ...SYNCED, include_beta: true });
+
+        function betaSwitch(name: string): HTMLInputElement {
+            return row(name)!.querySelector<HTMLInputElement>('.sources__beta input[type="checkbox"]')!;
+        }
+
+        function toggleBeta(name: string): void {
+            betaSwitch(name).click();
+            fixture.detectChanges();
+        }
+
+        function expectPatch(sourceId: number): ReturnType<HttpTestingController['expectOne']> {
+            return http.expectOne({ url: `${SOURCES_URL}${sourceId}/`, method: 'PATCH' });
+        }
+
+        it('shows per source whether it offers beta versions, the switch named by its row', () => {
+            render([NEVER_SYNCED, OFFERING_BETA]);
+
+            expect(betaSwitch('Acme market').checked).toBe(false);
+            expect(betaSwitch('Beacon market').checked).toBe(true);
+            expect(betaSwitch('Acme market').getAttribute('aria-label')).toBe('Offer beta versions from Acme market');
+            expect(text(row('Acme market')!.querySelector('.sources__beta'))).toBe('Offer beta versions');
+        });
+
+        it('says what offering beta versions does, and that automatic updates stay stable, then saves it', () => {
+            render([NEVER_SYNCED]);
+
+            toggleBeta('Acme market');
+
+            const question = confirm.mock.calls[0][0];
+            expect(question.message).toBe(
+                'The Store then shows the beta versions of <strong>Acme market</strong> too, marked Beta, and a ' +
+                    'SuperAdmin may install one or update a plugin to one. Automatic updates still install only ' +
+                    'stable versions.'
+            );
+            const patch = expectPatch(4);
+            expect(patch.request.body).toEqual({ include_beta: true });
+            patch.flush({ ...NEVER_SYNCED, include_beta: true });
+            fixture.detectChanges();
+
+            expect(betaSwitch('Acme market').checked).toBe(true);
+            expect(toast.success).toHaveBeenCalledWith(
+                'The Store now shows the beta versions of Acme market. Automatic updates still install only stable ones.'
+            );
+        });
+
+        it.each<ConfirmationResult>([false, 'close'])(
+            'keeps beta versions off when offering them is not confirmed (%s)',
+            (answer) => {
+                const answers = new Subject<ConfirmationResult>();
+                confirm.mockReturnValue(answers);
+                render([NEVER_SYNCED]);
+
+                toggleBeta('Acme market');
+                expect(betaSwitch('Acme market').checked).toBe(true);
+                answers.next(answer);
+                answers.complete();
+                fixture.detectChanges();
+
+                expect(betaSwitch('Acme market').checked).toBe(false);
+                // afterEach: no PATCH was sent.
+            }
+        );
+
+        it('stops offering beta versions at once, without asking, and says what is installed stays', () => {
+            render([OFFERING_BETA]);
+
+            toggleBeta('Beacon market');
+
+            expect(confirm).not.toHaveBeenCalled();
+            const patch = expectPatch(5);
+            expect(patch.request.body).toEqual({ include_beta: false });
+            patch.flush({ ...OFFERING_BETA, include_beta: false });
+            fixture.detectChanges();
+
+            expect(betaSwitch('Beacon market').checked).toBe(false);
+            expect(toast.success).toHaveBeenCalledWith(
+                'The Store no longer shows the beta versions of Beacon market. Beta versions already installed keep ' +
+                    'running, and a later stable version is offered as their update.'
+            );
+        });
+
+        it('waits while the change is saved, and goes back to what the source has when it is refused', () => {
+            render([NEVER_SYNCED]);
+
+            toggleBeta('Acme market');
+            const patch = expectPatch(4);
+            expect(betaSwitch('Acme market').disabled).toBe(true);
+
+            patch.flush(
+                { status_code: 404, code: 'market_source_not_found', message: 'Not found.' },
+                { status: 404, statusText: 'Not Found' }
+            );
+            http.expectOne({ url: SOURCES_URL, method: 'GET' }).flush([NEVER_SYNCED]);
+            fixture.detectChanges();
+
+            expect(toast.error).toHaveBeenCalledWith(PLUGIN_ERROR_MESSAGES.market_source_not_found);
+            expect(betaSwitch('Acme market').checked).toBe(false);
+            expect(betaSwitch('Acme market').disabled).toBe(false);
+        });
+
+        it('names the source in the question as text, never as markup', () => {
+            render([buildMarketSource({ name: '<img src=x onerror=alert(1)>' })]);
+
+            toggleBeta('<img src=x onerror=alert(1)>');
+            expectPatch(4).flush(buildMarketSource({ include_beta: true }));
+
+            expect(confirm.mock.calls[0][0].message).toContain('<strong>&lt;img src=x onerror=alert(1)&gt;</strong>');
+        });
+    });
+
     describe('read token', () => {
         const PRIVATE_WITH_TOKEN = buildMarketSource({
             access: 'token',

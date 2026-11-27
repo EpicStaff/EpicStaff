@@ -62,3 +62,8 @@
     white-space: nowrap;
     color: var(--color-status-error);
 }
+
+// "Version X is deprecated by <market>: …" under the badges, on a line of its own: one line, the rest in its tooltip.
+.market-deprecation {
+    flex-basis: 100%;
+}

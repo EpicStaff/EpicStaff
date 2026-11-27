@@ -11,10 +11,22 @@ import {
 } from '../models/plugin-store.model';
 
 /**
- * The Weather sample as the Acme market lists it: not on the deployment, so there is nothing to do in the
- * organization.
+ * What a listing may be given. A `null` version is a plugin with beta versions only, so the version it offers and its
+ * channel must be named: they cannot default to the stable version it does not have.
  */
-export function buildStoreListing(overrides: Partial<PluginStoreListing> = {}): PluginStoreListing {
+type StoreListingOverrides =
+    | (Partial<PluginStoreListing> & { version?: string })
+    | (Partial<PluginStoreListing> &
+          Pick<PluginStoreListing, 'offered_version' | 'offered_channel'> & { version: null });
+
+/**
+ * The Weather sample as the Acme market lists it, a source that offers stable versions only: not on the deployment, so
+ * there is nothing to do in the organization.
+ */
+export function buildStoreListing(overrides: StoreListingOverrides = {}): PluginStoreListing {
+    // A source that offers stable versions only offers its highest stable one. A `null` version comes with its own
+    // offered version and channel, which the overrides below put in place.
+    const version = overrides.version === undefined ? '1.2.0' : overrides.version;
     return {
         source: { id: 4, name: 'Acme market' },
         plugin_identifier: 'weather',
@@ -22,7 +34,9 @@ export function buildStoreListing(overrides: Partial<PluginStoreListing> = {}): 
         summary: 'Forecasts for the places your organization cares about.',
         publisher_name: 'Acme Labs',
         categories: ['productivity'],
-        version: '1.2.0',
+        version,
+        offered_version: version ?? '',
+        offered_channel: 'stable',
         icon_url: '/api/plugin-store/media/aa11/',
         installed: null,
         organization_status: 'unavailable',
@@ -68,6 +82,7 @@ export function buildStoreBuildSource(overrides: Partial<PluginStoreBuildSource>
 export function buildStoreRelease(overrides: Partial<PluginStoreRelease> = {}): PluginStoreRelease {
     return {
         version: '1.2.0',
+        channel: 'stable',
         released_at: '2026-11-01T09:00:00Z',
         user_permissions: [{ action: 'read', label: 'View', description: 'See the forecasts.' }],
         access: [
@@ -98,6 +113,7 @@ export function buildStoreRelease(overrides: Partial<PluginStoreRelease> = {}): 
 export function buildStoreVersion(overrides: Partial<PluginStoreVersion> = {}): PluginStoreVersion {
     return {
         version: '1.2.0',
+        channel: 'stable',
         released_at: '2026-11-01T09:00:00Z',
         changelog: '- Hourly forecasts',
         deprecated: null,
@@ -134,6 +150,24 @@ export function buildStorePlugin(overrides: Partial<PluginStorePlugin> = {}): Pl
         organization: null,
         ...overrides,
     };
+}
+
+/**
+ * Weather's page from a source that offers beta versions: 1.3.0-beta.1 is the newest, so Install downloads it, above
+ * the stable 1.2.0.
+ */
+export function buildBetaStorePlugin(overrides: Partial<PluginStorePlugin> = {}): PluginStorePlugin {
+    return buildStorePlugin({
+        offered_version: '1.3.0-beta.1',
+        offered_channel: 'beta',
+        installable_version: '1.3.0-beta.1',
+        release: buildStoreRelease({ version: '1.3.0-beta.1', channel: 'beta' }),
+        versions: [
+            buildStoreVersion({ version: '1.3.0-beta.1', channel: 'beta', changelog: '- Radar maps' }),
+            buildStoreVersion(),
+        ],
+        ...overrides,
+    });
 }
 
 /** Weather 1.2.0 as the deployment runs it: what an organization gets when it adds it. */

@@ -4,7 +4,7 @@ from django.conf import settings
 from django.db import models
 from django.db.models import BooleanField, Count, Exists, ExpressionWrapper, OuterRef, Prefetch, Q
 from epicstaff_plugin.contracts.manifest import PluginManifest
-from epicstaff_plugin.contracts.market import BUILD_ORIGINS, SOURCE_VISIBILITIES
+from epicstaff_plugin.contracts.market import BUILD_ORIGINS, CHANNELS, SOURCE_VISIBILITIES
 
 from plugins.models.enums import GrantState, PluginState, ReviewState, SignatureStatus, Trust
 
@@ -16,6 +16,7 @@ MARKET_SOURCE_DETAIL_FIELDS = ("market_document", "skipped_entries", "revocation
 MAX_MARKET_SOURCE_URL_LENGTH = 2048
 SOURCE_VISIBILITY_CHOICES = [(visibility, visibility) for visibility in SOURCE_VISIBILITIES]
 BUILD_ORIGIN_CHOICES = [(origin, origin) for origin in BUILD_ORIGINS]
+CHANNEL_CHOICES = [(channel, channel) for channel in CHANNELS]
 # The longest declared repository URL the market protocol accepts (`HttpsUrl`).
 MAX_DECLARED_REPOSITORY_LENGTH = 2048
 
@@ -264,6 +265,9 @@ class PluginPackage(models.Model):
         max_length=MAX_DECLARED_REPOSITORY_LENGTH, null=True, blank=True
     )
     market_declared_source_commit = models.CharField(max_length=64, null=True, blank=True)
+    # The channel the market's listing published the version on when the install began
+    # (`stable` or `beta`), so its review can say it is a beta. None for an upload.
+    market_channel = models.CharField(max_length=16, choices=CHANNEL_CHOICES, null=True, blank=True)
     review_state = models.CharField(
         max_length=16, choices=ReviewState.choices, default=ReviewState.PENDING
     )

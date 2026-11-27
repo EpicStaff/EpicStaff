@@ -327,6 +327,15 @@
                     [disabled]="isBusy(entry)"
                     (changed)="changeUpdatePolicy(entry, $event)"
                 />
+                <div class="sources__beta">
+                    <app-toggle-switch
+                        [ariaLabel]="includeBetaLabel(entry)"
+                        [checked]="shownIncludeBeta(entry)"
+                        [disabled]="isBusy(entry)"
+                        (checkedChange)="changeIncludeBeta(entry, $event)"
+                    />
+                    <span class="sources__beta-label text-body-small">Offer beta versions</span>
+                </div>
             </div>
         }
     </ng-template>

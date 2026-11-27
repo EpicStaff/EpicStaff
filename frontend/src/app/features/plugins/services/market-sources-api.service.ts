@@ -55,8 +55,9 @@ export class MarketSourcesApiService {
     }
 
     /**
-     * Changes the source's update policy, whether it is on the internal network, or its CA certificates; answers 200
-     * with the source. A new policy takes effect at the next sync, and an upgrade already started goes on; a network
+     * Changes the source's update policy, whether it offers beta versions, whether it is on the internal network, or its
+     * CA certificates; answers 200 with the source. A new policy takes effect at the next sync, and an upgrade already
+     * started goes on; offering beta versions or not shows in the Store at once (no sync needed); a network
      * change queues a sync (`sync.activity` `queued`). 400 `market_internal_network_disabled` for marking the source or
      * giving it certificates while the server does not allow markets on the internal network; 404
      * `market_source_not_found` once removed.

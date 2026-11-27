@@ -1,4 +1,4 @@
-import { MarketUpdatePolicy } from './market.model';
+import { MarketChannel, MarketUpdatePolicy } from './market.model';
 import { PluginSettingScalar } from './plugin-backend.model';
 
 /** A plugin user permission; shown as View, Create, Edit, Delete, Export, Use. */
@@ -283,6 +283,11 @@ export interface PackageReview {
     market_build_origin: PluginBuildOrigin | null;
     /** What the developer says they built it from; only with `developer`, and not verified by anyone. */
     market_declared_source: PluginDeclaredSource | null;
+    /**
+     * The channel the market listed this version on when its install began; `beta` when a SuperAdmin chose a beta
+     * version. `null` for an upload.
+     */
+    market_channel: MarketChannel | null;
     is_upgrade: boolean;
     current_version: string | null;
     contents: PluginPackageContents;
@@ -441,11 +446,13 @@ export interface PluginAutomaticUpdateAttempt {
 }
 
 /**
- * A newer release the plugin's bound market source offers: the highest stable, not revoked version above the latest
- * approved one. Another source is never consulted.
+ * A newer release the plugin's bound market source offers: the highest version above the latest approved one, among the
+ * channels the source offers, that it has neither revoked nor deprecated. Another source is never consulted.
  */
 export interface PluginMarketUpdate {
     version: string;
+    /** `beta` only from a source that offers beta versions; a beta version is never installed automatically. */
+    channel: MarketChannel;
     released_at: string;
     /** The source's index has expired: the update is shown, but installing it is refused until the source syncs. */
     index_expired: boolean;
@@ -459,6 +466,26 @@ export interface PluginMarketUpdate {
      * current, the plugin runs with no open upgrade and no package waiting for review, and no automatic update of this
      * version was held, failed or started before. A sync updates a few plugins at a time, so it may not be the next.
      */
+    will_install_automatically: boolean;
+    /**
+     * On an `automatic` source whose offered version no automatic update installs (a beta, or a pre-release however it
+     * is labelled): the highest stable release a sync installs instead, with its own automatic facts. `automatic` and
+     * `will_install_automatically` above are then `null` and `false`. `null` on a `manual` source, when the offered
+     * version is a stable release, and when no newer stable release exists.
+     */
+    automatic_stable: PluginMarketStableUpdate | null;
+}
+
+/** The stable release an automatic update installs while the offered version is a beta or a pre-release. */
+export interface PluginMarketStableUpdate {
+    version: string;
+    channel: 'stable';
+    released_at: string;
+    /** The source's index has expired: a sync does not install it until the source syncs. */
+    index_expired: boolean;
+    /** The automatic attempt at this version; `null` when none was made. */
+    automatic: PluginAutomaticUpdateAttempt | null;
+    /** A coming sync installs this version by itself, by the same rule as `PluginMarketUpdate`'s. */
     will_install_automatically: boolean;
 }
 
@@ -483,6 +510,19 @@ export interface PluginMarketRevocation {
     source_removed: boolean;
     /** When EpicStaff first saw the revocation. */
     found_at: string;
+}
+
+/**
+ * The market deprecated the version the plugin runs: it says not to install it any more. Advisory only: the plugin keeps
+ * running and nothing is blocked. Read from the bound source's listing, so it goes once the market withdraws it or the
+ * source is removed. `message` and `market_name` come from the market: show them as text, never markup or a link.
+ */
+export interface PluginMarketDeprecation {
+    /** The deprecated version, the one installed. */
+    version: string;
+    /** At most 200 characters. */
+    message: string;
+    market_name: string;
 }
 
 export interface PluginSummary {
@@ -521,6 +561,14 @@ export interface PluginSummary {
     market_update: PluginMarketUpdate | null;
     /** Set while the market has revoked the version the plugin runs; `null` otherwise. */
     market_revocation: PluginMarketRevocation | null;
+    /** Set while the market deprecates the version the plugin runs; `null` otherwise. */
+    market_deprecation: PluginMarketDeprecation | null;
+    /**
+     * Whether the bound source still lists the plugin in the Store. `false`: the market unlisted it, and its updates
+     * still arrive from the source. `null` for an uploaded plugin, once its source was removed, and while the source's
+     * index no longer has the plugin at all.
+     */
+    market_listed: boolean | null;
 }
 
 /** Where the plugin node is with removing a plugin being deleted; `not_needed` for a plugin without a placement. */

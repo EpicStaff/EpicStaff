@@ -118,6 +118,12 @@ def test_a_good_sync_fills_the_store_with_listed_plugins_at_their_highest_stable
     assert source["sync"]["index_sequence"] == json.loads(market.read("index.json"))["sequence"]
     assert source["sync"]["last_success_at"] is not None
     assert source["listing_count"] == 2
+    assert dict(MarketListing.objects.values_list("plugin_identifier", "latest_beta_version")) == {
+        "hidden": None,
+        "nightly": "0.1.0",
+        "radar": None,
+        "weather": "0.3.0",
+    }
     store = _store(superadmin_client)
     assert store["count"] == 2
     assert store["results"] == [
@@ -129,6 +135,8 @@ def test_a_good_sync_fills_the_store_with_listed_plugins_at_their_highest_stable
             "publisher_name": "EpicStaff",
             "categories": [],
             "version": "1.0.0",
+            "offered_version": "1.0.0",
+            "offered_channel": "stable",
             "icon_url": None,
             "installed": None,
             "organization_status": None,
@@ -143,6 +151,8 @@ def test_a_good_sync_fills_the_store_with_listed_plugins_at_their_highest_stable
             "publisher_name": "EpicStaff",
             "categories": [],
             "version": "0.2.0",
+            "offered_version": "0.2.0",
+            "offered_channel": "stable",
             "icon_url": None,
             "installed": None,
             "organization_status": None,

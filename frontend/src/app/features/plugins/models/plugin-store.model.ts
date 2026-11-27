@@ -1,3 +1,4 @@
+import { MarketChannel } from './market.model';
 import {
     PluginAction,
     PluginBuildOrigin,
@@ -63,7 +64,7 @@ export interface PluginStoreInstalled {
     state: PluginState;
 }
 
-/** A plugin a market source lists, at its highest stable version. */
+/** A plugin a market source lists, at the newest version it offers. */
 export interface PluginStoreListing {
     source: PluginStoreSourceRef;
     plugin_identifier: string;
@@ -71,7 +72,14 @@ export interface PluginStoreListing {
     summary: string;
     publisher_name: string;
     categories: string[];
-    version: string;
+    /** The highest stable version; `null` for a plugin with beta versions only, from a source that offers those. */
+    version: string | null;
+    /**
+     * The newest version of the channels the source offers: the card shows it, and its Install downloads it. The same
+     * as `version` on a source that offers stable versions only.
+     */
+    offered_version: string;
+    offered_channel: MarketChannel;
     /** EpicStaff's own address of the stored icon; `null` while none is stored (the placeholder shows). */
     icon_url: string | null;
     /** `null` while no plugin of this identifier is on the deployment. */
@@ -215,11 +223,13 @@ export interface PluginStoreRevocation {
 }
 
 /**
- * The release the plugin page describes: the highest stable version the source has not revoked, or, when it revoked
- * them all, the highest one (then `revoked`).
+ * The release the plugin page describes, among the channels the source offers: the newest version the source has
+ * neither revoked nor deprecated, else the newest it has not revoked, or, when it revoked them all, the newest one (then
+ * `revoked`).
  */
 export interface PluginStoreRelease {
     version: string;
+    channel: MarketChannel;
     released_at: string;
     user_permissions: PluginStoreUserPermission[];
     access: PluginStoreAccess[];
@@ -238,9 +248,10 @@ export interface PluginStoreRelease {
     revoked: boolean;
 }
 
-/** A stable version; beta versions are not shown. */
+/** A version of a channel the source offers. */
 export interface PluginStoreVersion {
     version: string;
+    channel: MarketChannel;
     released_at: string;
     /** Markdown. */
     changelog: string | null;
@@ -252,6 +263,7 @@ export interface PluginStoreVersion {
 /** A newer version the plugin's own source offers for the installed plugin (SuperAdmin only). */
 export interface PluginStoreUpdate {
     version: string;
+    channel: MarketChannel;
     /**
      * The source's plugin list has expired: the update shows, but cannot be downloaded until a sync. The same as the
      * page's `source.index_expired`.
@@ -368,7 +380,11 @@ export interface PluginStorePlugin extends Omit<PluginStoreListing, 'source' | '
     repository: string | null;
     screenshots: PluginStoreScreenshot[];
     synced_at: string;
-    /** The highest stable version the source has not revoked; `null` when none is left to install. */
+    /**
+     * What Install downloads, among the channels the source offers: the newest version the source has neither revoked
+     * nor deprecated, else the newest it has not revoked; `null` when none is left to install. A deprecated version
+     * stays listed in `versions`.
+     */
     installable_version: string | null;
     release: PluginStoreRelease;
     /** Newest first. */
@@ -388,4 +404,6 @@ export interface PluginStoreInstallTarget {
     plugin_identifier: string;
     name: string;
     version: string;
+    /** Install says so next to its button when it is `beta`; the review reads the package's own `market_channel`. */
+    channel: MarketChannel;
 }

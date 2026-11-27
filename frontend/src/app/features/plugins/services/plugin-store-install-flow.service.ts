@@ -29,7 +29,8 @@ const STALE_LISTING_CODES: ReadonlySet<PluginErrorCode> = new Set<PluginErrorCod
  * A SuperAdmin's install from the Store, for the page that offers it (provide it in the page's `providers`; it lives
  * and dies with the page, so it holds no state worth clearing on logout).
  *
- * Install downloads the release and opens its review, the same one an upload opens; one install runs at a time.
+ * Install downloads the release and opens its review, the same one an upload opens, saying when the release is a beta
+ * version; one install runs at a time.
  * Approving it opens the plugin's page in Plugins. Rejecting or closing it tells the page to load again: a closed
  * review leaves the package waiting for review, so the page points to the plugin's page, where it can be reviewed
  * without a new download. A refusal is kept to show; one that means the Store is out of date tells the page too.

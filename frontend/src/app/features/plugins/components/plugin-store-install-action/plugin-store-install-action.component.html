@@ -1,10 +1,17 @@
 @if (showsInstall()) {
+    @if (isBeta()) {
+        <span
+            class="install-action__beta text-body-small"
+            [id]="betaNoticeId()"
+            >This is a beta version</span
+        >
+    }
     <app-button
         type="outline-primary"
         mod="small"
         [ariaLabel]="flow.installLabel(target())"
         [ariaDisabled]="waitReason() !== null || flow.installing() !== null"
-        [ariaDescribedby]="blockedReasonId()"
+        [ariaDescribedby]="describedBy()"
         [tooltip]="tooltip()"
         (click)="requestInstall()"
     >

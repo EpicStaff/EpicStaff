@@ -92,6 +92,13 @@
                         >{{ revocation.reason }}</span
                     >
                 }
+                @if (plugin.market_deprecation; as deprecation) {
+                    <app-plugin-deprecation-notice
+                        class="market-deprecation"
+                        [deprecation]="deprecation"
+                        [compact]="true"
+                    />
+                }
                 @if (marketUpdateBadge(plugin); as update) {
                     <app-plugin-badge
                         class="market-update"

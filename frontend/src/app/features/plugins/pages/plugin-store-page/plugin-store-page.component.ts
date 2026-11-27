@@ -28,7 +28,7 @@ import {
     PLUGIN_STORE_QUERY_MAX_LENGTH,
     PLUGIN_STORE_URL,
 } from '../../constants/plugin-store.constants';
-import { PluginStoreFacets, PluginStoreListing } from '../../models/plugin-store.model';
+import { PluginStoreFacets, PluginStoreInstallTarget, PluginStoreListing } from '../../models/plugin-store.model';
 import { PluginStoreApiService } from '../../services/plugin-store-api.service';
 import { PluginStoreInstallFlowService } from '../../services/plugin-store-install-flow.service';
 import { PluginBadgeTone } from '../../utils/plugin-display.util';
@@ -62,6 +62,9 @@ interface StoreFilters {
 interface StoreCard {
     readonly key: string;
     readonly listing: PluginStoreListing;
+    /** The version the card shows and Install downloads: the newest the source offers, a beta one when it offers those. */
+    readonly target: PluginStoreInstallTarget;
+    readonly isBeta: boolean;
     readonly iconUrl: string | null;
     readonly installedLabel: string | null;
     /** The plugin's status in the organization worked in; `null` outside one, or where nothing can be done. */
@@ -75,11 +78,12 @@ interface StoreCard {
 }
 
 /**
- * `/plugin-store`: every plugin the market sources list, at its highest stable version, as their last good sync stored
- * it; a plugin two sources list shows once per source, each card naming its source. Anyone in the organization may
- * browse it, each card saying where the plugin stands in the organization worked in; only a SuperAdmin sees Install
- * (see {@link PluginStoreInstallFlowService}), waiting with the reason on a listing whose plugin id another source or
- * an upload has.
+ * `/plugin-store`: every plugin the market sources list, at the newest version each source offers (a beta one, badged,
+ * from a source a SuperAdmin let offer beta versions), as their last good sync stored it; a plugin two sources list
+ * shows once per source, each card naming its source. Anyone in the organization may browse it, each card saying where
+ * the plugin stands in the organization worked in; only a SuperAdmin sees Install (see
+ * {@link PluginStoreInstallFlowService}), waiting with the reason on a listing whose plugin id another source or an
+ * upload has.
  *
  * Search (name, summary, plugin id, publisher) and the filters (source, category, Installed, and In my organization
  * while working in one) go to the server and into the address, and the page follows the address in turn (a link to a
@@ -180,8 +184,16 @@ export class PluginStorePageComponent {
         this.listings().map((listing) => ({
             key: `${listing.source.id}/${listing.plugin_identifier}`,
             listing,
+            target: {
+                source: listing.source,
+                plugin_identifier: listing.plugin_identifier,
+                name: listing.name,
+                version: listing.offered_version,
+                channel: listing.offered_channel,
+            },
+            isBeta: listing.offered_channel === 'beta',
             iconUrl: sameOriginUrlOrNull(listing.icon_url, this.origin),
-            installedLabel: pluginStoreInstalledLabel(listing.source.id, listing.version, listing.installed),
+            installedLabel: pluginStoreInstalledLabel(listing.source.id, listing.offered_version, listing.installed),
             organizationLabel: pluginStoreOrganizationStatusLabel(listing.organization_status),
             organizationTone: pluginStoreOrganizationStatusTone(listing.organization_status),
             blockedLine: listing.install_blocker
@@ -311,9 +323,9 @@ export class PluginStorePageComponent {
         this.reload();
     }
 
-    protected install(listing: PluginStoreListing): void {
-        if (listing.index_expired) return;
-        this.flow.install(listing, () => this.reload());
+    protected install(card: StoreCard): void {
+        if (card.listing.index_expired) return;
+        this.flow.install(card.target, () => this.reload());
     }
 
     /** Loads the page shown again. */

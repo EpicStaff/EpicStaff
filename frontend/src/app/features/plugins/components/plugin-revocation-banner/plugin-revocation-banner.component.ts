@@ -2,6 +2,7 @@ import { DatePipe } from '@angular/common';
 import { Component, computed, input, output } from '@angular/core';
 import { ButtonComponent } from '@shared/components';
 
+import { MarketChannel } from '../../models/market.model';
 import { PluginMarketRevocation } from '../../models/plugin-admin.model';
 
 /**
@@ -22,6 +23,8 @@ export class PluginRevocationBannerComponent {
     readonly pluginName = input.required<string>();
     /** The version "Review update" downloads from the bound source; `null` when the source offers none. */
     readonly updateVersion = input<string | null>(null);
+    /** The channel of that version: a beta one says so on the button, before it is downloaded. */
+    readonly updateChannel = input<MarketChannel>('stable');
     /** The id of the text that says why "Review update" waits; `null` while it can run. */
     readonly updateBlockedBy = input<string | null>(null);
     /** The update is downloading. */
@@ -43,7 +46,9 @@ export class PluginRevocationBannerComponent {
         () => this.updateVersion() !== null && !this.revocation().source_removed
     );
     protected readonly updateLabel = computed(() =>
-        this.downloading() ? 'Downloading…' : `Review update to ${this.updateVersion()}`
+        this.downloading()
+            ? 'Downloading…'
+            : `Review update to ${this.updateVersion()}${this.updateChannel() === 'beta' ? ' (beta)' : ''}`
     );
     protected readonly hasActions = computed(() => this.offersUpdate() || this.canSuspend() || this.canUninstall());
 

@@ -1,0 +1,13 @@
+<!-- The market's words: interpolated, never markup. -->
+@if (compact()) {
+    <!-- One line in a table row: the whole text stays in the element for screen readers; once cut, its tooltip shows it. -->
+    <p
+        class="deprecation deprecation--compact text-body-small"
+        appTooltipOnOverflow
+        [matTooltip]="text()"
+    >
+        {{ text() }}
+    </p>
+} @else {
+    <p class="deprecation text-body">{{ text() }}</p>
+}

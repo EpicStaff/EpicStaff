@@ -202,6 +202,25 @@ def test_a_sync_that_brings_a_new_market_name_logs_the_old_and_the_new(
     ]
 
 
+@pytest.mark.parametrize(
+    ("include", "previous", "logged"),
+    [(True, False, "include_beta=true was=false"), (False, True, "include_beta=false was=true"),
+     (False, False, "include_beta=false was=false")],
+)
+def test_a_beta_opt_in_names_the_superadmin_the_source_and_the_previous_setting(
+    superadmin_client, superadmin_user, market_server, market_key, log_messages, include, previous, logged
+):
+    source_id = _add(superadmin_client, market_key)
+    superadmin_client.patch(f"{SOURCES_URL}{source_id}/", {"include_beta": previous}, format="json")
+    log_messages.clear()
+
+    superadmin_client.patch(f"{SOURCES_URL}{source_id}/", {"include_beta": include}, format="json")
+
+    assert _lines(log_messages, "plugins.market.beta_changed") == [
+        f"plugins.market.beta_changed {_actor(superadmin_user)} source={source_id} {logged}"
+    ]
+
+
 def test_sync_now_names_the_superadmin_and_whether_it_queued_a_sync(
     superadmin_client, superadmin_user, market_server, market_key, log_messages
 ):

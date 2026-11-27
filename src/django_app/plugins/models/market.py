@@ -6,6 +6,7 @@ signed-in person may browse the listings (the Store); what one organization has 
 computed per request (`MarketListingQuerySet.with_organization_status`), never stored here.
 """
 
+import re
 from collections.abc import Sequence
 from datetime import datetime
 
@@ -14,6 +15,7 @@ from django.contrib.postgres.fields import ArrayField
 from django.db import models
 from django.db.models import Count, Exists, OuterRef, Prefetch, Q, Subquery
 from django.db.models.functions import Lower
+from epicstaff_plugin.contracts.manifest import SEMVER_PATTERN
 from epicstaff_plugin.contracts.market import (
     ALL_VERSIONS,
     MEDIA_KINDS,
@@ -50,9 +52,44 @@ MAX_SKIPPED_PROBLEM_MESSAGE_LENGTH = 500
 MAX_SKIPPED_ENTRY_LABEL_LENGTH = 200
 
 
+# The channels a source offers when a Superadmin has not opted it in to beta versions, and the
+# only channel an automatic update ever installs.
+STABLE_CHANNEL_ONLY = ("stable",)
+STABLE_AND_BETA_CHANNELS = ("stable", "beta")
+
+
+_SEMVER = re.compile(SEMVER_PATTERN)
+
+
+def may_install_automatically(version: str, channel: str) -> bool:
+    """Whether an automatic update may install `version`: published on the stable channel and a
+    SemVer release, whatever the channel says. A market built by hand can label `1.2.0-rc.1`
+    `stable`; a pre-release is always a person's choice."""
+    match = _SEMVER.fullmatch(version)
+    # The fourth group is the pre-release part (`epicstaff_plugin.contracts.versions`).
+    return channel == "stable" and match is not None and match.group(4) is None
+
+
+def bound_listing_filter(prefix: str = "") -> Q:
+    """What makes a listing offer a version of its plugin: a stable version, or a beta one on a
+    source opted in to beta versions (`MarketSource.include_beta`).
+
+    Listed or not: the update offer of a plugin installed from the source reads it, so a plugin
+    its market unlisted keeps receiving updates. `prefix` is the path from the queried model to
+    the listing (`"listings__"` from a source).
+    """
+    return Q(**{f"{prefix}latest_stable_version__isnull": False}) | Q(
+        **{
+            f"{prefix}source__include_beta": True,
+            f"{prefix}latest_beta_version__isnull": False,
+        }
+    )
+
+
 def store_listing_filter(prefix: str = "") -> Q:
-    """What makes a listing show in the store: listed, with a stable version."""
-    return Q(**{f"{prefix}listed": True, f"{prefix}latest_stable_version__isnull": False})
+    """What makes a listing show in the store, install and have its images fetched: listed, and
+    offering a version (`bound_listing_filter`)."""
+    return Q(**{f"{prefix}listed": True}) & bound_listing_filter(prefix)
 
 
 class MarketSourceQuerySet(models.QuerySet):
@@ -107,6 +144,11 @@ class MarketSource(models.Model):
     a Superadmin's review (`manual`) or is installed by the sync when it brings nothing new to
     approve (`automatic`); a change applies from the next sync on.
 
+    `include_beta` is a Superadmin's opt-in to the source's beta versions: the Store lists and
+    installs them, and the update offer considers them. Automatic updates still install stable
+    versions only. Turning it off changes nothing installed: a beta keeps running, and a later
+    stable version is offered as its update.
+
     `read_token_encrypted` is a private market's read token, encrypted under
     SECRETS_ENCRYPTION_KEY (`market_read_token.seal_read_token`), with its last 4 characters in
     `read_token_tail` and when it was set in `read_token_set_at`: all three set, or none. Every
@@ -155,6 +197,7 @@ class MarketSource(models.Model):
     update_policy = models.CharField(
         max_length=16, choices=MarketUpdatePolicy.choices, default=MarketUpdatePolicy.MANUAL
     )
+    include_beta = models.BooleanField(default=False)
     read_token_encrypted = models.TextField(null=True, blank=True)
     read_token_tail = models.CharField(max_length=4, null=True, blank=True)
     read_token_set_at = models.DateTimeField(null=True, blank=True)
@@ -205,6 +248,11 @@ class MarketSource(models.Model):
     @property
     def description(self) -> str | None:
         return self.market_document.get("description")
+
+    def offered_channels(self) -> tuple[str, ...]:
+        """The channels whose versions the source offers in the Store, the install and the
+        update offer."""
+        return STABLE_AND_BETA_CHANNELS if self.include_beta else STABLE_CHANNEL_ONLY
 
     def index_expired(self, now: datetime) -> bool:
         """Whether the last accepted index.json has expired at `now`: the source is stale.
@@ -367,6 +415,9 @@ class MarketListingQuerySet(models.QuerySet):
                 latest_stable_version=(
                     latest.version if (latest := plugin.latest_version("stable")) else None
                 ),
+                latest_beta_version=(
+                    beta.version if (beta := plugin.latest_version("beta")) else None
+                ),
                 categories=list(plugin.categories),
                 publisher_name=plugin.publisher.name,
                 icon_sha256=plugin.icon.sha256 if plugin.icon is not None else None,
@@ -386,6 +437,7 @@ class MarketListingQuerySet(models.QuerySet):
                 "summary",
                 "listed",
                 "latest_stable_version",
+                "latest_beta_version",
                 "categories",
                 "publisher_name",
                 "icon_sha256",
@@ -399,7 +451,7 @@ class MarketListingQuerySet(models.QuerySet):
         ).delete()
 
     def store_listings(self) -> "MarketListingQuerySet":
-        """The listings the store shows: listed, with a stable version, by name.
+        """The listings the store shows (`store_listing_filter`), by name.
 
         Adds `installed_version`, `installed_market_source_id`, `installed_market_source_name`
         and `installed_state`: the version of the plugin with the listing's identifier that is
@@ -429,9 +481,11 @@ class MarketListingQuerySet(models.QuerySet):
                 "categories",
                 "icon_sha256",
                 "latest_stable_version",
+                "latest_beta_version",
                 "source__id",
                 "source__name",
                 "source__index_expires_at",
+                "source__include_beta",
             )
             .order_by(Lower("name"), "plugin_identifier", "source_id")
         )
@@ -506,8 +560,8 @@ class MarketListing(models.Model):
     """A plugin a market source lists, as the source's last good sync stored it.
 
     `entry` is the whole validated index entry; the other columns are copied out of it for
-    the store's queries. `latest_stable_version` is the highest stable version in SemVer
-    order, or None when the plugin has only beta versions. `icon_sha256` and
+    the store's queries. `latest_stable_version` and `latest_beta_version` are the highest
+    version of each channel in SemVer order, None when the channel has none. `icon_sha256` and
     `screenshot_sha256s` name the entry's images, which `MarketMedia` holds once downloaded.
     """
 
@@ -517,6 +571,7 @@ class MarketListing(models.Model):
     summary = models.CharField(max_length=160)
     listed = models.BooleanField(default=True)
     latest_stable_version = models.CharField(max_length=64, null=True, blank=True)
+    latest_beta_version = models.CharField(max_length=64, null=True, blank=True)
     categories = ArrayField(models.CharField(max_length=32), default=list, blank=True)
     publisher_name = models.CharField(max_length=64)
     icon_sha256 = models.CharField(max_length=64, null=True, blank=True)

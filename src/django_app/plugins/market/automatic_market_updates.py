@@ -1,6 +1,9 @@
 """Updating the plugins of an `automatic` market source by themselves, after a sync it accepted.
 
-A release goes through only when it brings nothing new to approve
+Only stable SemVer releases are installed by themselves, whether or not the source offers beta
+versions, and whatever channel a pre-release is labelled with: each plugin's candidate is its
+offer's automatic target (`MarketUpdate.automatic_target`), so a newer beta never hides a newer
+stable release. A release goes through only when it brings nothing new to approve
 (`packages.upgrade_review.AUTOMATIC_UPDATE_BLOCKERS`). It runs the pipeline a Superadmin's
 update runs: the Store install's download and checks (size, SHA-256, the source's pinned keys,
 revocations, expiry), then the approval, whose upgrade checks access growth again under the
@@ -145,10 +148,14 @@ class AutomaticMarketUpdates:
             .order_by("identifier")
         )
         updates = market_updates_for(plugins)
-        return [
-            (plugin, updates[plugin.pk].version)
+        targets = [
+            (plugin, updates[plugin.pk].automatic_target if updates[plugin.pk] else None)
             for plugin in plugins
-            if updates[plugin.pk] is not None and updates[plugin.pk].will_install_automatically
+        ]
+        return [
+            (plugin, target.version)
+            for plugin, target in targets
+            if target is not None and target.will_install_automatically
         ]
 
     def _discard_leftovers(self, source_id: int) -> None:

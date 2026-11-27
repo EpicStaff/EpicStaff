@@ -72,6 +72,12 @@ _INTERNAL_NETWORK_HELP = (
     "The market is on the internal network: it may be at a private, shared (100.64.0.0/10) or "
     "unique-local address. Needs PLUGINS_MARKET_INTERNAL_NETWORKS_ENABLED on the server."
 )
+_INCLUDE_BETA_HELP = (
+    "The source offers its beta versions: the Store lists and installs them (marked beta), and "
+    "the update offer considers them. Automatic updates still install stable versions only. "
+    "Turning it off leaves an installed beta running; a later stable version is offered as its "
+    "update."
+)
 
 
 class _InternalNetworkRequestSerializer(serializers.Serializer):
@@ -344,13 +350,15 @@ class MarketSourceSerializer(serializers.Serializer):
     )
     sync = MarketSourceSyncSerializer(source="*")
     listing_count = serializers.IntegerField(
-        help_text="How many of the source's plugins the store shows: listed, with a stable version."
+        help_text="How many of the source's plugins the store shows: listed, with a version on "
+        "a channel the source offers."
     )
     update_policy = serializers.ChoiceField(
         choices=MarketUpdatePolicy.choices,
         help_text="`manual`: a newer release waits for a Superadmin's review. `automatic`: the "
         "sync installs it when it brings nothing new to approve.",
     )
+    include_beta = serializers.BooleanField(help_text=_INCLUDE_BETA_HELP)
     internal_network = serializers.BooleanField(help_text=_INTERNAL_NETWORK_HELP)
     internal_ca_certificates = serializers.SerializerMethodField(
         help_text="The source's own CA certificates; empty without any."
@@ -367,9 +375,11 @@ class MarketSourceSerializer(serializers.Serializer):
 
 class MarketSourceUpdateSerializer(serializers.Serializer):
     """What a Superadmin may change on a source, each field optional: its update policy, from
-    the next sync on; whether it is on the internal network; its CA certificates."""
+    the next sync on; whether it offers beta versions, at once; whether it is on the internal
+    network; its CA certificates."""
 
     update_policy = serializers.ChoiceField(choices=MarketUpdatePolicy.choices, required=False)
+    include_beta = serializers.BooleanField(required=False, help_text=_INCLUDE_BETA_HELP)
     internal_network = serializers.BooleanField(
         required=False,
         help_text=_INTERNAL_NETWORK_HELP + " false removes the CA certificates too.",
@@ -379,7 +389,7 @@ class MarketSourceUpdateSerializer(serializers.Serializer):
     def validate(self, attrs: dict) -> dict:
         if not attrs:
             raise serializers.ValidationError(
-                "Give update_policy, internal_network or internal_ca_certificates."
+                "Give update_policy, include_beta, internal_network or internal_ca_certificates."
             )
         return attrs
 
@@ -396,7 +406,11 @@ class StoreInstallRequestSerializer(serializers.Serializer):
         max_length=32, help_text="The plugin's identifier, by the manifest's rule."
     )
     version = serializers.CharField(
-        max_length=64, help_text="A stable version the listing offers, in SemVer 2.0 form."
+        max_length=64,
+        help_text=(
+            "A version the listing offers on a channel this source offers "
+            "(stable, or beta when the source is opted in), in SemVer 2.0 form."
+        ),
     )
 
     def validate_plugin_identifier(self, value: str) -> str:

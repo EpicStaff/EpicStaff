@@ -9,6 +9,8 @@ import { PluginDialogsService } from '../../services/plugin-dialogs.service';
 import { PluginsAdminStorageService } from '../../services/plugins-admin-storage.service';
 import {
     buildAutomaticUpdateAttempt,
+    buildBetaMarketUpdateWithStable,
+    buildPluginMarketDeprecation,
     buildPluginMarketRevocation,
     buildPluginMarketSourceRef,
     buildPluginMarketUpdate,
@@ -157,6 +159,11 @@ describe('PluginsAdminPageComponent', () => {
     it.each<[string, Partial<PluginMarketUpdate>, string]>([
         ['a manual source', {}, 'Update available · 0.2.0'],
         [
+            'a beta version, before it is downloaded',
+            { version: '1.1.0-beta.2', channel: 'beta' },
+            'Beta update available · 1.1.0-beta.2',
+        ],
+        [
             'an automatic source whose coming sync installs it',
             { policy: 'automatic', will_install_automatically: true },
             'Update available · 0.2.0 — installs automatically on a coming sync',
@@ -178,6 +185,32 @@ describe('PluginsAdminPageComponent', () => {
                 automatic: buildAutomaticUpdateAttempt({ outcome: 'failed', reasons: [], message: 'Download failed.' }),
             },
             'Automatic update to 0.2.0 failed',
+        ],
+        [
+            'an automatic source offering a beta, whose stable release a coming sync installs',
+            buildBetaMarketUpdateWithStable(),
+            'Update 1.0.1 installs automatically · beta 1.1.0-beta.2 available',
+        ],
+        [
+            'an automatic source offering a beta, whose stable release was held for review',
+            buildBetaMarketUpdateWithStable({
+                automatic: buildAutomaticUpdateAttempt({ outcome: 'held' }),
+                will_install_automatically: false,
+            }),
+            'Update 1.0.1 needs review · beta 1.1.0-beta.2 available',
+        ],
+        [
+            'an automatic source offering a beta, whose stable release failed to install',
+            buildBetaMarketUpdateWithStable({
+                automatic: buildAutomaticUpdateAttempt({ outcome: 'failed', reasons: [], message: 'Download failed.' }),
+                will_install_automatically: false,
+            }),
+            'Automatic update to 1.0.1 failed · beta 1.1.0-beta.2 available',
+        ],
+        [
+            'an automatic source offering a pre-release it labels stable',
+            { ...buildBetaMarketUpdateWithStable(), version: '1.1.0-rc.1', channel: 'stable' },
+            'Update 1.0.1 installs automatically · pre-release 1.1.0-rc.1 available',
         ],
     ])('says how the offered version updates for %s', (_case, update, badge) => {
         render([
@@ -229,5 +262,22 @@ describe('PluginsAdminPageComponent', () => {
             '<img src=x onerror=alert(1)>'
         );
         expect(stateCell('Atlas').querySelector('img, b')).toBeNull();
+    });
+
+    it('marks a plugin whose running version the market deprecated, with its message', () => {
+        render([
+            buildPluginSummary({
+                identifier: 'atlas',
+                name: 'Atlas',
+                market_source: buildPluginMarketSourceRef(),
+                market_deprecation: buildPluginMarketDeprecation({ market_name: 'Beacon market' }),
+            }),
+            buildPluginSummary({ identifier: 'comet', name: 'Comet', market_source: buildPluginMarketSourceRef() }),
+        ]);
+
+        expect(stateCell('Atlas').querySelector('app-plugin-deprecation-notice')?.textContent?.trim()).toBe(
+            'Version 0.1.0 is deprecated by Beacon market: Use Weather Pro instead.'
+        );
+        expect(stateCell('Comet').querySelector('app-plugin-deprecation-notice')).toBeNull();
     });
 });

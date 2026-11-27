@@ -7,7 +7,9 @@ about it there (`access.organization_plugin_state`), computed for that organizat
 """
 
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Protocol
 
 from django.db.models import BooleanField, Count, Value
 from django.db.models.functions import Lower
@@ -55,7 +57,8 @@ class StoreFilters:
 
 @dataclass(frozen=True)
 class StoreRelease:
-    """A stable version of a listed plugin, and the source's revocation of it, if any."""
+    """A version of a listed plugin on a channel its source offers, and the source's revocation
+    of it, if any."""
 
     entry: IndexVersion
     revocation: dict | None
@@ -64,13 +67,33 @@ class StoreRelease:
     def revoked(self) -> bool:
         return self.revocation is not None
 
+    @property
+    def deprecated(self) -> bool:
+        return self.entry.deprecated is not None
+
+    @property
+    def channel(self) -> str:
+        return self.entry.channel
+
+
+@dataclass(frozen=True)
+class OfferedVersion:
+    """The version a Store row offers to install (`StoreCatalogue.decorate_page`)."""
+
+    version: str
+    channel: str
+    revoked: bool
+    deprecated: bool
+
 
 @dataclass(frozen=True)
 class StorePluginPage:
     """A plugin's page: its listing row, its index entry, and what the page shows of them.
 
-    `releases` are the stable versions, newest first. `installable` is the newest of them the
-    source has not revoked; `release` is that one, else the newest (then revoked).
+    `releases` are the versions on the channels the source offers (`offered_channels`), newest
+    first. `installable` is the default install target: the newest of them the source has not
+    revoked and the market has not deprecated, else the newest not revoked (a deprecated version
+    stays installable by choosing it). `release` is that one, else the newest (then revoked).
     `icon` and `screenshots` are the plugin's images that may be shown: stored, and of a
     format their kind allows (an image shared with another listing was checked under that
     listing's kind).
@@ -127,19 +150,28 @@ class StoreCatalogue:
         return listings
 
     def decorate_page(self, listings: list, org_id: int | None, *, offer_install: bool) -> None:
-        """Set `organization_status` and `install_blocker` on each of a page of `listings` rows.
+        """Set `organization_status`, `install_blocker` and `offered` on each of a page of
+        `listings` rows, and drop the rows that offer no version any more.
 
+        `offered` is the row's default install target, by the rule of a plugin's page
+        (`_default_install_target`), so the row installs what the page would. A row offers none
+        when its listing was replaced or removed by a sync after the page was read; it is left
+        out of `listings` (changed in place), and the next request shows the store as it is.
         `install_blocker` is computed only with `offer_install` (a SuperAdmin), else None. A
         fixed number of queries whatever the page holds: the organization's statuses
-        (`OrganizationPluginStateReader.statuses_for_listings`) and, for a SuperAdmin, the plugins
-        and pending packages of the page's identifiers.
+        (`OrganizationPluginStateReader.statuses_for_listings`), the rows' versions and their
+        sources' revocations, and, for a SuperAdmin, the plugins and pending packages of the
+        page's identifiers.
         """
         statuses = self._reader.statuses_for_listings(listings, org_id)
         blockers = _install_blockers(listings) if offer_install else {}
+        offered = _offered_versions(listings)
         for listing in listings:
             key = (listing.source_id, listing.plugin_identifier)
             listing.organization_status = statuses[key]
             listing.install_blocker = blockers.get(key)
+            listing.offered = offered[listing.pk]
+        listings[:] = [listing for listing in listings if listing.offered is not None]
 
     def facets(self) -> dict[str, list[dict]]:
         """The sources and categories the Store can be narrowed to, each with how many store
@@ -189,8 +221,9 @@ class StoreCatalogue:
 
         Raises:
             MarketListingNotFoundError: The source does not exist, or its listing does not offer
-                the plugin (not listed, unlisted or no stable version), or the stored entry no
-                longer reads as this EpicStaff's market protocol (logged; the next sync fixes it).
+                the plugin (not listed, unlisted or no version on the source's channels), or the
+                stored entry no longer reads as this EpicStaff's market protocol (logged; the next
+                sync fixes it).
         """
         listing = (
             MarketListing.objects.store_listings()
@@ -212,15 +245,16 @@ class StoreCatalogue:
                 error.error_count(),
             )
             raise MarketListingNotFoundError() from None
+        channels = listing.source.offered_channels()
         releases = tuple(
             StoreRelease(entry, listing.source.revocation_of(plugin.id, entry.version))
             for entry in sorted(
-                (entry for entry in plugin.versions if entry.channel == "stable"),
+                (entry for entry in plugin.versions if entry.channel in channels),
                 key=lambda entry: version_key(entry.version),
                 reverse=True,
             )
         )
-        installable = next((release for release in releases if not release.revoked), None)
+        installable = _default_install_target(releases)
         stored = _stored_media_types(plugin)
         bound = _bound_plugin(listing)
         update = (
@@ -266,6 +300,80 @@ class StoreCatalogue:
                 else None
             ),
         )
+
+
+class _InstallCandidate(Protocol):
+    @property
+    def revoked(self) -> bool: ...
+
+    @property
+    def deprecated(self) -> bool: ...
+
+
+def _default_install_target[Candidate: _InstallCandidate](
+    candidates: Sequence[Candidate],
+) -> Candidate | None:
+    """Of `candidates` (newest first), the newest neither revoked nor deprecated, else the
+    newest not revoked; None when every one is revoked. A deprecated version stays installable
+    by choosing it."""
+    not_revoked = [candidate for candidate in candidates if not candidate.revoked]
+    return next((candidate for candidate in not_revoked if not candidate.deprecated), None) or next(
+        iter(not_revoked), None
+    )
+
+
+def _offered_versions(listings: list) -> dict[int, OfferedVersion | None]:
+    """Each row's default install target on its source's offered channels, by listing id, else
+    its newest offered version (all revoked), as a page's `release`. Two queries for any number
+    of rows: their stored versions and their sources' revocations; none for no row.
+
+    Read from the stored entry's versions without validating them again: the sync stored them
+    validated, and the install validates the entry it installs from. A version this EpicStaff
+    cannot read (no SemVer `version`, written by an older or newer EpicStaff) is skipped, never
+    a failure of the whole list; a row left with none offers none.
+    """
+    if not listings:
+        return {}
+    versions = dict(
+        MarketListing.objects.filter(pk__in=[listing.pk for listing in listings]).values_list(
+            "pk", "entry__versions"
+        )
+    )
+    revocations = MarketSource.objects.only("id", "revocations").in_bulk(
+        {listing.source_id for listing in listings}
+    )
+    offered: dict[int, OfferedVersion | None] = {}
+    for listing in listings:
+        channels = listing.source.offered_channels()
+        source = revocations.get(listing.source_id)
+        candidates = sorted(
+            (
+                OfferedVersion(
+                    version=version["version"],
+                    channel=version.get("channel", "stable"),
+                    revoked=source is not None
+                    and source.revocation_of(listing.plugin_identifier, version["version"])
+                    is not None,
+                    deprecated=version.get("deprecated") is not None,
+                )
+                for version in versions.get(listing.pk) or []
+                if _readable_version(version) and version.get("channel", "stable") in channels
+            ),
+            key=lambda candidate: version_key(candidate.version),
+            reverse=True,
+        )
+        offered[listing.pk] = _default_install_target(candidates) or next(iter(candidates), None)
+    return offered
+
+
+def _readable_version(version) -> bool:
+    if not isinstance(version, dict) or not isinstance(version.get("version"), str):
+        return False
+    try:
+        version_key(version["version"])
+    except ValueError:
+        return False
+    return True
 
 
 def _with_organization_status(

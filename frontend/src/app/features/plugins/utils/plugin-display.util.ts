@@ -11,6 +11,7 @@ import {
     PluginGrantState,
     PluginHookJobState,
     PluginLifecycleAction,
+    PluginMarketStableUpdate,
     PluginMarketUpdate,
     PluginOrgRemovedJob,
     PluginOrgRemovedJobAction,
@@ -144,12 +145,16 @@ export function pluginUpgradeBadge(
 }
 
 /**
- * The plugin list's badge for a newer version the bound market source offers: "Update available · 0.2.0"; for an
- * automatic source also that a coming sync installs it (when the server says so), that it needs review (it asks for
- * something new), or that the automatic update failed.
+ * The plugin list's badge for a newer version the bound market source offers: "Update available · 0.2.0", or "Beta
+ * update available · 1.1.0-beta.2" for a beta version, so it is known before it is downloaded; for an automatic source
+ * also that a coming sync installs it (when the server says so), that it needs review (it asks for something new), or
+ * that the automatic update failed. While the offer is a beta or a pre-release, which no automatic update installs, it
+ * says first what happens to the stable release a sync installs instead, then that the other is available.
  */
 export function pluginMarketUpdateBadge(update: PluginMarketUpdate): { label: string; tone: PluginBadgeTone } {
-    const available = `Update available · ${update.version}`;
+    const stable = update.automatic_stable;
+    if (stable) return automaticStableBadge(update, stable);
+    const available = `${update.channel === 'beta' ? 'Beta update' : 'Update'} available · ${update.version}`;
     const outcome = update.automatic?.outcome;
     if (outcome === 'held') return { label: `${available} — needs review`, tone: 'warning' };
     if (outcome === 'failed') return { label: `Automatic update to ${update.version} failed`, tone: 'danger' };
@@ -157,6 +162,27 @@ export function pluginMarketUpdateBadge(update: PluginMarketUpdate): { label: st
         return { label: `${available} — installs automatically on a coming sync`, tone: 'success' };
     }
     return { label: available, tone: 'success' };
+}
+
+/** "beta" for a beta offer; "pre-release" for one the market labelled stable, which no automatic update installs. */
+export function pluginMarketPreReleaseLabel(update: PluginMarketUpdate): string {
+    return update.channel === 'beta' ? 'beta' : 'pre-release';
+}
+
+function automaticStableBadge(
+    update: PluginMarketUpdate,
+    stable: PluginMarketStableUpdate
+): { label: string; tone: PluginBadgeTone } {
+    const alongside = `${pluginMarketPreReleaseLabel(update)} ${update.version} available`;
+    const outcome = stable.automatic?.outcome;
+    if (outcome === 'held') return { label: `Update ${stable.version} needs review · ${alongside}`, tone: 'warning' };
+    if (outcome === 'failed') {
+        return { label: `Automatic update to ${stable.version} failed · ${alongside}`, tone: 'danger' };
+    }
+    if (stable.will_install_automatically) {
+        return { label: `Update ${stable.version} installs automatically · ${alongside}`, tone: 'success' };
+    }
+    return { label: `Update available · ${stable.version} · ${alongside}`, tone: 'success' };
 }
 
 /** What a version asks for that kept it from updating automatically. */

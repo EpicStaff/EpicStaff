@@ -14,6 +14,7 @@ import {
     SelectComponent,
     SelectItem,
     TableRow,
+    ToggleSwitchComponent,
 } from '@shared/components';
 import { TooltipOnOverflowDirective } from '@shared/directives';
 import { escapeHtml, getRelativeTime } from '@shared/utils';
@@ -191,6 +192,8 @@ interface SourceEntry {
     isOverdue: boolean;
     listingCount: number;
     updatePolicy: MarketUpdatePolicy;
+    /** The Store shows the source's beta versions too. */
+    includeBeta: boolean;
     /** What the last good sync left out of the index; still true while the source is failing. */
     skippedEntryCount: number;
     skippedEntries: MarketSkippedEntry[];
@@ -214,6 +217,9 @@ interface SourceEntry {
  *
  * Updates are Manual (a SuperAdmin reviews each version) or Automatic when nothing new. Choosing automatic first asks
  * for confirmation, saying what the rule is; manual needs none, as it only stops updates arriving by themselves.
+ * Under it, "Offer beta versions" lets the Store show the source's beta versions; turning it on first asks for
+ * confirmation, saying that automatic updates still install only stable ones. Turning it off needs none: it changes
+ * nothing installed.
  *
  * A background worker syncs the sources, on a schedule or when asked. While any source's sync is queued or running the
  * page reads the list again every few seconds, until none is, the page is left, or ten minutes pass from the last sync
@@ -234,6 +240,7 @@ interface SourceEntry {
         MatTooltip,
         PluginBadgeComponent,
         SelectComponent,
+        ToggleSwitchComponent,
         TooltipOnOverflowDirective,
     ],
     templateUrl: './market-sources-page.component.html',
@@ -260,6 +267,11 @@ export class MarketSourcesPageComponent implements OnInit {
      * confirmed, dropping it moves the binding back, which puts the select back on the source's policy.
      */
     private readonly pendingPolicies = signal<ReadonlyMap<number, MarketUpdatePolicy>>(new Map());
+    /**
+     * Whether beta versions are offered, as a row shows it while its change is being confirmed or saved: the switch
+     * moves at once, and dropping the change once it is refused or not confirmed moves it back, as for the policy.
+     */
+    private readonly pendingIncludeBeta = signal<ReadonlyMap<number, boolean>>(new Map());
     /**
      * Moves on every minute, so the next sync counts down and turns due or overdue, and a CA certificate turns close to
      * its expiry or expired, without a new read.
@@ -362,6 +374,16 @@ export class MarketSourcesPageComponent implements OnInit {
         return this.pendingPolicies().get(entry.id) ?? entry.updatePolicy;
     }
 
+    /** The switch shows the change being confirmed or saved, else the source's own setting. */
+    protected shownIncludeBeta(entry: SourceEntry): boolean {
+        return this.pendingIncludeBeta().get(entry.id) ?? entry.includeBeta;
+    }
+
+    /** Names the row's switch: its visible label, then the source. */
+    protected includeBetaLabel(entry: SourceEntry): string {
+        return `Offer beta versions from ${entry.name}`;
+    }
+
     /** The id of the hidden text that names the row's Updates select, "Updates of Acme market". */
     protected updatesLabelId(entry: SourceEntry): string {
         return `market-source-${entry.id}-updates`;
@@ -397,6 +419,45 @@ export class MarketSourcesPageComponent implements OnInit {
                 error: (error: unknown) => {
                     this.toast.error(
                         toPluginErrorView(error, "Couldn't change how the source updates plugins.").message
+                    );
+                    this.load();
+                },
+            });
+    }
+
+    /**
+     * Offers the source's beta versions in the Store once confirmed, or stops offering them at once. A refusal says why
+     * and shows the list as it is now.
+     */
+    protected changeIncludeBeta(entry: SourceEntry, include: boolean): void {
+        if (include === entry.includeBeta || this.isBusy(entry)) return;
+        this.setPendingIncludeBeta(entry.id, include);
+        const confirmed = include ? this.confirmIncludeBeta(entry) : of(true);
+        confirmed
+            .pipe(
+                switchMap((answer) => {
+                    if (!answer) {
+                        this.setPendingIncludeBeta(entry.id, null);
+                        return EMPTY;
+                    }
+                    this.setBusy(entry.id, true);
+                    return this.api.updateSource(entry.id, { include_beta: include }).pipe(
+                        finalize(() => {
+                            this.setBusy(entry.id, false);
+                            this.setPendingIncludeBeta(entry.id, null);
+                        })
+                    );
+                }),
+                takeUntilDestroyed(this.destroyRef)
+            )
+            .subscribe({
+                next: (source) => {
+                    this.board.applySource(this.board.stamp(), source);
+                    this.toast.success(includeBetaChangedText(source));
+                },
+                error: (error: unknown) => {
+                    this.toast.error(
+                        toPluginErrorView(error, "Couldn't change whether the source offers beta versions.").message
                     );
                     this.load();
                 },
@@ -793,6 +854,32 @@ export class MarketSourcesPageComponent implements OnInit {
             .pipe(map((answer) => answer === true));
     }
 
+    /** What turning it on changes, and what it does not: automatic updates stay on stable versions. */
+    private confirmIncludeBeta(entry: SourceEntry): Observable<boolean> {
+        return this.confirmation
+            .confirm({
+                title: 'Offer beta versions?',
+                message:
+                    `The Store then shows the beta versions of <strong>${escapeHtml(entry.name)}</strong> too, marked ` +
+                    'Beta, and a SuperAdmin may install one or update a plugin to one. Automatic updates still install ' +
+                    'only stable versions.',
+                caution: 'Beta versions are pre-releases for testing: they may change before their stable release.',
+                type: 'warning',
+                confirmText: 'Offer beta versions',
+                cancelText: 'Cancel',
+            })
+            .pipe(map((answer) => answer === true));
+    }
+
+    private setPendingIncludeBeta(sourceId: number, include: boolean | null): void {
+        this.pendingIncludeBeta.update((pending) => {
+            const next = new Map(pending);
+            if (include === null) next.delete(sourceId);
+            else next.set(sourceId, include);
+            return next;
+        });
+    }
+
     private setPendingPolicy(sourceId: number, policy: MarketUpdatePolicy | null): void {
         this.pendingPolicies.update((policies) => {
             const next = new Map(policies);
@@ -846,6 +933,7 @@ function toEntry(source: MarketSource, now: number): SourceEntry {
         isOverdue,
         listingCount: source.listing_count,
         updatePolicy: source.update_policy,
+        includeBeta: source.include_beta,
         skippedEntryCount: sync.skipped_entry_count,
         skippedEntries: sync.skipped_entries,
     };
@@ -933,6 +1021,13 @@ function policyChangedText(source: MarketSource): string {
     return source.update_policy === 'automatic'
         ? `Plugins from ${source.name} now update automatically when a version asks for nothing new, from the next sync.`
         : `Plugins from ${source.name} now wait for your review before they update.`;
+}
+
+function includeBetaChangedText(source: MarketSource): string {
+    return source.include_beta
+        ? `The Store now shows the beta versions of ${source.name}. Automatic updates still install only stable ones.`
+        : `The Store no longer shows the beta versions of ${source.name}. Beta versions already installed keep running, ` +
+              'and a later stable version is offered as their update.';
 }
 
 function pluralPlugins(count: number): string {

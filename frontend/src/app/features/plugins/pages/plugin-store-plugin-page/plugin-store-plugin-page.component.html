@@ -29,9 +29,7 @@
                     <div class="store-plugin__identity">
                         <h1 class="store-plugin__name text-h3">
                             {{ shown.name }}
-                            <span class="store-plugin__version text-body">{{
-                                shown.installable_version ?? shown.version
-                            }}</span>
+                            <span class="store-plugin__version text-body">{{ shown.release.version }}</span>
                         </h1>
                         <p class="store-plugin__summary text-body">{{ shown.summary }}</p>
                         <p class="store-plugin__meta text-body-small">
@@ -55,6 +53,12 @@
                             <code class="store-plugin__identifier">{{ shown.plugin_identifier }}</code>
                         </p>
                         <div class="store-plugin__badges">
+                            @if (isBetaRelease()) {
+                                <app-plugin-badge
+                                    label="Beta"
+                                    tone="warning"
+                                />
+                            }
                             @if (installedLabel(); as label) {
                                 <app-plugin-badge [label]="label" />
                             }
@@ -73,16 +77,25 @@
                             />
                         }
                         @if (canInstall() && updateTarget(); as target) {
-                            <app-button
-                                type="primary"
-                                mod="small"
-                                [ariaDisabled]="isSourceExpired() || flow.installing() !== null"
-                                [ariaDescribedby]="blockedReasonId()"
-                                [tooltip]="isSourceExpired() ? expiredTooltip : undefined"
-                                (click)="install(target)"
-                            >
-                                {{ flow.isInstalling(target) ? 'Downloading…' : 'Update to ' + target.version }}
-                            </app-button>
+                            <div class="store-plugin__update">
+                                @if (isBetaUpdate()) {
+                                    <span
+                                        class="store-plugin__beta text-body-small"
+                                        [id]="betaUpdateNoticeId"
+                                        >This is a beta version</span
+                                    >
+                                }
+                                <app-button
+                                    type="primary"
+                                    mod="small"
+                                    [ariaDisabled]="isSourceExpired() || flow.installing() !== null"
+                                    [ariaDescribedby]="updateDescribedBy()"
+                                    [tooltip]="isSourceExpired() ? expiredTooltip : undefined"
+                                    (click)="install(target)"
+                                >
+                                    {{ flow.isInstalling(target) ? 'Downloading…' : 'Update to ' + target.version }}
+                                </app-button>
+                            </div>
                         }
                         <!-- Always in the page, empty while nothing downloads, so its text is read out when it appears. -->
                         <span
@@ -140,7 +153,7 @@
 
                 @if (!shown.installable_version) {
                     <p class="store-plugin__notice store-plugin__notice--warning text-body">
-                        No version of {{ shown.name }} can be installed: its source revoked every stable version.
+                        No version of {{ shown.name }} can be installed: its source revoked every version it offers.
                     </p>
                 }
 
@@ -286,6 +299,12 @@
                                         <span class="store-plugin__muted text-body-small">{{
                                             entry.released_at | date: 'mediumDate'
                                         }}</span>
+                                        @if (entry.channel === 'beta') {
+                                            <app-plugin-badge
+                                                label="Beta"
+                                                tone="warning"
+                                            />
+                                        }
                                         @if (entry.revoked) {
                                             <app-plugin-badge
                                                 label="Revoked"

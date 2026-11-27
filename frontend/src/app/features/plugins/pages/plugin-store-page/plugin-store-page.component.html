@@ -116,13 +116,19 @@
                                     card.listing.source.name
                                 }}</span>
                                 <span class="store-card__separator"> · </span>
-                                <span class="store-card__version">{{ card.listing.version }}</span>
+                                <span class="store-card__version">{{ card.listing.offered_version }}</span>
                             </p>
                             @if (card.listing.summary) {
                                 <p class="store-card__summary text-body-small">{{ card.listing.summary }}</p>
                             }
                             <div class="store-card__footer">
                                 <div class="store-card__badges">
+                                    @if (card.isBeta) {
+                                        <app-plugin-badge
+                                            label="Beta"
+                                            tone="warning"
+                                        />
+                                    }
                                     @if (card.installedLabel; as label) {
                                         <app-plugin-badge [label]="label" />
                                     }
@@ -136,12 +142,12 @@
                                 @if (canInstall()) {
                                     <app-plugin-store-install-action
                                         class="store-card__action"
-                                        [target]="card.listing"
+                                        [target]="card.target"
                                         [installed]="card.listing.installed"
                                         [blocker]="card.listing.install_blocker"
                                         [blockedReasonId]="canInstall() ? (card.blockedLine?.id ?? null) : null"
                                         [blockedReason]="card.listing.index_expired ? expiredTooltip : null"
-                                        (installRequested)="install(card.listing)"
+                                        (installRequested)="install(card)"
                                     />
                                 }
                             </div>

@@ -56,12 +56,13 @@ interface ShownVersion {
  * `/plugin-store/:sourceId/:identifier`: one plugin as a source lists it, for anyone in the organization. What it is
  * (description, screenshots), what its installable release asks for in plain words (permissions for people, access
  * to EpicStaff, outbound hosts, a database of its own) with the review's warnings, the market's checks and review,
- * who built it and the commit the market built it from, its stable versions with their changelogs, what data it sends
- * where, and its links. A SuperAdmin can install it from here, as from the Store, and update it to the newer version
- * its own source offers (the same download and review; the upgrade review then marks what the version adds). While the
- * source's listing has expired, the page says so and both wait for a sync; while the plugin id is installed, or waits
- * for review, from another source or an upload, Install waits and the page says why (a plugin id comes from one source
- * only).
+ * who built it and the commit the market built it from, its versions with their changelogs (beta ones badged, from a
+ * source a SuperAdmin let offer them), what data it sends where, and its links. A SuperAdmin can install it from here,
+ * as from the Store, and update it to the newer version its own source offers (the same download and review; the
+ * upgrade review then marks what the version adds); a beta version says so next to Install or Update before it is
+ * downloaded. While the source's listing has expired, the page says so and both wait for a sync; while the plugin id is
+ * installed, or waits for review, from another source or an upload, Install waits and the page says why (a plugin id
+ * comes from one source only).
  *
  * Inside an organization, the organization panel shows the plugin's status there and what the caller may do about it
  * (add, remove, add back, request); after any of it the page shows the answer and reloads the Apps list.
@@ -103,22 +104,21 @@ export class PluginStorePluginPageComponent {
     protected readonly loadError = signal<string | null>(null);
     protected readonly iconUrl = computed(() => sameOriginUrlOrNull(this.plugin()?.icon_url, this.origin));
     protected readonly release = computed<PluginStoreRelease | null>(() => this.plugin()?.release ?? null);
+    /** The version the header shows, the page's release, is a beta one. */
+    protected readonly isBetaRelease = computed(() => this.release()?.channel === 'beta');
     protected readonly installedLabel = computed(() => {
         const plugin = this.plugin();
-        return plugin
-            ? pluginStoreInstalledLabel(
-                  plugin.source.id,
-                  plugin.installable_version ?? plugin.version,
-                  plugin.installed
-              )
-            : null;
+        return plugin ? pluginStoreInstalledLabel(plugin.source.id, plugin.release.version, plugin.installed) : null;
     });
     /** Why a SuperAdmin cannot install this listing (another source or an upload has the plugin id); else `null`. */
     protected readonly installBlockerText = computed(() => {
         const blocker = this.plugin()?.install_blocker;
         return blocker ? pluginStoreInstallBlockerText(blocker) : null;
     });
-    /** The release Install downloads; `null` while the source has none left to install. */
+    /**
+     * The release Install downloads, which the server picks (the page's `release`); `null` while the source has none
+     * left to install.
+     */
     protected readonly installTarget = computed<PluginStoreInstallTarget | null>(() => {
         const plugin = this.plugin();
         if (!plugin?.installable_version) return null;
@@ -127,6 +127,8 @@ export class PluginStorePluginPageComponent {
             plugin_identifier: plugin.plugin_identifier,
             name: plugin.name,
             version: plugin.installable_version,
+            // The page's release is the installable version while there is one.
+            channel: plugin.release.channel,
         };
     });
     /** The newer version the plugin's own source offers, as a release to download; `null` while there is none. */
@@ -138,6 +140,7 @@ export class PluginStorePluginPageComponent {
             plugin_identifier: plugin.plugin_identifier,
             name: plugin.name,
             version: plugin.update.version,
+            channel: plugin.update.channel,
         };
     });
     /**
@@ -155,6 +158,13 @@ export class PluginStorePluginPageComponent {
     });
     /** Update waits for a sync while the listing has expired; the notice says why. */
     protected readonly blockedReasonId = computed(() => (this.isSourceExpired() ? this.expiredNoticeId : null));
+    /** The update is a beta version: "This is a beta version" stands next to its button, before it is downloaded. */
+    protected readonly isBetaUpdate = computed(() => this.updateTarget()?.channel === 'beta');
+    /** What the Update button is described by: why it waits, and that the version is a beta one. */
+    protected readonly updateDescribedBy = computed(() => {
+        const ids = [this.blockedReasonId(), this.isBetaUpdate() ? this.betaUpdateNoticeId : null];
+        return ids.filter((id) => id !== null).join(' ') || null;
+    });
     protected readonly canInstall = computed(() => this.permissions.isSuperadmin);
     protected readonly publisherUrl = computed(() => httpsUrlOrNull(this.plugin()?.publisher.url));
     protected readonly descriptionHtml = computed(() => markdownOrNull(this.plugin()?.description));
@@ -199,6 +209,7 @@ export class PluginStorePluginPageComponent {
     protected readonly marketSourcesUrl = MARKET_SOURCES_URL;
     protected readonly expiredNoticeId = 'store-plugin-listing-expired';
     protected readonly installBlockerNoticeId = 'store-plugin-install-blocked';
+    protected readonly betaUpdateNoticeId = 'store-plugin-update-beta';
     protected readonly expiredTooltip = EXPIRED_LISTING_TOOLTIP;
     protected readonly linkTarget = MARKET_LINK_TARGET;
     protected readonly linkRel = MARKET_LINK_REL;

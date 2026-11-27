@@ -1,18 +1,27 @@
-"""Which newer version of an installed plugin its market source offers.
+"""Which newer version of an installed plugin its market source offers, and which one an
+automatic update of the source would install.
 
 A plugin installed from a market is bound to that source, and only that source may update it
 (`PackageProvenance.check_may_register`). So the offer reads the bound source's listing and
 nothing else: a higher version another market lists for the same identifier never shows.
 
 An update is offered when the plugin is installed and in service, bound to a source that still
-exists, and that source's listing shows in the store (listed, with a stable version). Of the
-listing's stable versions, those newer than the latest approved version (the open upgrade's
-target, else the current package; SemVer precedence, build metadata ignored) and not revoked by
-the source are candidates, and the highest is offered. An expired index still offers it, marked
-`index_expired`, so the page can say why the install will refuse it. The offer also says the
-source's update policy, and the plugin's automatic update attempt when it is about the offered
-version (held for review, or failed), and whether a sync installs it by itself
-(`will_install_automatically`): the one rule `AutomaticMarketUpdates` picks plugins by.
+exists, and that source's listing offers a version (`bound_listing_filter`), listed or not: a
+plugin its market unlisted keeps receiving updates, so a fix still reaches it. Of the listing's
+versions on the offered channels (the source's `offered_channels`: stable, plus beta when a
+Superadmin opted the source in), those newer than the latest approved version (the open
+upgrade's target, else the current package; SemVer precedence, build metadata ignored), not
+revoked by the source and not deprecated by the market are candidates, and the highest is
+offered. An expired index still offers it, marked `index_expired`, so the page can say why the
+install will refuse it.
+
+An automatic update installs only a stable SemVer release (`may_install_automatically`), never
+a beta or a pre-release, whatever its channel says. When the offer is one it may not install, an
+`automatic` source's offer also names `automatic_stable`: the highest candidate it may install,
+the version a sync would install instead. The plugin's automatic update attempt (held for review,
+or failed) and whether a sync installs the version by itself (`will_install_automatically`) are
+told on that version, the automatic target (`MarketUpdate.automatic_target`): the one rule
+`AutomaticMarketUpdates` picks plugins by.
 """
 
 import dataclasses
@@ -42,25 +51,44 @@ from plugins.models import (
     ReviewState,
 )
 from plugins.models.installed_from_market import same_version
-from plugins.models.market import store_listing_filter
+from plugins.models.market import (
+    STABLE_CHANNEL_ONLY,
+    bound_listing_filter,
+    may_install_automatically,
+)
 
 
 @dataclass(frozen=True)
 class MarketUpdate:
-    """The version a plugin's bound source offers as its update.
+    """A version a plugin's bound source offers as its update.
 
-    `policy`, `automatic` and `will_install_automatically` are filled by `market_updates_for`
-    only: the source's update policy, the plugin's automatic update attempt when it concerns
-    this version, and whether a sync of the source installs it by itself
-    (`_installs_automatically`).
+    `channel` is the channel the market published it on and `policy` the source's update
+    policy. `automatic_stable` is set only on an `automatic` source's offer that an automatic
+    update may not install (a beta or a pre-release): the highest version it may install, None
+    when there is none. `automatic` and `will_install_automatically` are filled by
+    `market_updates_for` on the automatic target only (`automatic_target`): the plugin's
+    automatic update attempt when it concerns that version, and whether a sync of the source
+    installs it by itself (`_installs_automatically`).
     """
 
     version: str
     released_at: datetime
     index_expired: bool
+    channel: str
     policy: str = MarketUpdatePolicy.MANUAL
     automatic: PluginAutomaticUpdateAttempt | None = None
     will_install_automatically: bool = False
+    automatic_stable: "MarketUpdate | None" = None
+
+    @property
+    def may_install_automatically(self) -> bool:
+        return may_install_automatically(self.version, self.channel)
+
+    @property
+    def automatic_target(self) -> "MarketUpdate | None":
+        """The version an automatic update would install: this one when it may, else
+        `automatic_stable`."""
+        return self if self.may_install_automatically else self.automatic_stable
 
 
 def market_update_of(plugin: Plugin) -> MarketUpdate | None:
@@ -72,10 +100,10 @@ def market_updates_for(plugins: Iterable[Plugin]) -> dict[int, MarketUpdate | No
     """The update each plugin's bound source offers now, by plugin id.
 
     Four queries for any number of plugins (the bound sources' listings, the sources' expiry,
-    revocations and update policy, the automatic update attempts of the plugins offered an
-    update, then the versions earlier automatic upgrades of them went to), none when no plugin
-    may be updated. Each plugin is read with its current package selected; its open upgrade
-    and pending package come from `Plugin.objects.with_summary()`'s `open_upgrades` and
+    revocations, update policy and beta opt-in, the automatic update attempts of the plugins
+    offered an update, then the versions earlier automatic upgrades of them went to), none when
+    no plugin may be updated. Each plugin is read with its current package selected; its open
+    upgrade and pending package come from `Plugin.objects.with_summary()`'s `open_upgrades` and
     `pending_packages` prefetches when there, else cost a query per plugin.
     """
     plugins = list(plugins)
@@ -92,14 +120,14 @@ def market_updates_for(plugins: Iterable[Plugin]) -> dict[int, MarketUpdate | No
     )
     listings = {
         (listing.source_id, listing.plugin_identifier): listing
-        for listing in MarketListing.objects.filter(store_listing_filter())
+        for listing in MarketListing.objects.filter(bound_listing_filter())
         .filter(bound_listings)
         .only("id", "source_id", "plugin_identifier", "entry")
     }
     if not listings:
         return updates
     sources = MarketSource.objects.only(
-        "id", "index_expires_at", "revocations", "update_policy"
+        "id", "index_expires_at", "revocations", "update_policy", "include_beta"
     ).in_bulk({source_id for source_id, _ in listings})
     now = timezone.now()
     for plugin in candidates:
@@ -111,9 +139,7 @@ def market_updates_for(plugins: Iterable[Plugin]) -> dict[int, MarketUpdate | No
         entry = _readable_entry(listing)
         if entry is None:
             continue
-        update = newest_update(entry, source, _latest_approved_version(plugin), now)
-        if update is not None:
-            updates[plugin.pk] = dataclasses.replace(update, policy=source.update_policy)
+        updates[plugin.pk] = _offer(plugin, entry, source, now)
     return _with_automatic_facts(candidates, updates)
 
 
@@ -121,40 +147,50 @@ def market_update_from_listing(
     plugin: Plugin, entry: IndexPlugin, source: MarketSource, now: datetime
 ) -> MarketUpdate | None:
     """`market_update_of`, for a caller that already read the bound listing's entry and its
-    source (`revocations`, `index_expires_at` and `update_policy`): `update_offered` with the
-    policy and automatic facts filled, in two queries when an update is offered, none
-    otherwise."""
+    source (`revocations`, `index_expires_at`, `update_policy` and `include_beta`):
+    `update_offered` with the automatic facts filled, in two queries when an update is offered,
+    none otherwise."""
     update = update_offered(plugin, entry, source, now)
     if update is None:
         return None
-    update = dataclasses.replace(update, policy=source.update_policy)
     return _with_automatic_facts([plugin], {plugin.pk: update})[plugin.pk]
 
 
 def _with_automatic_facts(
     candidates: list[Plugin], updates: dict[int, MarketUpdate | None]
 ) -> dict[int, MarketUpdate | None]:
-    """Fill `automatic` and `will_install_automatically` on the offered `updates`: the
+    """Fill `automatic` and `will_install_automatically` on each offer's automatic target: the
     plugins' automatic update attempts, then the versions earlier automatic upgrades went to;
-    two queries, none when nothing is offered."""
-    offered = [plugin_id for plugin_id, update in updates.items() if update is not None]
-    if not offered:
+    two queries, none when no offer has an automatic target."""
+    targets = {
+        plugin_id: update.automatic_target
+        for plugin_id, update in updates.items()
+        if update is not None and update.automatic_target is not None
+    }
+    if not targets:
         return updates
-    for attempt in PluginAutomaticUpdateAttempt.objects.filter(plugin_id__in=offered):
-        update = updates[attempt.plugin_id]
-        if attempt.concerns(update.version):
-            updates[attempt.plugin_id] = dataclasses.replace(update, automatic=attempt)
+    for attempt in PluginAutomaticUpdateAttempt.objects.filter(plugin_id__in=list(targets)):
+        if attempt.concerns(targets[attempt.plugin_id].version):
+            targets[attempt.plugin_id] = dataclasses.replace(
+                targets[attempt.plugin_id], automatic=attempt
+            )
     upgraded_to: dict[int, list[str]] = {}
     for plugin_id, version in PluginUpgrade.objects.filter(
-        plugin_id__in=offered, automatic=True
+        plugin_id__in=list(targets), automatic=True
     ).values_list("plugin_id", "to_version"):
         upgraded_to.setdefault(plugin_id, []).append(version)
     for plugin in candidates:
+        target = targets.get(plugin.pk)
+        if target is None:
+            continue
+        if _installs_automatically(plugin, target, upgraded_to.get(plugin.pk, [])):
+            target = dataclasses.replace(target, will_install_automatically=True)
         update = updates[plugin.pk]
-        if update is not None and _installs_automatically(
-            plugin, update, upgraded_to.get(plugin.pk, [])
-        ):
-            updates[plugin.pk] = dataclasses.replace(update, will_install_automatically=True)
+        updates[plugin.pk] = (
+            target
+            if update.may_install_automatically
+            else dataclasses.replace(update, automatic_stable=target)
+        )
     return updates
 
 
@@ -162,14 +198,16 @@ def _installs_automatically(plugin: Plugin, update: MarketUpdate, upgraded_to: l
     """Whether a sync of the plugin's bound source installs `update` by itself, unless the
     release turns out to need a review (`AUTOMATIC_UPDATE_BLOCKERS`, judged on the package).
 
-    The source's policy is `automatic` and its index is current; the plugin runs, with no
-    upgrade open (a failed one included) and no package waiting for review; no automatic
-    update of this version was held or failed (`update.automatic`); and no automatic upgrade
-    ever went to it, whatever its end (a person cancelling it included). `update` is
-    already a version the source offers: stable, newer and not revoked.
+    A stable release (never a beta or a pre-release, `may_install_automatically`); the source's
+    policy is `automatic` and its index is current; the plugin runs, with no upgrade open (a
+    failed one included) and no package waiting for review; no automatic update of this version
+    was held or failed (`update.automatic`); and no automatic upgrade ever went to it, whatever
+    its end (a person cancelling it included). `update` is already a version the source offers:
+    newer, not revoked and not deprecated.
     """
     return (
-        update.policy == MarketUpdatePolicy.AUTOMATIC
+        update.may_install_automatically
+        and update.policy == MarketUpdatePolicy.AUTOMATIC
         and not update.index_expired
         and plugin.state == PluginState.RUNNING
         and _open_upgrade(plugin) is None
@@ -189,22 +227,49 @@ def _has_pending_package(plugin: Plugin) -> bool:
 def update_offered(
     plugin: Plugin, entry: IndexPlugin, source: MarketSource, now: datetime
 ) -> MarketUpdate | None:
-    """The update `source`'s listing `entry` offers `plugin`, for a caller that already read
-    the listing and the source (`source.revocations` and `source.index_expires_at`).
+    """The update `source`'s listing `entry` offers `plugin`, with the source's policy and, on
+    an `automatic` source, `automatic_stable`; for a caller that already read the listing and
+    the source (`revocations`, `index_expires_at`, `update_policy` and `include_beta`).
 
     None unless the plugin may be updated and is bound to `source`: another source's listing
     never offers an update. Reads the plugin's open upgrade, one query unless prefetched.
     """
     if not _may_be_updated(plugin) or plugin.market_source_id != source.pk:
         return None
-    return newest_update(entry, source, _latest_approved_version(plugin), now)
+    return _offer(plugin, entry, source, now)
+
+
+def _offer(
+    plugin: Plugin, entry: IndexPlugin, source: MarketSource, now: datetime
+) -> MarketUpdate | None:
+    latest = _latest_approved_version(plugin)
+    update = newest_update(entry, source, latest, now, source.offered_channels())
+    if update is None:
+        return None
+    update = dataclasses.replace(update, policy=source.update_policy)
+    if source.update_policy != MarketUpdatePolicy.AUTOMATIC or update.may_install_automatically:
+        return update
+    stable = newest_update(entry, source, latest, now, STABLE_CHANNEL_ONLY, releases_only=True)
+    return dataclasses.replace(
+        update,
+        automatic_stable=(
+            dataclasses.replace(stable, policy=source.update_policy) if stable else None
+        ),
+    )
 
 
 def newest_update(
-    entry: IndexPlugin, source: MarketSource, latest_approved_version: str, now: datetime
+    entry: IndexPlugin,
+    source: MarketSource,
+    latest_approved_version: str,
+    now: datetime,
+    channels: tuple[str, ...],
+    *,
+    releases_only: bool = False,
 ) -> MarketUpdate | None:
-    """The highest stable version of `entry` newer than `latest_approved_version` that
-    `source` has not revoked, if any.
+    """The highest version of `entry` on `channels` newer than `latest_approved_version` that
+    `source` has not revoked and the market has not deprecated, if any; with `releases_only`,
+    only a version an automatic update may install (`may_install_automatically`).
 
     Reads only `source.revocations` and `source.index_expires_at`, so it runs on an unsaved
     source too.
@@ -213,7 +278,9 @@ def newest_update(
         (
             version
             for version in entry.versions
-            if version.channel == "stable"
+            if version.channel in channels
+            and (not releases_only or may_install_automatically(version.version, version.channel))
+            and version.deprecated is None
             and is_newer(version.version, latest_approved_version)
             and source.revocation_of(entry.id, version.version) is None
         ),
@@ -226,6 +293,7 @@ def newest_update(
         version=offered.version,
         released_at=offered.released_at,
         index_expired=source.index_expired(now),
+        channel=offered.channel,
     )
 
 

@@ -29,6 +29,7 @@ import { ToastService } from '../../../../services/notifications';
 import { PluginAdminActivityComponent } from '../../components/plugin-admin-activity/plugin-admin-activity.component';
 import { PluginBadgeComponent } from '../../components/plugin-badge/plugin-badge.component';
 import { PluginDataRemovalsComponent } from '../../components/plugin-data-removals/plugin-data-removals.component';
+import { PluginDeprecationNoticeComponent } from '../../components/plugin-deprecation-notice/plugin-deprecation-notice.component';
 import { PluginDevelopmentPanelComponent } from '../../components/plugin-development-panel/plugin-development-panel.component';
 import { PluginGrantsTableComponent } from '../../components/plugin-grants-table/plugin-grants-table.component';
 import { PluginIconComponent } from '../../components/plugin-icon/plugin-icon.component';
@@ -56,6 +57,7 @@ import {
     PLUGIN_STATE_LABELS,
     pluginAutomaticUpdateBlockerLabel,
     pluginLifecycleActionLabel,
+    pluginMarketPreReleaseLabel,
     pluginStateTone,
     pluginTrustBadgeTone,
     pluginTrustLabel,
@@ -109,12 +111,19 @@ interface AutomaticUpdateNote {
 /** The newer version the plugin's bound market source offers, and whether it can be reviewed now. */
 interface MarketUpdateOffer {
     update: PluginMarketUpdate;
+    /** "Version" or "Beta version": a beta update says so before it is downloaded. */
+    versionLabel: 'Version' | 'Beta version';
     sourceId: number;
     sourceName: string;
     /** `null` when "Review update" can run. */
     block: MarketUpdateBlock | null;
     /** `null` for a source whose updates are manual. */
     automatic: AutomaticUpdateNote | null;
+    /**
+     * The stable release a SuperAdmin may review by hand beside the offered beta or pre-release: the one in
+     * `automatic_stable` when its automatic update was held or failed, or no sync installs it by itself. `null` otherwise.
+     */
+    stableVersion: string | null;
 }
 
 /** How the last, closed upgrade ended; an open stage only in case the server sends one. */
@@ -146,7 +155,9 @@ const LIFECYCLE_ACTION_BUTTON_TYPES: Readonly<Record<PluginLifecycleAction, Life
  *
  * While the market has revoked the version the plugin runs, a warning that cannot be dismissed says so; its actions
  * are the page's own: Review update, the grants table (where the plugin is suspended per organization) and Uninstall
- * when the plugin allows it.
+ * when the plugin allows it. While the market deprecates that version, a notice gives the market's message, as text;
+ * it is advisory and offers no action. Once the market no longer lists the plugin, the header says that its updates
+ * still arrive from the source.
  *
  * When the plugin's own source offers a newer version, a banner names it with "Review update": it downloads that
  * version from the source, as the Store's Install does, and opens its upgrade review; nothing changes until the review
@@ -174,6 +185,7 @@ const LIFECYCLE_ACTION_BUTTON_TYPES: Readonly<Record<PluginLifecycleAction, Life
         PluginAdminActivityComponent,
         PluginBadgeComponent,
         PluginDataRemovalsComponent,
+        PluginDeprecationNoticeComponent,
         PluginDevelopmentPanelComponent,
         PluginGrantsTableComponent,
         PluginIconComponent,
@@ -257,15 +269,19 @@ export class PluginAdminDetailPageComponent {
     });
     /** The update the plugin's bound source offers; `null` without one, and for a plugin whose source was removed. */
     protected readonly marketUpdate = computed(() => marketUpdateOffer(this.plugin()));
-    /** The update's package is downloading from the market; it can take minutes for a large one. */
-    protected readonly isDownloadingUpdate = signal(false);
+    /** The version whose package is downloading from the market; it can take minutes for a large one. */
+    protected readonly downloadingVersion = signal<string | null>(null);
+    /** An update's package is downloading: every "Review update" waits. */
+    protected readonly isDownloadingUpdate = computed(() => this.downloadingVersion() !== null);
     /** Why the last "Review update" was refused; cleared by the next one. */
     protected readonly updateError = signal<PluginErrorView | null>(null);
-    /** Read out by the status region while the update downloads. */
+    /** Read out by the status region while an update downloads. */
     protected readonly updateStatus = computed(() => {
         const offer = this.marketUpdate();
-        if (!this.isDownloadingUpdate() || !offer) return '';
-        return `Downloading version ${offer.update.version} from ${offer.sourceName}…`;
+        const version = this.downloadingVersion();
+        if (version === null || !offer) return '';
+        const label = version === offer.update.version ? offer.versionLabel.toLowerCase() : 'version';
+        return `Downloading ${label} ${version} from ${offer.sourceName}…`;
     });
     protected readonly errorTitle = computed(() =>
         this.loadError()?.code === 'plugin_not_found' ? 'Plugin not found' : "Couldn't load the plugin"
@@ -396,24 +412,29 @@ export class PluginAdminDetailPageComponent {
      * version adds. A closed review leaves the package waiting for review, which the page then shows; a refusal says
      * why and shows the plugin as it is now, as the offer may have changed (a revoked version, an expired index).
      */
-    protected reviewMarketUpdate(): void {
+    /**
+     * Downloads `version` from the bound source, as the Store's Install does, and opens its upgrade review: the offered
+     * version by default, or the stable release offered beside a beta or a pre-release.
+     */
+    protected reviewMarketUpdate(version?: string): void {
         const plugin = this.plugin();
         const offer = this.marketUpdate();
         if (!plugin || !offer || offer.block || this.isDownloadingUpdate()) return;
-        const version = offer.update.version;
-        this.isDownloadingUpdate.set(true);
+        const reviewed = version ?? offer.update.version;
+        if (reviewed !== offer.update.version && reviewed !== offer.stableVersion) return;
+        this.downloadingVersion.set(reviewed);
         this.updateError.set(null);
         this.storeApi
-            .install({ source_id: offer.sourceId, plugin_identifier: plugin.identifier, version })
+            .install({ source_id: offer.sourceId, plugin_identifier: plugin.identifier, version: reviewed })
             .pipe(
-                finalize(() => this.isDownloadingUpdate.set(false)),
+                finalize(() => this.downloadingVersion.set(null)),
                 switchMap((review) => this.dialogs.openReview({ review })),
                 takeUntilDestroyed(this.destroyRef)
             )
             .subscribe({
                 next: (result) => (result ? this.afterReview(result) : this.reload()),
                 error: (error: unknown) => {
-                    this.updateError.set(toPluginErrorView(error, `Couldn't download version ${version}.`));
+                    this.updateError.set(toPluginErrorView(error, `Couldn't download version ${reviewed}.`));
                     this.reload();
                 },
             });
@@ -610,28 +631,35 @@ function marketUpdateOffer(plugin: PluginDetail | null): MarketUpdateOffer | nul
     const sourceName = source.name ?? source.url;
     return {
         update,
+        versionLabel: update.channel === 'beta' ? 'Beta version' : 'Version',
         sourceId: source.id,
         sourceName,
         block: marketUpdateBlock(plugin, update, sourceName),
         automatic: automaticUpdateNote(update),
+        stableVersion: stableVersionToReview(update),
     };
 }
 
 /**
- * What an automatic source did with the offered version, or that a coming sync installs it (the server's
+ * What an automatic source did with the version it installs by itself, or that a coming sync installs it (the server's
  * `will_install_automatically`); `null` for a manual source, and while no sync installs it by itself (an expired
  * index, a package waiting for review, an open upgrade, a plugin not running), when the banner reads as for a manual
- * source.
+ * source. That version is the offered one, unless the offer is a beta or a pre-release, which no automatic update
+ * installs: then it is the stable release the server names in `automatic_stable`, and the note names both.
  */
 function automaticUpdateNote(update: PluginMarketUpdate): AutomaticUpdateNote | null {
-    const attempt = update.automatic;
+    const stable = update.automatic_stable;
+    const facts = stable ?? update;
+    // The offered version is the banner's own; a stable one installed instead is named.
+    const subject = stable ? stable.version : 'it';
+    const attempt = facts.automatic;
     if (attempt?.outcome === 'held') {
         return {
             tone: 'held',
             text:
                 attempt.reasons.length > 0
-                    ? 'Needs review: it was not installed automatically because of:'
-                    : 'Needs review: it was not installed automatically.',
+                    ? `Needs review: ${subject} was not installed automatically because of:`
+                    : `Needs review: ${subject} was not installed automatically.`,
             detail: null,
             reasons: attempt.reasons.map((reason) => pluginAutomaticUpdateBlockerLabel(reason)),
         };
@@ -640,19 +668,34 @@ function automaticUpdateNote(update: PluginMarketUpdate): AutomaticUpdateNote | 
         return {
             tone: 'failed',
             text: attempt.message
-                ? `Automatic update to ${update.version} failed: ${attempt.message}`
-                : `Automatic update to ${update.version} failed.`,
-            detail: 'It is not tried again automatically. Review the update to install it yourself.',
+                ? `Automatic update to ${facts.version} failed: ${attempt.message}`
+                : `Automatic update to ${facts.version} failed.`,
+            detail: stable
+                ? `It is not tried again automatically. Review the update to ${stable.version} to install it yourself.`
+                : 'It is not tried again automatically. Review the update to install it yourself.',
             reasons: [],
         };
     }
-    if (!update.will_install_automatically) return null;
+    if (!facts.will_install_automatically) return null;
     return {
         tone: 'scheduled',
-        text: 'Installs automatically on a coming sync if it asks for nothing new.',
+        text: stable
+            ? `${stable.version} will install automatically on a coming sync if it asks for nothing new; ` +
+              `${pluginMarketPreReleaseLabel(update)} ${update.version} available.`
+            : 'Installs automatically on a coming sync if it asks for nothing new.',
         detail: null,
         reasons: [],
     };
+}
+
+/**
+ * The stable release offered beside a beta or a pre-release that a SuperAdmin reviews by hand: its automatic update was
+ * held or failed, or no sync installs it by itself. `null` while a sync installs it, and without one.
+ */
+function stableVersionToReview(update: PluginMarketUpdate): string | null {
+    const stable = update.automatic_stable;
+    if (!stable) return null;
+    return stable.automatic !== null || !stable.will_install_automatically ? stable.version : null;
 }
 
 /** The first reason the update cannot be reviewed now, in the order the SuperAdmin can resolve them. */

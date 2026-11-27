@@ -12,6 +12,7 @@ from epicstaff_plugin.signing import PublicKey
 from utils.logger import logger
 
 from plugins.audit import (
+    log_market_beta_changed,
     log_market_internal_ca_changed,
     log_market_internal_network_changed,
     log_market_key_confirmed,
@@ -449,6 +450,37 @@ class MarketSourceService:
         log_market_update_policy_changed(
             actor, source_id=source_id, policy=policy, previous=previous
         )
+
+    def set_include_beta(self, source_id: int, include: bool, actor) -> None:
+        """Opt the source in to its beta versions, or out.
+
+        In, the Store lists and installs them and the update offer considers them; automatic
+        updates still install stable versions only. Out changes nothing installed: a beta keeps
+        running and a later stable version is offered as its update.
+
+        Applies at once to the listings the last sync stored. Turning it on also queues a sync
+        (or a rerun of the running one): listings stored before a source recorded its beta
+        versions, and the images of plugins with only beta versions, arrive with it. Turning it
+        off needs none. Logged with the previous setting, also when it does not change.
+
+        Raises:
+            MarketError: `market_source_not_found`.
+        """
+        with transaction.atomic():
+            source = (
+                MarketSource.objects.select_for_update()
+                .only("id", "include_beta")
+                .filter(pk=source_id)
+                .first()
+            )
+            if source is None:
+                raise source_not_found()
+            previous = source.include_beta
+            source.include_beta = include
+            source.save(update_fields=["include_beta"])
+        log_market_beta_changed(actor, source_id=source_id, include=include, previous=previous)
+        if include and not previous:
+            self._schedule.request(source_id, actor, rerun_if_running=True)
 
     def _read_market(self, fetcher: MarketFetcher, url: MarketUrl) -> MarketPreview:
         fetched = fetcher.fetch_market_file(url, MARKET_FILES["market"])

@@ -15,6 +15,7 @@ import { filter, switchMap } from 'rxjs';
 
 import { ToastService } from '../../../../services/notifications';
 import { PluginBadgeComponent } from '../../components/plugin-badge/plugin-badge.component';
+import { PluginDeprecationNoticeComponent } from '../../components/plugin-deprecation-notice/plugin-deprecation-notice.component';
 import { PluginIconComponent } from '../../components/plugin-icon/plugin-icon.component';
 import {
     PackageReview,
@@ -49,7 +50,8 @@ const COLUMNS: AppTableColumnDef[] = [
 /**
  * `/workspace/plugins`: every plugin on the platform, and the upload that starts a new one. A plugin whose market source
  * offers a newer version says so on its row, and for a source that updates automatically, how that went. A plugin
- * whose running version the market revoked says so, with the market's reason as text. SuperAdmin only.
+ * whose running version the market revoked says so, with the market's reason as text; one whose running version it
+ * deprecated says so too, with its message as text. SuperAdmin only.
  */
 @Component({
     selector: 'app-plugins-admin-page',
@@ -59,6 +61,7 @@ const COLUMNS: AppTableColumnDef[] = [
         ButtonComponent,
         LoadingSpinnerComponent,
         PluginBadgeComponent,
+        PluginDeprecationNoticeComponent,
         PluginIconComponent,
         MatTooltip,
         TooltipOnOverflowDirective,

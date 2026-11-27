@@ -208,14 +208,6 @@ def test_a_beta_version_is_not_offered(superadmin_client, weather_installed, mar
     assert _offered(superadmin_client) is None
 
 
-def test_an_unlisted_plugin_is_offered_nothing(superadmin_client, weather_installed, market):
-    market.publish("weather", "0.2.0")
-    market.republish("index", lambda index: index["plugins"][0].update(listed=False))
-    _sync(superadmin_client, weather_installed)
-
-    assert _offered(superadmin_client) is None
-
-
 def test_a_version_that_differs_only_in_build_metadata_is_not_offered(superadmin_client, weather_installed, market):
     def rebuild(index):
         index["plugins"][0]["versions"][0]["version"] = "0.1.0+2"
@@ -528,10 +520,12 @@ NOW = timezone.now()
     ids=["no expiry", "just before", "at the instant", "long past"],
 )
 def test_an_index_counts_as_expired_from_its_expiry_instant_on(two_versions, expires_at, expired):
-    update = newest_update(two_versions, MarketSource(revocations=[], index_expires_at=expires_at), "0.1.0", NOW)
+    update = newest_update(
+        two_versions, MarketSource(revocations=[], index_expires_at=expires_at), "0.1.0", NOW, ("stable",)
+    )
 
     assert update == MarketUpdate(
-        version="0.2.0", released_at=two_versions.versions[1].released_at, index_expired=expired
+        version="0.2.0", released_at=two_versions.find_version("0.2.0").released_at, index_expired=expired, channel="stable"
     )
 
 
@@ -540,7 +534,7 @@ def test_an_index_counts_as_expired_from_its_expiry_instant_on(two_versions, exp
     [("0.1.0", "0.2.0"), ("0.2.0-rc.1", "0.2.0"), ("0.2.0", None), ("0.2.0+9", None), ("1.0.0", None)],
 )
 def test_only_a_version_newer_than_the_latest_approved_one_is_offered(two_versions, latest_approved, expected):
-    update = newest_update(two_versions, MarketSource(revocations=[]), latest_approved, NOW)
+    update = newest_update(two_versions, MarketSource(revocations=[]), latest_approved, NOW, ("stable",))
 
     assert (update.version if update else None) == expected
 

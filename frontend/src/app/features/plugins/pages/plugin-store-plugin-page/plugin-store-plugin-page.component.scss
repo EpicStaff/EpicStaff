@@ -137,6 +137,16 @@
     max-width: 280px;
 }
 
+.store-plugin__update {
+    display: flex;
+    align-items: center;
+    gap: var(--space-xs);
+}
+
+.store-plugin__beta {
+    color: var(--color-warning);
+}
+
 .store-plugin__status {
     max-width: 100%;
     overflow: hidden;

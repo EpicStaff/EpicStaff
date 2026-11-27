@@ -40,6 +40,13 @@ export type MarketSyncActivity = 'idle' | 'queued' | 'running';
  */
 export type MarketUpdatePolicy = 'manual' | 'automatic';
 
+/**
+ * The channel a version is on, which its SemVer says: a pre-release version (`1.3.0-beta.1`, `1.3.0-rc.2`) is `beta`, a
+ * release version `stable`. Beta versions show only from a source a SuperAdmin let offer them (`include_beta`), and are
+ * never installed automatically.
+ */
+export type MarketChannel = 'stable' | 'beta';
+
 /** Whether anyone may read the market, or only a holder of its read token. */
 export type MarketAccess = 'public' | 'token';
 
@@ -224,6 +231,13 @@ export interface MarketSource {
     created_at: string;
     created_by: PluginUserRef | null;
     update_policy: MarketUpdatePolicy;
+    /**
+     * The Store offers the source's beta versions too (pre-release versions, `1.3.0-beta.1`): it lists them, an install
+     * may pick one, and the update offer considers them. Automatic updates install only stable versions all the same.
+     * Turning it off changes nothing installed: a beta keeps running, and a later stable version is offered as its
+     * update.
+     */
+    include_beta: boolean;
     /** The market is on the company's internal network: EpicStaff may reach it at a private address. */
     internal_network: boolean;
     /** The source's own CA certificates; empty without any. Only a source on the internal network has them. */
@@ -237,6 +251,7 @@ export interface MarketSource {
  */
 export interface MarketSourceUpdateRequest {
     update_policy?: MarketUpdatePolicy;
+    include_beta?: boolean;
     internal_network?: boolean;
     internal_ca_certificates?: string | null;
 }

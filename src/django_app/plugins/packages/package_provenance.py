@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from epicstaff_plugin.contracts.manifest import PluginManifest
-from epicstaff_plugin.contracts.market import BuildOrigin, DeclaredSource, SourceVisibility
+from epicstaff_plugin.contracts.market import BuildOrigin, Channel, DeclaredSource, SourceVisibility
 from epicstaff_plugin.signing import PublicKey, SignatureVerdict, TrustedKey
 
 from plugins.exceptions import (
@@ -43,7 +43,8 @@ class MarketRelease:
     the version was built from (`public` or `private`); None when the listing does not say.
     `build_origin` is who built the package (`market` or `developer`), None when the listing
     does not say; `declared_source` is the repository and commit the developer says they built
-    it from, only with `developer`, and nobody verified it.
+    it from, only with `developer`, and nobody verified it. `channel` is the channel the
+    listing published the version on.
     """
 
     source_id: int
@@ -58,6 +59,7 @@ class MarketRelease:
     source_visibility: SourceVisibility | None
     build_origin: BuildOrigin | None
     declared_source: DeclaredSource | None
+    channel: Channel
 
 
 @dataclass(frozen=True)
@@ -359,6 +361,7 @@ class PackageProvenance:
                 "market_source_id": None,
                 "market_source_url": None,
                 "market_source_visibility": None,
+                "market_channel": None,
                 **_build_fields(None),
             }
         release = self.market.release
@@ -366,6 +369,7 @@ class PackageProvenance:
             "market_source_id": self.market.source_id,
             "market_source_url": self.market.source_url,
             "market_source_visibility": release.source_visibility if release is not None else None,
+            "market_channel": release.channel if release is not None else None,
             **_build_fields(release),
         }
 

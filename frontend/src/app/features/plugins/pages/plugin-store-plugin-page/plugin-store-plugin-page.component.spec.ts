@@ -21,6 +21,7 @@ import { AvailablePluginsStorageService } from '../../services/available-plugins
 import { PluginDialogsService } from '../../services/plugin-dialogs.service';
 import { buildPackageReview } from '../../testing/plugin-fixtures';
 import {
+    buildBetaStorePlugin,
     buildStoreBuildSource,
     buildStoreInstalled,
     buildStoreOrganization,
@@ -367,7 +368,7 @@ describe('PluginStorePluginPageComponent', () => {
         });
     });
 
-    it('lists the stable versions newest first, revoked ones marked, each changelog collapsed', async () => {
+    it('lists the versions newest first, revoked ones marked, each changelog collapsed', async () => {
         await render(
             buildStorePlugin({
                 versions: [
@@ -396,6 +397,57 @@ describe('PluginStorePluginPageComponent', () => {
         expect(changelog.open).toBe(false);
         expect(text(changelog.querySelector('li'))).toBe('Hourly forecasts');
         expect(entries[2].querySelector('details')).toBeNull();
+    });
+
+    describe('from a source that offers beta versions', () => {
+        function versionHeads(): string[] {
+            return Array.from(section('Versions')!.querySelectorAll('.store-plugin__version-head')).map((head) =>
+                Array.from(head.children)
+                    .map((part) => text(part))
+                    .join(' | ')
+            );
+        }
+
+        it('heads the page with the beta version it offers, badged Beta', async () => {
+            await render(buildBetaStorePlugin());
+
+            expect(text(element().querySelector('.store-plugin__name'))).toBe('Weather 1.3.0-beta.1');
+            expect(
+                Array.from(element().querySelectorAll('.store-plugin__badges app-plugin-badge')).map((badge) =>
+                    text(badge)
+                )
+            ).toEqual(['Beta']);
+        });
+
+        it('badges the beta versions in the version list', async () => {
+            await render(buildBetaStorePlugin());
+
+            expect(versionHeads()).toEqual(['1.3.0-beta.1 | Nov 1, 2026 | Beta', '1.2.0 | Nov 1, 2026']);
+        });
+
+        it('badges nothing Beta while the page offers a stable version', async () => {
+            await render();
+
+            expect(element().querySelector('.store-plugin__badges app-plugin-badge')).toBeNull();
+            expect(versionHeads()).toEqual(['1.2.0 | Nov 1, 2026']);
+        });
+
+        it('lets a SuperAdmin install the beta version, saying it is one next to Install', async () => {
+            isSuperadmin = true;
+            await render(buildBetaStorePlugin());
+            const action = element().querySelector('app-plugin-store-install-action')!;
+            expect(text(action.querySelector('.install-action__beta'))).toBe('This is a beta version');
+
+            action.querySelector<HTMLButtonElement>('button')!.click();
+            detectChanges();
+            const request = http.expectOne(INSTALL_URL);
+            expect(request.request.body).toEqual({
+                source_id: 4,
+                plugin_identifier: 'weather',
+                version: '1.3.0-beta.1',
+            });
+            request.flush(buildPackageReview({ version: '1.3.0-beta.1', market_channel: 'beta' }));
+        });
     });
 
     it('renders what data it sends where as Markdown', async () => {
@@ -495,7 +547,7 @@ describe('PluginStorePluginPageComponent', () => {
         describe('updating', () => {
             const UPDATABLE = buildStorePlugin({
                 installed: buildStoreInstalled(),
-                update: { version: '1.3.0', index_expired: false },
+                update: { version: '1.3.0', channel: 'stable', index_expired: false },
             });
 
             function updateButton(): HTMLButtonElement | undefined {
@@ -527,6 +579,51 @@ describe('PluginStorePluginPageComponent', () => {
                 await render(UPDATABLE);
 
                 expect(updateButton()).toBeUndefined();
+            });
+
+            function betaNotice(): HTMLElement | null {
+                return element().querySelector<HTMLElement>('.store-plugin__beta');
+            }
+
+            it('says a beta update is a beta version next to its button, before it is downloaded', async () => {
+                isSuperadmin = true;
+                await render(
+                    buildStorePlugin({
+                        installed: buildStoreInstalled(),
+                        update: { version: '1.3.0-beta.1', channel: 'beta', index_expired: false },
+                    })
+                );
+
+                expect(text(betaNotice())).toBe('This is a beta version');
+                expect(updateButton()!.getAttribute('aria-describedby')).toBe(betaNotice()!.id);
+            });
+
+            it('says nothing of beta for a stable update', async () => {
+                isSuperadmin = true;
+                await render(UPDATABLE);
+
+                expect(betaNotice()).toBeNull();
+                expect(updateButton()!.getAttribute('aria-describedby')).toBeNull();
+            });
+
+            it('describes a beta update that waits for a sync by both the wait and the beta notice', async () => {
+                isSuperadmin = true;
+                await render(
+                    buildStorePlugin({
+                        source: {
+                            ...buildStorePlugin().source,
+                            index_expired: true,
+                            index_expires_at: '2026-11-16T12:00:00Z',
+                        },
+                        installed: buildStoreInstalled(),
+                        update: { version: '1.3.0-beta.1', channel: 'beta', index_expired: true },
+                    })
+                );
+
+                const describedBy = updateButton()!.getAttribute('aria-describedby')!.split(' ');
+                expect(describedBy).toHaveLength(2);
+                expect(describedBy).toContain(betaNotice()!.id);
+                expect(describedBy.every((id) => element().querySelector(`#${id}`) !== null)).toBe(true);
             });
         });
 
@@ -589,7 +686,7 @@ describe('PluginStorePluginPageComponent', () => {
                     buildStorePlugin({
                         source: EXPIRED_SOURCE,
                         installed: buildStoreInstalled(),
-                        update: { version: '1.3.0', index_expired: true },
+                        update: { version: '1.3.0', channel: 'stable', index_expired: true },
                     })
                 );
 
@@ -692,7 +789,7 @@ describe('PluginStorePluginPageComponent', () => {
             );
 
             expect(text(element().querySelector('.store-plugin__notice'))).toBe(
-                'No version of Weather can be installed: its source revoked every stable version.'
+                'No version of Weather can be installed: its source revoked every version it offers.'
             );
             expect(element().querySelector('app-plugin-store-install-action')).toBeNull();
         });

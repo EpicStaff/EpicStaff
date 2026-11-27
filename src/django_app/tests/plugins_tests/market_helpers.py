@@ -304,6 +304,39 @@ def revoke(
     return change
 
 
+def deprecate(plugin_id: str, version: str, message: str | None) -> Callable[[dict], None]:
+    """A change for `MarketFolder.republish("index", ...)` that deprecates `version` of the
+    plugin with `message`, or withdraws its deprecation with None, as a market operator does."""
+
+    def change(document):
+        plugin = next(plugin for plugin in document["plugins"] if plugin["id"] == plugin_id)
+        entry = next(entry for entry in plugin["versions"] if entry["version"] == version)
+        if message is None:
+            entry.pop("deprecated", None)
+        else:
+            entry["deprecated"] = {"message": message}
+
+    return change
+
+
+def set_listed(plugin_id: str, listed: bool) -> Callable[[dict], None]:
+    """A change for `MarketFolder.republish("index", ...)` that unlists the plugin, or lists it
+    again, keeping every version: what a market's unlist publishes."""
+
+    def change(document):
+        plugin = next(plugin for plugin in document["plugins"] if plugin["id"] == plugin_id)
+        plugin["listed"] = listed
+
+    return change
+
+
+def set_include_beta(client, source_id: int, include: bool) -> dict:
+    """Opt the source in to its beta versions, or out, through the API as a SuperAdmin; the source."""
+    response = client.patch(f"{SOURCES_URL}{source_id}/", {"include_beta": include}, format="json")
+    assert response.status_code == 200, response.content
+    return response.json()
+
+
 def package_path(plugin_id: str = "weather", version: str = "0.1.0") -> str:
     """Where `market add` puts a package, relative to the market's base URL."""
     return f"packages/{plugin_id}/{version}.esplugin"

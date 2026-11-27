@@ -9,6 +9,10 @@ Approval, the review and the plugin node then treat it as any package.
 The same path updates a plugin installed from that source: a newer release becomes its package
 pending review, and approving it starts the upgrade, as for an uploaded newer version. Only the
 plugin's bound source may update it (`PackageProvenance.check_may_register`).
+
+A version is installable on the channels the source offers (`MarketSource.offered_channels`);
+an automatic update installs stable SemVer releases only. A plugin its market unlisted can no longer
+be installed, but the copy installed from the source still updates from it.
 """
 
 import hashlib
@@ -47,7 +51,11 @@ from plugins.market.market_network_access import MarketNetworkAccess, network_ac
 from plugins.market.market_read_token import MarketReadCredential, read_credential_for
 from plugins.market.market_url import MarketUrl
 from plugins.models import MarketFailureCode, MarketListing, MarketSource, Plugin, PluginPackage
-from plugins.models.market import store_listing_filter
+from plugins.models.market import (
+    STABLE_CHANNEL_ONLY,
+    bound_listing_filter,
+    may_install_automatically,
+)
 from plugins.packages.package_provenance import (
     MarketRelease,
     PackageProvenance,
@@ -103,8 +111,10 @@ class MarketInstallService:
                 reads as this EpicStaff's market protocol, or names a package path outside the
                 market).
             MarketIndexExpiredError: The source's last accepted index.json has expired.
-            MarketListingNotFoundError: The source's listing does not offer the plugin.
-            MarketListingChangedError: The version is not a stable version of the listing.
+            MarketListingNotFoundError: The source's listing does not offer the plugin, or the
+                market unlisted it and it is not installed from the source.
+            MarketListingChangedError: The version is not one the listing offers on the
+                source's channels; for an automatic update, not a stable SemVer release.
             MarketReleaseRevokedError: The source's last accepted revocations.json withdrew
                 the version.
             PluginIdentifierTakenError: The identifier is installed from elsewhere (an upload,
@@ -162,7 +172,7 @@ class MarketInstallService:
             raise source_not_found()
         if source.index_expired(timezone.now()):
             raise MarketIndexExpiredError()
-        release = _resolve_release(source, plugin_identifier, version)
+        release = _resolve_release(source, plugin_identifier, version, automatic)
         provenance = PackageProvenance.from_market_release(
             release, pinned_source_keys(source.pk), automatic=automatic
         )
@@ -224,17 +234,25 @@ class MarketInstallService:
             raise _mismatch(f"its sha256 is {found}, not {release.sha256}")
 
 
-def _resolve_release(source: MarketSource, plugin_identifier: str, version: str) -> MarketRelease:
-    """The release as the source's last good sync stored it, read once and frozen: listed,
-    a stable version, and not withdrawn by the source's revocations."""
+def _resolve_release(
+    source: MarketSource, plugin_identifier: str, version: str, automatic: bool
+) -> MarketRelease:
+    """The release as the source's last good sync stored it, read once and frozen.
+
+    The listing must be listed, or the plugin installed from the source (an unlisted plugin
+    still updates; this is checked first, so a new install of it is never told more). The
+    version must be on a channel the source offers and, for an automatic update, a stable
+    SemVer release (`may_install_automatically`); and not withdrawn by the source's
+    revocations.
+    """
     listing = (
         MarketListing.objects.filter(
-            store_listing_filter(), source=source, plugin_identifier=plugin_identifier
+            bound_listing_filter(), source=source, plugin_identifier=plugin_identifier
         )
-        .only("entry")
+        .only("entry", "listed")
         .first()
     )
-    if listing is None:
+    if listing is None or not (listing.listed or _installed_from(source, plugin_identifier)):
         raise MarketListingNotFoundError()
     try:
         plugin = IndexPlugin.model_validate(listing.entry)
@@ -254,11 +272,19 @@ def _resolve_release(source: MarketSource, plugin_identifier: str, version: str)
             ],
         ) from None
     entry = plugin.find_version(version)
-    if entry is None or entry.channel != "stable":
+    channels = STABLE_CHANNEL_ONLY if automatic else source.offered_channels()
+    if entry is None or entry.channel not in channels:
         raise MarketListingChangedError(
             detail=(
-                f"{version} is not a stable version of {plugin_identifier} in the market's "
-                "listing any more. Load the Store again."
+                f"{version} is not a {' or '.join(channels)} version of {plugin_identifier} in "
+                "the market's listing any more. Load the Store again."
+            )
+        )
+    if automatic and not may_install_automatically(entry.version, entry.channel):
+        raise MarketListingChangedError(
+            detail=(
+                f"{entry.version} of {plugin_identifier} is a pre-release: an automatic update "
+                "installs SemVer releases only."
             )
         )
     if revocation := source.revocation_of(plugin.id, entry.version):
@@ -282,7 +308,15 @@ def _resolve_release(source: MarketSource, plugin_identifier: str, version: str)
         source_visibility=entry.source.visibility if entry.source is not None else None,
         build_origin=entry.build.by if entry.build is not None else None,
         declared_source=entry.build.declared_source if entry.build is not None else None,
+        channel=entry.channel,
     )
+
+
+def _installed_from(source: MarketSource, plugin_identifier: str) -> bool:
+    """Whether the plugin is installed (a version approved) and bound to the source."""
+    return Plugin.objects.filter(
+        identifier=plugin_identifier, market_source_id=source.pk, current_package__isnull=False
+    ).exists()
 
 
 def _assert_newer_than_installed(existing: Plugin | None, version: str) -> str | None:

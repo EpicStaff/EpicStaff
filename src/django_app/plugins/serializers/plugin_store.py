@@ -6,7 +6,12 @@ the client shows plain fields as text and renders Markdown with its own sanitize
 
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema_field
-from epicstaff_plugin.contracts.market import BUILD_ORIGINS, SLUG_PATTERN, SOURCE_VISIBILITIES
+from epicstaff_plugin.contracts.market import (
+    BUILD_ORIGINS,
+    CHANNELS,
+    SLUG_PATTERN,
+    SOURCE_VISIBILITIES,
+)
 from rest_framework import serializers
 
 from plugins.access.organization_plugin_state import OrganizationStatus
@@ -154,10 +159,28 @@ INSTALLED_FIELD_HELP = (
     "The plugin with this identifier as installed here, from any origin; null unless a version "
     "of it was approved."
 )
+STABLE_VERSION_FIELD_HELP = (
+    "The highest stable version; null when the plugin has only beta versions (listed on a "
+    "source opted in to beta versions)."
+)
+OFFERED_VERSION_FIELD_HELP = (
+    "The version installing from here installs by default, on the channels the source offers "
+    "(stable, plus beta on a source opted in to beta versions): the newest neither revoked by "
+    "the source nor deprecated by the market, else the newest not revoked, else the newest. The "
+    "same version as the plugin page's `release`."
+)
+OFFERED_CHANNEL_FIELD_HELP = "The channel of `offered_version`."
+CHANNEL_FIELD_HELP = (
+    "`beta`: a pre-release, shown only by a source a Superadmin opted in to beta versions."
+)
+
+
+def _channel_field(**kwargs) -> serializers.ChoiceField:
+    return serializers.ChoiceField(choices=CHANNELS, help_text=CHANNEL_FIELD_HELP, **kwargs)
 
 
 class StoreListingSerializer(serializers.Serializer):
-    """A row of the Store: a plugin a source lists, at its highest stable version."""
+    """A row of the Store: a plugin a source lists, at its highest offered version."""
 
     source = StoreSourceSerializer()
     plugin_identifier = serializers.CharField()
@@ -165,7 +188,15 @@ class StoreListingSerializer(serializers.Serializer):
     summary = serializers.CharField()
     publisher_name = serializers.CharField()
     categories = serializers.ListField(child=serializers.CharField())
-    version = serializers.CharField(source="latest_stable_version")
+    version = serializers.CharField(
+        source="latest_stable_version", allow_null=True, help_text=STABLE_VERSION_FIELD_HELP
+    )
+    offered_version = serializers.CharField(
+        source="offered.version", help_text=OFFERED_VERSION_FIELD_HELP
+    )
+    offered_channel = serializers.ChoiceField(
+        source="offered.channel", choices=CHANNELS, help_text=OFFERED_CHANNEL_FIELD_HELP
+    )
     icon_url = serializers.SerializerMethodField()
     installed = serializers.SerializerMethodField(help_text=INSTALLED_FIELD_HELP)
     organization_status = serializers.SerializerMethodField(
@@ -294,6 +325,7 @@ class StoreReleaseSerializer(serializers.Serializer):
     """The release the page offers: what installing it lets the plugin do."""
 
     version = serializers.CharField(source="entry.version")
+    channel = _channel_field(source="entry.channel")
     released_at = serializers.DateTimeField(source="entry.released_at")
     user_permissions = serializers.SerializerMethodField()
     access = serializers.SerializerMethodField()
@@ -352,6 +384,7 @@ class StoreReleaseSerializer(serializers.Serializer):
 
 class StoreVersionSerializer(serializers.Serializer):
     version = serializers.CharField(source="entry.version")
+    channel = _channel_field(source="entry.channel")
     released_at = serializers.DateTimeField(source="entry.released_at")
     changelog = serializers.CharField(source="entry.changelog", allow_null=True)
     deprecated = serializers.CharField(source="entry.deprecated.message", allow_null=True)
@@ -360,6 +393,7 @@ class StoreVersionSerializer(serializers.Serializer):
 
 class StoreUpdateSerializer(serializers.Serializer):
     version = serializers.CharField()
+    channel = _channel_field()
     index_expired = serializers.BooleanField(
         help_text="The source's index has expired: installing the update is refused until the "
         "source syncs a fresh one."
@@ -368,7 +402,7 @@ class StoreUpdateSerializer(serializers.Serializer):
 
 class StorePluginPageSerializer(serializers.Serializer):
     """A plugin's page: the row's fields, the listing's details, the release it offers and its
-    stable versions, newest first."""
+    versions on the channels the source offers, newest first."""
 
     source = StorePageSourceSerializer(source="listing.source")
     plugin_identifier = serializers.CharField(source="listing.plugin_identifier")
@@ -376,7 +410,17 @@ class StorePluginPageSerializer(serializers.Serializer):
     summary = serializers.CharField(source="listing.summary")
     publisher_name = serializers.CharField(source="listing.publisher_name")
     categories = serializers.ListField(child=serializers.CharField(), source="plugin.categories")
-    version = serializers.CharField(source="listing.latest_stable_version")
+    version = serializers.CharField(
+        source="listing.latest_stable_version",
+        allow_null=True,
+        help_text=STABLE_VERSION_FIELD_HELP,
+    )
+    offered_version = serializers.CharField(
+        source="release.entry.version", help_text=OFFERED_VERSION_FIELD_HELP
+    )
+    offered_channel = serializers.ChoiceField(
+        source="release.entry.channel", choices=CHANNELS, help_text=OFFERED_CHANNEL_FIELD_HELP
+    )
     icon_url = serializers.SerializerMethodField()
     installed = serializers.SerializerMethodField(help_text=INSTALLED_FIELD_HELP)
     organization_status = serializers.SerializerMethodField(
@@ -406,11 +450,13 @@ class StorePluginPageSerializer(serializers.Serializer):
     installable_version = serializers.CharField(
         source="installable.entry.version",
         allow_null=True,
-        help_text="The newest stable version the source has not revoked; null when it revoked "
-        "them all.",
+        help_text="The default install target: the newest version the source offers that it "
+        "has not revoked and the market has not deprecated, else the newest not revoked (a "
+        "deprecated version stays installable by choosing it in `versions`); null when the "
+        "source revoked them all.",
     )
     release = StoreReleaseSerializer(
-        help_text="The installable version; the newest stable one (revoked) when none is."
+        help_text="The installable version; the newest offered one (revoked) when none is."
     )
     versions = StoreVersionSerializer(source="releases", many=True)
     update = StoreUpdateSerializer(

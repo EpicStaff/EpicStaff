@@ -1,4 +1,5 @@
-"""SuperAdmin market sources: preview a market, add it, list, show, set the update policy, sync,
+"""SuperAdmin market sources: preview a market, add it, list, show, set the update policy and
+the beta opt-in, sync,
 confirm a new key the market proposes, set or remove a private market's read token, and remove
 sources.
 
@@ -97,8 +98,9 @@ class MarketSourceDetailView(APIView):
 
     @extend_schema(request=MarketSourceUpdateSerializer, responses=MarketSourceSerializer)
     def patch(self, request, source_id: int):
-        """Set the source's update policy (from the next sync on), whether it is on the internal
-        network, and its CA certificates; a change of the last two queues a sync."""
+        """Set the source's update policy (from the next sync on), whether it offers beta
+        versions, whether it is on the internal network, and its CA certificates. Turning beta
+        on, or changing either of the last two, queues a sync."""
         serializer = MarketSourceUpdateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         body = serializer.validated_data
@@ -112,6 +114,8 @@ class MarketSourceDetailView(APIView):
             )
         if "update_policy" in body:
             service.set_update_policy(source_id, body["update_policy"], request.user)
+        if "include_beta" in body:
+            service.set_include_beta(source_id, body["include_beta"], request.user)
         return Response(market_source_details(source_id))
 
     @extend_schema(responses={204: None})
