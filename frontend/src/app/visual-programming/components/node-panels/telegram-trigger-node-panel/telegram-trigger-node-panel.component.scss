@@ -131,6 +131,13 @@
         font-size: 0.75rem;
         color: var(--fog-alpha-38-flat);
     }
+    &__url {
+        font-size: var(--text-body-small-size);
+        font-weight: var(--text-body-small-weight);
+        line-height: var(--text-body-small-line-height);
+        color: var(--color-ks-transparent-text-60);
+        overflow-wrap: anywhere;
+    }
 }
 
 .output-fields-section {

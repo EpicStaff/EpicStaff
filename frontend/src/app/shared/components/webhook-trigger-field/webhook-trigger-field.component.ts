@@ -26,6 +26,7 @@ import {
     WebhookTriggerAuth,
     WebhookTriggerAuthKind,
     WebhookTriggerModel,
+    webhookTriggerName,
     WebhookTriggerWrite,
 } from '@shared/models';
 
@@ -39,7 +40,7 @@ export const WEBHOOK_NAME_PATTERN = /^[A-Za-z0-9\-._~/]*$/;
 
 export const WEBHOOK_PROVIDER_ITEMS: SelectItem[] = [
     { name: 'Ngrok', value: 'ngrok' },
-    { name: 'Localhost', value: 'localhost' },
+    { name: 'Direct', value: 'direct' },
 ];
 
 export const WEBHOOK_REGION_ITEMS: SelectItem[] = [
@@ -77,8 +78,6 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
     allowPickExisting = input<boolean>(true);
     /** Require a trigger to be provided (gates the parent form). */
     pathRequired = input<boolean>(true);
-    /** Which providers are allowed for both the "Create new" dropdown and the "Use existing" picker. */
-    allowedProviders = input<WebhookProviderType[]>(['ngrok', 'localhost']);
     showAuth = input<boolean>(true);
     activeColor = input<string>('var(--accent-color)');
     /** Restrict "Use existing" list to triggers with this auth kind. `null` = no restriction. */
@@ -103,10 +102,7 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
     private disabled = signal(false);
     existingAuth = signal<WebhookTriggerAuth | null>(null);
 
-    providerItems = computed<SelectItem[]>(() => {
-        const allowed = new Set(this.allowedProviders());
-        return WEBHOOK_PROVIDER_ITEMS.filter((i) => allowed.has(i.value as WebhookProviderType));
-    });
+    readonly providerItems = WEBHOOK_PROVIDER_ITEMS;
     /**
      * The ngrok token's options: a picked token in the recycle bin keeps its option here only. The trigger's current
      * token stays selectable even when it is missing from the secrets list (e.g. no Secrets read permission), so the
@@ -119,26 +115,9 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
         return [{ name: 'Current secret', value: currentTokenId }, ...items];
     });
     readonly regionItems = WEBHOOK_REGION_ITEMS;
-    // Localhost can only use the Webhook Node auth strategy — hide the rest to prevent invalid combos.
-    authKindItems = computed<SelectItem[]>(() => {
-        const items =
-            this.providerType() === 'localhost'
-                ? WEBHOOK_AUTH_KIND_ITEMS.filter((i) => i.value === 'webhook')
-                : WEBHOOK_AUTH_KIND_ITEMS;
-        const selected = this.authKindValue();
-        // Keep a loaded kind visible even if the provider filter excludes it, so the select never looks empty
-        // or silently drops the trigger's current configuration.
-        if (selected != null && !items.some((i) => i.value === selected)) {
-            const known = WEBHOOK_AUTH_KIND_ITEMS.find((i) => i.value === selected);
-            return [known ?? { name: selected, value: selected }, ...items];
-        }
-        return items;
-    });
+    protected readonly authKindItems = WEBHOOK_AUTH_KIND_ITEMS;
     /** The backend refuses to change the kind of an existing auth, so the strategy is fixed once one is set. */
     protected readonly authKindLocked = computed<boolean>(() => this.existingAuth() != null);
-    protected readonly authKindProviderConflict = computed<boolean>(() =>
-        this.hasAuthKindProviderConflict(this.providerType())
-    );
     /** Masked current secret of an existing trigger (`null` when it has none). Short secrets have an empty tail. */
     protected readonly existingSecretMask = computed<string | null>(() => {
         const tail = this.existingAuth()?.secret_tail;
@@ -173,19 +152,17 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
         ngrok_auth_token_secret_id: [null as number | null],
         ngrok_domain: [''],
         ngrok_region: ['eu'],
-        localhost_name: [''],
         auth_kind: [null as WebhookTriggerAuthKind | null, [Validators.required]],
         auth_secret_id: [null as number | null],
     });
 
     existingItems = computed<SelectItem[]>(() => {
-        const allowed = new Set(this.allowedProviders());
         const authFilter = this.existingAuthKindFilter();
         const items = this.triggers()
-            .filter((t) => t.provider_type != null && allowed.has(t.provider_type))
+            .filter((t) => t.provider_type != null)
             .filter((t) => !authFilter || t.auth?.kind === authFilter)
             .map((t) => ({
-                name: `${this.triggerName(t)} (${t.provider_type ?? 'none'})`,
+                name: `${webhookTriggerName(t)} (${t.provider_type ?? 'none'})`,
                 value: t.id as number,
             }));
         const selected = this.selectedExistingId();
@@ -194,7 +171,7 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
             const known = this.triggers().find((t) => t.id === selected);
             items.unshift(
                 known
-                    ? { name: `${this.triggerName(known)} (${known.provider_type ?? 'none'})`, value: selected }
+                    ? { name: `${webhookTriggerName(known)} (${known.provider_type ?? 'none'})`, value: selected }
                     : { name: `Unknown / deleted (#${selected})`, value: selected }
             );
         }
@@ -211,19 +188,9 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
 
     ngOnInit(): void {
         this.applyProviderValidators((this.form.value.provider_type as WebhookProviderType | null) ?? null);
-        this.form.controls.provider_type.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((pt) => {
-            const provider = (pt as WebhookProviderType | null) ?? null;
-            this.applyProviderValidators(provider);
-            // Localhost only allows the 'webhook' auth kind — drop a stale non-allowed choice on a new auth.
-            // A locked (existing) kind is never cleared; validate() reports the conflict instead.
-            if (
-                provider === 'localhost' &&
-                !this.authKindLocked() &&
-                this.form.controls.auth_kind.value !== 'webhook'
-            ) {
-                this.form.controls.auth_kind.setValue(null);
-            }
-        });
+        this.form.controls.provider_type.valueChanges
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe((pt) => this.applyProviderValidators((pt as WebhookProviderType | null) ?? null));
         // Only reachable for a new auth: an existing kind is locked in the template.
         this.form.controls.auth_kind.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
             this.form.controls.auth_secret_id.setValue(null, { emitEvent: false });
@@ -247,36 +214,18 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
     private applyProviderValidators(pt: WebhookProviderType | null): void {
         const ngrokName = this.form.controls.ngrok_name;
         const ngrokToken = this.form.controls.ngrok_auth_token_secret_id;
-        const localhostName = this.form.controls.localhost_name;
 
+        // A direct trigger has no settings of its own: only ngrok has required fields.
         if (pt === 'ngrok') {
             ngrokName.setValidators([Validators.required]);
             ngrokToken.setValidators([Validators.required]);
-            localhostName.clearValidators();
-        } else if (pt === 'localhost') {
-            ngrokName.clearValidators();
-            ngrokToken.clearValidators();
-            localhostName.setValidators([Validators.required]);
         } else {
             ngrokName.clearValidators();
             ngrokToken.clearValidators();
-            localhostName.clearValidators();
         }
         ngrokName.updateValueAndValidity({ emitEvent: false });
         ngrokToken.updateValueAndValidity({ emitEvent: false });
-        localhostName.updateValueAndValidity({ emitEvent: false });
         this.onValidatorChange();
-    }
-
-    private triggerName(t: WebhookTriggerModel): string {
-        switch (t.provider_type) {
-            case 'ngrok':
-                return t.ngrok_config?.name ?? '';
-            case 'localhost':
-                return t.localhost_config?.name ?? '';
-            default:
-                return t.path ?? '';
-        }
     }
 
     onExistingOpened(): void {
@@ -340,7 +289,6 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
                           region: (v.ngrok_region as 'us' | 'eu' | 'ap') || 'eu',
                       }
                     : null,
-            localhost_config: provider === 'localhost' ? { name: v.localhost_name ?? '' } : null,
             ...this.buildAuthPayload(v.auth_kind as WebhookTriggerAuthKind | null, v.auth_secret_id ?? null),
         };
     }
@@ -369,16 +317,6 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
         return {};
     }
 
-    /**
-     * The backend refuses Telegram/Twilio auth on a Localhost trigger. A new auth can only pick Webhook Node
-     * there, but an existing kind is locked, so switching its provider to Localhost must be blocked here
-     * instead of failing on save.
-     */
-    private hasAuthKindProviderConflict(provider: WebhookProviderType | null): boolean {
-        const existingKind = this.existingAuth()?.kind;
-        return this.showAuth() && provider === 'localhost' && existingKind != null && existingKind !== 'webhook';
-    }
-
     private resolvedModel(value: WebhookTriggerWrite | null): WebhookTriggerModel | null {
         if (typeof value === 'number') return this.triggers().find((t) => t.id === value) ?? null;
         return value ?? null;
@@ -402,8 +340,7 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
             // Only webhook/telegram carry a user-chosen secret; an older backend may omit secret_id (stays empty).
             const existingSecretId =
                 existingKind === 'webhook' || existingKind === 'telegram' ? (existingAuth?.secret_id ?? null) : null;
-            // emitEvent: false — loading the current auth must not trigger the auth_kind → secret reset
-            // or the localhost provider clean-up.
+            // emitEvent: false — loading the current auth must not trigger the auth_kind → secret reset.
             this.form.patchValue(
                 {
                     path: value.path ?? '',
@@ -412,7 +349,6 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
                     ngrok_auth_token_secret_id: value.ngrok_config?.auth_token_secret_id ?? null,
                     ngrok_domain: value.ngrok_config?.domain ?? '',
                     ngrok_region: value.ngrok_config?.region ?? 'eu',
-                    localhost_name: value.localhost_config?.name ?? '',
                     auth_kind: existingKind,
                     auth_secret_id: existingSecretId,
                 },
@@ -463,19 +399,11 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
             if ((this.pathRequired() || path) && !provider) {
                 return { providerRequired: true };
             }
-            // Checked before the provider's own fields so the blocking reason shows as soon as Localhost is picked.
-            if (this.hasAuthKindProviderConflict(provider)) {
-                return { authKindIncompatibleWithProvider: true };
-            }
             if (provider === 'ngrok') {
                 if (!(this.form.value.ngrok_name ?? '').trim()) return { ngrokNameRequired: true };
                 if (this.form.value.ngrok_auth_token_secret_id == null) return { ngrokAuthTokenRequired: true };
             }
-            if (provider === 'localhost') {
-                if (!(this.form.value.localhost_name ?? '').trim()) return { localhostNameRequired: true };
-            }
-            // An existing kind is pre-filled and locked, so an empty auth_kind means no auth yet, or a new choice
-            // was dropped by switching to Localhost — the user must choose either way.
+            // An existing kind is pre-filled and locked, so an empty auth_kind means the trigger has no auth yet.
             if (this.showAuth() && !this.form.value.auth_kind) {
                 return { authKindRequired: true };
             }

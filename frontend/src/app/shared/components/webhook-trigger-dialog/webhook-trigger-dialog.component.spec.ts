@@ -1,4 +1,5 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { OverlayContainer } from '@angular/cdk/overlay';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -16,7 +17,6 @@ const TRIGGER: WebhookTriggerModel = {
     path: 'orders',
     provider_type: 'ngrok',
     ngrok_config: { name: 'orders-tunnel', auth_token_secret_id: 5, domain: null, region: 'eu' },
-    localhost_config: null,
     auth: { kind: 'telegram', secret_tail: 'eqwe', secret_id: 7 },
 };
 
@@ -28,6 +28,9 @@ const SECRET_USE_REFUSAL = {
         'ngrok_config: auth_token_secret_id: Changing the secrets referenced here requires the "Use" permission on ' +
         'Secrets. The existing selection was left unchanged. Ask an organization admin to grant it.',
 };
+
+const TWILIO_NEEDS_PUBLIC_HTTPS =
+    "Twilio needs a public https address. Set WEBHOOK_PUBLIC_BASE_URL to this server's https address, or use Ngrok.";
 
 // jsdom has no ResizeObserver; the overflow directive behind <app-button> only needs it to exist.
 class ResizeObserverStub {
@@ -83,6 +86,24 @@ function clickButton(host: HTMLElement, label: string): void {
 
 function text(host: HTMLElement, selector: string): string {
     return (host.querySelector(selector)?.textContent ?? '').replace(/\s+/g, ' ').trim();
+}
+
+function typeInto(setup: Setup, controlName: string, value: string): void {
+    const input = setup.host.querySelector<HTMLInputElement>(`[formcontrolname="${controlName}"] input`)!;
+    input.value = value;
+    input.dispatchEvent(new Event('input'));
+    setup.fixture.detectChanges();
+}
+
+function pick(setup: Setup, controlName: string, name: string): void {
+    setup.host.querySelector<HTMLButtonElement>(`app-select[formcontrolname="${controlName}"] .selector__btn`)!.click();
+    setup.fixture.detectChanges();
+    const overlay = TestBed.inject(OverlayContainer).getContainerElement();
+    const option = Array.from(overlay.querySelectorAll<HTMLButtonElement>('.selector__option')).find(
+        (candidate) => candidate.querySelector('.selector__text')?.textContent?.trim() === name
+    );
+    option!.click();
+    setup.fixture.detectChanges();
 }
 
 function pressEnter(keydown: Subject<KeyboardEvent>, host: HTMLElement): void {
@@ -153,6 +174,48 @@ describe('WebhookTriggerDialogComponent', () => {
         });
     });
 
+    describe('switching an ngrok trigger to Direct', () => {
+        it('saves it without the ngrok settings', () => {
+            const setup = render({ trigger: TRIGGER });
+
+            pick(setup, 'provider_type', 'Direct');
+            clickButton(setup.host, 'Save');
+
+            const request = setup.httpMock.expectOne(TRIGGER_URL);
+            expect(request.request.method).toBe('PATCH');
+            expect(request.request.body.provider_type).toBe('direct');
+            expect(request.request.body).not.toHaveProperty('ngrok_config');
+            request.flush({ ...TRIGGER, provider_type: 'direct', ngrok_config: null });
+        });
+    });
+
+    describe('creating a direct trigger', () => {
+        const CREATE_URL = '/api/webhook-triggers/';
+
+        it('sends only the path, the provider and the auth strategy, and closes with the saved trigger', () => {
+            const setup = render({ trigger: null });
+            const saved: WebhookTriggerModel = {
+                id: 9,
+                path: 'invoices',
+                provider_type: 'direct',
+                ngrok_config: null,
+                live_url: 'https://epicstaff.example.com/webhooks/invoices',
+                auth: { kind: 'webhook', secret_tail: null, secret_id: null },
+            };
+
+            typeInto(setup, 'path', 'invoices');
+            pick(setup, 'provider_type', 'Direct');
+            pick(setup, 'auth_kind', 'Webhook Node');
+            clickButton(setup.host, 'Create');
+
+            const request = setup.httpMock.expectOne(CREATE_URL);
+            expect(request.request.method).toBe('POST');
+            expect(request.request.body).toEqual({ path: 'invoices', provider_type: 'direct', auth_kind: 'webhook' });
+            request.flush(saved);
+            expect(setup.close).toHaveBeenCalledExactlyOnceWith(saved);
+        });
+    });
+
     describe('save errors', () => {
         function save(setup: Setup): void {
             clickButton(setup.host, 'Save');
@@ -179,6 +242,21 @@ describe('WebhookTriggerDialogComponent', () => {
                 'Ngrok config: Auth token secret: Changing the secrets referenced here requires the "Use" permission ' +
                     'on Secrets. The existing selection was left unchanged. Ask an organization admin to grant it.'
             );
+            expect(setup.close).not.toHaveBeenCalled();
+        });
+
+        it('says why the provider was refused, its field label in words', () => {
+            const setup = render({ trigger: TRIGGER });
+
+            save(setup);
+            answer(
+                setup,
+                { status_code: 400, code: 'invalid', message: `provider_type: ${TWILIO_NEEDS_PUBLIC_HTTPS}` },
+                400,
+                'Bad Request'
+            );
+
+            expect(bannerText(setup.host)).toBe(`Provider type: ${TWILIO_NEEDS_PUBLIC_HTTPS}`);
             expect(setup.close).not.toHaveBeenCalled();
         });
 

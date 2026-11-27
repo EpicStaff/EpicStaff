@@ -13,7 +13,7 @@ import {
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { ConfirmationDialogService, ConfirmationResult, JsonEditorComponent } from '@shared/components';
-import { ActionCode, NodeType } from '@shared/models';
+import { ActionCode, NodeType, WebhookTriggerModel } from '@shared/models';
 import { SecretsStorageService } from '@shared/services';
 import { of } from 'rxjs';
 
@@ -43,7 +43,6 @@ import {
     INSERT_EXAMPLE_PAYLOAD_LABEL,
     TelegramTriggerNodePanelComponent,
 } from './telegram-trigger-node-panel.component';
-import { WebhookStatus } from './webhook-status.model';
 
 function registrationNode(
     overrides: Partial<TelegramTriggerNodeModel['data']> = {},
@@ -166,33 +165,6 @@ describe('TelegramTriggerNodePanelComponent', () => {
         panel.form.get('node_name')!.setValue('Renamed trigger');
 
         expect(hasUnsavedConnectionChanges()).toBe(false);
-    });
-
-    it('shows the tunnel status only for a resolved trigger, never for a missing or binned one', () => {
-        const { panel } = openSaved(registrationNode());
-
-        panel.onTriggerResolved(null);
-        expect(panel.webhookStatusDisplay()).toBeNull();
-
-        panel.onTriggerResolved({
-            id: 3,
-            path: 'bot',
-            provider_type: 'ngrok',
-            ngrok_config: null,
-            localhost_config: null,
-            live_url: 'https://bot.ngrok.app',
-        });
-        expect(panel.webhookStatusDisplay()).toBe(WebhookStatus.SUCCESS);
-
-        panel.onTriggerResolved({
-            id: 3,
-            path: 'bot',
-            provider_type: 'ngrok',
-            ngrok_config: null,
-            localhost_config: null,
-            live_url: null,
-        });
-        expect(panel.webhookStatusDisplay()).toBe(WebhookStatus.FAIL);
     });
 
     it('keeps offering the bot key when its secret is in the recycle bin', () => {
@@ -386,6 +358,74 @@ describe('TelegramTriggerNodePanelComponent template', () => {
         expect(headerActionTags(fixture)).not.toContain('app-run-test-payload-button');
         expect(fixture.componentInstance.onSave()).toBeNull();
         fixture.destroy();
+    });
+
+    describe('webhook status of the picked trigger', () => {
+        const DIRECT_URL = 'https://epicstaff.example.com/webhooks/bot';
+
+        function trigger(overrides: Partial<WebhookTriggerModel>): WebhookTriggerModel {
+            return { id: 3, path: 'bot', provider_type: 'ngrok', ngrok_config: null, live_url: null, ...overrides };
+        }
+
+        /** The trigger select reports the trigger it resolved, as it does once its list loads or a trigger is picked. */
+        function resolveTrigger(
+            fixture: ComponentFixture<TelegramTriggerNodePanelComponent>,
+            resolved: WebhookTriggerModel | null
+        ): void {
+            fixture.debugElement
+                .query(By.css('app-webhook-trigger-select'))
+                .triggerEventHandler('triggerResolved', resolved);
+            fixture.detectChanges();
+        }
+
+        function statusText(fixture: ComponentFixture<TelegramTriggerNodePanelComponent>): string | null {
+            const status = (fixture.nativeElement as HTMLElement).querySelector('.webhook-status__container');
+            if (!status) return null;
+            // One part per line the status shows; Angular drops the whitespace between them.
+            return Array.from(status.children, (line) => (line.textContent ?? '').replace(/\s+/g, ' ').trim()).join(
+                ' '
+            );
+        }
+
+        it.each<[string, WebhookTriggerModel | null, string | null]>([
+            ['no status for a missing or binned trigger', null, null],
+            [
+                'the tunnel as connected for an ngrok trigger with a URL',
+                trigger({ live_url: 'https://bot.ngrok.app/webhooks/bot' }),
+                'Tunnel connected',
+            ],
+            [
+                'the tunnel as not connected for an ngrok trigger without a URL',
+                trigger({ live_url: null }),
+                'Tunnel not connected Webhook service is not running',
+            ],
+            [
+                'the URL, as ready, for a direct trigger',
+                trigger({ provider_type: 'direct', live_url: DIRECT_URL }),
+                `Webhook URL ready ${DIRECT_URL}`,
+            ],
+            [
+                'the URL as not available for a direct trigger without one',
+                trigger({ provider_type: 'direct', live_url: null }),
+                'Webhook URL not available',
+            ],
+        ])('shows %s', (_, resolved, expected) => {
+            const fixture = render(signal(true));
+
+            resolveTrigger(fixture, resolved);
+
+            expect(statusText(fixture)).toBe(expected);
+            fixture.destroy();
+        });
+
+        it('never speaks of a tunnel for a direct trigger', () => {
+            const fixture = render(signal(true));
+
+            resolveTrigger(fixture, trigger({ provider_type: 'direct', live_url: DIRECT_URL }));
+
+            expect(statusText(fixture)?.toLowerCase()).not.toContain('tunnel');
+            fixture.destroy();
+        });
     });
 });
 

@@ -27,7 +27,7 @@ import {
     WebhookTriggerDialogData,
 } from '@shared/components';
 import { HasPermissionDirective } from '@shared/directives';
-import { ActionCode, ResourceCode, WebhookTriggerModel } from '@shared/models';
+import { ActionCode, ResourceCode, WebhookTriggerModel, webhookTriggerName } from '@shared/models';
 import { WebhookTriggerService } from '@shared/services';
 import { movedToRecycleBinMessage, takeQueryParams } from '@shared/utils';
 import { finalize } from 'rxjs';
@@ -77,24 +77,13 @@ export class WebhookTriggersSectionComponent implements OnInit {
     /** Set while a pressed Edit checks whether the trigger may be edited, so repeated presses start no second check. */
     protected readonly isEditCheckPending = signal(false);
 
-    displayedTriggers = computed(() => this.triggers().map((t) => ({ ...t, name: this.getTriggerName(t) })));
+    displayedTriggers = computed(() => this.triggers().map((t) => ({ ...t, name: webhookTriggerName(t) })));
 
     // Below the ⋮ button, right edges aligned; flips above when there is no room.
     protected readonly menuPositions: ConnectedPosition[] = [
         { originX: 'end', originY: 'bottom', overlayX: 'end', overlayY: 'top', offsetY: 4 },
         { originX: 'end', originY: 'top', overlayX: 'end', overlayY: 'bottom', offsetY: -4 },
     ];
-
-    private getTriggerName(t: WebhookTriggerModel): string | undefined {
-        switch (t.provider_type) {
-            case 'ngrok':
-                return t.ngrok_config?.name;
-            case 'localhost':
-                return t.localhost_config?.name;
-            default:
-                return;
-        }
-    }
 
     ngOnInit(): void {
         this.linkedTriggerId = takeQueryParams(this.route, this.router, ['triggerId']).triggerId;

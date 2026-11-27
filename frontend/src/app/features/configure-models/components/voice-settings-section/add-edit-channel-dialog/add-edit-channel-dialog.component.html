@@ -85,13 +85,12 @@
         />
 
         <div class="dialog__section-divider">
-            <span class="dialog__section-label">Webhook Tunnel</span>
+            <span class="dialog__section-label">Incoming Webhook</span>
         </div>
 
         <app-webhook-trigger-field
             formControlName="webhook_trigger"
             [pathRequired]="false"
-            [allowedProviders]="['ngrok']"
             [showAuth]="false"
             [existingAuthKindFilter]="'twilio'"
             (triggerResolved)="onTriggerResolved($event)"

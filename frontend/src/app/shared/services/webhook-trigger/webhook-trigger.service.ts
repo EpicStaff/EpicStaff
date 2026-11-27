@@ -75,14 +75,14 @@ export class WebhookTriggerService {
 
     // Callers may pass a trigger loaded from the API (e.g. the edit dialog saved without changes),
     // so pick the writable fields instead of echoing read-only ones back. Absent auth keys stay
-    // absent: the backend only touches the trigger's auth when one of them is sent.
+    // absent: the backend only touches the trigger's auth when one of them is sent. A direct trigger
+    // has no settings, and the backend refuses `ngrok_config` on it, so only an ngrok trigger sends one.
     private toPayload(trigger: WebhookTriggerModel): WebhookTriggerPayload {
         const payload: WebhookTriggerPayload = {
             path: trigger.path,
             provider_type: trigger.provider_type,
-            ngrok_config: trigger.ngrok_config,
-            localhost_config: trigger.localhost_config,
         };
+        if (trigger.provider_type === 'ngrok') payload.ngrok_config = trigger.ngrok_config;
         if (trigger.auth_kind !== undefined) payload.auth_kind = trigger.auth_kind;
         if (trigger.auth_secret_id !== undefined) payload.auth_secret_id = trigger.auth_secret_id;
         return payload;

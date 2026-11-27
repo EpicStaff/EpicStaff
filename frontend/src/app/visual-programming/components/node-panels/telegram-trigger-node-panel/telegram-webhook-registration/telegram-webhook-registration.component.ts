@@ -42,12 +42,12 @@ const BLOCKER_DESCRIPTIONS: Readonly<Record<TelegramRegistrationBlockerCode, { p
         fix: 'Restore it from the Recycle Bin, or pick another webhook trigger above and save the flow.',
     },
     no_tunnel_provider: {
-        problem: 'This webhook trigger has no tunnel provider, so Telegram has no public URL to deliver to.',
-        fix: 'In Settings > Webhook Triggers, edit this trigger to use ngrok, then press Check.',
+        problem: 'This webhook trigger has no provider, so Telegram has no public URL to deliver to.',
+        fix: 'In Settings > Webhook Triggers, edit this trigger and choose a provider, then press Check.',
     },
-    localhost_provider: {
-        problem: 'This webhook trigger uses a localhost provider, which Telegram cannot reach.',
-        fix: 'Pick or create an ngrok trigger above and save the flow.',
+    public_url_not_https: {
+        problem: 'Telegram needs a public https address.',
+        fix: "Set WEBHOOK_PUBLIC_BASE_URL to this server's https address, or use Ngrok.",
     },
     auth_kind_conflict: {
         problem: 'This webhook trigger already uses another kind of authentication, so it cannot be used for Telegram.',

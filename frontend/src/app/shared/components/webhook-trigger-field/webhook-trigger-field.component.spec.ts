@@ -1,3 +1,4 @@
+import { OverlayContainer } from '@angular/cdk/overlay';
 import { Component, signal, WritableSignal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
@@ -18,11 +19,20 @@ const TELEGRAM_TRIGGER: WebhookTriggerModel = {
     path: 'telegram-bot',
     provider_type: 'ngrok',
     ngrok_config: { name: 'bot-tunnel', auth_token_secret_id: 5, domain: null, region: 'eu' },
-    localhost_config: null,
     auth: { kind: 'telegram', secret_tail: 'eqwe', secret_id: BOT_SECRET.id },
 };
 
 const NEW_TRIGGER: WebhookTriggerModel = { ...TELEGRAM_TRIGGER, id: undefined, auth: undefined };
+
+/** A direct trigger as the API returns it: no settings of its own, and its live URL known at once. */
+const DIRECT_TRIGGER: WebhookTriggerModel = {
+    id: 4,
+    path: 'invoices',
+    provider_type: 'direct',
+    ngrok_config: null,
+    live_url: 'https://epicstaff.example.com/webhooks/invoices',
+    auth: { kind: 'webhook', secret_tail: 'zzzz', secret_id: OTHER_SECRET.id },
+};
 
 @Component({
     template: `<app-webhook-trigger-field
@@ -95,6 +105,33 @@ function selectButton(fixture: ComponentFixture<HostComponent>, controlName: str
 
 function selectButtonText(fixture: ComponentFixture<HostComponent>, controlName: string): string | null {
     return selectButton(fixture, controlName)?.textContent?.trim() ?? null;
+}
+
+/** Opens a select's dropdown, as a click on it does, and returns its options. */
+function openOptions(fixture: ComponentFixture<HostComponent>, controlName: string): HTMLButtonElement[] {
+    selectButton(fixture, controlName)!.click();
+    fixture.detectChanges();
+    const overlay = TestBed.inject(OverlayContainer).getContainerElement();
+    return Array.from(overlay.querySelectorAll<HTMLButtonElement>('.selector__option'));
+}
+
+function optionName(option: HTMLElement): string {
+    return option.querySelector('.selector__text')?.textContent?.trim() ?? '';
+}
+
+/** The options a select offers; the dropdown is closed again afterwards. */
+function optionNames(fixture: ComponentFixture<HostComponent>, controlName: string): string[] {
+    const names = openOptions(fixture, controlName).map(optionName);
+    selectButton(fixture, controlName)!.click();
+    fixture.detectChanges();
+    return names;
+}
+
+/** Picks an option of a select the way a user does: open it, click the option. */
+function pickOption(fixture: ComponentFixture<HostComponent>, controlName: string, name: string): void {
+    const option = openOptions(fixture, controlName).find((candidate) => optionName(candidate) === name);
+    option!.click();
+    fixture.detectChanges();
 }
 
 function text(fixture: ComponentFixture<HostComponent>, selector: string): string {
@@ -258,36 +295,63 @@ describe('WebhookTriggerFieldComponent', () => {
             expect(field.form.controls.auth_secret_id.value).toBeNull();
         });
 
-        it('blocks switching the provider to localhost instead of clearing the kind', () => {
-            const { fixture, field, control } = render(TELEGRAM_TRIGGER);
+        it('keeps its auth strategy and stays valid when the provider is switched to Direct', () => {
+            const { fixture, control } = render(TELEGRAM_TRIGGER);
 
-            field.form.controls.provider_type.setValue('localhost');
-            field.form.controls.localhost_name.setValue('local');
+            pickOption(fixture, 'provider_type', 'Direct');
 
-            expect(field.form.controls.auth_kind.value).toBe('telegram');
-            expect(field.form.controls.auth_secret_id.value).toBe(BOT_SECRET.id);
-            expect(control.errors).toEqual({ authKindIncompatibleWithProvider: true });
-            expect(text(fixture, '.wt-error')).toBe('Telegram and Twilio triggers cannot use the Localhost provider.');
             expect(selectButtonText(fixture, 'auth_kind')).toBe('Telegram Node');
-
-            field.form.controls.provider_type.setValue('ngrok');
             expect(control.valid).toBe(true);
-            expect(text(fixture, '.wt-error')).toBe('');
+            const payload = emittedTrigger(control);
+            expect(payload.provider_type).toBe('direct');
+            expect(payload.ngrok_config).toBeNull();
         });
     });
 
-    it('allows an existing webhook trigger on localhost', () => {
-        const { field, control } = render({
-            ...TELEGRAM_TRIGGER,
-            provider_type: 'localhost',
-            ngrok_config: null,
-            localhost_config: { name: 'local' },
-            auth: { kind: 'webhook', secret_tail: 'zzzz', secret_id: OTHER_SECRET.id },
+    describe('provider', () => {
+        it('offers Ngrok and Direct', () => {
+            const { fixture } = render(NEW_TRIGGER);
+
+            expect(optionNames(fixture, 'provider_type')).toEqual(['Ngrok', 'Direct']);
         });
 
-        expect(field.form.controls.auth_kind.value).toBe('webhook');
-        expect(field.authKindItems().map((item) => item.value)).toEqual(['webhook']);
-        expect(control.valid).toBe(true);
+        it('asks for no tunnel settings on Direct and says it is reached on the server address', () => {
+            const { fixture } = render(NEW_TRIGGER);
+
+            pickOption(fixture, 'provider_type', 'Direct');
+
+            expect((fixture.nativeElement as HTMLElement).querySelector('[formcontrolname="ngrok_name"]')).toBeNull();
+            expect(selectButton(fixture, 'ngrok_auth_token_secret_id')).toBeNull();
+            expect(text(fixture, '.wt-hint')).toBe(
+                "Requests reach this trigger on this server's public address. No tunnel is needed."
+            );
+        });
+
+        it('does not show the Direct note for an ngrok trigger', () => {
+            const { fixture } = render(NEW_TRIGGER);
+
+            expect(text(fixture, '.wt-hint')).not.toContain('No tunnel is needed.');
+        });
+
+        it('requires the tunnel name again when switched from Direct back to Ngrok', () => {
+            const { fixture, control } = render(DIRECT_TRIGGER);
+            expect(control.valid).toBe(true);
+
+            pickOption(fixture, 'provider_type', 'Ngrok');
+
+            expect(control.errors).toEqual({ ngrokNameRequired: true });
+        });
+
+        it('offers every auth strategy on a new direct trigger and keeps the chosen one', () => {
+            const { fixture, control } = render(NEW_TRIGGER);
+            pickOption(fixture, 'provider_type', 'Direct');
+
+            expect(optionNames(fixture, 'auth_kind')).toEqual(['Webhook Node', 'Telegram Node', 'Twilio']);
+            pickOption(fixture, 'auth_kind', 'Telegram Node');
+
+            expect(emittedTrigger(control).auth_kind).toBe('telegram');
+            expect(control.valid).toBe(true);
+        });
     });
 
     it('does not pre-select a secret or show the secret select for an existing twilio trigger', () => {
@@ -320,18 +384,6 @@ describe('WebhookTriggerFieldComponent', () => {
             expect(payload.auth_kind).toBe('telegram');
             expect(payload.auth_secret_id).toBe(BOT_SECRET.id);
         });
-
-        it('clears a new telegram choice when the provider switches to localhost', () => {
-            const { field, control } = render(NEW_TRIGGER);
-            field.form.controls.auth_kind.setValue('telegram');
-
-            field.form.controls.provider_type.setValue('localhost');
-            field.form.controls.localhost_name.setValue('local');
-
-            expect(field.form.controls.auth_kind.value).toBeNull();
-            expect(field.authKindItems().map((item) => item.value)).toEqual(['webhook']);
-            expect(control.errors).toEqual({ authKindRequired: true });
-        });
     });
 
     describe('read-only', () => {
@@ -351,19 +403,11 @@ describe('WebhookTriggerFieldComponent', () => {
             expect(selectButton(fixture, controlName)).toBeNull();
         });
 
-        it('shows the localhost name as plain text', () => {
-            const { fixture } = render(
-                {
-                    ...TELEGRAM_TRIGGER,
-                    provider_type: 'localhost',
-                    ngrok_config: null,
-                    localhost_config: { name: 'local' },
-                    auth: { kind: 'webhook', secret_tail: 'zzzz', secret_id: OTHER_SECRET.id },
-                },
-                { readonly: true }
-            );
+        it('shows a direct trigger as Direct, with no tunnel fields', () => {
+            const { fixture } = render(DIRECT_TRIGGER, { readonly: true });
 
-            expect(readonlyText(fixture, 'localhost_name')).toBe('local');
+            expect(readonlyText(fixture, 'provider_type')).toBe('Direct');
+            expect((fixture.nativeElement as HTMLElement).querySelector('[formcontrolname^="ngrok_"]')).toBeNull();
         });
 
         it('leaves no input to type into, only the help buttons that explain the fields', () => {
@@ -420,14 +464,13 @@ describe('WebhookTriggerFieldComponent', () => {
             expect(control.valid).toBe(true);
         });
 
-        it('reports no auth errors when the provider switches to localhost', () => {
-            const { fixture, field, control } = render(TELEGRAM_TRIGGER, { showAuth: false });
+        it('offers Direct and accepts it, which a Twilio channel may use', () => {
+            const { fixture, control } = render(TELEGRAM_TRIGGER, { showAuth: false });
 
-            field.form.controls.provider_type.setValue('localhost');
-            field.form.controls.localhost_name.setValue('local');
+            pickOption(fixture, 'provider_type', 'Direct');
 
             expect(control.valid).toBe(true);
-            expect(text(fixture, '.wt-error')).toBe('');
+            expect(emittedTrigger(control).provider_type).toBe('direct');
         });
 
         it('does not require an auth kind for a trigger without auth', () => {

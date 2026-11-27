@@ -33,7 +33,7 @@
                 <div class="trigger-card">
                     <div class="trigger-card__header">
                         <div class="trigger-card__name-row">
-                            <span class="trigger-card__name">{{ trigger.name || trigger.path }}</span>
+                            <span class="trigger-card__name">{{ trigger.name }}</span>
                             @if (trigger.provider_type) {
                                 <span class="trigger-card__badge">{{ trigger.provider_type }}</span>
                             }
@@ -85,7 +85,7 @@
                                 *appHasPermission="[ResourceCode.Webhooks, ActionCode.Update]"
                                 type="button"
                                 class="trigger-card__action"
-                                [attr.aria-label]="'Edit ' + (trigger.name || trigger.path)"
+                                [attr.aria-label]="'Edit ' + trigger.name"
                                 matTooltip="Edit"
                                 [attr.aria-disabled]="isEditCheckPending() || null"
                                 (click)="onEdit(trigger)"
@@ -99,7 +99,7 @@
                                 *appHasPermission="[ResourceCode.Webhooks, ActionCode.Delete]"
                                 type="button"
                                 class="trigger-card__action trigger-card__action--delete"
-                                [attr.aria-label]="'Delete ' + (trigger.name || trigger.path)"
+                                [attr.aria-label]="'Delete ' + trigger.name"
                                 matTooltip="Delete"
                                 (click)="onDelete(trigger)"
                             >

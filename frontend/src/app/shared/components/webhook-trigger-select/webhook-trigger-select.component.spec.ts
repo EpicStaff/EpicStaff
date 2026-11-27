@@ -11,17 +11,19 @@ const TRIGGER: WebhookTriggerModel = {
     path: 'orders',
     provider_type: 'ngrok',
     ngrok_config: { name: 'Orders tunnel' } as WebhookTriggerModel['ngrok_config'],
-    localhost_config: null,
 };
+// A direct trigger has no settings, so no name of its own.
+const DIRECT_TRIGGER: WebhookTriggerModel = { id: 13, path: 'invoices', provider_type: 'direct', ngrok_config: null };
 const BINNED: BinnedWebhookTrigger = { id: 40, name: 'old-orders' };
 
 function render(
     canReadWebhooks: boolean,
     selectedId = 12,
     binList: Observable<BinnedWebhookTrigger[]> = of([BINNED]),
-    readonly = false
+    readonly = false,
+    triggers: WebhookTriggerModel[] = [TRIGGER, DIRECT_TRIGGER]
 ) {
-    const list = vi.fn().mockReturnValue(of([TRIGGER]));
+    const list = vi.fn().mockReturnValue(of(triggers));
     const listInRecycleBin = vi.fn().mockReturnValue(binList);
     TestBed.configureTestingModule({
         providers: [
@@ -65,6 +67,12 @@ describe('WebhookTriggerSelectComponent', () => {
         expect(listInRecycleBin).not.toHaveBeenCalled();
         expect(button.textContent?.trim()).toBe('Orders tunnel (ngrok)');
         expect(component.isReadonlyView()).toBe(false);
+    });
+
+    it('shows a chosen direct trigger by its path', () => {
+        const { button } = render(true, DIRECT_TRIGGER.id);
+
+        expect(button.textContent?.trim()).toBe('invoices (direct)');
     });
 
     it('keeps a trigger in the recycle bin, names it, and says how to fix it', () => {
@@ -116,6 +124,34 @@ describe('WebhookTriggerSelectComponent', () => {
         expect(component.selectedId()).toBe(BINNED.id);
         expect(onChange).not.toHaveBeenCalled();
         expect(button.textContent?.trim()).toBe(`Webhook trigger #${BINNED.id}`);
+    });
+
+    it.each<[string, string | undefined, string]>([
+        ['the default text', undefined, 'This trigger is not supported here.'],
+        ['the text it is given', 'Use a trigger with Telegram auth.', 'Use a trigger with Telegram auth.'],
+    ])('warns with %s when the picked trigger has an auth kind not allowed here', (_, message, expected) => {
+        const telegramTrigger: WebhookTriggerModel = {
+            ...TRIGGER,
+            auth: { kind: 'telegram', secret_tail: null, secret_id: null },
+        };
+        const { fixture, element } = render(true, TRIGGER.id!, of([BINNED]), false, [telegramTrigger]);
+        fixture.componentRef.setInput('disallowedAuthKinds', ['telegram']);
+        if (message !== undefined) fixture.componentRef.setInput('disallowedTriggerMessage', message);
+        fixture.detectChanges();
+
+        expect(element.querySelector('.wts__warning')?.textContent?.trim()).toBe(expected);
+    });
+
+    it('shows no warning for a trigger whose auth kind is allowed', () => {
+        const webhookTrigger: WebhookTriggerModel = {
+            ...TRIGGER,
+            auth: { kind: 'webhook', secret_tail: null, secret_id: null },
+        };
+        const { fixture, element } = render(true, TRIGGER.id!, of([BINNED]), false, [webhookTrigger]);
+        fixture.componentRef.setInput('disallowedAuthKinds', ['telegram']);
+        fixture.detectChanges();
+
+        expect(element.querySelector('.wts__warning')).toBeNull();
     });
 
     it('lets a trigger picked while the recycle bin is asked win over the late answer', () => {

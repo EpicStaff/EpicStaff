@@ -113,8 +113,14 @@ export class TelegramTriggerNodePanelComponent extends BaseSidePanel<TelegramTri
     webhookStatusDisplay = computed<WebhookStatus | null>(() => {
         const trigger = this.resolvedTrigger();
         if (trigger == null) return null;
-        return trigger.live_url ? WebhookStatus.SUCCESS : WebhookStatus.FAIL;
+        // Only an ngrok trigger has a tunnel; a direct one is reached on the server's own address.
+        if (trigger.provider_type === 'ngrok') {
+            return trigger.live_url ? WebhookStatus.TUNNEL_CONNECTED : WebhookStatus.TUNNEL_NOT_CONNECTED;
+        }
+        return trigger.live_url ? WebhookStatus.URL_READY : WebhookStatus.URL_UNAVAILABLE;
     });
+    /** The trigger's webhook URL, shown under the status of a trigger without a tunnel. */
+    protected readonly webhookUrl = computed<string | null>(() => this.resolvedTrigger()?.live_url ?? null);
 
     canCreateSecrets = computed<boolean>(() => this.permissionService.can(ResourceCode.Secrets, ActionCode.Create));
 

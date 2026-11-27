@@ -290,7 +290,7 @@ export class AddEditChannelDialogComponent implements OnInit {
 
     /**
      * Resolve the chosen webhook trigger to a persisted model:
-     * - `null` → no tunnel.
+     * - `null` → no webhook trigger.
      * - `number` → existing trigger referenced by id (already loaded by the field, else fetch).
      * - object → inline create/update.
      */
@@ -374,7 +374,7 @@ export class AddEditChannelDialogComponent implements OnInit {
                     this.showSaveError(
                         this.saveErrorMessage(
                             err,
-                            'Channel saved but webhook configuration on Twilio failed. Check your tunnel.'
+                            'Channel saved but webhook configuration on Twilio failed. Check that its webhook URL is reachable.'
                         )
                     ),
             });

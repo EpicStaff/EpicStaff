@@ -178,7 +178,7 @@ describe('TelegramWebhookRegistrationComponent', () => {
         fixture.destroy();
     });
 
-    // The panel's "Tunnel connected" status already says it works, so the match is not repeated on screen.
+    // The panel's webhook status ("Tunnel connected" / "Webhook URL ready") already says it works, so the match is not repeated on screen.
     it('shows only the registered URL, labelled for screen readers, when the URLs match', () => {
         const { fixture, text, announcement } = setup({ backendId: 12, botKeySecretId: 5 });
 
@@ -756,11 +756,11 @@ describe('TelegramWebhookRegistrationComponent', () => {
             ],
             [
                 'no_tunnel_provider',
-                'This webhook trigger has no tunnel provider, so Telegram has no public URL to deliver to. In Settings > Webhook Triggers, edit this trigger to use ngrok, then press Check.',
+                'This webhook trigger has no provider, so Telegram has no public URL to deliver to. In Settings > Webhook Triggers, edit this trigger and choose a provider, then press Check.',
             ],
             [
-                'localhost_provider',
-                'This webhook trigger uses a localhost provider, which Telegram cannot reach. Pick or create an ngrok trigger above and save the flow.',
+                'public_url_not_https',
+                "Telegram needs a public https address. Set WEBHOOK_PUBLIC_BASE_URL to this server's https address, or use Ngrok.",
             ],
             [
                 'auth_kind_conflict',
@@ -792,7 +792,7 @@ describe('TelegramWebhookRegistrationComponent', () => {
             'no_webhook_trigger',
             'webhook_trigger_in_recycle_bin',
             'no_tunnel_provider',
-            'localhost_provider',
+            'public_url_not_https',
             'auth_kind_conflict',
             'no_telegram_secret',
             'invalid_telegram_secret',
@@ -820,18 +820,21 @@ describe('TelegramWebhookRegistrationComponent', () => {
         });
 
         // The trigger select's own alert is not always rendered (no Webhooks:Read, list not loaded).
-        it.each<TelegramRegistrationBlockerCode>(['localhost_provider', 'auth_kind_conflict'])(
-            'shows %s even though the trigger select may flag it too',
-            (code) => {
-                const { fixture } = setup({ backendId: 12, botKeySecretId: 5 }, () =>
-                    of(webhookInfo({ registered_url: null, is_match: false, registration_blocker: blocker(code) }))
-                );
+        it('shows auth_kind_conflict even though the trigger select may flag it too', () => {
+            const { fixture } = setup({ backendId: 12, botKeySecretId: 5 }, () =>
+                of(
+                    webhookInfo({
+                        registered_url: null,
+                        is_match: false,
+                        registration_blocker: blocker('auth_kind_conflict'),
+                    })
+                )
+            );
 
-                expect(query(fixture, BLOCKER)).not.toBeNull();
-                expect(registerButton(fixture)).toBeNull();
-                fixture.destroy();
-            }
-        );
+            expect(query(fixture, BLOCKER)).not.toBeNull();
+            expect(registerButton(fixture)).toBeNull();
+            fixture.destroy();
+        });
 
         it('falls back to the server message for an unknown code', () => {
             const { fixture } = setup({ backendId: 12, botKeySecretId: 5 }, () =>

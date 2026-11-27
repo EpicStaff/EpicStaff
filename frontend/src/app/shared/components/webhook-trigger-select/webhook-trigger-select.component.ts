@@ -25,9 +25,9 @@ import {
     ActionCode,
     BinnedWebhookTrigger,
     ResourceCode,
-    WebhookProviderType,
     WebhookTriggerAuthKind,
     WebhookTriggerModel,
+    webhookTriggerName,
 } from '@shared/models';
 import { filter } from 'rxjs';
 
@@ -68,9 +68,9 @@ export class WebhookTriggerSelectComponent implements ControlValueAccessor, OnIn
     required = input<boolean>(false);
     tooltipText = input<string>('Pick an existing webhook trigger, or create a new one.');
     placeholder = input<string>('Select a trigger');
-    disallowedProviderTypes = input<WebhookProviderType[]>([]);
     disallowedAuthKinds = input<WebhookTriggerAuthKind[]>([]);
-    disallowedProviderMessage = input<string>('This provider is not supported here.');
+    /** Shown for a trigger whose auth kind is disallowed here: under the field when picked, as a tooltip in the list. */
+    disallowedTriggerMessage = input<string>('This trigger is not supported here.');
     /** Readonly mode: renders the current selection as plain text (no dropdown, no create). */
     readonly = input<boolean>(false);
 
@@ -105,10 +105,7 @@ export class WebhookTriggerSelectComponent implements ControlValueAccessor, OnIn
 
     isTriggerDisallowed = (t: WebhookTriggerModel): boolean => {
         const authKind = t.auth?.kind ?? t.auth_kind;
-        return (
-            (t.provider_type != null && this.disallowedProviderTypes().includes(t.provider_type)) ||
-            (authKind != null && this.disallowedAuthKinds().includes(authKind))
-        );
+        return authKind != null && this.disallowedAuthKinds().includes(authKind);
     };
 
     selectedIsDisallowed = computed<boolean>(() => {
@@ -120,7 +117,7 @@ export class WebhookTriggerSelectComponent implements ControlValueAccessor, OnIn
         const term = this.searchTerm().trim().toLowerCase();
         const list = this.triggers();
         if (!term) return list;
-        return list.filter((t) => this.triggerName(t).toLowerCase().includes(term));
+        return list.filter((t) => webhookTriggerName(t).toLowerCase().includes(term));
     });
 
     readonly selectedIsBinned = computed(() => {
@@ -138,17 +135,6 @@ export class WebhookTriggerSelectComponent implements ControlValueAccessor, OnIn
         const id = this.selectedId();
         return id != null ? `Webhook trigger #${id}` : this.placeholder();
     });
-
-    private triggerName(t: WebhookTriggerModel): string {
-        switch (t.provider_type) {
-            case 'ngrok':
-                return t.ngrok_config?.name ?? '';
-            case 'localhost':
-                return t.localhost_config?.name ?? '';
-            default:
-                return t.path ?? '';
-        }
-    }
 
     private onChange: (value: number | null) => void = () => {};
     private onTouched: () => void = () => {};
@@ -179,7 +165,7 @@ export class WebhookTriggerSelectComponent implements ControlValueAccessor, OnIn
     }
 
     displayLabel(t: WebhookTriggerModel): string {
-        return `${this.triggerName(t)} (${t.provider_type ?? 'none'})`;
+        return `${webhookTriggerName(t)} (${t.provider_type ?? 'none'})`;
     }
 
     toggle(): void {

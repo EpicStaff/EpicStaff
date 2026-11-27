@@ -71,7 +71,7 @@ export type TelegramRegistrationBlockerCode =
     | 'no_webhook_trigger'
     | 'webhook_trigger_in_recycle_bin'
     | 'no_tunnel_provider'
-    | 'localhost_provider'
+    | 'public_url_not_https'
     | 'auth_kind_conflict'
     | 'no_telegram_secret'
     | 'invalid_telegram_secret'

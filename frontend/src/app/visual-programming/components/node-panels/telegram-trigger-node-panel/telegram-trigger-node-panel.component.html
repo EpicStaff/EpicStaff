@@ -86,10 +86,9 @@
                         >
                             <app-webhook-trigger-select
                                 formControlName="webhook_trigger"
-                                [disallowedProviderTypes]="['localhost']"
                                 [disallowedAuthKinds]="['webhook', 'twilio']"
                                 [readonly]="isReadOnly()"
-                                disallowedProviderMessage="This trigger is not supported for Telegram. Use an ngrok trigger with Telegram auth."
+                                disallowedTriggerMessage="This trigger is not supported for Telegram. Use a trigger with Telegram auth."
                                 (triggerResolved)="onTriggerResolved($event)"
                             ></app-webhook-trigger-select>
                         </app-diff-field-mark>
@@ -99,7 +98,7 @@
                         @if (webhookStatusDisplay()) {
                             <div class="webhook-status__container">
                                 @switch (webhookStatusDisplay()) {
-                                    @case (WebhookStatus.FAIL) {
+                                    @case (WebhookStatus.TUNNEL_NOT_CONNECTED) {
                                         <div class="webhook-status__main">
                                             <app-svg-icon
                                                 class="webhook-status__icon--failed"
@@ -112,7 +111,7 @@
                                             Webhook service is not running
                                         </span>
                                     }
-                                    @case (WebhookStatus.SUCCESS) {
+                                    @case (WebhookStatus.TUNNEL_CONNECTED) {
                                         <div class="webhook-status__main">
                                             <app-svg-icon
                                                 class="webhook-status__icon--success"
@@ -120,6 +119,28 @@
                                                 size="1rem"
                                             />
                                             <span>Tunnel connected</span>
+                                        </div>
+                                    }
+                                    <!-- A trigger without a tunnel is reached on the server's own address: its URL is its status. -->
+                                    @case (WebhookStatus.URL_READY) {
+                                        <div class="webhook-status__main">
+                                            <app-svg-icon
+                                                class="webhook-status__icon--success"
+                                                icon="check"
+                                                size="1rem"
+                                            />
+                                            <span>Webhook URL ready</span>
+                                        </div>
+                                        <span class="webhook-status__url">{{ webhookUrl() }}</span>
+                                    }
+                                    @case (WebhookStatus.URL_UNAVAILABLE) {
+                                        <div class="webhook-status__main">
+                                            <app-svg-icon
+                                                class="webhook-status__icon--failed"
+                                                icon="x"
+                                                size="1rem"
+                                            />
+                                            <span>Webhook URL not available</span>
                                         </div>
                                     }
                                 }

@@ -108,7 +108,7 @@
                             formControlName="webhook_trigger"
                             [disallowedAuthKinds]="['telegram', 'twilio']"
                             [readonly]="isReadOnly()"
-                            disallowedProviderMessage="This trigger is not supported for Webhook nodes. Use a trigger with webhook auth."
+                            disallowedTriggerMessage="This trigger is not supported for Webhook nodes. Use a trigger with webhook auth."
                             (triggerResolved)="onTriggerResolved($event)"
                         ></app-webhook-trigger-select>
                     </app-diff-field-mark>

@@ -26,7 +26,6 @@ const TRIGGER: WebhookTriggerModel = {
     path: 'orders',
     provider_type: 'ngrok',
     ngrok_config: { name: 'Orders tunnel', auth_token_secret_id: null, domain: null, region: 'eu' },
-    localhost_config: null,
     live_url: null,
     auth: null,
     created_by: { id: 1, display_name: 'Ivan Bohun', avatar_url: null },
@@ -41,7 +40,6 @@ const TRIGGER_WITHOUT_AUTHORSHIP: WebhookTriggerModel = {
     path: 'legacy',
     provider_type: null,
     ngrok_config: null,
-    localhost_config: null,
 };
 
 function configure(canWrite: boolean, triggers: WebhookTriggerModel[], open?: ReturnType<typeof vi.fn>): void {
@@ -98,6 +96,33 @@ class ResizeObserverStub {
 
 beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
 afterEach(() => vi.unstubAllGlobals());
+
+describe('WebhookTriggersSectionComponent direct trigger card', () => {
+    // A direct trigger has no settings and its live URL is known at once: the server's public address.
+    const DIRECT_TRIGGER: WebhookTriggerModel = {
+        id: 6,
+        path: 'invoices',
+        provider_type: 'direct',
+        ngrok_config: null,
+        live_url: 'https://epicstaff.example.com/webhooks/invoices',
+        auth: { kind: 'webhook', secret_tail: 'a1b2', secret_id: 3 },
+    };
+
+    function cardText(host: HTMLElement, selector: string): string[] {
+        return Array.from(host.querySelectorAll(selector), (element) => (element.textContent ?? '').trim());
+    }
+
+    it('shows the trigger by its path, with a "direct" badge and its live URL', () => {
+        const { fixture } = render(true, [DIRECT_TRIGGER]);
+        const host = fixture.nativeElement as HTMLElement;
+
+        expect(cardText(host, '.trigger-card__name')).toEqual(['invoices']);
+        expect(cardText(host, '.trigger-card__badge')).toEqual(['direct', 'webhook']);
+        expect(cardText(host, '.trigger-card__meta-value')).toEqual([
+            'https://epicstaff.example.com/webhooks/invoices',
+        ]);
+    });
+});
 
 describe('WebhookTriggersSectionComponent "View Details"', () => {
     it('puts the ⋮ button before Edit and Delete', () => {

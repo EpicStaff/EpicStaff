@@ -46,7 +46,7 @@
             class="wts__warning"
             role="alert"
         >
-            {{ disallowedProviderMessage() }}
+            {{ disallowedTriggerMessage() }}
         </div>
     }
 
@@ -98,7 +98,7 @@
                         [class.wts__item--disabled]="isTriggerDisallowed(t)"
                         [attr.aria-pressed]="t.id === selectedId()"
                         [attr.aria-disabled]="isTriggerDisallowed(t) ? 'true' : null"
-                        [matTooltip]="isTriggerDisallowed(t) ? disallowedProviderMessage() : ''"
+                        [matTooltip]="isTriggerDisallowed(t) ? disallowedTriggerMessage() : ''"
                         (click)="onSelect(t)"
                     >
                         {{ displayLabel(t) }}

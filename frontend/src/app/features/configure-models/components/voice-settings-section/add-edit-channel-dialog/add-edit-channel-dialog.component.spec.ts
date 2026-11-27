@@ -37,6 +37,15 @@ const SECRET_USE_REFUSAL = new HttpErrorResponse({
     },
 });
 
+const TWILIO_NEEDS_PUBLIC_HTTPS =
+    "Twilio needs a public https address. Set WEBHOOK_PUBLIC_BASE_URL to this server's https address, or use Ngrok.";
+
+/** The 400 the backend sends when the picked trigger is direct but this server has no public https address. */
+const UNREACHABLE_TRIGGER_REFUSAL = new HttpErrorResponse({
+    status: 400,
+    error: { status_code: 400, code: 'invalid', message: `webhook_trigger: ${TWILIO_NEEDS_PUBLIC_HTTPS}` },
+});
+
 const SERVER_ERROR = new HttpErrorResponse({
     status: 500,
     error: { status_code: 500, code: 'Exception', message: 'Unpredictable error' },
@@ -59,7 +68,6 @@ class ResizeObserverStub {
 })
 class WebhookTriggerFieldStubComponent implements ControlValueAccessor {
     readonly pathRequired = input(true);
-    readonly allowedProviders = input<string[]>([]);
     readonly showAuth = input(true);
     readonly existingAuthKindFilter = input<string | null>(null);
     readonly triggerResolved = output<WebhookTriggerModel | null>();
@@ -80,12 +88,12 @@ const SUPPORT_PHONE: TwilioPhoneNumber = {
     voice_url: null,
 };
 
-const TUNNEL_TRIGGER = { id: 7 } as WebhookTriggerModel;
+const TRIGGER = { id: 7 } as WebhookTriggerModel;
 
-/** The server saves the Twilio row as sent, with the tunnel trigger attached. */
-const saveAsSent: TwilioSave = (row) => of({ ...row, webhook_trigger: TUNNEL_TRIGGER });
+/** The server saves the Twilio row as sent, with the trigger attached. */
+const saveAsSent: TwilioSave = (row) => of({ ...row, webhook_trigger: TRIGGER });
 
-/** A channel saved earlier with its Twilio number and tunnel, as the edit dialog opens it. */
+/** A channel saved earlier with its Twilio number and trigger, as the edit dialog opens it. */
 const EDITED_CHANNEL: RealtimeChannel = {
     ...CREATED_CHANNEL,
     twilio: {
@@ -93,7 +101,7 @@ const EDITED_CHANNEL: RealtimeChannel = {
         account_sid: 'AC123',
         auth_token_secret_id: 5,
         phone_number: '+15550100',
-        webhook_trigger: TUNNEL_TRIGGER,
+        webhook_trigger: TRIGGER,
     },
 };
 
@@ -108,7 +116,7 @@ interface DialogSetup {
  * Renders the dialog. For a new channel, creating the channel succeeds, the Twilio settings save answers through
  * `createTwilioChannel`, and updating a channel saved by an earlier attempt stays in flight. For an edited channel,
  * both updates are saved as sent. The phone number lookup and the webhook setup answer through `setup`; trigger 7
- * resolves to `TUNNEL_TRIGGER`.
+ * resolves to `TRIGGER`.
  */
 function render(
     createTwilioChannel: TwilioSave,
@@ -137,7 +145,7 @@ function render(
                 } as unknown as RealtimeChannelService,
             },
             { provide: AgentDefinitionsApiService, useValue: { getAgentDefinitions: () => of([]) } },
-            { provide: WebhookTriggerService, useValue: { getById: () => of(TUNNEL_TRIGGER) } },
+            { provide: WebhookTriggerService, useValue: { getById: () => of(TRIGGER) } },
             {
                 provide: SecretsApiService,
                 useValue: { getSecrets: () => of([]), getBinnedSecrets: () => of([]) } as unknown as SecretsApiService,
@@ -183,6 +191,15 @@ describe('AddEditChannelDialogComponent save errors', () => {
             'Auth token secret: Changing the secrets referenced here requires the "Use" permission on Secrets. ' +
                 'The existing selection was left unchanged. Ask an organization admin to grant it.'
         );
+        expect(TestBed.inject(DialogRef).close).not.toHaveBeenCalled();
+    });
+
+    it('says why Twilio cannot reach the picked trigger instead of the generic failure', () => {
+        const fixture = render(() => throwError(() => UNREACHABLE_TRIGGER_REFUSAL));
+
+        submit(fixture);
+
+        expect(bannerText(fixture)).toBe(`Webhook trigger: ${TWILIO_NEEDS_PUBLIC_HTTPS}`);
         expect(TestBed.inject(DialogRef).close).not.toHaveBeenCalled();
     });
 
@@ -243,10 +260,10 @@ describe('AddEditChannelDialogComponent webhook setup on save', () => {
     beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
     afterEach(() => vi.unstubAllGlobals());
 
-    /** Saves a new channel with a phone number and a tunnel picked, before the dialog has loaded any numbers. */
+    /** Saves a new channel with a phone number and a trigger picked, before the dialog has loaded any numbers. */
     function saveBeforeNumbersLoaded(setup: DialogSetup): ComponentFixture<AddEditChannelDialogComponent> {
         const fixture = render(saveAsSent, setup);
-        fixture.componentInstance.form.patchValue({ phone_number: '+15550100', webhook_trigger: TUNNEL_TRIGGER.id });
+        fixture.componentInstance.form.patchValue({ phone_number: '+15550100', webhook_trigger: TRIGGER.id });
         submit(fixture);
         return fixture;
     }
