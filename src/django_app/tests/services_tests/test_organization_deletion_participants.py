@@ -1,3 +1,5 @@
+from unittest.mock import call
+
 import pytest
 
 from rbac.exceptions import InvalidVerificationPhraseError, OrganizationNotFoundError
@@ -118,8 +120,8 @@ def test_tables_labels_resolve_through_the_registry_for_user_and_org_deletes():
 def test_storage_prefix_comes_from_the_storage_manager(acme, _no_storage_calls):
     TablesOrganizationDeletion().count_external_artifacts(acme)
 
-    _no_storage_calls.assert_called_once_with(
-        organization_prefix=StorageManager.organization_prefix(acme.pk)
+    assert _no_storage_calls.call_args.kwargs["organization_prefix"] == (
+        StorageManager.organization_prefix(acme.pk)
     )
     assert StorageManager.organization_prefix(acme.pk) == f"org_{acme.pk}/"
 
@@ -290,7 +292,8 @@ def test_a_failing_participant_cleanup_is_contained_after_commit(
 
     assert not Organization.objects.filter(pk=acme.pk).exists()
     assert _FailingCleanupParticipant.cleanup_calls == 1
-    _no_storage_calls.return_value.delete_prefix.assert_called_once_with("")
+    # Once inside the delete, and once more by the tables cleanup after commit.
+    assert _no_storage_calls.return_value.delete_prefix.call_args_list == [call(""), call("")]
 
 
 @pytest.mark.django_db
@@ -470,7 +473,8 @@ def test_a_down_knowledge_service_costs_one_call_and_does_not_stop_the_organizat
         pk__in=[first_graph_rag.pk, second_graph_rag.pk]
     ).exists()
     assert knowledge_delete.call_count == 1
-    _no_storage_calls.return_value.delete_prefix.assert_called_once_with("")
+    # Once inside the delete, and once more by the tables cleanup after commit.
+    assert _no_storage_calls.return_value.delete_prefix.call_args_list == [call(""), call("")]
 
 
 @pytest.mark.django_db

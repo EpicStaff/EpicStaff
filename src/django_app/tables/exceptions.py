@@ -1110,6 +1110,17 @@ class StorageUnavailable(CustomAPIExeption):
         self.headers = {"Retry-After": str(self.RETRY_AFTER_SECONDS)}
 
 
+class OrganizationStoragePurgeError(CustomAPIExeption):
+    """An organization delete was refused because its stored files could not all be deleted."""
+
+    status_code = 503
+    default_detail = (
+        "The organization's files could not be deleted from storage, so the organization "
+        "was not deleted. Please retry later."
+    )
+    default_code = "organization_storage_not_purged"
+
+
 class KeyValueEntryKeyInvalidError(CustomAPIExeption):
     status_code = 400
     default_code = "key_value_entry_key_invalid"
