@@ -2,6 +2,7 @@ import time
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from loguru import logger
 from src.shared.models import WebhookConfigData
 from tables.models.graph_models import WebhookTriggerNode
@@ -21,6 +22,11 @@ from tables.services.run_admission import RunAdmissionRefusedError, log_trigger_
 from tables.services.secrets import SecretResolutionError, secret_resolver
 from tables.services.session_manager_service import SessionManagerService
 from tables.services.trigger_spec import TriggerSpec
+from tables.services.webhook_reachability import (
+    TELEGRAM_NEEDS_PUBLIC_HTTPS,
+    TWILIO_NEEDS_PUBLIC_HTTPS,
+    trigger_has_public_https_url,
+)
 from tables.validators.telegram_secret_token_validator import (
     validate_telegram_secret_token,
 )
@@ -324,6 +330,13 @@ class WebhookTriggerService(metaclass=SingletonMeta):
         if kind not in USER_SETTABLE_AUTH_KINDS:
             raise ValueError(f"kind='{kind}' auth is not user-settable via this endpoint.")
 
+        needs_public_https = {
+            WebhookTriggerAuthKind.TELEGRAM: TELEGRAM_NEEDS_PUBLIC_HTTPS,
+            WebhookTriggerAuthKind.TWILIO: TWILIO_NEEDS_PUBLIC_HTTPS,
+        }
+        if kind in needs_public_https and not trigger_has_public_https_url(trigger):
+            raise ValueError(needs_public_https[kind])
+
         # all_objects: a trigger node in the recycle bin still holds its trigger.
         if (
             kind == WebhookTriggerAuthKind.WEBHOOK
@@ -387,6 +400,29 @@ class WebhookTriggerService(metaclass=SingletonMeta):
         )
         trigger._state.fields_cache.pop("auth", None)
         return auth
+
+    def register_webhooks_after_commit(self, change: str) -> None:
+        """Send the webhook service the current triggers once the transaction is saved.
+
+        Called by the signals of every row the webhook service's registry is built from,
+        and for a trigger rename, which saves no such row. A failure is logged, not
+        raised: by then the change is committed and its request has succeeded.
+
+        Args:
+            change: What changed, for the log (e.g. "WebhookTrigger ID: 7").
+        """
+
+        def register() -> None:
+            logger.info("Triggered webhook re-registration for {}", change)
+            try:
+                if self.register_webhooks():
+                    logger.info("Successfully registered webhooks")
+                else:
+                    logger.error("Register signal was sent but not delivered")
+            except Exception:
+                logger.exception("Error registering webhooks for {}", change)
+
+        transaction.on_commit(register)
 
     def sync_provider_config(self, trigger: WebhookTrigger, ngrok_data: dict | None = None) -> None:
         """Make the trigger's config rows match its provider_type: exactly one, of that provider."""

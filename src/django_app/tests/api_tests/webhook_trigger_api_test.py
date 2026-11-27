@@ -197,17 +197,17 @@ class TestWebhookTriggerAndNodeAPI:
         assert trigger.provider_type == ProviderType.NGROK
         assert NgrokWebhookConfig.objects.filter(trigger=trigger).exists()
 
-    def test_create_webhook_trigger_node_with_localhost_trigger(
+    def test_create_webhook_trigger_node_with_direct_trigger(
         self, auth_client, graph: Graph
     ):
         """
-        Create a WebhookTrigger with a nested localhost config via
-        /api/webhook-triggers/, then attach it to a node by id.
+        Create a direct WebhookTrigger via /api/webhook-triggers/, then
+        attach it to a node by id.
         """
         trigger_response = auth_client.post(
             reverse("webhooktrigger-list"),
             {
-                "path": "myLocalhostWebhook",
+                "path": "myDirectWebhook",
                 "provider_type": "direct",
             },
             format="json",
@@ -217,7 +217,7 @@ class TestWebhookTriggerAndNodeAPI:
 
         url = reverse("webhooktriggernode-list")
         payload = {
-            "node_name": "My Localhost Webhook Trigger",
+            "node_name": "My Direct Webhook Trigger",
             "graph": graph.id,
             "python_code": {
                 "libraries": [],
@@ -233,10 +233,10 @@ class TestWebhookTriggerAndNodeAPI:
 
         assert response.status_code == 201, response.json()
         data = response.json()
-        assert data["node_name"] == "My Localhost Webhook Trigger"
+        assert data["node_name"] == "My Direct Webhook Trigger"
         assert data["webhook_trigger"] == trigger_id
 
-        trigger = WebhookTrigger.objects.get(path="myLocalhostWebhook")
+        trigger = WebhookTrigger.objects.get(path="myDirectWebhook")
         assert trigger.provider_type == ProviderType.DIRECT
         assert DirectWebhookConfig.objects.filter(trigger=trigger).exists()
 
@@ -559,7 +559,7 @@ def _ngrok_trigger(org, path):
     return trigger
 
 
-def _localhost_trigger(org, path):
+def _direct_trigger(org, path):
     trigger = WebhookTrigger.objects.create(path=path, provider_type=ProviderType.DIRECT, org=org)
     DirectWebhookConfig.objects.create(trigger=trigger)
     return trigger
@@ -576,7 +576,7 @@ def _localhost_trigger(org, path):
             DirectWebhookConfig,
         ),
         (
-            _localhost_trigger,
+            _direct_trigger,
             lambda org: {
                 "provider_type": "ngrok",
                 "ngrok_config": {"name": "ng", "auth_token_secret_id": _make_secret(org, "new").id, "domain": None},
@@ -584,9 +584,9 @@ def _localhost_trigger(org, path):
             ProviderType.NGROK,
             NgrokWebhookConfig,
         ),
-        (_localhost_trigger, lambda org: {"provider_type": None}, None, None),
+        (_direct_trigger, lambda org: {"provider_type": None}, None, None),
     ],
-    ids=["ngrok-to-localhost", "localhost-to-ngrok", "provider-cleared"],
+    ids=["ngrok-to-direct", "direct-to-ngrok", "provider-cleared"],
 )
 def test_switching_provider_deletes_the_previous_providers_config(
     auth_client, default_org, make_trigger, payload, expected_provider, kept_config
@@ -756,7 +756,7 @@ _MALFORMED_PATHS = ["foo/", "/foo", "foo/bar", "-foo", "foo bar"]
 def test_a_path_with_a_slash_cannot_shadow_another_orgs_trigger(
     other_org_client, default_org
 ):
-    _localhost_trigger(default_org, "foo")
+    _direct_trigger(default_org, "foo")
 
     response = other_org_client.post(
         reverse("webhooktrigger-list"),
@@ -786,7 +786,7 @@ def test_creating_a_trigger_with_a_malformed_path_is_a_400(auth_client, path):
 @pytest.mark.django_db
 @pytest.mark.parametrize("path", _MALFORMED_PATHS)
 def test_renaming_a_trigger_to_a_malformed_path_is_a_400(auth_client, default_org, path):
-    trigger = _localhost_trigger(default_org, "my-own-path")
+    trigger = _direct_trigger(default_org, "my-own-path")
 
     response = auth_client.patch(_trigger_detail(trigger), {"path": path}, format="json")
 
@@ -1846,19 +1846,16 @@ class TestWebhookTriggerAuthAPI:
         assert create.status_code == 201, create.json()
         assert "telegram_registration_warning" not in create.json()
 
-    def test_auth_kind_telegram_rejected_on_localhost_provider_trigger(
-        self, auth_client, default_org
+    def test_auth_kind_telegram_rejected_on_direct_trigger_without_public_https(
+        self, auth_client, default_org, server_without_public_https
     ):
-        """A localhost-only tunnel isn't publicly reachable, so Telegram's
-        `setWebhook` call would target an unreachable URL -- `kind=telegram`
-        must be rejected on a `provider_type=localhost` trigger, mirroring
-        the existing Twilio/localhost rejection."""
-        secret = _make_secret(default_org, "TelegramSecretLocalhostReject1")
+        """Telegram's `setWebhook` would target an address it cannot call."""
+        secret = _make_secret(default_org, "TelegramSecretDirectReject1")
 
         response = auth_client.post(
             reverse("webhooktrigger-list"),
             {
-                "path": "auth-telegram-localhost-reject-path",
+                "path": "auth-telegram-direct-reject-path",
                 "provider_type": "direct",
                 "auth_secret_id": secret.id,
                 "auth_kind": "telegram",
@@ -1867,18 +1864,36 @@ class TestWebhookTriggerAuthAPI:
         )
 
         assert response.status_code == 400, response.json()
-        assert "localhost" in str(response.json()).lower()
+        assert "public https address" in response.json()["message"]
 
-    def test_auth_kind_twilio_rejected_on_localhost_provider_trigger(
-        self, auth_client
+    def test_auth_kind_telegram_accepted_on_direct_trigger_with_public_https(
+        self, auth_client, default_org, server_with_public_https
     ):
-        """Symmetric case: `kind=twilio` reservation must also be rejected
-        on a `provider_type=localhost` trigger -- Twilio can never reach it
-        either."""
+        secret = _make_secret(default_org, "TelegramSecretPublicHttpsAccepted123")
+
         response = auth_client.post(
             reverse("webhooktrigger-list"),
             {
-                "path": "auth-twilio-localhost-reject-path",
+                "path": "auth-telegram-direct-accept-path",
+                "provider_type": "direct",
+                "auth_secret_id": secret.id,
+                "auth_kind": "telegram",
+            },
+            format="json",
+        )
+
+        assert response.status_code == 201, response.json()
+        assert response.json()["auth"]["kind"] == "telegram"
+        auth = WebhookTriggerAuth.objects.get(trigger_id=response.json()["id"])
+        assert (auth.kind, auth.secret_id) == (WebhookTriggerAuthKind.TELEGRAM, secret.id)
+
+    def test_auth_kind_twilio_rejected_on_direct_trigger_without_public_https(
+        self, auth_client, server_without_public_https
+    ):
+        response = auth_client.post(
+            reverse("webhooktrigger-list"),
+            {
+                "path": "auth-twilio-direct-reject-path",
                 "provider_type": "direct",
                 "auth_kind": "twilio",
             },
@@ -1886,19 +1901,18 @@ class TestWebhookTriggerAuthAPI:
         )
 
         assert response.status_code == 400, response.json()
-        assert "localhost" in str(response.json()).lower()
+        assert "public https address" in response.json()["message"]
 
-    def test_auth_kind_webhook_allowed_on_localhost_provider_trigger(
-        self, auth_client, default_org
+    def test_auth_kind_webhook_allowed_on_direct_trigger_without_public_https(
+        self, auth_client, default_org, server_without_public_https
     ):
-        """`kind=webhook` stays allowed on a localhost trigger -- that's the
-        legitimate local-dev use case; only telegram/twilio are restricted."""
-        secret = _make_secret(default_org, "webhook-kind-localhost-allowed-value1")
+        """A plain webhook needs no public address: that is local development."""
+        secret = _make_secret(default_org, "webhook-kind-direct-allowed-value1")
 
         response = auth_client.post(
             reverse("webhooktrigger-list"),
             {
-                "path": "auth-webhook-localhost-allowed-path",
+                "path": "auth-webhook-direct-allowed-path",
                 "provider_type": "direct",
                 "auth_secret_id": secret.id,
                 "auth_kind": "webhook",

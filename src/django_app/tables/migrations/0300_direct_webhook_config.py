@@ -12,8 +12,29 @@ def _replace_provider(apps, old: str, new: str) -> None:
     trigger_model._base_manager.filter(provider_type=old).update(provider_type=new)
 
 
+def _create_missing_config_rows(apps) -> None:
+    # A trigger created by an import never got a config row. Without one a direct trigger
+    # is not registered with the webhook service and has no address. A binned trigger's row
+    # joins its recycle-bin batch, so restoring the trigger restores the row too.
+    trigger_model = apps.get_model("tables", "WebhookTrigger")
+    config_model = apps.get_model("tables", "DirectWebhookConfig")
+    triggers_without_config = trigger_model._base_manager.filter(
+        provider_type=NEW_PROVIDER
+    ).exclude(pk__in=config_model._base_manager.values("trigger_id"))
+    config_model._base_manager.bulk_create(
+        config_model(
+            trigger_id=trigger.pk,
+            active=trigger.active,
+            soft_deleted_at=trigger.soft_deleted_at,
+            soft_delete_batch=trigger.soft_delete_batch,
+        )
+        for trigger in triggers_without_config
+    )
+
+
 def rename_localhost_provider_to_direct(apps, schema_editor):
     _replace_provider(apps, OLD_PROVIDER, NEW_PROVIDER)
+    _create_missing_config_rows(apps)
 
 
 def rename_direct_provider_to_localhost(apps, schema_editor):
@@ -25,7 +46,8 @@ class Migration(migrations.Migration):
 
     A direct trigger is reached on the server's own public address, which is a deployment
     setting, so its config row keeps no settings of its own: `name` and `domain` go. Going
-    back restores the columns but not what they held (`name` comes back empty).
+    back restores the columns but not what they held (`name` comes back empty), and keeps
+    the config rows this migration created for triggers that had none.
     """
 
     dependencies = [
@@ -44,6 +66,13 @@ class Migration(migrations.Migration):
         migrations.RemoveField(
             model_name="directwebhookconfig",
             name="domain",
+        ),
+        # Gives `name` a default first, so that going back can re-add the column to a table
+        # that has rows.
+        migrations.AlterField(
+            model_name="directwebhookconfig",
+            name="name",
+            field=models.CharField(default="", max_length=50),
         ),
         migrations.RemoveField(
             model_name="directwebhookconfig",

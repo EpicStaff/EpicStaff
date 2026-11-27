@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from rbac.authorship import AuthorStampingSerializerMixin, LastEditFieldsSerializerMixin
@@ -15,6 +16,11 @@ from tables.models.webhook_models import (
     webhook_path_validator,
 )
 from tables.serializers.utils.soft_delete_fields import KeptLinkPrimaryKeyRelatedField
+from tables.services.webhook_reachability import (
+    TELEGRAM_NEEDS_PUBLIC_HTTPS,
+    TWILIO_NEEDS_PUBLIC_HTTPS,
+    is_public_https_url,
+)
 from tables.services.webhook_trigger_service import validate_path_uniqueness
 from utils.logger import logger
 
@@ -98,47 +104,62 @@ class WebhookTriggerNestedSerializer(
 
         return trigger
 
-    def _sync_auth(self, trigger: WebhookTrigger, validated_data: dict) -> None:
-        """Applies `auth_secret_id`/`auth_kind` onto this trigger's
-        user-settable auth row (`kind=webhook` or `kind=telegram`). A no-op
-        when the client omitted both keys entirely.
+    @staticmethod
+    def _requested_auth(
+        trigger: WebhookTrigger | None, data: dict
+    ) -> tuple[str, Secret | None] | None:
+        """The auth kind and secret this request sets on the trigger, or None if it sets none.
 
-        When the resulting kind is `telegram`, also resyncs any
-        `TelegramTriggerNode`s already attached to this trigger -- a
-        user-initiated secret change must reach Telegram's `setWebhook`
-        immediately, not just on the next unrelated node resave.
+        None also when the request repeats the trigger's current auth: the secret was
+        validated when it was linked, and it may be in the recycle bin now, where it can't
+        be read back.
         """
-        if "auth_secret_id" not in validated_data and "auth_kind" not in validated_data:
-            return
-
-        from tables.services.webhook_trigger_service import WebhookTriggerService
+        if "auth_secret_id" not in data and "auth_kind" not in data:
+            return None
 
         existing = getattr(trigger, "auth", None)
-        kind = validated_data.get("auth_kind")
+        kind = data.get("auth_kind")
         if kind is None:
             kind = existing.kind if existing is not None else WebhookTriggerAuthKind.WEBHOOK
 
-        secret = validated_data.get(
-            "auth_secret_id", existing.secret if existing is not None else None
-        )
+        secret = data.get("auth_secret_id", existing.secret if existing is not None else None)
         if (
             existing is not None
             and existing.kind == kind
             and existing.secret_id == (secret.pk if secret is not None else None)
         ):
-            # Nothing changed: the secret was validated when it was linked, and it may be in
-            # the recycle bin now, where it can't be read back.
-            return
+            return None
+        return kind, secret
+
+    def _sync_auth(self, trigger: WebhookTrigger, validated_data: dict) -> bool:
+        """Apply `auth_secret_id`/`auth_kind` onto this trigger's user-settable auth row.
+
+        A no-op when the request sets no auth or repeats the current one. When the
+        resulting kind is `telegram`, also re-registers the Telegram trigger nodes
+        attached to this trigger: a secret change must reach Telegram's `setWebhook` at
+        once, not on the next unrelated node save.
+
+        Returns:
+            Whether the attached Telegram trigger nodes were re-registered.
+        """
+        requested_auth = self._requested_auth(trigger, validated_data)
+        if requested_auth is None:
+            return False
+        kind, secret = requested_auth
+
+        from tables.services.webhook_trigger_service import WebhookTriggerService
 
         try:
             WebhookTriggerService().set_trigger_auth_secret(trigger, secret=secret, kind=kind)
         except ValueError as e:
             raise serializers.ValidationError({"auth_secret_id": str(e)}) from e
 
-        if kind == WebhookTriggerAuthKind.TELEGRAM:
-            self._resync_telegram_nodes(trigger)
+        if kind != WebhookTriggerAuthKind.TELEGRAM:
+            return False
+        self._resync_telegram_nodes(trigger, saved_change="The secret")
+        return True
 
-    def _resync_telegram_nodes(self, trigger: WebhookTrigger) -> None:
+    def _resync_telegram_nodes(self, trigger: WebhookTrigger, saved_change: str) -> None:
         from tables.services.telegram_trigger_service import TelegramTriggerService
 
         telegram_service = TelegramTriggerService()
@@ -152,17 +173,18 @@ class WebhookTriggerNestedSerializer(
                 message = str(e.detail) if isinstance(e, APIException) else type(e).__name__
                 logger.warning(
                     "[WebhookTrigger] Telegram re-registration failed for node {} "
-                    "(trigger {}) after a secret update: {}. The secret was still "
-                    "saved; registration will need to be retried.",
+                    "(trigger {}): {}. {} was still saved; registration will need "
+                    "to be retried.",
                     node.pk,
                     trigger.pk,
                     message,
+                    saved_change,
                 )
                 registration_failures.append(f"node {node.pk}: {message}")
 
         if registration_failures:
             trigger._telegram_registration_warning = (
-                "The secret was saved, but re-registering it with Telegram "
+                f"{saved_change} was saved, but re-registering it with Telegram "
                 "failed for one or more nodes and will need to be retried: "
                 + "; ".join(registration_failures)
             )
@@ -175,15 +197,25 @@ class WebhookTriggerNestedSerializer(
         # a new WebhookTrigger.
 
         new_provider = validated_data.get("provider_type", instance.provider_type)
+        old_path = instance.path
         instance.path = validated_data.get("path", instance.path)
         instance.provider_type = new_provider
         instance.save()
 
         ngrok_data = validated_data.get("ngrok_config")
 
-        WebhookTriggerService().sync_provider_config(instance, ngrok_data)
+        service = WebhookTriggerService()
+        service.sync_provider_config(instance, ngrok_data)
+        path_changed = instance.path != old_path
+        if path_changed:
+            # The path is the trigger's, so no config row is saved for a rename alone.
+            service.register_webhooks_after_commit(f"WebhookTrigger ID: {instance.pk} renamed")
 
-        self._sync_auth(instance, validated_data)
+        telegram_nodes_resynced = self._sync_auth(instance, validated_data)
+
+        if path_changed and not telegram_nodes_resynced:
+            # Telegram keeps calling the old path, which the webhook service no longer serves.
+            self._resync_telegram_nodes(instance, saved_change="The new path")
 
         return instance
 
@@ -259,7 +291,79 @@ class WebhookTriggerNestedSerializer(
                 "ngrok_config is required when provider_type is 'ngrok'."
             )
 
+        switch_refusal = self._refusal_to_switch_to_direct(data, effective_provider)
+        if switch_refusal:
+            raise serializers.ValidationError({"provider_type": switch_refusal})
+
+        auth_refusal = self._refusal_to_set_auth_on_direct(data, effective_provider)
+        if auth_refusal:
+            # Reported on the field the request sent: a rotated secret alone keeps the kind.
+            field = "auth_kind" if "auth_kind" in data else "auth_secret_id"
+            raise serializers.ValidationError({field: auth_refusal})
+
         return data
+
+    def _refusal_to_switch_to_direct(
+        self, data: dict, effective_provider: str | None
+    ) -> str | None:
+        """Why an existing trigger cannot become direct: Telegram or Twilio already use it
+        and this server has no public https address for them to call."""
+        trigger = self.instance
+        if (
+            trigger is None
+            or effective_provider != ProviderType.DIRECT
+            or trigger.provider_type == ProviderType.DIRECT
+            or is_public_https_url(settings.WEBHOOK_PUBLIC_BASE_URL)
+        ):
+            return None
+
+        existing_auth = getattr(trigger, "auth", None)
+        # update() is not atomic (see SecretUseCheckedViewSetMixin), so a refusal from
+        # set_trigger_auth_secret comes after the path and provider are saved. Refusals
+        # that can be judged up front are made here and in _refusal_to_set_auth_on_direct;
+        # the rest (a changed auth kind, a node of another type, a secret that is too short
+        # or not a valid Telegram token) still leave the path and provider saved. That is
+        # why the stored kind decides here, not the requested one: a request asking for
+        # another kind would pass this check and then be refused after the switch.
+        auth_kind = existing_auth.kind if existing_auth else data.get("auth_kind")
+        # all_objects: a binned channel or node still holds its trigger and comes back with
+        # it on restore, as set_trigger_auth_secret counts them.
+        if (
+            auth_kind == WebhookTriggerAuthKind.TWILIO
+            or trigger.twilio_channels(manager="all_objects").exists()
+        ):
+            return TWILIO_NEEDS_PUBLIC_HTTPS
+        if (
+            auth_kind == WebhookTriggerAuthKind.TELEGRAM
+            or trigger.telegram_trigger_nodes(manager="all_objects").exists()
+        ):
+            return TELEGRAM_NEEDS_PUBLIC_HTTPS
+        return None
+
+    def _refusal_to_set_auth_on_direct(
+        self, data: dict, effective_provider: str | None
+    ) -> str | None:
+        """Why the requested Telegram or Twilio auth cannot be set: the trigger will be
+        direct and this server has no public https address for them to call.
+
+        Judged before anything is saved, for a new trigger and an existing one alike;
+        set_trigger_auth_secret refuses the same, but in update() only after the path and
+        provider are saved and sent to the webhook service.
+        """
+        if effective_provider != ProviderType.DIRECT or is_public_https_url(
+            settings.WEBHOOK_PUBLIC_BASE_URL
+        ):
+            return None
+
+        requested_auth = self._requested_auth(self.instance, data)
+        if requested_auth is None:
+            return None
+        kind, _ = requested_auth
+        if kind == WebhookTriggerAuthKind.TELEGRAM:
+            return TELEGRAM_NEEDS_PUBLIC_HTTPS
+        if kind == WebhookTriggerAuthKind.TWILIO:
+            return TWILIO_NEEDS_PUBLIC_HTTPS
+        return None
 
     class Meta:
         model = WebhookTrigger

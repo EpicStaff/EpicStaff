@@ -25,6 +25,10 @@ from tables.serializers.model_serializers.python_serializers import PythonCodeSe
 from tables.serializers.utils.mixins import NestedPythonCodeMixin
 from tables.serializers.utils.soft_delete_fields import KeptLinkPrimaryKeyRelatedField
 from tables.services.schedule_trigger_service import ScheduleTriggerService
+from tables.services.webhook_reachability import (
+    TELEGRAM_NEEDS_PUBLIC_HTTPS,
+    trigger_has_public_https_url,
+)
 from tables.validators.schedule_trigger_validator import (
     ScheduleTriggerInputParser,
     ScheduleTriggerValidator,
@@ -167,6 +171,16 @@ class TelegramTriggerNodeSerializer(
         attrs = super().validate(attrs)
 
         wt = attrs.get("webhook_trigger")
+
+        # Only a new or changed link: the flow bulk save resends the trigger with every
+        # change to the node (`self.instance` is the stored node there too), and an existing
+        # link the server can no longer serve is reported by the `public_url_not_https`
+        # registration blocker instead of blocking every save of the node and its flow.
+        links_new_trigger = wt is not None and (
+            self.instance is None or wt.pk != self.instance.webhook_trigger_id
+        )
+        if links_new_trigger and not trigger_has_public_https_url(wt):
+            raise serializers.ValidationError({"webhook_trigger": TELEGRAM_NEEDS_PUBLIC_HTTPS})
 
         _reject_cross_type_trigger_conflict(wt, WebhookTriggerAuthKind.TELEGRAM)
 

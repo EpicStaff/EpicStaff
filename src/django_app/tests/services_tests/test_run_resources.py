@@ -268,7 +268,7 @@ class World:
             "tables.TelegramTriggerNode",
             graph=graph,
             node_name=self.name("bot"),
-            webhook_trigger=self.webhook_trigger(tunnel="localhost", auth_kind="telegram"),
+            webhook_trigger=self.webhook_trigger(tunnel="direct", auth_kind="telegram"),
             telegram_bot_api_key_secret=self.secret(),
         )
         self.make(

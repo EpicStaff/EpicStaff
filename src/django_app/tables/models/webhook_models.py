@@ -89,8 +89,11 @@ class DirectWebhookConfig(SoftDeleteFields):
         base_manager_name = "all_objects"
         constraints = [soft_delete_consistency_constraint()]
 
-    def get_webhook_url(self) -> str:
-        """This server's public address; the caller appends the route (/webhooks/..., /voice/...)."""
+    def get_webhook_url(self) -> str | None:
+        """Return this server's public address, or None when it is not set.
+
+        The caller appends the route (/webhooks/..., /voice/...).
+        """
         return settings.WEBHOOK_PUBLIC_BASE_URL
 
     def get_redis_key(self) -> str:
@@ -376,4 +379,13 @@ class TwilioChannel(SoftDeleteFields):
         # A forward FK reads binned rows too: a trigger in the recycle bin counts as none.
         if not webhook_trigger or not webhook_trigger.active or not webhook_trigger.provider_type:
             return "No webhook trigger configured for this channel"
+
+        from tables.services.webhook_reachability import (
+            TWILIO_NEEDS_PUBLIC_HTTPS,
+            trigger_has_public_https_url,
+        )
+
+        if not trigger_has_public_https_url(webhook_trigger):
+            return TWILIO_NEEDS_PUBLIC_HTTPS
+
         return None

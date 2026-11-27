@@ -72,7 +72,6 @@ def _channel_with_nested_webhook_trigger(
                 "path": "abc123",
                 "provider_type": "ngrok",
                 "ngrok_config": {"name": "n1", "domain": ngrok_domain, "region": "eu"},
-                "localhost_config": None,
                 "live_url": live_url,
             },
         },

@@ -3,7 +3,7 @@
 
 1. `get_active_config()` must return `None` — not raise `DoesNotExist` — when
    `provider_type` is set but the corresponding child config row (ngrok /
-   localhost) hasn't been created yet. This is reachable any time
+   direct) hasn't been created yet. This is reachable any time
    `provider_type` is stamped before the child row exists, e.g. mid-way
    through the configure-webhook flow.
 
@@ -50,7 +50,7 @@ def other_org(db):
         ),
         (ProviderType.DIRECT, lambda trigger, org: DirectWebhookConfig.objects.create(trigger=trigger)),
     ],
-    ids=["ngrok-without-config-yet", "localhost-without-config-yet", "no-provider", "ngrok-config", "localhost-config"],
+    ids=["ngrok-without-config-yet", "direct-without-config-yet", "no-provider", "ngrok-config", "direct-config"],
 )
 @pytest.mark.django_db
 def test_active_config_is_the_providers_config_or_none_until_it_exists(default_org, provider_type, make_config):

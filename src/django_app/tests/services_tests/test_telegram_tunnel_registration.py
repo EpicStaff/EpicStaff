@@ -656,7 +656,7 @@ def _apply_blocker(node, blocker_code):
         node.webhook_trigger = None
     elif blocker_code == "no_tunnel_provider":
         webhook_trigger.provider_type = None
-    elif blocker_code == "localhost_provider":
+    elif blocker_code == "public_url_not_https":
         webhook_trigger.provider_type = ProviderType.DIRECT
     elif blocker_code == "auth_kind_conflict":
         auth.kind = WebhookTriggerAuthKind.WEBHOOK
@@ -937,9 +937,9 @@ class TestRegistrationConfirmsWebhookWithTelegram:
         ("blocker_code", "expected_message"),
         [
             (
-                "localhost_provider",
-                "Localhost webhook provider is not reachable by Telegram. "
-                "Use ngrok or a publicly accessible provider.",
+                "public_url_not_https",
+                "Telegram needs a public https address. Set WEBHOOK_PUBLIC_BASE_URL to this "
+                "server's https address, or use Ngrok.",
             ),
             (
                 "auth_kind_conflict",
@@ -960,7 +960,13 @@ class TestRegistrationConfirmsWebhookWithTelegram:
         ],
     )
     def test_misconfigured_node_raises_the_same_error_before_waiting_for_the_tunnel(
-        self, registered_node, service, telegram_api, blocker_code, expected_message
+        self,
+        registered_node,
+        service,
+        telegram_api,
+        server_without_public_https,
+        blocker_code,
+        expected_message,
     ):
         from tables.exceptions import TelegramRegistrationPreconditionError
 

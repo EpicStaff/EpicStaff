@@ -36,6 +36,10 @@ from tables.services.secrets import secret_resolver
 from tables.services.secrets.exceptions import SecretResolutionError
 from tables.services.session_manager_service import SessionManagerService
 from tables.services.trigger_spec import TriggerSpec
+from tables.services.webhook_reachability import (
+    TELEGRAM_NEEDS_PUBLIC_HTTPS,
+    trigger_has_public_https_url,
+)
 from tables.services.webhook_trigger_service import WebhookTriggerService
 from tables.validators.telegram_secret_token_validator import (
     validate_telegram_secret_token,
@@ -148,6 +152,11 @@ def _resolve_registration_secret_or_blocker(
         return TelegramRegistrationBlocker(
             TelegramRegistrationBlockerCode.NO_TUNNEL_PROVIDER,
             "This node's webhook trigger has no tunnel provider configured.",
+        ), None
+
+    if not trigger_has_public_https_url(webhook_trigger):
+        return TelegramRegistrationBlocker(
+            TelegramRegistrationBlockerCode.PUBLIC_URL_NOT_HTTPS, TELEGRAM_NEEDS_PUBLIC_HTTPS
         ), None
 
     trigger_auth: WebhookTriggerAuth | None = getattr(webhook_trigger, "auth", None)
@@ -796,7 +805,7 @@ class TelegramTriggerService(metaclass=SingletonMeta):
 
     def _get_expected_callback_url(self, telegram_trigger_node: TelegramTriggerNode) -> str | None:
         webhook_trigger = telegram_trigger_node.webhook_trigger
-        if webhook_trigger is None:
+        if webhook_trigger is None or not trigger_has_public_https_url(webhook_trigger):
             return None
         tunnel_url = self.webhook_trigger_service.get_tunnel_url_for_trigger(webhook_trigger)
         if not tunnel_url:

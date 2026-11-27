@@ -167,10 +167,9 @@ class TestGetTriggerFilters:
 
         assert filters is None
 
-    def test_config_id_with_matching_registered_path_localhost(self, default_org):
-        """Same rule for the localhost provider — this is the flow id=5
-        repro: DirectWebhookConfig(name='l1') != trigger.path('n1'), but
-        the check no longer looks at the config's name field at all."""
+    def test_config_id_with_matching_registered_path_direct(self, default_org):
+        """Same rule for the direct provider: the registered path is the trigger's own
+        path, the only thing the check compares."""
         service = WebhookTriggerService()
         trigger = WebhookTrigger.objects.create(
             path="n1", provider_type=ProviderType.DIRECT, org=default_org
@@ -189,7 +188,7 @@ class TestGetTriggerFilters:
             "webhook_trigger__org_id": default_org.id,
         }
 
-    def test_config_id_with_mismatched_registered_path_returns_none_localhost(
+    def test_config_id_with_mismatched_registered_path_returns_none_direct(
         self, default_org
     ):
         service = WebhookTriggerService()
@@ -321,7 +320,7 @@ class TestHandleWebhookTriggerConfigIsolation:
         assert Session.objects.filter(graph=graph_1).count() == 1
         assert Session.objects.filter(graph=graph_2).count() == 0
 
-    def test_localhost_flow_id_5_repro_starts_flow(self, default_org, monkeypatch):
+    def test_direct_trigger_reached_under_its_own_path_starts_flow(self, default_org, monkeypatch):
         """A direct trigger is registered under its path, so the webhook service
         reports config_id 'direct:<org>:n1', and that id must start the flow."""
         graph = Graph.objects.create(name="flow-5-repro", org=default_org)

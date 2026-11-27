@@ -581,6 +581,7 @@ def production_values(public_url: str, serving_mode: str, image_tag: str) -> dic
     return {
         "DJANGO_FRONTEND_BASE_URL": public_url,
         "CHAT_PUBLIC_BASE_URL": public_url,
+        "WEBHOOK_PUBLIC_BASE_URL": public_url,
         "DJANGO_CORS_ALLOWED_ORIGINS": public_url,
         "NGINX_SERVER_NAME": urlsplit(public_url).hostname,
         **SERVING_MODES[serving_mode],
