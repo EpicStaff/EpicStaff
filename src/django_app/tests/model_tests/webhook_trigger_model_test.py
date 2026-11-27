@@ -21,7 +21,7 @@ import pytest
 from django.db import IntegrityError, transaction
 
 from tables.models.webhook_models import (
-    LocalhostWebhookConfig,
+    DirectWebhookConfig,
     NgrokWebhookConfig,
     ProviderType,
     WebhookTrigger,
@@ -40,7 +40,7 @@ def other_org(db):
     ("provider_type", "make_config"),
     [
         (ProviderType.NGROK, None),
-        (ProviderType.LOCALHOST, None),
+        (ProviderType.DIRECT, None),
         (None, None),
         (
             ProviderType.NGROK,
@@ -48,7 +48,7 @@ def other_org(db):
                 name="cfg", auth_token_secret=secret_service.create(text="tok", org=org, name="cfg-secret"), trigger=trigger
             ),
         ),
-        (ProviderType.LOCALHOST, lambda trigger, org: LocalhostWebhookConfig.objects.create(name="cfg", trigger=trigger)),
+        (ProviderType.DIRECT, lambda trigger, org: DirectWebhookConfig.objects.create(trigger=trigger)),
     ],
     ids=["ngrok-without-config-yet", "localhost-without-config-yet", "no-provider", "ngrok-config", "localhost-config"],
 )
@@ -115,7 +115,7 @@ class TestWebhookTriggerGlobalUniqueConstraint:
             with transaction.atomic():
                 WebhookTrigger.objects.create(
                     path="cross-provider-path",
-                    provider_type=ProviderType.LOCALHOST,
+                    provider_type=ProviderType.DIRECT,
                     org=other_org,
                 )
 

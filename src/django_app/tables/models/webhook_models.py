@@ -1,6 +1,7 @@
 import uuid
 from typing import ClassVar, Protocol
 
+from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.core.validators import RegexValidator
 from django.db import models
@@ -20,12 +21,7 @@ from tables.models.base_models import (
 
 class ProviderType(models.TextChoices):
     NGROK = "ngrok"
-    LOCALHOST = "localhost"
-
-
-# Providers that are only reachable locally and cannot be used by external
-# services (e.g. Twilio) that call back into our webhooks. Single source of truth.
-LOCAL_ONLY_PROVIDERS = {ProviderType.LOCALHOST}
+    DIRECT = "direct"
 
 
 class TunnelConfig(Protocol):
@@ -78,17 +74,13 @@ class NgrokWebhookConfig(SoftDeleteFields):
         return f"ngrok:{self.trigger.org_id}:{self.trigger.path}"
 
 
-class LocalhostWebhookConfig(SoftDeleteFields):
-    """A trigger's localhost tunnel; binned with its trigger, like NgrokWebhookConfig."""
-
-    name = models.CharField(max_length=50)
-    domain = models.CharField(
-        max_length=255, blank=True, null=True, help_text="Optional local domain or URL"
-    )
+class DirectWebhookConfig(SoftDeleteFields):
+    """Marks a trigger as reached on this server's own public address, with no tunnel;
+    binned with its trigger, like NgrokWebhookConfig."""
 
     trigger = models.OneToOneField(
         "WebhookTrigger",
-        related_name="localhost",
+        related_name="direct",
         on_delete=models.CASCADE,
     )
 
@@ -97,18 +89,17 @@ class LocalhostWebhookConfig(SoftDeleteFields):
         base_manager_name = "all_objects"
         constraints = [soft_delete_consistency_constraint()]
 
-    def get_webhook_url(self):
-        if self.domain:
-            return f"http://{self.domain}"
-        return None
+    def get_webhook_url(self) -> str:
+        """This server's public address; the caller appends the route (/webhooks/..., /voice/...)."""
+        return settings.WEBHOOK_PUBLIC_BASE_URL
 
     def get_redis_key(self) -> str:
         """Must stay byte-for-byte in sync with `BaseTunnelConfigData.unique_id`
         -- see `NgrokWebhookConfig.get_redis_key` docstring."""
-        return f"localhost:{self.trigger.org_id}:{self.trigger.path}"
+        return f"direct:{self.trigger.org_id}:{self.trigger.path}"
 
     def __str__(self):
-        return self.name
+        return f"direct:{self.trigger.path}"
 
 
 class WebhookTriggerAuthKind(models.TextChoices):
@@ -214,9 +205,9 @@ class WebhookTrigger(OrgScopedModel, LastEditTrackedModel, SoftDeleteMixin):
                 return self.ngrok
             except ObjectDoesNotExist:
                 return None
-        if self.provider_type == ProviderType.LOCALHOST:
+        if self.provider_type == ProviderType.DIRECT:
             try:
-                return self.localhost
+                return self.direct
             except ObjectDoesNotExist:
                 return None
         return None
@@ -385,9 +376,4 @@ class TwilioChannel(SoftDeleteFields):
         # A forward FK reads binned rows too: a trigger in the recycle bin counts as none.
         if not webhook_trigger or not webhook_trigger.active or not webhook_trigger.provider_type:
             return "No webhook trigger configured for this channel"
-        if webhook_trigger.provider_type in LOCAL_ONLY_PROVIDERS:
-            return (
-                "Localhost webhook provider is not reachable by Twilio. "
-                "Use ngrok or a publicly accessible provider."
-            )
         return None

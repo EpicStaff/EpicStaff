@@ -27,7 +27,6 @@ from tables.exceptions import (
 )
 from tables.models.graph_models import TelegramTriggerNode
 from tables.models.webhook_models import (
-    LOCAL_ONLY_PROVIDERS,
     WebhookTrigger,
     WebhookTriggerAuth,
     WebhookTriggerAuthKind,
@@ -149,12 +148,6 @@ def _resolve_registration_secret_or_blocker(
         return TelegramRegistrationBlocker(
             TelegramRegistrationBlockerCode.NO_TUNNEL_PROVIDER,
             "This node's webhook trigger has no tunnel provider configured.",
-        ), None
-    if webhook_trigger.provider_type in LOCAL_ONLY_PROVIDERS:
-        return TelegramRegistrationBlocker(
-            TelegramRegistrationBlockerCode.LOCALHOST_PROVIDER,
-            "Localhost webhook provider is not reachable by Telegram. "
-            "Use ngrok or a publicly accessible provider.",
         ), None
 
     trigger_auth: WebhookTriggerAuth | None = getattr(webhook_trigger, "auth", None)
@@ -803,7 +796,7 @@ class TelegramTriggerService(metaclass=SingletonMeta):
 
     def _get_expected_callback_url(self, telegram_trigger_node: TelegramTriggerNode) -> str | None:
         webhook_trigger = telegram_trigger_node.webhook_trigger
-        if webhook_trigger is None or webhook_trigger.provider_type in LOCAL_ONLY_PROVIDERS:
+        if webhook_trigger is None:
             return None
         tunnel_url = self.webhook_trigger_service.get_tunnel_url_for_trigger(webhook_trigger)
         if not tunnel_url:

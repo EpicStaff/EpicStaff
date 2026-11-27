@@ -95,7 +95,7 @@ class TestWebhookTriggerSerializerPathUniqueness:
         serializer = WebhookTriggerSerializer(
             data={
                 "path": "claimed-elsewhere-2",
-                "provider_type": ProviderType.LOCALHOST,
+                "provider_type": ProviderType.DIRECT,
             }
         )
 

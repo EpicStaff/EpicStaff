@@ -8,7 +8,7 @@ from tables.models.graph_models import Graph, TelegramTriggerNode, WebhookTrigge
 from rbac.models import Organization, OrganizationUser, Role, RolePermission
 from rbac.models.enums import BuiltInRole
 from tables.models.webhook_models import (
-    LocalhostWebhookConfig,
+    DirectWebhookConfig,
     NgrokWebhookConfig,
     ProviderType,
     WebhookTrigger,
@@ -208,11 +208,7 @@ class TestWebhookTriggerAndNodeAPI:
             reverse("webhooktrigger-list"),
             {
                 "path": "myLocalhostWebhook",
-                "provider_type": "localhost",
-                "localhost_config": {
-                    "name": "test-localhost",
-                    "domain": "localhost:8080",
-                },
+                "provider_type": "direct",
             },
             format="json",
         )
@@ -241,8 +237,8 @@ class TestWebhookTriggerAndNodeAPI:
         assert data["webhook_trigger"] == trigger_id
 
         trigger = WebhookTrigger.objects.get(path="myLocalhostWebhook")
-        assert trigger.provider_type == ProviderType.LOCALHOST
-        assert LocalhostWebhookConfig.objects.filter(trigger=trigger).exists()
+        assert trigger.provider_type == ProviderType.DIRECT
+        assert DirectWebhookConfig.objects.filter(trigger=trigger).exists()
 
     def test_get_webhook_trigger_node_expands_nested_trigger_info(
         self, auth_client, graph: Graph, default_org
@@ -564,8 +560,8 @@ def _ngrok_trigger(org, path):
 
 
 def _localhost_trigger(org, path):
-    trigger = WebhookTrigger.objects.create(path=path, provider_type=ProviderType.LOCALHOST, org=org)
-    LocalhostWebhookConfig.objects.create(trigger=trigger, name="lh", domain="localhost:8080")
+    trigger = WebhookTrigger.objects.create(path=path, provider_type=ProviderType.DIRECT, org=org)
+    DirectWebhookConfig.objects.create(trigger=trigger)
     return trigger
 
 
@@ -575,9 +571,9 @@ def _localhost_trigger(org, path):
     [
         (
             _ngrok_trigger,
-            lambda org: {"provider_type": "localhost", "localhost_config": {"name": "lh", "domain": "localhost:8080"}},
-            ProviderType.LOCALHOST,
-            LocalhostWebhookConfig,
+            lambda org: {"provider_type": "direct"},
+            ProviderType.DIRECT,
+            DirectWebhookConfig,
         ),
         (
             _localhost_trigger,
@@ -604,7 +600,7 @@ def test_switching_provider_deletes_the_previous_providers_config(
     assert trigger.provider_type == expected_provider
     remaining = {
         config_model
-        for config_model in (NgrokWebhookConfig, LocalhostWebhookConfig)
+        for config_model in (NgrokWebhookConfig, DirectWebhookConfig)
         if config_model.objects.filter(trigger=trigger).exists()
     }
     assert remaining == ({kept_config} if kept_config else set())
@@ -764,7 +760,7 @@ def test_a_path_with_a_slash_cannot_shadow_another_orgs_trigger(
 
     response = other_org_client.post(
         reverse("webhooktrigger-list"),
-        {"path": "foo/", "provider_type": "localhost", "localhost_config": {"name": "lh"}},
+        {"path": "foo/", "provider_type": "direct"},
         format="json",
     )
 
@@ -778,7 +774,7 @@ def test_a_path_with_a_slash_cannot_shadow_another_orgs_trigger(
 def test_creating_a_trigger_with_a_malformed_path_is_a_400(auth_client, path):
     response = auth_client.post(
         reverse("webhooktrigger-list"),
-        {"path": path, "provider_type": "localhost", "localhost_config": {"name": "lh"}},
+        {"path": path, "provider_type": "direct"},
         format="json",
     )
 
@@ -863,12 +859,10 @@ class TestWebhookTriggerCreateDoesNotMerge:
         one."""
         existing = WebhookTrigger.objects.create(
             path="shared-path-diff-provider",
-            provider_type=ProviderType.LOCALHOST,
+            provider_type=ProviderType.DIRECT,
             org=default_org,
         )
-        LocalhostWebhookConfig.objects.create(
-            trigger=existing, name="local-cfg", domain="localhost:9000"
-        )
+        DirectWebhookConfig.objects.create(trigger=existing)
 
         secret = _make_secret(default_org, "new-token")
         response = auth_client.post(
@@ -889,10 +883,8 @@ class TestWebhookTriggerCreateDoesNotMerge:
 
         # the original row must be untouched — same provider, config intact
         existing.refresh_from_db()
-        assert existing.provider_type == ProviderType.LOCALHOST
-        assert LocalhostWebhookConfig.objects.filter(trigger=existing).exists()
-        local_cfg = LocalhostWebhookConfig.objects.get(trigger=existing)
-        assert local_cfg.name == "local-cfg"
+        assert existing.provider_type == ProviderType.DIRECT
+        assert DirectWebhookConfig.objects.filter(trigger=existing).exists()
 
         # no sibling row was created
         assert (
@@ -1867,11 +1859,7 @@ class TestWebhookTriggerAuthAPI:
             reverse("webhooktrigger-list"),
             {
                 "path": "auth-telegram-localhost-reject-path",
-                "provider_type": "localhost",
-                "localhost_config": {
-                    "name": "tg-localhost-reject",
-                    "domain": "localhost:8009",
-                },
+                "provider_type": "direct",
                 "auth_secret_id": secret.id,
                 "auth_kind": "telegram",
             },
@@ -1891,11 +1879,7 @@ class TestWebhookTriggerAuthAPI:
             reverse("webhooktrigger-list"),
             {
                 "path": "auth-twilio-localhost-reject-path",
-                "provider_type": "localhost",
-                "localhost_config": {
-                    "name": "twilio-localhost-reject",
-                    "domain": "localhost:8009",
-                },
+                "provider_type": "direct",
                 "auth_kind": "twilio",
             },
             format="json",
@@ -1915,11 +1899,7 @@ class TestWebhookTriggerAuthAPI:
             reverse("webhooktrigger-list"),
             {
                 "path": "auth-webhook-localhost-allowed-path",
-                "provider_type": "localhost",
-                "localhost_config": {
-                    "name": "webhook-localhost-allowed",
-                    "domain": "localhost:8009",
-                },
+                "provider_type": "direct",
                 "auth_secret_id": secret.id,
                 "auth_kind": "webhook",
             },

@@ -229,7 +229,7 @@ RUN_REFERENCES: tuple[FollowField | FollowChildren, ...] = (
     FollowField("tables.WebhookTriggerAuth", "secret"),
     FollowChildren("tables.NgrokWebhookConfig", "trigger"),
     FollowField("tables.NgrokWebhookConfig", "auth_token_secret"),
-    FollowChildren("tables.LocalhostWebhookConfig", "trigger"),
+    FollowChildren("tables.DirectWebhookConfig", "trigger"),
     # Voice channels.
     FollowField("tables.RealtimeChannel", "realtime_agent_definition"),
     FollowChildren("tables.TwilioChannel", "channel"),

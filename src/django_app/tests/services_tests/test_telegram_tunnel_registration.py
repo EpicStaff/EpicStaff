@@ -28,7 +28,7 @@ from tables.models.graph_models import Graph, TelegramTriggerNode, WebhookTrigge
 from tables.models.python_models import PythonCode
 from tables.models.session_models import Session
 from tables.models.webhook_models import (
-    LocalhostWebhookConfig,
+    DirectWebhookConfig,
     NgrokWebhookConfig,
     ProviderType,
     WebhookTriggerAuth,
@@ -115,7 +115,7 @@ NODE_KINDS = pytest.mark.parametrize(
 @pytest.mark.django_db
 @pytest.mark.usefixtures("no_registration_side_effects")
 @NODE_KINDS
-@pytest.mark.parametrize("provider", [ProviderType.NGROK, ProviderType.LOCALHOST])
+@pytest.mark.parametrize("provider", [ProviderType.NGROK, ProviderType.DIRECT])
 def test_tunnel_is_registered_under_the_bare_path_whatever_nodes_are_attached(default_org, node_kinds, provider):
     trigger, _ = _trigger_with_nodes(default_org, "tg-path", provider, node_kinds)
     converter = ConverterService()
@@ -123,8 +123,8 @@ def test_tunnel_is_registered_under_the_bare_path_whatever_nodes_are_attached(de
         config = _ngrok_config(default_org, trigger)
         pydantic_config = converter.convert_ngrok_webhook_config_to_pydantic(config)
     else:
-        config = LocalhostWebhookConfig.objects.create(name="cfg-local", trigger=trigger)
-        pydantic_config = converter.convert_localhost_webhook_config_to_pydantic(config)
+        config = DirectWebhookConfig.objects.create(trigger=trigger)
+        pydantic_config = converter.convert_direct_webhook_config_to_pydantic(config)
 
     assert (pydantic_config.name, pydantic_config.org_id) == (trigger.path, trigger.org_id)
     assert pydantic_config.unique_id == f"{provider}:{trigger.org_id}:{trigger.path}" == config.get_redis_key()
@@ -204,7 +204,7 @@ def test_inbound_event_starts_a_session_per_attached_node(
 @pytest.mark.django_db
 class TestTelegramNodeAttachResyncsTunnelRegistration:
     """Code-review-flagged gap: the realistic ordering is
-    `WebhookTrigger` + `NgrokWebhookConfig`/`LocalhostWebhookConfig` created
+    `WebhookTrigger` + `NgrokWebhookConfig`/`DirectWebhookConfig` created
     FIRST (the only way to obtain one is via `OrgScopedPrimaryKeyRelatedField
     (queryset=WebhookTrigger.objects.all())` on `TelegramTriggerNodeSerializer`
     -- it picks an EXISTING trigger, it never creates one), registered under
@@ -657,7 +657,7 @@ def _apply_blocker(node, blocker_code):
     elif blocker_code == "no_tunnel_provider":
         webhook_trigger.provider_type = None
     elif blocker_code == "localhost_provider":
-        webhook_trigger.provider_type = ProviderType.LOCALHOST
+        webhook_trigger.provider_type = ProviderType.DIRECT
     elif blocker_code == "auth_kind_conflict":
         auth.kind = WebhookTriggerAuthKind.WEBHOOK
     elif blocker_code == "no_telegram_secret":

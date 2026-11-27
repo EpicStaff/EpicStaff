@@ -163,7 +163,6 @@ from tables.models.realtime_models import (
 )
 from tables.models.tool_filter_preset_models import ToolFilterPreset
 from tables.models.webhook_models import (
-    LOCAL_ONLY_PROVIDERS,
     ProviderType,
     RealtimeChannel,
     TwilioChannel,
@@ -1759,7 +1758,7 @@ class RealtimeChannelViewSet(OrgScopedViewSetMixin, RecycleBinActionsMixin, view
 
     queryset = RealtimeChannel.objects.select_related(
         "twilio__webhook_trigger__ngrok",
-        "twilio__webhook_trigger__localhost",
+        "twilio__webhook_trigger__direct",
     ).prefetch_related(
         *authorship_prefetches(),
         # The nested webhook trigger renders its author and last edit.
@@ -1812,7 +1811,7 @@ class RealtimeChannelViewSet(OrgScopedViewSetMixin, RecycleBinActionsMixin, view
         channel = (
             RealtimeChannel.enabled_objects.select_related(
                 "twilio__webhook_trigger__ngrok",
-                "twilio__webhook_trigger__localhost",
+                "twilio__webhook_trigger__direct",
             )
             .filter(token=token)
             .first()
@@ -1830,7 +1829,7 @@ class TwilioChannelViewSet(
     org_filter_path = "channel__org_id"
     secret_use_check = check_twilio_channel_write
     queryset = TwilioChannel.objects.select_related(
-        "webhook_trigger__ngrok", "webhook_trigger__localhost"
+        "webhook_trigger__ngrok", "webhook_trigger__direct"
     )
     rbac_resource_type = ResourceType.VOICE
     rbac_action_map = {**DEFAULT_ACTION_MAP, "phone_numbers": Permission.READ}
@@ -2467,7 +2466,7 @@ class WebhookTriggerNodeViewSet(
     rbac_action_map = FLOW_CONTENT_ACTION_MAP
     org_filter_path = "graph__org_id"
     queryset = WebhookTriggerNode.objects.select_related(
-        "webhook_trigger__ngrok", "webhook_trigger__localhost"
+        "webhook_trigger__ngrok", "webhook_trigger__direct"
     ).prefetch_related(
         *authorship_prefetches(),
         # The read serializer nests the trigger with its author and last edit.
@@ -2504,7 +2503,7 @@ class WebhookTriggerViewSet(
     }
     recycle_bin_resource_key = RecycleBinSource.WEBHOOK_TRIGGER
     queryset = WebhookTrigger.objects.select_related(
-        "ngrok", "localhost", "auth", "auth__secret"
+        "ngrok", "direct", "auth", "auth__secret"
     ).prefetch_related(*authorship_prefetches())
     serializer_class = WebhookTriggerNestedSerializer
     secret_use_check = check_webhook_trigger_write
@@ -2514,11 +2513,9 @@ class WebhookTriggerViewSet(
     flows_using_trigger_limit = 50
 
     def _wait_for_tunnel_url(self, trigger):
-        service = WebhookTriggerService()
+        # Only an ngrok tunnel has a URL to wait for: a direct trigger's address is a setting.
         if trigger.provider_type == ProviderType.NGROK:
-            service.wait_for_tunnel_url(trigger)
-        elif trigger.provider_type == ProviderType.LOCALHOST:
-            service.wait_for_localhost_tunnel_url(trigger)
+            WebhookTriggerService().wait_for_tunnel_url(trigger)
 
     # Both overrides save without calling super(): the serializer stamps the org and
     # author itself, so the secret Use check is run here rather than by the mixin's
@@ -2538,17 +2535,7 @@ class WebhookTriggerViewSet(
         instance = self.get_object()
         if TriggerNodeInspector.has_any_attached_to_webhook_trigger(instance):
             trigger_node_access.assert_may_write(request.user, instance.org_id)
-        new_provider = request.data.get("provider_type", instance.provider_type)
-        if new_provider in LOCAL_ONLY_PROVIDERS and instance.twilio_channels.exists():
-            return Response(
-                {
-                    "provider_type": (
-                        "Cannot switch to a local-only provider while this trigger "
-                        "is linked to a Twilio channel."
-                    )
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+
         return super().update(request, *args, **kwargs)
 
     def perform_update(self, serializer):
@@ -2598,7 +2585,7 @@ class TelegramTriggerNodeViewSet(
     }
     org_filter_path = "graph__org_id"
     queryset = TelegramTriggerNode.objects.select_related(
-        "webhook_trigger__ngrok", "webhook_trigger__localhost"
+        "webhook_trigger__ngrok", "webhook_trigger__direct"
     ).prefetch_related(
         "fields",
         *authorship_prefetches(),

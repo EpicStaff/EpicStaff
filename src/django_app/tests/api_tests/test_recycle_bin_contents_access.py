@@ -263,7 +263,7 @@ class TestWebhookTriggerNotices:
         with patch(WEBHOOK_REGISTER, return_value=True):
             graph = Graph.objects.create(org=acme, name="Hooked flow")
             triggers = [
-                WebhookTrigger.objects.create(org=acme, path=path, provider_type="localhost") for path in paths
+                WebhookTrigger.objects.create(org=acme, path=path, provider_type="direct") for path in paths
             ]
             for trigger in triggers:
                 WebhookTriggerNode.objects.create(

@@ -89,7 +89,7 @@ from tables.models.realtime_models import (
     RealtimeAgentChat,
 )
 from tables.models.webhook_models import (
-    LocalhostWebhookConfig,
+    DirectWebhookConfig,
     NgrokWebhookConfig,
     WebhookTrigger,
     WebhookTriggerAuth,
@@ -1177,15 +1177,14 @@ class ConverterService(metaclass=SingletonMeta):
             auth=auth,
         )
 
-    def convert_localhost_webhook_config_to_pydantic(
-        self, localhost_webhook_config: LocalhostWebhookConfig
+    def convert_direct_webhook_config_to_pydantic(
+        self, direct_webhook_config: DirectWebhookConfig
     ) -> DirectConfigData:
-        auth = self._convert_trigger_auth(localhost_webhook_config.trigger)
+        auth = self._convert_trigger_auth(direct_webhook_config.trigger)
 
         return DirectConfigData(
-            name=localhost_webhook_config.trigger.path,
-            org_id=localhost_webhook_config.trigger.org_id,
-            domain=localhost_webhook_config.domain,
+            name=direct_webhook_config.trigger.path,
+            org_id=direct_webhook_config.trigger.org_id,
             auth=auth,
         )
 

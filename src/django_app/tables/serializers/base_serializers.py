@@ -8,7 +8,6 @@ from rest_framework import serializers
 from rest_framework.exceptions import APIException
 from tables.models.secret_models import Secret
 from tables.models.webhook_models import (
-    LocalhostWebhookConfig,
     NgrokWebhookConfig,
     ProviderType,
     WebhookTrigger,
@@ -41,13 +40,6 @@ class NgrokConfigInlineSerializer(serializers.Serializer):
     )
 
 
-class LocalhostConfigInlineSerializer(serializers.Serializer):
-    name = serializers.CharField(max_length=50)
-    domain = serializers.CharField(
-        max_length=255, required=False, allow_blank=True, allow_null=True
-    )
-
-
 class WebhookTriggerNestedSerializer(
     AuthorStampingSerializerMixin,
     LastEditFieldsSerializerMixin,
@@ -57,7 +49,6 @@ class WebhookTriggerNestedSerializer(
         choices=ProviderType.choices, required=False, allow_null=True
     )
     ngrok_config = NgrokConfigInlineSerializer(required=False, allow_null=True)
-    localhost_config = LocalhostConfigInlineSerializer(required=False, allow_null=True)
 
     auth_secret_id = KeptLinkPrimaryKeyRelatedField(
         queryset=Secret.all_objects.all(),
@@ -77,6 +68,8 @@ class WebhookTriggerNestedSerializer(
 
     @transaction.atomic
     def create(self, validated_data):
+        from tables.services.webhook_trigger_service import WebhookTriggerService
+
         # A true create — always inserts a new row. `validate()` already
         # rejects any `path` duplicate before we get here (path is globally
         # unique regardless of provider_type), so this always creates a
@@ -98,14 +91,8 @@ class WebhookTriggerNestedSerializer(
             created_by=validated_data.get("created_by"),
         )
 
-        if provider_type == ProviderType.NGROK:
-            ngrok_data = validated_data.get("ngrok_config")
-            if ngrok_data:
-                NgrokWebhookConfig.objects.create(trigger=trigger, **ngrok_data)
-        elif provider_type == ProviderType.LOCALHOST:
-            localhost_data = validated_data.get("localhost_config")
-            if localhost_data:
-                LocalhostWebhookConfig.objects.create(trigger=trigger, **localhost_data)
+        ngrok_data = validated_data.get("ngrok_config")
+        WebhookTriggerService().sync_provider_config(trigger, ngrok_data)
 
         self._sync_auth(trigger, validated_data)
 
@@ -181,40 +168,20 @@ class WebhookTriggerNestedSerializer(
             )
 
     def update(self, instance, validated_data):
+        from tables.services.webhook_trigger_service import WebhookTriggerService
+
         # Update the existing trigger in place (no get_or_create) so a
         # provider_type change re-points the same row instead of spawning
         # a new WebhookTrigger.
-        old_provider = instance.provider_type
+
         new_provider = validated_data.get("provider_type", instance.provider_type)
         instance.path = validated_data.get("path", instance.path)
         instance.provider_type = new_provider
         instance.save()
 
         ngrok_data = validated_data.get("ngrok_config")
-        localhost_data = validated_data.get("localhost_config")
 
-        if new_provider != old_provider:
-            if old_provider == ProviderType.NGROK:
-                NgrokWebhookConfig.objects.filter(trigger=instance).delete()
-                logger.info(
-                    "Deleted NgrokWebhookConfig for trigger pk=%s (provider_type=%s)",
-                    instance.pk,
-                    old_provider,
-                )
-            elif old_provider == ProviderType.LOCALHOST:
-                LocalhostWebhookConfig.objects.filter(trigger=instance).delete()
-                logger.info(
-                    "Deleted LocalhostWebhookConfig for trigger pk=%s (provider_type=%s)",
-                    instance.pk,
-                    old_provider,
-                )
-
-        if new_provider == ProviderType.NGROK and ngrok_data:
-            NgrokWebhookConfig.objects.update_or_create(trigger=instance, defaults=ngrok_data)
-        elif new_provider == ProviderType.LOCALHOST and localhost_data:
-            LocalhostWebhookConfig.objects.update_or_create(
-                trigger=instance, defaults=localhost_data
-            )
+        WebhookTriggerService().sync_provider_config(instance, ngrok_data)
 
         self._sync_auth(instance, validated_data)
 
@@ -223,11 +190,7 @@ class WebhookTriggerNestedSerializer(
     def to_representation(self, instance):
         rep = super().to_representation(instance)
         ngrok = getattr(instance, "ngrok", None)
-        localhost = getattr(instance, "localhost", None)
         rep["ngrok_config"] = NgrokConfigInlineSerializer(ngrok).data if ngrok else None
-        rep["localhost_config"] = (
-            LocalhostConfigInlineSerializer(localhost).data if localhost else None
-        )
         try:
             from tables.services.webhook_trigger_service import WebhookTriggerService
 
@@ -273,8 +236,10 @@ class WebhookTriggerNestedSerializer(
         data = super().validate(data)
 
         provider_type = data.get("provider_type")
+        effective_provider = data.get(
+            "provider_type", self.instance.provider_type if self.instance else None
+        )
         ngrok = data.get("ngrok_config")
-        localhost = data.get("localhost_config")
 
         path = data.get("path", self.instance.path if self.instance else None)
         try:
@@ -285,17 +250,13 @@ class WebhookTriggerNestedSerializer(
         except DjangoValidationError as e:
             raise serializers.ValidationError(e.messages[0] if e.messages else str(e)) from e
 
-        if ngrok and localhost:
+        if ngrok and effective_provider == ProviderType.DIRECT:
             raise serializers.ValidationError(
-                "A WebhookTrigger can only be linked to one config: either ngrok or localhost, not both."
+                "ngrok_config is not allowed when provider_type is 'direct'."
             )
         if provider_type == ProviderType.NGROK and not ngrok:
             raise serializers.ValidationError(
                 "ngrok_config is required when provider_type is 'ngrok'."
-            )
-        if provider_type == ProviderType.LOCALHOST and not localhost:
-            raise serializers.ValidationError(
-                "localhost_config is required when provider_type is 'localhost'."
             )
 
         return data
@@ -307,7 +268,6 @@ class WebhookTriggerNestedSerializer(
             "path",
             "provider_type",
             "ngrok_config",
-            "localhost_config",
             "auth_secret_id",
             "auth_kind",
             "created_by",

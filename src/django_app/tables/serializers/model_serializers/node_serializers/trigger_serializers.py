@@ -13,7 +13,6 @@ from tables.models.graph_models import (
 )
 from tables.models.secret_models import Secret
 from tables.models.webhook_models import (
-    LOCAL_ONLY_PROVIDERS,
     WebhookTrigger,
     WebhookTriggerAuthKind,
 )
@@ -168,17 +167,6 @@ class TelegramTriggerNodeSerializer(
         attrs = super().validate(attrs)
 
         wt = attrs.get("webhook_trigger")
-        provider_type = wt.provider_type if wt else None
-
-        if provider_type and provider_type in LOCAL_ONLY_PROVIDERS:
-            raise serializers.ValidationError(
-                {
-                    "webhook_trigger": (
-                        "Localhost webhook provider is not reachable by Telegram. "
-                        "Use ngrok or a publicly accessible provider."
-                    )
-                }
-            )
 
         _reject_cross_type_trigger_conflict(wt, WebhookTriggerAuthKind.TELEGRAM)
 

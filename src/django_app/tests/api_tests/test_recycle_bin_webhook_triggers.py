@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 import pytest
 from tables.models import (
     Graph,
-    LocalhostWebhookConfig,
+    DirectWebhookConfig,
     PythonCode,
     TelegramTriggerNode,
     RealtimeChannel,
@@ -29,8 +29,8 @@ REGISTER = "tables.signals.webhook_signals.WebhookTriggerService.register_webhoo
 
 
 def _trigger(org, path="orders"):
-    trigger = WebhookTrigger.objects.create(org=org, path=path, provider_type="localhost")
-    LocalhostWebhookConfig.objects.create(trigger=trigger, name="local")
+    trigger = WebhookTrigger.objects.create(org=org, path=path, provider_type="direct")
+    DirectWebhookConfig.objects.create(trigger=trigger)
     return trigger
 
 
@@ -43,14 +43,14 @@ def test_binning_and_restoring_re_registers_the_tunnels(
         with django_capture_on_commit_callbacks(execute=True):
             assert acme_admin_client.delete(f"{TRIGGERS_URL}{trigger.pk}/").status_code == 204
         assert register.called
-        assert not LocalhostWebhookConfig.objects.filter(trigger_id=trigger.pk).exists()
+        assert not DirectWebhookConfig.objects.filter(trigger_id=trigger.pk).exists()
         assert trigger.__class__.all_objects.get(pk=trigger.pk).get_active_config() is None
 
         register.reset_mock()
         with django_capture_on_commit_callbacks(execute=True):
             assert acme_admin_client.post(f"{TRIGGERS_URL}{trigger.pk}/restore/").status_code == 200
         assert register.called
-        assert LocalhostWebhookConfig.objects.filter(trigger_id=trigger.pk).exists()
+        assert DirectWebhookConfig.objects.filter(trigger_id=trigger.pk).exists()
 
 
 def test_a_path_another_org_took_comes_back_with_a_dash_number(acme_admin_client, acme, beta):
@@ -126,7 +126,7 @@ def _node(org, trigger, name):
     )
 
 
-@pytest.mark.parametrize("config_id", [None, "localhost:{org}:orders"], ids=["legacy", "tunnel"])
+@pytest.mark.parametrize("config_id", [None, "direct:{org}:orders"], ids=["legacy", "tunnel"])
 def test_a_binned_trigger_starts_no_flow_once_its_path_is_reused(acme, beta, config_id):
     with patch(REGISTER, return_value=True):
         binned = _trigger(acme)
@@ -148,7 +148,7 @@ def test_a_binned_trigger_starts_no_flow_after_its_org_makes_a_new_one(acme):
         binned.delete()
         new_node = _node(acme, _trigger(acme), "new")
 
-    assert _routed_nodes("orders", f"localhost:{acme.pk}:orders") == {new_node.pk}
+    assert _routed_nodes("orders", f"direct:{acme.pk}:orders") == {new_node.pk}
     assert binned_node.pk not in _routed_nodes("orders")
 
 

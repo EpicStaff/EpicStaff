@@ -12,11 +12,11 @@ Three related classes of the same underlying bug:
    segment after the provider is the numeric id of the org that owns the
    `WebhookTrigger` the tunnel was registered for, and the final segment is
    that trigger's `path` (see `ConverterService.convert_ngrok_webhook_config_
-   to_pydantic` / `convert_localhost_webhook_config_to_pydantic`, which build
+   to_pydantic` / `convert_direct_webhook_config_to_pydantic`, which build
    `name=config.trigger.path, org_id=config.trigger.org_id`, and
-   `NgrokWebhookConfig.get_redis_key()` / `LocalhostWebhookConfig.
+   `NgrokWebhookConfig.get_redis_key()` / `DirectWebhookConfig.
    get_redis_key()`, which mirror the same format). It is NOT an arbitrary
-   `NgrokWebhookConfig.name` / `LocalhostWebhookConfig.name` label, and
+   `NgrokWebhookConfig.name` / `DirectWebhookConfig.name` label, and
    confirming ownership never needs a DB lookup by that label — it's a direct
    string comparison between the registered path embedded in `config_id` and
    the path actually requested in the URL. If they differ, the request
@@ -52,7 +52,7 @@ from tables.models.python_models import PythonCode
 from rbac.models import Organization
 from tables.models.session_models import Session
 from tables.models.webhook_models import (
-    LocalhostWebhookConfig,
+    DirectWebhookConfig,
     NgrokWebhookConfig,
     ProviderType,
     WebhookTrigger,
@@ -169,23 +169,23 @@ class TestGetTriggerFilters:
 
     def test_config_id_with_matching_registered_path_localhost(self, default_org):
         """Same rule for the localhost provider — this is the flow id=5
-        repro: LocalhostWebhookConfig(name='l1') != trigger.path('n1'), but
+        repro: DirectWebhookConfig(name='l1') != trigger.path('n1'), but
         the check no longer looks at the config's name field at all."""
         service = WebhookTriggerService()
         trigger = WebhookTrigger.objects.create(
-            path="n1", provider_type=ProviderType.LOCALHOST, org=default_org
+            path="n1", provider_type=ProviderType.DIRECT, org=default_org
         )
-        LocalhostWebhookConfig.objects.create(name="l1", trigger=trigger)
+        DirectWebhookConfig.objects.create(trigger=trigger)
 
         filters = service.get_trigger_filters(
             path="n1",
-            config_id=_registered_config_id(ProviderType.LOCALHOST, trigger),
+            config_id=_registered_config_id(ProviderType.DIRECT, trigger),
         )
 
         assert filters == {
             "webhook_trigger__path": "n1",
             "webhook_trigger__active": True,
-            "webhook_trigger__provider_type": "localhost",
+            "webhook_trigger__provider_type": "direct",
             "webhook_trigger__org_id": default_org.id,
         }
 
@@ -195,14 +195,14 @@ class TestGetTriggerFilters:
         service = WebhookTriggerService()
         registered_trigger = WebhookTrigger.objects.create(
             path="registered_path",
-            provider_type=ProviderType.LOCALHOST,
+            provider_type=ProviderType.DIRECT,
             org=default_org,
         )
 
         filters = service.get_trigger_filters(
             path="requested_path",
             config_id=_registered_config_id(
-                ProviderType.LOCALHOST, registered_trigger
+                ProviderType.DIRECT, registered_trigger
             ),
         )
 
@@ -322,26 +322,20 @@ class TestHandleWebhookTriggerConfigIsolation:
         assert Session.objects.filter(graph=graph_2).count() == 0
 
     def test_localhost_flow_id_5_repro_starts_flow(self, default_org, monkeypatch):
-        """Grounded in the real flow id=5 repro data: WebhookTrigger(path='n1',
-        provider_type='localhost') behind LocalhostWebhookConfig(name='l1').
-        The tunnel is registered under name='n1' (trigger.path, per the wire
-        contract) — not 'l1' — so config_id is 'localhost:<org>:n1'. This
-        must start the flow now that ownership no longer depends on the
-        config's `.name` label."""
+        """A direct trigger is registered under its path, so the webhook service
+        reports config_id 'direct:<org>:n1', and that id must start the flow."""
         graph = Graph.objects.create(name="flow-5-repro", org=default_org)
         node = _make_webhook_trigger_node(
-            graph=graph, path="n1", provider_type=ProviderType.LOCALHOST
+            graph=graph, path="n1", provider_type=ProviderType.DIRECT
         )
-        LocalhostWebhookConfig.objects.create(
-            name="l1", trigger=node.webhook_trigger
-        )
+        DirectWebhookConfig.objects.create(trigger=node.webhook_trigger)
 
         _stub_publish(monkeypatch)
 
         WebhookTriggerService().handle_webhook_trigger(
             path="n1",
             payload={"m": 1},
-            config_id=f"localhost:{default_org.id}:n1",
+            config_id=f"direct:{default_org.id}:n1",
         )
 
         assert Session.objects.filter(graph=graph).count() == 1

@@ -7,8 +7,7 @@ from src.shared.models import WebhookConfigData
 from tables.models.graph_models import WebhookTriggerNode
 from tables.models.secret_models import Secret
 from tables.models.webhook_models import (
-    LOCAL_ONLY_PROVIDERS,
-    LocalhostWebhookConfig,
+    DirectWebhookConfig,
     NgrokWebhookConfig,
     ProviderType,
     TunnelConfig,
@@ -149,7 +148,7 @@ class WebhookTriggerService(metaclass=SingletonMeta):
 
         parts = config_id.split(":", 2)
         provider = parts[0]
-        if provider not in (ProviderType.NGROK, ProviderType.LOCALHOST):
+        if provider not in (ProviderType.NGROK, ProviderType.DIRECT):
             logger.error(
                 f"Unknown tunnel provider '{provider}' for config '{config_id}' "
                 "-- rejecting for org-scoping safety rather than falling back "
@@ -231,15 +230,15 @@ class WebhookTriggerService(metaclass=SingletonMeta):
             except SecretResolutionError as e:
                 logger.error(f"Error converting Ngrok webhook config: {e}")
 
-        for config in LocalhostWebhookConfig.objects.select_related(
+        for config in DirectWebhookConfig.objects.select_related(
             "trigger", "trigger__auth", "trigger__auth__secret"
         ).all():
             try:
                 direct_configs.append(
-                    self.converter_service.convert_localhost_webhook_config_to_pydantic(config)
+                    self.converter_service.convert_direct_webhook_config_to_pydantic(config)
                 )
             except SecretResolutionError as e:
-                logger.error(f"Error converting Localhost webhook config: {e}")
+                logger.error(f"Error converting Direct webhook config: {e}")
 
         data = WebhookConfigData(
             ngrok_configs=ngrok_configs,
@@ -253,7 +252,11 @@ class WebhookTriggerService(metaclass=SingletonMeta):
         return delivered_n > 0
 
     def _get_tunnel_url(self, config: "TunnelConfig") -> str | None:
-        """Read the tunnel URL written by the webhook service directly from Redis."""
+        """The public address requests reach this config on: a direct config's is the server's
+        own, an ngrok tunnel's is the one the webhook service wrote to Redis."""
+        if isinstance(config, DirectWebhookConfig):
+            return config.get_webhook_url()
+
         unique_id = config.get_redis_key()
         url = self.redis_service.redis_client.hget(settings.TUNNEL_URLS_HASH_KEY, unique_id)
         if isinstance(url, bytes):
@@ -262,9 +265,6 @@ class WebhookTriggerService(metaclass=SingletonMeta):
 
     def get_tunnel_url(self, webhook_trigger: "WebhookTrigger") -> str | None:
         return self._get_tunnel_url(webhook_trigger.ngrok)
-
-    def get_localhost_tunnel_url(self, webhook_trigger: "WebhookTrigger") -> str | None:
-        return self._get_tunnel_url(webhook_trigger.localhost)
 
     def get_tunnel_url_for_trigger(self, webhook_trigger: "WebhookTrigger") -> str | None:
         """Provider-agnostic: resolves the active config via get_active_config()."""
@@ -283,21 +283,6 @@ class WebhookTriggerService(metaclass=SingletonMeta):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             url = self.get_tunnel_url(webhook_trigger)
-            if url:
-                return url
-            time.sleep(interval)
-        return None
-
-    def wait_for_localhost_tunnel_url(
-        self,
-        webhook_trigger: "WebhookTrigger",
-        timeout: float = 3.0,
-        interval: float = 0.1,
-    ) -> str | None:
-        """Poll Redis until the localhost tunnel URL is available or timeout is reached."""
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            url = self.get_localhost_tunnel_url(webhook_trigger)
             if url:
                 return url
             time.sleep(interval)
@@ -338,16 +323,6 @@ class WebhookTriggerService(metaclass=SingletonMeta):
         """
         if kind not in USER_SETTABLE_AUTH_KINDS:
             raise ValueError(f"kind='{kind}' auth is not user-settable via this endpoint.")
-
-        if (
-            kind in (WebhookTriggerAuthKind.TELEGRAM, WebhookTriggerAuthKind.TWILIO)
-            and trigger.provider_type in LOCAL_ONLY_PROVIDERS
-        ):
-            provider_name = "Telegram" if kind == WebhookTriggerAuthKind.TELEGRAM else "Twilio"
-            raise ValueError(
-                f"Localhost webhook provider is not reachable by {provider_name}. "
-                "Use ngrok or a publicly accessible provider."
-            )
 
         # all_objects: a trigger node in the recycle bin still holds its trigger.
         if (
@@ -412,3 +387,16 @@ class WebhookTriggerService(metaclass=SingletonMeta):
         )
         trigger._state.fields_cache.pop("auth", None)
         return auth
+
+    def sync_provider_config(self, trigger: WebhookTrigger, ngrok_data: dict | None = None) -> None:
+        """Make the trigger's config rows match its provider_type: exactly one, of that provider."""
+
+        if trigger.provider_type != ProviderType.NGROK:
+            NgrokWebhookConfig.objects.filter(trigger=trigger).delete()
+        if trigger.provider_type != ProviderType.DIRECT:
+            DirectWebhookConfig.objects.filter(trigger=trigger).delete()
+
+        if trigger.provider_type == ProviderType.NGROK and ngrok_data:
+            NgrokWebhookConfig.objects.update_or_create(trigger=trigger, defaults=ngrok_data)
+        if trigger.provider_type == ProviderType.DIRECT:
+            DirectWebhookConfig.objects.update_or_create(trigger=trigger)

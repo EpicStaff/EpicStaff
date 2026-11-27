@@ -495,7 +495,7 @@ class TwilioService(metaclass=SingletonMeta):
 
         try:
             channel = RealtimeChannel.enabled_objects.select_related(
-                "twilio__webhook_trigger__ngrok", "twilio__webhook_trigger__localhost"
+                "twilio__webhook_trigger__ngrok", "twilio__webhook_trigger__direct"
             ).get(token=token)
         except RealtimeChannel.DoesNotExist as e:
             logger.warning(

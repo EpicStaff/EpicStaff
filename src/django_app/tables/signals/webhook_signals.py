@@ -8,7 +8,7 @@ from loguru import logger
 from tables.models.graph_models import WebhookTriggerNode
 from tables.models.secret_models import Secret
 from tables.models.webhook_models import (
-    LocalhostWebhookConfig,
+    DirectWebhookConfig,
     NgrokWebhookConfig,
     RealtimeChannel,
     TwilioChannel,
@@ -32,14 +32,14 @@ def _re_register_webhooks(model_name: str, id_: int) -> None:
 
 
 @receiver(post_save, sender=NgrokWebhookConfig)
-@receiver(post_save, sender=LocalhostWebhookConfig)
+@receiver(post_save, sender=DirectWebhookConfig)
 def webhook_config_post_save_handler(sender, instance, **_):
     model_name, pk = sender.__name__, instance.pk
     transaction.on_commit(lambda: _re_register_webhooks(model_name, pk))
 
 
 @receiver(post_delete, sender=NgrokWebhookConfig)
-@receiver(post_delete, sender=LocalhostWebhookConfig)
+@receiver(post_delete, sender=DirectWebhookConfig)
 def webhook_config_post_delete_handler(sender, instance, **_):
     model_name, pk = sender.__name__, instance.pk
     transaction.on_commit(lambda: _re_register_webhooks(model_name, pk))

@@ -26,7 +26,6 @@ from tables.models.realtime_models import (
 )
 from tables.models.secret_models import Secret
 from tables.models.webhook_models import (
-    LOCAL_ONLY_PROVIDERS,
     RealtimeChannel,
     TwilioChannel,
     WebhookTrigger,
@@ -331,17 +330,6 @@ class TwilioChannelSerializer(serializers.ModelSerializer):
         attrs = super().validate(attrs)
 
         wt = attrs.get("webhook_trigger")
-        provider_type = wt.provider_type if wt else None
-
-        if provider_type and provider_type in LOCAL_ONLY_PROVIDERS:
-            raise serializers.ValidationError(
-                {
-                    "webhook_trigger": (
-                        "Localhost webhook provider is not reachable by Twilio. "
-                        "Use ngrok or a publicly accessible provider."
-                    )
-                }
-            )
 
         auth = getattr(wt, "auth", None) if wt else None
         if auth is not None and auth.kind not in (WebhookTriggerAuthKind.TWILIO,):

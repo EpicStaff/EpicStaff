@@ -229,11 +229,7 @@ class World:
                 auth_token_secret=self.secret(),
             )
         else:
-            self.make(
-                "tables.LocalhostWebhookConfig",
-                name=self.name("localhost"),
-                trigger=trigger,
-            )
+            self.make("tables.DirectWebhookConfig", trigger=trigger)
         return trigger
 
     def flow(self, *, subflow=None, copies: int = 1):

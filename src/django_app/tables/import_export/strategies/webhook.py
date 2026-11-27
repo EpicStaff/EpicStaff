@@ -38,6 +38,8 @@ class WebhookTriggerStrategy(EntityImportExportStrategy):
         return Q(org_id=org_id)
 
     def create_entity(self, data: dict, id_mapper: IDMapper, **kwargs) -> Any:
+        from tables.services.webhook_trigger_service import WebhookTriggerService
+
         org_id = kwargs.get("org_id")
         # find_existing already reused this org's trigger under the path or its
         # org-suffixed rename, so a path that is still taken belongs to another
@@ -45,7 +47,10 @@ class WebhookTriggerStrategy(EntityImportExportStrategy):
         data = {**data, "path": find_available_path(data.get("path"), org_id)}
         serializer = self.serializer_class(data=data)
         serializer.is_valid(raise_exception=True)
-        return serializer.save(org_id=org_id, created_by=resolve_author(kwargs.get("user")))
+
+        trigger = serializer.save(org_id=org_id, created_by=resolve_author(kwargs.get("user")))
+        WebhookTriggerService().sync_provider_config(trigger)
+        return trigger
 
     def find_existing(
         self, data: dict, id_mapper: IDMapper, org_id: int | None = None

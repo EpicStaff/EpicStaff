@@ -152,16 +152,14 @@ class TestTelegramTriggerViewSet:
         HTTPS URL and can never reach a localhost tunnel. Mirrors
         TwilioChannelSerializer.validate() rejecting localhost for Twilio.
         """
-        from tables.models.webhook_models import LocalhostWebhookConfig, ProviderType
+        from tables.models.webhook_models import DirectWebhookConfig, ProviderType
 
         trigger = WebhookTrigger.objects.create(
             path="tg-create-localhost",
-            provider_type=ProviderType.LOCALHOST,
+            provider_type=ProviderType.DIRECT,
             org=default_org,
         )
-        LocalhostWebhookConfig.objects.create(
-            trigger=trigger, name="tg-localhost", domain="localhost:8009"
-        )
+        DirectWebhookConfig.objects.create(trigger=trigger)
 
         url = reverse("telegramtriggernode-list")
         data = {
@@ -248,16 +246,14 @@ class TestTelegramTriggerServiceLocalhostGuard:
 
     def test_register_telegram_trigger_rejects_localhost_provider(self, default_org):
         from tables.exceptions import RegisterTelegramTriggerError
-        from tables.models.webhook_models import LocalhostWebhookConfig, ProviderType
+        from tables.models.webhook_models import DirectWebhookConfig, ProviderType
 
         trigger = WebhookTrigger.objects.create(
             path="tg-localhost-reject",
-            provider_type=ProviderType.LOCALHOST,
+            provider_type=ProviderType.DIRECT,
             org=default_org,
         )
-        LocalhostWebhookConfig.objects.create(
-            trigger=trigger, name="tg-localhost", domain="localhost:8009"
-        )
+        DirectWebhookConfig.objects.create(trigger=trigger)
         secret = secret_service.create(
             text="123456:fake", org=default_org, name="tg-localhost-reject-key"
         )
@@ -564,7 +560,7 @@ class TestTelegramTriggerNodeWebhookInfo:
         self, auth_client, default_org, tunnel_url, telegram_api
     ):
         node = _make_node(
-            default_org, provider_type=ProviderType.LOCALHOST, telegram_secret_token=None
+            default_org, provider_type=ProviderType.DIRECT, telegram_secret_token=None
         )
         registered_url = f"{TUNNEL_URL}/webhooks/tg-info-path/"
         telegram_api.return_value = _telegram_response(
@@ -616,7 +612,7 @@ class TestTelegramTriggerNodeWebhookInfo:
             # Telegram auth cannot be set on a localhost trigger at all.
             (
                 "localhost_provider",
-                {"provider_type": ProviderType.LOCALHOST, "telegram_secret_token": None},
+                {"provider_type": ProviderType.DIRECT, "telegram_secret_token": None},
             ),
         ],
     )

@@ -10,7 +10,7 @@ from django.urls import reverse
 from agents.models import AgentDefinition
 
 from tables.models.webhook_models import (
-    LocalhostWebhookConfig,
+    DirectWebhookConfig,
     NgrokWebhookConfig,
     ProviderType,
     RealtimeChannel,
@@ -115,13 +115,9 @@ def _make_realtime_agent_definition(org):
 
 def _make_webhook_trigger_with_localhost(org, path="test-localhost"):
     trigger = WebhookTrigger.objects.create(
-        path=path, provider_type=ProviderType.LOCALHOST, org=org
+        path=path, provider_type=ProviderType.DIRECT, org=org
     )
-    LocalhostWebhookConfig.objects.create(
-        trigger=trigger,
-        name="test-localhost",
-        domain="localhost:8000",
-    )
+    DirectWebhookConfig.objects.create(trigger=trigger)
     return trigger
 
 
