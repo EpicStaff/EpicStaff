@@ -846,9 +846,20 @@ def test_check_reports_an_image_that_does_not_match_the_index(listed, market_key
     assert capsys.readouterr().out.splitlines() == ["invalid", f"{path}: {problem}"]
 
 
-def test_check_reports_an_image_that_breaks_a_format_rule_even_when_the_index_lists_its_hash(listed, market_key, capsys):
+@pytest.mark.parametrize(
+    ("scripted", "problem"),
+    [
+        (b'<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>', "has an event handler attribute (onload)"),
+        (
+            b'<svg xmlns="http://www.w3.org/2000/svg" xmlns:h="http://www.w3.org/1999/xhtml"><rect/>'
+            b'<h:iframe srcdoc="&lt;script&gt;parent.document.title=1&lt;/script&gt;"/></svg>',
+            "contains an element outside the SVG namespace (<iframe>)",
+        ),
+    ],
+    ids=["event handler", "XHTML iframe with srcdoc"],
+)
+def test_check_reports_an_image_that_breaks_a_format_rule_even_when_the_index_lists_its_hash(listed, market_key, scripted, problem, capsys):
     # Written by hand or by another tool: the hash matches, so only the format rule can tell.
-    scripted = b'<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>'
     path = f"packages/weather/media/{_sha256(scripted)}.svg"
     (listed / "packages" / "weather" / "media").mkdir()
     (listed / path).write_bytes(scripted)
@@ -863,9 +874,7 @@ def test_check_reports_an_image_that_breaks_a_format_rule_even_when_the_index_li
 
     assert main(["market", "check", str(listed)]) == 1
 
-    lines = capsys.readouterr().out.splitlines()
-    assert lines[0] == "invalid"
-    assert lines[1].startswith(f"{path}: ") and "onload" in lines[1]
+    assert capsys.readouterr().out.splitlines() == ["invalid", f"{path}: {problem}"]
 
 
 def test_check_refuses_an_image_reference_epicstaff_would_drop(listed, market_key, capsys):

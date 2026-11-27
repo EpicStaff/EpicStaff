@@ -70,6 +70,36 @@ def test_an_svg_icon_that_is_not_inert_is_refused(svg, problem):
     assert found is not None and problem in found
 
 
+SVG_WITH_XHTML = b'<svg xmlns="http://www.w3.org/2000/svg" xmlns:h="http://www.w3.org/1999/xhtml"><rect/>'
+
+
+# A market icon opened as a document (its own URL in a tab) must not run script or reach out.
+@pytest.mark.parametrize(
+    ("svg", "problem"),
+    [
+        (
+            SVG_WITH_XHTML + b'<h:iframe srcdoc="&lt;script&gt;parent.document.title=1&lt;/script&gt;"/></svg>',
+            "contains an element outside the SVG namespace (<iframe>)",
+        ),
+        (SVG_WITH_XHTML + b'<h:img srcset="https://example.com/a.png"/></svg>', "contains an element outside the SVG namespace (<img>)"),
+        (
+            SVG_WITH_XHTML + b'<h:meta http-equiv="refresh" content="0;url=https://example.com/"/></svg>',
+            "contains an element outside the SVG namespace (<meta>)",
+        ),
+        (b'<svg xmlns="http://www.w3.org/2000/svg"><iframe/></svg>', "contains an unknown SVG element (<iframe>)"),
+        (b'<svg xmlns="http://www.w3.org/2000/svg"><rect srcdoc="x"/></svg>', "has a srcdoc attribute"),
+        (b'<svg xmlns="http://www.w3.org/2000/svg"><g xml:base="https://example.com/"/></svg>', "has an xml:base attribute"),
+        (
+            b'<svg xmlns="http://www.w3.org/2000/svg"><style>rect{fill:-webkit-image-set("https://example.com/a.png")}</style></svg>',
+            "has a style that references an outside resource",
+        ),
+    ],
+    ids=["XHTML iframe srcdoc", "XHTML img srcset", "XHTML meta refresh", "unknown SVG element", "srcdoc", "xml:base", "image-set"],
+)
+def test_an_svg_icon_with_html_or_a_loading_attribute_or_function_is_refused(svg, problem):
+    assert media_problem("icon", _reference("icon.svg", svg), svg) == problem
+
+
 @pytest.mark.parametrize(
     ("reference_changes", "problem"),
     [

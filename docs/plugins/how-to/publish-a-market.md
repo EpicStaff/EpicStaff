@@ -114,7 +114,7 @@ index's signature covers the image too:
 
 | Image | Format | At most |
 |---|---|---|
-| `--icon` | PNG, or an SVG with no script, event handler, outside reference, animation or DOCTYPE | 64 KiB |
+| `--icon` | PNG, or an SVG of SVG elements only, with no script, event handler, outside reference, animation or DOCTYPE | 64 KiB |
 | `--screenshot`, up to 10 | PNG, JPEG or WebP; the first bytes must match the extension | 1 MiB each |
 
 Write the description and the data disclosure for the people who will read them in the Store,

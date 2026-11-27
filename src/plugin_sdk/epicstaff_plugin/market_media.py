@@ -43,8 +43,8 @@ def media_problem(kind: MediaKind, reference: MediaReference, data: bytes) -> st
     Checked in this order, so a download that was cut short or swapped is reported as such
     before its format is looked at: the extension is one `kind` allows, `data` is exactly
     `reference.size` bytes and within the kind's cap, its SHA-256 is `reference.sha256`, and its
-    first bytes are those of the format the extension names. An SVG must also be inert: no
-    script, event handler, outside reference, animation or DOCTYPE. The message reads after the
+    first bytes are those of the format the extension names. An SVG must also be inert: SVG
+    elements only, no script, event handler, outside reference, animation or DOCTYPE. The message reads after the
     image's path ("is not a PNG image").
     """
     rules = MEDIA_KINDS[kind]

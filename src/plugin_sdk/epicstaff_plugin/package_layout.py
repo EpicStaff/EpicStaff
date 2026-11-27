@@ -154,6 +154,43 @@ _CSS_ANIMATION = re.compile(
 _SVG_ANIMATION_ELEMENTS = frozenset(
     {"animate", "animatecolor", "animatemotion", "animatetransform", "discard", "set"}
 )
+# The SVG 2 elements an icon may hold, by their exact (case-sensitive) name in the SVG namespace.
+# Any other element is refused: an element of another namespace, such as an XHTML <iframe
+# srcdoc>, <img srcset> or <meta http-equiv=refresh>, runs script or loads a page or image when
+# the file is opened as a document. <script>, <foreignObject> and the animation elements are
+# refused before this list is read, with their own messages.
+_SVG_ELEMENTS = frozenset(
+    {
+        "a", "circle", "clipPath", "defs", "desc", "ellipse", "feBlend", "feColorMatrix",
+        "feComponentTransfer", "feComposite", "feConvolveMatrix", "feDiffuseLighting",
+        "feDisplacementMap", "feDistantLight", "feDropShadow", "feFlood", "feFuncA", "feFuncB",
+        "feFuncG", "feFuncR", "feGaussianBlur", "feImage", "feMerge", "feMergeNode",
+        "feMorphology", "feOffset", "fePointLight", "feSpecularLighting", "feSpotLight", "feTile",
+        "feTurbulence", "filter", "g", "image", "line", "linearGradient", "marker", "mask",
+        "metadata", "mpath", "path", "pattern", "polygon", "polyline", "radialGradient", "rect",
+        "stop", "style", "svg", "switch", "symbol", "text", "textPath", "title", "tspan", "use",
+        "view",
+    }
+)  # fmt: skip
+_XML_NAMESPACE = "http://www.w3.org/XML/1998/namespace"
+# Attributes that name or hold a document, page or image to load, refused whatever their value.
+# Keyed by the attribute's local name in lower case (`xml:base` by its namespace).
+_LOADING_ATTRIBUTE_PROBLEMS = MappingProxyType(
+    {
+        "srcdoc": "has a srcdoc attribute",
+        "srcset": "has a srcset attribute",
+        "data": "has a data attribute",
+        "poster": "has a poster attribute",
+        "action": "has an action attribute",
+        "formaction": "has a formaction attribute",
+        "ping": "has a ping attribute",
+    }
+)
+_XML_BASE = f"{{{_XML_NAMESPACE}}}base"
+_XML_BASE_PROBLEM = "has an xml:base attribute"
+# CSS functions that load a resource without `url(`: `image-set("https://…" 1x)` (also matching
+# the prefixed `-webkit-image-set(`) and `src("https://…")`.
+_CSS_LOADING_FUNCTIONS = ("image-set(", "src(")
 # A <use> draws a copy of its target, so a chain of them multiplies what one file draws.
 MAX_SVG_USE_ELEMENTS = 32
 # Errors zipfile raises for a damaged, encrypted or oddly compressed archive.
@@ -626,8 +663,9 @@ def _migration_set_problems(sizes: Mapping[str, int]) -> list[Problem]:
 def icon_problem(path: str, data: bytes, max_bytes: int) -> str | None:
     """Return why an icon may not be used, or None.
 
-    An SVG must be inert when rendered and still: no script, no outside reference, no SMIL or
-    CSS animation or transition, at most `MAX_SVG_USE_ELEMENTS` `<use>` elements and none
+    An SVG must be inert when rendered and still: only SVG elements, no script, no outside
+    reference or attribute that loads a document or image, no SMIL or CSS animation or
+    transition, at most `MAX_SVG_USE_ELEMENTS` `<use>` elements and none
     whose target is or holds a `<use>`. `path` is the plugin's icon or a menu icon; its
     extension (`.png` or `.svg`, which the manifest guarantees) says which format `data` must
     be.
@@ -672,9 +710,17 @@ def _svg_problem(data: bytes) -> str | None:
             return f"contains a <{_local_name(element.tag)}> element"
         if tag in _SVG_ANIMATION_ELEMENTS:
             return f"contains an animation element (<{_local_name(element.tag)}>)"
+        namespace, _, local_name = element.tag.rpartition("}")
+        if namespace != f"{{{_SVG_NAMESPACE}":
+            return f"contains an element outside the SVG namespace (<{local_name}>)"
+        if local_name not in _SVG_ELEMENTS:
+            return f"contains an unknown SVG element (<{local_name}>)"
         if tag == "style":
-            # All of the element's text, also the text after a child element.
-            css = "".join(element.itertext())
+            # A browser reads only a style's own text, so a child element could split a word
+            # this check reads (`ur<desc>z</desc>l(`) and the browser would join it again.
+            if len(element):
+                return "has a style with a child element"
+            css = element.text or ""
             if _references_outside(css):
                 return "has a style that references an outside resource"
             if _animates(css):
@@ -687,6 +733,10 @@ def _svg_problem(data: bytes) -> str | None:
                 return f"has an event handler attribute ({_local_name(attribute)})"
             if name in ("href", "src") and not value.strip().startswith("#"):
                 return f"references an outside resource ({_local_name(attribute)})"
+            if problem := _LOADING_ATTRIBUTE_PROBLEMS.get(name):
+                return problem
+            if attribute == _XML_BASE:
+                return _XML_BASE_PROBLEM
             if _references_outside(value):
                 return f"references an outside resource ({_local_name(attribute)})"
             if name == "style" and _animates(value):
@@ -744,7 +794,7 @@ def _decoded_css_escape(match: re.Match[str]) -> str:
 
 def _references_outside(css: str) -> bool:
     css = _decoded_css(css)
-    if "@import" in css:
+    if "@import" in css or any(function in css for function in _CSS_LOADING_FUNCTIONS):
         return True
     return any(not target.startswith("#") for target in _CSS_URL.findall(css))
 

@@ -213,8 +213,8 @@ changed is a different hash.
 
 The extension is lower case, and says what the file must be: its first bytes must be those of a
 PNG, a JPEG or a WebP image. An SVG is accepted for the icon only, and must be inert, as a
-package icon must: no script, no event handler, no reference outside the file, no animation and
-no DOCTYPE ([Manifest](manifest.md)). GIF, AVIF and SVG screenshots are refused.
+package icon must: only SVG elements, no script, no event handler, no reference outside the file,
+no animation and no DOCTYPE ([Manifest](manifest.md)). GIF, AVIF and SVG screenshots are refused.
 
 A reference that breaks one of these rules (a `.gif` screenshot, a `size` over the cap, a bare
 path instead of a reference, a caption on two lines) is left out by EpicStaff, and the plugin is

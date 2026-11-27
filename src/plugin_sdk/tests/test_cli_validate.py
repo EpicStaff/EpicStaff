@@ -289,7 +289,6 @@ UNSTABLE_OR_EXPANDING_SVGS = [
     ("comment before the colon", _svg(b"<style>path{animation/**/:grow 1s}</style>" + SVG_PATH), STYLE_ANIMATION),
     ("CDATA style", _svg(b"<style><![CDATA[path{transition:d 1s}]]></style>" + SVG_PATH), STYLE_ANIMATION),
     ("animation in a CSS comment", _svg(b"<style>/* animation: none */path{fill:red}</style>" + SVG_PATH), STYLE_ANIMATION),
-    ("style text after a child element", _svg(b"<style>path{fill:red}<b/>path{animation:grow 1s}</style>" + SVG_PATH), STYLE_ANIMATION),
     ("animation in a style attribute", _svg(b'<path style="animation:grow 1s" d="M0 0h1"/>'), STYLE_ATTRIBUTE_ANIMATION),
     ("transition in a style attribute", _svg(b'<path style="fill:red; transition: d 1s" d="M0 0h1"/>'), STYLE_ATTRIBUTE_ANIMATION),
     ("33 use elements", _svg(_uses_of_the_path(33)), "has more than 32 <use> elements"),
@@ -316,15 +315,89 @@ def test_an_svg_icon_that_animates_or_chains_use_elements_fails(tmp_path, capsys
     ("svg", "problem"),
     [
         (_svg(b'<rect style="fill: u\\72l(https://example.com/x)"/>'), "references an outside resource (style)"),
-        (_svg(b"<style>rect{}<b/>@import url(https://example.com/x.css);</style>"), "has a style that references an outside resource"),
+        (_svg(b'<style>rect{fill:src("https://example.com/a.png")}</style><rect/>'), "has a style that references an outside resource"),
+        (_svg(b'<rect style="fill:SR\\43(&quot;https://example.com/a.png&quot;)"/>'), "references an outside resource (style)"),
     ],
-    ids=["escaped url function", "import after a child element of a style"],
+    ids=["escaped url function", "src function", "escaped src function in a style attribute"],
 )
 def test_an_outside_reference_hidden_from_a_plain_reading_of_the_css_fails(tmp_path, capsys, icon_path, svg, problem):
     package = write_archive(tmp_path / "weather.esplugin", {**menu_files({"icons/overview.svg": MENU_ICON_SVG}), icon_path: svg})
 
     assert main(["validate", str(package)]) == 1
     assert capsys.readouterr().out.splitlines() == [f"package.{icon_path}: {problem}"]
+
+
+XHTML = b' xmlns:h="http://www.w3.org/1999/xhtml"'
+STYLE_OUTSIDE = "has a style that references an outside resource"
+STYLE_CHILD = "has a style with a child element"
+
+
+def _xhtml_svg(body: bytes) -> bytes:
+    return SVG_START.replace(b">", XHTML + b">", 1) + body + b"</svg>"
+
+
+# Each of these runs script or reaches outside the file when the SVG is opened as a document
+# (a browser does that for a top-level image/svg+xml response). The plugin documentation and
+# the market's own port of this rule quote these messages; a change here is a change there.
+ACTIVE_OR_LOADING_SVGS = [
+    ("XHTML iframe with srcdoc", _xhtml_svg(b'<rect/><h:iframe srcdoc="&lt;script&gt;parent.document.title=1&lt;/script&gt;"/>'), "contains an element outside the SVG namespace (<iframe>)"),
+    ("XHTML img with srcset", _xhtml_svg(b'<h:img srcset="https://example.com/a.png"/>'), "contains an element outside the SVG namespace (<img>)"),
+    ("XHTML meta refresh", _xhtml_svg(b'<h:meta http-equiv="refresh" content="0;url=https://example.com/"/>'), "contains an element outside the SVG namespace (<meta>)"),
+    ("XHTML style", _xhtml_svg(b"<h:style>rect{fill:red}</h:style>"), "contains an element outside the SVG namespace (<style>)"),
+    ("element in no namespace", _svg(b'<rect xmlns=""/>'), "contains an element outside the SVG namespace (<rect>)"),
+    ("root in no namespace", b"<svg><rect/></svg>", "contains an element outside the SVG namespace (<svg>)"),
+    ("iframe in the SVG namespace", _svg(b'<iframe srcdoc="x"/>'), "contains an unknown SVG element (<iframe>)"),
+    ("SVG element in the wrong case", _svg(b'<clippath id="c"><rect/></clippath>'), "contains an unknown SVG element (<clippath>)"),
+    ("srcdoc", _svg(b'<rect srcdoc="&lt;script&gt;alert(1)&lt;/script&gt;"/>'), "has a srcdoc attribute"),
+    ("srcset", _svg(b'<image href="#p" srcset="https://example.com/a.png 1x"/>'), "has a srcset attribute"),
+    ("srcset in upper case", _svg(b'<image href="#p" SRCSET="https://example.com/a.png"/>'), "has a srcset attribute"),
+    ("data", _svg(b'<rect data="https://example.com/page"/>'), "has a data attribute"),
+    ("poster", _svg(b'<rect poster="https://example.com/a.png"/>'), "has a poster attribute"),
+    ("action", _svg(b'<rect action="https://example.com/form"/>'), "has an action attribute"),
+    ("formaction", _svg(b'<rect formaction="https://example.com/form"/>'), "has a formaction attribute"),
+    ("ping", _svg(b'<a href="#p" ping="https://example.com/ping"><rect/></a>'), "has a ping attribute"),
+    ("xml:base", _svg(b'<g xml:base="https://example.com/"><use href="#p"/></g>' + SVG_PATH), "has an xml:base attribute"),
+    ("image-set in a style element", _svg(b'<style>rect{fill:image-set("https://example.com/a.png" 1x)}</style><rect/>'), STYLE_OUTSIDE),
+    ("prefixed image-set in a style element", _svg(b"<style>rect{fill:-webkit-image-set('https://example.com/a.png' 1x)}</style><rect/>"), STYLE_OUTSIDE),
+    ("escaped image-set in a style element", _svg(b'<style>rect{fill:IM\\61GE-SET("https://example.com/a.png")}</style><rect/>'), STYLE_OUTSIDE),
+    ("url split by a child element", b'<svg xmlns="http://www.w3.org/2000/svg"><style>svg{background:ur<desc>z</desc>l(https://evil.example/p)}</style></svg>', STYLE_CHILD),
+    ("@import split by a child element", b'<svg xmlns="http://www.w3.org/2000/svg"><style>@imp<desc>z</desc>ort "https://evil.example/x.css";</style></svg>', STYLE_CHILD),
+    (
+        "animation split by child elements",
+        b'<svg xmlns="http://www.w3.org/2000/svg"><style>@keyfr<desc>z</desc>ames k{to{opacity:0}} rect{anim<title>z</title>ation:k 1s infinite}</style><rect width="9" height="9"/></svg>',
+        STYLE_CHILD,
+    ),
+    ("still style text after a child element", _svg(b"<style>path{fill:red}<b/>path{fill:blue}</style>" + SVG_PATH), STYLE_CHILD),
+    ("image-set in a style attribute", _svg(b'<rect style="fill:image-set(&quot;https://example.com/a.png&quot; 1x)"/>'), "references an outside resource (style)"),
+]
+
+
+@pytest.mark.parametrize("icon_path", ["icon.svg", "icons/overview.svg"], ids=["plugin icon", "menu icon"])
+@pytest.mark.parametrize(("svg", "problem"), [pytest.param(svg, problem, id=name) for name, svg, problem in ACTIVE_OR_LOADING_SVGS])
+def test_an_svg_icon_with_a_foreign_element_or_a_loading_attribute_or_function_fails(tmp_path, capsys, icon_path, svg, problem):
+    package = write_archive(tmp_path / "weather.esplugin", {**menu_files({"icons/overview.svg": MENU_ICON_SVG}), icon_path: svg})
+
+    assert main(["validate", str(package)]) == 1
+    assert capsys.readouterr().out.splitlines() == [f"package.{icon_path}: {problem}"]
+
+
+@pytest.mark.parametrize("icon_path", ["icon.svg", "icons/overview.svg"], ids=["plugin icon", "menu icon"])
+@pytest.mark.parametrize(
+    "svg",
+    [
+        _svg(
+            b'<title>Weather</title><desc>A sun</desc><metadata/><defs><linearGradient id="l"><stop offset="0"/></linearGradient>'
+            b'<clipPath id="c"><rect width="9" height="9"/></clipPath><filter id="f"><feGaussianBlur stdDeviation="1"/></filter></defs>'
+            b'<a href="#p"><path id="p" d="M0 0h1" fill="url(#l)" clip-path="url(#c)" filter="url(#f)"/></a><text><tspan>Hi</tspan></text>'
+        ),
+        b'<svg xmlns="http://www.w3.org/2000/svg" xml:space="preserve" xml:lang="en"><rect data-name="box"/></svg>',
+    ],
+    ids=["gradient, clip path, filter, link and text", "xml:space, xml:lang and a data-* attribute"],
+)
+def test_an_svg_icon_of_common_svg_elements_and_attributes_passes(tmp_path, icon_path, svg):
+    package = write_archive(tmp_path / "weather.esplugin", {**menu_files({"icons/overview.svg": MENU_ICON_SVG}), icon_path: svg})
+
+    assert main(["validate", str(package)]) == 0
 
 
 @pytest.mark.parametrize("icon_path", ["icon.svg", "icons/overview.svg"], ids=["plugin icon", "menu icon"])

@@ -394,10 +394,18 @@ refused when the node installs the backend, naming the wheel and the platform.
 
 `icon.png` must be a PNG image. `icon.svg` must be UTF-8 XML with an `<svg>` root, inert and still:
 
+- Only SVG elements: every element is in the SVG namespace (`http://www.w3.org/2000/svg`) and is one SVG 2
+  defines, by its exact name (`clipPath`, not `clippath`): `a`, `circle`, `clipPath`, `defs`, `desc`, `ellipse`, the
+  filter primitives (`fe…`), `filter`, `g`, `image`, `line`, `linearGradient`, `marker`, `mask`, `metadata`, `mpath`,
+  `path`, `pattern`, `polygon`, `polyline`, `radialGradient`, `rect`, `stop`, `style`, `svg`, `switch`, `symbol`,
+  `text`, `textPath`, `title`, `tspan`, `use`, `view`. An XHTML `<iframe>`, `<img>` or `<meta>` runs script or loads
+  a page when the file is opened on its own, and editor data such as Inkscape's `<sodipodi:namedview>` or the RDF in
+  `<metadata>` is refused too: export a plain SVG.
 - No `<script>` or `<foreignObject>` element, and no event-handler attribute (`onload`, `onclick`, …).
 - No DOCTYPE or entity declaration, and no stylesheet processing instruction.
-- No reference outside the file: an `href` or `src` that is not `#…`, a CSS `url(…)` that is not `url(#…)`, or
-  `@import`.
+- No reference outside the file: an `href` or `src` that is not `#…`, a CSS `url(…)` that is not `url(#…)`,
+  `image-set(…)`, `-webkit-image-set(…)` or `src(…)`, or `@import`; and no attribute that names or holds a document, page or
+  image, whatever its value: `srcdoc`, `srcset`, `data`, `poster`, `action`, `formaction`, `ping` or `xml:base`.
 - No animation: no SMIL animation element (`<animate>`, `<set>`, `<animateTransform>`, `<animateMotion>`,
   `<animateColor>`, `<discard>`), and no CSS animation or transition in a `<style>` element or a `style` attribute:
   no `@keyframes` rule and no `animation`, `animation-*`, `transition` or `transition-*` property, with or without a
@@ -406,8 +414,9 @@ refused when the node installs the backend, naming the wheel and the platform.
 - At most 32 `<use>` elements, and none whose target is a `<use>` or holds one, so that `<use>` elements cannot copy
   each other in a chain. A `<use>` refers only to an element of the same file (`#<id>`), like every reference.
 
-These checks read CSS the way a browser does: escapes are decoded first (`u\72l(` is `url(`), every piece of text in
-a `<style>` element counts, and a comment between a property and its colon does not hide it. They read text, not
+These checks read CSS the way a browser does: escapes are decoded first (`u\72l(` is `url(`), and a comment between
+a property and its colon does not hide it. A `<style>` element holds text only: one with a child element is refused,
+since a browser skips the child and joins the text around it. They read text, not
 CSS rules, so these words are refused anywhere in an icon's CSS, in a comment or a string too: `@keyframes`, and
 `animation` or `transition` (or one of their `-*` properties) followed by a colon or a comment.
 
@@ -426,10 +435,14 @@ Problems with the icon are located at `package.icon.svg` or `package.icon.png`, 
 | `is not UTF-8`, `declares an encoding other than UTF-8` | An SVG in another encoding |
 | `must not contain a DOCTYPE or entity declaration`, `must not reference a stylesheet` | A DOCTYPE, an entity declaration or an `<?xml-stylesheet?>` instruction |
 | `is not well-formed XML (<parser error>)`, `does not have an <svg> root element` | Not an SVG document |
+| `contains an element outside the SVG namespace (<name>)` | An element of another namespace (XHTML, an editor's) or of none |
+| `contains an unknown SVG element (<name>)` | An element in the SVG namespace that SVG 2 does not define, or in the wrong case |
 | `contains a <script> element`, `contains a <foreignObject> element` | Script or HTML in the SVG |
 | `has an event handler attribute (<name>)` | An `on…` attribute |
 | `references an outside resource (<attribute>)`, `has a style that references an outside resource` | A reference outside the file, in an attribute or in a `<style>` element |
+| `has a srcdoc attribute`, `has a srcset attribute`, `has a data attribute`, `has a poster attribute`, `has an action attribute`, `has a formaction attribute`, `has a ping attribute`, `has an xml:base attribute` | An attribute that names or holds a document, page or image |
 | `contains an animation element (<name>)` | A SMIL animation element |
+| `has a style with a child element` | A `<style>` element that holds an element, not only text |
 | `has a style with a CSS animation or transition`, `has a CSS animation or transition (style)` | A CSS animation or transition in a `<style>` element or in a `style` attribute |
 | `has more than 32 <use> elements` | Too many `<use>` elements |
 | `has a <use> element whose target is or contains a <use> element` | A chain of `<use>` elements |
