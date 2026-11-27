@@ -7,7 +7,7 @@ Each one is capped at half the machine, so neither can starve the other or the h
 |---|---|---|
 | Deployed | on every push to `developer` | by hand: Actions → Deploy on self-hosted → server `test3` |
 | URL | `http://82.192.91.87` | `http://82.192.91.87:8080` |
-| Ports (HTTP / HTTPS / webhook) | 80 / 443 / 8009 | 8080 / 8443 / 8010 |
+| Ports (HTTP / HTTPS) | 80 / 443 | 8080 / 8443 |
 | Checkout | `/srv/epicstaff/developer` | `/srv/epicstaff/branch` |
 | Containers and external volumes | `dev_*` | `branch_*` |
 | Compose project | `epicstaff-dev` | `epicstaff-branch` |

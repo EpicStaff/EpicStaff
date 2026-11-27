@@ -315,7 +315,8 @@ start while one of them is missing. Also either set `NGINX_SSL_MODE=off` or prov
 certificates (see [setup/ssl.md](setup/ssl.md)).
 
 For a public deployment, also set the host-facing values in `src/.env` by hand —
-`NGINX_SERVER_NAME` (the public domain), `DJANGO_FRONTEND_BASE_URL`, `DJANGO_ALLOWED_HOSTS`
+`NGINX_SERVER_NAME` (the public domain), `DJANGO_FRONTEND_BASE_URL`, `WEBHOOK_PUBLIC_BASE_URL`
+(the address outside services call webhooks on, normally the same one), `DJANGO_ALLOWED_HOSTS`
 (default `*`), `NGINX_SSL_MODE` together with `DJANGO_REFRESH_COOKIE_SECURE=true` for HTTPS
 (see [setup/ssl.md](setup/ssl.md)), `DJANGO_CORS_ALLOWED_ORIGINS` only when the frontend and
 API are on different origins (see [setup/cors.md](setup/cors.md)), and the SMTP values

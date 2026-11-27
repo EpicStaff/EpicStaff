@@ -15,7 +15,7 @@ NgrokWebhookConfig (model): Defines custom Ngrok tunnel settings including name,
 
 
 
-WebhookTrigger / WebhookTriggerNode (models): These link a Graph to the trigger. `WebhookTrigger` itself only has `path` and `provider_type`; the actual tunnel config lives on a separate row pointing back at it -- `NgrokWebhookConfig.trigger` (reverse accessor `trigger.ngrok`) or `LocalhostWebhookConfig.trigger` (reverse accessor `trigger.localhost`), selected by `provider_type`.
+WebhookTrigger / WebhookTriggerNode (models): These link a Graph to the trigger. `WebhookTrigger` itself only has `path` and `provider_type`; the provider's config lives on a separate row pointing back at it -- `NgrokWebhookConfig.trigger` (reverse accessor `trigger.ngrok`) or `DirectWebhookConfig.trigger` (reverse accessor `trigger.direct`), selected by `provider_type`. `DirectWebhookConfig` has no settings of its own: the row only marks the trigger as served on this server's own address, and `WebhookTriggerService.sync_provider_config` creates and removes it so that a trigger always has exactly the row of its provider.
 
 API ViewSets: Exposes CRUD endpoints to manage configurations and triggers (e.g., NgrokWebhookConfigViewSet and /api/webhook-trigger-nodes/).
 
@@ -36,7 +36,11 @@ Endpoints:
 
 Public route: `@router.post("/webhooks/{custom_path:path}")` (`webhook_routes.handle_webhook`). `{custom_path}` is `WebhookTrigger.path` -- an opaque, intentionally-unguessable string routing key (like a Stripe/GitHub webhook URL) -- **not** a numeric trigger or node ID.
 
-Tunnel URL lookup: there is no HTTP endpoint for this. Django reads the live public URL directly out of Redis -- `WebhookTriggerService._get_tunnel_url(config)` does `redis_client.hget(TUNNEL_URLS_HASH_KEY, config.get_redis_key())` against the hash the `webhook` FastAPI service writes to whenever a tunnel comes up. `get_tunnel_url`/`get_localhost_tunnel_url`/`get_tunnel_url_for_trigger` are thin wrappers around it (provider-specific or provider-agnostic via `WebhookTrigger.get_active_config()`), and `wait_for_tunnel_url`/`wait_for_localhost_tunnel_url` poll it with a timeout right after a trigger is created.
+Public URL lookup: there is no HTTP endpoint for this, and the answer depends on the provider. For an ngrok config Django reads the live public URL out of Redis -- `WebhookTriggerService._get_tunnel_url(config)` does `redis_client.hget(TUNNEL_URLS_HASH_KEY, config.get_redis_key())` against the hash the `webhook` FastAPI service writes to whenever a tunnel comes up; `wait_for_tunnel_url` polls it with a timeout right after a trigger is created. For a direct config the same method returns `settings.WEBHOOK_PUBLIC_BASE_URL` and reads nothing from Redis, so the address is known at once. `get_tunnel_url_for_trigger` is the provider-agnostic wrapper (via `WebhookTrigger.get_active_config()`).
+
+`WEBHOOK_PUBLIC_BASE_URL`: the address of this EpicStaff server as outside services reach it -- scheme, host and, if not the default, port; no path. Only Django reads it, and Django refuses to start on a malformed value. It must be the address nginx answers on: the `webhook` container publishes no port on the host, and `/webhooks/` and `/voice/` exist only in nginx. Twilio's request signature is checked against this exact address, so it must be the one Twilio is given, not an alias of it.
+
+Telegram and Twilio on a direct trigger: both are refused unless `WEBHOOK_PUBLIC_BASE_URL` is a public https address (`tables/services/webhook_reachability.py`). Telegram only delivers to https, and a Twilio call's media stream is always opened as `wss://` on the same host. The check reads the address as text -- https scheme, not `localhost`, not a private or loopback IP, not a single-label or internal name -- and makes no DNS lookup. A plain webhook node has no such requirement, and an ngrok trigger always passes. A Telegram node on a refused trigger reports the registration blocker `public_url_not_https`.
 
 Core Logic: When a POST request hits `/webhooks/{custom_path}/`, the `webhook` FastAPI service has **no database access at all** -- there are no Django/DB imports anywhere in it. Routing and auth are resolved purely in-memory / via Redis, and Django only gets involved after the fact:
 
@@ -85,15 +89,16 @@ WebhookTrigger
 - **Methods**: `GET`, `POST`, `PUT`, `PATCH`, `DELETE`
 
 Represents the logical webhook entry, including its path and its associated
-tunnel configuration. Served by `WebhookTriggerNestedSerializer`; exactly one
-of `ngrok_config` / `localhost_config` may be set, matching `provider_type`.
+tunnel configuration. Served by `WebhookTriggerNestedSerializer`; `ngrok_config`
+is set only for an ngrok trigger; a direct trigger has no config to send.
 
 **Fields:**
 
 - **path** *(string, required)*: Unique path part used by the FastAPI receiver.
   - Pattern: `^[a-zA-Z0-9]{1}[a-zA-Z0-9-_]*$`
   - Length: 1–255 characters.
-- **provider_type** *(string, optional)*: `"ngrok"` or `"localhost"`.
+- **provider_type** *(string, optional)*: `"ngrok"` or `"direct"`. A direct
+  trigger is reached on this server's own public address, with no tunnel.
 - **ngrok_config** *(object, optional)*: Required when `provider_type` is
   `"ngrok"`. Nested `NgrokWebhookConfig` fields:
   - **name** *(string, required)*
@@ -102,12 +107,11 @@ of `ngrok_config` / `localhost_config` may be set, matching `provider_type`.
   - **domain** *(string, optional)*
   - **region** *(string, optional)*: one of `NgrokWebhookConfig.Region`
     (`us`/`eu`/`ap`), defaults to `eu`.
-- **localhost_config** *(object, optional)*: Required when `provider_type` is
-  `"localhost"`. Nested `LocalhostWebhookConfig` fields:
-  - **name** *(string, required)*
-  - **domain** *(string, optional)*
+  Not allowed when `provider_type` is `"direct"`.
 - **live_url** *(string, read-only)*: Resolved public webhook URL
-  (`{tunnel_base}/webhooks/{path}`), or `null` if the tunnel isn't up yet.
+  (`{base}/webhooks/{path}`). For ngrok the base is the tunnel's address, and
+  the field is `null` until the tunnel is up. For direct the base is
+  `WEBHOOK_PUBLIC_BASE_URL`, available as soon as the trigger exists.
 
 **Example `POST /api/webhook-triggers/` body:**
 
@@ -150,7 +154,7 @@ received.
   - On `GET`/`list`/`retrieve` (`WebhookTriggerNodeReadSerializer`), this
     field is instead rendered as the full nested `WebhookTrigger`
     representation (`id`, `path`, `provider_type`, `ngrok_config`,
-    `localhost_config`, `live_url` -- see `WebhookTrigger` fields above).
+    `live_url` -- see `WebhookTrigger` fields above).
 
 **Example `POST /api/webhook-trigger-nodes/` body:**
 

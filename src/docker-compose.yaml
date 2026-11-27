@@ -726,8 +726,6 @@ services:
       WEBHOOK_LOG_LEVEL: ${WEBHOOK_LOG_LEVEL:?}
       WEBHOOK_EMPTY_JSON_PATHS: ${WEBHOOK_EMPTY_JSON_PATHS:?}
       DJANGO_CORS_ALLOWED_ORIGINS: ${DJANGO_CORS_ALLOWED_ORIGINS:?}
-    ports:
-      - "${WEBHOOK_PORT:?}:${WEBHOOK_PORT:?}"
     depends_on:
       redis:
         condition: service_healthy
