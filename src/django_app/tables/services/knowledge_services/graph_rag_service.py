@@ -7,6 +7,7 @@ from loguru import logger
 from src.shared.enums.knowledge_new import RAGStrategy
 from src.shared.models import UserAction
 from tables.clients import KnowledgeClient
+from tables.clients.errors import ClientError, ClientNotAvailableError, ClientTimeoutError
 from tables.constants.knowledge_constants import (
     GRAPHRAG_DEFAULT_CHUNK_OVERLAP,
     GRAPHRAG_DEFAULT_CHUNK_SIZE,
@@ -38,6 +39,8 @@ from tables.services.knowledge_services.collection_last_edit import (
     record_rag_change,
 )
 from user_audit.recorder import record_user_action
+
+_INDEX_CLEANUP_TIMEOUT_SECONDS = 5.0
 
 
 class GraphRagService:
@@ -526,6 +529,35 @@ class GraphRagService:
             "already_linked_count": len(existing_doc_ids),
             "added_documents": added_documents,
         }
+
+    @staticmethod
+    def delete_indexes(graph_rag_ids: list[int]) -> None:
+        """Drop the knowledge service's index files of GraphRAGs whose rows are already gone.
+
+        Call it after the deleting transaction commits, so a failure can't bring
+        the rows back: a knowledge-service error is logged per id, and that
+        index stays behind in storage. Callers wait for these calls, hence the
+        short timeout. Once the service is unreachable or times out, the
+        remaining ids are logged and not attempted, so a caller waits for one
+        timeout rather than one per GraphRAG.
+        """
+        with KnowledgeClient(timeout=_INDEX_CLEANUP_TIMEOUT_SECONDS) as client:
+            for position, graph_rag_id in enumerate(graph_rag_ids):
+                try:
+                    client.delete(strategy=RAGStrategy.GRAPH, rag_id=graph_rag_id)
+                except (ClientNotAvailableError, ClientTimeoutError) as error:
+                    logger.warning(
+                        "Knowledge service is down, GraphRAG indexes {graph_rag_ids} were not deleted: {error}",
+                        graph_rag_ids=graph_rag_ids[position:],
+                        error=error,
+                    )
+                    return
+                except ClientError as error:
+                    logger.warning(
+                        "Could not delete GraphRAG index {graph_rag_id}: {error}",
+                        graph_rag_id=graph_rag_id,
+                        error=error,
+                    )
 
     @staticmethod
     @transaction.atomic

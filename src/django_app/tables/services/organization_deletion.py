@@ -11,8 +11,10 @@ from tables.models.knowledge_models.collection_models import (
     DocumentMetadata,
     SourceCollection,
 )
+from tables.models.knowledge_models.graphrag_models import GraphRag, GraphRagIndexConfig
 from tables.models.realtime_models import ConversationRecording, RealtimeAgentChat
 from tables.models.transfer_job_models import TransferJob
+from tables.services.knowledge_services.graph_rag_service import GraphRagService
 from tables.services.storage_service import get_storage_backend
 from tables.services.storage_service.manager import StorageManager
 from tables.services.transfer_jobs.archive_store import TransferArchiveStore
@@ -331,10 +333,23 @@ class TablesOrganizationDeletion:
             .distinct()
         )
 
+        # GraphRAG index files live under graphrag/rag_<id>/, outside the org's
+        # prefix, and are keyed by an id that goes with the collections. The
+        # index configs are a forward link the Collector doesn't follow.
+        # all_objects: a binned collection's GraphRAGs are binned with it.
+        graph_rags = GraphRag.all_objects.filter(
+            base_rag_type__source_collection_id__in=collection_ids
+        )
+        graph_rag_ids = list(graph_rags.values_list("graph_rag_id", flat=True))
+        index_config_ids = list(
+            graph_rags.exclude(index_config__isnull=True).values_list("index_config_id", flat=True)
+        )
+
         # A bulk QuerySet.delete() bypasses SoftDeleteMixin.delete(), so this
         # hard-deletes instead of using the recycle bin: a permanently
         # deleted organization must not leave its knowledge content behind.
         targets["collections"].delete()
+        GraphRagIndexConfig.objects.filter(pk__in=index_config_ids).delete()
 
         if content_ids:
             DocumentContent.objects.filter(id__in=content_ids).annotate(
@@ -354,6 +369,7 @@ class TablesOrganizationDeletion:
         def clean_up_external_artifacts() -> None:
             self._clean_up_external_artifacts(storage_prefix, recording_files)
             self._clean_up_transfer_archives(transfer_job_ids)
+            self._clean_up_graph_rag_indexes(graph_rag_ids)
 
         return clean_up_external_artifacts
 
@@ -388,6 +404,21 @@ class TablesOrganizationDeletion:
                     job_id=job_id,
                     error=exc,
                 )
+
+    @staticmethod
+    def _clean_up_graph_rag_indexes(graph_rag_ids: list[int]) -> None:
+        """Delete the knowledge service's index files of the organization's GraphRAGs, logging rather than raising."""
+        if not graph_rag_ids:
+            return
+        try:
+            GraphRagService.delete_indexes(graph_rag_ids)
+        except Exception as exc:
+            logger.error(
+                "TablesOrganizationDeletion graph_rag_index_cleanup_failed "
+                "graph_rag_ids={graph_rag_ids} error={error}",
+                graph_rag_ids=graph_rag_ids,
+                error=exc,
+            )
 
     @staticmethod
     def _clean_up_external_artifacts(storage_prefix: str, recording_files: list[str]) -> None:
