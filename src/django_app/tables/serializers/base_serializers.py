@@ -10,11 +10,18 @@ from tables.models.secret_models import Secret
 from tables.models.webhook_models import (
     NgrokWebhookConfig,
     ProviderType,
+    WebhookSourceMode,
     WebhookTrigger,
     WebhookTriggerAuthKind,
     webhook_path_validator,
 )
+from tables.serializers.utils.list_fields import BoundedListField
 from tables.serializers.utils.soft_delete_fields import KeptLinkPrimaryKeyRelatedField
+from tables.services.webhook_allowed_senders import (
+    MAX_RAW_ALLOWED_SENDER_ENTRIES,
+    AllowedSendersError,
+    allowed_sender_entries_to_store,
+)
 from tables.services.webhook_reachability import (
     TELEGRAM_NEEDS_PUBLIC_HTTPS,
     TWILIO_NEEDS_PUBLIC_HTTPS,
@@ -72,6 +79,23 @@ class WebhookTriggerNestedSerializer(
     )
     # The hex form, as it appears in the trigger's URLs.
     public_id = serializers.UUIDField(format="hex", read_only=True)
+    source_mode = serializers.ChoiceField(
+        choices=WebhookSourceMode.choices,
+        required=False,
+        help_text=(
+            "`any` (default): every sender. `list`: only senders inside `allowed_source_cidrs`, "
+            "judged by the address nginx reports. Limits senders; the secret is still required."
+        ),
+    )
+    allowed_source_cidrs = BoundedListField(
+        child=serializers.CharField(max_length=100),
+        max_length=MAX_RAW_ALLOWED_SENDER_ENTRIES,
+        required=False,
+        help_text=(
+            "`list` mode only (1-50 distinct entries, at most 200 sent): IPv4/IPv6 addresses, "
+            "CIDR ranges or `preset:telegram`, stored normalised. Empty with `any`."
+        ),
+    )
 
     @transaction.atomic
     def create(self, validated_data):
@@ -94,6 +118,8 @@ class WebhookTriggerNestedSerializer(
         trigger = WebhookTrigger.objects.create(
             path=validated_data.get("path"),
             provider_type=provider_type,
+            source_mode=validated_data["source_mode"],
+            allowed_source_cidrs=validated_data["allowed_source_cidrs"],
             org_id=org_id,
             created_by=validated_data.get("created_by"),
         )
@@ -186,15 +212,24 @@ class WebhookTriggerNestedSerializer(
         if path_changed:
             # The old one-segment URL named the old path; the new path never had one.
             instance.legacy_path_route = False
+        old_senders = (instance.source_mode, instance.allowed_source_cidrs)
+        instance.source_mode = validated_data.get("source_mode", instance.source_mode)
+        instance.allowed_source_cidrs = validated_data.get(
+            "allowed_source_cidrs", instance.allowed_source_cidrs
+        )
+        senders_changed = (instance.source_mode, instance.allowed_source_cidrs) != old_senders
         instance.save()
 
         ngrok_data = validated_data.get("ngrok_config")
 
         service = WebhookTriggerService()
         service.sync_provider_config(instance, ngrok_data)
-        if path_changed:
-            # The path is the trigger's, so no config row is saved for a rename alone.
-            service.register_webhooks_after_commit(f"WebhookTrigger ID: {instance.pk} renamed")
+        if path_changed or senders_changed:
+            # The path and the allowed senders are the trigger's, so no config row is saved
+            # when only they change.
+            service.register_webhooks_after_commit(
+                f"WebhookTrigger ID: {instance.pk} path or allowed senders changed"
+            )
 
         telegram_nodes_resynced = self._sync_auth(instance, validated_data)
 
@@ -300,7 +335,34 @@ class WebhookTriggerNestedSerializer(
             field = "auth_kind" if "auth_kind" in data else "auth_secret_id"
             raise serializers.ValidationError({field: auth_refusal})
 
+        self._validate_allowed_senders(data)
+
         return data
+
+    def _validate_allowed_senders(self, data: dict) -> None:
+        """Judge the mode and entries the trigger will have after this request, and put the
+        ones to store into `data`.
+
+        Entries not sent are kept while the mode stays the same, and cleared when it
+        changes: switching to `list` then needs entries in the same request.
+        """
+        trigger = self.instance
+        source_mode = data.get(
+            "source_mode", trigger.source_mode if trigger else WebhookSourceMode.ANY
+        )
+        if "allowed_source_cidrs" in data:
+            entries = data["allowed_source_cidrs"]
+        elif trigger is not None and trigger.source_mode == source_mode:
+            return
+        else:
+            entries = []
+        try:
+            data["allowed_source_cidrs"] = allowed_sender_entries_to_store(
+                source_mode, entries, stored_entries=trigger.allowed_source_cidrs if trigger else ()
+            )
+        except AllowedSendersError as error:
+            raise serializers.ValidationError({"allowed_source_cidrs": str(error)}) from error
+        data["source_mode"] = source_mode
 
     def _refusal_to_switch_to_direct(
         self, data: dict, effective_provider: str | None
@@ -375,6 +437,8 @@ class WebhookTriggerNestedSerializer(
             "auth_kind",
             "public_id",
             "legacy_path_route",
+            "source_mode",
+            "allowed_source_cidrs",
             "created_by",
             "created_at",
         ]

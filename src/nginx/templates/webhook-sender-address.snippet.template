@@ -1,0 +1,15 @@
+# Included in every location of tunnel-routes.snippet: the sender of a webhook or a voice call, in
+# $remote_addr and so in X-Real-IP, which the webhook service checks a trigger's allowed senders
+# against. A connection from a proxy in NGINX_TRUSTED_PROXIES (18-check-trusted-proxies.envsh) is
+# not the sender: the rightmost address of X-Forwarded-For that is not itself such a proxy is.
+# Every other connection is its own sender, whatever X-Forwarded-For it sends. With none, these
+# lines trust nobody. The proxy must add the address it was reached from to X-Forwarded-For: one
+# that passes a client's header on unchanged lets that client name any sender.
+#
+# In these locations only, so $remote_addr keeps its meaning everywhere else in EpicStaff's server
+# (what Django throttles on, the plugins-network refusal). nginx applies a location's real-IP
+# lines after the server-level `if` blocks, so they never change what the plugins-network refusal
+# sees. The tunnel listener's own set_real_ip_from line (webhook-network, for the ngrok agent,
+# default.conf.template) is applied first; when it matches, these are skipped.
+${NGINX_TRUSTED_PROXY_REAL_IP_ENTRIES}real_ip_header X-Forwarded-For;
+real_ip_recursive on;

@@ -1,7 +1,9 @@
 # Sourced by the nginx image's /docker-entrypoint.sh before 20-envsubst-on-templates.sh. Turns
 # NGINX_TRUSTED_PROXIES into NGINX_TRUSTED_PROXY_GEO_ENTRIES, the entries of default.conf.template's
 # geo block: the proxies whose X-Forwarded-Proto nginx passes on, such as a load balancer that ends
-# TLS in front of nginx. `none` (any case) trusts nobody. Otherwise it is a comma-separated list of
+# TLS in front of nginx, and into NGINX_TRUSTED_PROXY_REAL_IP_ENTRIES, the same proxies as the
+# set_real_ip_from lines of webhook-sender-address.snippet: whose X-Forwarded-For names a webhook's
+# sender. `none` (any case) trusts nobody. Otherwise it is a comma-separated list of
 # IPv4 addresses and CIDRs. The entries are rendered into the configuration, so anything else stops
 # the container (exit 64) instead of breaking or widening it, and so do a /0 range (every client)
 # and a CIDR with host bits set (192.0.2.5/24 trusts all of 192.0.2.0/24, likely not what was meant).
@@ -28,6 +30,7 @@ trusted_proxy_address_pattern="^($trusted_proxy_octet\.){3}$trusted_proxy_octet(
 trusted_proxy_usage="Set it to none, or to the addresses nginx sees your load balancer connect from, comma-separated IPv4 addresses or CIDRs such as 192.0.2.10 or 192.0.2.0/28 (see docs/setup/ssl.md)."
 trusted_proxies=$(printf '%s' "$NGINX_TRUSTED_PROXIES" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
 NGINX_TRUSTED_PROXY_GEO_ENTRIES=
+NGINX_TRUSTED_PROXY_REAL_IP_ENTRIES=
 case "$trusted_proxies" in
   [Nn][Oo][Nn][Ee]) ;;
   *)
@@ -56,7 +59,7 @@ case "$trusted_proxies" in
         */*)
           trusted_proxy_prefix=${trusted_proxy_entry#*/}
           if [ "$trusted_proxy_prefix" -eq 0 ]; then
-            echo "ERROR: NGINX_TRUSTED_PROXIES holds '$trusted_proxy_entry', which is every address: any client could then claim https. List only your load balancer's own addresses, or set none." >&2
+            echo "ERROR: NGINX_TRUSTED_PROXIES holds '$trusted_proxy_entry', which is every address: any client could then claim https and name any webhook sender. List only your load balancer's own addresses, or set none." >&2
             exit 64
           fi
           trusted_proxy_host_mask=$(((1 << (32 - trusted_proxy_prefix)) - 1))
@@ -72,13 +75,103 @@ case "$trusted_proxies" in
       esac
       NGINX_TRUSTED_PROXY_GEO_ENTRIES="$NGINX_TRUSTED_PROXY_GEO_ENTRIES    $trusted_proxy_entry 1;
 "
+      NGINX_TRUSTED_PROXY_REAL_IP_ENTRIES="${NGINX_TRUSTED_PROXY_REAL_IP_ENTRIES}set_real_ip_from $trusted_proxy_entry;
+"
     done
     ;;
 esac
-export NGINX_TRUSTED_PROXY_GEO_ENTRIES
+export NGINX_TRUSTED_PROXY_GEO_ENTRIES NGINX_TRUSTED_PROXY_REAL_IP_ENTRIES
 
-# This file is sourced into the entrypoint's shell: leave nothing behind but the export.
+# NGINX_TUNNEL_LISTEN_ADDRESS and NGINX_TUNNEL_REAL_IP_ENTRIES: where the webhook tunnel listener
+# (8083) listens, and its set_real_ip_from line. The ngrok agent runs in the webhook container and
+# puts the sender in X-Forwarded-For. It reaches nginx on webhook-network, which only nginx and the
+# webhook service join, by the name webhook-proxy, which nginx has on that network alone
+# (src/docker-compose.yaml). Every other network nginx is on holds many services, some of which
+# fetch URLs a user chooses: trusted, any of them could name another organization's allowed sender.
+# So the name is resolved here, from inside nginx: it gives nginx's own address on webhook-network
+# (checked against the container's own addresses), and the kernel's route without a gateway that
+# holds that address gives the network (Destination and Mask are in the host's byte order,
+# little-endian on every Docker host). The listener then listens on that address alone, so no other
+# network reaches it, and trusts that network alone. Should any of this fail, it fails closed: the
+# listener trusts nobody, listens on every address like EpicStaff's own server (which serves these
+# routes to every network anyway), and a warning says so; every tunnel request then has the webhook
+# container's address as its sender, which a trigger limited to a list of senders refuses. The
+# plugins network is never trusted: a plugin backend must neither name a sender nor pass the
+# listener's refusal of that network with a made-up address. With plugins off its subnet is never
+# checked (16-normalize-plugins-enabled.envsh) and nothing runs on it; a value that is not a CIDR
+# then rules nothing out.
+trusted_proxy_tunnel_name=webhook-proxy
+trusted_proxy_tunnel_warning="WARNING: the webhook tunnel listener (8083) trusts no X-Forwarded-For"
+trusted_proxy_tunnel_consequence="Every request through an ngrok tunnel then has the webhook container's address as its sender, so a webhook trigger limited to a list of senders refuses it. nginx and the webhook service must share webhook-network, where nginx alone is named $trusted_proxy_tunnel_name (src/docker-compose.yaml)."
+NGINX_TUNNEL_LISTEN_ADDRESS=
+NGINX_TUNNEL_REAL_IP_ENTRIES=
+trusted_proxy_address=$(getent ahostsv4 "$trusted_proxy_tunnel_name" 2> /dev/null | awk '{ print $1 }' | sort -u)
+if [ -z "$trusted_proxy_address" ]; then
+  echo "$trusted_proxy_tunnel_warning: the name $trusted_proxy_tunnel_name does not resolve. $trusted_proxy_tunnel_consequence" >&2
+elif [ "$(printf '%s\n' "$trusted_proxy_address" | wc -l)" -ne 1 ]; then
+  echo "$trusted_proxy_tunnel_warning: the name $trusted_proxy_tunnel_name resolves to several addresses ($(printf '%s' "$trusted_proxy_address" | tr '\n' ' ')). $trusted_proxy_tunnel_consequence" >&2
+elif ! awk '$1 == "|--" { address = $2 } $1 == "/32" && $2 == "host" && $3 == "LOCAL" { print address }' \
+  /proc/net/fib_trie 2> /dev/null | grep -qxF "$trusted_proxy_address"; then
+  echo "$trusted_proxy_tunnel_warning: $trusted_proxy_tunnel_name resolves to $trusted_proxy_address, which is not among this container's own addresses (/proc/net/fib_trie).$trusted_proxy_tunnel_consequence" >&2
+else
+  trusted_proxy_address_number=$(trusted_proxy_number "$trusted_proxy_address")
+  trusted_proxy_tunnel_subnet=
+  for trusted_proxy_entry in $(awk '
+    function octet(hex, position) {
+      return (index("0123456789ABCDEF", substr(hex, position, 1)) - 1) * 16 \
+        + index("0123456789ABCDEF", substr(hex, position + 1, 1)) - 1
+    }
+    NR > 1 && $3 == "00000000" && $8 != "00000000" {
+      prefix = 0
+      for (position = 1; position <= 7; position += 2) {
+        for (value = octet($8, position); value > 0; value = int(value / 2)) prefix += value % 2
+      }
+      print octet($2, 7) "." octet($2, 5) "." octet($2, 3) "." octet($2, 1) "/" prefix
+    }' /proc/net/route 2> /dev/null | sort -u); do
+    trusted_proxy_prefix=${trusted_proxy_entry#*/}
+    trusted_proxy_network=$(trusted_proxy_number "${trusted_proxy_entry%/*}")
+    # Docker gives each network one such route, and the networks of one container never overlap.
+    if [ $((trusted_proxy_address_number >> (32 - trusted_proxy_prefix))) \
+      -eq $((trusted_proxy_network >> (32 - trusted_proxy_prefix))) ]; then
+      trusted_proxy_tunnel_subnet=$trusted_proxy_entry
+      break
+    fi
+  done
+  trusted_proxy_plugins_subnet=$(printf '%s' "${PLUGINS_NETWORK_SUBNET-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+  if ! printf '%s\n' "$trusted_proxy_plugins_subnet" | grep -Eq "$trusted_proxy_address_pattern" \
+    || [ "${trusted_proxy_plugins_subnet#*/}" = "$trusted_proxy_plugins_subnet" ]; then
+    trusted_proxy_plugins_subnet=
+  fi
+  if [ -z "$trusted_proxy_tunnel_subnet" ]; then
+    echo "$trusted_proxy_tunnel_warning: no network route of this container (/proc/net/route) holds $trusted_proxy_tunnel_name's address $trusted_proxy_address. $trusted_proxy_tunnel_consequence" >&2
+  else
+    if [ -n "$trusted_proxy_plugins_subnet" ]; then
+      # Two networks overlap when they agree on the shorter prefix's bits.
+      trusted_proxy_prefix=${trusted_proxy_tunnel_subnet#*/}
+      if [ "${trusted_proxy_plugins_subnet#*/}" -lt "$trusted_proxy_prefix" ]; then
+        trusted_proxy_prefix=${trusted_proxy_plugins_subnet#*/}
+      fi
+      trusted_proxy_address_number=$(trusted_proxy_number "${trusted_proxy_tunnel_subnet%/*}")
+      trusted_proxy_network=$(trusted_proxy_number "${trusted_proxy_plugins_subnet%/*}")
+      if [ $((trusted_proxy_address_number >> (32 - trusted_proxy_prefix))) \
+        -eq $((trusted_proxy_network >> (32 - trusted_proxy_prefix))) ]; then
+        echo "$trusted_proxy_tunnel_warning: $trusted_proxy_tunnel_name's network $trusted_proxy_tunnel_subnet overlaps the plugins network ($trusted_proxy_plugins_subnet), which is never trusted. $trusted_proxy_tunnel_consequence" >&2
+        trusted_proxy_tunnel_subnet=
+      fi
+    fi
+    if [ -n "$trusted_proxy_tunnel_subnet" ]; then
+      NGINX_TUNNEL_LISTEN_ADDRESS="$trusted_proxy_address:"
+      NGINX_TUNNEL_REAL_IP_ENTRIES="    set_real_ip_from $trusted_proxy_tunnel_subnet;
+"
+    fi
+  fi
+fi
+export NGINX_TUNNEL_LISTEN_ADDRESS NGINX_TUNNEL_REAL_IP_ENTRIES
+
+# This file is sourced into the entrypoint's shell: leave nothing behind but the exports.
 unset -f trusted_proxy_number
 unset trusted_proxy_octets trusted_proxy_value trusted_proxy_octet trusted_proxy_address_pattern \
   trusted_proxy_usage trusted_proxies trusted_proxy_rest trusted_proxy_entry trusted_proxy_prefix \
-  trusted_proxy_host_mask trusted_proxy_address trusted_proxy_address_number trusted_proxy_network
+  trusted_proxy_host_mask trusted_proxy_address trusted_proxy_address_number trusted_proxy_network \
+  trusted_proxy_plugins_subnet trusted_proxy_tunnel_name trusted_proxy_tunnel_warning \
+  trusted_proxy_tunnel_consequence trusted_proxy_tunnel_subnet

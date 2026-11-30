@@ -89,3 +89,44 @@ By default, requests to your webhook URL must be authenticated:
 - **Telegram triggers** are always auth-protected automatically, with
   nothing for you to configure -- the secret-token exchange happens entirely
   between this platform and Telegram when the bot's webhook is registered.
+
+Allowed Senders
+---------------
+
+Each webhook trigger can also limit who may send to it. Choose one of two modes:
+
+- **Any sender** (the default, and what every existing trigger keeps): no limit.
+- **List of addresses**: only senders inside one of the entries you list, 1 to 50 of
+  them. An entry is an IP address (`203.0.113.7`), a range (`203.0.113.0/24`,
+  `2001:db8::/32`), or the preset `preset:telegram`, which stands for Telegram's
+  published webhook addresses and is kept up to date with EpicStaff releases.
+  Entries are saved in a standard form (`203.0.113.7` becomes `203.0.113.7/32`), and
+  duplicates are removed. A range that covers every address (`0.0.0.0/0`, `::/0`) is
+  refused: choose Any sender instead.
+
+A request from a sender outside the list is refused with `403 Sender not allowed`
+and starts no flow. This is checked before the secret, so such a sender gets `403`
+even with a wrong secret. The secret is still required for every sender you allow.
+
+There is no "local network only" choice. To accept only senders from your own network,
+choose a list and enter your network's range yourself (for example `192.168.10.0/24`),
+keeping the limits below in mind.
+
+What the list can and cannot do:
+
+- The sender is the address EpicStaff's web server (nginx) sees. If EpicStaff runs behind
+  a load balancer or reverse proxy, the check is only correct when the administrator
+  lists that proxy in `NGINX_TRUSTED_PROXIES` and the proxy adds the client's address to
+  `X-Forwarded-For`. Otherwise every sender looks like the proxy, and a list refuses
+  everyone.
+- Where Docker passes outside requests on through its own proxy (Docker Desktop, rootless
+  Docker or Podman, or IPv6 clients when Docker's network is IPv4 only), every outside
+  sender arrives from the same Docker gateway address. A list then cannot tell them
+  apart: it refuses them all unless you list the gateway address, and listing it lets
+  them all in.
+- The list limits who may send; it does not replace the secret, and it does not separate
+  organizations that share one EpicStaff server.
+- A range that covers the server's own Docker networks (often inside `172.16.0.0/12` or
+  `192.168.0.0/16`) also lets in EpicStaff's own services, which send from those addresses.
+- The list applies to webhook requests only. Calls to a Twilio channel that uses the trigger
+  are not checked against it.

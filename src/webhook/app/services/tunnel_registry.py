@@ -68,6 +68,14 @@ def _requested_route(path: str) -> WebhookRoute | None:
     return None
 
 
+# The fields that decide which senders a config accepts; see app/services/sender_check.py.
+_SENDER_RULE_FIELDS = ("source_mode", "allowed_source_cidrs")
+
+
+def _sender_rule_of(config: BaseTunnelConfigData) -> dict:
+    return config.model_dump(include=set(_SENDER_RULE_FIELDS))
+
+
 def _opened(sealed: str, cryptographer: AbstractCryptographer) -> object:
     """Return the plaintext of a transport-sealed value, for comparison only.
 
@@ -85,8 +93,9 @@ def _connection_fingerprint(
 ) -> dict:
     """Fields that identify the tunnel's OWN connection parameters (name,
     auth token, domain, region, ...) -- as opposed to the inbound-request
-    auth strategy (`auth`) and the routes it answers on (`public_id`,
-    `legacy_path_route`), which can change without needing to restart the tunnel itself (see
+    auth strategy (`auth`), the routes it answers on (`public_id`,
+    `legacy_path_route`) and the senders it accepts (`source_mode`, `allowed_source_cidrs`),
+    which can change without needing to restart the tunnel itself (see
     `TunnelRegistry._apply_without_restarts`).
 
     A sealed `auth_token` is compared as plaintext: Django seals it afresh on every
@@ -94,7 +103,9 @@ def _connection_fingerprint(
     token always counts as changed, so its config takes the restart path and its
     registration reports the failure.
     """
-    fingerprint = config.model_dump(exclude={"auth", "public_id", "legacy_path_route"})
+    fingerprint = config.model_dump(
+        exclude={"auth", "public_id", "legacy_path_route", *_SENDER_RULE_FIELDS}
+    )
     if fingerprint.get("auth_token"):
         fingerprint["auth_token"] = _opened(fingerprint["auth_token"], cryptographer)
     return fingerprint
@@ -327,8 +338,9 @@ class TunnelRegistry:
         secret, or answered on a path, that the set has already replaced. So configs
         missing from the set leave the pool, an auth-only change is swapped in, and a
         config whose tunnel must restart is swapped into its running tunnel's pool entry.
-        Changed routes (`public_id`, `legacy_path_route`) are swapped in like an auth
-        change: they only change which URLs reach the config, not the tunnel.
+        Changed routes (`public_id`, `legacy_path_route`) and allowed senders are swapped
+        in like an auth change: they only change which requests the config accepts, not
+        the tunnel.
         The running tunnel keeps forwarding requests meanwhile, which is safe because a
         request is matched by its path and checked against the auth of the config in the
         pool, now the new one. The path cannot differ: it is part of `unique_id`, so a
@@ -367,6 +379,9 @@ class TunnelRegistry:
                 elif _routes_of(active_config) != _routes_of(expected_config):
                     self._tunnel_pool[unique_id] = (tunnel, expected_config)
                     logger.info("Routes of {} updated without tunnel restart.", unique_id)
+                elif _sender_rule_of(active_config) != _sender_rule_of(expected_config):
+                    self._tunnel_pool[unique_id] = (tunnel, expected_config)
+                    logger.info("Allowed senders of {} updated without tunnel restart.", unique_id)
         for unique_id, _ in removed:
             logger.info("Tunnel {} removed from DB. Shutting down...", unique_id)
         return removed, to_start

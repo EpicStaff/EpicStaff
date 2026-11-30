@@ -153,7 +153,13 @@ class TestWebhookTriggerImportPathCollision:
         export_data = _export_graph(export_service, source_graph)
 
         [exported_trigger] = export_data[EntityType.WEBHOOK_TRIGGER]
-        assert set(exported_trigger) == {"id", "path", "provider_type"}
+        assert set(exported_trigger) == {
+            "id",
+            "path",
+            "provider_type",
+            "source_mode",
+            "allowed_source_cidrs",
+        }
 
 
 @pytest.mark.django_db

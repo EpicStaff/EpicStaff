@@ -169,6 +169,13 @@ webhook_path_validator = RegexValidator(
 )
 
 
+class WebhookSourceMode(models.TextChoices):
+    """Which senders a webhook trigger accepts requests from."""
+
+    ANY = "any"
+    LIST = "list"
+
+
 class WebhookTrigger(OrgScopedModel, LastEditTrackedModel, SoftDeleteMixin):
     """A public webhook endpoint, reached at /webhooks/<public_id hex>/<path>.
 
@@ -176,6 +183,9 @@ class WebhookTrigger(OrgScopedModel, LastEditTrackedModel, SoftDeleteMixin):
     may use the same path, and `public_id` tells their URLs apart. In the recycle bin
     its tunnel and auth are binned with it, and flow nodes and Twilio channels keep
     their link to it (soft_delete_keeps_references) so a restore reconnects them.
+
+    `source_mode` and `allowed_source_cidrs` limit who may send to it; the webhook
+    service refuses any other sender before it checks the secret.
     """
 
     soft_delete_keeps_references: ClassVar[bool] = True
@@ -198,6 +208,14 @@ class WebhookTrigger(OrgScopedModel, LastEditTrackedModel, SoftDeleteMixin):
     # senders configured before URLs carried the trigger's id still call. Only triggers
     # that existed at that upgrade have it; once cleared it is never set again.
     legacy_path_route = models.BooleanField(default=False, editable=False)
+    source_mode = models.CharField(
+        max_length=8, choices=WebhookSourceMode.choices, default=WebhookSourceMode.ANY
+    )
+    # Used only in `list` mode, empty otherwise. Each entry is a normalised IP network
+    # ("10.0.0.0/8", "203.0.113.7/32") or a preset name ("preset:telegram"); presets are
+    # expanded only when the config is sent to the webhook service, so a release that
+    # updates a preset's ranges updates every trigger that uses it.
+    allowed_source_cidrs = models.JSONField(default=list, blank=True)
 
     class Meta(OrgScopedModel.Meta):
         abstract = False

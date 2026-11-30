@@ -1,6 +1,6 @@
 from typing import Any, Literal, get_args
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, IPvAnyNetwork
 
 # Every level litellm knows, weakest first; the order is the one the UI lists them in.
 # Which levels a given model accepts is decided per model in django_app
@@ -170,6 +170,12 @@ class BaseTunnelConfigData(BaseModel):
     public_id: str
     """The trigger's public id as 32 lowercase hex characters: public, fixed, unique."""
     legacy_path_route: bool = False
+    source_mode: Literal["any", "list"] = "any"
+    """Which senders the webhook service accepts: anyone, or only the senders inside
+    `allowed_source_cidrs` as named by the trusted proxy. Checked before the secret."""
+    allowed_source_cidrs: list[IPvAnyNetwork] = Field(default_factory=list)
+    """The networks a `list` trigger accepts, presets already expanded; empty otherwise.
+    Strict: an entry with host bits set is refused, so Django sends canonical networks."""
 
     auth: WebhookTriggerAuthData | None = None
 

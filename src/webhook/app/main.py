@@ -10,6 +10,7 @@ from app.controllers import webhook_routes
 from app.core.settings import settings
 from app.providers.tunnels.ngrok_working_directory import remove_stale_working_directories
 from app.services.redis_service import close_redis_connection, get_redis_service
+from app.services.sender_check import TrustedProxyResolver
 from app.services.tunnel_config_listener import TunnelConfigListener
 from app.services.tunnel_registry import TunnelRegistry
 
@@ -77,6 +78,7 @@ def create_app() -> FastAPI:
         settings.SECRETS_TRANSPORT_PREVIOUS_KEYS,
         hkdf_info=settings.SECRETS_TRANSPORT_HKDF_INFO.encode(),
     )
+    app.state.trusted_proxy_resolver = TrustedProxyResolver(settings.WEBHOOK_TRUSTED_PROXY_HOST)
 
     app.add_middleware(
         CORSMiddleware,

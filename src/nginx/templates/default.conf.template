@@ -59,6 +59,10 @@ upstream realtime_server {
 }
 
 # keepalive 0: as for backend_server; Uvicorn closes idle connections after 5 s.
+# WEBHOOK_HOST is webhook-upstream in the stack (src/docker-compose.yaml), the webhook service's
+# name on webhook-network alone: nginx then always connects from its address there, the one the
+# service's WEBHOOK_TRUSTED_PROXY_HOST (webhook-proxy) names and believes X-Real-IP from. The
+# service name, on every network both share, could pick another network and so another address.
 upstream webhook_server {
     zone webhook_server 64k;
     keepalive 0;
@@ -376,16 +380,20 @@ server {
 }
 
 # The webhook tunnel listener: what an organization's ngrok tunnel forwards to (the webhook
-# service's NGROK_TARGET_HOST:NGROK_TARGET_PORT, epicstaff-nginx:8083). A tunnel publishes its
+# service's NGROK_TARGET_HOST:NGROK_TARGET_PORT, webhook-proxy:8083). A tunnel publishes its
 # target on a public URL, so it must never be EpicStaff's own server: that would put every
 # organization's login, API, admin and media behind it. This server serves only the tunnel routes
-# (tunnel-routes.snippet) and 404s everything else. Not published in src/docker-compose.yaml: only
-# containers on nginx's networks reach it.
+# (tunnel-routes.snippet) and 404s everything else. Not published in src/docker-compose.yaml.
+#
+# Listens only on nginx's address on webhook-network, which nginx shares with the webhook service
+# alone, so no container on another network reaches it: NGINX_TUNNEL_LISTEN_ADDRESS is that
+# address and a colon (18-check-trusted-proxies.envsh). Empty when the address cannot be found:
+# then every address, and no X-Forwarded-For is trusted below.
 #
 # Always plain http, whatever NGINX_SSL_MODE: ngrok ends TLS at its edge and connects here over
 # http, so the TLS server's http->https redirect would send every request back out in a loop.
 server {
-    listen 8083;
+    listen ${NGINX_TUNNEL_LISTEN_ADDRESS}8083;
     server_name _;
 
     include /etc/nginx/conf.d/plugins-tunnel-${PLUGINS_ENABLED}.snippet;
@@ -396,6 +404,18 @@ server {
     # absolute one would name this listener's http and port 8083, which the tunnel's public URL
     # does not have.
     absolute_redirect off;
+
+    # The sender of a request is the address the ngrok agent puts in X-Forwarded-For (the rightmost
+    # one outside webhook-network), and the connection's own without one. The agent runs in the
+    # webhook container, whose address changes with every recreation, so webhook-network is
+    # trusted, and no other network: every other one holds containers that could name any sender
+    # (18-check-trusted-proxies.envsh, which leaves this empty when it cannot find webhook-network,
+    # and never trusts the plugins network, so the refusal above still sees its own address). For
+    # the whole server, which serves nothing but the tunnel routes. Never on EpicStaff's own
+    # server: a port Docker publishes through its proxy reaches nginx from a gateway in a Docker
+    # network for every outside client.
+${NGINX_TUNNEL_REAL_IP_ENTRIES}    real_ip_header X-Forwarded-For;
+    real_ip_recursive on;
 
     # No Strict-Transport-Security and no Content-Security-Policy: the tunnel's host is the
     # organization's ngrok domain, not EpicStaff's, and its callers are services, not EpicStaff's

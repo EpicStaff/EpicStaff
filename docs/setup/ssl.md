@@ -50,7 +50,11 @@ handles TLS (see below).
 `NGINX_SSL_MODE` does not affect webhook tunnels: an ngrok tunnel forwards to nginx's internal
 tunnel listener (port 8083, not published), which is always plain HTTP and serves only
 `/webhooks/` and `/voice/` (see `docs/webhook/Webhook_Developer_Guide.md`). ngrok ends TLS at its
-own edge.
+own edge. The listener is reachable only on `webhook-network`, which only nginx and the webhook
+service (where the ngrok agent runs) join, and it believes `X-Forwarded-For` from that network
+alone. When nginx cannot find that network at start-up, its log says so with a `WARNING`, and the
+listener believes no `X-Forwarded-For` from the ngrok agent: every tunnel request then has the
+webhook container's address as its sender, which a trigger limited to a list of senders refuses.
 
 ## HSTS
 
@@ -96,7 +100,14 @@ and the assistant's answers never arrive.
   address can also change when the containers are recreated; a load balancer on the same Docker
   network as nginx connects from an address of its own instead.
 - **List nothing wider than the load balancer.** Any address you list can tell Django a
-  request came over HTTPS.
+  request came over HTTPS, and can name the sender of any webhook or voice call (next point).
+- **A listed proxy's `X-Forwarded-For` names the sender of webhooks and voice calls.** A webhook
+  trigger limited to a list of senders is checked against that address: nginx takes the rightmost
+  address in the header that is not itself in `NGINX_TRUSTED_PROXIES`. So the load balancer must
+  append the address it received each request from to `X-Forwarded-For`. One that passes a
+  client's `X-Forwarded-For` on unchanged lets that client name any sender, and so does a listed
+  Docker gateway address (see the first point): every client that reaches port 80 or 443 then
+  connects from it and can send the header itself.
 - **The load balancer must set `X-Forwarded-Proto` itself, to `http` or `https`, on every
   request and every listener it has.** Deleting the client's `X-Forwarded-Proto` is not enough.
   nginx accepts header names with underscores, and it reads `X_Forwarded_Proto` and

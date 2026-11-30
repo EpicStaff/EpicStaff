@@ -46,8 +46,14 @@ class Settings:
     # nginx's webhook tunnel listener, which serves only /webhooks/ and /voice/. Never port 80:
     # an ngrok tunnel publishes its target, and 80 is all of EpicStaff (src/nginx/templates/
     # default.conf.template; src/nginx/tests/check_templates.sh checks the two ports agree).
-    NGROK_TARGET_HOST: str = env.str("NGROK_TARGET_HOST", "epicstaff-nginx")
+    # webhook-proxy is nginx's name on webhook-network alone (src/docker-compose.yaml): the
+    # listener is there only, and believes the X-Forwarded-For of that network only.
+    NGROK_TARGET_HOST: str = env.str("NGROK_TARGET_HOST", "webhook-proxy")
     NGROK_TARGET_PORT: int = env.int("NGROK_TARGET_PORT", 8083)
+    # The host name of the only proxy whose X-Real-IP names a webhook's sender (nginx).
+    # Resolved at use time: a container's address changes when it restarts. `none` trusts
+    # no proxy, so every `list` trigger refuses every request.
+    WEBHOOK_TRUSTED_PROXY_HOST: str | None = env.str("WEBHOOK_TRUSTED_PROXY_HOST")
 
     # --- CORS (env key is DJANGO_CORS_ALLOWED_ORIGINS, matching the BaseSettings alias) ---
     CORS_ALLOWED_ORIGINS: str = env.str("DJANGO_CORS_ALLOWED_ORIGINS")

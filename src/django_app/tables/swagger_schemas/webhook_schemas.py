@@ -56,7 +56,34 @@ _WEBHOOK_TRIGGER_AUTH_DESCRIPTION = (
     "is not a public https address is refused with a 400 before anything is saved."
 )
 
-WEBHOOK_TRIGGER_CREATE = {"description": _WEBHOOK_TRIGGER_AUTH_DESCRIPTION}
+_ALLOWED_SENDERS_DESCRIPTION = (
+    " `source_mode` limits who may send to the trigger: `any` (default) or `list` (only the "
+    "senders in `allowed_source_cidrs`). The webhook service refuses any other sender with "
+    '403 `{"detail": "Sender not allowed"}` before it checks the secret. '
+    "`allowed_source_cidrs` holds 1-50 distinct entries in `list` mode (a list of more than "
+    "200 is refused before any entry is read) and must be empty (or omitted) with `any`, "
+    "which stores an empty list. An entry is an IPv4 or IPv6 address or CIDR range, stored "
+    "as its network (`10.1.2.3/8` becomes `10.0.0.0/8`, an address gets `/32` or `/128`, "
+    "an IPv4-mapped range such as `::ffff:203.0.113.0/120` becomes `203.0.113.0/24`), or a "
+    "preset, `preset:telegram` (Telegram's published webhook ranges, kept up to date with "
+    "releases). Duplicates are dropped. A range covering every address (`0.0.0.0/0`, "
+    "`::/0`) is refused: choose `any` instead. A preset a later release no longer knows "
+    "stays accepted on a trigger that already stores it, and allows no sender. Omitting "
+    "`allowed_source_cidrs` keeps the stored entries while the mode stays the same and "
+    "clears them when it changes. Limits: the sender is the address nginx reports, so "
+    "behind a load balancer or reverse proxy the check is only correct when that proxy is "
+    "listed in `NGINX_TRUSTED_PROXIES` and adds the client to `X-Forwarded-For`; where "
+    "Docker relays the published port through its own proxy (Docker Desktop, rootless "
+    "Docker or Podman, IPv6 clients on an IPv4 bridge), every outside client arrives from "
+    "the Docker gateway address, so a list refuses them all unless that address is listed, "
+    "and listing it accepts them all. The setting limits senders; it does not replace the "
+    "secret and does not separate organizations on one server. Only requests on "
+    "`/webhooks/` are checked: calls to a Twilio channel that uses the trigger are not."
+)
+
+WEBHOOK_TRIGGER_CREATE = {
+    "description": _WEBHOOK_TRIGGER_AUTH_DESCRIPTION + _ALLOWED_SENDERS_DESCRIPTION
+}
 
 _ATTACHED_TRIGGER_USE_DESCRIPTION = (
     " Updating a trigger that a live webhook or Telegram trigger node is attached to "
@@ -67,11 +94,15 @@ _ATTACHED_TRIGGER_USE_DESCRIPTION = (
 )
 
 WEBHOOK_TRIGGER_UPDATE = {
-    "description": _WEBHOOK_TRIGGER_AUTH_DESCRIPTION + _ATTACHED_TRIGGER_USE_DESCRIPTION
+    "description": _WEBHOOK_TRIGGER_AUTH_DESCRIPTION
+    + _ALLOWED_SENDERS_DESCRIPTION
+    + _ATTACHED_TRIGGER_USE_DESCRIPTION
 }
 
 WEBHOOK_TRIGGER_PARTIAL_UPDATE = {
-    "description": _WEBHOOK_TRIGGER_AUTH_DESCRIPTION + _ATTACHED_TRIGGER_USE_DESCRIPTION
+    "description": _WEBHOOK_TRIGGER_AUTH_DESCRIPTION
+    + _ALLOWED_SENDERS_DESCRIPTION
+    + _ATTACHED_TRIGGER_USE_DESCRIPTION
 }
 
 WEBHOOK_TRIGGER_STOP_LEGACY_URL_POST = {

@@ -100,6 +100,7 @@ from tables.services.realtime_surface_service import RealtimeSurfaceService
 from tables.services.secrets import assert_tool_secrets_declared, secret_resolver
 from tables.services.secrets.declaration_validator import binned_secret_names
 from tables.services.storage_grants.flags import storage_grant_of
+from tables.services.webhook_allowed_senders import published_allowed_senders
 from utils.graph_utils import (
     SINGLE_LOOKUP_RESOLVER,
     NodeNameResolver,
@@ -1169,11 +1170,16 @@ class ConverterService(metaclass=SingletonMeta):
         auth = self._convert_trigger_auth(ngrok_webhook_config.trigger)
 
         trigger = ngrok_webhook_config.trigger
+        source_mode, allowed_source_cidrs = published_allowed_senders(
+            trigger.id, trigger.source_mode, trigger.allowed_source_cidrs
+        )
         return NgrokConfigData(
             name=trigger.path,
             org_id=trigger.org_id,
             public_id=trigger.public_id.hex,
             legacy_path_route=trigger.legacy_path_route,
+            source_mode=source_mode,
+            allowed_source_cidrs=allowed_source_cidrs,
             auth_token=auth_token,
             domain=ngrok_webhook_config.domain,
             region=ngrok_webhook_config.region,
@@ -1186,11 +1192,16 @@ class ConverterService(metaclass=SingletonMeta):
         auth = self._convert_trigger_auth(direct_webhook_config.trigger)
 
         trigger = direct_webhook_config.trigger
+        source_mode, allowed_source_cidrs = published_allowed_senders(
+            trigger.id, trigger.source_mode, trigger.allowed_source_cidrs
+        )
         return DirectConfigData(
             name=trigger.path,
             org_id=trigger.org_id,
             public_id=trigger.public_id.hex,
             legacy_path_route=trigger.legacy_path_route,
+            source_mode=source_mode,
+            allowed_source_cidrs=allowed_source_cidrs,
             auth=auth,
         )
 
