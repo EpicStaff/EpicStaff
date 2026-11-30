@@ -143,7 +143,7 @@ function toResourceCards(totals: DashboardTotals): DashboardResourceCard[] {
                 { value: totals.embedding_configs, label: 'embedding' },
                 { value: totals.realtime_configs, label: 'realtime' },
             ],
-            link: '/settings/llm-library',
+            link: '/settings/ai-models',
         },
         {
             icon: 'ti-tools',

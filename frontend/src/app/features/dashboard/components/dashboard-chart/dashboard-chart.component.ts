@@ -25,6 +25,8 @@ import {
 
 import { DashboardChartSeries, DashboardChartType } from '../../models/dashboard-chart.model';
 
+const MAX_BAR_THICKNESS = 28;
+
 Chart.register(
     BarController,
     BarElement,
@@ -117,9 +119,9 @@ function toConfig(
                 label: s.label,
                 data: s.values,
                 backgroundColor: color(s.color),
-                borderColor: color(s.color),
-                pointRadius: 0,
-                tension: 0.3,
+                ...(stacked
+                    ? { borderWidth: 0, inflateAmount: 0, maxBarThickness: MAX_BAR_THICKNESS }
+                    : { borderColor: color(s.color), pointRadius: 0, tension: 0.3 }),
             })),
         },
         options: {

@@ -27,8 +27,8 @@ import { formatDuration } from '../../utils/dashboard-duration.util';
         .flow-duration-bar__track {
             position: relative;
             flex: 1;
-            height: 6px;
-            border-radius: 3px;
+            height: 8px;
+            border-radius: 4px;
             background: var(--color-table-border);
         }
         .flow-duration-bar__avg {
@@ -36,14 +36,14 @@ import { formatDuration } from '../../utils/dashboard-duration.util';
             top: 0;
             bottom: 0;
             left: 0;
-            border-radius: 3px;
+            border-radius: 4px;
             background: var(--accent-color);
         }
         .flow-duration-bar__p95 {
             position: absolute;
             top: -3px;
             width: 2px;
-            height: 12px;
+            height: 14px;
             margin-left: -1px;
             border-radius: 1px;
             background: var(--color-text-primary);

@@ -23,4 +23,12 @@
 
 .dashboard-toolbar__unit {
     width: 100px;
+
+    ::ng-deep .selector__btn--small {
+        height: 2rem;
+    }
+
+    ::ng-deep .selector__chevron--small {
+        top: 8px;
+    }
 }
