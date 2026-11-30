@@ -8,7 +8,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('ai_models', '0006_own_org_custom_models'),
+        ('ai_models', '0007_alter_llmconfig_timeout'),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 

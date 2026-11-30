@@ -1,3 +1,4 @@
+from application.chunking_limits import check_chunking_limits
 from application.commands import GetIndexEstimate
 from application.orchestrators.estimating.base import AbstractEstimateOrchestrator
 from application.results import EmbeddingEstimate, IndexEstimateResult
@@ -80,12 +81,14 @@ class NaiveEstimateOrchestrator(AbstractEstimateOrchestrator):
         """Return the chunk texts the indexer would embed, without persisting anything.
 
         Stored preview chunks win, as in the indexer; otherwise the document is chunked
-        in memory. A document that cannot be read or chunked contributes nothing, since
-        the indexer would mark it failed rather than embed it.
+        in memory. A document that cannot be read or chunked, or whose config is outside
+        the chunking limits, contributes nothing, since the indexer would mark it failed
+        rather than embed it.
         """
-        if document.preview_chunks and not document.has_config_changed():
-            return [chunk.text for chunk in document.preview_chunks]
         try:
+            check_chunking_limits(document.config)
+            if document.preview_chunks and not document.has_config_changed():
+                return [chunk.text for chunk in document.preview_chunks]
             extractor = build_file_text_extractor(document.extension)
             text = await extractor.extract(document.content)
             chunker = build_chunker(document.config.chunk_strategy, document.config)
