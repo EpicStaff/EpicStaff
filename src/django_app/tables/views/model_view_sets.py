@@ -454,6 +454,9 @@ class PythonCodeToolViewSet(
     Prevents modifications or deletions of built-in tools.
     """
 
+    # No StorageGrantCheckedViewSetMixin, by design: a tool's `use_storage` has no grant
+    # boxes to check. This is an accepted risk. See `_visit_tools` in
+    # storage_credentials/services/storage_demand_collector.py.
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.TOOLS
     rbac_action_map = {
@@ -2231,6 +2234,8 @@ class ClassificationDecisionTableNodeModelViewSet(
             "body, not the database, so unsaved panel edits are explained as shown."
         ),
     )
+    # Flows READ and no throttle, by design: the LLM spend of this action waits for the
+    # org-wide LLM budget. See `FlowAssistantSendMessageView` in flow_assistant_views.py.
     @action(detail=True, methods=["post"], url_path="explain")
     @reads_only
     def explain(self, request, pk=None):

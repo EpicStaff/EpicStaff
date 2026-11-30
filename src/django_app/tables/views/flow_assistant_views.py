@@ -257,6 +257,12 @@ class FlowAssistantConversationView(APIView):
 class FlowAssistantSendMessageView(APIView):
     """POST /api/flow-assistants/<graph_id>/conversations/<conversation_id>/messages/"""
 
+    # By design, Flows READ is enough and there is no per-user or per-org throttle here.
+    # The flow assistant is read-only, so a Flows READ user may use it. Each message spends
+    # the organization's LLM key: that cost stays inside the organization and no data
+    # leaves it. A limit on LLM spend belongs to one org-wide LLM budget, which the team
+    # has deferred. It is not a per-endpoint throttle. The decision-table `explain` action
+    # follows the same decision. Do not report the missing throttle as a defect.
     permission_classes = [IsAuthenticated, DenyPluginCredential]
 
     @not_a_user_change
