@@ -4,7 +4,7 @@ from collections.abc import Iterable
 from itertools import starmap
 from typing import NamedTuple
 
-from django.core.exceptions import ValidationError
+from django.db import connection
 from django.db.models import F, IntegerField, Model, QuerySet, Value
 from django.db.models.lookups import Exact
 from rest_framework.exceptions import APIException
@@ -25,6 +25,42 @@ class _ViewableItem(NamedTuple):
     id: int
     name: str
     mask: int
+
+
+class _PrimaryKeys:
+    """Reads the ids a request names as primary keys of one model, or refuses them.
+
+    Validates and never converts: an id is a whole number that is not negative, or text
+    made of the digits 0-9 alone, within the range of the primary key column. Read
+    leniently, `5.5`, `True` or `" 5"` would become the id of another item and be
+    answered for it; an id beyond the column would reach the database as a wrong type.
+    """
+
+    def __init__(self, model: type[Model]):
+        # The column's range as Django knows it for the primary key's field type.
+        _, self._highest = connection.ops.integer_field_range(model._meta.pk.get_internal_type())
+
+    def read(self, entity_ids: Iterable[int | str], *, not_found: APIException) -> list[int]:
+        """Return the ids as integers, each once, in the order given.
+
+        Raises:
+            not_found: An id is not written as a primary key of the model.
+        """
+        primary_keys = [self._read_one(entity_id) for entity_id in entity_ids]
+        if None in primary_keys:
+            raise not_found
+        return list(dict.fromkeys(primary_keys))
+
+    def _read_one(self, entity_id: object) -> int | None:
+        if isinstance(entity_id, str):
+            # The length is checked first: Python refuses to read very long digit strings.
+            is_number = entity_id.isascii() and entity_id.isdigit()
+            if not is_number or len(entity_id) > len(str(self._highest)):
+                return None
+            entity_id = int(entity_id)
+        # `True` is an `int` to Python and would otherwise be read as the id 1.
+        is_whole_number = isinstance(entity_id, int) and not isinstance(entity_id, bool)
+        return entity_id if is_whole_number and 0 <= entity_id <= self._highest else None
 
 
 class EntityPermissionResolver:
@@ -127,22 +163,17 @@ class EntityPermissionResolver:
         before anything else: then nothing is told about the other items either.
 
         Args:
-            entity_ids: Primary keys as numbers or as the text a request carries;
-                a repeated id counts once.
+            entity_ids: Primary keys as whole numbers or as the digits a request
+                carries; a repeated id counts once.
             not_found: What the caller raises for an id that does not exist.
 
         Raises:
             not_found: An id is missing, out of reach, not viewable by the principal
-                or not a primary key at all.
+                or not written as a primary key; the last is refused without a query.
             EntityPermissionDeniedError: Every item is viewable and some lack `action`;
                 names them all, in the order they were asked for.
         """
-        primary_key = kind.model._meta.pk
-        try:
-            requested_ids = list(dict.fromkeys(map(primary_key.to_python, entity_ids)))
-        except ValidationError:
-            # No item can have such an id, so it is a missing one.
-            raise not_found from None
+        requested_ids = _PrimaryKeys(kind.model).read(entity_ids, not_found=not_found)
         viewable_rows = (
             self.accessible(kind)
             .filter(pk__in=requested_ids)

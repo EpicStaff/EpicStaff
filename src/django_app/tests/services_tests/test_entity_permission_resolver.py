@@ -547,15 +547,63 @@ def test_assert_can_names_an_item_once_however_its_id_is_written(
     ]
 
 
+ARABIC_INDIC_DIGITS = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")
+
+# Each is built from the id of a flow the caller may view, so reading it leniently
+# would answer for that flow instead of refusing.
+MALFORMED_IDS = {
+    "words": lambda flow_id: "abc",
+    "empty-text": lambda flow_id: "",
+    "sql": lambda flow_id: f"{flow_id}; DROP TABLE",
+    "none": lambda flow_id: None,
+    "fraction": lambda flow_id: flow_id + 0.5,
+    "whole-float": lambda flow_id: float(flow_id),
+    "true": lambda flow_id: True,
+    "negative": lambda flow_id: -1,
+    "negative-text": lambda flow_id: f"-{flow_id}",
+    "signed-text": lambda flow_id: f"+{flow_id}",
+    "padded-text": lambda flow_id: f" {flow_id}",
+    "decimal-text": lambda flow_id: f"{flow_id}.0",
+    "other-script-digits": lambda flow_id: str(flow_id).translate(ARABIC_INDIC_DIGITS),
+    "beyond-the-key-column": lambda flow_id: 10**30,
+    "beyond-the-key-column-text": lambda flow_id: "9" * 30,
+    "longer-than-python-reads": lambda flow_id: "9" * 5000,
+}
+
+
 @pytest.mark.django_db
-@pytest.mark.parametrize("malformed_id", ["abc", "", None, "1; DROP TABLE"])
-def test_assert_can_answers_a_malformed_id_as_not_found(acme, support_resolver, malformed_id):
-    """An id that cannot be one is a missing item, never a server error."""
+@pytest.mark.parametrize("malformed", MALFORMED_IDS)
+def test_assert_can_answers_a_malformed_id_as_not_found(
+    acme, support_resolver, malformed, django_assert_num_queries
+):
+    """An id that is not written as one names no item: never another item, never a server error."""
     flow = Graph.objects.create(name="Refund bot", org=acme)
     not_found = NotFound("No such flow.")
 
-    with pytest.raises(NotFound) as error:
-        support_resolver.assert_can(FLOW, [flow.id, malformed_id], DELETE, not_found=not_found)
+    with django_assert_num_queries(0), pytest.raises(NotFound) as error:
+        support_resolver.assert_can(
+            FLOW, [flow.id, MALFORMED_IDS[malformed](flow.id)], READ, not_found=not_found
+        )
+
+    assert error.value is not_found
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("entity_id", "queries"),
+    [(2**31 - 1, 1), (2**31, 0), (str(2**31 - 1), 1), (str(2**31), 0)],
+    ids=["largest-key", "one-past-it", "largest-key-as-text", "one-past-it-as-text"],
+)
+def test_assert_can_asks_the_database_only_for_ids_its_key_column_can_hold(
+    acme, entity_id, queries, django_assert_num_queries
+):
+    """A knowledge source has a 32-bit key; a flow's is wider, so the limit is the kind's own."""
+    role = make_custom_role(acme, "Support", {ResourceType.KNOWLEDGE_SOURCES: READ})
+    resolver = resolver_of(role, acme)
+    not_found = NotFound()
+
+    with django_assert_num_queries(queries), pytest.raises(NotFound) as error:
+        resolver.assert_can(kind_for("knowledge_source"), [entity_id], READ, not_found=not_found)
 
     assert error.value is not_found
 
