@@ -124,6 +124,65 @@ describe('WebhookTriggerService payloads', () => {
         request.flush({ ...LOADED_TRIGGER, id: 6, path: 'telegram-bot' });
     });
 
+    it('creates a trigger with its allowed senders', () => {
+        service
+            .create({
+                path: 'orders',
+                provider_type: 'direct',
+                ngrok_config: null,
+                source_mode: 'list',
+                allowed_source_cidrs: ['203.0.113.7', '10.0.0.0/8', 'preset:telegram'],
+            })
+            .subscribe();
+
+        const request = httpMock.expectOne('/api/webhook-triggers/');
+        expect(request.request.body).toEqual({
+            path: 'orders',
+            provider_type: 'direct',
+            source_mode: 'list',
+            allowed_source_cidrs: ['203.0.113.7', '10.0.0.0/8', 'preset:telegram'],
+        });
+        request.flush(LOADED_TRIGGER);
+    });
+
+    it('sends the allowed senders of a list trigger on update, read-only fields still left out', () => {
+        service
+            .update(5, { ...LOADED_TRIGGER, source_mode: 'list', allowed_source_cidrs: ['203.0.113.7/32'] })
+            .subscribe();
+
+        const request = httpMock.expectOne('/api/webhook-triggers/5/');
+        expect(request.request.body).toEqual({
+            path: 'orders',
+            provider_type: 'direct',
+            source_mode: 'list',
+            allowed_source_cidrs: ['203.0.113.7/32'],
+        });
+        request.flush(LOADED_TRIGGER);
+    });
+
+    it('sends Any sender with an empty list, even if entries were left over', () => {
+        service.update(5, { ...LOADED_TRIGGER, source_mode: 'any', allowed_source_cidrs: ['10.0.0.0/8'] }).subscribe();
+
+        const request = httpMock.expectOne('/api/webhook-triggers/5/');
+        expect(request.request.body).toMatchObject({ source_mode: 'any', allowed_source_cidrs: [] });
+        request.flush(LOADED_TRIGGER);
+    });
+
+    // The app cannot tell what another mode allows, so it never writes over one: the backend keeps what it has.
+    it.each<[string, unknown]>([
+        ['no mode', undefined],
+        ['an unrecognised mode', 'unrecognised-mode'],
+        ['an empty mode', ''],
+    ])('sends neither sender field for %s', (_case, storedMode) => {
+        const loaded = { ...LOADED_TRIGGER, source_mode: storedMode, allowed_source_cidrs: ['10.0.0.0/8'] };
+        service.update(5, loaded as WebhookTriggerModel).subscribe();
+
+        const request = httpMock.expectOne('/api/webhook-triggers/5/');
+        expect(request.request.body).not.toHaveProperty('source_mode');
+        expect(request.request.body).not.toHaveProperty('allowed_source_cidrs');
+        request.flush(LOADED_TRIGGER);
+    });
+
     it('leaves auth_kind out when only the secret changed', () => {
         service.update(5, { ...LOADED_TRIGGER, auth_secret_id: 12 }).subscribe();
 

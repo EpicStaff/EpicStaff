@@ -46,6 +46,9 @@
                                     }}
                                 </span>
                             }
+                            @if (trigger.sendersBadge) {
+                                <span class="trigger-card__badge">{{ trigger.sendersBadge }}</span>
+                            }
                         </div>
                         <div class="trigger-card__actions">
                             <button

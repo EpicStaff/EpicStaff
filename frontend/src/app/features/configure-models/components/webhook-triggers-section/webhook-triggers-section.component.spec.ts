@@ -122,6 +122,30 @@ describe('WebhookTriggersSectionComponent direct trigger card', () => {
             'https://epicstaff.example.com/webhooks/invoices',
         ]);
     });
+
+    it.each<[string, Partial<WebhookTriggerModel>, string[]]>([
+        ['no badge for any sender', { source_mode: 'any', allowed_source_cidrs: [] }, ['direct', 'webhook']],
+        ['no badge without a mode', {}, ['direct', 'webhook']],
+        [
+            'the count of a list, Telegram counted as one',
+            { source_mode: 'list', allowed_source_cidrs: ['203.0.113.7/32', '10.0.0.0/8', 'preset:telegram'] },
+            ['direct', 'webhook', '3 allowed senders'],
+        ],
+        [
+            'one allowed sender in the singular',
+            { source_mode: 'list', allowed_source_cidrs: ['203.0.113.7/32'] },
+            ['direct', 'webhook', '1 allowed sender'],
+        ],
+        [
+            'Telegram alone as one allowed sender',
+            { source_mode: 'list', allowed_source_cidrs: ['preset:telegram'] },
+            ['direct', 'webhook', '1 allowed sender'],
+        ],
+    ])('shows %s', (_case, senders, badges) => {
+        const { fixture } = render(true, [{ ...DIRECT_TRIGGER, ...senders }]);
+
+        expect(cardText(fixture.nativeElement as HTMLElement, '.trigger-card__badge')).toEqual(badges);
+    });
 });
 
 describe('WebhookTriggersSectionComponent "View Details"', () => {

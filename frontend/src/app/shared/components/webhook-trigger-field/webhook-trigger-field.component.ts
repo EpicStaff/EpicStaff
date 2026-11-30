@@ -1,14 +1,18 @@
 import {
+    afterNextRender,
     ChangeDetectionStrategy,
     Component,
     computed,
     DestroyRef,
+    ElementRef,
     forwardRef,
     inject,
+    Injector,
     input,
     OnInit,
     output,
     signal,
+    viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
@@ -21,8 +25,14 @@ import {
     Validator,
     Validators,
 } from '@angular/forms';
+import { MatTooltipModule } from '@angular/material/tooltip';
 import {
+    ALLOWED_SOURCE_ENTRIES_MAX,
+    ALLOWED_SOURCE_ROWS_MAX,
+    isWebhookSourceMode,
+    TELEGRAM_SOURCE_PRESET,
     WebhookProviderType,
+    WebhookSourceMode,
     WebhookTriggerAuth,
     WebhookTriggerAuthKind,
     WebhookTriggerModel,
@@ -34,8 +44,18 @@ import { SecretsStorageService } from '../../services/secrets/secrets-storage.se
 import { WebhookTriggerService } from '../../services/webhook-trigger/webhook-trigger.service';
 import { BinnedSecretNoteComponent } from '../binned-secret-note/binned-secret-note.component';
 import { CustomInputComponent } from '../form-input/form-input.component';
+import { RadioButtonComponent } from '../radio-button/radio-button.component';
 import { SelectComponent, SelectItem } from '../select/select.component';
+import { StringListComponent } from '../string-list/string-list.component';
+import { TooltipComponent } from '../tooltip/tooltip.component';
 import { WebhookLegacyUrlComponent } from '../webhook-legacy-url/webhook-legacy-url.component';
+import {
+    allowedSenderEntryError,
+    displayedSenderEntry,
+    isRepeatedSenderEntry,
+    REPEATED_SENDER_ENTRY_NOTE,
+    senderEntryKey,
+} from './allowed-sender-entry.util';
 
 export const WEBHOOK_NAME_PATTERN = /^[A-Za-z0-9\-._~/]*$/;
 
@@ -56,7 +76,28 @@ export const WEBHOOK_AUTH_KIND_ITEMS: SelectItem[] = [
     { name: 'Twilio', value: 'twilio' },
 ];
 
+interface SourceModeOption {
+    value: WebhookSourceMode;
+    label: string;
+    /** Shown under the choice while it is picked. */
+    hint: string;
+}
+
+const SOURCE_MODE_OPTION_BY_VALUE: Readonly<Record<WebhookSourceMode, SourceModeOption>> = {
+    any: { value: 'any', label: 'Any sender', hint: 'The secret is the only check.' },
+    list: {
+        value: 'list',
+        label: 'Only these addresses',
+        hint: 'Requests from other addresses get 403. The secret is still required.',
+    },
+};
+
+/** How the Telegram preset entry is named on screen, instead of its stored `preset:telegram`. */
+export const TELEGRAM_PRESET_LABEL = 'Telegram (published ranges)';
+
 type Mode = 'existing' | 'new';
+
+let nextFieldId = 0;
 
 @Component({
     selector: 'app-webhook-trigger-field',
@@ -64,7 +105,11 @@ type Mode = 'existing' | 'new';
         BinnedSecretNoteComponent,
         ReactiveFormsModule,
         CustomInputComponent,
+        RadioButtonComponent,
         SelectComponent,
+        StringListComponent,
+        TooltipComponent,
+        MatTooltipModule,
         WebhookLegacyUrlComponent,
     ],
     templateUrl: './webhook-trigger-field.component.html',
@@ -95,6 +140,10 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
     /** Emits the resolved trigger model (the picked existing one, or the inline draft). */
     triggerResolved = output<WebhookTriggerModel | null>();
 
+    private readonly addTelegramButton = viewChild<ElementRef<HTMLButtonElement>>('addTelegramButton');
+    private readonly removeTelegramButton = viewChild<ElementRef<HTMLButtonElement>>('removeTelegramButton');
+    private readonly senderList = viewChild(StringListComponent);
+
     mode = signal<Mode>('new');
     providerType = signal<WebhookProviderType | null>(null);
     authKindValue = signal<WebhookTriggerAuthKind | null>(null);
@@ -106,10 +155,65 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
     private triggersLoaded = signal(false);
     selectedExistingId = signal<number | null>(null);
     private editingId: number | undefined;
-    private disabled = signal(false);
+    protected readonly disabled = signal(false);
     existingAuth = signal<WebhookTriggerAuth | null>(null);
+    protected readonly sourceModeValue = signal<WebhookSourceMode>('any');
+    private readonly senderAddresses = signal<string[]>([]);
+    protected readonly hasTelegramPreset = signal(false);
+    /**
+     * Set while the loaded trigger has a mode the app does not write and the user has not chosen one: the form shows
+     * Any sender, but sends no sender fields, so the stored setting stays as it is.
+     */
+    private readonly keepsStoredSenders = signal(false);
+
+    protected readonly sourceModeHint = computed<string>(() => this.sourceModeOption().hint);
+    /** The typed entries as the backend counts them: repeats merged (`senderEntryKey`). */
+    private readonly distinctSenderKeys = computed<ReadonlySet<string>>(
+        () => new Set(this.senderAddresses().map(senderEntryKey))
+    );
+    private readonly isTelegramPresetTyped = computed<boolean>(() =>
+        this.distinctSenderKeys().has(senderEntryKey(TELEGRAM_SOURCE_PRESET))
+    );
+    /** The distinct addresses the list editor may still hold: the preset takes one entry, unless it is also typed. */
+    protected readonly senderAddressLimit = computed<number>(
+        () => ALLOWED_SOURCE_ENTRIES_MAX - (this.hasTelegramPreset() && !this.isTelegramPresetTyped() ? 1 : 0)
+    );
+    /** No room for the Telegram row as a new entry; as a repeat of a typed `preset:telegram` it still fits. */
+    protected readonly isSenderListFull = computed<boolean>(
+        () => this.distinctSenderKeys().size >= ALLOWED_SOURCE_ENTRIES_MAX && !this.isTelegramPresetTyped()
+    );
+    /** More rows than one request may send, repeats and the Telegram row included. */
+    protected readonly hasTooManySenderRows = computed<boolean>(
+        () => this.senderAddresses().length + (this.hasTelegramPreset() ? 1 : 0) > ALLOWED_SOURCE_ROWS_MAX
+    );
+    /** The Telegram row comes after the typed entries, so it is the later one when one of them is `preset:telegram`. */
+    protected readonly isTelegramPresetRepeated = computed<boolean>(
+        () => this.hasTelegramPreset() && isRepeatedSenderEntry(TELEGRAM_SOURCE_PRESET, this.senderAddresses())
+    );
+    /** A `list` trigger needs an entry; said at once, since it is why Save stays disabled. */
+    protected readonly isSenderListEmpty = computed<boolean>(
+        () => this.senderAddresses().length === 0 && !this.hasTelegramPreset()
+    );
+    protected readonly senderGroupDescribedBy = computed<string>(() =>
+        this.sourceModeValue() === 'list' && (this.isSenderListEmpty() || this.hasTooManySenderRows())
+            ? `${this.sourceModeHintId} ${this.senderListErrorId}`
+            : this.sourceModeHintId
+    );
+    /** The read-only form of the setting: its name, or the entries of a list. */
+    protected readonly readonlySenderEntries = computed<string[]>(() => {
+        if (this.sourceModeValue() !== 'list') return [this.sourceModeOption().label];
+        return [...this.senderAddresses(), ...(this.hasTelegramPreset() ? [TELEGRAM_PRESET_LABEL] : [])];
+    });
+    private readonly sourceModeOption = computed<SourceModeOption>(
+        () => SOURCE_MODE_OPTION_BY_VALUE[this.sourceModeValue()]
+    );
 
     readonly providerItems = WEBHOOK_PROVIDER_ITEMS;
+    /** The same two choices for every provider: switching it never touches the senders. */
+    protected readonly sourceModeOptions: SourceModeOption[] = [
+        SOURCE_MODE_OPTION_BY_VALUE.any,
+        SOURCE_MODE_OPTION_BY_VALUE.list,
+    ];
     /**
      * The ngrok token's options: a picked token in the recycle bin keeps its option here only. The trigger's current
      * token stays selectable even when it is missing from the secrets list (e.g. no Secrets read permission), so the
@@ -147,6 +251,20 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
         const mask = this.existingSecretMask();
         return mask ? `Keep current secret (${mask})` : 'Select a secret';
     });
+    // Unique per field: the hint, the error and the note the senders controls point at.
+    protected readonly sendersIdPrefix = `webhook-trigger-senders-${nextFieldId++}`;
+    protected readonly sourceModeHintId = `${this.sendersIdPrefix}-hint`;
+    protected readonly senderListErrorId = `${this.sendersIdPrefix}-error`;
+    protected readonly telegramPresetNoteId = `${this.sendersIdPrefix}-telegram-note`;
+    protected readonly telegramPresetLabel = TELEGRAM_PRESET_LABEL;
+    protected readonly senderLimitText = `Up to ${ALLOWED_SOURCE_ENTRIES_MAX} entries, Telegram included`;
+    protected readonly senderRowLimitText = `Too many rows: at most ${ALLOWED_SOURCE_ROWS_MAX} can be saved, repeats included.`;
+    protected readonly repeatedSenderEntryNote = REPEATED_SENDER_ENTRY_NOTE;
+    protected readonly senderEntryError = allowedSenderEntryError;
+    protected readonly senderEntryKey = senderEntryKey;
+    /** A repeat is only remarked on: the backend keeps one of the same entries, so it never blocks a save. */
+    protected readonly senderEntryNote = (entry: string, entriesAbove: readonly string[]): string | null =>
+        isRepeatedSenderEntry(entry, entriesAbove) ? REPEATED_SENDER_ENTRY_NOTE : null;
     readonly modeItems: SelectItem[] = [
         { name: 'Create new', value: 'new' },
         { name: 'Use existing', value: 'existing' },
@@ -161,6 +279,10 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
         ngrok_region: ['eu'],
         auth_kind: [null as WebhookTriggerAuthKind | null, [Validators.required]],
         auth_secret_id: [null as number | null],
+        source_mode: ['any' as WebhookSourceMode],
+        /** The typed entries of a `list` trigger, without the Telegram preset (`has_telegram_preset`). */
+        allowed_source_addresses: [[] as string[]],
+        has_telegram_preset: [false],
     });
 
     existingItems = computed<SelectItem[]>(() => {
@@ -189,24 +311,30 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
         () => this.triggers().find((t) => t.id === this.selectedExistingId()) ?? null
     );
 
+    private readonly injector = inject(Injector);
     private onChange: (v: WebhookTriggerWrite | null) => void = () => {};
     private onTouched: () => void = () => {};
     private onValidatorChange: () => void = () => {};
 
     ngOnInit(): void {
         this.applyProviderValidators((this.form.value.provider_type as WebhookProviderType | null) ?? null);
-        this.form.controls.provider_type.valueChanges
-            .pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe((pt) => this.applyProviderValidators((pt as WebhookProviderType | null) ?? null));
+        this.form.controls.provider_type.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((pt) => {
+            this.applyProviderValidators((pt as WebhookProviderType | null) ?? null);
+        });
         // Only reachable for a new auth: an existing kind is locked in the template.
         this.form.controls.auth_kind.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
             this.form.controls.auth_secret_id.setValue(null, { emitEvent: false });
+        });
+        // Only the user changes the mode with an event: a pick, even of the mode shown, replaces the stored one.
+        this.form.controls.source_mode.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
+            this.keepsStoredSenders.set(false);
         });
         this.form.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
             this.providerType.set((this.form.value.provider_type as WebhookProviderType | null) ?? null);
             this.authKindValue.set((this.form.value.auth_kind as WebhookTriggerAuthKind | null) ?? null);
             this.authSecretIdValue.set(this.form.value.auth_secret_id ?? null);
             this.ngrokTokenSecretIdValue.set(this.form.value.ngrok_auth_token_secret_id ?? null);
+            this.syncSenderSignals();
             if (this.mode() === 'new') this.emit();
         });
         this.service.changed$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
@@ -250,6 +378,27 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
         this.selectedExistingId.set(typeof value === 'number' ? value : null);
         this.onTouched();
         this.emit();
+    }
+
+    /** Adds the preset and, once it is drawn, puts the focus on its remove button, which takes the button's place. */
+    protected addTelegramPreset(): void {
+        this.form.controls.has_telegram_preset.setValue(true);
+        afterNextRender(() => this.removeTelegramButton()?.nativeElement.focus(), { injector: this.injector });
+    }
+
+    /**
+     * Removes the preset and, once it is redrawn, puts the focus on the Add Telegram button that comes back; while that
+     * button is disabled (the list is full), on the list's add button or last row instead.
+     */
+    protected removeTelegramPreset(): void {
+        this.form.controls.has_telegram_preset.setValue(false);
+        afterNextRender(
+            () => {
+                if (this.isSenderListFull()) this.senderList()?.focusAddButtonOrLastRow();
+                else this.addTelegramButton()?.nativeElement.focus();
+            },
+            { injector: this.injector }
+        );
     }
 
     private loadTriggers(): void {
@@ -297,7 +446,32 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
                       }
                     : null,
             ...this.buildAuthPayload(v.auth_kind as WebhookTriggerAuthKind | null, v.auth_secret_id ?? null),
+            ...this.buildSourcePayload(),
         };
+    }
+
+    /**
+     * Both sender fields, always together; the list is empty unless the mode is `list`. Neither while the stored mode
+     * is kept (`keepsStoredSenders`).
+     */
+    private buildSourcePayload(): Pick<WebhookTriggerModel, 'source_mode' | 'allowed_source_cidrs'> {
+        if (this.keepsStoredSenders()) return {};
+        const sourceMode = this.sourceModeValue();
+        if (sourceMode !== 'list') return { source_mode: sourceMode, allowed_source_cidrs: [] };
+        return {
+            source_mode: sourceMode,
+            allowed_source_cidrs: [
+                ...this.senderAddresses(),
+                ...(this.hasTelegramPreset() ? [TELEGRAM_SOURCE_PRESET] : []),
+            ],
+        };
+    }
+
+    private syncSenderSignals(): void {
+        const value = this.form.getRawValue();
+        this.sourceModeValue.set(value.source_mode ?? 'any');
+        this.senderAddresses.set(value.allowed_source_addresses ?? []);
+        this.hasTelegramPreset.set(value.has_telegram_preset ?? false);
     }
 
     private buildAuthPayload(
@@ -358,9 +532,12 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
                     ngrok_region: value.ngrok_config?.region ?? 'eu',
                     auth_kind: existingKind,
                     auth_secret_id: existingSecretId,
+                    ...this.senderFormValue(value),
                 },
                 { emitEvent: false }
             );
+            this.syncSenderSignals();
+            this.keepsStoredSenders.set(!isWebhookSourceMode(value.source_mode));
             this.providerType.set(value.provider_type ?? null);
             this.authKindValue.set(existingKind);
             this.authSecretIdValue.set(existingSecretId);
@@ -372,13 +549,44 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
         this.mode.set('new');
         this.editingId = undefined;
         this.existingAuth.set(null);
-        this.form.reset({ provider_type: null, ngrok_region: 'eu' }, { emitEvent: false });
+        this.form.reset(
+            {
+                provider_type: null,
+                ngrok_region: 'eu',
+                source_mode: 'any',
+                allowed_source_addresses: [],
+                has_telegram_preset: false,
+            },
+            { emitEvent: false }
+        );
+        this.syncSenderSignals();
+        this.keepsStoredSenders.set(false);
         this.providerType.set(null);
         this.authKindValue.set(null);
         this.authSecretIdValue.set(null);
         this.ngrokTokenSecretIdValue.set(null);
         this.existingNgrokTokenSecretId.set(null);
         this.applyProviderValidators(null);
+    }
+
+    /**
+     * The stored senders as the form shows them: single addresses without their full-length prefix, the preset apart.
+     * A mode the app does not write shows as Any sender, and is kept on save (`keepsStoredSenders`).
+     */
+    private senderFormValue(trigger: WebhookTriggerModel): {
+        source_mode: WebhookSourceMode;
+        allowed_source_addresses: string[];
+        has_telegram_preset: boolean;
+    } {
+        const sourceMode: WebhookSourceMode = trigger.source_mode === 'list' ? 'list' : 'any';
+        const entries = sourceMode === 'list' ? (trigger.allowed_source_cidrs ?? []) : [];
+        return {
+            source_mode: sourceMode,
+            allowed_source_addresses: entries
+                .filter((entry) => entry !== TELEGRAM_SOURCE_PRESET)
+                .map(displayedSenderEntry),
+            has_telegram_preset: entries.includes(TELEGRAM_SOURCE_PRESET),
+        };
     }
 
     registerOnChange(fn: (v: WebhookTriggerWrite | null) => void): void {
@@ -402,10 +610,10 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
         if (this.mode() === 'new') {
             const path = (this.form.value.path ?? '').trim();
             if (path && !WEBHOOK_NAME_PATTERN.test(path)) return { pattern: true };
+            // With no path and no path required, no trigger is made, so none of its settings can block a save.
+            if (!this.pathRequired() && !path) return null;
             const provider = (this.form.value.provider_type as WebhookProviderType | null) ?? null;
-            if ((this.pathRequired() || path) && !provider) {
-                return { providerRequired: true };
-            }
+            if (!provider) return { providerRequired: true };
             if (provider === 'ngrok') {
                 if (!(this.form.value.ngrok_name ?? '').trim()) return { ngrokNameRequired: true };
                 if (this.form.value.ngrok_auth_token_secret_id == null) return { ngrokAuthTokenRequired: true };
@@ -413,6 +621,11 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
             // An existing kind is pre-filled and locked, so an empty auth_kind means the trigger has no auth yet.
             if (this.showAuth() && !this.form.value.auth_kind) {
                 return { authKindRequired: true };
+            }
+            if (this.sourceModeValue() === 'list') {
+                if (this.isSenderListEmpty()) return { allowedSendersRequired: true };
+                if (this.hasTooManySenderRows()) return { allowedSendersTooMany: true };
+                if (this.form.controls.allowed_source_addresses.invalid) return { allowedSendersInvalid: true };
             }
         }
         return null;

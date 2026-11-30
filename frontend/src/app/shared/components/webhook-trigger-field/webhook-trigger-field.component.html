@@ -149,5 +149,124 @@
                 </p>
             }
         }
+
+        @if (readonly()) {
+            <div class="wt-senders">
+                <app-tooltip label="Allowed senders" />
+                <ul
+                    class="wt-senders__readonly"
+                    aria-label="Allowed senders"
+                >
+                    @for (entry of readonlySenderEntries(); track $index) {
+                        <li class="wt-senders__readonly-entry">{{ entry }}</li>
+                    }
+                </ul>
+            </div>
+        } @else {
+            <div
+                class="wt-senders"
+                role="group"
+                aria-label="Allowed senders"
+                [attr.aria-describedby]="senderGroupDescribedBy()"
+            >
+                <app-radio-button
+                    label="Allowed senders"
+                    tooltipText="Who may send requests to this trigger. A sender outside this setting is refused with 403 before its secret is checked; the secret is always required."
+                    mod="segmented"
+                    formControlName="source_mode"
+                    [options]="sourceModeOptions"
+                />
+                <p
+                    class="wt-senders__hint"
+                    [id]="sourceModeHintId"
+                >
+                    {{ sourceModeHint() }}
+                </p>
+
+                @if (sourceModeValue() === 'list') {
+                    <!-- The Telegram row and its add button sit in the list's frame, styled like its own. -->
+                    <app-string-list
+                        formControlName="allowed_source_addresses"
+                        placeholder="e.g. 203.0.113.7 or 10.0.0.0/8"
+                        addButtonText="+ Add address"
+                        rowLabel="Allowed address"
+                        [itemError]="senderEntryError"
+                        [itemNote]="senderEntryNote"
+                        [itemKey]="senderEntryKey"
+                        [maxItems]="senderAddressLimit()"
+                        [maxItemsText]="senderLimitText"
+                    >
+                        @if (hasTelegramPreset()) {
+                            <div
+                                stringListExtraRows
+                                class="wt-senders__preset"
+                            >
+                                <div class="wt-senders__preset-row">
+                                    <span class="wt-senders__preset-name">{{ telegramPresetLabel }}</span>
+                                    <button
+                                        #removeTelegramButton
+                                        type="button"
+                                        class="wt-senders__preset-remove"
+                                        matTooltip="Remove"
+                                        matTooltipPosition="above"
+                                        [attr.aria-label]="'Remove ' + telegramPresetLabel"
+                                        [attr.aria-describedby]="
+                                            isTelegramPresetRepeated() ? telegramPresetNoteId : null
+                                        "
+                                        [disabled]="disabled()"
+                                        (click)="removeTelegramPreset()"
+                                    >
+                                        <i
+                                            class="ti ti-x"
+                                            aria-hidden="true"
+                                        ></i>
+                                    </button>
+                                </div>
+                                @if (isTelegramPresetRepeated()) {
+                                    <p
+                                        class="wt-senders__preset-note"
+                                        [id]="telegramPresetNoteId"
+                                    >
+                                        {{ repeatedSenderEntryNote }}
+                                    </p>
+                                }
+                            </div>
+                        } @else {
+                            <span
+                                stringListExtraActions
+                                class="wt-senders__add-host"
+                                [matTooltip]="senderLimitText"
+                                [matTooltipDisabled]="!isSenderListFull() || disabled()"
+                            >
+                                <button
+                                    #addTelegramButton
+                                    type="button"
+                                    class="wt-senders__add-telegram"
+                                    [disabled]="disabled() || isSenderListFull()"
+                                    (click)="addTelegramPreset()"
+                                >
+                                    + Add Telegram
+                                </button>
+                            </span>
+                        }
+                    </app-string-list>
+                    @if (isSenderListEmpty()) {
+                        <p
+                            class="wt-senders__error"
+                            [id]="senderListErrorId"
+                        >
+                            Add at least one address or range, or Telegram.
+                        </p>
+                    } @else if (hasTooManySenderRows()) {
+                        <p
+                            class="wt-senders__error"
+                            [id]="senderListErrorId"
+                        >
+                            {{ senderRowLimitText }}
+                        </p>
+                    }
+                }
+            </div>
+        }
     </form>
 }

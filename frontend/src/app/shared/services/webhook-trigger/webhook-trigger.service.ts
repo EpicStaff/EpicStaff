@@ -2,6 +2,7 @@ import { HttpClient, HttpHeaders, HttpParams } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
 import {
     BinnedWebhookTrigger,
+    isWebhookSourceMode,
     WebhookTriggerFlowsResponse,
     WebhookTriggerModel,
     WebhookTriggerPayload,
@@ -88,6 +89,9 @@ export class WebhookTriggerService {
     // so pick the writable fields instead of echoing read-only ones back. Absent auth keys stay
     // absent: the backend only touches the trigger's auth when one of them is sent. A direct trigger
     // has no settings, and the backend refuses `ngrok_config` on it, so only an ngrok trigger sends one.
+    // The allowed senders go as a pair, and only for a mode the app writes (`isWebhookSourceMode`): the backend refuses
+    // entries outside `list`. Any other mode, or none, sends neither field, so the backend keeps what it has and a save
+    // can never widen who may send.
     private toPayload(trigger: WebhookTriggerModel): WebhookTriggerPayload {
         const payload: WebhookTriggerPayload = {
             path: trigger.path,
@@ -96,6 +100,11 @@ export class WebhookTriggerService {
         if (trigger.provider_type === 'ngrok') payload.ngrok_config = trigger.ngrok_config;
         if (trigger.auth_kind !== undefined) payload.auth_kind = trigger.auth_kind;
         if (trigger.auth_secret_id !== undefined) payload.auth_secret_id = trigger.auth_secret_id;
+        if (isWebhookSourceMode(trigger.source_mode)) {
+            const isList = trigger.source_mode === 'list';
+            payload.source_mode = trigger.source_mode;
+            payload.allowed_source_cidrs = isList ? [...(trigger.allowed_source_cidrs ?? [])] : [];
+        }
         return payload;
     }
 }

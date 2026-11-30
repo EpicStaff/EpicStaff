@@ -1,3 +1,7 @@
+@use '../../../../styles/header-action-buttons';
+@use '../../../../styles/string-list';
+@use '../../../../styles/validation-message';
+
 :host {
     display: flex;
     flex-direction: column;
@@ -26,4 +30,75 @@
 
 :host ::ng-deep app-select .tooltip-label-container {
     margin-bottom: 8px;
+}
+
+// Allowed senders: the choice, its hint, and (for a list) the address editor, with the Telegram row and its add
+// button in the editor's frame, drawn with the editor's own row and button styles.
+.wt-senders {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+
+    // The hints' size, but prose: it wraps between words, unlike a URL.
+    &__hint {
+        font-size: 0.8125rem;
+        color: var(--color-text-secondary);
+        margin: 0;
+    }
+
+    &__error {
+        @include validation-message.item;
+    }
+
+    // The row, then its note: spaced as the list spaces a row and its message.
+    &__preset {
+        display: flex;
+        flex-direction: column;
+        gap: 1rem;
+    }
+
+    &__preset-row {
+        @include string-list.row;
+    }
+
+    // A name, not an editable value: the input's box, its text centred as an input centres it.
+    &__preset-name {
+        @include string-list.value-box;
+        display: flex;
+        align-items: center;
+        padding-block: 0;
+    }
+
+    &__preset-remove {
+        @include string-list.remove-button;
+    }
+
+    &__preset-note {
+        @include string-list.note;
+    }
+
+    &__add-host {
+        @include header-action-buttons.tooltip-host;
+    }
+
+    &__add-telegram {
+        @include string-list.add-button;
+    }
+
+    &__readonly {
+        display: flex;
+        flex-direction: column;
+        gap: 0.25rem;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+    }
+
+    &__readonly-entry {
+        color: var(--color-text-primary);
+        font-size: var(--text-body-size);
+        font-weight: var(--text-body-weight);
+        line-height: var(--text-body-line-height);
+        word-break: break-word;
+    }
 }

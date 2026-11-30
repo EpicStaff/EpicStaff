@@ -13,6 +13,29 @@ export interface NgrokConfigInline {
     region: 'us' | 'eu' | 'ap';
 }
 
+/**
+ * Who may send to a trigger. `any`: anyone (the secret is the only check). `list`: only the addresses in
+ * `allowed_source_cidrs`; any other sender gets a 403 before the secret is checked, and the secret is still required.
+ */
+export type WebhookSourceMode = 'any' | 'list';
+
+/**
+ * Whether the value is one of the modes the app writes. Anything else is never sent back: the app does not know what
+ * it allows, so writing over it could let more senders in.
+ */
+export function isWebhookSourceMode(value: unknown): value is WebhookSourceMode {
+    return value === 'any' || value === 'list';
+}
+
+/** Entry of `allowed_source_cidrs` that stands for Telegram's published webhook ranges. */
+export const TELEGRAM_SOURCE_PRESET = 'preset:telegram';
+
+/** The most distinct entries `allowed_source_cidrs` keeps, a preset counting as one; repeats are merged. */
+export const ALLOWED_SOURCE_ENTRIES_MAX = 50;
+
+/** The most entries one request may send in `allowed_source_cidrs`, repeats included. */
+export const ALLOWED_SOURCE_ROWS_MAX = 200;
+
 export type WebhookTriggerAuthKind = 'webhook' | 'telegram' | 'twilio';
 
 export interface WebhookTriggerAuth {
@@ -47,6 +70,13 @@ export interface WebhookTriggerModel extends Partial<AuthorshipFields> {
     auth_kind?: WebhookTriggerAuthKind;
     auth_secret_id?: number | null;
     auth?: WebhookTriggerAuth | null;
+    /** Who may send to the trigger. Left out of a write, the stored setting is kept. */
+    source_mode?: WebhookSourceMode;
+    /**
+     * The senders of a `list` trigger, empty otherwise. Read back in stored form: a single address as `/32` (IPv4) or
+     * `/128` (IPv6), a range as its network, a preset as `preset:<name>` (`TELEGRAM_SOURCE_PRESET`).
+     */
+    allowed_source_cidrs?: string[];
     /** Read-only ISO 8601 creation time; null for triggers created before it was recorded. */
     created_at?: string | null;
     /**
@@ -79,11 +109,19 @@ export interface WebhookTriggerFlowsResponse {
 // (`id`, `live_url`, `public_id`, `legacy_url`, `legacy_path_route`, `auth`, the author, the creation time, the
 // last edit, `telegram_registration_warning`) are never sent back.
 // `ngrok_config` is sent only for an ngrok trigger: the backend refuses it on a direct one.
+// `source_mode` and `allowed_source_cidrs` go together: on an update the backend keeps omitted entries only while the
+// mode stays the same, and refuses entries with `any`, which sends an empty list.
 export type WebhookTriggerPayload = Pick<
     WebhookTriggerModel,
     'path' | 'provider_type' | 'auth_kind' | 'auth_secret_id'
 > &
-    Partial<Pick<WebhookTriggerModel, 'ngrok_config'>>;
+    Partial<Pick<WebhookTriggerModel, 'ngrok_config'>> &
+    Partial<WebhookTriggerSourcePayload>;
+
+export interface WebhookTriggerSourcePayload {
+    source_mode: WebhookSourceMode;
+    allowed_source_cidrs: string[];
+}
 
 // Form value of webhook-trigger-field: an existing trigger's PK or a trigger being edited.
 // Node serializers accept only the PK; new triggers are created via WebhookTriggerService.

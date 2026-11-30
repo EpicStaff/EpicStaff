@@ -48,6 +48,14 @@ import {
 const STOP_LEGACY_URL_NEEDS_FLOWS_USE_MESSAGE =
     "You can't stop the old URL because flows use this trigger and you don't have the Use permission on flows.";
 
+/** The card's note on who may send, or null when anyone may (the default, not worth a badge). */
+function sendersBadge(trigger: WebhookTriggerModel): string | null {
+    if (trigger.source_mode !== 'list') return null;
+    const count = trigger.allowed_source_cidrs?.length ?? 0;
+    // "Senders", not "addresses": the Telegram entry is a named set of ranges, not an address.
+    return `${count} allowed ${count === 1 ? 'sender' : 'senders'}`;
+}
+
 @Component({
     selector: 'app-webhook-triggers-section',
     templateUrl: './webhook-triggers-section.component.html',
@@ -88,7 +96,9 @@ export class WebhookTriggersSectionComponent implements OnInit {
     /** Set while a pressed Edit checks whether the trigger may be edited, so repeated presses start no second check. */
     protected readonly isEditCheckPending = signal(false);
 
-    displayedTriggers = computed(() => this.triggers().map((t) => ({ ...t, name: webhookTriggerName(t) })));
+    displayedTriggers = computed(() =>
+        this.triggers().map((t) => ({ ...t, name: webhookTriggerName(t), sendersBadge: sendersBadge(t) }))
+    );
     /**
      * Shows "Stop old URL" to a user who may update webhook triggers, as the Edit button is shown. Like Edit, the
      * press then checks the flows using the trigger (`legacyUrlStopCheck`): the backend also wants Flows:Use for them.

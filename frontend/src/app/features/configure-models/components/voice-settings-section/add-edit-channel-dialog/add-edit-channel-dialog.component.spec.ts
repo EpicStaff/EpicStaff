@@ -4,7 +4,7 @@ import { Component, forwardRef, input, output } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ControlValueAccessor, NG_VALUE_ACCESSOR } from '@angular/forms';
 import { WebhookTriggerFieldComponent } from '@shared/components';
-import { RealtimeChannel, TwilioChannel, WebhookTriggerModel } from '@shared/models';
+import { CreateTwilioChannelRequest, RealtimeChannel, TwilioChannel, WebhookTriggerModel } from '@shared/models';
 import { RealtimeChannelService, SecretsApiService, TwilioPhoneNumber, WebhookTriggerService } from '@shared/services';
 import { NEVER, Observable, of, Subject, throwError } from 'rxjs';
 
@@ -113,6 +113,10 @@ interface DialogSetup {
     configureWebhook?: () => Observable<unknown>;
     /** Answers saving the trigger edited in the dialog; left out, that save stays in flight. */
     updateWebhookTrigger?: () => Observable<WebhookTriggerModel>;
+    /** Answers creating a trigger from the dialog's inline draft; left out, that save stays in flight. */
+    createWebhookTrigger?: () => Observable<WebhookTriggerModel>;
+    /** Renders the real webhook trigger field instead of its stand-in. */
+    realTriggerField?: boolean;
 }
 
 /**
@@ -128,6 +132,8 @@ function render(
         getPhoneNumbersForChannel = () => of([]),
         configureWebhook = () => of({}),
         updateWebhookTrigger = () => NEVER,
+        createWebhookTrigger = () => NEVER,
+        realTriggerField = false,
     }: DialogSetup = {}
 ): ComponentFixture<AddEditChannelDialogComponent> {
     TestBed.configureTestingModule({
@@ -155,7 +161,13 @@ function render(
             { provide: AgentDefinitionsApiService, useValue: { getAgentDefinitions: () => of([]) } },
             {
                 provide: WebhookTriggerService,
-                useValue: { getById: () => of(TRIGGER), update: updateWebhookTrigger },
+                useValue: {
+                    getById: () => of(TRIGGER),
+                    update: updateWebhookTrigger,
+                    create: createWebhookTrigger,
+                    list: () => of([]),
+                    changed$: new Subject<void>(),
+                },
             },
             {
                 provide: SecretsApiService,
@@ -163,10 +175,12 @@ function render(
             },
         ],
     });
-    TestBed.overrideComponent(AddEditChannelDialogComponent, {
-        remove: { imports: [WebhookTriggerFieldComponent] },
-        add: { imports: [WebhookTriggerFieldStubComponent] },
-    });
+    if (!realTriggerField) {
+        TestBed.overrideComponent(AddEditChannelDialogComponent, {
+            remove: { imports: [WebhookTriggerFieldComponent] },
+            add: { imports: [WebhookTriggerFieldStubComponent] },
+        });
+    }
     const fixture = TestBed.createComponent(AddEditChannelDialogComponent);
     fixture.detectChanges();
     if (!channel) {
@@ -381,5 +395,34 @@ describe('AddEditChannelDialogComponent saving a trigger Telegram has to be told
 
         expect(warningToasts()).toEqual(expectedWarnings);
         expect(TestBed.inject(DialogRef).close).toHaveBeenCalledWith(true);
+    });
+});
+
+describe('AddEditChannelDialogComponent inline trigger without a path', () => {
+    beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('creates no trigger from a sender list chosen before a path is typed, and saves the channel without one', () => {
+        const createWebhookTrigger = vi.fn(() => of(TRIGGER));
+        // The save stand-in is typed without the trigger it attaches; the dialog sends one, as the request type says.
+        const twilioRowsSent: CreateTwilioChannelRequest[] = [];
+        const fixture = render(
+            (row) => {
+                twilioRowsSent.push(row as CreateTwilioChannelRequest);
+                return saveAsSent(row);
+            },
+            { realTriggerField: true, createWebhookTrigger }
+        );
+        const host = fixture.nativeElement as HTMLElement;
+        fixture.detectChanges();
+
+        Array.from(host.querySelectorAll<HTMLButtonElement>('.wt-senders .segmented__option'))
+            .find((option) => option.textContent?.trim() === 'Only these addresses')!
+            .click();
+        fixture.detectChanges();
+        submit(fixture);
+
+        expect(createWebhookTrigger).not.toHaveBeenCalled();
+        expect(twilioRowsSent.map((row) => row.webhook_trigger)).toEqual([null]);
     });
 });

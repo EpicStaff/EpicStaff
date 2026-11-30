@@ -193,7 +193,7 @@ describe('WebhookTriggerDialogComponent', () => {
     describe('creating a direct trigger', () => {
         const CREATE_URL = '/api/webhook-triggers/';
 
-        it('sends only the path, the provider and the auth strategy, and closes with the saved trigger', () => {
+        it('sends the path, the provider, the auth strategy and any sender, and closes with the saved trigger', () => {
             const setup = render({ trigger: null });
             const saved: WebhookTriggerModel = {
                 id: 9,
@@ -211,9 +211,144 @@ describe('WebhookTriggerDialogComponent', () => {
 
             const request = setup.httpMock.expectOne(CREATE_URL);
             expect(request.request.method).toBe('POST');
-            expect(request.request.body).toEqual({ path: 'invoices', provider_type: 'direct', auth_kind: 'webhook' });
+            expect(request.request.body).toEqual({
+                path: 'invoices',
+                provider_type: 'direct',
+                auth_kind: 'webhook',
+                source_mode: 'any',
+                allowed_source_cidrs: [],
+            });
             request.flush(saved);
             expect(setup.close).toHaveBeenCalledExactlyOnceWith(saved);
+        });
+    });
+
+    describe('allowed senders', () => {
+        const LIST_TRIGGER: WebhookTriggerModel = {
+            id: 4,
+            path: 'orders',
+            provider_type: 'direct',
+            ngrok_config: null,
+            auth: { kind: 'webhook', secret_tail: 'eqwe', secret_id: 7 },
+            source_mode: 'list',
+            allowed_source_cidrs: ['203.0.113.7/32', '10.0.0.0/8', 'preset:telegram'],
+        };
+
+        function pickSenders(setup: Setup, name: string): void {
+            Array.from(setup.host.querySelectorAll<HTMLButtonElement>('.wt-senders .segmented__option'))
+                .find((option) => option.textContent?.trim() === name)!
+                .click();
+            setup.fixture.detectChanges();
+        }
+
+        function bannerText(host: HTMLElement): string {
+            const banner = host.querySelector<HTMLElement>('app-error-banner');
+            return banner && !banner.hidden ? (banner.textContent ?? '').trim() : '';
+        }
+
+        it('sends the same senders when an edited list trigger is saved unchanged', () => {
+            const setup = render({ trigger: LIST_TRIGGER });
+
+            clickButton(setup.host, 'Save');
+
+            const request = setup.httpMock.expectOne(TRIGGER_URL);
+            expect(request.request.body).toMatchObject({
+                source_mode: 'list',
+                allowed_source_cidrs: ['203.0.113.7/32', '10.0.0.0/8', 'preset:telegram'],
+            });
+            request.flush(LIST_TRIGGER);
+        });
+
+        it('sends the shown senders, single addresses without their prefix, once the trigger was edited', () => {
+            const setup = render({ trigger: LIST_TRIGGER });
+
+            typeInto(setup, 'path', 'orders-v2');
+            clickButton(setup.host, 'Save');
+
+            const request = setup.httpMock.expectOne(TRIGGER_URL);
+            expect(request.request.body).toMatchObject({
+                path: 'orders-v2',
+                source_mode: 'list',
+                allowed_source_cidrs: ['203.0.113.7', '10.0.0.0/8', 'preset:telegram'],
+            });
+            request.flush(LIST_TRIGGER);
+        });
+
+        it('sends an empty list when a list trigger is switched to Any sender', () => {
+            const setup = render({ trigger: LIST_TRIGGER });
+
+            pickSenders(setup, 'Any sender');
+            clickButton(setup.host, 'Save');
+
+            const request = setup.httpMock.expectOne(TRIGGER_URL);
+            expect(request.request.body).toMatchObject({ source_mode: 'any', allowed_source_cidrs: [] });
+            request.flush({ ...LIST_TRIGGER, source_mode: 'any', allowed_source_cidrs: [] });
+        });
+
+        describe('of a stored mode the app does not write', () => {
+            const UNRECOGNISED_MODE_TRIGGER = {
+                ...LIST_TRIGGER,
+                source_mode: 'unrecognised-mode',
+            } as unknown as WebhookTriggerModel;
+
+            it('keeps it when the trigger is saved otherwise changed: neither sender field is sent', () => {
+                const setup = render({ trigger: UNRECOGNISED_MODE_TRIGGER });
+
+                typeInto(setup, 'path', 'orders-v2');
+                clickButton(setup.host, 'Save');
+
+                const request = setup.httpMock.expectOne(TRIGGER_URL);
+                expect(request.request.body).toMatchObject({ path: 'orders-v2' });
+                expect(request.request.body).not.toHaveProperty('source_mode');
+                expect(request.request.body).not.toHaveProperty('allowed_source_cidrs');
+                request.flush(UNRECOGNISED_MODE_TRIGGER);
+            });
+
+            it('sends the mode the user picks, even the one shown', () => {
+                const setup = render({ trigger: UNRECOGNISED_MODE_TRIGGER });
+
+                pickSenders(setup, 'Any sender');
+                clickButton(setup.host, 'Save');
+
+                const request = setup.httpMock.expectOne(TRIGGER_URL);
+                expect(request.request.body).toMatchObject({ source_mode: 'any', allowed_source_cidrs: [] });
+                request.flush({ ...LIST_TRIGGER, source_mode: 'any', allowed_source_cidrs: [] });
+            });
+        });
+
+        it('sends a repeated entry as typed: the backend removes repeats itself', () => {
+            const setup = render({ trigger: LIST_TRIGGER });
+            const input = setup.host.querySelectorAll<HTMLInputElement>('app-string-list input')[1];
+            input.value = '203.0.113.7';
+            input.dispatchEvent(new Event('input'));
+            setup.fixture.detectChanges();
+
+            clickButton(setup.host, 'Save');
+
+            const request = setup.httpMock.expectOne(TRIGGER_URL);
+            expect(request.request.body).toMatchObject({
+                allowed_source_cidrs: ['203.0.113.7', '203.0.113.7', 'preset:telegram'],
+            });
+            request.flush(LIST_TRIGGER);
+        });
+
+        it.each([
+            [
+                "allowed_source_cidrs: Not an IP address or CIDR range: '10.0.0.0/255.0.255.0'.",
+                "Allowed senders: Not an IP address or CIDR range: '10.0.0.0/255.0.255.0'.",
+            ],
+            ["source_mode: 'nearby' is not a valid choice.", "Allowed senders: 'nearby' is not a valid choice."],
+        ])('shows the refusal %j in the banner as %j, and stays open', (message, shown) => {
+            const setup = render({ trigger: LIST_TRIGGER });
+
+            clickButton(setup.host, 'Save');
+            setup.httpMock
+                .expectOne(TRIGGER_URL)
+                .flush({ status_code: 400, code: 'invalid', message }, { status: 400, statusText: 'Bad Request' });
+            setup.fixture.detectChanges();
+
+            expect(bannerText(setup.host)).toBe(shown);
+            expect(setup.close).not.toHaveBeenCalled();
         });
     });
 
