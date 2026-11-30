@@ -28,6 +28,7 @@ from tables.models.knowledge_models import (
     GraphRag,
     GraphRagDocument,
     GraphRagIndexConfig,
+    NaiveRag,
     NaiveRagDocumentConfig,
     SourceCollection,
 )
@@ -284,6 +285,260 @@ def test_a_graph_document_keeps_only_a_status_that_describes_its_index(
     assert link.status == stored
 
 
+# --- naive document config -----------------------------------------------------------------
+
+
+@pytest.fixture
+def configured_collection(collection):
+    """One document with a naive RAG config that is not indexed yet."""
+    document = make_document(collection, "policy.txt", b"policy text")
+    make_config(make_naive_rag(collection), document, chunk_size=1000, chunk_overlap=150)
+    return collection
+
+
+def _document_config(envelope: dict) -> dict:
+    [naive_rag] = _entry(envelope)["naive_rags"]
+    [config] = naive_rag["document_configs"]
+    return config
+
+
+@pytest.mark.parametrize(
+    ("settings_in_file", "mentioning"),
+    [
+        pytest.param({"chunk_size": 500_000}, "chunk_size", id="chunk size above the API maximum"),
+        pytest.param(
+            {"chunk_size": 500_000, "chunk_overlap": 499_999},
+            "chunk_size",
+            id="size and overlap above the API maximum",
+        ),
+        pytest.param({"chunk_size": 19}, "chunk_size", id="chunk size below the API minimum"),
+        pytest.param(
+            {"chunk_size": 1000, "chunk_overlap": 1001},
+            "chunk_overlap",
+            id="overlap above the API maximum",
+        ),
+        pytest.param(
+            {"chunk_size": 3000, "chunk_overlap": 1001},
+            "chunk_overlap",
+            id="overlap above the API maximum though below the size",
+        ),
+        pytest.param(
+            {"chunk_size": 500, "chunk_overlap": 500},
+            "chunk_overlap",
+            id="overlap equal to chunk size",
+        ),
+        pytest.param({"chunk_size": "huge"}, "chunk_size", id="chunk size not a number"),
+        pytest.param({"chunk_size": True}, "chunk_size", id="chunk size a boolean"),
+        pytest.param({"chunk_strategy": "nonsense"}, "chunk_strategy", id="unknown strategy"),
+        pytest.param(
+            {"chunk_strategy": "csv"}, "chunk_strategy", id="strategy not allowed for the file type"
+        ),
+        pytest.param(
+            {"additional_params": {"character": {"regex": "x" * 257}}},
+            "additional_params.character.regex",
+            id="chunker regex over the API limit",
+        ),
+        pytest.param(
+            {"additional_params": [1]}, "additional_params", id="chunker params not an object"
+        ),
+    ],
+)
+def test_a_document_config_the_api_would_refuse_is_refused(
+    configured_collection, target_org, tmp_path, settings_in_file, mentioning
+):
+    envelope, members = _export(configured_collection)
+    _document_config(envelope).update(settings_in_file)
+
+    _assert_refused(tmp_path, target_org, envelope, members, mentioning=mentioning)
+
+
+@pytest.mark.parametrize(
+    "settings_in_file",
+    [
+        pytest.param(
+            {"chunk_strategy": "character", "chunk_size": 8000, "chunk_overlap": 1000},
+            id="largest size and overlap",
+        ),
+        pytest.param(
+            {"chunk_strategy": "token", "chunk_size": 1000, "chunk_overlap": 500},
+            id="overlap exactly half the size",
+        ),
+        pytest.param(
+            {"chunk_strategy": "token", "chunk_size": 20, "chunk_overlap": 0},
+            id="smallest size",
+        ),
+    ],
+)
+def test_a_document_config_within_the_api_limits_is_imported(
+    configured_collection, target_org, tmp_path, settings_in_file
+):
+    envelope, members = _export(configured_collection)
+    _document_config(envelope).update(settings_in_file)
+
+    _import(tmp_path, target_org, envelope, members)
+
+    config = NaiveRagDocumentConfig.objects.get(
+        naive_rag__base_rag_type__source_collection__org=target_org
+    )
+    assert {
+        "chunk_strategy": config.chunk_strategy,
+        "chunk_size": config.chunk_size,
+        "chunk_overlap": config.chunk_overlap,
+    } == settings_in_file
+
+
+@pytest.mark.parametrize(
+    ("size_and_overlap_in_file", "stored"),
+    [
+        pytest.param((1000, 501), (1000, 500), id="overlap just over half the size"),
+        pytest.param((1001, 1000), (1001, 500), id="overlap one below an odd size"),
+    ],
+)
+def test_an_overlap_an_earlier_release_accepted_is_clamped_to_half_the_size(
+    configured_collection, target_org, tmp_path, size_and_overlap_in_file, stored
+):
+    envelope, members = _export(configured_collection)
+    chunk_size, chunk_overlap = size_and_overlap_in_file
+    _document_config(envelope).update({"chunk_size": chunk_size, "chunk_overlap": chunk_overlap})
+
+    _import(tmp_path, target_org, envelope, members)
+
+    config = NaiveRagDocumentConfig.objects.get(
+        naive_rag__base_rag_type__source_collection__org=target_org
+    )
+    assert (config.chunk_size, config.chunk_overlap) == stored
+    # Nothing was indexed, so the next indexing run chunks it with the clamped overlap anyway.
+    assert config.status == NaiveRagDocumentConfig.NaiveRagDocumentStatus.NEW
+    assert config.outdated_reasons == {}
+
+
+def test_an_indexed_config_with_an_overlap_over_half_its_size_is_clamped_and_marked_outdated(
+    indexed_collection, target_org, tmp_path
+):
+    # An archive exported before the half-size overlap rule can carry such a config.
+    envelope, members = _export(indexed_collection)
+    _document_config(envelope).update(
+        {
+            "chunk_strategy": "token",
+            "chunk_size": 200,
+            "chunk_overlap": 150,
+            "indexed_chunk_strategy": "token",
+            "indexed_chunk_size": 200,
+            "indexed_chunk_overlap": 150,
+            "indexed_additional_params": {},
+        }
+    )
+
+    _import(tmp_path, target_org, envelope, members)
+
+    config = NaiveRagDocumentConfig.objects.get(
+        naive_rag__base_rag_type__source_collection__org=target_org
+    )
+    assert (config.chunk_size, config.chunk_overlap) == (200, 100)
+    # The travelled chunks were made with 150, so the config needs re-chunking.
+    assert (config.indexed_chunk_size, config.indexed_chunk_overlap) == (200, 150)
+    assert config.status == NaiveRagDocumentConfig.NaiveRagDocumentStatus.OUTDATED
+    assert "document_config_changed" in config.outdated_reasons
+    assert config.chunks.count() == 2
+    naive_rag = config.naive_rag
+    assert naive_rag.rag_status == NaiveRag.NaiveRagStatus.OUTDATED
+    assert "document_config_changed" in naive_rag.outdated_reasons
+
+
+def test_an_indexed_config_with_an_overlap_at_half_its_size_stays_completed(
+    indexed_collection, target_org, tmp_path
+):
+    envelope, members = _export(indexed_collection)
+    _document_config(envelope).update(
+        {"chunk_strategy": "token", "chunk_size": 200, "chunk_overlap": 100}
+    )
+
+    _import(tmp_path, target_org, envelope, members)
+
+    config = NaiveRagDocumentConfig.objects.get(
+        naive_rag__base_rag_type__source_collection__org=target_org
+    )
+    assert (config.chunk_size, config.chunk_overlap) == (200, 100)
+    assert config.status == COMPLETED_CONFIG
+    assert config.outdated_reasons == {}
+    assert config.naive_rag.outdated_reasons == {}
+
+
+@pytest.mark.parametrize(
+    "indexed_in_file",
+    [
+        pytest.param({"indexed_chunk_strategy": "nonsense"}, id="unknown strategy"),
+        pytest.param({"indexed_chunk_size": "big"}, id="size not a number"),
+        pytest.param({"indexed_chunk_overlap": -1}, id="negative overlap"),
+        pytest.param({"indexed_additional_params": [1]}, id="params not an object"),
+        pytest.param(
+            {"indexed_chunk_size": 1000, "indexed_chunk_strategy": None},
+            id="size without strategy",
+        ),
+    ],
+)
+def test_indexed_settings_of_the_wrong_shape_are_refused(
+    indexed_collection, target_org, tmp_path, indexed_in_file
+):
+    envelope, members = _export(indexed_collection)
+    _document_config(envelope).update(
+        {
+            "indexed_chunk_strategy": "token",
+            "indexed_chunk_size": 1000,
+            "indexed_chunk_overlap": 150,
+            "indexed_additional_params": {},
+            **indexed_in_file,
+        }
+    )
+
+    _assert_refused(tmp_path, target_org, envelope, members, mentioning="indexed")
+
+
+def test_indexed_settings_are_history_and_keep_values_past_the_current_limits(
+    indexed_collection, target_org, tmp_path
+):
+    envelope, members = _export(indexed_collection)
+    _document_config(envelope).update(
+        {
+            "indexed_chunk_strategy": "token",
+            "indexed_chunk_size": 1001,
+            "indexed_chunk_overlap": 1000,
+            "indexed_additional_params": {},
+        }
+    )
+
+    _import(tmp_path, target_org, envelope, members)
+
+    config = NaiveRagDocumentConfig.objects.get(
+        naive_rag__base_rag_type__source_collection__org=target_org
+    )
+    assert (config.indexed_chunk_size, config.indexed_chunk_overlap) == (1001, 1000)
+
+
+@pytest.mark.parametrize(
+    "description",
+    [pytest.param("x" * 2001, id="over the API limit"), pytest.param(["x"], id="not text")],
+)
+def test_a_description_the_api_would_refuse_is_refused(
+    collection, target_org, tmp_path, description
+):
+    make_document(collection, "policy.txt", b"policy")
+    envelope, members = _export(collection)
+    _entry(envelope)["description"] = description
+
+    _assert_refused(tmp_path, target_org, envelope, members, mentioning="escription")
+
+
+def test_a_description_at_the_api_limit_is_imported_cleaned(collection, target_org, tmp_path):
+    make_document(collection, "policy.txt", b"policy")
+    envelope, members = _export(collection)
+    _entry(envelope)["description"] = "  " + "x" * 2000 + "\n"
+
+    _import(tmp_path, target_org, envelope, members)
+
+    assert SourceCollection.objects.get(org=target_org).description == "x" * 2000
+
+
 # --- graph index config --------------------------------------------------------------------
 
 
@@ -301,6 +556,123 @@ def test_an_index_config_with_invalid_values_is_refused(collection, target_org, 
         _import(tmp_path, target_org, envelope, members)
     assert raised.value.detail["code"] == "invalid_archive"
     assert "chunk_size" in str(raised.value.detail["detail"])
+
+
+@pytest.mark.parametrize(
+    ("chunking_in_file", "mentioning"),
+    [
+        pytest.param(
+            {"chunk_size": 500_000, "chunk_overlap": 499_999},
+            "chunk_size",
+            id="size and overlap far above the API maximum",
+        ),
+        pytest.param({"chunk_size": 1000, "chunk_overlap": 1000}, "half", id="overlap equal size"),
+        pytest.param({"chunk_size": 10001, "chunk_overlap": 0}, "chunk_size", id="size too big"),
+        pytest.param({"chunk_size": 99, "chunk_overlap": 0}, "chunk_size", id="size too small"),
+        pytest.param(
+            {"chunk_size": 10000, "chunk_overlap": 5001}, "chunk_overlap", id="overlap too big"
+        ),
+    ],
+)
+def test_an_index_config_the_api_would_refuse_is_refused(
+    collection, target_org, tmp_path, chunking_in_file, mentioning
+):
+    make_document(collection, "policy.txt", b"policy")
+    make_graph_rag(
+        collection,
+        status=GraphRag.GraphRagStatus.NEW,
+        index_config=GraphRagIndexConfig.objects.create(),
+    )
+    envelope, members = _export(collection)
+    _entry(envelope)["graph_rags"][0]["index_config"].update(chunking_in_file)
+
+    _assert_refused(tmp_path, target_org, envelope, members, mentioning=mentioning)
+    assert not GraphRagIndexConfig.objects.filter(
+        chunk_size=chunking_in_file["chunk_size"]
+    ).exists()
+
+
+@pytest.mark.parametrize(
+    ("size_and_overlap_in_file", "stored"),
+    [
+        pytest.param((1200, 700), (1200, 600), id="overlap over half the size"),
+        pytest.param((5001, 5000), (5001, 2500), id="overlap one below an odd size"),
+    ],
+)
+def test_an_index_config_overlap_an_earlier_release_accepted_is_clamped(
+    collection, target_org, tmp_path, size_and_overlap_in_file, stored
+):
+    make_document(collection, "policy.txt", b"policy")
+    make_graph_rag(
+        collection,
+        status=GraphRag.GraphRagStatus.NEW,
+        index_config=GraphRagIndexConfig.objects.create(),
+    )
+    envelope, members = _export(collection)
+    chunk_size, chunk_overlap = size_and_overlap_in_file
+    _entry(envelope)["graph_rags"][0]["index_config"].update(
+        {"chunk_size": chunk_size, "chunk_overlap": chunk_overlap}
+    )
+
+    _import(tmp_path, target_org, envelope, members)
+
+    imported = GraphRag.objects.get(base_rag_type__source_collection__org=target_org)
+    assert (imported.index_config.chunk_size, imported.index_config.chunk_overlap) == stored
+    assert imported.rag_status == GraphRag.GraphRagStatus.NEW
+    assert imported.outdated_reasons == {}
+
+
+def test_an_indexed_graph_rag_whose_overlap_is_clamped_is_marked_outdated(
+    collection, target_org, tmp_path, knowledge_service
+):
+    indexed = make_document(collection, "indexed.txt", b"indexed")
+    failed = make_document(collection, "failed.txt", b"failed")
+    graph = make_graph_rag(
+        collection,
+        status=GraphRag.GraphRagStatus.COMPLETED,
+        index_config=GraphRagIndexConfig.objects.create(chunk_size=1200, chunk_overlap=600),
+    )
+    GraphRagDocument.objects.create(
+        graph_rag=graph, document=indexed, status=GraphRagDocument.Status.COMPLETED
+    )
+    GraphRagDocument.objects.create(
+        graph_rag=graph, document=failed, status=GraphRagDocument.Status.FAILED
+    )
+    knowledge_service.respond_with(httpx.Response(200, content=b"graph tar"))
+    envelope, members = _export(collection)
+    _entry(envelope)["graph_rags"][0]["index_config"]["chunk_overlap"] = 700
+    knowledge_service.respond_with(httpx.Response(204), httpx.Response(204))
+
+    _import(tmp_path, target_org, envelope, members)
+
+    imported = GraphRag.objects.get(base_rag_type__source_collection__org=target_org)
+    assert imported.index_config.chunk_overlap == 600
+    assert dict(
+        imported.graph_rag_documents.values_list("document__file_name", "status")
+    ) == {"indexed.txt": GraphRagDocument.Status.OUTDATED, "failed.txt": GraphRagDocument.Status.FAILED}
+    assert imported.rag_status == GraphRag.GraphRagStatus.OUTDATED
+    assert "index_config_changed" in imported.outdated_reasons
+
+
+def test_an_index_config_at_the_limits_is_imported(collection, target_org, tmp_path):
+    make_document(collection, "policy.txt", b"policy")
+    make_graph_rag(
+        collection,
+        status=GraphRag.GraphRagStatus.NEW,
+        index_config=GraphRagIndexConfig.objects.create(),
+    )
+    envelope, members = _export(collection)
+    _entry(envelope)["graph_rags"][0]["index_config"].update(
+        {"chunk_size": 10000, "chunk_overlap": 5000}
+    )
+
+    _import(tmp_path, target_org, envelope, members)
+
+    imported = GraphRag.objects.get(base_rag_type__source_collection__org=target_org)
+    assert (imported.index_config.chunk_size, imported.index_config.chunk_overlap) == (
+        10000,
+        5000,
+    )
 
 
 def test_an_index_config_cannot_choose_its_primary_key(collection, target_org, tmp_path):

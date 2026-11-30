@@ -203,6 +203,31 @@ class TestUpdateDocumentConfig:
                 data={"chunk_size": 100, "chunk_overlap": 100},
             )
 
+    def test_a_stored_config_past_the_limits_must_be_fixed_by_the_next_edit(
+        self, naive_rag, document_metadata
+    ):
+        # Stored by an earlier import that skipped the limits; the merged settings are
+        # what the next indexing run would use, so an edit leaving them is refused.
+        config = make_naive_rag_config(naive_rag, document_metadata, S.NEW)
+        NaiveRagDocumentConfig.objects.filter(pk=config.pk).update(
+            chunk_size=500_000, chunk_overlap=499_999
+        )
+
+        with pytest.raises(InvalidChunkParametersException):
+            NaiveRagService.update_document_config(
+                config_id=config.naive_rag_document_id,
+                naive_rag_id=naive_rag.naive_rag_id,
+                data={"chunk_strategy": "character"},
+            )
+        NaiveRagService.update_document_config(
+            config_id=config.naive_rag_document_id,
+            naive_rag_id=naive_rag.naive_rag_id,
+            data={"chunk_size": 1000, "chunk_overlap": 150},
+        )
+
+        config.refresh_from_db()
+        assert (config.chunk_size, config.chunk_overlap) == (1000, 150)
+
     def test_invalid_strategy_for_file_type_raises(self, naive_rag, document_metadata):
         # document_metadata is pdf; "json" strategy is not allowed for pdf
         config = make_naive_rag_config(naive_rag, document_metadata, S.NEW)
