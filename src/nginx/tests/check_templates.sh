@@ -2571,7 +2571,7 @@ for plugins_enabled in false true; do
   # "<path> <port of the upstream it must reach> <django: cookies both ways, or - for none>"
   for target in "/ 8001 -" "/plugins/weather 8001 -" "/chat 8001 -" "/chat/api/x 8200 -" \
     "/webhooks/x 8009 -" "/voice/x 8050 -" "/voice/stream 8050 -" "/realtime/x 8050 -" \
-    "/auditor/api/x 8010 -" "/api/x/ 8000 django" "/admin/ 8000 django" "/ws/x 8000 django" \
+    "/auditor/api/x 8010 -" "/api/x/ 8000 django" "/admin/ 8000 django" "/rapidoc/ 8000 django" "/ws/x 8000 django" \
     "/api/storage/upload/stream 8000 django" "/api/run-session/subscribe/1/ 8000 django" \
     "/api/graphs/import-jobs/ 8000 django" "/api/source-collections/import-jobs/ 8000 django" \
     "/api/agent-definitions/import-jobs/ 8000 django" \
@@ -2606,7 +2606,7 @@ for plugins_enabled in false true; do
   wrong=""
   for target in "/webhooks/x 8009" "/voice/x 8050" "/voice/token/stream 8050" "/voice/stream 8050" \
     "/webhooks 301 /webhooks/" "/voice 301 /voice/" \
-    "/ 404" "/api/x/ 404" "/admin/ 404" "/ht/ 404" "/swagger/ 404" \
+    "/ 404" "/api/x/ 404" "/admin/ 404" "/ht/ 404" "/swagger/ 404" "/rapidoc/ 404" \
     "/media/x 404" "/media/avatars/x 404" "/static/x 404" "/ws/x 404" "/realtime/x 404" \
     "/auditor/api/x 404" "/chat 404" "/chat/api/x 404" "/plugins/weather 404" \
     "/api/storage/upload/stream 404" "/api/run-session/subscribe/1/ 404" \
