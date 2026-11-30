@@ -1,12 +1,17 @@
 """What a principal may do on single items: an item's own rule, else the role's Default Actions."""
 
 import pytest
+from agents.models import AgentDefinition
 from rest_framework.exceptions import NotFound
 from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from rbac.access.effective import EffectivePermissions
-from rbac.access.entity_permissions import kind_for
+from rbac.access.entity_permissions import (
+    ENTITY_PERMISSION_KINDS,
+    FlatEntityPermissionKind,
+    kind_for,
+)
 from rbac.access.entity_permissions.errors import DeniedEntity, EntityPermissionDeniedError
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models import (
@@ -18,7 +23,7 @@ from rbac.models import (
     RoleSecretEntityPermission,
 )
 from rbac.models.enums import Permission, ResourceType
-from tables.models import Graph, PythonCode, PythonCodeTool, Secret
+from tables.models import Graph, McpTool, PythonCode, PythonCodeTool, Secret, SourceCollection
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from utils.exception_handler import custom_exception_handler
@@ -65,6 +70,24 @@ def make_python_tool(name, **fields):
         code="def main(): return 1", entrypoint="main", global_kwargs={}
     )
     return PythonCodeTool.objects.create(name=name, description="", python_code=code, **fields)
+
+
+# One minimal item per flat kind; a new flat kind fails here until it gets its line.
+ITEM_FACTORIES = {
+    "flow": lambda org, name: Graph.objects.create(name=name, org=org),
+    "agent": lambda org, name: AgentDefinition.objects.create(name=name, org=org),
+    "python_tool": lambda org, name: make_python_tool(name, org=org),
+    "mcp_tool": lambda org, name: McpTool.objects.create(
+        name=name, org=org, transport="https://example.com/mcp", tool_name="search"
+    ),
+    "knowledge_source": lambda org, name: SourceCollection.objects.create(
+        collection_name=name, org=org
+    ),
+    "secret": lambda org, name: Secret.objects.create(name=name, value="ciphertext", org=org),
+}
+FLAT_KINDS = [
+    kind for kind in ENTITY_PERMISSION_KINDS.values() if isinstance(kind, FlatEntityPermissionKind)
+]
 
 
 @pytest.fixture
@@ -114,6 +137,22 @@ def test_mask_is_the_own_rule_else_the_default_actions(acme, default_actions, ow
         flow_rule(role, flow, own_rule)
 
     assert resolver_of(role, acme).mask_of(FLOW, flow) == expected
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("kind", FLAT_KINDS, ids=lambda kind: kind.code)
+def test_every_flat_kind_resolves_its_own_rule_and_names_the_item(acme, kind):
+    role = make_custom_role(acme, "Support", {kind.resource_type: READ | DELETE})
+    item = ITEM_FACTORIES[kind.code](acme, "refund_item")
+    kind.rule_model.objects.create(role=role, permissions=int(READ), **{kind.link_field: item})
+    resolver = resolver_of(role, acme)
+
+    assert resolver.mask_of(kind, item) == READ
+    with pytest.raises(EntityPermissionDeniedError) as error:
+        resolver.assert_can(kind, [item.pk], DELETE, not_found=NotFound())
+    assert error.value.extra_response_data["denied_entities"] == [
+        {"entity_type": kind.code, "id": item.pk, "name": "refund_item", "action": "delete"}
+    ]
 
 
 @pytest.mark.django_db
@@ -468,8 +507,57 @@ def test_assert_can_refuses_an_action_the_kind_does_not_have(acme):
     role = make_custom_role(acme, "Support", {ResourceType.SECRETS: READ | UPDATE})
     secret = Secret.objects.create(name="ACME_KEY", value="ciphertext", org=acme)
 
-    with pytest.raises(EntityPermissionDeniedError):
+    with pytest.raises(EntityPermissionDeniedError) as error:
         resolver_of(role, acme).assert_can(SECRET, [secret.id], UPDATE, not_found=NotFound())
+
+    assert str(error.value.detail) == "You do not have permission to perform this action."
+    response = custom_exception_handler(error.value, {})
+    assert response.data["message"] == "You do not have permission to perform this action."
+    assert response.data["denied_entities"] == []
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "as_requested",
+    [lambda flow_id: [flow_id, flow_id], lambda flow_id: [str(flow_id)], lambda flow_id: []],
+    ids=["duplicate-ids", "string-id", "no-ids"],
+)
+def test_assert_can_accepts_ids_as_requests_send_them(acme, support_resolver, as_requested):
+    flow = Graph.objects.create(name="Refund bot", org=acme)
+
+    support_resolver.assert_can(FLOW, as_requested(flow.id), READ, not_found=NotFound())
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "as_requested",
+    [lambda flow_id: [flow_id, flow_id], lambda flow_id: [str(flow_id), flow_id]],
+    ids=["duplicate-ids", "string-and-number"],
+)
+def test_assert_can_names_an_item_once_however_its_id_is_written(
+    acme, support_resolver, as_requested
+):
+    flow = Graph.objects.create(name="Refund bot", org=acme)
+
+    with pytest.raises(EntityPermissionDeniedError) as error:
+        support_resolver.assert_can(FLOW, as_requested(flow.id), DELETE, not_found=NotFound())
+
+    assert error.value.extra_response_data["denied_entities"] == [
+        {"entity_type": "flow", "id": flow.id, "name": "Refund bot", "action": "delete"}
+    ]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("malformed_id", ["abc", "", None, "1; DROP TABLE"])
+def test_assert_can_answers_a_malformed_id_as_not_found(acme, support_resolver, malformed_id):
+    """An id that cannot be one is a missing item, never a server error."""
+    flow = Graph.objects.create(name="Refund bot", org=acme)
+    not_found = NotFound("No such flow.")
+
+    with pytest.raises(NotFound) as error:
+        support_resolver.assert_can(FLOW, [flow.id, malformed_id], DELETE, not_found=not_found)
+
+    assert error.value is not_found
 
 
 # ---- the 403 ----

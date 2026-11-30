@@ -91,7 +91,8 @@ class EntityPermissionDeniedError(PermissionDenied):
     default_code = "entity_permission_denied"
 
     def __init__(self, *, denied: list[DeniedEntity], hidden_denied_count: int = 0):
-        super().__init__(detail=_DenialWording(denied, hidden_denied_count).text())
+        # With nothing to name, the message is the plain refusal, never an empty one.
+        super().__init__(detail=_DenialWording(denied, hidden_denied_count).text() or None)
         self.extra_response_data = {
             "denied_entities": [asdict(entity) for entity in denied],
             "hidden_denied_count": hidden_denied_count,

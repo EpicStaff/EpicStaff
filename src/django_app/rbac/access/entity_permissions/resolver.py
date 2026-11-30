@@ -4,6 +4,7 @@ from collections.abc import Iterable
 from itertools import starmap
 from typing import NamedTuple
 
+from django.core.exceptions import ValidationError
 from django.db.models import F, IntegerField, Model, QuerySet, Value
 from django.db.models.lookups import Exact
 from rest_framework.exceptions import APIException
@@ -99,7 +100,8 @@ class EntityPermissionResolver:
         """Return the principal's actions on `entity`; 0 for an item out of reach.
 
         Reads the mask a row from `with_actions` already carries, else asks the
-        database once.
+        database once. The `entity_permissions_mask` on `entity` is trusted, so it must
+        come from this resolver's `with_actions`, never from another principal's.
         """
         annotated_mask = getattr(entity, _MASK, None)
         if annotated_mask is not None:
@@ -125,14 +127,22 @@ class EntityPermissionResolver:
         before anything else: then nothing is told about the other items either.
 
         Args:
+            entity_ids: Primary keys as numbers or as the text a request carries;
+                a repeated id counts once.
             not_found: What the caller raises for an id that does not exist.
 
         Raises:
-            not_found: An id is missing, out of reach or not viewable by the principal.
+            not_found: An id is missing, out of reach, not viewable by the principal
+                or not a primary key at all.
             EntityPermissionDeniedError: Every item is viewable and some lack `action`;
                 names them all, in the order they were asked for.
         """
-        requested_ids = list(dict.fromkeys(entity_ids))
+        primary_key = kind.model._meta.pk
+        try:
+            requested_ids = list(dict.fromkeys(map(primary_key.to_python, entity_ids)))
+        except ValidationError:
+            # No item can have such an id, so it is a missing one.
+            raise not_found from None
         viewable_rows = (
             self.accessible(kind)
             .filter(pk__in=requested_ids)
