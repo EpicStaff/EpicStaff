@@ -154,14 +154,13 @@ class ScheduleService:
         fires on a stale schedule and never fails the caller.
         """
         node_id = node.id
-        node_tz = self._resolve_tz(node.timezone)
-        trigger = self._build_trigger_or_none(node, node_tz)
+        trigger = self._build_trigger_or_none(node)
         if trigger is None:
             self._drop_pending_signal(node_id)
             self._remove_job(node_id, reason="trigger could not be built")
             return
 
-        if not self._has_run_left(trigger, node_tz):
+        if not self._has_run_left(trigger, self._resolve_tz(node.timezone)):
             await self._switch_off_ended_schedule(node)
             return
 
@@ -232,9 +231,9 @@ class ScheduleService:
     def _has_run_left(trigger: BaseTrigger, node_tz: tzinfo) -> bool:
         return trigger.get_next_fire_time(None, datetime.now(node_tz)) is not None
 
-    def _build_trigger_or_none(self, node: ScheduleTriggerNodePayload, node_tz: tzinfo):
+    def _build_trigger_or_none(self, node: ScheduleTriggerNodePayload):
         try:
-            trigger = build_trigger(node, node_tz)
+            trigger = build_trigger(node, self._resolve_tz(node.timezone))
         except Exception:
             # Rows saved before the API bounded the schedule fields can hold a
             # configuration APScheduler refuses; skipping it keeps the others running.
@@ -368,9 +367,8 @@ class ScheduleService:
             return True
         if signal.action == "missed":
             return not self._is_once_run_at(node, signal.scheduled_at)
-        node_tz = self._resolve_tz(node.timezone)
-        trigger = build_trigger(node, node_tz)
-        return trigger is None or self._has_run_left(trigger, node_tz)
+        trigger = self._build_trigger_or_none(node)
+        return trigger is None or self._has_run_left(trigger, self._resolve_tz(node.timezone))
 
     def _set_pending_signal(self, node_id: int, signal: PendingScheduleSignal):
         self._pending_signals[node_id] = signal
