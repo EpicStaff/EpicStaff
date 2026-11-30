@@ -7,6 +7,7 @@ import pytest
 
 from agents.models import Surface, SurfaceStorageItem
 from tables.models import Graph, GraphStorageFile, Session, SessionStorageFile, StorageFile
+from tables.services.soft_delete import is_kept_link
 from tables.services.storage_service.base import SourceCleanupError
 from tables.services.storage_service.db_sync import StorageFileSync, storage_file_link_models
 from tables.services.storage_service.manager import StorageManager
@@ -209,11 +210,12 @@ class TestDeleteFailures:
 
 def test_every_storage_file_link_is_listed():
     # _delete_links_to hard-deletes these; a new FK onto StorageFile must be added
-    # there on purpose (it might need PROTECT or SET_NULL handling instead).
+    # there on purpose (it might need PROTECT or SET_NULL handling instead), or
+    # be declared a kept link that stays while the file is binned.
     linking_models = {
         field.related_model
         for field in StorageFile._meta.get_fields(include_hidden=True)
-        if field.one_to_many and field.auto_created and not field.concrete
+        if field.one_to_many and field.auto_created and not field.concrete and not is_kept_link(field)
     }
 
     assert linking_models == set(storage_file_link_models())

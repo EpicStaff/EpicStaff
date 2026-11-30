@@ -1,5 +1,15 @@
 from rbac.models.api_key import ApiKey
 from rbac.models.author import AuthorModel
+from rbac.models.entity_permission import (
+    RoleAgentEntityPermission,
+    RoleEntityPermissionBase,
+    RoleFileEntityPermission,
+    RoleFlowEntityPermission,
+    RoleKnowledgeSourceEntityPermission,
+    RoleMcpToolEntityPermission,
+    RolePythonToolEntityPermission,
+    RoleSecretEntityPermission,
+)
 from rbac.models.last_edit import LastEditTrackedModel, ResourceLastEdit
 from rbac.models.org_scoped import OrgScopedModel
 from rbac.models.organization import Organization
@@ -19,5 +29,13 @@ __all__ = [
     "PasswordResetToken",
     "ResourceLastEdit",
     "Role",
+    "RoleAgentEntityPermission",
+    "RoleEntityPermissionBase",
+    "RoleFileEntityPermission",
+    "RoleFlowEntityPermission",
+    "RoleKnowledgeSourceEntityPermission",
+    "RoleMcpToolEntityPermission",
     "RolePermission",
+    "RolePythonToolEntityPermission",
+    "RoleSecretEntityPermission",
 ]
