@@ -12,25 +12,33 @@ import {
     viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ButtonComponent, ConfirmationDialogService, LoadingSpinnerComponent } from '@shared/components';
+import {
+    ButtonComponent,
+    ConfirmationDialogService,
+    ErrorBannerComponent,
+    LoadingSpinnerComponent,
+} from '@shared/components';
 import { EnterSubmitDirective } from '@shared/directives';
 import { FullMembership, Organization } from '@shared/models';
 import { escapeHtml } from '@shared/utils';
-import { catchError, concat, filter, forkJoin, map, Observable, of, switchMap, toArray } from 'rxjs';
+import { catchError, concat, filter, map, Observable, of, switchMap, toArray } from 'rxjs';
 import { finalize } from 'rxjs/operators';
 
 import { ToastService } from '../../../../services/notifications';
 import { AggregatedUser } from '../../models/aggregated-user.model';
+import { OrgAssignment } from '../../models/org-assignment.model';
 import { AdminUserService } from '../../services/admin/admin-user.service';
 import { MembershipsService } from '../../services/admin/memberships.service';
-import { OrganizationsStorageService } from '../../services/admin/organizations-storage.service';
-import { rbacErrorMessage } from '../../utils';
-import { OrgAssignment, StepAssignToOrgComponent } from './steps/assign-to-org/step-assign-to-org.component';
+import { AdminOrganizationsService } from '../../services/admin/organizations.service';
+import { diffMemberships, rbacErrorMessage } from '../../utils';
+import { StepAssignToOrgComponent } from './steps/assign-to-org/step-assign-to-org.component';
 import { StepUserDetailsComponent } from './steps/user-details/step-user-details.component';
 
 export interface UserDialogData {
     user?: AggregatedUser;
 }
+
+type OrganizationsLoadState = 'loading' | 'loaded' | 'failed';
 
 @Component({
     selector: 'app-create-user-dialog',
@@ -40,6 +48,7 @@ export interface UserDialogData {
     imports: [
         ButtonComponent,
         EnterSubmitDirective,
+        ErrorBannerComponent,
         LoadingSpinnerComponent,
         StepAssignToOrgComponent,
         StepUserDetailsComponent,
@@ -51,7 +60,7 @@ export class CreateUserDialogComponent implements OnInit {
     private dialogData = inject<UserDialogData>(DIALOG_DATA, { optional: true });
     private adminUserService = inject(AdminUserService);
     private membershipsService = inject(MembershipsService);
-    private organizationsStorage = inject(OrganizationsStorageService);
+    private organizationsApi = inject(AdminOrganizationsService);
     private toast = inject(ToastService);
     private confirmation = inject(ConfirmationDialogService);
 
@@ -61,7 +70,7 @@ export class CreateUserDialogComponent implements OnInit {
     editUser = signal<AggregatedUser | null>(this.dialogData?.user ?? null);
     availableOrganizations = signal<Organization[]>([]);
     isSubmitting = signal<boolean>(false);
-    loadingOrganizations = signal<boolean>(true);
+    organizationsLoadState = signal<OrganizationsLoadState>('loading');
 
     editMode = computed(() => this.editUser() !== null);
     existingMemberships = computed<FullMembership[]>(() => this.editUser()?.memberships ?? []);
@@ -72,7 +81,10 @@ export class CreateUserDialogComponent implements OnInit {
         () => !this.superadminActive() && (this.assignToOrgStep()?.hasInvalidRow() ?? false)
     );
     hasInvalidInput = computed(() => !(this.userDetailsStep()?.isFormValid() ?? false) || this.hasRoleLessOrg());
-    submitDisabled = computed(() => this.isSubmitting() || this.hasInvalidInput());
+    // Without the full organization list the membership diff cannot be trusted.
+    private organizationsLoaded = computed(() => this.organizationsLoadState() === 'loaded');
+    saveBlocked = computed(() => this.hasInvalidInput() || !this.organizationsLoaded());
+    submitDisabled = computed(() => this.isSubmitting() || this.saveBlocked());
 
     ngOnInit(): void {
         // disableClose keeps a stray backdrop click from losing the form; Escape is asked for, so it cancels.
@@ -95,7 +107,7 @@ export class CreateUserDialogComponent implements OnInit {
 
     onSubmit(): void {
         const detailsStep = this.userDetailsStep();
-        if (!detailsStep || !detailsStep.isFormValid()) return;
+        if (!detailsStep || !detailsStep.isFormValid() || !this.organizationsLoaded()) return;
 
         this.isSubmitting.set(true);
 
@@ -210,45 +222,29 @@ export class CreateUserDialogComponent implements OnInit {
         if (revoking) {
             return this.adminUserService
                 .revokeSuperadmin(user.id)
-                .pipe(switchMap(() => this.runMembershipDiff(user, assignments)));
+                .pipe(switchMap(() => this.applyMembershipChanges(user, assignments)));
         }
 
-        return this.runMembershipDiff(user, assignments);
+        return this.applyMembershipChanges(user, assignments);
     }
 
-    private runMembershipDiff(user: AggregatedUser, assignments: OrgAssignment[]): Observable<boolean> {
-        const membershipByOrg = new Map(user.memberships.map((m) => [m.organization.id, m]));
-        const wantedByOrg = new Map(assignments.map((a) => [a.orgId, a.roleId]));
-
-        const ops: Observable<unknown>[] = [];
-
-        for (const a of assignments) {
-            const existing = membershipByOrg.get(a.orgId);
-            if (!existing) {
-                ops.push(this.membershipsService.create({ org_id: a.orgId, user_id: user.id, role_id: a.roleId }));
-            } else if (existing.role.id !== a.roleId) {
-                ops.push(this.membershipsService.updateRole(existing.id, { role_id: a.roleId }));
-            }
-        }
-
-        for (const m of user.memberships) {
-            if (!wantedByOrg.has(m.organization.id)) {
-                ops.push(this.membershipsService.remove(m.id));
-            }
-        }
-
-        if (!ops.length) return of(true);
-        return forkJoin(ops).pipe(map(() => true));
+    private applyMembershipChanges(user: AggregatedUser, assignments: OrgAssignment[]): Observable<boolean> {
+        const shownOrgIds = this.assignToOrgStep()?.shownOrgIds() ?? new Set<number>();
+        const changes = diffMemberships(user.memberships, assignments, shownOrgIds);
+        return this.membershipsService.applyChanges(user.id, changes).pipe(map(() => true));
     }
 
+    /** Every page, not the shared cache (first page only): each of the user's memberships needs its row. */
     private loadOrganizations(): void {
-        this.organizationsStorage
-            .getOrganizations()
-            .pipe(
-                takeUntilDestroyed(this.destroyRef),
-                finalize(() => this.loadingOrganizations.set(false)),
-                catchError(() => of([] as Organization[]))
-            )
-            .subscribe((orgs) => this.availableOrganizations.set(orgs));
+        this.organizationsApi
+            .listAll()
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe({
+                next: (organizations) => {
+                    this.availableOrganizations.set(organizations);
+                    this.organizationsLoadState.set('loaded');
+                },
+                error: () => this.organizationsLoadState.set('failed'),
+            });
     }
 }

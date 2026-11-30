@@ -15,7 +15,7 @@
             </app-button>
             <app-button
                 type="primary"
-                [disabled]="hasInvalidInput()"
+                [disabled]="saveBlocked()"
                 [ariaDisabled]="isSubmitting()"
                 (click)="onSubmit()"
             >
@@ -30,18 +30,27 @@
             [userData]="editUser()"
         />
 
-        @if (loadingOrganizations()) {
-            <app-loading-spinner
-                size="sm"
-                message="Fetching organizations"
-            />
-        } @else {
-            <app-step-assign-to-org
-                [isEditMode]="editMode()"
-                [organizations]="availableOrganizations()"
-                [existingMemberships]="existingMemberships()"
-                [disabled]="superadminActive()"
-            />
+        @switch (organizationsLoadState()) {
+            @case ('loading') {
+                <app-loading-spinner
+                    size="sm"
+                    message="Fetching organizations"
+                />
+            }
+            @case ('failed') {
+                <app-error-banner
+                    class="organizations-error"
+                    message="Couldn't load the organizations, so this user can't be saved. Close the dialog and open it again."
+                />
+            }
+            @case ('loaded') {
+                <app-step-assign-to-org
+                    [isEditMode]="editMode()"
+                    [organizations]="availableOrganizations()"
+                    [existingMemberships]="existingMemberships()"
+                    [disabled]="superadminActive()"
+                />
+            }
         }
     </div>
 </div>

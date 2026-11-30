@@ -32,14 +32,10 @@ import { ActionCode, FullMembership, Organization, ResourceCode, UserRole } from
 import { catchError, forkJoin, of } from 'rxjs';
 
 import { PermissionsService } from '../../../../../../services/auth/permissions.service';
+import { OrgAssignment } from '../../../../models/org-assignment.model';
 import { RolesService } from '../../../../services/admin/roles.service';
 import { haveSameIds, newRoleLessRows, roleToSelectItem, withRole } from '../../../../utils';
 import { OrgAvatarComponent } from '../../../org-avatar/org-avatar.component';
-
-export interface OrgAssignment {
-    orgId: number;
-    roleId: number;
-}
 
 interface RoleChip {
     roleName: string;
@@ -86,6 +82,10 @@ export class StepAssignToOrgComponent implements OnInit, OnDestroy {
     bulkRoleId = signal<number | null>(null);
 
     selectedOrgIds = computed(() => new Set(this.selectedOrganizations().map((r) => r['id'] as number)));
+    /** The organizations of the table: only their memberships can be unticked. */
+    readonly shownOrgIds = computed<ReadonlySet<number>>(
+        () => new Set(this.organizationsTableData().map((row) => row['id'] as number))
+    );
     /**
      * Fed to the table's `initialSelectedIds`, which re-applies the ids and emits `selectionChange`
      * on every new value. Changing only when the id set changes lets that round trip settle.
