@@ -1,0 +1,25 @@
+<!-- By position: a new connection keeps its editor (and the focus in it) when the server gives it an id. -->
+@for (connection of connections(); track $index) {
+    <app-tool-connection-editor
+        [tool]="tool()"
+        [connection]="connection"
+        [readOnly]="readOnly()"
+        [removable]="connections().length > 1"
+        (connectionChange)="connectionChange.emit({ index: $index, connection: $event })"
+        (remove)="removeConnection.emit($index)"
+    />
+}
+@if (!readOnly()) {
+    <button
+        type="button"
+        class="add-connection text-body-small"
+        matTooltip="Connect this tool once more, with its own name and settings"
+        (click)="addConnection.emit()"
+    >
+        <app-svg-icon
+            icon="plus"
+            size="14px"
+        />
+        Add connection
+    </button>
+}

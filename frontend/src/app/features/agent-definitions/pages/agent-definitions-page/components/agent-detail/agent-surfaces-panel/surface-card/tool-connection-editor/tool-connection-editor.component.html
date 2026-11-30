@@ -1,0 +1,66 @@
+<div class="connection">
+    <div class="connection__identity">
+        <app-custom-input
+            label="Name"
+            tooltipText="The name the agent sees. Leave it empty to use the tool's name."
+            [placeholder]="tool().name"
+            [formControl]="nameControl"
+        />
+        <app-custom-input
+            label="Description"
+            tooltipText="What the agent reads about this connection. Leave it empty to use the tool's description."
+            [placeholder]="tool().description"
+            [formControl]="descriptionControl"
+        />
+        @if (removable() && !readOnly()) {
+            <button
+                type="button"
+                class="connection__remove"
+                aria-label="Remove this connection"
+                matTooltip="Remove this connection"
+                (click)="remove.emit()"
+            >
+                <app-svg-icon
+                    icon="trash"
+                    size="14px"
+                />
+            </button>
+        }
+    </div>
+
+    @for (row of settingRows(); track row.variable.name) {
+        <div class="connection__setting">
+            <div class="connection__field">
+                <app-schema-field
+                    [property]="row.property"
+                    [control]="row.control"
+                    [required]="row.variable.mustBeSet"
+                    [error]="
+                        missingSettings().has(row.variable.name) ? 'Required: the tool cannot run without it.' : ''
+                    "
+                />
+            </div>
+            @if (row.canBeSecret && !readOnly()) {
+                <button
+                    type="button"
+                    class="connection__secret-toggle"
+                    [class.connection__secret-toggle--active]="secretSettings().has(row.variable.name)"
+                    [attr.aria-label]="
+                        secretSettings().has(row.variable.name)
+                            ? 'Type a value for ' + row.variable.name
+                            : 'Use a secret for ' + row.variable.name
+                    "
+                    [matTooltip]="secretSettings().has(row.variable.name) ? 'Type a value instead' : 'Use a secret'"
+                    (click)="toggleSecret(row.variable.name)"
+                >
+                    <app-svg-icon
+                        icon="key"
+                        size="16px"
+                    />
+                </button>
+            }
+        </div>
+    } @empty {
+        <p class="connection__empty text-body-small">This tool has no settings to fill in.</p>
+    }
+</div>

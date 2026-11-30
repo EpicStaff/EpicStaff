@@ -414,6 +414,31 @@
                                         <span class="res-row__desc">{{ tool.description }}</span>
                                     }
                                 </span>
+                                @if (tool.kind === 'python' && toolMode(toolKey(tool)) === 'allow') {
+                                    <button
+                                        type="button"
+                                        class="res-row__remove"
+                                        [style.color]="connectionsButtonColor(tool)"
+                                        [attr.aria-label]="'Connections of ' + tool.name"
+                                        [attr.aria-expanded]="connectionsShown(tool)"
+                                        [matTooltip]="
+                                            incompleteToolIds().has(tool.id)
+                                                ? 'Required settings are missing'
+                                                : 'Connections and settings'
+                                        "
+                                        (click)="toggleConnections(toolKey(tool), $event)"
+                                    >
+                                        <app-svg-icon
+                                            icon="settings"
+                                            size="14px"
+                                        />
+                                        @if (connectionsOf(tool.id).length > 1) {
+                                            <span class="res-row__connections-count text-caption">{{
+                                                connectionsOf(tool.id).length
+                                            }}</span>
+                                        }
+                                    </button>
+                                }
                                 <span class="res-row__access">
                                     <button
                                         type="button"
@@ -453,6 +478,18 @@
                                     </button>
                                 }
                             </div>
+                            @if (
+                                tool.kind === 'python' && toolMode(toolKey(tool)) === 'allow' && connectionsShown(tool)
+                            ) {
+                                <app-tool-connection-list
+                                    [tool]="tool"
+                                    [connections]="connectionsOf(tool.id)"
+                                    [readOnly]="readOnly()"
+                                    (connectionChange)="updateConnection(tool.id, $event.index, $event.connection)"
+                                    (removeConnection)="removeConnection(tool.id, $event)"
+                                    (addConnection)="addConnection(tool)"
+                                />
+                            }
                         }
                     </div>
                 }

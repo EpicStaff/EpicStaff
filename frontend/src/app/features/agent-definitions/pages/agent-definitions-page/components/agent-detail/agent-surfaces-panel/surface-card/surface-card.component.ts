@@ -67,6 +67,7 @@ import {
 } from '../../../../../../models/surface.model';
 import {
     getFirstAvailableSurfaceTab,
+    missingConnectionSettings,
     nextPermState,
     SURFACE_FILE_PERM_COLUMNS,
     SurfaceCollectionOption,
@@ -85,6 +86,7 @@ import {
 } from '../../../../../../utils/surface-bundle-confirmation.util';
 import { buildSurfaceFileDisplayRows, buildSurfaceFileStats } from '../../../../../../utils/surface-file-tree.util';
 import { SurfaceKnowledgeAdvancedComponent } from './surface-knowledge-advanced/surface-knowledge-advanced.component';
+import { ToolConnectionListComponent } from './tool-connection-list/tool-connection-list.component';
 
 @Component({
     selector: 'app-surface-card',
@@ -98,6 +100,7 @@ import { SurfaceKnowledgeAdvancedComponent } from './surface-knowledge-advanced/
         DragHoverDirective,
         TooltipOnOverflowDirective,
         SurfaceKnowledgeAdvancedComponent,
+        ToolConnectionListComponent,
         CheckboxComponent,
         OverlayModule,
         CdkTrapFocus,
@@ -242,7 +245,8 @@ export class SurfaceCardComponent {
         const name = this.name().trim();
         const current = this.surface()?.name ?? '';
         if (this.isCreating()) {
-            if (!name || name === current || this.refuseIfKnowledgeInvalid()) return;
+            if (!name || name === current || this.refuseIfKnowledgeInvalid() || this.refuseIfConnectionsIncomplete())
+                return;
             this.createDraft.emit(this.buildCreateRequest(name));
             return;
         }
@@ -402,6 +406,43 @@ export class SurfaceCardComponent {
     readonly selectedToolKeys = signal<Set<string>>(new Set());
     /** Allow/deny for each selected tool. A missing key means allow. */
     readonly toolModes = signal<ReadonlyMap<string, ToolMode>>(new Map());
+    /** The connections of each selected python tool, by tool id: at least one per tool, one empty one when denied. */
+    readonly pythonConnections = signal<ReadonlyMap<number, SurfacePythonTool[]>>(new Map());
+    /** Tool rows (by tool key) whose connections the user opened. */
+    readonly expandedToolKeys = signal<ReadonlySet<string>>(new Set());
+    /**
+     * Allowed python tools with a connection that misses a required setting. The backend refuses such a connection,
+     * so the tools are not sent until it is filled in, and the row stays open to show what is missing.
+     */
+    readonly incompleteToolIds = computed<ReadonlySet<number>>(() => {
+        const variablesById = new Map(
+            this.catalogs.pythonTools().map((tool) => [tool.id, tool.settingVariables ?? []])
+        );
+        const incomplete = new Set<number>();
+        for (const [toolId, connections] of this.pythonConnections()) {
+            if (this.toolMode(`python:${toolId}`) === 'deny') continue;
+            const variables = variablesById.get(toolId) ?? [];
+            if (
+                connections.some((connection) => missingConnectionSettings(variables, connection.settings).length > 0)
+            ) {
+                incomplete.add(toolId);
+            }
+        }
+        return incomplete;
+    });
+    readonly connectionsIncomplete = computed(() => this.incompleteToolIds().size > 0);
+    /**
+     * A tool opened because a setting is missing stays open once it is filled in: closing it under the user's cursor
+     * would drop the focus of the field they are typing in. The user closes it with the row's button.
+     */
+    private readonly keepIncompleteToolsOpen = effect(() => {
+        const keys = [...this.incompleteToolIds()].map((toolId) => `python:${toolId}`);
+        untracked(() => {
+            const expanded = this.expandedToolKeys();
+            if (keys.every((key) => expanded.has(key))) return;
+            this.expandedToolKeys.set(new Set([...expanded, ...keys]));
+        });
+    });
     private lastSentTools: string | null = null;
 
     readonly toolItems = computed<SelectDropdownListItem<string>[]>(() =>
@@ -646,9 +687,14 @@ export class SurfaceCardComponent {
             }
 
             const toolEntries = toolEntriesFromSurface(s);
-            if (this.lastSentTools == null || this.lastSentTools === serializeToolEntries(toolEntries)) {
+            const serverPythonTools = s?.python_tools ?? [];
+            if (
+                this.lastSentTools == null ||
+                this.lastSentTools === serializeTools(serverPythonTools, s?.mcp_tools ?? [])
+            ) {
                 this.selectedToolKeys.set(new Set(toolEntries.map(([key]) => key)));
                 this.toolModes.set(new Map(toolEntries));
+                this.pythonConnections.set(connectionsByTool(serverPythonTools));
             }
 
             const knowledge = s?.knowledge ?? [];
@@ -829,7 +875,91 @@ export class SurfaceCardComponent {
             next.set(key, (next.get(key) ?? 'allow') === 'allow' ? 'deny' : 'allow');
             return next;
         });
+        const [kind, idText] = key.split(':');
+        if (kind === 'python' && this.toolMode(key) === 'deny') {
+            // A denied tool has nothing to configure: its connections collapse to one empty row.
+            const toolId = Number(idText);
+            const first = this.pythonConnections().get(toolId)?.[0];
+            this.pythonConnections.update((current) =>
+                new Map(current).set(toolId, [
+                    { ...newConnection(toolId), ...(first?.id != null ? { id: first.id } : {}) },
+                ])
+            );
+        }
         this.emitToolsChange();
+    }
+
+    /** The connections of a selected python tool, in display order. */
+    connectionsOf(toolId: number): readonly SurfacePythonTool[] {
+        return this.pythonConnections().get(toolId) ?? NO_CONNECTIONS;
+    }
+
+    /** Opened by the user, or opened because a connection misses a required setting. */
+    connectionsShown(tool: SurfaceToolOption): boolean {
+        return this.expandedToolKeys().has(this.toolKey(tool)) || this.incompleteToolIds().has(tool.id);
+    }
+
+    /** Warning while a required setting is missing, accent while open; the row's default color otherwise. */
+    connectionsButtonColor(tool: SurfaceToolOption): string | null {
+        if (this.incompleteToolIds().has(tool.id)) return 'var(--color-ks-status-warning)';
+        if (this.connectionsShown(tool)) return 'var(--accent-color)';
+        return null;
+    }
+
+    toggleConnections(key: string, event: MouseEvent): void {
+        event.stopPropagation();
+        this.expandedToolKeys.update((current) => {
+            const next = new Set(current);
+            if (!next.delete(key)) next.add(key);
+            return next;
+        });
+    }
+
+    /**
+     * Connects the tool once more. Two connections the agent would see under one name are refused, so every
+     * connection of the tool gets a numbered name: an unnamed one takes the next free number, then the new one.
+     */
+    addConnection(tool: SurfaceToolOption): void {
+        if (this.readOnly()) return;
+        const named = numberUnnamedConnections(tool.name, this.connectionsOf(tool.id));
+        this.pythonConnections.update((current) =>
+            new Map(current).set(tool.id, [
+                ...named,
+                { ...newConnection(tool.id), name: nextConnectionName(tool.name, named, named.length + 1) },
+            ])
+        );
+        this.emitToolsChange();
+    }
+
+    updateConnection(toolId: number, index: number, connection: SurfacePythonTool): void {
+        if (this.readOnly()) return;
+        this.pythonConnections.update((current) => {
+            const connections = [...(current.get(toolId) ?? [])];
+            if (index >= connections.length) return current;
+            connections[index] = connection;
+            return new Map(current).set(toolId, connections);
+        });
+        this.emitToolsChange();
+    }
+
+    removeConnection(toolId: number, index: number): void {
+        if (this.readOnly()) return;
+        const connections = this.connectionsOf(toolId);
+        if (connections.length <= 1) return;
+        this.pythonConnections.update((current) =>
+            new Map(current).set(
+                toolId,
+                connections.filter((_, position) => position !== index)
+            )
+        );
+        this.emitToolsChange();
+    }
+
+    /** Callers that save the surface themselves check this first; it warns when a required setting is missing. */
+    refuseIfConnectionsIncomplete(): boolean {
+        if (!this.connectionsIncomplete()) return false;
+        this.toast.warning('Fill in the required tool settings first.');
+        return true;
     }
 
     toolMode(key: string): ToolMode {
@@ -861,6 +991,20 @@ export class SurfaceCardComponent {
             for (const key of keys) next.set(key, modes.get(key) ?? 'allow');
             return next;
         });
+        const toolNames = new Map(this.catalogs.pythonTools().map((tool) => [tool.id, tool.name]));
+        this.pythonConnections.update((current) => {
+            const next = new Map<number, SurfacePythonTool[]>();
+            for (const key of keys) {
+                const [kind, idText] = key.split(':');
+                if (kind !== 'python') continue;
+                const toolId = Number(idText);
+                const toolName = toolNames.get(toolId);
+                // A newly connected tool starts numbered, so its later connections follow on: 1, 2, 3...
+                const first = toolName ? { ...newConnection(toolId), name: `${toolName} 1` } : newConnection(toolId);
+                next.set(toolId, current.get(toolId) ?? [first]);
+            }
+            return next;
+        });
     }
 
     private buildToolsPayload(): { python_tools: SurfacePythonTool[]; mcp_tools: SurfaceMcpTool[] } {
@@ -871,19 +1015,23 @@ export class SurfaceCardComponent {
             const [kind, idStr] = key.split(':');
             const id = Number(idStr);
             const mode = modes.get(key) ?? 'allow';
-            if (kind === 'python') python_tools.push({ python_tool: id, mode });
+            if (kind === 'python') python_tools.push(...connectionPayloads(id, mode, this.connectionsOf(id)));
             else if (kind === 'mcp') mcp_tools.push({ mcp_tool: id, mode });
         }
         return { python_tools, mcp_tools };
     }
 
     private emitToolsChange(): void {
-        this.lastSentTools = serializeToolEntries(toolEntriesFromSelection(this.selectedToolKeys(), this.toolModes()));
+        const payload = this.buildToolsPayload();
+        // Recorded even when nothing is sent, so a server echo of an older save does not wipe the local edit.
+        this.lastSentTools = serializeTools(payload.python_tools, payload.mcp_tools);
+        // A connection missing a required setting is refused by the backend: the tools go out once it is filled in.
+        if (this.connectionsIncomplete()) return;
         if (this.isCreating()) {
             this.notifyDraftContent();
             return;
         }
-        this.surfaceChange.emit(this.buildToolsPayload());
+        this.surfaceChange.emit(payload);
     }
 
     openCreateTool(): void {
@@ -1269,12 +1417,92 @@ function toolEntriesFromSurface(surface: Surface | null): [string, ToolMode][] {
     ];
 }
 
-function toolEntriesFromSelection(keys: Set<string>, modes: ReadonlyMap<string, ToolMode>): [string, ToolMode][] {
-    return [...keys].map((key) => [key, modes.get(key) ?? 'allow']);
+const NO_CONNECTIONS: readonly SurfacePythonTool[] = [];
+
+function newConnection(toolId: number): SurfacePythonTool {
+    return { python_tool: toolId, mode: 'allow', name: '', description: '', settings: {} };
 }
 
-function serializeToolEntries(entries: [string, ToolMode][]): string {
-    return JSON.stringify([...entries].sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)));
+/**
+ * `<tool> <position>` for the connection at `position` (counted from 1), or the next number up that no other
+ * connection of the tool is named.
+ */
+function nextConnectionName(toolName: string, connections: readonly SurfacePythonTool[], position: number): string {
+    const usedNames = new Set(connections.map((connection) => connection.name ?? ''));
+    let number = position;
+    while (usedNames.has(`${toolName} ${number}`)) number += 1;
+    return `${toolName} ${number}`;
+}
+
+/** The connections with every unnamed one given the next free numbered name, in display order. */
+function numberUnnamedConnections(toolName: string, connections: readonly SurfacePythonTool[]): SurfacePythonTool[] {
+    const named: SurfacePythonTool[] = [];
+    for (const [index, connection] of connections.entries()) {
+        if (connection.name) {
+            named.push(connection);
+            continue;
+        }
+        // Names already taken further down count too, so no two connections end up with one name.
+        named.push({
+            ...connection,
+            name: nextConnectionName(toolName, [...named, ...connections.slice(index + 1)], index + 1),
+        });
+    }
+    return named;
+}
+
+function connectionsByTool(pythonTools: readonly SurfacePythonTool[]): Map<number, SurfacePythonTool[]> {
+    const byTool = new Map<number, SurfacePythonTool[]>();
+    for (const connection of pythonTools) {
+        byTool.set(connection.python_tool, [...(byTool.get(connection.python_tool) ?? []), connection]);
+    }
+    return byTool;
+}
+
+/** A tool's connections as sent: a denied tool is one row with nothing to configure. */
+function connectionPayloads(
+    toolId: number,
+    mode: ToolMode,
+    connections: readonly SurfacePythonTool[]
+): SurfacePythonTool[] {
+    const rows = connections.length > 0 ? connections : [newConnection(toolId)];
+    const sent = mode === 'deny' ? rows.slice(0, 1) : rows;
+    return sent.map((connection) => ({
+        ...(connection.id != null ? { id: connection.id } : {}),
+        python_tool: toolId,
+        mode,
+        name: mode === 'deny' ? '' : (connection.name ?? ''),
+        description: mode === 'deny' ? '' : (connection.description ?? ''),
+        settings: mode === 'deny' ? {} : (connection.settings ?? {}),
+    }));
+}
+
+/**
+ * The tools as one comparable string: connection ids are left out (a new connection has none until the server
+ * echoes it) and object keys are sorted (the database may store settings in another key order).
+ */
+function serializeTools(pythonTools: readonly SurfacePythonTool[], mcpTools: readonly SurfaceMcpTool[]): string {
+    const python = pythonTools
+        .map((connection) =>
+            canonicalJson([
+                connection.python_tool,
+                connection.mode,
+                connection.name ?? '',
+                connection.description ?? '',
+                connection.settings ?? {},
+            ])
+        )
+        .sort();
+    const mcp = mcpTools.map((tool) => canonicalJson([tool.mcp_tool, tool.mode])).sort();
+    return JSON.stringify([python, mcp]);
+}
+
+function canonicalJson(value: unknown): string {
+    return JSON.stringify(value, (_key, nested: unknown) =>
+        nested !== null && typeof nested === 'object' && !Array.isArray(nested)
+            ? Object.fromEntries(Object.entries(nested).sort(([left], [right]) => (left < right ? -1 : 1)))
+            : nested
+    );
 }
 
 function serializeStorageItems(items: SurfaceStorageItem[]): string {
