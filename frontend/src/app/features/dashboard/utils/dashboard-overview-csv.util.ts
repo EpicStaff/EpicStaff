@@ -1,11 +1,11 @@
 import { GraphSessionStatus } from '@shared/models';
 
-import { DASHBOARD_SESSION_STATUSES } from '../constants/dashboard-session-statuses';
 import { DASHBOARD_TRIGGER_TYPES } from '../constants/dashboard-trigger-types';
 import { DashboardResourceCard } from '../models/dashboard-card.model';
 import { DashboardCsvSection } from '../models/dashboard-export.model';
 import { DashboardReport } from '../models/dashboard-report.model';
 import { DashboardStats } from '../models/dashboard-stats.model';
+import { sessionsByStatusSection, toUtcDateTime } from './dashboard-csv.util';
 import { DashboardRange, toIsoDate } from './dashboard-range.util';
 import { sumStats } from './dashboard-stats.util';
 
@@ -39,15 +39,6 @@ export function toOverviewCsv({
             ['Sessions waiting for user', waiting.length],
             ['Report built at', toUtcDateTime(report.built_at)],
         ],
-    };
-
-    const sessionsByStatus: DashboardCsvSection = {
-        title: 'Sessions by status',
-        header: ['Period', ...DASHBOARD_SESSION_STATUSES.map((status) => status.label), 'Total'],
-        rows: (stats?.periods ?? []).map(({ period, by_status }) => {
-            const counts = DASHBOARD_SESSION_STATUSES.map((status) => by_status[status.key]);
-            return [period, ...counts, counts.reduce((sum, count) => sum + count, 0)];
-        }),
     };
 
     const activeTriggers: DashboardCsvSection = {
@@ -86,9 +77,5 @@ export function toOverviewCsv({
         ]),
     };
 
-    return [summary, sessionsByStatus, activeTriggers, resources];
-}
-
-function toUtcDateTime(value: string | null): string | null {
-    return value && `${new Date(value).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+    return [summary, sessionsByStatusSection(stats), activeTriggers, resources];
 }

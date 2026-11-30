@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, signal } from '@angular/core';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { FetchErrorStateComponent, LoadingSpinnerComponent } from '@shared/components';
 import { GraphSessionStatus } from '@shared/models';
@@ -8,15 +8,19 @@ import { FirstReportStateComponent } from '../../components/first-report-state/f
 import { FlowDurationCardComponent } from '../../components/flow-duration-card/flow-duration-card.component';
 import { KpiCardComponent } from '../../components/kpi-card/kpi-card.component';
 import { SessionsByStatusCardComponent } from '../../components/sessions-by-status-card/sessions-by-status-card.component';
+import { TriggerSessionsCardComponent } from '../../components/trigger-sessions-card/trigger-sessions-card.component';
 import { DASHBOARD_RUN_TYPES } from '../../constants/dashboard-run-types';
 import { DASHBOARD_SESSION_STATUSES } from '../../constants/dashboard-session-statuses';
+import { DashboardTab } from '../../constants/dashboard-tabs';
 import { DashboardRunType } from '../../models/dashboard-filters.model';
 import { DashboardStats, DashboardStatusCounts } from '../../models/dashboard-stats.model';
 import { DashboardApiService } from '../../services/dashboard-api.service';
+import { DashboardExportService } from '../../services/dashboard-export.service';
 import { DashboardFiltersService } from '../../services/dashboard-filters.service';
 import { DashboardReportService } from '../../services/dashboard-report.service';
 import { formatDuration } from '../../utils/dashboard-duration.util';
 import { toRange } from '../../utils/dashboard-range.util';
+import { toSessionsCsv } from '../../utils/dashboard-sessions-csv.util';
 
 @Component({
     selector: 'app-dashboard-sessions-tab',
@@ -30,6 +34,7 @@ import { toRange } from '../../utils/dashboard-range.util';
         TabButtonComponent,
         KpiCardComponent,
         FlowDurationCardComponent,
+        TriggerSessionsCardComponent,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -91,6 +96,25 @@ export class DashboardSessionsTabComponent {
     protected readonly runTypeLabel = computed(
         () => DASHBOARD_RUN_TYPES.find((item) => item.type === this.runType())!.label
     );
+
+    private readonly csvSections = computed(() => {
+        const report = this.report();
+        if (!report || !this.stats.hasValue()) return [];
+        return toSessionsCsv({
+            stats: this.stats.value(),
+            range: toRange(this.filters()),
+            runTypeLabel: this.runTypeLabel(),
+            live: this.live(),
+            reportBuiltAt: report.built_at,
+        });
+    });
+
+    constructor() {
+        inject(DashboardExportService).register(
+            { name: DashboardTab.Sessions, sections: this.csvSections },
+            inject(DestroyRef)
+        );
+    }
 
     protected reload(): void {
         this.reportResource.reload();
