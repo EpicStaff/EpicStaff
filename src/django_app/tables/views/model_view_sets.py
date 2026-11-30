@@ -288,6 +288,7 @@ from tables.services.secrets.secret_code_inspector import (
     secret_code_access,
 )
 from tables.services.secrets.secret_use_checks import (
+    check_agent_node_write,
     check_elevenlabs_realtime_config_write,
     check_gemini_realtime_config_write,
     check_mcp_tool_write,
@@ -298,6 +299,7 @@ from tables.services.secrets.secret_use_checks import (
     check_realtime_config_write,
     check_realtime_transcription_config_write,
     check_system_one_config_write,
+    check_task_node_write,
     check_telegram_trigger_node_write,
     check_twilio_channel_write,
     check_webhook_trigger_node_write,
@@ -1332,6 +1334,7 @@ class AudioTranscriptionNodeViewSet(
 
 
 class TaskNodeViewSet(
+    SecretUseCheckedViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
     ContentHashPreconditionMixin,
@@ -1354,6 +1357,7 @@ class TaskNodeViewSet(
         "inline_surface__knowledge__graph_drift_search_config",
     )
     serializer_class = TaskNodeSerializer
+    secret_use_check = check_task_node_write
 
     @extend_schema(
         responses={
@@ -1378,6 +1382,7 @@ class TaskNodeViewSet(
 
 
 class AgentNodeViewSet(
+    SecretUseCheckedViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
     ContentHashPreconditionMixin,
@@ -1402,6 +1407,7 @@ class AgentNodeViewSet(
         "inline_surface__knowledge__graph_drift_search_config",
     )
     serializer_class = AgentNodeSerializer
+    secret_use_check = check_agent_node_write
 
     @extend_schema(
         responses={
