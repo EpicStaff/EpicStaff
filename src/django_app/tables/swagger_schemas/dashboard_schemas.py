@@ -37,9 +37,14 @@ DASHBOARD_REPORT_GET = {
 DASHBOARD_STATS_GET = {
     "summary": "Get dashboard statistics for a period",
     "description": (
-        "Returns finished sessions by status and token totals of the active organization "
-        "for each day, month or year from 'from' to 'to' (UTC). Periods without sessions "
-        "have zeros."
+        "Finished sessions of the active organization from 'from' to 'to' (UTC). "
+        "'run_type' keeps all sessions, only live ones, or only test runs started from a "
+        "trigger node. 'periods': sessions by status and tokens for each day, month or year; "
+        "periods without sessions have zeros. 'flows': runs, success rate (% ended), average "
+        "and p95 duration in seconds, and tokens per flow; p95 is the upper bound of the "
+        "duration group it falls in. 'triggers': sessions per trigger type. 'sources': "
+        "sessions and tokens per starter (user, API key, plugin, or trigger type). "
+        "'unknown_cost_count' counts sessions with tokens but no known price."
     ),
     "parameters": [DashboardStatsQuerySerializer],
     "responses": {
@@ -59,16 +64,53 @@ DASHBOARD_STATS_GET = {
                                     "cached": 800,
                                     "total": 6500,
                                     "cost_usd": "0.012300",
+                                    "unknown_cost_count": 1,
                                 },
                             }
-                        ]
+                        ],
+                        "flows": [
+                            {
+                                "graph_id": 48,
+                                "graph_name": "Customer support triage",
+                                "runs": 15,
+                                "success_rate": 80.0,
+                                "avg_seconds": 98.5,
+                                "p95_seconds": 900,
+                                "tokens": {
+                                    "prompt": 5300,
+                                    "completion": 1200,
+                                    "cached": 800,
+                                    "total": 6500,
+                                    "cost_usd": "0.012300",
+                                    "unknown_cost_count": 1,
+                                },
+                            }
+                        ],
+                        "triggers": [{"trigger_type": "webhook", "sessions": 15}],
+                        "sources": [
+                            {
+                                "source_kind": "trigger",
+                                "source_ref": "webhook",
+                                "source_name": "webhook",
+                                "sessions": 15,
+                                "tokens": {
+                                    "prompt": 5300,
+                                    "completion": 1200,
+                                    "cached": 800,
+                                    "total": 6500,
+                                    "cost_usd": "0.012300",
+                                    "unknown_cost_count": 1,
+                                },
+                            }
+                        ],
                     },
                     response_only=True,
                 ),
             ],
         ),
         400: OpenApiResponse(
-            response=OpenApiTypes.OBJECT, description="'from', 'to' or 'group' is invalid."
+            response=OpenApiTypes.OBJECT,
+            description="'from', 'to', 'group' or 'run_type' is invalid.",
         ),
         401: UNAUTHORIZED_401_RESPONSE,
         403: DASHBOARD_REPORT_GET["responses"][403],

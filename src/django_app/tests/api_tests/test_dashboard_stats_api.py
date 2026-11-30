@@ -16,20 +16,32 @@ def _get(client, org, **params):
     return client.get(URL, params, HTTP_X_ORGANIZATION_ID=str(org.id))
 
 
-def _stat(org, day, status, sessions, source_ref="1", **tokens):
+def _stat(org, day, status, sessions, source_ref="1", **fields):
     DashboardSessionDailyStat.objects.create(
-        org=org,
-        day=day,
-        graph_id=1,
-        graph_name="Orders",
-        status=status,
-        trigger_type="manual",
-        source_kind="user",
-        source_ref=source_ref,
-        session_count=sessions,
-        duration_histogram=[0] * DURATION_BUCKET_COUNT,
-        **tokens,
+        **{
+            "org": org,
+            "day": day,
+            "graph_id": 1,
+            "graph_name": "Orders",
+            "status": status,
+            "trigger_type": "manual",
+            "source_kind": "user",
+            "source_ref": source_ref,
+            "session_count": sessions,
+            "duration_histogram": [0] * DURATION_BUCKET_COUNT,
+            **fields,
+        }
     )
+
+
+def _histogram(**counts_by_bucket):
+    histogram = [0] * DURATION_BUCKET_COUNT
+    for bucket, count in counts_by_bucket.items():
+        histogram[int(bucket.removeprefix("b"))] = count
+    return histogram
+
+
+NOVEMBER = {"from": "2026-11-01", "to": "2026-11-30", "group": "month"}
 
 
 def test_months_are_summed_and_empty_months_are_zero(client_as, admin_acme, acme):
@@ -64,6 +76,7 @@ def test_days_sum_rows_of_own_org_only(client_as, admin_acme, acme, beta):
     [
         {"from": "2026-11-23", "to": "2026-11-01", "group": "day"},
         {"from": "2026-11-01", "to": "2026-11-23", "group": "week"},
+        {"from": "2026-11-01", "to": "2026-11-23", "group": "day", "run_type": "demo"},
     ],
 )
 def test_invalid_query_is_400(client_as, admin_acme, acme, params):
@@ -74,3 +87,129 @@ def test_member_without_dashboard_read_is_refused(client_as, member_only, acme):
     response = _get(client_as(member_only), acme, **{"from": "2026-11-01", "to": "2026-11-23"}, group="day")
 
     assert response.status_code == status.HTTP_403_FORBIDDEN
+
+
+@pytest.mark.parametrize(("run_type", "expected"), [("all", 5), ("live", 3), ("test", 2)])
+def test_run_type_filters_every_block(client_as, admin_acme, acme, run_type, expected):
+    _stat(acme, date(2026, 11, 5), "end", 3, is_test=False)
+    _stat(acme, date(2026, 11, 5), "end", 2, is_test=True, source_ref="2")
+
+    data = _get(client_as(admin_acme), acme, **NOVEMBER, run_type=run_type).data
+
+    assert data["periods"][0]["by_status"]["end"] == expected
+    assert data["flows"][0]["runs"] == expected
+    assert data["triggers"] == [{"trigger_type": "manual", "sessions": expected}]
+    assert sum(source["sessions"] for source in data["sources"]) == expected
+
+
+def test_flows_report_runs_success_average_p95_and_tokens(client_as, admin_acme, acme):
+    _stat(
+        acme,
+        date(2026, 11, 3),
+        "end",
+        3,
+        graph_name="Orders (old name)",
+        duration_seconds_sum=30,
+        duration_histogram=_histogram(b2=3),
+        total_tokens=100,
+    )
+    _stat(
+        acme,
+        date(2026, 11, 9),
+        "error",
+        1,
+        duration_seconds_sum=50000,
+        duration_histogram=_histogram(b13=1),
+        total_tokens=40,
+        unknown_cost_count=1,
+    )
+    _stat(acme, date(2026, 11, 9), "end", 1, graph_id=2, graph_name="Billing")
+
+    flows = _get(client_as(admin_acme), acme, **NOVEMBER).data["flows"]
+
+    assert [flow["graph_name"] for flow in flows] == ["Orders", "Billing"]
+    orders = flows[0]
+    assert orders["runs"] == 4
+    assert orders["success_rate"] == 75.0
+    assert orders["avg_seconds"] == 12507.5
+    assert orders["p95_seconds"] == 86400
+    assert orders["tokens"]["total"] == 140
+    assert orders["tokens"]["unknown_cost_count"] == 1
+
+
+@pytest.mark.parametrize(
+    ("histogram", "expected"),
+    [(_histogram(b0=10), 1), (_histogram(b2=19, b9=1), 15), (_histogram(b14=4), 86400)],
+)
+def test_p95_is_the_upper_bound_of_its_duration_group(
+    client_as, admin_acme, acme, histogram, expected
+):
+    _stat(acme, date(2026, 11, 3), "end", sum(histogram), duration_histogram=histogram)
+
+    flows = _get(client_as(admin_acme), acme, **NOVEMBER).data["flows"]
+
+    assert flows[0]["p95_seconds"] == expected
+
+
+def test_triggers_are_counted_and_sorted_by_sessions(client_as, admin_acme, acme):
+    _stat(acme, date(2026, 11, 3), "end", 2)
+    _stat(acme, date(2026, 11, 3), "end", 5, trigger_type="webhook", source_kind="trigger")
+    _stat(acme, date(2026, 11, 4), "error", 1, trigger_type="webhook", source_kind="trigger")
+
+    triggers = _get(client_as(admin_acme), acme, **NOVEMBER).data["triggers"]
+
+    assert triggers == [
+        {"trigger_type": "webhook", "sessions": 6},
+        {"trigger_type": "manual", "sessions": 2},
+    ]
+
+
+def test_sources_merge_one_starter_and_group_triggers_by_type(client_as, admin_acme, acme):
+    _stat(acme, date(2026, 11, 3), "end", 1, source_name="old@acme.test", total_tokens=10)
+    _stat(acme, date(2026, 11, 8), "error", 2, source_name="new@acme.test", total_tokens=20)
+    trigger = {"source_kind": "trigger", "source_ref": ""}
+    _stat(acme, date(2026, 11, 3), "end", 4, trigger_type="webhook", total_tokens=500, **trigger)
+    _stat(acme, date(2026, 11, 3), "end", 1, trigger_type="schedule", total_tokens=70, **trigger)
+    _stat(
+        acme,
+        date(2026, 11, 3),
+        "end",
+        1,
+        source_kind="plugin",
+        source_ref="slack-bot",
+        source_name="slack-bot",
+        total_tokens=5,
+        cost_usd=Decimal("0.25"),
+    )
+
+    sources = _get(client_as(admin_acme), acme, **NOVEMBER).data["sources"]
+
+    assert [(s["source_kind"], s["source_ref"], s["source_name"]) for s in sources] == [
+        ("trigger", "webhook", "webhook"),
+        ("trigger", "schedule", "schedule"),
+        ("user", "1", "new@acme.test"),
+        ("plugin", "slack-bot", "slack-bot"),
+    ]
+    assert sources[2]["sessions"] == 3
+    assert sources[2]["tokens"]["total"] == 30
+    assert Decimal(sources[3]["tokens"]["cost_usd"]) == Decimal("0.25")
+
+
+def test_unknown_cost_is_counted_in_periods_flows_and_sources(client_as, admin_acme, acme):
+    _stat(acme, date(2026, 11, 3), "end", 3, total_tokens=90, unknown_cost_count=2)
+    _stat(acme, date(2026, 11, 4), "end", 1, total_tokens=10, unknown_cost_count=1)
+
+    data = _get(client_as(admin_acme), acme, **NOVEMBER).data
+
+    assert data["periods"][0]["tokens"]["unknown_cost_count"] == 3
+    assert data["flows"][0]["tokens"]["unknown_cost_count"] == 3
+    assert data["sources"][0]["tokens"]["unknown_cost_count"] == 3
+
+
+def test_empty_range_returns_zero_periods_and_empty_lists(client_as, admin_acme, acme):
+    data = _get(client_as(admin_acme), acme, **NOVEMBER).data
+
+    assert data["periods"][0]["tokens"]["unknown_cost_count"] == 0
+    assert data["flows"] == []
+    assert data["triggers"] == []
+    assert data["sources"] == []

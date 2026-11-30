@@ -9,7 +9,7 @@ from tables.models import (
     DashboardReport,
 )
 from tables.services.dashboard.schedule import next_build_at
-from tables.services.dashboard.stats import PERIOD_GROUPS
+from tables.services.dashboard.stats import PERIOD_GROUPS, RUN_TYPE_FILTERS
 
 TOTAL_FIELDS = (
     "agents",
@@ -116,6 +116,7 @@ class DashboardReportSerializer(serializers.ModelSerializer):
 class DashboardStatsQuerySerializer(serializers.Serializer):
     to = serializers.DateField()
     group = serializers.ChoiceField(choices=list(PERIOD_GROUPS))
+    run_type = serializers.ChoiceField(choices=list(RUN_TYPE_FILTERS), default="all")
 
     def get_fields(self):
         return {"from": serializers.DateField(), **super().get_fields()}
