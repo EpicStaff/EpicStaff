@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('tables', '0296_merge_20261118_1445'),
+        ('tables', '0301_deactivate_unschedulable_schedule_triggers'),
     ]
 
     operations = [
