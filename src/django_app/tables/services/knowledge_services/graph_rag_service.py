@@ -15,6 +15,10 @@ from tables.constants.knowledge_constants import (
     GRAPHRAG_DEFAULT_INPUT_FILE_TYPE,
     GRAPHRAG_DEFAULT_MAX_CLUSTER_SIZE,
     GRAPHRAG_DEFAULT_MAX_GLEANINGS,
+    GRAPHRAG_MAX_CHUNK_OVERLAP,
+    GRAPHRAG_MAX_CHUNK_SIZE,
+    GRAPHRAG_MIN_CHUNK_OVERLAP,
+    GRAPHRAG_MIN_CHUNK_SIZE,
 )
 from tables.exceptions import (
     CollectionNotFoundException,
@@ -33,6 +37,7 @@ from tables.models.knowledge_models import (
     GraphRagIndexConfig,
     SourceCollection,
 )
+from tables.services.knowledge_services.chunking_rules import chunk_size_and_overlap_errors
 from tables.services.knowledge_services.collection_last_edit import (
     record_collection_edits,
     record_rag_change,
@@ -262,19 +267,41 @@ class GraphRagService:
         return rag
 
     @staticmethod
-    def validate_merged_chunk_params(index_config, overrides: dict[str, Any]) -> None:
-        """Check chunk_overlap < chunk_size on the stored config merged with `overrides`.
+    def validate_chunk_params(chunk_size: int, chunk_overlap: int) -> None:
+        """Check a GraphRAG chunk size and overlap against the GraphRAG chunking rule.
+
+        The single rule for GraphRAG index configs, used by the index-config update and
+        the collection import: the size and overlap within their bounds, and the overlap
+        at most `chunking_rules.max_chunk_overlap(chunk_size)`.
 
         Raises:
-            InvalidChunkParametersException: If the merged overlap is not below the size
+            InvalidChunkParametersException: One error item per broken rule.
         """
-        chunk_size = overrides.get("chunk_size") or index_config.chunk_size
-        chunk_overlap = overrides.get("chunk_overlap") or index_config.chunk_overlap
-        if chunk_overlap >= chunk_size:
-            reason = "'chunk_overlap' must be less than 'chunk_size'"
-            raise InvalidChunkParametersException(
-                errors=[{"field": "chunk_overlap", "value": chunk_overlap, "reason": reason}],
-            )
+        errors = chunk_size_and_overlap_errors(
+            chunk_size,
+            chunk_overlap,
+            size_bounds=(GRAPHRAG_MIN_CHUNK_SIZE, GRAPHRAG_MAX_CHUNK_SIZE),
+            overlap_bounds=(GRAPHRAG_MIN_CHUNK_OVERLAP, GRAPHRAG_MAX_CHUNK_OVERLAP),
+        )
+        if errors:
+            raise InvalidChunkParametersException(errors=errors)
+
+    @classmethod
+    def validate_merged_chunk_params(cls, index_config, overrides: dict[str, Any]) -> None:
+        """Check the stored config merged with `overrides` with `validate_chunk_params`.
+
+        A field missing from `overrides`, or sent as None, keeps its stored value.
+
+        Raises:
+            InvalidChunkParametersException: If the merged size or overlap breaks the rule
+        """
+        merged = {
+            field: getattr(index_config, field)
+            if overrides.get(field) is None
+            else overrides[field]
+            for field in ("chunk_size", "chunk_overlap")
+        }
+        cls.validate_chunk_params(**merged)
 
     @classmethod
     @transaction.atomic
