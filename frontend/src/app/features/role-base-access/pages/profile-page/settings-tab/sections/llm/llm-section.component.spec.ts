@@ -128,16 +128,21 @@ describe('LlmSectionComponent', () => {
         return ids.map((id) => document.getElementById(id)?.textContent?.trim()).join(' ') || undefined;
     }
 
-    /** The field's reset button while it shows; hidden, it is out of sight and out of the tab order. */
-    function resetButton(label: string): HTMLButtonElement | null {
-        const reset = numberField(label).querySelector<HTMLButtonElement>('.settings-number-input__reset')!;
-        return reset.classList.contains('settings-number-input__reset--hidden') ? null : reset;
+    /** The field's reset button: always there, so the row keeps its width, but hidden while the default applies. */
+    function resetButton(label: string): HTMLButtonElement {
+        return numberField(label).querySelector<HTMLButtonElement>('.settings-number-input__reset')!;
     }
 
-    function headerReset(): HTMLButtonElement | undefined {
+    /** The header's "Reset to defaults": always there, so the header keeps its height, but hidden at times. */
+    function headerReset(): HTMLButtonElement {
         return Array.from(element().querySelectorAll<HTMLButtonElement>('.settings-section__actions button')).find(
             (button) => button.textContent?.includes('Reset to defaults')
-        );
+        )!;
+    }
+
+    /** Hidden, a button is out of sight, out of the tab order, and out of reach of a click or a screen reader. */
+    function isShown(button: HTMLElement): boolean {
+        return getComputedStyle(button).visibility !== 'hidden';
     }
 
     function type(label: string, text: string): void {
@@ -163,12 +168,12 @@ describe('LlmSectionComponent', () => {
     it("saves the picked LLM config under the active org's id", () => {
         render();
 
-        expect(headerReset()).toBeUndefined();
+        expect(isShown(headerReset())).toBe(false);
 
         pickLlm(MAIN, 'gpt-small');
 
         expect(savedBody()).toEqual({ agent_llm_config_id: { [ORGANIZATION_A.id]: 5 } });
-        expect(headerReset()).toBeDefined();
+        expect(isShown(headerReset())).toBe(true);
     });
 
     it.each([
@@ -196,24 +201,25 @@ describe('LlmSectionComponent', () => {
 
         expect(numberInput('Temperature').value).toBe('0.7');
         expect(description('Temperature')).toBe('Default');
-        expect(resetButton('Temperature')).toBeNull();
+        expect(isShown(resetButton('Temperature'))).toBe(false);
 
         type('Temperature', '0.3');
         expect(savedBody()).toEqual({ temperature: 0.3 });
         expect(description('Temperature')).toBeUndefined();
+        expect(isShown(resetButton('Temperature'))).toBe(true);
 
-        resetButton('Temperature')!.click();
+        resetButton('Temperature').click();
         expect(savedBody()).toEqual({ temperature: null });
         expect(numberInput('Temperature').value).toBe('0.7');
         expect(description('Temperature')).toBe('Default');
-        expect(resetButton('Temperature')).toBeNull();
+        expect(isShown(resetButton('Temperature'))).toBe(false);
     });
 
     it('moves the focus to the field after a reset, as its reset button hides', () => {
         render({ temperature: 1 });
 
-        resetButton('Temperature')!.focus();
-        resetButton('Temperature')!.click();
+        resetButton('Temperature').focus();
+        resetButton('Temperature').click();
         fixture.detectChanges();
 
         expect(document.activeElement).toBe(numberInput('Temperature'));
@@ -242,7 +248,7 @@ describe('LlmSectionComponent', () => {
             timeout: 30,
         });
 
-        headerReset()!.click();
+        headerReset().click();
 
         expect(savedBody()).toEqual({
             agent_llm_config_id: { [ORGANIZATION_A.id]: null },
@@ -254,17 +260,17 @@ describe('LlmSectionComponent', () => {
         });
         expect(numberInput('Temperature').value).toBe('0.7');
         expect(pickerTrigger(MAIN).textContent?.trim()).toBe('Org default · gpt-large (Team)');
-        expect(headerReset()).toBeUndefined();
+        expect(isShown(headerReset())).toBe(false);
     });
 
     it('moves the focus to the LLM picker after "Reset to defaults", as the button hides', () => {
         render({ temperature: 1 });
 
-        headerReset()!.focus();
-        headerReset()!.click();
+        headerReset().focus();
+        headerReset().click();
         fixture.detectChanges();
 
-        expect(headerReset()).toBeUndefined();
+        expect(isShown(headerReset())).toBe(false);
         expect(document.activeElement).toBe(pickerTrigger(MAIN));
         savedBody();
     });
@@ -278,7 +284,7 @@ describe('LlmSectionComponent', () => {
             render({ [key]: { [ORGANIZATION_A.id]: 99 } });
 
             expect(pickerTrigger(picker).textContent?.trim()).toBe(shown);
-            expect(headerReset()).toBeUndefined();
+            expect(isShown(headerReset())).toBe(false);
         }
     );
 
@@ -298,7 +304,7 @@ describe('LlmSectionComponent', () => {
         render({ temperature: 1 });
         confirmsReset = false;
 
-        headerReset()!.click();
+        headerReset().click();
         vi.advanceTimersByTime(PREFERENCES_SAVE_DEBOUNCE_MS);
 
         http.expectNone({ method: 'PATCH', url: AI_URL });

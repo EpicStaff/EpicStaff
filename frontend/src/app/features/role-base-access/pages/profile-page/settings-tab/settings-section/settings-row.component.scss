@@ -25,8 +25,8 @@
     @include layout.row-hint;
 }
 
-// Pickers and the segmented choice get the same box, right-aligned, so they line up. It narrows with the page before
-// the label does.
+// Every control but a toggle gets the same box, right-aligned, so they line up: a picker, the segmented choice, and a
+// number field with its reset button. It narrows with the page before the label does.
 .settings-row__control {
     display: flex;
     flex: 0 1 layout.$control-width;
@@ -40,7 +40,10 @@
         flex: 0 0 auto;
     }
 
-    &:has(> app-radio-button[mod='segmented']) {
-        flex-basis: layout.$segmented-control-width;
+    // The control fills the box, whatever its own width: a select would otherwise size to its text. (A toggle's box is
+    // only as wide as the toggle.) Deep, as the control is projected and carries its section's style scope.
+    ::ng-deep > * {
+        flex: 1 1 auto;
+        min-width: 0;
     }
 }

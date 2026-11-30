@@ -580,6 +580,13 @@ export const routes: Routes = [
                                                 (m) => m.AgentsSectionComponent
                                             ),
                                     },
+                                    {
+                                        path: 'knowledge',
+                                        loadComponent: () =>
+                                            import('./features/role-base-access/pages/profile-page/settings-tab/sections/knowledge/knowledge-section.component').then(
+                                                (m) => m.KnowledgeSectionComponent
+                                            ),
+                                    },
                                 ],
                             },
                         ],

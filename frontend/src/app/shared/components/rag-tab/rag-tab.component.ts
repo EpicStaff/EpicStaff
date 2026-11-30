@@ -20,6 +20,7 @@ import { proportionSumValidator } from '@shared/form-validators';
 import { RAG_SUGGEST_API } from '@shared/services';
 import { Subscription } from 'rxjs';
 
+import { NewKnowledgeDefaultsService } from '../../../services/new-knowledge-defaults.service';
 import {
     AgentSearchConfigs,
     GraphBasicSearchConfig,
@@ -180,6 +181,7 @@ export class RagTabComponent implements OnInit {
     private destroyRef = inject(DestroyRef);
     private ragSuggestApi = inject(RAG_SUGGEST_API);
     private cdr = inject(ChangeDetectorRef);
+    private knowledgeDefaults = inject(NewKnowledgeDefaultsService);
 
     form = input.required<FormGroup>();
     allKnowledgeSources = input.required<KnowledgeSelectorCollection[]>();
@@ -356,9 +358,13 @@ export class RagTabComponent implements OnInit {
         const configs = this.searchConfigs();
         if (ragType === 'naive') {
             this.searchConfigsFormGroup = this.fb.group({
-                search_limit: [configs?.naive?.search_limit ?? 3, [Validators.min(1), Validators.max(1000)]],
+                // With no stored search config, the user's own defaults.
+                search_limit: [
+                    configs?.naive?.search_limit ?? this.knowledgeDefaults.searchLimit(),
+                    [Validators.min(1), Validators.max(1000)],
+                ],
                 similarity_threshold: [
-                    configs?.naive?.similarity_threshold ?? 0.2,
+                    configs?.naive?.similarity_threshold ?? this.knowledgeDefaults.similarityThreshold(),
                     [Validators.min(0.0), Validators.max(1.0)],
                 ],
                 is_suggested: [!!configs?.naive?.is_suggested],

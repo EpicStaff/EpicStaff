@@ -3,13 +3,13 @@
     description="What new agents and new LLM configs start with. Each model's own limits still apply."
 >
     <ng-container ngProjectAs="[settingsSectionActions]">
-        @if (hasOverrides()) {
-            <app-button
-                type="outline-secondary"
-                (click)="confirmReset()"
-                >Reset to defaults</app-button
-            >
-        }
+        <!-- Hidden, not removed, while nothing differs from the defaults: the header keeps its height. -->
+        <app-button
+            type="outline-secondary"
+            [style.visibility]="hasOverrides() ? null : 'hidden'"
+            (click)="confirmReset()"
+            >Reset to defaults</app-button
+        >
     </ng-container>
 
     <app-settings-row

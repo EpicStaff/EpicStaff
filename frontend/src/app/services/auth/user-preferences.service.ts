@@ -64,6 +64,11 @@ export class UserPreferencesService {
                 ...stored.agents,
                 ...pendingSections.agents,
             },
+            knowledge: {
+                ...DEFAULT_USER_PREFERENCES.knowledge,
+                ...stored.knowledge,
+                ...pendingSections.knowledge,
+            },
         };
     });
 

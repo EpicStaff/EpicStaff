@@ -101,6 +101,11 @@ describe('ShortcutsSectionComponent', () => {
         );
     }
 
+    /** Hidden, a button is out of sight, out of the tab order, and out of reach of a click or a screen reader. */
+    function isShown(button: HTMLElement): boolean {
+        return getComputedStyle(button).visibility !== 'hidden';
+    }
+
     function newShortcutEditor(): Element | null {
         return fixture.nativeElement.querySelector('.shortcuts__flow > app-shortcut-editor');
     }
@@ -129,6 +134,7 @@ describe('ShortcutsSectionComponent', () => {
 
     it('resets every key to its default from the header, after the confirmation', async () => {
         await answerFlows(expectFlowsRequest(), []);
+        expect(isShown(headerButton('Reset to defaults')!)).toBe(true);
 
         headerButton('Reset to defaults')!.click();
         render();
@@ -155,8 +161,8 @@ describe('ShortcutsSectionComponent', () => {
         render();
 
         // Nothing differs from the defaults any more, so the header no longer offers the reset.
-        expect(headerButton('Reset to defaults')).toBeUndefined();
-        expect(headerButton('Add shortcut')).toBeDefined();
+        expect(isShown(headerButton('Reset to defaults')!)).toBe(false);
+        expect(isShown(headerButton('Add shortcut')!)).toBe(true);
     });
 
     it("shortcuts section loads the active org's flows for subgraph labels", async () => {

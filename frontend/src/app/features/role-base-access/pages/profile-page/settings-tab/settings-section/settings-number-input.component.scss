@@ -5,7 +5,7 @@
 :host {
     display: flex;
     align-items: flex-start;
-    gap: 8px;
+    gap: layout.$reset-button-gap;
     width: 100%;
 }
 
@@ -17,7 +17,7 @@
 
 .settings-number-input__reset {
     // As tall as the field beside it.
-    @include reset-button.reset-icon-button(layout.$control-min-height);
+    @include reset-button.reset-icon-button(layout.$reset-button-size);
 }
 
 // Out of sight and out of the tab order, but still taking its room.

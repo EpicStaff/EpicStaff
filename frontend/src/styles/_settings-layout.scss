@@ -3,13 +3,15 @@
 
 // One column for every settings section, the same cap as a plugin's settings form.
 $column-max-width: 720px;
-// The width of every control on the right of a row, so the pickers and fields line up: the width the app's other
-// pickers and filters take, and the LLM picker's own dropdown minimum, so its dropdown opens as wide as the picker.
+// The width of every control on the right of a row (a picker, the segmented choice, a number field with its reset
+// button), so their edges line up: the width the app's other pickers and filters take, and the LLM picker's own
+// dropdown minimum. A number field is `$control-width - $reset-button-gap - $reset-button-size` wide (232px).
 $control-width: 280px;
-// The segmented choice alone is wider: each half has room for "Restore where I left it".
-$segmented-control-width: 360px;
 // Room for a 40px control (a picker, the segmented choice), so a toggle row is as tall as a picker row.
 $control-min-height: 40px;
+// A number field's reset button: as tall as the field, and square, after a small gap.
+$reset-button-size: $control-min-height;
+$reset-button-gap: 8px;
 $row-padding-block: 12px;
 // Between a row's text and its control.
 $row-gap: 24px;

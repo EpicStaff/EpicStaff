@@ -24,6 +24,11 @@ export interface NumberPreference<K extends string = string> {
      * shows such a setting.
      */
     readonly percent?: boolean;
+    /**
+     * What the field says of a value out of range, when naming the range alone would not say why: a bound another
+     * field sets. By default it names the range.
+     */
+    readonly rangeError?: string;
 }
 
 /** How many times the stored value the field shows a percent preference. */
@@ -63,6 +68,8 @@ export class SettingsNumberInputComponent {
     /** Shown only while the field is emptied, before it gets the default back on blur. */
     protected readonly placeholder = computed(() => String(this.shown().appDefault));
     protected readonly rangeError = computed(() => {
+        const ownError = this.preference().rangeError;
+        if (ownError) return ownError;
         const unit = this.preference().percent ? '%' : '';
         const { min, max } = this.shown();
         return max === null ? `Enter ${min}${unit} or more` : `Enter a value from ${min}${unit} to ${max}${unit}`;
@@ -80,6 +87,17 @@ export class SettingsNumberInputComponent {
             if (this.control.pristine || this.storedValueOf(this.control.value) !== value) {
                 this.control.setValue(this.toShown(value ?? appDefault), { emitEvent: false });
             }
+        });
+    });
+
+    /**
+     * Checks a value marked out of range again when the range moves (a bound another field sets): one in range now is
+     * passed on. A valid value is left alone, so a value in effect is never passed on as a change.
+     */
+    private readonly recheckOnRangeChange = effect(() => {
+        this.shown();
+        untracked(() => {
+            if (this.control.invalid) this.control.updateValueAndValidity();
         });
     });
 

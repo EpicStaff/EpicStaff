@@ -49,12 +49,40 @@ export interface AgentDefaults {
     readonly max_retry_limit: number | null;
 }
 
+/** The chunking strategies every file type can be split with, so only these can be a default. */
+export type ChunkStrategyPreference = 'token' | 'character';
+
+/** What new naive RAGs and knowledge searches start with. `null` means "use the app default". */
+export interface KnowledgeDefaults {
+    readonly chunk_strategy: ChunkStrategyPreference | null;
+    readonly chunk_size: number | null;
+    /** Less than the chunk size in effect; the server checks it only when document configs are created. */
+    readonly chunk_overlap: number | null;
+    /** The most chunks a naive RAG search returns. */
+    readonly search_limit: number | null;
+    /** From 0 to 1. */
+    readonly similarity_threshold: number | null;
+    /** The embedder a new RAG is created with, per org. */
+    readonly embedder_id: OrgKeyedId;
+}
+
+/**
+ * The chunk settings document configs are created with: a new RAG's, or those "Re-include Files" adds. A missing one
+ * takes the server default; the overlap must be less than the size in effect.
+ */
+export interface NewChunkSettings {
+    chunk_strategy?: ChunkStrategyPreference;
+    chunk_size?: number;
+    chunk_overlap?: number;
+}
+
 /** The effective preferences: the server's defaults merged with what the user stored. */
 export interface UserPreferences {
     readonly general: GeneralPreferences;
     readonly flow_editor: FlowEditorPreferences;
     readonly ai: AiDefaults;
     readonly agents: AgentDefaults;
+    readonly knowledge: KnowledgeDefaults;
 }
 
 export type PreferenceSection = keyof UserPreferences;
@@ -88,6 +116,14 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
         max_tool_calls: null,
         tool_timeout: null,
         max_retry_limit: null,
+    },
+    knowledge: {
+        chunk_strategy: null,
+        chunk_size: null,
+        chunk_overlap: null,
+        search_limit: null,
+        similarity_threshold: null,
+        embedder_id: {},
     },
 };
 
