@@ -1293,3 +1293,24 @@ class ImportArchiveRejectedError(CustomAPIExeption):
         super().__init__(detail=message)
         # The error envelope reads the code from default_code.
         self.default_code = code
+
+
+class ToolUpdateBreaksConnectionsError(CustomAPIExeption):
+    """A tool update would leave some of its surface connections unable to run.
+
+    409: the update is valid, but it makes a setting required that those connections
+    don't set. The response lists them under `broken_connections`; sending the update
+    again with `?confirm_broken_connections=true` saves it anyway.
+    """
+
+    status_code = 409
+    default_code = "tool_update_breaks_connections"
+    default_detail = (
+        "This change makes a setting required that some agents' connections of this tool "
+        "don't set, so they would fail to run. Set it in those connections, or confirm "
+        "to save anyway."
+    )
+
+    def __init__(self, broken_connections: list[dict]):
+        super().__init__()
+        self.extra_response_data = {"broken_connections": broken_connections}
