@@ -4,6 +4,7 @@ from django.db import IntegrityError, transaction
 from rbac.models import (
     Role,
     RoleAgentEntityPermission,
+    RoleEntityPermissionBase,
     RoleFileEntityPermission,
     RoleFlowEntityPermission,
     RoleKnowledgeSourceEntityPermission,
@@ -16,6 +17,7 @@ from rbac.models.enums import ResourceType
 from tables.models import Graph, StorageFile
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tables.services.recycle_bin.restore_service import RestoreService
+from tables.services.soft_delete import is_kept_link
 from tables.services.storage_service.manager import StorageManager
 from tables.services.storage_service.recycle_bin import StorageRecycleBinService
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend, seed_file
@@ -112,3 +114,17 @@ def test_new_columns_default(custom_role):
 )
 def test_table_names(model, table):
     assert model._meta.db_table == table
+
+
+@pytest.mark.parametrize(
+    "model", RoleEntityPermissionBase.__subclasses__(), ids=lambda model: model.__name__
+)
+def test_every_rule_kind_keeps_its_item_link_while_the_item_is_binned(model):
+    # Without the declaration, binning the item hard-deletes its rules.
+    (item_field,) = [
+        field
+        for field in model._meta.concrete_fields
+        if field.is_relation and field.name != "role"
+    ]
+
+    assert is_kept_link(item_field.remote_field)

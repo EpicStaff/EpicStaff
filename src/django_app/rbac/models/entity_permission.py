@@ -5,24 +5,12 @@ class RoleEntityPermissionBase(models.Model):
     """A role's actions on one item, overriding the role's default actions for its resource type.
 
     `permissions` is the same bit mask as `RolePermission.permissions`; 0 means no
-    actions on the item. Each concrete model adds the item foreign key, named in
-    `soft_delete_kept_link_fields`. A rule goes with its role and with its item when
-    the item is purged; moving the item to the recycle bin keeps the rule, so a
-    restored item keeps its access.
+    actions on the item. A rule goes with its role, and with its item when the item is
+    purged. Moving the item to the recycle bin keeps the rule, so a restored item keeps
+    its access: each concrete model adds the item foreign key and names it in its own
+    `soft_delete_kept_link_fields` (see tables.services.soft_delete.is_kept_link), and
+    the FK's CASCADE deletes the rule on purge.
     """
-
-    # The item FK of every concrete model: binning the item leaves the rule as it is
-    # (see tables.services.soft_delete.is_kept_link), and the FK's CASCADE deletes it
-    # on purge.
-    soft_delete_kept_link_fields = (
-        "graph",
-        "agent_definition",
-        "python_code_tool",
-        "mcp_tool",
-        "source_collection",
-        "secret",
-        "storage_file",
-    )
 
     role = models.ForeignKey("rbac.Role", on_delete=models.CASCADE, related_name="+")
     permissions = models.IntegerField(default=0)
@@ -32,6 +20,7 @@ class RoleEntityPermissionBase(models.Model):
 
 
 class RoleFlowEntityPermission(RoleEntityPermissionBase):
+    soft_delete_kept_link_fields = ("graph",)
     graph = models.ForeignKey(
         "tables.Graph", on_delete=models.CASCADE, related_name="role_entity_permissions"
     )
@@ -46,6 +35,7 @@ class RoleFlowEntityPermission(RoleEntityPermissionBase):
 
 
 class RoleAgentEntityPermission(RoleEntityPermissionBase):
+    soft_delete_kept_link_fields = ("agent_definition",)
     agent_definition = models.ForeignKey(
         "agents.AgentDefinition", on_delete=models.CASCADE, related_name="role_entity_permissions"
     )
@@ -60,6 +50,7 @@ class RoleAgentEntityPermission(RoleEntityPermissionBase):
 
 
 class RolePythonToolEntityPermission(RoleEntityPermissionBase):
+    soft_delete_kept_link_fields = ("python_code_tool",)
     python_code_tool = models.ForeignKey(
         "tables.PythonCodeTool", on_delete=models.CASCADE, related_name="role_entity_permissions"
     )
@@ -75,6 +66,7 @@ class RolePythonToolEntityPermission(RoleEntityPermissionBase):
 
 
 class RoleMcpToolEntityPermission(RoleEntityPermissionBase):
+    soft_delete_kept_link_fields = ("mcp_tool",)
     mcp_tool = models.ForeignKey(
         "tables.McpTool", on_delete=models.CASCADE, related_name="role_entity_permissions"
     )
@@ -89,6 +81,7 @@ class RoleMcpToolEntityPermission(RoleEntityPermissionBase):
 
 
 class RoleKnowledgeSourceEntityPermission(RoleEntityPermissionBase):
+    soft_delete_kept_link_fields = ("source_collection",)
     source_collection = models.ForeignKey(
         "tables.SourceCollection", on_delete=models.CASCADE, related_name="role_entity_permissions"
     )
@@ -104,6 +97,7 @@ class RoleKnowledgeSourceEntityPermission(RoleEntityPermissionBase):
 
 
 class RoleSecretEntityPermission(RoleEntityPermissionBase):
+    soft_delete_kept_link_fields = ("secret",)
     secret = models.ForeignKey(
         "tables.Secret", on_delete=models.CASCADE, related_name="role_entity_permissions"
     )
@@ -118,6 +112,7 @@ class RoleSecretEntityPermission(RoleEntityPermissionBase):
 
 
 class RoleFileEntityPermission(RoleEntityPermissionBase):
+    soft_delete_kept_link_fields = ("storage_file",)
     storage_file = models.ForeignKey(
         "tables.StorageFile", on_delete=models.CASCADE, related_name="role_entity_permissions"
     )
