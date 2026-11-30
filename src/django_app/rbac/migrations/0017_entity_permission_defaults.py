@@ -13,7 +13,7 @@ Forward, for every `RolePermission` row, built-in roles included:
 - `auto_grant_new_entities` is not written. Migration 0016 created it as true on every
   row, and writing it here would undo an administrator's later choice on a second run.
 
-Every row that gained View is printed and logged as a warning, for the release notes.
+Every row that gained View is logged as a warning, for the release notes.
 
 The actions of each resource type are frozen below as `rbac/access/catalog.py` listed them
 when this migration was written, so later changes to the catalog cannot change what this
@@ -116,14 +116,15 @@ def apply_entity_permission_defaults(apps, schema_editor):
     role_permissions = apps.get_model("rbac", "RolePermission").objects
     for row in _EntityPermissionDefaults(role_permissions).apply():
         # Ids first: the log sink cuts long messages, and names can be long.
-        line = (
-            f"Strict View rule: View added to role_id={row.role_id} "
-            f"resource_type={row.resource_type} role={row.role_name!r} "
-            f"organization_id={row.organization_id} organization={row.organization_name!r}"
+        logger.warning(
+            "Strict View rule: View added to role_id={} resource_type={} role={!r} "
+            "organization_id={} organization={!r}",
+            row.role_id,
+            row.resource_type,
+            row.role_name,
+            row.organization_id,
+            row.organization_name,
         )
-        # Printed on purpose: the `migrate` output is what an operator reads during an upgrade.
-        print(line)
-        logger.warning("{}", line)
 
 
 class Migration(migrations.Migration):

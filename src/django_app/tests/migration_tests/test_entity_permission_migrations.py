@@ -3,22 +3,25 @@
 Invariants: a role that holds an action of a resource type without View gains View and
 loses nothing; every other row keeps its actions; afterwards `allowed_permissions` holds
 every action of `permissions` and has lost none of its own; each role that gained View is
-named in the migration output.
+named in a logged warning.
 
 The migration changes no schema, so its function is called with the app registry as of
-0017 inside the test's own transaction: the database never leaves the latest state
-(`makemigrations --check` covers the migration's place in the graph).
+0017 inside the test's own transaction: the database never leaves the latest state. One
+test goes through `migrate` instead, to pin that the migration runs that function.
 """
 
 from importlib import import_module
 
 import pytest
+from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
 from django.db.migrations.loader import MigrationLoader
 from django.db.models import F
 from loguru import logger
 
 from rbac.models.enums import Permission
 
+BEFORE = ("rbac", "0016_entity_permissions")
 MIGRATION = ("rbac", "0017_entity_permission_defaults")
 migration = import_module(f"rbac.migrations.{MIGRATION[1]}")
 
@@ -63,8 +66,12 @@ class Migrator:
         )
 
     def migrate(self):
-        """Run 0017 and return the organization's rows as `{(role name, resource type): row}`."""
+        """Run the function of 0017 and return the organization's rows."""
         migration.apply_entity_permission_defaults(self._apps, None)
+        return self.rows()
+
+    def rows(self):
+        """Return the organization's rows as `{(role name, resource type): row}`."""
         rows = (
             self._apps.get_model("rbac", "RolePermission")
             .objects.filter(role__org_id=self._organization_id)
@@ -88,6 +95,13 @@ def migrator(migration_apps):
 
 
 @pytest.fixture
+def restore_latest_schema():
+    yield
+    executor = MigrationExecutor(connection)
+    executor.migrate(executor.loader.graph.leaf_nodes())
+
+
+@pytest.fixture
 def logged_warnings():
     """WARNING messages logged through loguru during the test (caplog does not see loguru)."""
     messages = []
@@ -106,7 +120,7 @@ def test_role_with_edit_without_view_gets_view(migrator):
     assert _masks(rows) == {("Flow editor", "flows"): (VIEW | EDIT, VIEW | EDIT)}
 
 
-def test_role_that_was_valid_is_unchanged(migrator, capsys):
+def test_role_that_was_valid_is_unchanged(migrator, logged_warnings):
     migrator.create_roles(["Flow maintainer"], {"flows": VIEW | EDIT, "agents": VIEW})
 
     rows = migrator.migrate()
@@ -115,12 +129,21 @@ def test_role_that_was_valid_is_unchanged(migrator, capsys):
         ("Flow maintainer", "flows"): (VIEW | EDIT, VIEW | EDIT),
         ("Flow maintainer", "agents"): (VIEW, VIEW),
     }
-    assert "Flow maintainer" not in capsys.readouterr().out
+    assert not [message for message in logged_warnings if "Flow maintainer" in message]
 
 
-def test_action_only_resource_without_read_is_left_alone(migrator):
-    # Every resource type of the catalog offers View today, so a type outside the catalog
-    # stands in for one that does not: View is not among its actions.
+def test_action_only_resource_without_read_is_left_alone(migrator, monkeypatch):
+    # Every resource type of the catalog offers View today, so the migration's own table
+    # is given one that offers Edit only.
+    monkeypatch.setitem(migration._ACTIONS_BY_RESOURCE_TYPE, "report_exports", EDIT)
+    migrator.create_roles(["Report exporter"], {"report_exports": EDIT})
+
+    rows = migrator.migrate()
+
+    assert _masks(rows) == {("Report exporter", "report_exports"): (EDIT, EDIT)}
+
+
+def test_unknown_resource_type_is_left_alone(migrator):
     migrator.create_roles(["Report exporter"], {"report_exports": EDIT})
 
     rows = migrator.migrate()
@@ -180,36 +203,32 @@ def test_built_in_roles_get_the_computed_mask_too(migrator, migration_apps):
     assert not built_in_rows.exclude(allowed_permissions=F("permissions")).exists()
 
 
-def test_roles_that_gained_view_are_named_in_the_output_and_the_log(
-    migrator, capsys, logged_warnings
-):
+def test_roles_that_gained_view_are_named_in_a_logged_warning(migrator, logged_warnings):
     migrator.create_roles(["Flow editor"], {"flows": EDIT, "agents": VIEW})
     migrator.create_roles(["Reader"], {"flows": VIEW})
 
     migrator.migrate()
 
-    printed_lines = capsys.readouterr().out.splitlines()
-    for lines in (printed_lines, logged_warnings):
-        about_view = [line for line in lines if "View added" in line]
-        assert len(about_view) == 1
-        assert "'Flow editor'" in about_view[0]
-        assert "resource_type=flows" in about_view[0]
-        assert f"'{ORGANIZATION_NAME}'" in about_view[0]
+    about_view = [message for message in logged_warnings if "View added" in message]
+    assert len(about_view) == 1
+    assert "'Flow editor'" in about_view[0]
+    assert "resource_type=flows" in about_view[0]
+    assert f"'{ORGANIZATION_NAME}'" in about_view[0]
 
 
-def test_migration_runs_twice_without_changes(migrator, capsys):
+def test_migration_runs_twice_without_changes(migrator, logged_warnings):
     migrator.create_roles(["Flow editor"], {"flows": EDIT, "agents": VIEW})
     expected = {
         ("Flow editor", "flows"): (VIEW | EDIT, VIEW | EDIT),
         ("Flow editor", "agents"): (VIEW, VIEW),
     }
     assert _masks(migrator.migrate()) == expected
-    capsys.readouterr()
+    logged_warnings.clear()
 
     rows = migrator.migrate()
 
     assert _masks(rows) == expected
-    assert "View added" not in capsys.readouterr().out
+    assert not [message for message in logged_warnings if "View added" in message]
 
 
 def test_view_is_added_in_every_batch(migrator):
@@ -221,3 +240,14 @@ def test_view_is_added_in_every_batch(migrator):
 
     assert len(rows) == 2001
     assert {row.permissions for row in rows.values()} == {VIEW | EDIT}
+
+
+@pytest.mark.django_db(transaction=True)
+def test_migrating_from_0016_applies_the_rule(migration_apps, restore_latest_schema):
+    MigrationExecutor(connection).migrate([BEFORE])
+    migrator = Migrator(migration_apps)
+    migrator.create_roles(["Flow editor"], {"flows": EDIT})
+
+    MigrationExecutor(connection).migrate([MIGRATION])
+
+    assert _masks(migrator.rows()) == {("Flow editor", "flows"): (VIEW | EDIT, VIEW | EDIT)}

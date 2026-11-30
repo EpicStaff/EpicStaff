@@ -177,7 +177,8 @@ def test_seeder_sets_allowed_permissions():
     viewer_rows = RolePermission.objects.filter(role=_builtin(BuiltInRole.VIEWER))
     viewer_rows.filter(resource_type="agents").delete()
     viewer_rows.filter(resource_type="flows").update(
-        permissions=Permission.READ | Permission.EXPORT
+        permissions=Permission.READ | Permission.EXPORT,
+        allowed_permissions=Permission.READ | Permission.EXPORT,
     )
     viewer_rows.filter(resource_type="tools").update(allowed_permissions=0)
 
