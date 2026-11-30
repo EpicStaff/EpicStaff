@@ -202,7 +202,9 @@ export class InputNumberComponent implements ControlValueAccessor, Validator {
     onStep(direction: 1 | -1 = 1) {
         if (this.isDisabled()) return;
         const current = Number(this.value()) || 0;
-        let next = current + this.stepSize() * direction;
+        // Rounded to the finer of the two precisions: binary floats would make 0.7 + 0.1 read 0.7999999999999999.
+        const precision = Math.max(decimalPlaces(current), decimalPlaces(this.stepSize()));
+        let next = Number((current + this.stepSize() * direction).toFixed(precision));
 
         const min = this.min();
         const max = this.max();
@@ -296,4 +298,8 @@ export class InputNumberComponent implements ControlValueAccessor, Validator {
     setDisabledState(isDisabled: boolean): void {
         this.controlDisabled.set(isDisabled);
     }
+}
+
+function decimalPlaces(value: number): number {
+    return value.toString().split('.')[1]?.length ?? 0;
 }

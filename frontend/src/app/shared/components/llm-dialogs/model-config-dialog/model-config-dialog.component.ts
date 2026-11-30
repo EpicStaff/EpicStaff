@@ -4,7 +4,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, DestroyRef, inject, OnInit, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
-import { DEFAULT_STEP_SIZE, TOKEN_PRICE_HINT } from '@shared/constants';
+import { DEFAULT_LLM_TIMEOUT_SECONDS, DEFAULT_STEP_SIZE, TOKEN_PRICE_HINT } from '@shared/constants';
 import { EnterSubmitDirective } from '@shared/directives';
 import { pricePairValidator } from '@shared/form-validators';
 import {
@@ -37,6 +37,7 @@ import {
 } from '@shared/utils';
 import { catchError, debounceTime, EMPTY, map, Observable, of, startWith, Subject, switchMap } from 'rxjs';
 
+import { UserPreferencesService } from '../../../../services/auth/user-preferences.service';
 import { ToastService } from '../../../../services/notifications';
 import { InputNumberComponent } from '../../app-input-number/input-number.component';
 import { ValidationErrorsComponent } from '../../app-validation-errors/validation-errors.component';
@@ -132,7 +133,7 @@ export class ModelConfigDialogComponent implements OnInit {
         // Enabled once a provider is chosen.
         model_name: new FormControl<string | null>({ value: null, disabled: true }, Validators.required),
         api_key_secret_id: new FormControl<number | null>(null, this.isLlm ? [] : [Validators.required]),
-        timeout: new FormControl<number | null>(120, [Validators.min(1), Validators.max(600)]),
+        timeout: new FormControl<number | null>(DEFAULT_LLM_TIMEOUT_SECONDS, [Validators.min(1), Validators.max(600)]),
         extra_headers: new FormControl<Record<string, string>>({}, { nonNullable: true }),
         pricing: new FormGroup(
             {
@@ -228,6 +229,8 @@ export class ModelConfigDialogComponent implements OnInit {
     private readonly secretsStorage = inject(SecretsStorageService);
     private readonly toast = inject(ToastService);
     private readonly destroyRef = inject(DestroyRef);
+    /** The user's defaults a new LLM config starts with. */
+    private readonly aiDefaults = inject(UserPreferencesService).section('ai');
     private readonly modelSearches = new Subject<string>();
     private readonly modelQueries = new Subject<{ provider: string; search: string }>();
     /** `initial`: the edited config's own model. Null drops the answer still on its way. */
@@ -286,6 +289,7 @@ export class ModelConfigDialogComponent implements OnInit {
                 error: () => this.errorMessage.set('Failed to load the providers.'),
             });
         if (this.configId !== undefined) this.loadConfig(this.configId);
+        else if (this.isLlm) this.applyPersonalTimeout();
 
         this.dialogRef.keydownEvents.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((event) => {
             if ((event.ctrlKey || event.metaKey) && event.code === 'KeyS') {
@@ -441,7 +445,7 @@ export class ModelConfigDialogComponent implements OnInit {
         const model = initial ? 'the model' : 'the new model';
         const fitted = this.hasModel()
             ? fitParameters(this.parameters(), schemas.parameters, schemas.defaults, this.previousProperties, model)
-            : { parameters: { ...schemas.defaults }, changes: [] };
+            : { parameters: this.firstParameters(schemas), changes: [] };
         const connectionFields = schemas.connection.properties;
         const undeclared = initial
             ? Object.fromEntries(Object.entries(this.connection()).filter(([name]) => !(name in connectionFields)))
@@ -464,6 +468,27 @@ export class ModelConfigDialogComponent implements OnInit {
         this.fieldErrors.set([]);
         this.schemas.set(schemas);
         this.isSchemaLoading.set(false);
+    }
+
+    /**
+     * A new config's settings for its first model: the model's defaults, with the user's own defaults for an LLM
+     * config on top, each fitted to the model's limits so it never blocks the save.
+     */
+    private firstParameters(schemas: ModelSchemas): Record<string, unknown> {
+        const parameters: Record<string, unknown> = { ...schemas.defaults };
+        if (!this.isLlm) return parameters;
+        const { temperature, max_tokens, top_p } = this.aiDefaults();
+        for (const [name, value] of Object.entries({ temperature, max_tokens, top_p })) {
+            const property = schemas.parameters.properties[name];
+            if (value !== null && property) parameters[name] = fitValue(value, property, schemas.defaults[name]);
+        }
+        return parameters;
+    }
+
+    /** A new LLM config waits as long as the user's default says, if they set one. */
+    private applyPersonalTimeout(): void {
+        const timeout = this.aiDefaults().timeout;
+        if (timeout !== null) this.form.controls.timeout.setValue(timeout);
     }
 
     /** A model was chosen before: its settings are what a switch keeps. */

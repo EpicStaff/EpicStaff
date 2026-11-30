@@ -5,4 +5,6 @@ export const SETTINGS_SECTIONS: SideSectionNavItem[] = [
     { route: 'general', label: 'General', icon: 'ti-settings' },
     { route: 'flow-editor', label: 'Flow editor', icon: 'ti-route' },
     { route: 'shortcuts', label: 'Shortcuts', icon: 'ti-keyboard' },
+    { route: 'llm', label: 'LLM', icon: 'ti-brain' },
+    { route: 'agents', label: 'Agents', icon: 'ti-robot' },
 ];

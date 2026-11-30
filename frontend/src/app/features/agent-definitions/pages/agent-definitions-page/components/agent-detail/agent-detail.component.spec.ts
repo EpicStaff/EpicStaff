@@ -1,7 +1,7 @@
 import { OverlayContainer } from '@angular/cdk/overlay';
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
-import { Component, CUSTOM_ELEMENTS_SCHEMA, forwardRef, input, signal } from '@angular/core';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { Component, CUSTOM_ELEMENTS_SCHEMA, forwardRef, input, signal, WritableSignal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ControlValueAccessor, NG_VALUE_ACCESSOR, ReactiveFormsModule } from '@angular/forms';
 import { MatTooltipModule } from '@angular/material/tooltip';
@@ -12,7 +12,9 @@ import { FullLLMConfig, FullLLMConfigService, FullRealtimeConfigService } from '
 import { of } from 'rxjs';
 
 import { tourAnchorSelector } from '../../../../../../core/guided-tour';
+import { ActiveOrgService } from '../../../../../../services/auth/active-org.service';
 import { PermissionsService } from '../../../../../../services/auth/permissions.service';
+import { ProfileService } from '../../../../../../services/auth/profile.service';
 import { ToastService } from '../../../../../../services/notifications';
 import { CREATE_AGENT_TOUR_ANCHORS } from '../../../../../create-agent-tour/create-agent-tour-anchors';
 import { AgentDefinition } from '../../../../models/agent-definition.model';
@@ -417,5 +419,201 @@ describe('AgentDetailComponent Create Agent tour anchors', () => {
         expect(host.querySelector(tourAnchorSelector(CREATE_AGENT_TOUR_ANCHORS.surfaces))?.textContent).toContain(
             'Surfaces'
         );
+    });
+});
+
+describe('AgentDetailComponent LLMs of a new agent', () => {
+    /** Whether the draft reported unsaved edits last; the defaults arriving must not make it so. */
+    let reportedUnsaved: boolean | undefined;
+
+    beforeEach(() => {
+        reportedUnsaved = undefined;
+        vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    /**
+     * A draft in org 1, whose default agent LLM is `gemini-extra`, with `mine` as my LLM config per org and `myFallback`
+     * as my fallback LLM config per org.
+     */
+    function renderDraft(
+        mine: Record<string, number>,
+        myFallback: Record<string, number> = {}
+    ): ComponentFixture<AgentDetailComponent> {
+        TestBed.overrideProvider(ActiveOrgService, { useValue: { activeOrgId: signal(1) } });
+        TestBed.overrideProvider(ProfileService, {
+            useValue: {
+                currentUserSignal: signal({
+                    id: 7,
+                    preferences: { ai: { agent_llm_config_id: mine, agent_fallback_llm_config_id: myFallback } },
+                }),
+            },
+        });
+        const { fixture } = render(null, true);
+        fixture.componentInstance.dirtyChange.subscribe((unsaved) => (reportedUnsaved = unsaved));
+        TestBed.inject(HttpTestingController)
+            .expectOne((request) => request.url.endsWith('/default-models/'))
+            .flush({ agent_llm_config: 3 });
+        fixture.detectChanges();
+        return fixture;
+    }
+
+    it('new agent preselects my LLM config in the active org', () => {
+        const fixture = renderDraft({ '1': 2, '2': 1 });
+
+        expect(selectorTrigger(fixture, PRIMARY).textContent).toContain('claude-backup');
+    });
+
+    it('falls back to the org default when mine was deleted', () => {
+        const fixture = renderDraft({ '1': 99 });
+
+        expect(selectorTrigger(fixture, PRIMARY).textContent).toContain('gemini-extra');
+    });
+
+    it('new agent preselects my fallback LLM in the active org, with nothing unsaved', () => {
+        // The LLM comes from the org's default models, so both arrive after the draft opened.
+        const fixture = renderDraft({}, { '1': 1, '2': 2 });
+
+        expect(selectorTrigger(fixture, FALLBACK).textContent).toContain('gpt-primary');
+        expect(reportedUnsaved).toBe(false);
+    });
+});
+
+describe('AgentDetailComponent LLM defaults arriving after the user picked', () => {
+    beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+    afterEach(() => vi.unstubAllGlobals());
+
+    /** My LLM preferences in org 1; setting it again stands for a profile reload bringing new ones. */
+    function preferencesOf(mine: Record<string, number>, myFallback: Record<string, number> = {}): object {
+        return { id: 7, preferences: { ai: { agent_llm_config_id: mine, agent_fallback_llm_config_id: myFallback } } };
+    }
+
+    /** A draft in org 1 whose org default LLM has not arrived yet. */
+    function renderDraft(currentUser: WritableSignal<object>): {
+        fixture: ComponentFixture<AgentDetailComponent>;
+        overlay: HTMLElement;
+    } {
+        TestBed.overrideProvider(ActiveOrgService, { useValue: { activeOrgId: signal(1) } });
+        TestBed.overrideProvider(ProfileService, { useValue: { currentUserSignal: currentUser } });
+        const { fixture, overlay } = render(null, true);
+        return { fixture, overlay };
+    }
+
+    function orgDefaultArrives(fixture: ComponentFixture<AgentDetailComponent>, configId: number): void {
+        TestBed.inject(HttpTestingController)
+            .expectOne((request) => request.url.endsWith('/default-models/'))
+            .flush({ agent_llm_config: configId });
+        fixture.detectChanges();
+    }
+
+    function shown(fixture: ComponentFixture<AgentDetailComponent>): { primary: string; fallback: string } {
+        return {
+            primary: selectorTrigger(fixture, PRIMARY).textContent!.trim(),
+            fallback: selectorTrigger(fixture, FALLBACK).textContent!.trim(),
+        };
+    }
+
+    it('keeps the LLM the user picked and gives the fallback default beside it', () => {
+        const { fixture, overlay } = renderDraft(signal(preferencesOf({}, { '1': 2 })));
+        pickOption(fixture, overlay, PRIMARY, 'gpt-primary');
+
+        orgDefaultArrives(fixture, 3);
+
+        expect(shown(fixture)).toEqual({ primary: 'gpt-primary', fallback: 'claude-backup' });
+    });
+
+    it('gives no fallback equal to the LLM the user picked', () => {
+        const { fixture, overlay } = renderDraft(signal(preferencesOf({}, { '1': 1 })));
+        pickOption(fixture, overlay, PRIMARY, 'gpt-primary');
+
+        orgDefaultArrives(fixture, 3);
+
+        expect(shown(fixture)).toEqual({ primary: 'gpt-primary', fallback: 'No fallback' });
+    });
+
+    it('gives no fallback when the user cleared the LLM', () => {
+        const { fixture, overlay } = renderDraft(signal(preferencesOf({}, { '1': 2 })));
+        pickOption(fixture, overlay, PRIMARY, 'gpt-primary');
+        clearSelection(fixture, overlay, PRIMARY);
+
+        orgDefaultArrives(fixture, 3);
+
+        expect(shown(fixture)).toEqual({ primary: 'Select LLM model', fallback: 'No fallback' });
+    });
+
+    it('a fallback the user picked does not also become the LLM when my default changes', () => {
+        const currentUser = signal(preferencesOf({ '1': 1 }));
+        const { fixture, overlay } = renderDraft(currentUser);
+        orgDefaultArrives(fixture, 1);
+        pickOption(fixture, overlay, FALLBACK, 'gemini-extra');
+
+        currentUser.set(preferencesOf({ '1': 3 }));
+        fixture.detectChanges();
+
+        expect(shown(fixture)).toEqual({ primary: 'gpt-primary', fallback: 'gemini-extra' });
+    });
+
+    it('keeps the fallback the user picked when my fallback arrives', () => {
+        const currentUser = signal(preferencesOf({ '1': 1 }));
+        const { fixture, overlay } = renderDraft(currentUser);
+        orgDefaultArrives(fixture, 1);
+        pickOption(fixture, overlay, FALLBACK, 'gemini-extra');
+
+        currentUser.set(preferencesOf({ '1': 1 }, { '1': 2 }));
+        fixture.detectChanges();
+
+        expect(shown(fixture).fallback).toBe('gemini-extra');
+    });
+});
+
+describe('AgentDetailComponent existing agent with new-agent defaults set', () => {
+    beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+    afterEach(() => vi.unstubAllGlobals());
+
+    /** `AGENT` opened in org 1, where my LLM preferences and agent limits differ from the agent's own. */
+    function renderAgent(): {
+        fixture: ComponentFixture<AgentDetailComponent>;
+        saved: AgentSavePayload[];
+        overlay: HTMLElement;
+        reportedUnsaved: () => boolean | undefined;
+    } {
+        TestBed.overrideProvider(ActiveOrgService, { useValue: { activeOrgId: signal(1) } });
+        TestBed.overrideProvider(ProfileService, {
+            useValue: {
+                currentUserSignal: signal({
+                    id: 7,
+                    preferences: {
+                        ai: { agent_llm_config_id: { '1': 3 }, agent_fallback_llm_config_id: { '1': 1 } },
+                        agents: { max_iter: 50, tool_timeout: 900 },
+                    },
+                }),
+            },
+        });
+        const { fixture, saved, overlay } = render(AGENT);
+        const reported: boolean[] = [];
+        fixture.componentInstance.dirtyChange.subscribe((unsaved) => reported.push(unsaved));
+        TestBed.inject(HttpTestingController)
+            .expectOne((request) => request.url.endsWith('/default-models/'))
+            .flush({ agent_llm_config: 3 });
+        fixture.detectChanges();
+        return { fixture, saved, overlay, reportedUnsaved: () => reported.at(-1) };
+    }
+
+    it('keeps its own LLMs as the defaults arrive, with nothing unsaved', () => {
+        const { fixture, saved, reportedUnsaved } = renderAgent();
+
+        expect(selectorTrigger(fixture, PRIMARY).textContent).toContain('gpt-primary');
+        expect(selectorTrigger(fixture, FALLBACK).textContent).toContain('claude-backup');
+        expect(reportedUnsaved()).not.toBe(true);
+        expect(saved).toEqual([]);
+    });
+
+    it('saves its own limits, not the ones new agents start with', () => {
+        const { fixture, saved, overlay } = renderAgent();
+
+        pickOption(fixture, overlay, FALLBACK, 'gemini-extra');
+
+        expect(saved).toHaveLength(1);
+        expect(saved[0]).toMatchObject({ llm_config: 1, fallback_llm_config: 3, max_iter: 20, tool_timeout: 300 });
     });
 });

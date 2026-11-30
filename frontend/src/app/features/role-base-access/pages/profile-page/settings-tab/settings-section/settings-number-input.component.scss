@@ -1,0 +1,26 @@
+@use 'settings-layout' as layout;
+@use '../../../../../../../styles/reset-icon-button' as reset-button;
+
+// The field, then the reset button. Top-aligned, as a range error under the field makes it taller.
+:host {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    width: 100%;
+}
+
+.settings-number-input__field {
+    display: block;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.settings-number-input__reset {
+    // As tall as the field beside it.
+    @include reset-button.reset-icon-button(layout.$control-min-height);
+}
+
+// Out of sight and out of the tab order, but still taking its room.
+.settings-number-input__reset--hidden {
+    visibility: hidden;
+}

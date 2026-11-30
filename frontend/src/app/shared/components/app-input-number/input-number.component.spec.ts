@@ -265,6 +265,15 @@ describe('InputNumberComponent stepping', () => {
         expect(step(render(25), 'minus')).toBe(15);
     });
 
+    it('steps a decimal by a decimal step without binary rounding noise', () => {
+        const fixture = render(0.7);
+        fixture.componentRef.setInput('min', 0);
+        fixture.componentRef.setInput('stepSize', 0.1);
+        fixture.detectChanges();
+
+        expect(step(fixture, 'plus')).toBe(0.8);
+    });
+
     it('clamps the stepped value to min and max', () => {
         expect(step(render(15), 'minus')).toBe(10);
         expect(step(render(95), 'plus')).toBe(100);

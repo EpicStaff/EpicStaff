@@ -566,6 +566,20 @@ export const routes: Routes = [
                                                 (m) => m.ShortcutsSectionComponent
                                             ),
                                     },
+                                    {
+                                        path: 'llm',
+                                        loadComponent: () =>
+                                            import('./features/role-base-access/pages/profile-page/settings-tab/sections/llm/llm-section.component').then(
+                                                (m) => m.LlmSectionComponent
+                                            ),
+                                    },
+                                    {
+                                        path: 'agents',
+                                        loadComponent: () =>
+                                            import('./features/role-base-access/pages/profile-page/settings-tab/sections/agents/agents-section.component').then(
+                                                (m) => m.AgentsSectionComponent
+                                            ),
+                                    },
                                 ],
                             },
                         ],

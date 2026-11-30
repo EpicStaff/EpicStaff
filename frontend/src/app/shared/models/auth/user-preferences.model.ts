@@ -22,10 +22,39 @@ export interface FlowEditorPreferences {
     readonly on_open: FlowOnOpen;
 }
 
+/** Org-scoped object ids, one per org: `{"<org_id>": <object_id>}`. A `null` entry clears that org's id in a PATCH. */
+export type OrgKeyedId = Readonly<Record<string, number | null>>;
+
+/** What new agents and new LLM configs start with. `null` means "use the app default". */
+export interface AiDefaults {
+    /** The LLM config a new agent starts with, per org. */
+    readonly agent_llm_config_id: OrgKeyedId;
+    /** The fallback LLM config a new agent starts with, per org. */
+    readonly agent_fallback_llm_config_id: OrgKeyedId;
+    readonly temperature: number | null;
+    readonly max_tokens: number | null;
+    readonly top_p: number | null;
+    /** Seconds a new LLM config waits for an answer. */
+    readonly timeout: number | null;
+}
+
+/** The limits a new agent starts with. `null` means "use the app default". */
+export interface AgentDefaults {
+    readonly max_iter: number | null;
+    /** Seconds. */
+    readonly max_execution_time: number | null;
+    readonly max_tool_calls: number | null;
+    /** Seconds. */
+    readonly tool_timeout: number | null;
+    readonly max_retry_limit: number | null;
+}
+
 /** The effective preferences: the server's defaults merged with what the user stored. */
 export interface UserPreferences {
     readonly general: GeneralPreferences;
     readonly flow_editor: FlowEditorPreferences;
+    readonly ai: AiDefaults;
+    readonly agents: AgentDefaults;
 }
 
 export type PreferenceSection = keyof UserPreferences;
@@ -45,4 +74,24 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
         show_minimap: true,
         on_open: 'fit',
     },
+    ai: {
+        agent_llm_config_id: {},
+        agent_fallback_llm_config_id: {},
+        temperature: null,
+        max_tokens: null,
+        top_p: null,
+        timeout: null,
+    },
+    agents: {
+        max_iter: null,
+        max_execution_time: null,
+        max_tool_calls: null,
+        tool_timeout: null,
+        max_retry_limit: null,
+    },
 };
+
+/** The id `ids` holds for `orgId`: `null` when it holds none, or when no org is active. */
+export function idInOrg(ids: OrgKeyedId, orgId: number | null): number | null {
+    return orgId === null ? null : (ids[String(orgId)] ?? null);
+}

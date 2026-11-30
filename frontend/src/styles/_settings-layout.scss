@@ -3,9 +3,11 @@
 
 // One column for every settings section, the same cap as a plugin's settings form.
 $column-max-width: 720px;
-// The width of every control on the right of a row: the timezone pickers and the segmented choice line up, and the
-// segmented choice has room for "Restore where I left it" in each half.
-$control-width: 360px;
+// The width of every control on the right of a row, so the pickers and fields line up: the width the app's other
+// pickers and filters take, and the LLM picker's own dropdown minimum, so its dropdown opens as wide as the picker.
+$control-width: 280px;
+// The segmented choice alone is wider: each half has room for "Restore where I left it".
+$segmented-control-width: 360px;
 // Room for a 40px control (a picker, the segmented choice), so a toggle row is as tall as a picker row.
 $control-min-height: 40px;
 $row-padding-block: 12px;

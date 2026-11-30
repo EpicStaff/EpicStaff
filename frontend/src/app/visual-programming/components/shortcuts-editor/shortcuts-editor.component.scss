@@ -1,5 +1,6 @@
 @use 'src/styles/_breakpoints.scss' as bp;
 @use '../../../../styles/settings-layout' as settings;
+@use '../../../../styles/reset-icon-button' as reset-button;
 
 // In the popover the scrolling content is a flex item of the popover's frame, so the host adds no box of its own.
 :host {
@@ -269,27 +270,7 @@
 }
 
 .shortcuts__reset-key {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 28px;
-    height: 28px;
-    padding: 0;
-    border: 1px solid var(--accent-color);
-    border-radius: 4px;
-    background: transparent;
-    color: var(--accent-color);
-    cursor: pointer;
-    transition:
-        background-color 0.15s ease,
-        border-color 0.15s ease,
-        color 0.15s ease;
-
-    &:hover,
-    &:focus-visible {
-        background: var(--color-ghost-btn-active);
-        outline: none;
-    }
+    @include reset-button.reset-icon-button;
 }
 
 .shortcuts__row-actions {

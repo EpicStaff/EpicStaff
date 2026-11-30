@@ -39,4 +39,8 @@
     &:has(> app-toggle-switch) {
         flex: 0 0 auto;
     }
+
+    &:has(> app-radio-button[mod='segmented']) {
+        flex-basis: layout.$segmented-control-width;
+    }
 }

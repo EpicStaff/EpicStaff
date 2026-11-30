@@ -3,6 +3,7 @@ export * from './entity-icons.constants';
 export * from './entity-type-labels.constants';
 export * from './export-warning.constants';
 export * from './languages-selector.constants';
+export * from './llm-config.constants';
 export * from './provider-display-names.constants';
 export * from './provider-icons.constants';
 export * from './rag.constants';
