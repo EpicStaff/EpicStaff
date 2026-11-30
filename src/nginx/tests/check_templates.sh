@@ -9,9 +9,11 @@
 #     each lab's nginx must set; and that the hooks refuse what they must: TLS on without a
 #     certificate, an NGINX_HSTS_ENABLED that is not a boolean, and an NGINX_TRUSTED_PROXIES that
 #     is not none or a list of IPv4 addresses and CIDRs, or that holds an empty entry, a /0 range
-#     or a CIDR with host bits set, a DJANGO_SGI_WORKERS or DJANGO_PORT that is not a whole
-#     number in range, and a DJANGO_MAX_KNOWLEDGE_ARCHIVE_SIZE that is not a byte size greater
-#     than 0, which the import-job routes' body cap is rendered from in bytes;
+#     or a CIDR with host bits set, an NGINX_REAL_IP_ENABLED that is not a boolean, or is true with
+#     nobody trusted or (plugins on) a trusted entry overlapping PLUGINS_NETWORK_SUBNET, a
+#     DJANGO_SGI_WORKERS or DJANGO_PORT that is not a whole number in range, and a
+#     DJANGO_MAX_KNOWLEDGE_ARCHIVE_SIZE that is not a byte size greater than 0, which the
+#     import-job routes' body cap is rendered from in bytes;
 #   - that Django's upstreams are least_conn (requests) and round-robin (websockets, the session
 #     event stream) over django_app's servers, DJANGO_SGI_WORKERS of them on their own ports
 #     from DJANGO_PORT + 1 up, none of which nginx ever marks failed (max_fails=0) or keeps an
@@ -19,7 +21,8 @@
 #   - that every X-Forwarded-Proto a template sets is $forwarded_proto, never the client's header,
 #     and never $scheme but on the plugin listeners, which no proxy is in front of; that every
 #     location that proxies and passes the client's headers on sends one, so none passes the
-#     client's own on; and that NGINX_TRUSTED_PROXIES renders the trusted entries, or none;
+#     client's own on; that NGINX_TRUSTED_PROXIES renders the trusted entries, or none; and that
+#     NGINX_REAL_IP_ENABLED renders one set_real_ip_from per trusted entry, or no real-IP directive;
 #   - every combination of CHAT_ENABLED, PLUGINS_ENABLED and NGINX_SSL_MODE, with throwaway
 #     self-signed certificates, and every pair of NGINX_SSL_MODE and NGINX_HSTS_ENABLED among
 #     them; with the plugins flag off nothing plugin-related may be rendered;
@@ -66,9 +69,11 @@
 #     on the plugins subnet (127.0.0.0/8 stands in for it) and which refuses it, the headers
 #     the internal API listener sends Django, and, with plugins off and on, the health server on
 #     127.0.0.1:8081 that the stack's healthcheck asks, next to the internal API listener on the
-#     container's other addresses; and the X-Forwarded-Proto every upstream is told: a trusted
-#     proxy's http or https (also with the real-IP module on), and otherwise nginx's own scheme,
-#     whatever the client claims.
+#     container's other addresses; the X-Forwarded-Proto every upstream is told: a trusted
+#     proxy's http or https (also with NGINX_REAL_IP_ENABLED on), and otherwise nginx's own scheme,
+#     whatever the client claims; and, with NGINX_REAL_IP_ENABLED on, that the client address is
+#     the last X-Forwarded-For entry from a trusted proxy only, and that an address in it never
+#     makes a caller one of the plugins network.
 #
 # Needs Docker and openssl. The containers have no network and publish no ports; nothing is left
 # behind. Usage, from anywhere: bash src/nginx/tests/check_templates.sh
@@ -149,7 +154,7 @@ fail() {
 # (a check below fails when one is missing here), with this script's values.
 stack_environment=(
   NGINX_SERVER_NAME=epicstaff.test NGINX_SSL_MODE=off NGINX_HSTS_ENABLED=true NGINX_TRUSTED_PROXIES=none
-  DJANGO_HOST=django DJANGO_PORT=8000 DJANGO_SGI_WORKERS=1 FRONTEND_HOST=frontend FRONTEND_PORT=80
+  NGINX_REAL_IP_ENABLED=false DJANGO_HOST=django DJANGO_PORT=8000 DJANGO_SGI_WORKERS=1 FRONTEND_HOST=frontend FRONTEND_PORT=80
   REALTIME_HOST=realtime REALTIME_PORT=8050 WEBHOOK_HOST=webhook WEBHOOK_PORT=8009
   AUDITOR_HOST=auditor AUDITOR_PORT=8010 CHAT_ENABLED=false CHAT_UPSTREAM_URL=http://chat:8200
   PLUGINS_ENABLED=false PLUGINS_DEV_MODE=false "PLUGINS_HOST_TEMPLATE={id}.plugins.epicstaff.test"
@@ -1301,6 +1306,62 @@ if expect_valid "NGINX_TRUSTED_PROXIES with /32, /31, /30, /24 and /1 ranges fro
   fi
 fi
 
+# NGINX_REAL_IP_ENABLED (18-check-trusted-proxies.envsh): on, one set_real_ip_from per entry of
+# NGINX_TRUSTED_PROXIES and X-Forwarded-For as the header, not recursive; off, no real-IP
+# directive at all, whatever is trusted.
+# Prints the last rendered configuration's real-IP directives, one per line.
+real_ip_directives() {
+  directives | grep -E '^[[:space:]]*(set_real_ip_from|real_ip_header|real_ip_recursive)[[:space:]]' \
+    | sed 's/^[[:space:]]*//' || true
+}
+for trusted_proxies in none "192.0.2.10, 198.51.100.0/24"; do
+  if expect_valid "NGINX_REAL_IP_ENABLED=false NGINX_TRUSTED_PROXIES=$(printf '%q' "$trusted_proxies") is accepted" \
+    PLUGINS_ENABLED=true "NGINX_TRUSTED_PROXIES=$trusted_proxies"; then
+    found=$(real_ip_directives | paste -sd '|' -)
+    if [ -z "$found" ]; then
+      pass "NGINX_REAL_IP_ENABLED=false NGINX_TRUSTED_PROXIES=$(printf '%q' "$trusted_proxies") renders no real-IP directive"
+    else
+      fail "NGINX_REAL_IP_ENABLED=false NGINX_TRUSTED_PROXIES=$(printf '%q' "$trusted_proxies") renders [$found]"
+    fi
+  fi
+done
+if expect_valid "NGINX_REAL_IP_ENABLED=Yes with a list is accepted" NGINX_REAL_IP_ENABLED=Yes PLUGINS_ENABLED=true \
+  "NGINX_TRUSTED_PROXIES= 192.0.2.10 ,198.51.100.0/24, 10.235.1.0/24"; then
+  found=$(real_ip_directives | paste -sd '|' -)
+  if [ "$found" = "set_real_ip_from 192.0.2.10;|set_real_ip_from 198.51.100.0/24;|set_real_ip_from 10.235.1.0/24;|real_ip_header X-Forwarded-For;" ]; then
+    pass "NGINX_REAL_IP_ENABLED=Yes takes client addresses from X-Forwarded-For of exactly the trusted entries"
+  else
+    fail "NGINX_REAL_IP_ENABLED=Yes with a list renders [$found]"
+  fi
+  geo_entries=$(trusted_proxy_geo_entries | paste -sd '|' -)
+  if [ "$geo_entries" = "default 0;|192.0.2.10 1;|198.51.100.0/24 1;|10.235.1.0/24 1;" ]; then
+    pass "NGINX_REAL_IP_ENABLED=Yes leaves the trusted proxies' geo block as it is"
+  else
+    fail "NGINX_REAL_IP_ENABLED=Yes renders the geo block [$geo_entries]"
+  fi
+fi
+expect_refused "NGINX_REAL_IP_ENABLED=maybe is refused" "NGINX_REAL_IP_ENABLED='maybe' is not a boolean" \
+  NGINX_REAL_IP_ENABLED=maybe "NGINX_TRUSTED_PROXIES=192.0.2.10"
+expect_refused "an unset NGINX_REAL_IP_ENABLED is refused" "environment variable NGINX_REAL_IP_ENABLED is not set" \
+  unset:NGINX_REAL_IP_ENABLED
+expect_refused "NGINX_REAL_IP_ENABLED=true with NGINX_TRUSTED_PROXIES=none is refused" \
+  "NGINX_REAL_IP_ENABLED is true, but NGINX_TRUSTED_PROXIES is none" \
+  NGINX_REAL_IP_ENABLED=true NGINX_TRUSTED_PROXIES=None
+# With plugins on, an entry that overlaps the plugins subnet (10.235.0.0/24 here) either way, as
+# the subnet itself, inside it or holding it, is refused, naming the entry; the ranges just outside
+# it are accepted. With plugins off nothing runs on that network, so it is not checked.
+for trusted_proxies in 10.235.0.0/24 10.235.0.5 10.235.0.255 10.235.0.128/25 10.235.0.0/16 10.0.0.0/8 \
+  "192.0.2.10, 10.235.0.7"; do
+  expect_refused "NGINX_REAL_IP_ENABLED=true NGINX_TRUSTED_PROXIES=$(printf '%q' "$trusted_proxies") is refused: it overlaps PLUGINS_NETWORK_SUBNET" \
+    "NGINX_TRUSTED_PROXIES holds '${trusted_proxies##* }', which overlaps PLUGINS_NETWORK_SUBNET (10.235.0.0/24)" \
+    NGINX_REAL_IP_ENABLED=true PLUGINS_ENABLED=true "NGINX_TRUSTED_PROXIES=$trusted_proxies"
+done
+expect_valid "NGINX_REAL_IP_ENABLED=true with the ranges next to PLUGINS_NETWORK_SUBNET is accepted" \
+  NGINX_REAL_IP_ENABLED=true PLUGINS_ENABLED=true \
+  "NGINX_TRUSTED_PROXIES=10.234.255.255, 10.235.1.0, 10.234.255.0/24, 10.235.1.0/24, 10.236.0.0/16" || true
+expect_valid "NGINX_REAL_IP_ENABLED=true with plugins off does not check PLUGINS_NETWORK_SUBNET" \
+  NGINX_REAL_IP_ENABLED=true PLUGINS_ENABLED=false "NGINX_TRUSTED_PROXIES=10.0.0.0/8" || true
+
 # DJANGO_SGI_WORKERS (19-render-django-upstream.envsh): django_app runs single-worker servers, each
 # on its own port from DJANGO_PORT + 1 up (DJANGO_PORT is the one they share for direct callers).
 # nginx balances requests across them with least_conn, and the long-lived connections in turn,
@@ -1488,7 +1549,7 @@ for chat_enabled in false true; do for ssl_mode in off on; do
       pass "PLUGINS_ENABLED=true $flags keeps no open_file_cache, so the maintenance flag counts at once"
     fi
     expect_directives "PLUGINS_ENABLED=true $flags refuses the plugins subnet on 80/443" \
-      'geo $plugin_network_caller {' \
+      'geo $realip_remote_addr $plugin_network_caller {' \
       '10.235.0.0/24  1;' \
       'if ($plugin_network_caller) {'
     if [ "$(directives | grep -cF 'if ($plugin_network_caller) {')" = 3 ]; then
@@ -2647,18 +2708,21 @@ for plugins_enabled in false true; do
 done
 
 # X-Forwarded-Proto, live, with chat and plugins on: every upstream is a stub on 127.0.0.1 that
-# answers with the X-Forwarded-Proto and X-Real-IP it received, asked from inside the container,
-# so from 127.0.0.1:
-#   - NGINX_TRUSTED_PROXIES=127.0.0.0/8, as for a load balancer in front of nginx, with the real-IP
-#     module on for it as docs/plugins/operator/enable-plugins.md describes: every upstream is told
-#     the proxy's http or https, and nginx's own scheme when it says nothing or anything else. The
-#     real-IP module makes $remote_addr the client's (203.0.113.9); trust follows the connection.
+# answers with the X-Forwarded-Proto, X-Real-IP and X-Forwarded-For it received, asked from inside
+# the container, so from 127.0.0.1:
+#   - NGINX_TRUSTED_PROXIES=127.0.0.0/8 with NGINX_REAL_IP_ENABLED=true, as for a load balancer in
+#     front of nginx: every upstream is told the proxy's http or https, and nginx's own scheme when
+#     it says nothing or anything else. The real-IP module makes $remote_addr the client's
+#     (203.0.113.9, the last X-Forwarded-For entry); trust follows the connection.
 #   - NGINX_TRUSTED_PROXIES=192.0.2.10, a load balancer at another address: a client that reaches
-#     nginx directly is told http, whatever it claims.
+#     nginx directly is told http, whatever it claims, and keeps its own address with
+#     NGINX_REAL_IP_ENABLED=true, whatever X-Forwarded-For it sends.
 #   - NGINX_TRUSTED_PROXIES=none with TLS on in nginx, as on a direct install: https, whatever the
 #     client claims.
 cat > "$work_dir/stub-forwarded.conf" << 'STUB'
+log_format stub_forwarded '$request_uri real-ip=[$http_x_real_ip]';
 server {
+    access_log /tmp/stub-forwarded.log stub_forwarded;
     listen 127.0.0.1:8000;
     listen 127.0.0.1:8001;
     listen 127.0.0.1:8009;
@@ -2666,13 +2730,9 @@ server {
     listen 127.0.0.1:8050;
     listen 127.0.0.1:8200;
     default_type text/plain;
-    return 200 "proto=[$http_x_forwarded_proto] real-ip=[$http_x_real_ip]";
+    return 200 "proto=[$http_x_forwarded_proto] real-ip=[$http_x_real_ip] xff=[$http_x_forwarded_for]";
 }
 STUB
-cat > "$work_dir/real-ip.conf" << 'CONF'
-set_real_ip_from 127.0.0.0/8;
-real_ip_header X-Forwarded-For;
-CONF
 # "<host> <path>": a location of each upstream on EpicStaff's server, and the plugin hosts' platform
 # config (proxied to Django). The plugin hosts' /api/ and the internal listener are in the gateway lab.
 forwarded_proto_targets=("epicstaff.test /" "epicstaff.test /chat" "epicstaff.test /chat/api/x"
@@ -2713,19 +2773,15 @@ expect_forwarded_proto() {
     fail "$1:$wrong"
   fi
 }
-# $1 = how the container differs; the rest = set_docker_arguments overrides, then -- and extra
-# docker run arguments. Starts it as live_container and waits for its stub.
+# The arguments = set_docker_arguments overrides. Starts the container as live_container and waits
+# for its stub.
 start_forwarded_proto_container() {
-  local overrides=() extra=()
-  while [ $# -gt 0 ] && [ "$1" != -- ]; do overrides+=("$1"); shift; done
-  [ $# -gt 0 ] && shift
-  extra=("$@")
   set_docker_arguments PLUGINS_ENABLED=true CHAT_ENABLED=true \
     CHAT_UPSTREAM_URL=http://127.0.0.1:8200 DJANGO_HOST=127.0.0.1 DJANGO_PORT=$live_django_port \
     FRONTEND_HOST=127.0.0.1 FRONTEND_PORT=8001 WEBHOOK_HOST=127.0.0.1 WEBHOOK_PORT=8009 \
-    AUDITOR_HOST=127.0.0.1 AUDITOR_PORT=8010 REALTIME_HOST=127.0.0.1 REALTIME_PORT=8050 "${overrides[@]}"
+    AUDITOR_HOST=127.0.0.1 AUDITOR_PORT=8010 REALTIME_HOST=127.0.0.1 REALTIME_PORT=8050 "$@"
   live_container=$(docker run -d "${docker_arguments[@]}" \
-    -v "$work_dir/stub-forwarded.conf:/etc/nginx/conf.d/zz-stub-forwarded.conf:ro" "${extra[@]}" "$image")
+    -v "$work_dir/stub-forwarded.conf:/etc/nginx/conf.d/zz-stub-forwarded.conf:ro" "$image")
   for _ in $(seq 50); do
     if live curl -s -o /dev/null http://127.0.0.1:8001/ 2> /dev/null; then break; fi
     sleep 0.1
@@ -2736,13 +2792,54 @@ stop_forwarded_proto_container() {
   live_container=""
 }
 
-start_forwarded_proto_container NGINX_TRUSTED_PROXIES=127.0.0.0/8 -- \
-  -v "$work_dir/real-ip.conf:/etc/nginx/conf.d/zz-real-ip.conf:ro"
-real_ip=$(live curl -s -H "Host: epicstaff.test" -H "X-Forwarded-For: 203.0.113.9" http://127.0.0.1/api/x/ || true)
-if [ "$real_ip" = "proto=[http] real-ip=[203.0.113.9]" ]; then
-  pass "live, with the real-IP module on for the trusted proxy: \$remote_addr is the client's"
+# $1 = description, $2 = the X-Forwarded-For the caller sends, $3 = the X-Real-IP and
+# X-Forwarded-For Django and the chat service must be told. Uses the running container.
+expect_client_address() {
+  local path answer wrong=""
+  for path in /api/x/ /chat/api/x; do
+    answer=$(live curl -s -H "Host: epicstaff.test" -H "X-Forwarded-For: $2" "http://127.0.0.1$path" || true)
+    [ "${answer#* }" = "$3" ] || wrong="$wrong [$path: $answer]"
+  done
+  if [ -z "$wrong" ]; then
+    pass "$1"
+  else
+    fail "$1:$wrong"
+  fi
+}
+# $1 = description, $2 = the X-Real-IP the plugin gateway check must be told, for a request to a
+# plugin host's /api/ with X-Forwarded-For: 203.0.113.9. The check is an auth_request subrequest
+# whose answer the client never sees, so the stub's log shows what it received.
+expect_gateway_check_address() {
+  local logged
+  live sh -c ': > /tmp/stub-forwarded.log'
+  live curl -s -o /dev/null -H "Host: alpha.plugins.epicstaff.test" -H "X-Forwarded-For: 203.0.113.9" \
+    http://127.0.0.1/api/x || true
+  logged=$(live grep -F /api/plugin-gateway/check/ /tmp/stub-forwarded.log || true)
+  if [ "$logged" = "/api/plugin-gateway/check/ real-ip=[$2]" ]; then
+    pass "$1"
+  else
+    fail "$1: the stub logged [$logged]"
+  fi
+}
+
+start_forwarded_proto_container NGINX_TRUSTED_PROXIES=127.0.0.0/8 NGINX_REAL_IP_ENABLED=true
+expect_client_address "live, NGINX_REAL_IP_ENABLED=true, from a trusted proxy: \$remote_addr is the client's, the last entry of X-Forwarded-For" \
+  203.0.113.9 "real-ip=[203.0.113.9] xff=[203.0.113.9, 203.0.113.9]"
+expect_client_address "live, NGINX_REAL_IP_ENABLED=true, from a trusted proxy that appends to a client's X-Forwarded-For: the client's own entry is ignored" \
+  "198.51.100.7, 203.0.113.9" "real-ip=[203.0.113.9] xff=[198.51.100.7, 203.0.113.9, 203.0.113.9]"
+expect_gateway_check_address "live, NGINX_REAL_IP_ENABLED=true, from a trusted proxy: the plugin gateway check is told the client's address" \
+  203.0.113.9
+# Membership of the plugins network (10.235.0.0/24 here) follows the connection, not an address in
+# X-Forwarded-For: EpicStaff's server still serves the caller, and the internal API listener still
+# refuses it.
+main_status=$(live curl -s -o /dev/null -w '%{http_code}' -H "Host: epicstaff.test" \
+  -H "X-Forwarded-For: 10.235.0.5" http://127.0.0.1/api/x/ || true)
+internal_status=$(live curl -s -o /dev/null -w '%{http_code}' -H "X-Forwarded-For: 10.235.0.5" \
+  http://127.0.0.2:8081/api/x/ || true)
+if [ "$main_status" = 200 ] && [ "$internal_status" = 403 ]; then
+  pass "live, NGINX_REAL_IP_ENABLED=true: a trusted proxy's X-Forwarded-For with a plugins-network address does not make the caller a plugin"
 else
-  fail "live, the real-IP module is not in effect, so the next checks prove nothing: $real_ip"
+  fail "live, NGINX_REAL_IP_ENABLED=true: with a plugins-network address in X-Forwarded-For, EpicStaff's server answered $main_status (not 200) and the internal API listener $internal_status (not 403)"
 fi
 expect_forwarded_proto "live, from a trusted proxy that says https: every upstream is told https" http https https
 expect_forwarded_proto "live, from a trusted proxy that says http: every upstream is told http" http http http
@@ -2761,9 +2858,13 @@ expect_forwarded_proto "live, from a trusted proxy that says two values: every u
   http "https, http" http
 stop_forwarded_proto_container
 
-start_forwarded_proto_container NGINX_TRUSTED_PROXIES=192.0.2.10
+start_forwarded_proto_container NGINX_TRUSTED_PROXIES=192.0.2.10 NGINX_REAL_IP_ENABLED=true
 expect_forwarded_proto "live, a client that is not the trusted proxy and claims https: every upstream is told http" \
   http https http
+expect_client_address "live, NGINX_REAL_IP_ENABLED=true, a client that is not the trusted proxy: its X-Forwarded-For is ignored" \
+  203.0.113.9 "real-ip=[127.0.0.1] xff=[203.0.113.9, 127.0.0.1]"
+expect_gateway_check_address "live, NGINX_REAL_IP_ENABLED=true, a client that is not the trusted proxy: the plugin gateway check is told its own address" \
+  127.0.0.1
 stop_forwarded_proto_container
 
 start_forwarded_proto_container NGINX_TRUSTED_PROXIES=none NGINX_SSL_MODE=on
