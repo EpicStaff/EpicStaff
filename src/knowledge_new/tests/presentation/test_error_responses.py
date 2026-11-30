@@ -1,5 +1,10 @@
 import pytest
-from domain.errors import ChunkingError, GraphNotIndexedError, RagNotFoundError
+from domain.errors import (
+    ChunkingError,
+    GraphNotIndexedError,
+    InvalidChunkingConfigError,
+    RagNotFoundError,
+)
 from litestar import Litestar, get, status_codes
 from litestar.exceptions import HTTPException
 from litestar.testing import TestClient
@@ -33,6 +38,11 @@ async def raise_graph_not_indexed() -> None:
     raise GraphNotIndexedError(rag_id=7)
 
 
+@get("/invalid-chunking-config/")
+async def raise_invalid_chunking_config() -> None:
+    raise InvalidChunkingConfigError(reason="chunk_size 9000 is not between 20 and 8000")
+
+
 @get("/unavailable/")
 async def raise_unavailable() -> None:
     raise HTTPException(
@@ -53,6 +63,7 @@ def client():
             raise_unexpected_failure,
             raise_rag_not_found,
             raise_graph_not_indexed,
+            raise_invalid_chunking_config,
             raise_unavailable,
             read_typed_query,
         ],
@@ -106,6 +117,14 @@ def test_server_failure_returns_a_fixed_body_and_logs_the_exception(
             {
                 "code": "graph_not_indexed",
                 "detail": "Graph index output not available for RAG(id=7). Run indexing first.",
+            },
+        ),
+        (
+            "/invalid-chunking-config/",
+            400,
+            {
+                "code": "invalid_chunking_config",
+                "detail": "Invalid chunking config: chunk_size 9000 is not between 20 and 8000.",
             },
         ),
     ],

@@ -547,7 +547,9 @@ class ProcessNaiveRagDocumentChunkingView(OrgScopedServiceViewSetMixin, APIView)
 
         validated = serializer.validated_data
         try:
-            NaiveRagService.validate_additional_params(validated["additional_params"])
+            NaiveRagService.validate_chunking_settings(
+                **validated, file_type=config.document.file_type
+            )
         except InvalidChunkParametersException as e:
             return Response({"errors": e.errors}, status=status.HTTP_400_BAD_REQUEST)
         chunking_config = ChunkingConfig(

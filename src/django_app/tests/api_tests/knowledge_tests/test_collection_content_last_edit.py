@@ -500,6 +500,30 @@ def test_graph_rag_identical_index_config_records_nothing(
 
 
 @pytest.mark.django_db
+def test_graph_rag_index_config_breaking_the_chunking_rule_is_refused_and_records_nothing(
+    acme_admin_client, member_only, collection, graph_rag
+):
+    # The stored size is the default 1200, so an overlap of 601 steps less than half.
+    response = acme_admin_client.put(
+        reverse("graph-rag-index-config", args=[graph_rag.pk]),
+        {"chunk_overlap": 601},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert response.json()["errors"] == [
+        {
+            "field": "chunk_overlap",
+            "value": 601,
+            "reason": "'chunk_overlap' must be at most half of 'chunk_size'",
+        }
+    ]
+    graph_rag.index_config.refresh_from_db()
+    assert graph_rag.index_config.chunk_overlap == 100
+    _assert_untouched(collection, member_only)
+
+
+@pytest.mark.django_db
 def test_graph_rag_creation_and_model_change_record_collection_only_when_changed(
     acme, admin_acme, member_only, collection
 ):
