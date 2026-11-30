@@ -19,6 +19,7 @@ export class SessionsByStatusCardComponent {
     readonly stats = input.required<DashboardStats>();
     readonly unit = input.required<DashboardPeriodUnit>();
     readonly liveNow = input.required<number>();
+    readonly title = input('Sessions by status');
 
     protected readonly chartTypes: { type: DashboardChartType; label: string }[] = [
         { type: 'columns', label: 'Bars' },

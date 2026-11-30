@@ -1,0 +1,12 @@
+@use '../../../../../styles/header-layout' as header;
+
+:host {
+    display: flex;
+    flex-direction: column;
+    gap: 32px;
+    padding: 1.5rem header.$page-inset-left;
+}
+
+.sessions-tab__run-types {
+    display: flex;
+}

@@ -4,10 +4,11 @@
             class="ti ti-activity"
             aria-hidden="true"
         ></i>
-        Sessions by status
+        {{ title() }}
         <span class="sessions-card__count">{{ total() }}</span>
     </span>
     <div class="sessions-card__controls">
+        <ng-content select="[cardControls]" />
         <div class="sessions-card__types">
             @for (item of chartTypes; track item.type) {
                 <app-tab-button
@@ -29,7 +30,7 @@
 </div>
 
 <app-dashboard-chart
-    ariaLabel="Sessions by status"
+    [ariaLabel]="title()"
     [type]="chartType()"
     [labels]="labels()"
     [series]="series()"

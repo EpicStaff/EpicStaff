@@ -4,6 +4,12 @@ export enum DashboardPeriodUnit {
     Year = 'year',
 }
 
+export enum DashboardRunType {
+    All = 'all',
+    Live = 'live',
+    Test = 'test',
+}
+
 export interface DashboardFilters {
     period: number;
     unit: DashboardPeriodUnit;

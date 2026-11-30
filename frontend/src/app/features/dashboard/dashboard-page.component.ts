@@ -22,5 +22,6 @@ export class DashboardPageComponent {
     protected readonly report = inject(DashboardReportService).report;
     protected readonly tabs: RouteTab[] = [
         { routerLink: DashboardTab.Overview, label: 'Overview', isPermitted: () => true },
+        { routerLink: DashboardTab.Sessions, label: 'Sessions', isPermitted: () => true },
     ];
 }

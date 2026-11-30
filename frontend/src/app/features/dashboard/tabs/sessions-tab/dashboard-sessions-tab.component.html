@@ -1,0 +1,34 @@
+@if (reportResource.error() || stats.error()) {
+    <app-fetch-error-state
+        title="Could not load the dashboard"
+        (retry)="reload()"
+    />
+} @else if (!reportResource.hasValue() || !stats.hasValue()) {
+    <app-loading-spinner />
+} @else if (report()) {
+    <app-sessions-by-status-card
+        title="Sessions over time"
+        [stats]="stats.value()"
+        [unit]="filters().unit"
+        [liveNow]="liveNow()"
+    >
+        <div
+            cardControls
+            class="sessions-tab__run-types"
+            role="group"
+            aria-label="Run type"
+        >
+            @for (item of runTypes; track item.type) {
+                <app-tab-button
+                    mod="sm"
+                    [active]="item.type === runType()"
+                    (action)="runType.set(item.type)"
+                >
+                    {{ item.label }}
+                </app-tab-button>
+            }
+        </div>
+    </app-sessions-by-status-card>
+} @else {
+    <app-first-report-state />
+}
