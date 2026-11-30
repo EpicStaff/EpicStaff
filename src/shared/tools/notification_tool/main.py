@@ -23,6 +23,8 @@
 
 import contextlib
 
+from epicstaff_common import resolve_setting
+
 MAX_MESSAGE_LEN = 200
 HTTP_TIMEOUT_S = 15.0
 VALID_CHANNELS = {"email", "webhook"}
@@ -32,7 +34,7 @@ DEFAULT_API_BASE_URL = "http://django_app:8000/api"
 def _api_base_url() -> str:
     import os
 
-    configured = globals().get("api_base_url")
+    configured = resolve_setting(globals(), "api_base_url")
     if configured:
         return str(configured).rstrip("/")
 
@@ -140,7 +142,7 @@ def _public_only_resolution():
 def _send_email(message: str, target: str, note: str) -> str:
     import httpx
 
-    api_key = globals().get("api_key")
+    api_key = resolve_setting(globals(), "api_key")
     if not api_key:
         return (
             "Error: 'api_key' is missing. Configure an EpicStaff API key for "
