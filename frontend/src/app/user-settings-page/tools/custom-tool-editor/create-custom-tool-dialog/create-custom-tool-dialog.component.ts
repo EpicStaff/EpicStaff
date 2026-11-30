@@ -73,6 +73,11 @@ import { ToastService } from '../../../../services/notifications';
 import { NodeSecretsFieldComponent } from '../../../../visual-programming/components/node-secrets-field/node-secrets-field.component';
 import { CodeEditorComponent } from '../code-editor/code-editor.component';
 import {
+    brokenConnectionsOf,
+    BrokenToolConnection,
+    buildBrokenConnectionsDialog,
+} from './broken-connections-dialog.util';
+import {
     DrillStep,
     ParametersTableViewComponent,
 } from './components/parameters-table-view/parameters-table-view.component';
@@ -128,7 +133,7 @@ const BUILT_IN_SAVE_TOOLTIP =
     'Built-in tools are read-only. Create an editable copy to make changes; the original stays untouched.';
 
 const VARIABLES_SCHEMA_TOOLTIP =
-    'Variables must be a JSON array. Each item defines one parameter: name, type, description, input_type, required, and default_value. input_type can be agent_input (agent supplies it), user_input (configured/default value, hidden from the agent), or mixed (agent may override configured/default value).';
+    'Variables must be a JSON array. Each item defines one parameter: name, type, description, input_type, required, and default_value. input_type can be agent_input (agent supplies it), user_input (configured value, hidden from the agent; it may be left empty and set per surface connection), or mixed (agent may override configured/default value).';
 
 /** The user's last Parameters mode (table or JSON), stored as 'true' (table) or 'false' (JSON). */
 const PARAMETERS_TABLE_MODE_STORAGE_KEY = 'tools:parametersTableMode';
@@ -677,6 +682,19 @@ export class CreateCustomToolDialogComponent {
         const editingTool = this.selectedTool();
         const action: SaveAction = editingTool === null ? 'create' : editingTool.built_in ? 'fork' : 'update';
 
+        this.save(action, editingTool, payload);
+    }
+
+    /**
+     * Sends the save. An update that would leave some of the tool's surface connections without a required setting is
+     * refused with the list of them; once the user confirms, it is sent again with that confirmation.
+     */
+    private save(
+        action: SaveAction,
+        editingTool: GetPythonCodeToolRequest | null,
+        payload: CreatePythonCodeToolPayload,
+        confirmBrokenConnections = false
+    ): void {
         this.isSaving.set(true);
         this.errorMessage.set(null);
 
@@ -684,7 +702,9 @@ export class CreateCustomToolDialogComponent {
             action === 'fork' && editingTool
                 ? this.customToolsService.copyPythonCodeTool(editingTool.id)
                 : editingTool
-                  ? this.customToolsService.updatePythonCodeToolV2(editingTool.id, payload)
+                  ? this.customToolsService.updatePythonCodeToolV2(editingTool.id, payload, {
+                        confirmBrokenConnections,
+                    })
                   : this.customToolsService.createPythonCodeToolV2(payload);
 
         request$
@@ -698,6 +718,13 @@ export class CreateCustomToolDialogComponent {
                     this.dialogRef.close(result);
                 }),
                 catchError((err: HttpErrorResponse) => {
+                    const brokenConnections = action === 'update' ? brokenConnectionsOf(err) : null;
+                    if (brokenConnections) {
+                        this.confirmBrokenConnections(brokenConnections, () =>
+                            this.save(action, editingTool, payload, true)
+                        );
+                        return EMPTY;
+                    }
                     console.error(`Error on tool ${action}:`, err);
                     this.showSaveError(err, SAVE_FAILURE_MESSAGES[action]);
                     return EMPTY;
@@ -706,6 +733,15 @@ export class CreateCustomToolDialogComponent {
                 takeUntilDestroyed(this.destroyRef)
             )
             .subscribe();
+    }
+
+    private confirmBrokenConnections(connections: BrokenToolConnection[], saveAnyway: () => void): void {
+        this.confirmDialog
+            .confirm(buildBrokenConnectionsDialog(connections))
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe((result) => {
+                if (result === true) saveAnyway();
+            });
     }
 
     /**
