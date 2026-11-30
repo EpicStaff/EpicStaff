@@ -11,12 +11,17 @@ every Org Admin from assigning Viewer. `use` on flows now gates running a flow
 and writing trigger nodes; Viewer does not hold it.
 """
 
+import json
+
 import pytest
 
+from rbac.access.bitmask import actions_to_bitmask
+from rbac.access.builtin_roles import BUILTIN_ROLES_PATH, BuiltInRoleSeeder
+from rbac.access.catalog import grantable_bits_for
+from rbac.access.effective import EffectivePermissions
+from rbac.access.entity_permissions import ActionDependencies
 from rbac.models import Role, RolePermission
 from rbac.models.enums import BuiltInRole, Permission, ResourceType
-from rbac.access.effective import EffectivePermissions
-from rbac.access.catalog import grantable_bits_for
 
 DELEGATED = [BuiltInRole.ORG_ADMIN, BuiltInRole.MEMBER, BuiltInRole.VIEWER]
 
@@ -138,3 +143,53 @@ def test_viewer_may_not_run_flows():
     viewer = EffectivePermissions.from_role(_builtin(BuiltInRole.VIEWER))
 
     assert not viewer.can(ResourceType.FLOWS.value, Permission.USE)
+
+
+def test_every_built_in_role_satisfies_the_strict_rule():
+    """Every action a built-in role holds comes with View on the same resource type.
+
+    A resource type that does not offer View cannot be held to the rule.
+    """
+    definitions = json.loads(BUILTIN_ROLES_PATH.read_text(encoding="utf-8"))
+
+    actions_without_view = {
+        f"{role_name}.{resource_type}": violations
+        for role_name, definition in definitions.items()
+        for resource_type, actions in definition["permissions"].items()
+        if grantable_bits_for(resource_type) & Permission.READ
+        and (
+            violations := ActionDependencies().violations(
+                actions_to_bitmask(actions) & grantable_bits_for(resource_type)
+            )
+        )
+    }
+
+    assert actions_without_view == {}
+
+
+@pytest.mark.django_db
+def test_seeder_sets_allowed_permissions():
+    """The computed mask of a built-in role is its permissions: it holds no rules of its own.
+
+    One row per way the seeder writes: a row it creates, a row whose actions it corrects,
+    and a row whose actions were already right but whose computed mask was not.
+    """
+    viewer_rows = RolePermission.objects.filter(role=_builtin(BuiltInRole.VIEWER))
+    viewer_rows.filter(resource_type="agents").delete()
+    viewer_rows.filter(resource_type="flows").update(
+        permissions=Permission.READ | Permission.EXPORT
+    )
+    viewer_rows.filter(resource_type="tools").update(allowed_permissions=0)
+
+    BuiltInRoleSeeder().seed()
+
+    assert dict(
+        viewer_rows.filter(resource_type__in=["agents", "flows", "tools"]).values_list(
+            "resource_type", "allowed_permissions"
+        )
+    ) == {"agents": Permission.READ, "flows": Permission.READ, "tools": Permission.READ}
+    assert not [
+        row
+        for row in RolePermission.objects.filter(role__is_built_in=True, role__org__isnull=True)
+        if row.allowed_permissions != row.permissions
+    ]
