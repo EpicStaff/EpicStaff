@@ -55,7 +55,6 @@ PLUGIN_REACHABLE_VIEWS: dict[str, tuple[str, str]] = {
     "rest_framework.routers.APIRootView": (GLOBAL_READ_ONLY, "the router's index of endpoint addresses"),
     "drf_spectacular.views.SpectacularAPIView": (GLOBAL_READ_ONLY, "the API schema, served with DEBUG only"),
     "drf_spectacular.views.SpectacularSwaggerView": (GLOBAL_READ_ONLY, "the schema viewer, served with DEBUG only"),
-    "drf_spectacular.views.SpectacularRedocView": (GLOBAL_READ_ONLY, "the schema viewer, served with DEBUG only"),
     "tables.views.views.RunSession": (RESOLVER_IN_CODE, "get_runnable_graph: flows use in the flow's organization"),
     "tables.views.views.SessionTestRunView": (RESOLVER_IN_CODE, "assert_org_permission on the flow, fetched in the active organization"),
     "tables.views.views.GetUpdates": (RESOLVER_IN_CODE, "get_accessible_session: flows read in the session's organization"),
