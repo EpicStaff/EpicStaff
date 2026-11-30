@@ -1,0 +1,91 @@
+@use '../../styles/dashboard-card';
+
+:host {
+    @include dashboard-card.card;
+}
+
+.flow-duration-card__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
+}
+
+.flow-duration-card__title {
+    @include dashboard-card.card-label;
+}
+
+.flow-duration-card__count {
+    color: var(--accent-color);
+}
+
+.flow-duration-card__hint,
+.flow-duration-card__muted {
+    font-size: 12px;
+    color: var(--color-text-secondary);
+}
+
+.flow-duration-card__empty {
+    margin: 0;
+    font-size: 14px;
+    color: var(--color-text-secondary);
+}
+
+.flow-duration-card__table-wrap {
+    @include dashboard-card.table-wrap;
+    max-height: 320px;
+}
+
+.flow-duration-card__table {
+    @include dashboard-card.table;
+
+    .flow-duration-card__num {
+        text-align: right;
+    }
+}
+
+.flow-duration-card__name {
+    max-width: 220px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.flow-duration-card__bar-cell {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 160px;
+}
+
+.flow-duration-card__bar {
+    position: relative;
+    flex: 1;
+    height: 6px;
+    border-radius: 3px;
+    background: var(--color-table-border);
+}
+
+.flow-duration-card__avg {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    border-radius: 3px;
+    background: var(--accent-color);
+}
+
+.flow-duration-card__p95 {
+    position: absolute;
+    top: -3px;
+    width: 2px;
+    height: 12px;
+    margin-left: -1px;
+    border-radius: 1px;
+    background: var(--color-text-primary);
+}
+
+.flow-duration-card__value {
+    width: 56px;
+    text-align: right;
+}

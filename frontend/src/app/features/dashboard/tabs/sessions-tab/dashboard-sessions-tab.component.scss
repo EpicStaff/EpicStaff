@@ -24,3 +24,14 @@
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 }
+
+.sessions-tab__row {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: 16px;
+    align-items: start;
+
+    @media (max-width: 1280px) {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}

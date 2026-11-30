@@ -1,0 +1,61 @@
+<div class="flow-duration-card__head">
+    <span class="flow-duration-card__title">
+        <i
+            class="ti ti-clock"
+            aria-hidden="true"
+        ></i>
+        Duration per flow
+        <span class="flow-duration-card__count">{{ flows().length }}</span>
+    </span>
+    <span class="flow-duration-card__hint">Bar = average · tick = p95</span>
+</div>
+
+@if (flows().length) {
+    <div class="flow-duration-card__table-wrap">
+        <table class="flow-duration-card__table">
+            <thead>
+                <tr>
+                    <th>Flow</th>
+                    <th class="flow-duration-card__num">Runs</th>
+                    <th class="flow-duration-card__num">Success</th>
+                    <th>Avg duration</th>
+                    <th class="flow-duration-card__num">p95</th>
+                </tr>
+            </thead>
+            <tbody>
+                @for (flow of flows(); track flow.graph_id) {
+                    <tr>
+                        <td
+                            class="flow-duration-card__name"
+                            [title]="flow.graph_name"
+                        >
+                            {{ flow.graph_name }}
+                        </td>
+                        <td class="flow-duration-card__num">{{ flow.runs }}</td>
+                        <td class="flow-duration-card__num">{{ flow.success_rate }}%</td>
+                        <td>
+                            <div class="flow-duration-card__bar-cell">
+                                <div class="flow-duration-card__bar">
+                                    <span
+                                        class="flow-duration-card__avg"
+                                        [style.width.%]="(flow.avg_seconds / scale()) * 100"
+                                    ></span>
+                                    <span
+                                        class="flow-duration-card__p95"
+                                        [style.left.%]="(flow.p95_seconds / scale()) * 100"
+                                    ></span>
+                                </div>
+                                <span class="flow-duration-card__value">{{ formatDuration(flow.avg_seconds) }}</span>
+                            </div>
+                        </td>
+                        <td class="flow-duration-card__num flow-duration-card__muted">
+                            ≤ {{ formatDuration(flow.p95_seconds) }}
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+} @else {
+    <p class="flow-duration-card__empty">No finished sessions in this period.</p>
+}

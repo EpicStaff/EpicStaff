@@ -5,6 +5,7 @@ import { GraphSessionStatus } from '@shared/models';
 
 import { TabButtonComponent } from '../../../../shared/components/tab-button/tab-button.component';
 import { FirstReportStateComponent } from '../../components/first-report-state/first-report-state.component';
+import { FlowDurationCardComponent } from '../../components/flow-duration-card/flow-duration-card.component';
 import { KpiCardComponent } from '../../components/kpi-card/kpi-card.component';
 import { SessionsByStatusCardComponent } from '../../components/sessions-by-status-card/sessions-by-status-card.component';
 import { DASHBOARD_RUN_TYPES } from '../../constants/dashboard-run-types';
@@ -28,6 +29,7 @@ import { toRange } from '../../utils/dashboard-range.util';
         SessionsByStatusCardComponent,
         TabButtonComponent,
         KpiCardComponent,
+        FlowDurationCardComponent,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
