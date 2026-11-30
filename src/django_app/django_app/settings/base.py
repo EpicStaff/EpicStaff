@@ -100,8 +100,11 @@ SESSION_CALLBACK_ALLOWED_HOSTS = parse_callback_hosts(
     env.list("DJANGO_SESSION_CALLBACK_ALLOWED_HOSTS")
 )
 # Shows the `chats` resource in the permission catalog; the chat service itself is a
-# separate container behind the same flag.
+# separate container behind the same flag. When on, deleting an organization also asks the
+# chat (directly at CHAT_UPSTREAM_URL, with CHAT_INTERNAL_API_KEY) to delete its data there.
 CHAT_ENABLED = env.bool("CHAT_ENABLED")
+CHAT_UPSTREAM_URL = env.str("CHAT_UPSTREAM_URL")
+CHAT_INTERNAL_API_KEY = env.secret("CHAT_INTERNAL_API_KEY")
 
 # Off: litellm's model map is the one bundled with the pinned litellm release, and the web
 # server makes no request to GitHub (ai_models/utils/litellm_model_info.py).

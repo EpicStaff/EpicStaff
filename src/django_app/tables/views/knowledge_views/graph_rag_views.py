@@ -15,6 +15,7 @@ from tables.exceptions import (
     EmbedderNotFoundException,
     GraphRagDocumentNotFoundException,
     GraphRagNotFoundException,
+    InvalidChunkParametersException,
     InvalidFieldType,
     InvalidGraphRagParametersException,
     LLMConfigNotFoundException,
@@ -273,6 +274,8 @@ class GraphRagViewSet(OrgScopedServiceViewSetMixin, viewsets.GenericViewSet):
 
         except GraphRagNotFoundException as e:
             return Response({"error": str(e)}, status=status.HTTP_404_NOT_FOUND)
+        except InvalidChunkParametersException as e:
+            return Response({"errors": e.errors}, status=status.HTTP_400_BAD_REQUEST)
         except InvalidGraphRagParametersException as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         except RagException as e:

@@ -203,7 +203,7 @@ Created once per call/conversation; captures the agent's config at session start
 
 Only the realtime service creates recordings: `POST /conversation-recordings/` requires the SYSTEM API key, and any other caller (a JWT session or a USER API key) gets 403. The file must be a WAV of at most `MAX_VOICE_RECORDING_SIZE` (default `22mb`), or the API answers 400. realtime reads the same variable and caps each call direction's audio at that size less the 44-byte WAV header (`MAX_RECORDING_AUDIO_BYTES` in `src/realtime/core/config.py`), so its file always fits. At the default, that is about 48 minutes of 8 kHz µ-law audio per direction.
 
-The file lives on django_app's media volume exactly as long as its row: deleting a recording, directly, through its chat or with its organization, removes the file once the deletion commits (`tables/signals/conversation_recording_signals.py`). No URL serves the media volume, not even with `DJANGO_DEBUG` on.
+The file lives on django_app's media volume exactly as long as its row: deleting a recording, directly or through its chat, removes the file once the deletion commits (`tables/signals/conversation_recording_signals.py`). An organization delete removes its recordings' files inside its transaction, before any row goes, and is refused if one cannot be deleted (`TablesOrganizationDeletion._purge_storage`). No URL serves the media volume, not even with `DJANGO_DEBUG` on.
 
 ---
 

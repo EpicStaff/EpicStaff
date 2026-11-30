@@ -274,6 +274,12 @@ async def test_cancelled_run_marks_rag_cancelled_and_restores_the_document(
 
 
 CSV_CONFIG = ChunkingConfig(chunk_strategy=ChunkStrategyEnum.CSV, chunk_size=50, chunk_overlap=0)
+ZERO_ROWS_CSV_CONFIG = ChunkingConfig(
+    chunk_strategy=ChunkStrategyEnum.CSV,
+    chunk_size=50,
+    chunk_overlap=0,
+    extra={"csv": {"rows_in_chunk": 0}},
+)
 
 
 @pytest.mark.parametrize(
@@ -283,8 +289,18 @@ CSV_CONFIG = ChunkingConfig(chunk_strategy=ChunkStrategyEnum.CSV, chunk_size=50,
         (_broken_json_document(7), None),
         (_document(content=b"\n\n"), None),
         (_document(), RuntimeError("provider down")),
+        (
+            _document(name="doc.csv", content=b"h\na\nb", config=ZERO_ROWS_CSV_CONFIG),
+            None,
+        ),
     ],
-    ids=["extraction_failure", "chunking_failure", "no_chunks_produced", "embedding_failure"],
+    ids=[
+        "extraction_failure",
+        "chunking_failure",
+        "no_chunks_produced",
+        "embedding_failure",
+        "invalid_chunker_params",
+    ],
 )
 async def test_document_failure_marks_document_and_rag_failed(
     embedding_api, document, provider_error
@@ -549,3 +565,45 @@ async def test_cancelled_run_records_tokens_consumed_so_far(embedding_api):
 
     (run,) = repo.usage_runs
     assert run.embedding_tokens == 10
+
+
+async def test_invalid_csv_params_fail_the_document_with_a_clear_message(embedding_api):
+    document = _document(name="doc.csv", content=b"h\na\nb", config=ZERO_ROWS_CSV_CONFIG)
+    repo = FakeNaiveRagRepo(documents=[document], rag=_new_rag())
+
+    await _index(repo, 7)
+
+    assert document.status == DocumentStatusEnum.FAILED
+    assert "rows_in_chunk" in document.error_message
+
+
+async def test_a_config_outside_the_chunking_limits_fails_only_its_document(embedding_api):
+    good_document = _document(1)
+    one_unit_step = PARAGRAPH_CONFIG.model_copy(update={"chunk_size": 1001, "chunk_overlap": 1000})
+    bad_document = _document(2, config=one_unit_step)
+    repo = FakeNaiveRagRepo(documents=[good_document, bad_document], rag=_new_rag())
+
+    await _index(repo, 1, 2)
+
+    assert bad_document.status == DocumentStatusEnum.FAILED
+    assert "more than half" in bad_document.error_message
+    assert good_document.status == DocumentStatusEnum.COMPLETED
+    assert _embedded_texts(embedding_api) == ["alpha", "beta"]
+
+
+async def test_preview_chunks_from_a_config_outside_the_limits_are_not_embedded(embedding_api):
+    # Previewed before the limits existed and never indexed, so no last indexing config
+    # marks the stored chunks as stale; they would otherwise be embedded as they are.
+    one_unit_step = PARAGRAPH_CONFIG.model_copy(update={"chunk_size": 1001, "chunk_overlap": 1000})
+    document = _document(
+        config=one_unit_step,
+        preview_chunks=[PreviewChunk(text=f"chunk {index}") for index in range(3)],
+    )
+    repo = FakeNaiveRagRepo(documents=[document], rag=_new_rag())
+
+    await _index(repo, 7)
+
+    assert _embedded_texts(embedding_api) == []
+    assert repo.saved_indexed_chunks == []
+    assert document.status == DocumentStatusEnum.FAILED
+    assert "more than half" in document.error_message

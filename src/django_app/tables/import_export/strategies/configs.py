@@ -264,6 +264,18 @@ class LLMConfigStrategy(BaseCatalogConfigStrategy):
     model_kind = ModelKind.LLM
     secret_use_check = staticmethod(check_llm_config_write)
 
+    def find_existing(self, data, id_mapper, org_id: int | None = None):
+        # Match on the timeout the serializer would store, or every re-import of a file
+        # with an out-of-range timeout would create another config.
+        if "timeout" in data:
+            timeout_field = self.serializer_class().fields["timeout"]
+            try:
+                timeout = timeout_field.run_validation(data["timeout"])
+            except ValidationError as error:
+                raise ValidationError({"timeout": error.detail}) from error
+            data = {**data, "timeout": timeout}
+        return super().find_existing(data, id_mapper, org_id=org_id)
+
 
 class EmbeddingConfigStrategy(BaseCatalogConfigStrategy):
     entity_type = EntityType.EMBEDDING_CONFIG
