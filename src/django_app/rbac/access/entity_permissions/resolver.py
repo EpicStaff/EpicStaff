@@ -1,6 +1,7 @@
 """What one principal may do on single items of an organization."""
 
 from collections.abc import Iterable
+from functools import cached_property
 from itertools import starmap
 from typing import NamedTuple
 
@@ -12,13 +13,16 @@ from rest_framework.exceptions import APIException
 from rbac.access.bitmask import bitmask_to_actions
 from rbac.access.catalog import applicable_actions_for
 from rbac.access.effective import EffectivePermissions
+from rbac.access.entity_permissions._file_rules import _RoleFileRules, _StoredPath
 from rbac.access.entity_permissions.errors import DeniedEntity, EntityPermissionDeniedError
 from rbac.access.entity_permissions.kinds import EntityPermissionKind
+from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.resolver import PermissionResolver, resolve_request_permissions
 from rbac.models.enums import Permission
 from rbac.scoping.fields import resolve_active_org_id
 
 _MASK = "entity_permissions_mask"
+_FILE_KIND_CODE = "file"
 
 
 class _ViewableItem(NamedTuple):
@@ -67,10 +71,16 @@ class EntityPermissionResolver:
     """Answers what a principal may do on an item, and which items an action reaches.
 
     An item's actions are its own rule for the principal's role, else the role's
-    Default Actions for the item's resource type. Access never comes from who created
-    the item. Every answer stays inside one organization: an item of another
-    organization, an item in the recycle bin and a row the model keeps internal have no
-    actions, exactly like an item that does not exist.
+    Default Actions for the item's resource type; a file or folder without a rule
+    first takes the rule of the nearest folder above it that has one. Access never
+    comes from who created the item. Every answer stays inside one organization: an
+    item of another organization, an item in the recycle bin and a row the model keeps
+    internal have no actions, exactly like an item that does not exist.
+
+    The `file_*` methods, `pass_through_folder_paths` and `all_inside_have` speak about
+    storage paths. A path is written as `StorageFile.path` holds it: from the
+    organization's root, no leading "/", a folder ending with "/". They read the
+    role's file rules once for this resolver.
 
     Args:
         effective: The principal's resolved permissions in the organization.
@@ -111,8 +121,7 @@ class EntityPermissionResolver:
             queryset: Rows of `kind.model` to narrow. Defaults to the rows outside the
                 recycle bin.
         """
-        rows = kind.model._default_manager.all() if queryset is None else queryset
-        rows = rows.filter(kind.org_scope_q(self._org_id))
+        rows = self._rows_in_scope(kind, queryset)
         default_mask = self._default_mask(kind)
         if not self._effective.has_entity_rules:
             return rows.annotate(**{_MASK: Value(default_mask, output_field=IntegerField())})
@@ -128,9 +137,7 @@ class EntityPermissionResolver:
         # NOTE: the mask is computed in WHERE and again in SELECT, so a flat kind costs
         # two probes of the rule table's unique index per row. Joining the rule table
         # instead would make it one, should a list ever get large enough to matter.
-        return self.with_actions(kind, queryset).filter(
-            Exact(F(_MASK).bitand(int(action)), int(action))
-        )
+        return self.with_actions(kind, queryset).filter(self._holding(action))
 
     def mask_of(self, kind: EntityPermissionKind, entity: Model) -> int:
         """Return the principal's actions on `entity`; 0 for an item out of reach.
@@ -203,6 +210,83 @@ class EntityPermissionResolver:
         """Return the codes of the kind's own actions held in `mask`, in catalog order."""
         return self._action_codes(kind, mask & int(kind.entity_actions))
 
+    def file_mask_for_path(self, path: str) -> int:
+        """Return the principal's actions at one storage path; see `file_masks_for_paths`."""
+        return self.file_masks_for_paths([path])[path]
+
+    def file_masks_for_paths(self, paths: Iterable[str]) -> dict[str, int]:
+        """Return the principal's actions at each storage path, stored there or not.
+
+        The rule of the item stored at the path, else the rule of the nearest folder
+        above it that has one, else the Default Actions. A path nothing is stored at,
+        such as an upload target, is decided by the folders above it.
+
+        Create is held by folders: whether a file may be created is asked of the
+        folder it goes into, and a file path gets Create from the Default Actions only.
+
+        Raises:
+            ValueError: A path starts with "/".
+        """
+        default_mask = self._default_mask(self._file_kind)
+        return {
+            path: self._file_rules.mask_for_path(self._org_id, path, default_mask=default_mask)
+            for path in paths
+        }
+
+    def pass_through_folder_paths(self, parent_path: str) -> set[str]:
+        """Return the folders directly in `parent_path` the principal cannot view but must pass.
+
+        Each lies on the way to an item the principal can view, and is to be shown by
+        name only. "" is the root; the final "/" of `parent_path` may be left out.
+        """
+        return self._file_rules.pass_through_folder_paths(
+            self._org_id, parent_path, default_mask=self._default_mask(self._file_kind)
+        )
+
+    def is_drop_box(self, mask: int) -> bool:
+        """Return whether `mask` is Create without View: a folder to upload into, unseen inside.
+
+        Only a folder's mask can say this through a rule; a file never takes a rule's Create.
+        """
+        return self._holds(mask, Permission.CREATE) and not self._holds(mask, Permission.READ)
+
+    def all_inside_have(self, folder_path: str, action: Permission) -> tuple[bool, int]:
+        """Return whether `action` is held on everything inside a folder, and how many items lack it.
+
+        Counts every file and folder below `folder_path` in one query, hidden ones
+        included; the folder itself is not counted. "" is the root; the final "/" of
+        `folder_path` may be left out.
+
+        Raises:
+            ValueError: `folder_path` starts with "/".
+        """
+        kind = self._file_kind
+        mask = self._file_rules.mask_expression(default_mask=self._default_mask(kind))
+        lacking = (
+            self._rows_in_scope(kind)
+            .annotate(**{_MASK: mask})
+            .filter(_StoredPath.of_folder(folder_path).holds_q())
+            .exclude(self._holding(action))
+            .count()
+        )
+        return lacking == 0, lacking
+
+    @cached_property
+    def _file_kind(self) -> EntityPermissionKind:
+        return kind_for(_FILE_KIND_CODE)
+
+    @cached_property
+    def _file_rules(self) -> _RoleFileRules:
+        """The principal's own rules on files and folders, read once for this resolver."""
+        role = self._effective.role if self._effective.has_entity_rules else None
+        return _RoleFileRules(self._file_kind, role)
+
+    def _rows_in_scope(
+        self, kind: EntityPermissionKind, queryset: QuerySet | None = None
+    ) -> QuerySet:
+        rows = kind.model._default_manager.all() if queryset is None else queryset
+        return rows.filter(kind.org_scope_q(self._org_id))
+
     def _default_mask(self, kind: EntityPermissionKind) -> int:
         """The principal's actions on an item of the kind that no rule decides."""
         # Create is held for the whole resource type, so it stays next to the kind's
@@ -219,3 +303,8 @@ class EntityPermissionResolver:
     @staticmethod
     def _holds(mask: int, action: Permission) -> bool:
         return mask & int(action) == int(action)
+
+    @staticmethod
+    def _holding(action: Permission) -> Exact:
+        """The filter for rows whose `entity_permissions_mask` holds `action`."""
+        return Exact(F(_MASK).bitand(int(action)), int(action))

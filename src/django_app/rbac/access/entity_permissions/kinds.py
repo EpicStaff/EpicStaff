@@ -5,6 +5,7 @@ from django.apps import apps
 from django.db.models import IntegerField, Model, OuterRef, Q, QuerySet, Subquery, Value
 from django.db.models.functions import Coalesce
 
+from rbac.access.entity_permissions._file_rules import _RoleFileRules
 from rbac.access.entity_permissions.dependencies import ActionDependencies
 from rbac.models import Role
 from rbac.models.enums import Permission, ResourceType
@@ -104,4 +105,14 @@ class StorageEntityPermissionKind(EntityPermissionKind):
     that has one, else the role's default actions."""
 
     def with_actions(self, queryset: QuerySet, *, role: Role, default_mask: int) -> QuerySet:
-        raise NotImplementedError("File and folder rules are not resolved through the tree yet.")
+        # What a rule gives depends on the item: a folder rule may hold Create, a file
+        # never takes it. So the flat formula does not apply and `_RoleFileRules` decides.
+        # NOTE: the role's rules are read here on every call, one small query before the
+        # rows are, because this signature cannot carry the rules the resolver has already
+        # read for its path methods. Follow-up: let a kind hand out the rules of a role as
+        # an object the resolver keeps for the request; that needs a new public method
+        # on the kind, whose name is waiting for approval.
+        rules = _RoleFileRules(self, role)
+        return queryset.annotate(
+            entity_permissions_mask=rules.mask_expression(default_mask=default_mask)
+        )
