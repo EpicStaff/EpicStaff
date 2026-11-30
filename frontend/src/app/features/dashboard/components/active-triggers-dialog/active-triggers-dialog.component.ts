@@ -1,18 +1,12 @@
-import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { DIALOG_DATA } from '@angular/cdk/dialog';
 import { formatDate } from '@angular/common';
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
-import { MatTooltip } from '@angular/material/tooltip';
-import {
-    AppSvgIconComponent,
-    AppTableCellDirective,
-    AppTableColumnDef,
-    AppTableComponent,
-    TableRow,
-} from '@shared/components';
+import { AppTableCellDirective, AppTableColumnDef, AppTableComponent, TableRow } from '@shared/components';
 import { getRelativeTime } from '@shared/utils';
 
 import { DASHBOARD_TRIGGER_TYPES } from '../../constants/dashboard-trigger-types';
 import { DashboardActiveTrigger, DashboardLiveSession } from '../../models/dashboard-report.model';
+import { DashboardDialogComponent } from '../dashboard-dialog/dashboard-dialog.component';
 
 export interface ActiveTriggersDialogData {
     triggers: DashboardActiveTrigger[];
@@ -23,13 +17,12 @@ const WAITING = 'waiting';
 
 @Component({
     selector: 'app-active-triggers-dialog',
-    imports: [AppTableComponent, AppTableCellDirective, AppSvgIconComponent, MatTooltip],
+    imports: [AppTableComponent, AppTableCellDirective, DashboardDialogComponent],
     templateUrl: './active-triggers-dialog.component.html',
     styleUrls: ['./active-triggers-dialog.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ActiveTriggersDialogComponent {
-    private readonly dialogRef = inject(DialogRef);
     private readonly data = inject<ActiveTriggersDialogData>(DIALOG_DATA);
 
     protected readonly rows: TableRow[] = [
@@ -69,10 +62,6 @@ export class ActiveTriggersDialogComponent {
             filterItems: toFilterItems(this.rows, 'status'),
         },
     ];
-
-    protected close(): void {
-        this.dialogRef.close();
-    }
 }
 
 const TYPE_FILTER_ITEMS = [

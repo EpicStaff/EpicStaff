@@ -7,7 +7,18 @@
         Duration per flow
         <span class="flow-duration-card__count">{{ flows().length }}</span>
     </span>
-    <span class="flow-duration-card__hint">Bar = average · tick = p95</span>
+    <div class="flow-duration-card__head-right">
+        <span class="flow-duration-card__hint">Bar = average · tick = p95</span>
+        @if (flows().length > previewRows) {
+            <button
+                type="button"
+                class="flow-duration-card__view-all"
+                (click)="openAll()"
+            >
+                View all {{ flows().length }}
+            </button>
+        }
+    </div>
 </div>
 
 @if (flows().length) {
@@ -23,7 +34,7 @@
                 </tr>
             </thead>
             <tbody>
-                @for (flow of flows(); track flow.graph_id) {
+                @for (flow of previewFlows(); track flow.graph_id) {
                     <tr>
                         <td
                             class="flow-duration-card__name"
@@ -34,19 +45,11 @@
                         <td class="flow-duration-card__num">{{ flow.runs }}</td>
                         <td class="flow-duration-card__num">{{ flow.success_rate }}%</td>
                         <td>
-                            <div class="flow-duration-card__bar-cell">
-                                <div class="flow-duration-card__bar">
-                                    <span
-                                        class="flow-duration-card__avg"
-                                        [style.width.%]="(flow.avg_seconds / scale()) * 100"
-                                    ></span>
-                                    <span
-                                        class="flow-duration-card__p95"
-                                        [style.left.%]="(flow.p95_seconds / scale()) * 100"
-                                    ></span>
-                                </div>
-                                <span class="flow-duration-card__value">{{ formatDuration(flow.avg_seconds) }}</span>
-                            </div>
+                            <app-flow-duration-bar
+                                [avgSeconds]="flow.avg_seconds"
+                                [p95Seconds]="flow.p95_seconds"
+                                [scale]="scale()"
+                            />
                         </td>
                         <td class="flow-duration-card__num flow-duration-card__muted">
                             ≤ {{ formatDuration(flow.p95_seconds) }}

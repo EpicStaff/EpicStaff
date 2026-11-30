@@ -51,41 +51,12 @@
     text-overflow: ellipsis;
 }
 
-.flow-duration-card__bar-cell {
+.flow-duration-card__head-right {
     display: flex;
     align-items: center;
-    gap: 8px;
-    min-width: 160px;
+    gap: 16px;
 }
 
-.flow-duration-card__bar {
-    position: relative;
-    flex: 1;
-    height: 6px;
-    border-radius: 3px;
-    background: var(--color-table-border);
-}
-
-.flow-duration-card__avg {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    left: 0;
-    border-radius: 3px;
-    background: var(--accent-color);
-}
-
-.flow-duration-card__p95 {
-    position: absolute;
-    top: -3px;
-    width: 2px;
-    height: 12px;
-    margin-left: -1px;
-    border-radius: 1px;
-    background: var(--color-text-primary);
-}
-
-.flow-duration-card__value {
-    width: 56px;
-    text-align: right;
+.flow-duration-card__view-all {
+    @include dashboard-card.view-all;
 }
