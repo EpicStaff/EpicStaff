@@ -2,8 +2,8 @@ import pytest
 from rest_framework import status
 from rest_framework.test import APIClient
 
-from rbac.models import Organization, OrganizationUser, Role
-from rbac.models.enums import BuiltInRole
+from rbac.models import Organization, OrganizationUser, Role, RolePermission
+from rbac.models.enums import BuiltInRole, Permission
 
 
 # ---- shared fixtures ----
@@ -188,3 +188,26 @@ def test_permissions_me_org_admin(auth_client, org_admin_user, org_acme):
     assert "export" in body["permissions"]["flows"]
     # Org Admin holds organizations READ|UPDATE (rename/manage own org).
     assert body["permissions"]["organizations"] == ["read", "update"]
+
+
+@pytest.mark.django_db
+def test_me_endpoint_reports_allowed_actions(auth_client, django_user_model, org_acme):
+    """View on flows by default plus Edit on some flow: the interface must offer Edit."""
+    role = Role.objects.create(name="Support (permissions-me tests)", org=org_acme)
+    RolePermission.objects.create(
+        role=role,
+        resource_type="flows",
+        permissions=int(Permission.READ),
+        allowed_permissions=int(Permission.READ | Permission.UPDATE),
+    )
+    user = django_user_model.objects.create_user(
+        email="support-me@example.com", password="StrongPass123!"
+    )
+    OrganizationUser.objects.create(user=user, org=org_acme, role=role)
+
+    response = auth_client(user).get(
+        "/api/permissions/me/", HTTP_X_ORGANIZATION_ID=str(org_acme.id)
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    assert response.json()["permissions"]["flows"] == ["read", "update"]

@@ -5,6 +5,7 @@ from plugins.identity.service_account_authentication import PluginServiceAccount
 from rbac.access.principals import PinnedOrgPrincipal, acting_person, is_plugin_credential
 from rbac.authorship.policy import resolve_author
 from rbac.exceptions import OrgMembershipRequiredError
+from rbac.models.enums import Permission
 from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory
 
@@ -90,3 +91,16 @@ def test_the_principal_holds_the_declared_access_in_its_organization_only(princi
     assert permissions.to_action_codes()["agents"] == []
     with pytest.raises(OrgMembershipRequiredError):
         principal.resolve_effective_permissions(beta.pk)
+
+
+def test_plugin_principal_allowed_equals_declared(principal_request, acme):
+    _, principal = principal_request
+
+    permissions = principal.resolve_effective_permissions(acme.pk)
+
+    assert permissions.has_entity_rules is False
+    assert permissions.allowed_by_resource == permissions.by_resource
+    assert permissions.can("flows", Permission.UPDATE) is True
+    assert permissions.can_by_default("flows", Permission.UPDATE) is True
+    assert permissions.can("flows", Permission.DELETE) is False
+    assert permissions.can("agents", Permission.READ) is False

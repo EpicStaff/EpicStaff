@@ -14,7 +14,7 @@ from rbac.exceptions import (
     OrgDeactivatedError,
     OrgMembershipRequiredError,
 )
-from rbac.models import Organization, OrganizationUser, Role
+from rbac.models import Organization, OrganizationUser, Role, RolePermission
 from rbac.models.enums import BuiltInRole, Permission
 
 
@@ -81,6 +81,68 @@ def test_to_action_codes_non_superadmin_returns_per_resource_lists():
     assert result["agents"] == ["read"]
 
 
+# ---- Default Actions and the computed mask ----
+
+
+def test_type_gate_uses_allowed_permissions():
+    effective = EffectivePermissions(
+        is_superadmin=False,
+        role=None,
+        by_resource={"flows": int(Permission.READ)},
+        allowed_by_resource={"flows": int(Permission.READ | Permission.UPDATE)},
+    )
+
+    assert effective.can("flows", Permission.UPDATE) is True
+    assert effective.can_by_default("flows", Permission.UPDATE) is False
+    assert effective.can_by_default("flows", Permission.READ) is True
+    assert effective.can("flows", Permission.DELETE) is False
+    assert effective.default_mask("flows") == 2
+    assert effective.default_mask("agents") == 0
+
+
+def test_allowed_defaults_to_default_actions():
+    effective = EffectivePermissions(
+        is_superadmin=False, role=None, by_resource={"flows": int(Permission.READ)}
+    )
+
+    assert effective.allowed_by_resource == {"flows": 2}
+    assert effective.can("flows", Permission.READ) is True
+    assert effective.can("flows", Permission.UPDATE) is False
+
+
+def test_to_action_codes_reports_allowed_actions():
+    effective = EffectivePermissions(
+        is_superadmin=False,
+        role=None,
+        by_resource={"flows": int(Permission.READ)},
+        allowed_by_resource={"flows": int(Permission.READ | Permission.UPDATE)},
+    )
+
+    assert effective.to_action_codes()["flows"] == ["read", "update"]
+
+
+def test_superadmin_can_by_default_anything():
+    superadmin = EffectivePermissions(is_superadmin=True, role=None, by_resource={})
+
+    assert superadmin.can_by_default("flows", Permission.CREATE) is True
+
+
+@pytest.mark.parametrize(
+    ("is_superadmin", "role", "expected"),
+    [
+        (True, None, False),
+        (False, None, False),
+        (False, Role(name="Built-in", is_built_in=True), False),
+        (False, Role(name="Custom", is_built_in=False), True),
+    ],
+    ids=["superadmin", "no-role", "built-in-role", "custom-role"],
+)
+def test_only_a_custom_role_can_have_entity_rules(is_superadmin, role, expected):
+    effective = EffectivePermissions(is_superadmin=is_superadmin, role=role, by_resource={})
+
+    assert effective.has_entity_rules is expected
+
+
 # ---- DB fixtures for resolver tests ----
 
 
@@ -127,6 +189,23 @@ def member_user(db, django_user_model, org_acme, role_member):
 
 
 @pytest.fixture
+def custom_role_user(db, django_user_model, org_acme):
+    """A member whose custom role holds View on flows by default and Edit on some flow."""
+    role = Role.objects.create(name="Support (resolver tests)", org=org_acme, is_built_in=False)
+    RolePermission.objects.create(
+        role=role,
+        resource_type="flows",
+        permissions=int(Permission.READ),
+        allowed_permissions=int(Permission.READ | Permission.UPDATE),
+    )
+    user = django_user_model.objects.create_user(
+        email="support-resolver@example.com", password="StrongPass123!"
+    )
+    OrganizationUser.objects.create(user=user, org=org_acme, role=role)
+    return user
+
+
+@pytest.fixture
 def resolver():
     return PermissionResolver()
 
@@ -150,6 +229,49 @@ def test_resolver_org_admin_membership(resolver, org_admin_user, org_acme):
     assert effective.can("memberships", Permission.UPDATE) is True
     # Org Admin has no permissions on organizations resource per seed.
     assert effective.can("organizations", Permission.DELETE) is False
+
+
+@pytest.mark.django_db
+def test_resolver_keeps_default_actions_apart_from_the_computed_mask(
+    resolver, custom_role_user, org_acme
+):
+    effective = resolver.resolve(user=custom_role_user, org_id=org_acme.id)
+
+    assert effective.by_resource == {"flows": 2}
+    assert effective.allowed_by_resource == {"flows": 6}
+    assert effective.can("flows", Permission.UPDATE) is True
+    assert effective.can_by_default("flows", Permission.UPDATE) is False
+    assert effective.has_entity_rules is True
+
+
+@pytest.mark.django_db
+def test_resolver_never_gates_narrower_than_default_actions(resolver, custom_role_user, org_acme):
+    """A row whose computed mask was never written still passes the gate for its Default Actions."""
+    RolePermission.objects.filter(role__name="Support (resolver tests)").update(
+        allowed_permissions=0
+    )
+
+    effective = resolver.resolve(user=custom_role_user, org_id=org_acme.id)
+
+    assert effective.allowed_by_resource == {"flows": 2}
+    assert effective.can("flows", Permission.READ) is True
+
+
+@pytest.mark.django_db
+def test_resolver_query_count_unchanged(
+    resolver, custom_role_user, org_acme, django_assert_num_queries
+):
+    # The membership with its role, then the role's permission rows.
+    with django_assert_num_queries(2):
+        resolver.resolve(user=custom_role_user, org_id=org_acme.id)
+
+
+@pytest.mark.django_db
+def test_resolver_built_in_role_has_no_entity_rules(resolver, member_user, org_acme):
+    effective = resolver.resolve(user=member_user, org_id=org_acme.id)
+
+    assert effective.has_entity_rules is False
+    assert effective.allowed_by_resource == effective.by_resource
 
 
 @pytest.mark.django_db
