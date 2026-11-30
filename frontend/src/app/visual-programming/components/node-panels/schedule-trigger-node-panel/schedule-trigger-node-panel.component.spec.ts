@@ -1,12 +1,14 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { TestBed } from '@angular/core/testing';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActionCode, NodeType, ResourceCode } from '@shared/models';
+import { NEVER } from 'rxjs';
 
 import { GraphDto } from '../../../../features/flows/models/graph.model';
 import { FlowsApiService } from '../../../../features/flows/services/flows-api.service';
 import { ToastService } from '../../../../services/notifications';
 import { ScheduleTriggerNodeModel } from '../../../core/models/node.model';
+import { ScheduleIntervalUnit } from '../../../core/models/schedule-trigger.model';
 import { FlowService } from '../../../services/flow.service';
 import { NodeFactoryService } from '../../../services/node-factory.service';
 import { SavedFlowStateService } from '../../../services/saved-flow-state.service';
@@ -315,6 +317,219 @@ describe('ScheduleTriggerNodePanelComponent refresh from the backend', () => {
         expect(nodeDiff.scheduleNodes.toUpdate).toEqual([]);
         // What the flows page checks before saving for a user without Flows:Use.
         expect(hasTriggerNodeWrites(nodeDiff)).toBe(false);
+        fixture.destroy();
+    });
+});
+
+describe('ScheduleTriggerNodePanelComponent repeat interval limits', () => {
+    type Fixture = ComponentFixture<ScheduleTriggerNodePanelComponent>;
+
+    let toastError: ReturnType<typeof vi.fn>;
+
+    /** A new node by default; `saved` gives it a backendId, as a node loaded from the backend has. */
+    function open(
+        intervalEvery: number,
+        intervalUnit: ScheduleIntervalUnit,
+        { isActive = true, saved = false }: { isActive?: boolean; saved?: boolean } = {}
+    ): Fixture {
+        toastError = vi.fn();
+        TestBed.configureTestingModule({
+            providers: [
+                provideHttpClient(),
+                // The refresh of a saved node never answers: the panel keeps the node it was given.
+                { provide: FlowsApiService, useValue: { getScheduleTriggerNode: vi.fn(() => NEVER) } },
+                { provide: ToastService, useValue: { info: vi.fn(), error: toastError } },
+            ],
+        });
+        grantPermissions({ [ResourceCode.Flows]: FLOW_ACTIONS_WITH_USE });
+        const fixture = TestBed.createComponent(ScheduleTriggerNodePanelComponent);
+        fixture.componentRef.setInput('node', {
+            ...unsavedScheduleNode,
+            backendId: saved ? 7 : null,
+            data: { ...unsavedScheduleNode.data, intervalEvery, intervalUnit, isActive },
+        });
+        fixture.detectChanges();
+        return fixture;
+    }
+
+    function repeatEveryInput(fixture: Fixture): HTMLInputElement {
+        return fixture.nativeElement.querySelector('app-number-stepper input');
+    }
+
+    function stepperError(fixture: Fixture): string | null {
+        const error = fixture.nativeElement.querySelector('app-number-stepper .number-stepper__error');
+        return error ? error.textContent.trim() : null;
+    }
+
+    function type(fixture: Fixture, value: string): void {
+        const input = repeatEveryInput(fixture);
+        input.value = value;
+        input.dispatchEvent(new Event('input'));
+        fixture.detectChanges();
+    }
+
+    function decrease(fixture: Fixture): void {
+        // The step buttons show on hover.
+        fixture.nativeElement
+            .querySelector('app-number-stepper .number-stepper__control')
+            .dispatchEvent(new MouseEvent('mouseenter'));
+        fixture.detectChanges();
+        fixture.nativeElement.querySelector('app-number-stepper button[aria-label="Decrease"]').click();
+        fixture.detectChanges();
+    }
+
+    function pickUnit(fixture: Fixture, unitName: string): void {
+        fixture.nativeElement.querySelector('app-select[formcontrolname="repeat_unit"] .selector__btn').click();
+        fixture.detectChanges();
+        const option = Array.from(document.querySelectorAll<HTMLElement>('.selector__option')).find(
+            (element) => element.textContent!.trim() === unitName
+        )!;
+        option.click();
+        fixture.detectChanges();
+    }
+
+    function pickRunMode(fixture: Fixture, label: string): void {
+        const element = fixture.nativeElement as HTMLElement;
+        Array.from(element.querySelectorAll<HTMLButtonElement>('app-radio-button .segmented__option'))
+            .find((button) => button.textContent!.trim() === label)!
+            .click();
+        fixture.detectChanges();
+    }
+
+    function switchActive(fixture: Fixture): void {
+        fixture.nativeElement.querySelector('app-toggle-switch input').click();
+        fixture.detectChanges();
+    }
+
+    function blur(fixture: Fixture): void {
+        repeatEveryInput(fixture).dispatchEvent(new Event('blur'));
+        fixture.detectChanges();
+    }
+
+    // Typing past the limit stops at the most the backend schedules for that unit: once a year.
+    it.each<[ScheduleIntervalUnit, string, number]>([
+        ['seconds', '31536001', 31_536_000],
+        ['minutes', '525601', 525_600],
+        ['hours', '8761', 8_760],
+        ['days', '366', 365],
+        ['weeks', '53', 52],
+        ['months', '13', 12],
+    ])('caps "Repeat every" in %s: typing %s keeps %d', (unit, typed, expected) => {
+        const fixture = open(1, unit);
+
+        type(fixture, typed);
+
+        expect(fixture.componentInstance.form.get('repeat_every')!.value).toBe(expected);
+        expect(stepperError(fixture)).toBeNull();
+        expect(fixture.componentInstance.onSave()?.data.intervalEvery).toBe(expected);
+        fixture.destroy();
+    });
+
+    it('accepts a yearly run in months', () => {
+        const fixture = open(12, 'months');
+
+        expect(repeatEveryInput(fixture).value).toBe('12');
+        expect(stepperError(fixture)).toBeNull();
+        expect(fixture.componentInstance.captureForValidation()?.data.intervalEvery).toBe(12);
+        expect(toastError).not.toHaveBeenCalled();
+        fixture.destroy();
+    });
+
+    it('flags a stored 13 months with the maximum error and keeps the stored value', () => {
+        const fixture = open(13, 'months', { isActive: false, saved: true });
+
+        expect(stepperError(fixture)).toBe('Maximum value is 12');
+        expect(fixture.componentInstance.form.get('repeat_every')!.value).toBe(13);
+        fixture.destroy();
+    });
+
+    // The backend keeps an inactive node saved before the limit as it is, so it can be renamed or saved with its flow.
+    it('saves an untouched inactive 13-month node saved before the limit, and a rename of it, with no toast', () => {
+        const fixture = open(13, 'months', { isActive: false, saved: true });
+
+        expect(fixture.componentInstance.captureForValidation()?.data.intervalEvery).toBe(13);
+
+        fixture.componentInstance.form.get('node_name')!.setValue('Yearly report');
+
+        expect(fixture.componentInstance.onSave()).toMatchObject({
+            node_name: 'Yearly report',
+            data: { intervalEvery: 13, intervalUnit: 'months', isActive: false },
+        });
+        expect(toastError).not.toHaveBeenCalled();
+        fixture.destroy();
+    });
+
+    it('still saves that node after the run mode is switched away and back, as the interval stays the same', () => {
+        const fixture = open(13, 'months', { isActive: false, saved: true });
+
+        pickRunMode(fixture, 'Once');
+        pickRunMode(fixture, 'Repeat');
+
+        expect(fixture.componentInstance.captureForValidation()?.data.intervalEvery).toBe(13);
+        expect(toastError).not.toHaveBeenCalled();
+        fixture.destroy();
+    });
+
+    it.each<[string, boolean]>([
+        ['switched on', true],
+        ['never saved', false],
+    ])('blocks the flow save of a 13-month node %s and says why', (_case, saved) => {
+        const fixture = open(13, 'months', { isActive: false, saved });
+        if (saved) switchActive(fixture);
+
+        expect(fixture.componentInstance.onSave()).toBeNull();
+        expect(fixture.componentInstance.captureForValidation()).toBeNull();
+        expect(toastError).toHaveBeenCalledWith('Fix the highlighted fields in "Schedule #1" first.');
+        fixture.destroy();
+    });
+
+    it.each<[string, (fixture: Fixture) => void, number]>([
+        ['the decrease button', decrease, 12],
+        ['leaving the field', blur, 12],
+    ])('saves a 13-month node once %s brings it in range', (_case, bringInRange, expected) => {
+        const fixture = open(13, 'months');
+
+        bringInRange(fixture);
+
+        expect(repeatEveryInput(fixture).value).toBe(String(expected));
+        expect(stepperError(fixture)).toBeNull();
+        expect(fixture.componentInstance.captureForValidation()?.data.intervalEvery).toBe(expected);
+        expect(toastError).not.toHaveBeenCalled();
+        fixture.destroy();
+    });
+
+    // The minimum keeps its exemption: an untouched legacy value goes to the backend, an edited one is blocked.
+    it('saves an untouched 30-second node but blocks it once the interval is edited, saying why', () => {
+        const fixture = open(30, 'seconds');
+
+        expect(fixture.componentInstance.captureForValidation()?.data.intervalEvery).toBe(30);
+
+        type(fixture, '45');
+
+        expect(stepperError(fixture)).toBe('Minimum value is 60');
+        expect(fixture.componentInstance.onSave()).toBeNull();
+        expect(fixture.componentInstance.captureForValidation()).toBeNull();
+        expect(toastError).toHaveBeenCalledWith('Fix the highlighted fields in "Schedule #1" first.');
+        fixture.destroy();
+    });
+
+    it.each<[number, ScheduleIntervalUnit, string, ScheduleIntervalUnit, number]>([
+        [365, 'days', 'Weeks', 'weeks', 52],
+        [30, 'days', 'Months', 'months', 12],
+        [600_000, 'seconds', 'Minutes', 'minutes', 525_600],
+        [52, 'weeks', 'Days', 'days', 52],
+    ])('switching %d %s to %s (%s) keeps %d', (every, fromUnit, unitName, toUnit, expected) => {
+        const fixture = open(every, fromUnit);
+
+        pickUnit(fixture, unitName);
+
+        // The stepper groups thousands for display (525 600), so compare the digits.
+        expect(repeatEveryInput(fixture).value.replace(/\D/g, '')).toBe(String(expected));
+        expect(stepperError(fixture)).toBeNull();
+        expect(fixture.componentInstance.onSave()?.data).toMatchObject({
+            intervalEvery: expected,
+            intervalUnit: toUnit,
+        });
         fixture.destroy();
     });
 });
