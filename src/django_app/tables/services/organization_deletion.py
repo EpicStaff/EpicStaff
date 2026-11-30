@@ -388,6 +388,8 @@ class TablesOrganizationDeletion:
 
         targets["tasks"].delete()
         targets["template_agents"].delete()
+        # Each cascaded ConversationRecording also sends post_delete, whose receiver deletes
+        # its file after commit; `_purge_storage` has removed it already, which it tolerates.
         targets["realtime_agent_chats"].delete()
 
         # Transfer archives live outside the org's prefix, keyed by job: the job
