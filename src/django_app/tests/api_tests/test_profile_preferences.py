@@ -2,24 +2,25 @@
 
 import threading
 import time
+from pathlib import Path
 
+import ai_models
 import pytest
+from ai_models.domain.registry import ParameterRegistry
+from ai_models.models import LLMConfig
 from django.db import connection, transaction
-from rest_framework import serializers, status
+from rest_framework import status
 from rest_framework.test import APIClient
 
 from rbac.models import OrganizationUser
-from rbac.profile.preferences.sections import (
-    PREFERENCE_SECTIONS,
-    OrgKeyedIdField,
-    PreferenceSectionSerializer,
-)
+from rbac.profile.preferences.sections import AiPreferencesSerializer
 from rbac.profile.preferences.service import UserPreferencesService
 from src.shared.models import UserAction
-from tables.models import Graph
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 PROFILE_URL = "/api/profile/"
+
+PARAMETER_REGISTRY_PATH = Path(ai_models.__file__).parent / "data" / "parameter_registry.yaml"
 
 FLOW_EDITOR_DEFAULTS = {
     "arrow_colors": True,
@@ -29,6 +30,23 @@ FLOW_EDITOR_DEFAULTS = {
     "highlight_unused_nodes": False,
     "show_minimap": True,
     "on_open": "fit",
+}
+
+AI_DEFAULTS = {
+    "agent_llm_config_id": {},
+    "agent_fallback_llm_config_id": {},
+    "temperature": None,
+    "max_tokens": None,
+    "top_p": None,
+    "timeout": None,
+}
+
+AGENTS_DEFAULTS = {
+    "max_iter": None,
+    "max_execution_time": None,
+    "max_tool_calls": None,
+    "tool_timeout": None,
+    "max_retry_limit": None,
 }
 
 
@@ -41,17 +59,8 @@ def member_client(client_as, member_only):
     return client_as(member_only)
 
 
-class _OrgKeyedSectionSerializer(PreferenceSectionSerializer):
-    """A section holding an organization's object, as the AI and knowledge sections will."""
-
-    favorite_flow = OrgKeyedIdField(Graph)
-    label = serializers.CharField(required=False, default="none")
-
-
-@pytest.fixture
-def org_keyed_section(monkeypatch):
-    monkeypatch.setitem(PREFERENCE_SECTIONS, "org_keyed", _OrgKeyedSectionSerializer)
-    return "org_keyed"
+def _llm_config(org, name: str = "Mine") -> LLMConfig:
+    return LLMConfig.objects.create(custom_name=name, org=org)
 
 
 @pytest.fixture
@@ -71,6 +80,8 @@ def test_profile_returns_default_preferences(member_client):
     preferences = response.json()["preferences"]
     assert preferences["general"] == {"display_timezone": None, "default_timezone": None}
     assert preferences["flow_editor"] == FLOW_EDITOR_DEFAULTS
+    assert preferences["ai"] == AI_DEFAULTS
+    assert preferences["agents"] == AGENTS_DEFAULTS
 
 
 @pytest.mark.django_db
@@ -339,16 +350,16 @@ def _send_org_header(client, header: str | None) -> None:
     ids=["org-left", "org-deactivated", "malformed", "no-header"],
 )
 def test_stale_org_header_does_not_block_saving_what_needs_no_org(
-    request, member_client, member_only, org_keyed_section, header_fixture
+    request, member_client, member_only, header_fixture
 ):
     _send_org_header(member_client, request.getfixturevalue(header_fixture))
 
-    response = member_client.patch(section_url(org_keyed_section), {"label": "x"}, format="json")
+    response = member_client.patch(section_url("ai"), {"temperature": 0.5}, format="json")
 
     assert response.status_code == status.HTTP_200_OK
-    assert response.json() == {"favorite_flow": {}, "label": "x"}
+    assert response.json() == {**AI_DEFAULTS, "temperature": 0.5}
     member_only.refresh_from_db()
-    assert member_only.preferences == {org_keyed_section: {"label": "x"}}
+    assert member_only.preferences == {"ai": {"temperature": 0.5}}
 
 
 @pytest.mark.django_db
@@ -367,16 +378,15 @@ def test_org_keyed_write_without_a_usable_active_org_is_refused(
     member_client,
     member_only,
     acme,
-    org_keyed_section,
     header_fixture,
     expected_status,
     expected_code,
 ):
-    flow = Graph.objects.create(name="Mine", org=acme)
+    llm_config = _llm_config(acme)
     _send_org_header(member_client, request.getfixturevalue(header_fixture))
 
     response = member_client.patch(
-        section_url(org_keyed_section), {"favorite_flow": {str(acme.id): flow.pk}}, format="json"
+        section_url("ai"), {"agent_llm_config_id": {str(acme.id): llm_config.pk}}, format="json"
     )
 
     assert response.status_code == expected_status
@@ -389,29 +399,41 @@ def test_org_keyed_write_without_a_usable_active_org_is_refused(
 
 
 @pytest.mark.django_db
-def test_org_keyed_id_is_stored_under_the_active_org(
-    member_client, member_only, acme, org_keyed_section
+def test_org_keyed_id_is_saved_and_returned_under_its_orgs_key_in_any_org(
+    member_client, member_of_both, acme, beta
 ):
-    flow = Graph.objects.create(name="Mine", org=acme)
+    llm_config = _llm_config(acme)
     member_client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
 
     response = member_client.patch(
-        section_url(org_keyed_section), {"favorite_flow": {str(acme.id): flow.pk}}, format="json"
+        section_url("ai"), {"agent_llm_config_id": {str(acme.id): llm_config.pk}}, format="json"
     )
 
     assert response.status_code == status.HTTP_200_OK
-    assert response.json()["favorite_flow"] == {str(acme.id): flow.pk}
-    member_only.refresh_from_db()
-    assert member_only.preferences == {org_keyed_section: {"favorite_flow": {str(acme.id): flow.pk}}}
+    assert response.json()["agent_llm_config_id"] == {str(acme.id): llm_config.pk}
+    member_of_both.refresh_from_db()
+    assert member_of_both.preferences == {
+        "ai": {"agent_llm_config_id": {str(acme.id): llm_config.pk}}
+    }
+    # Working in beta, the acme choice is still returned under acme's key only, so
+    # beta's form has nothing to preselect.
+    member_client.credentials(HTTP_X_ORGANIZATION_ID=str(beta.id))
+    profile = member_client.get(PROFILE_URL)
+    assert profile.json()["preferences"]["ai"]["agent_llm_config_id"] == {
+        str(acme.id): llm_config.pk
+    }
 
 
 @pytest.mark.django_db
-def test_org_keyed_id_of_another_org_is_400(member_client, member_only, acme, beta, org_keyed_section):
-    beta_flow = Graph.objects.create(name="Theirs", org=beta)
+@pytest.mark.parametrize("key", ["agent_llm_config_id", "agent_fallback_llm_config_id"])
+def test_org_keyed_llm_config_from_other_org_is_400(member_client, member_only, acme, beta, key):
+    beta_llm_config = _llm_config(beta, "Theirs")
     member_client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
 
     response = member_client.patch(
-        section_url(org_keyed_section), {"favorite_flow": {str(acme.id): beta_flow.pk}}, format="json"
+        section_url("ai"),
+        {key: {str(acme.id): beta_llm_config.pk}},
+        format="json",
     )
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
@@ -420,57 +442,46 @@ def test_org_keyed_id_of_another_org_is_400(member_client, member_only, acme, be
 
 
 @pytest.mark.django_db
-def test_org_keyed_id_of_a_binned_object_is_400(member_client, acme, org_keyed_section):
-    flow = Graph.objects.create(name="Binned", org=acme)
-    flow.delete()
-    member_client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
-
-    response = member_client.patch(
-        section_url(org_keyed_section), {"favorite_flow": {str(acme.id): flow.pk}}, format="json"
-    )
-
-    assert response.status_code == status.HTTP_400_BAD_REQUEST
-
-
-@pytest.mark.django_db
 def test_org_keyed_write_keeps_other_orgs_entries_and_ignores_the_clients(
-    member_client, member_of_both, acme, beta, org_keyed_section
+    member_client, member_of_both, acme, beta
 ):
-    acme_flow = Graph.objects.create(name="Acme flow", org=acme)
-    beta_flow = Graph.objects.create(name="Beta flow", org=beta)
-    member_of_both.preferences = {org_keyed_section: {"favorite_flow": {str(beta.id): beta_flow.pk}}}
+    acme_llm_config = _llm_config(acme)
+    beta_llm_config = _llm_config(beta)
+    member_of_both.preferences = {
+        "ai": {"agent_llm_config_id": {str(beta.id): beta_llm_config.pk}}
+    }
     member_of_both.save(update_fields=["preferences"])
     member_client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
 
     response = member_client.patch(
-        section_url(org_keyed_section),
-        {"favorite_flow": {str(acme.id): acme_flow.pk, str(beta.id): 999999}},
+        section_url("ai"),
+        {"agent_llm_config_id": {str(acme.id): acme_llm_config.pk, str(beta.id): 999999}},
         format="json",
     )
 
     assert response.status_code == status.HTTP_200_OK
-    expected = {str(acme.id): acme_flow.pk, str(beta.id): beta_flow.pk}
-    assert response.json()["favorite_flow"] == expected
+    expected = {str(acme.id): acme_llm_config.pk, str(beta.id): beta_llm_config.pk}
+    assert response.json()["agent_llm_config_id"] == expected
     member_of_both.refresh_from_db()
-    assert member_of_both.preferences[org_keyed_section]["favorite_flow"] == expected
+    assert member_of_both.preferences["ai"]["agent_llm_config_id"] == expected
 
 
 @pytest.mark.django_db
 def test_org_keyed_null_entry_clears_only_the_active_org(
-    member_client, member_of_both, acme, beta, org_keyed_section
+    member_client, member_of_both, acme, beta
 ):
     stored = {str(acme.id): 1, str(beta.id): 2}
-    member_of_both.preferences = {org_keyed_section: {"favorite_flow": stored}}
+    member_of_both.preferences = {"ai": {"agent_llm_config_id": stored}}
     member_of_both.save(update_fields=["preferences"])
     member_client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
 
     response = member_client.patch(
-        section_url(org_keyed_section), {"favorite_flow": {str(acme.id): None}}, format="json"
+        section_url("ai"), {"agent_llm_config_id": {str(acme.id): None}}, format="json"
     )
 
     assert response.status_code == status.HTTP_200_OK
     member_of_both.refresh_from_db()
-    assert member_of_both.preferences[org_keyed_section]["favorite_flow"] == {str(beta.id): 2}
+    assert member_of_both.preferences["ai"]["agent_llm_config_id"] == {str(beta.id): 2}
 
 
 @pytest.mark.django_db
@@ -482,11 +493,11 @@ def test_org_keyed_null_entry_clears_only_the_active_org(
     ],
     ids=["list", "bool-id"],
 )
-def test_org_keyed_rejects_a_malformed_value(member_client, acme, org_keyed_section, make_value):
+def test_org_keyed_rejects_a_malformed_value(member_client, acme, make_value):
     member_client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
 
     response = member_client.patch(
-        section_url(org_keyed_section), {"favorite_flow": make_value(acme.id)}, format="json"
+        section_url("ai"), {"agent_llm_config_id": make_value(acme.id)}, format="json"
     )
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
@@ -494,18 +505,18 @@ def test_org_keyed_rejects_a_malformed_value(member_client, acme, org_keyed_sect
 
 @pytest.mark.django_db
 def test_org_keyed_entry_of_an_org_the_user_left_is_not_effective(
-    member_client, member_only, acme, beta, org_keyed_section
+    member_client, member_only, acme, beta
 ):
     member_only.preferences = {
-        org_keyed_section: {"favorite_flow": {str(acme.id): 1, str(beta.id): 2}}
+        "ai": {"agent_llm_config_id": {str(acme.id): 1, str(beta.id): 2}}
     }
     member_only.save(update_fields=["preferences"])
 
     response = member_client.get(PROFILE_URL)
 
-    assert response.json()["preferences"][org_keyed_section]["favorite_flow"] == {str(acme.id): 1}
+    assert response.json()["preferences"]["ai"]["agent_llm_config_id"] == {str(acme.id): 1}
     member_only.refresh_from_db()
-    assert member_only.preferences[org_keyed_section]["favorite_flow"] == {
+    assert member_only.preferences["ai"]["agent_llm_config_id"] == {
         str(acme.id): 1,
         str(beta.id): 2,
     }
@@ -513,27 +524,99 @@ def test_org_keyed_entry_of_an_org_the_user_left_is_not_effective(
 
 @pytest.mark.django_db
 def test_org_keyed_entry_of_a_deactivated_org_is_not_effective(
-    member_of_both, acme, beta, org_keyed_section
+    member_of_both, acme, beta
 ):
     stored = {str(acme.id): 1, str(beta.id): 2}
-    member_of_both.preferences = {org_keyed_section: {"favorite_flow": stored}}
+    member_of_both.preferences = {"ai": {"agent_llm_config_id": stored}}
     member_of_both.save(update_fields=["preferences"])
     beta.is_active = False
     beta.save(update_fields=["is_active"])
 
     effective = UserPreferencesService().effective(member_of_both)
 
-    assert effective[org_keyed_section]["favorite_flow"] == {str(acme.id): 1}
+    assert effective["ai"]["agent_llm_config_id"] == {str(acme.id): 1}
     member_of_both.refresh_from_db()
-    assert member_of_both.preferences[org_keyed_section]["favorite_flow"] == stored
+    assert member_of_both.preferences["ai"]["agent_llm_config_id"] == stored
 
 
 @pytest.mark.django_db
-def test_org_keyed_entries_stay_effective_for_a_superadmin(superadmin, acme, beta, org_keyed_section):
+def test_org_keyed_entries_stay_effective_for_a_superadmin(superadmin, acme, beta):
     stored = {str(acme.id): 1, str(beta.id): 2}
-    superadmin.preferences = {org_keyed_section: {"favorite_flow": stored}}
+    superadmin.preferences = {"ai": {"agent_llm_config_id": stored}}
     superadmin.save(update_fields=["preferences"])
 
     effective = UserPreferencesService().effective(superadmin)
 
-    assert effective[org_keyed_section]["favorite_flow"] == stored
+    assert effective["ai"]["agent_llm_config_id"] == stored
+
+
+# ---- The ai and agents sections ----
+
+
+# Each limit from both sides: the value just inside is saved, the one just outside is not.
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("section", "key", "value", "accepted"),
+    [
+        ("ai", "temperature", 0, True),
+        ("ai", "temperature", -0.01, False),
+        ("ai", "temperature", 2, True),
+        ("ai", "temperature", 2.01, False),
+        ("ai", "temperature", "nan", False),
+        # null is how "reset to default" clears a value.
+        ("ai", "temperature", None, True),
+        ("ai", "max_tokens", 500, True),
+        ("ai", "max_tokens", 499, False),
+        ("ai", "max_tokens", 2147483647, True),
+        ("ai", "max_tokens", 2147483648, False),
+        ("ai", "top_p", 0.01, True),
+        ("ai", "top_p", 0, False),
+        ("ai", "top_p", 1, True),
+        ("ai", "top_p", 1.01, False),
+        ("ai", "timeout", 1, True),
+        ("ai", "timeout", 0.99, False),
+        ("ai", "timeout", 600, True),
+        ("ai", "timeout", 600.01, False),
+        ("agents", "max_iter", 1, True),
+        ("agents", "max_iter", 0, False),
+        ("agents", "max_iter", 90, True),
+        ("agents", "max_iter", 91, False),
+        ("agents", "max_execution_time", 60, True),
+        ("agents", "max_execution_time", 59, False),
+        ("agents", "max_execution_time", 1800, True),
+        ("agents", "max_execution_time", 1801, False),
+        ("agents", "max_tool_calls", 1, True),
+        ("agents", "max_tool_calls", 0, False),
+        ("agents", "max_tool_calls", 300, True),
+        ("agents", "max_tool_calls", 301, False),
+        ("agents", "tool_timeout", 10, True),
+        ("agents", "tool_timeout", 9, False),
+        ("agents", "tool_timeout", 1800, True),
+        ("agents", "tool_timeout", 1801, False),
+        ("agents", "max_retry_limit", 0, True),
+        ("agents", "max_retry_limit", -1, False),
+        ("agents", "max_retry_limit", 10, True),
+        ("agents", "max_retry_limit", 11, False),
+        ("agents", "max_iter", None, True),
+    ],
+)
+def test_numeric_preference_limits(member_client, member_only, section, key, value, accepted):
+    response = member_client.patch(section_url(section), {key: value}, format="json")
+
+    member_only.refresh_from_db()
+    if accepted:
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()[key] == value
+        assert member_only.preferences == {section: {key: value}}
+    else:
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert member_only.preferences == {}
+
+
+@pytest.mark.parametrize("name", ["temperature", "max_tokens", "top_p"])
+def test_ai_ranges_match_the_parameter_registry(name):
+    registry = ParameterRegistry.load(PARAMETER_REGISTRY_PATH)
+    setting = registry.parameter(name)
+    field = AiPreferencesSerializer().fields[name]
+
+    assert (field.min_value, field.max_value) == (setting.minimum, setting.maximum)

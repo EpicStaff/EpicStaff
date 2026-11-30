@@ -16,8 +16,11 @@ from collections.abc import Mapping
 from functools import cache
 from zoneinfo import available_timezones
 
+from agents.models import AgentDefinition
+from ai_models.models import LLMConfig
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
+from tables.validators.finite_number_validator import validate_finite_number
 
 from rbac.models.org_scoped import OrgScopedModel
 from rbac.scoping.fields import org_visible_queryset
@@ -154,7 +157,72 @@ class FlowEditorPreferencesSerializer(PreferenceSectionSerializer):
     )
 
 
+def _optional_float(
+    *, min_value: float, max_value: float, help_text: str
+) -> serializers.FloatField:
+    return serializers.FloatField(
+        allow_null=True,
+        default=None,
+        min_value=min_value,
+        max_value=max_value,
+        # A NaN passes every range comparison, and DRF parses the string "nan".
+        validators=[validate_finite_number],
+        help_text=f"{help_text} Null uses the app default.",
+    )
+
+
+class AiPreferencesSerializer(PreferenceSectionSerializer):
+    """Values a new agent's LLM and a new LLM config open with.
+
+    The temperature, max_tokens and top_p ranges are those of the same settings in
+    `ai_models/data/parameter_registry.yaml`, before provider overrides. The timeout
+    range mirrors the LLM config dialog's timeout limits, because the registry does not
+    describe the config's own timeout.
+    """
+
+    agent_llm_config_id = OrgKeyedIdField(
+        LLMConfig, help_text="The LLM config a new agent opens with, per organization."
+    )
+    agent_fallback_llm_config_id = OrgKeyedIdField(
+        LLMConfig,
+        help_text="The fallback LLM config a new agent opens with, per organization.",
+    )
+    temperature = _optional_float(min_value=0.0, max_value=2.0, help_text="Temperature.")
+    max_tokens = serializers.IntegerField(
+        allow_null=True,
+        default=None,
+        min_value=500,
+        max_value=2_147_483_647,
+        help_text="Max tokens. Null uses the app default.",
+    )
+    top_p = _optional_float(min_value=0.01, max_value=1.0, help_text="Top P.")
+    timeout = _optional_float(min_value=1.0, max_value=600.0, help_text="Timeout in seconds.")
+
+
+def _agent_definition_limit(field_name: str) -> serializers.IntegerField:
+    """An optional int checked by the same validators as the agent field it prefills."""
+    model_field = AgentDefinition._meta.get_field(field_name)
+    return serializers.IntegerField(
+        allow_null=True,
+        default=None,
+        validators=list(model_field.validators),
+        help_text=f"{model_field.help_text} Null uses the app default.",
+    )
+
+
+class AgentsPreferencesSerializer(PreferenceSectionSerializer):
+    """Values a new agent opens with. Null uses the app default."""
+
+    max_iter = _agent_definition_limit("max_iter")
+    max_execution_time = _agent_definition_limit("max_execution_time")
+    max_tool_calls = _agent_definition_limit("max_tool_calls")
+    tool_timeout = _agent_definition_limit("tool_timeout")
+    max_retry_limit = _agent_definition_limit("max_retry_limit")
+
+
 PREFERENCE_SECTIONS: dict[str, type[PreferenceSectionSerializer]] = {
     "general": GeneralPreferencesSerializer,
     "flow_editor": FlowEditorPreferencesSerializer,
+    "ai": AiPreferencesSerializer,
+    "agents": AgentsPreferencesSerializer,
 }
