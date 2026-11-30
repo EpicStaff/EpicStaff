@@ -255,7 +255,7 @@ server {
         return 413 '{"status_code":413,"code":"archive_too_large","message":"The archive is larger than the import size limit."}';
     }
 
-    location ~ ^/(api|admin|ht|swagger)(/|$) {
+    location ~ ^/(api|admin|ht|swagger|rapidoc)(/|$) {
         proxy_pass http://backend_server;
         include /etc/nginx/conf.d/strip-underscore-forwarding-headers.snippet;
         include /etc/nginx/conf.d/strip-plugin-internal-headers.snippet;
