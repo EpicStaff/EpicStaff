@@ -133,14 +133,16 @@
                             <div class="section">
                                 <div class="section-header">
                                     Repeat every
-                                    <app-help-tooltip text="How often the flow should repeat." />
+                                    <app-help-tooltip
+                                        text="How often the flow should repeat, counted from the start date and time."
+                                    />
                                 </div>
                                 <div class="repeat-row">
                                     <app-diff-field-mark [diffField]="'interval_every'">
                                         <app-number-stepper
                                             formControlName="repeat_every"
                                             [min]="minRepeatEvery()"
-                                            [max]="999999"
+                                            [max]="maxRepeatEvery()"
                                             [integer]="true"
                                             [readonly]="isReadOnly()"
                                         />
