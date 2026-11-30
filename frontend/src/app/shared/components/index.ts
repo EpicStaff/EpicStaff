@@ -53,6 +53,7 @@ export * from './grouped-picker/grouped-picker.component';
 export * from './header';
 export * from './help-tooltip';
 export * from './hint-message/hint-message.component';
+export * from './issues-panel';
 export * from './json-editor/json-editor.component';
 export * from './json-editor/json-editor-form-field.component';
 export * from './key-value-list/key-value-list.component';

@@ -1,4 +1,18 @@
+// Holds the dialog alone; the issues panel hangs off the dialog's right edge via absolute positioning so opening
+// it does not grow this wrapper and the CDK overlay does not re-center the dialog. The wrapper fills the overlay
+// pane (the CDK sets its width/height), so `.dialog { height: 100% }` still spans the whole pane.
+.dialog-wrapper {
+    position: relative;
+    display: block;
+    width: 100%;
+    height: 100%;
+    max-width: 100%;
+    // The panel sits outside the dialog's box; the overlay pane must not clip it.
+    overflow: visible;
+}
+
 .dialog {
+    position: relative;
     height: 100%;
     display: flex;
     flex-direction: column;
@@ -12,6 +26,7 @@
         display: flex;
         align-items: center;
         justify-content: space-between;
+        gap: 0.5rem;
         padding: 1.25rem 1.5rem;
         border-bottom: 1px solid var(--color-divider-subtle);
 
@@ -21,6 +36,12 @@
             font-weight: var(--text-h3-weight);
             line-height: var(--text-h3-line-height);
         }
+    }
+
+    .header-actions {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
     }
 
     .error-banner {
@@ -34,4 +55,14 @@
         gap: 0.75rem;
         border-top: 1px solid var(--color-divider-subtle);
     }
+}
+
+// The issues panel hangs off the dialog's right edge. Absolute positioning against `.dialog-wrapper` (whose box
+// tracks the overlay pane) means opening the panel does not grow the wrapper, so the CDK overlay has nothing to
+// re-center against and the dialog stays put. `height: 100%` still tracks the dialog's height.
+.dialog-wrapper__panel {
+    position: absolute;
+    top: 0;
+    left: calc(100% + 12px);
+    height: 100%;
 }

@@ -1,0 +1,57 @@
+<div class="issues-panel">
+    <div class="issues-panel__header">
+        <app-svg-icon
+            class="issues-panel__header-icon"
+            icon="exclamation-circle"
+            size="16px"
+        />
+        <h2 class="issues-panel__heading">{{ headingText() }}</h2>
+        <app-icon-button
+            icon="x"
+            ariaLabel="Close issues"
+            size="2rem"
+            tooltip="Close"
+            (onClick)="onClose()"
+        />
+    </div>
+
+    <ul class="issues-panel__list">
+        @for (issue of issues(); track issue.id) {
+            <li
+                class="issues-panel__item"
+                [class.issues-panel__item--error]="issue.type === 'error'"
+                [class.issues-panel__item--warning]="issue.type === 'warning'"
+                [class.issues-panel__item--info]="issue.type === 'info'"
+                [attr.data-issue-id]="issue.id"
+            >
+                <app-svg-icon
+                    class="issues-panel__icon"
+                    [icon]="iconFor(issue.type)"
+                    size="12px"
+                />
+                <div class="issues-panel__body">
+                    @if (issue.label) {
+                        <div class="issues-panel__label">{{ issue.label }}</div>
+                    }
+                    <div class="issues-panel__title">{{ issue.title }}</div>
+                    @if (issue.message) {
+                        <div class="issues-panel__message">{{ issue.message }}</div>
+                    }
+                </div>
+                @if (issue.path) {
+                    <button
+                        type="button"
+                        class="issues-panel__go"
+                        [attr.aria-label]="'Go to ' + issue.title"
+                        (click)="onScrollTo(issue)"
+                    >
+                        <app-svg-icon
+                            icon="arrow-right"
+                            size="1.25rem"
+                        />
+                    </button>
+                }
+            </li>
+        }
+    </ul>
+</div>
