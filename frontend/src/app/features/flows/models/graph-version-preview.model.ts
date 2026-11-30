@@ -97,7 +97,14 @@ export type SnapshotGraphNote = SnapshotNodeOf<'GraphNote', GraphNote>;
 export interface SnapshotInlineSurface {
     instructions: string;
     tools: {
-        PythonCodeTool?: { python_tool_id: number | null; mode: ToolMode }[];
+        // A version saved before connections had a name, description and settings has none of them.
+        PythonCodeTool?: {
+            python_tool_id: number | null;
+            mode: ToolMode;
+            name?: string;
+            description?: string;
+            settings?: Record<string, unknown>;
+        }[];
         MCPTool?: { mcp_tool_id: number | null; mode: ToolMode }[];
     };
 }
