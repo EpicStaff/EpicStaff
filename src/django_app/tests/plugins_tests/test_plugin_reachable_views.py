@@ -10,7 +10,8 @@ A view is safe for a service account when one of these holds:
   body, `global_read_only` when it serves no organization's data and writes nothing.
 
 Gates are read per action from `get_permissions()`, so a gate a view adds in code counts, and a
-view is gated only when every action of the route is. A new view that fits none of them fails
+view is gated only when every action of the route is, by (a) or (b): one route may mix them, such
+as a list for the organization and a create for the system key alone. A new view that fits none of them fails
 this test until it is gated or listed.
 """
 
@@ -68,7 +69,7 @@ PLUGIN_REACHABLE_VIEWS: dict[str, tuple[str, str]] = {
     "tables.views.views.ProcessRagIndexingEstimateView": (RESOLVER_IN_CODE, "assert_org_permission on the knowledge source, fetched in the active organization; estimates only, writes nothing"),
     "tables.views.views.CancelRagIndexingView": (RESOLVER_IN_CODE, "assert_org_permission on the knowledge source, fetched in the active organization"),
     "tables.views.views.TelegramTriggerNodeAvailableFieldsView": (GLOBAL_READ_ONLY, "the fixed list of Telegram trigger fields"),
-    "tables.views.default_config.DefaultModelsAPIView": (RESOLVER_IN_CODE, "assert_org_permission in the active organization: llm_configs read for a plugin's read, update for every write"),
+    "ai_models.views.default_config.DefaultModelsAPIView": (RESOLVER_IN_CODE, "assert_org_permission in the active organization: llm_configs read for a plugin's read, update for every write"),
     "tables.views.recycle_bin_views.RecycleBinSettingsView": (GLOBAL_READ_ONLY, "the deployment's recycle-bin retention"),
     "tables.views.execution_timeout_limits_views.ExecutionTimeoutLimitsAPIView": (GLOBAL_READ_ONLY, "the deployment's execution timeout limits for Python code"),
     "tables.views.sse_views.RunSessionSSEViewSwagger": (GLOBAL_READ_ONLY, "a documentation stub that answers nothing"),
@@ -80,22 +81,20 @@ PLUGIN_REACHABLE_VIEWS: dict[str, tuple[str, str]] = {
     "tables.views.knowledge_views.search_config_views.NaiveRagSuggestParamsView": (RESOLVER_IN_CODE, "assert_org_permission on the knowledge source, fetched in the active organization"),
     "tables.views.knowledge_views.search_config_views.GraphRagSuggestParamsView": (RESOLVER_IN_CODE, "assert_org_permission on the knowledge source, fetched in the active organization"),
     "tables.views.transfer_job_views.TransferJobViewSet": (RESOLVER_IN_CODE, "a service account owns no job (empty queryset); a user lists, reads and removes only their own jobs in the active organization, and download re-checks the export's right on the job's organization"),
-    "tables.views.model_view_sets.ProviderReadWriteViewSet": (GLOBAL_READ_ONLY, "the deployment's provider catalog: a service account may read it, writes are SuperAdmin-only (SuperadminWriteMixin)"),
+    "ai_models.views.model_view_sets.ProviderReadWriteViewSet": (GLOBAL_READ_ONLY, "the deployment's provider catalog: a service account may read it, writes need a SuperAdmin session, never a key (SuperadminWriteMixin)"),
 }
 
 
-def _has_org_permission_gate(view) -> bool:
-    return getattr(view.view_class, "rbac_resource_type", None) is not None and all(
-        any(issubclass(permission, HasOrgPermission) for permission in permissions)
-        for permissions in view.permission_classes_by_action.values()
+def _is_action_gated(view, permissions) -> bool:
+    has_org_permission_gate = getattr(view.view_class, "rbac_resource_type", None) is not None and any(
+        issubclass(permission, HasOrgPermission) for permission in permissions
     )
+    refuses_plugin_credentials = any(issubclass(permission, REFUSING_GATES) for permission in permissions)
+    return has_org_permission_gate or refuses_plugin_credentials
 
 
-def _refuses_plugin_credentials(view) -> bool:
-    return all(
-        any(issubclass(permission, REFUSING_GATES) for permission in permissions)
-        for permissions in view.permission_classes_by_action.values()
-    )
+def _is_gated(view) -> bool:
+    return all(_is_action_gated(view, permissions) for permissions in view.permission_classes_by_action.values())
 
 
 def test_every_reachable_view_is_gated_or_listed():
@@ -103,9 +102,7 @@ def test_every_reachable_view_is_gated_or_listed():
         {
             f"{view.dotted_path} ({view.route})"
             for view in plugin_reachable_views()
-            if not _has_org_permission_gate(view)
-            and not _refuses_plugin_credentials(view)
-            and view.dotted_path not in PLUGIN_REACHABLE_VIEWS
+            if not _is_gated(view) and view.dotted_path not in PLUGIN_REACHABLE_VIEWS
         }
     )
 
@@ -122,7 +119,7 @@ def test_every_listed_view_is_reachable_and_needs_its_entry():
         path
         for path in PLUGIN_REACHABLE_VIEWS
         if path in routes_by_view
-        and all(_has_org_permission_gate(view) or _refuses_plugin_credentials(view) for view in routes_by_view[path])
+        and all(_is_gated(view) for view in routes_by_view[path])
     )
 
     assert stale == [], f"listed views a service account can no longer reach: {stale}"

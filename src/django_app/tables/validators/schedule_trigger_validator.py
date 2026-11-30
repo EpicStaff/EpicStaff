@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 
 from loguru import logger
 from rest_framework import serializers
+from src.shared.schedule.trigger_builder import max_every_for_unit
 
 from tables.exceptions import ScheduleTriggerValidationError
 from tables.models.graph_models import ScheduleTriggerNode
@@ -255,10 +256,20 @@ class ScheduleTriggerValidator:
             tz = zoneinfo.ZoneInfo("UTC")
         return dt.astimezone(tz).replace(tzinfo=None).isoformat()
 
-    def validate(self, attrs: dict) -> None:
+    def validate(self, attrs: dict, instance: ScheduleTriggerNode | None = None) -> None:
+        """Check a composed schedule state (see `compose_state`) against the domain rules.
+
+        Args:
+            attrs: The post-write schedule state.
+            instance: The stored node the state is written over; None on create. Lets an
+                inactive node keep an interval saved before `every` was bounded.
+
+        Raises:
+            ScheduleTriggerValidationError: The state breaks a rule.
+        """
         self._validate_timezone(attrs)
         self._validate_run_mode_once(attrs)
-        self._validate_run_mode_repeat(attrs)
+        self._validate_run_mode_repeat(attrs, instance)
         self._validate_end_type(attrs)
         self._validate_weekdays(attrs)
         self._validate_active_state(attrs)
@@ -297,15 +308,35 @@ class ScheduleTriggerValidator:
                 {"end_type": 'run_mode="once" implies end_type="never".'}
             )
 
-    @staticmethod
-    def _validate_run_mode_repeat(attrs: dict) -> None:
+    @classmethod
+    def _validate_run_mode_repeat(cls, attrs: dict, instance: ScheduleTriggerNode | None) -> None:
         if attrs.get("run_mode") != ScheduleTriggerNode.RunMode.REPEAT:
             return
         every = attrs.get("every")
         if every is None or every < 1:
             raise ScheduleTriggerValidationError({"every": 'Must be >= 1 for run_mode="repeat".'})
-        if attrs.get("unit") is None:
+        unit = attrs.get("unit")
+        if unit is None:
             raise ScheduleTriggerValidationError({"unit": 'Required for run_mode="repeat".'})
+        if not cls._interval_will_be_scheduled_or_changed(attrs, instance):
+            return
+        max_every = max_every_for_unit(unit)
+        if max_every is not None and every > max_every:
+            raise ScheduleTriggerValidationError(
+                {"every": f'Must be <= {max_every} for unit="{unit}".'}
+            )
+
+    @staticmethod
+    def _interval_will_be_scheduled_or_changed(
+        attrs: dict, instance: ScheduleTriggerNode | None
+    ) -> bool:
+        # Rows saved before `every` had an upper bound can hold one the scheduler
+        # cannot build. The bound applies once such a node would be scheduled or its
+        # interval changes, so it can still be renamed, moved or saved with its flow
+        # while inactive.
+        if attrs.get("is_active") or instance is None:
+            return True
+        return (attrs.get("every"), attrs.get("unit")) != (instance.every, instance.unit)
 
     def _validate_end_type(self, attrs: dict) -> None:
         end_type = attrs.get("end_type")

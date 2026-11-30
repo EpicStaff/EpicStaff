@@ -1,7 +1,8 @@
 from typing import Any, Literal
 
 from django.db import models, transaction
-from django.db.models import Avg, Count, Prefetch
+from django.db.models import Avg, Count, OuterRef, Prefetch, Subquery
+from django.db.models.functions import Coalesce
 from loguru import logger
 from rbac.authorship import record_last_edit, resolve_author
 from src.shared.enums.knowledge_new import RAGStrategy
@@ -10,7 +11,6 @@ from src.shared.models.search_config_suggestion import SuggestedCollectionMetric
 from tables.clients import KnowledgeClient
 from tables.clients.errors import (
     ClientBadGatewayError,
-    ClientError,
     ClientNotAvailableError,
     ClientTimeoutError,
 )
@@ -27,14 +27,13 @@ from tables.models.knowledge_models import GraphRag, GraphRagIndexConfig, NaiveR
 from tables.models.knowledge_models.naive_rag_models import (
     NaiveRagChunk,
     NaiveRagDocumentConfig,
+    NaiveRagEmbedding,
 )
 from tables.services.knowledge_services.graph_rag_service import GraphRagService
 from tables.services.knowledge_services.naive_rag_service import NaiveRagService
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from user_audit.context import mark_request_handled
 from user_audit.recorder import record_user_action
-
-_GRAPH_RAG_CLEANUP_TIMEOUT_SECONDS = 5.0
 
 
 class CollectionManagementService:
@@ -301,9 +300,7 @@ class CollectionManagementService:
 
         GraphRagIndexConfig.objects.filter(pk__in=index_config_ids).delete()
         if graph_rag_ids:
-            transaction.on_commit(
-                lambda: CollectionManagementService._delete_graph_rag_indexes(graph_rag_ids)
-            )
+            transaction.on_commit(lambda: GraphRagService.delete_indexes(graph_rag_ids))
 
         unreferenced_count = 0
         if content_ids:
@@ -329,25 +326,6 @@ class CollectionManagementService:
             "deleted_documents": document_count,
             "deleted_content": unreferenced_count,
         }
-
-    @staticmethod
-    def _delete_graph_rag_indexes(graph_rag_ids: list[int]) -> None:
-        """Drop the knowledge service's GraphRAG indexes of a purged collection.
-
-        Runs after the purge commits, so a failure can't bring the rows back;
-        it's logged, and the index stays behind on the knowledge service. The
-        purge response waits for these calls, hence the short timeout.
-        """
-        with KnowledgeClient(timeout=_GRAPH_RAG_CLEANUP_TIMEOUT_SECONDS) as client:
-            for graph_rag_id in graph_rag_ids:
-                try:
-                    client.delete(strategy=RAGStrategy.GRAPH, rag_id=graph_rag_id)
-                except ClientError as error:
-                    logger.warning(
-                        "Could not delete GraphRAG index {graph_rag_id} of a purged collection: {error}",
-                        graph_rag_id=graph_rag_id,
-                        error=error,
-                    )
 
     @staticmethod
     @transaction.atomic
@@ -483,6 +461,31 @@ class CollectionManagementService:
         return new_collection
 
     @staticmethod
+    def naive_rag_count_annotations() -> dict[str, Any]:
+        """Return the count annotations for a ``NaiveRag`` queryset.
+
+        Chunks and embeddings are counted in correlated subqueries, so the outer
+        query never joins both: that join would multiply their rows per document
+        config. ``all_objects`` makes the counts include soft-deleted (binned) rows.
+        """
+
+        def count_per_naive_rag(model: type[models.Model]) -> Coalesce:
+            per_rag = (
+                model.all_objects.filter(naive_rag_document_config__naive_rag=OuterRef("pk"))
+                .order_by()
+                .values("naive_rag_document_config__naive_rag")
+                .annotate(count=Count("pk"))
+                .values("count")
+            )
+            return Coalesce(Subquery(per_rag), 0)
+
+        return {
+            "document_configs_count": Count("naive_rag_configs", distinct=True),
+            "chunks_count": count_per_naive_rag(NaiveRagChunk),
+            "embeddings_count": count_per_naive_rag(NaiveRagEmbedding),
+        }
+
+    @staticmethod
     def rag_configurations_prefetch():
         """Prefetch chain for the full RAG summary; spread into
         ``queryset.prefetch_related(*...())``.
@@ -492,9 +495,7 @@ class CollectionManagementService:
         summary builder never loads those rows.
         """
         naive_rag_qs = NaiveRag.objects.select_related("embedder").annotate(
-            document_configs_count=Count("naive_rag_configs", distinct=True),
-            chunks_count=Count("naive_rag_configs__chunks", distinct=True),
-            embeddings_count=Count("naive_rag_configs__embeddings", distinct=True),
+            **CollectionManagementService.naive_rag_count_annotations()
         )
         graph_rag_qs = GraphRag.objects.select_related("embedder", "llm").annotate(
             documents_count=Count("graph_rag_documents")

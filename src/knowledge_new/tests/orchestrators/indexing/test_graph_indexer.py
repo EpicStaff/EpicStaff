@@ -11,6 +11,7 @@ from domain.enums import DocumentStatusEnum, IndexStatusEnum, SlotEnum
 from domain.errors import (
     DocumentNotFoundError,
     GraphRagConfigNotFoundError,
+    InvalidChunkingConfigError,
     RagNotFoundError,
     SecretDecryptError,
 )
@@ -35,15 +36,22 @@ def _make_config(
     output_storage=None,
     update_output_storage=None,
     vector_store=None,
+    chunk_size: int = 1200,
+    chunk_overlap: int = 100,
 ) -> types.SimpleNamespace:
-    """Build a fake GraphRagConfig-like object accepted by _get_config_under_uow."""
-    embedding_model = types.SimpleNamespace(api_key=None)
-    completion_model = types.SimpleNamespace(api_key=None, type="litellm")
+    """Build a fake GraphRagConfig-like object with real models, as the repository loads it."""
+    from graphrag_llm.config import ModelConfig
+
+    embedding_model = ModelConfig(
+        model_provider="openai", model="text-embedding-3-small", api_key="set-by-request"
+    )
+    completion_model = ModelConfig(model_provider="openai", model="gpt-4o", api_key="set-by-request")
     return types.SimpleNamespace(
         input_storage=input_storage,
         output_storage=output_storage,
         update_output_storage=update_output_storage,
         vector_store=vector_store,
+        chunking=types.SimpleNamespace(size=chunk_size, overlap=chunk_overlap),
         embedding_models={"default_embedding_model": embedding_model},
         completion_models={"default_completion_model": completion_model},
     )
@@ -361,9 +369,10 @@ async def test_cancellation_while_building_marks_rag_cancelled(monkeypatch):
 
     monkeypatch.setattr(graph_indexer, "build_index", cancelled_build_index)
 
-    await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER).execute(
-        _make_request(frozenset({7}))
-    )
+    with pytest.raises(asyncio.CancelledError):
+        await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER).execute(
+            _make_request(frozenset({7}))
+        )
 
     assert repo.rag_status_log == [IndexStatusEnum.PROCESSING, IndexStatusEnum.CANCELLED]
     assert repo.status_updates == []
@@ -514,7 +523,8 @@ async def test_full_reindex_cancelled_clears_target_and_keeps_slot(monkeypatch):
 
     monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
 
-    await GraphIndexOrchestrator(uow, CRYPTOGRAPHER).execute(request)
+    with pytest.raises(asyncio.CancelledError):
+        await GraphIndexOrchestrator(uow, CRYPTOGRAPHER).execute(request)
     assert rag.slot == SlotEnum.A
     assert rag.status == IndexStatusEnum.CANCELLED
     assert cleared_prefixes == ["graphrag/rag_1/b"]
@@ -559,10 +569,10 @@ async def test_first_index_touches_no_slot_storage(monkeypatch):
     assert cleared_prefixes == []
 
 
-async def test_extra_headers_injected_into_both_graphrag_models(monkeypatch):
+async def test_request_headers_connection_and_settings_reach_both_graphrag_models(monkeypatch):
     config = _make_config()
     config.embedding_models["default_embedding_model"].call_args = {}
-    config.completion_models["default_completion_model"].call_args = {"temperature": 0.1}
+    config.completion_models["default_completion_model"].call_args = {}
     repo = FakeGraphRagRepo(rag=_new_rag(), config=config, documents=[_text_document(7)])
     captured: dict = {}
 
@@ -576,17 +586,55 @@ async def test_extra_headers_injected_into_both_graphrag_models(monkeypatch):
         frozenset({7}),
         embedding_extra_headers={"X-Emb": sealed_marker("emb-resolved")},
         llm_extra_headers={"X-Llm": f"Bearer {sealed_marker('llm-resolved')}"},
+        embedding_connection={"api_base": "http://emb-gateway/v1"},
+        llm_connection={
+            "aws_region_name": "eu-west-1",
+            "aws_secret_access_key": sealed_marker("aws-secret"),
+        },
+        embedding_parameters={"task_type": "retrieval_document"},
+        llm_parameters={"temperature": 0.1, "stop": ["Observation:"]},
     )
     await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER).execute(request)
 
     sent = captured["config"]
-    assert sent.embedding_models["default_embedding_model"].call_args == {
-        "extra_headers": {"X-Emb": "emb-resolved"}
+    embedding_model = sent.embedding_models["default_embedding_model"]
+    completion_model = sent.completion_models["default_completion_model"]
+    assert embedding_model.api_base == "http://emb-gateway/v1"
+    assert embedding_model.call_args == {
+        "task_type": "RETRIEVAL_DOCUMENT",
+        "extra_headers": {"X-Emb": "emb-resolved"},
     }
-    assert sent.completion_models["default_completion_model"].call_args == {
+    assert completion_model.call_args == {
         "temperature": 0.1,
+        "aws_region_name": "eu-west-1",
+        "aws_secret_access_key": "aws-secret",
         "extra_headers": {"X-Llm": "Bearer llm-resolved"},
     }
+
+
+async def _cache_prefix_of_run(monkeypatch, **command_fields) -> str:
+    config = _make_config()
+    repo = FakeGraphRagRepo(rag=_new_rag(), config=config, documents=[_text_document(7)])
+
+    async def fake_build_index(**kwargs):
+        return [_result("extract_graph")]
+
+    monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
+    await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER).execute(
+        _make_request(frozenset({7}), **command_fields)
+    )
+    return config.cache.storage.prefix
+
+
+async def test_the_run_names_its_cache_by_the_settings_it_runs_with(monkeypatch):
+    cooler = await _cache_prefix_of_run(monkeypatch, llm_parameters={"temperature": 0.1})
+    warmer = await _cache_prefix_of_run(monkeypatch, llm_parameters={"temperature": 0.9})
+    other_key = await _cache_prefix_of_run(
+        monkeypatch, llm_parameters={"temperature": 0.1}, llm_api_key=seal("sk-rotated")
+    )
+
+    assert cooler != warmer
+    assert other_key == cooler
 
 
 async def test_absent_llm_api_key_reaches_the_completion_model_as_none(monkeypatch):
@@ -620,8 +668,18 @@ async def test_absent_llm_api_key_reaches_the_completion_model_as_none(monkeypat
             "llm_extra_headers",
             {"llm_extra_headers": {"X-Key": "epicstaff_secret(sk-never-sealed)"}},
         ),
+        (
+            "llm_connection",
+            {"llm_connection": {"aws_secret_access_key": "epicstaff_secret(sk-never-sealed)"}},
+        ),
     ],
-    ids=["embedding-api-key", "llm-api-key", "embedding-header-marker", "llm-header-marker"],
+    ids=[
+        "embedding-api-key",
+        "llm-api-key",
+        "embedding-header-marker",
+        "llm-header-marker",
+        "llm-connection-marker",
+    ],
 )
 async def test_secret_that_cannot_be_decrypted_fails_the_rag_without_its_value(
     monkeypatch, field, command_fields
@@ -656,6 +714,7 @@ def _metered_config() -> types.SimpleNamespace:
         output_storage=None,
         update_output_storage=None,
         vector_store=None,
+        chunking=types.SimpleNamespace(size=1200, overlap=100),
         embedding_models={
             "default_embedding_model": ModelConfig(
                 model_provider="openai",
@@ -849,3 +908,51 @@ async def test_build_index_never_enables_graphrag_verbose_logging(monkeypatch):
     await GraphIndexOrchestrator(uow, CRYPTOGRAPHER).execute(request)
 
     assert captured.get("verbose", False) is False
+
+
+@pytest.mark.parametrize(
+    ("chunk_size", "chunk_overlap"),
+    [(5001, 5000), (10001, 0), (1000, 501)],
+    ids=["one-token-step", "size-above-maximum", "overlap-just-over-half"],
+)
+async def test_chunking_outside_the_limits_fails_the_rag_before_any_llm_call(
+    monkeypatch, chunk_size, chunk_overlap
+):
+    rag = _new_rag()
+    config = _make_config(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
+    repo = FakeGraphRagRepo(rag=rag, config=config, documents=[_text_document(7)])
+    build_index_called = []
+
+    async def fake_build_index(**kwargs):
+        build_index_called.append(True)
+        return []
+
+    monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
+
+    with pytest.raises(InvalidChunkingConfigError):
+        await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER).execute(
+            _make_request(frozenset({7}))
+        )
+
+    assert build_index_called == []
+    assert repo.rag_status_log == [IndexStatusEnum.FAILED]
+    assert repo.status_updates == []
+
+
+async def test_chunking_at_the_limits_is_indexed(monkeypatch):
+    repo = FakeGraphRagRepo(
+        rag=_new_rag(),
+        config=_make_config(chunk_size=10000, chunk_overlap=5000),
+        documents=[_text_document(7)],
+    )
+
+    async def fake_build_index(**kwargs):
+        return [_result("extract_graph")]
+
+    monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
+
+    await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER).execute(
+        _make_request(frozenset({7}))
+    )
+
+    assert repo.status_updates == [(frozenset({7}), DocumentStatusEnum.COMPLETED)]

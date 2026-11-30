@@ -1135,3 +1135,109 @@ async def test_deactivate_after_a_once_mode_run_is_published_once_not_repeated(
     _, after_run = _split_at_phase_markers(await _drain_actions(schedule_channel_subscription))
     assert 57 in _missed_node_ids(after_run)
     assert all(action["node_id"] != 47 for action in after_run)
+
+
+def _repeat_node_with(node_id: int, **overrides) -> ScheduleTriggerNodePayload:
+    return _repeat_node(node_id).model_copy(update=overrides)
+
+
+# Configurations stored before the API bounded them; APScheduler refuses to build a
+# trigger for each of them, or the shared builder refuses them first.
+UNBUILDABLE_CONFIGURATIONS = [
+    pytest.param({"every": 1_000_000_000, "unit": "days"}, id="days-beyond-timedelta-range"),
+    pytest.param({"every": 53, "unit": "weeks"}, id="weeks-beyond-one-year"),
+    pytest.param({"every": 13, "unit": "months"}, id="months-beyond-one-year"),
+    pytest.param(
+        {"every": 1, "unit": "days", "weekdays": ["someday"]}, id="weekday-apscheduler-refuses"
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("configuration", UNBUILDABLE_CONFIGURATIONS)
+async def test_initial_load_skips_node_whose_trigger_cannot_be_built(
+    redis_service, no_retry_delays, configuration
+):
+    service = ScheduleService(redis_service=redis_service)
+    service.repository = FakeScheduleRepository(
+        [_repeat_node(1), _repeat_node_with(2, **configuration), _repeat_node(3)]
+    )
+
+    await asyncio.wait_for(service.load_schedules_from_django(), timeout=2)
+
+    assert set(_scheduled_nodes(service)) == {1, 3}
+    assert service.repository.calls == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("configuration", UNBUILDABLE_CONFIGURATIONS)
+async def test_live_update_with_unbuildable_trigger_keeps_listener_applying_updates(
+    redis_service, no_retry_delays, configuration
+):
+    service = ScheduleService(redis_service=redis_service)
+    service.repository = FakeScheduleRepository([])
+
+    await service.start()
+    try:
+        await _wait_until_subscribed(redis_service.aioredis_client)
+        await redis_service.aioredis_client.publish(
+            settings.SCHEDULE_CHANNEL,
+            _node_update_message("update", _repeat_node_with(2, **configuration)),
+        )
+        await redis_service.aioredis_client.publish(
+            settings.SCHEDULE_CHANNEL, _node_update_message("update", _repeat_node(3))
+        )
+        await _wait_until(lambda: 3 in _scheduled_nodes(service))
+
+        assert 2 not in _scheduled_nodes(service)
+        # The bad message must not have broken the subscription: no reconcile ran.
+        assert service.repository.calls == 1
+    finally:
+        await _stop_listener_and_scheduler(service)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("configuration", UNBUILDABLE_CONFIGURATIONS)
+async def test_reconcile_skips_node_whose_trigger_cannot_be_built(
+    schedule_service, configuration
+):
+    schedule_service.repository = FakeScheduleRepository(
+        [_repeat_node_with(1, **configuration), _repeat_node(2)]
+    )
+
+    await schedule_service.reconcile_schedules_with_db()
+
+    assert set(_scheduled_nodes(schedule_service)) == {2}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("configuration", UNBUILDABLE_CONFIGURATIONS)
+async def test_update_to_unbuildable_configuration_removes_the_previous_job(
+    schedule_service, schedule_channel_subscription, configuration
+):
+    await schedule_service.add_schedule(_repeat_node(1))
+
+    await schedule_service.add_schedule(_repeat_node_with(1, **configuration))
+
+    assert _scheduled_nodes(schedule_service) == {}
+    # The node is still active in Django; Manager only stops firing it.
+    assert await _published_actions(schedule_channel_subscription) == []
+
+
+@pytest.mark.asyncio
+async def test_every_n_weeks_job_first_runs_on_the_grid_counted_from_the_start(schedule_service):
+    # Wednesday 2030-11-27 09:00 Kyiv: the Monday of that week has passed, so the first run
+    # is two weeks on, 2030-12-09, not 2030-12-02 (an odd ISO week number).
+    node = _repeat_node_with(
+        1,
+        timezone="Europe/Kyiv",
+        start_date_time=datetime(2030, 11, 27, 7, 0, tzinfo=UTC),
+        every=2,
+        unit="weeks",
+        weekdays=["mon"],
+    )
+
+    await schedule_service.add_schedule(node)
+
+    job = schedule_service.scheduler.get_job("schedule_1")
+    assert job.next_run_time == datetime(2030, 12, 9, 7, 0, tzinfo=UTC)

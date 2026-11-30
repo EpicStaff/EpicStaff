@@ -28,6 +28,19 @@ _HEAD_FILE_CONFIG = Config(
     connect_timeout=2, read_timeout=5, retries={"mode": "standard", "total_max_attempts": 1}
 )
 
+# One short attempt per request, for a caller that must not stall on a storage outage (the
+# organization delete purges storage under FOR UPDATE on every organization row). Storage
+# sits on the local network, so 2 s to connect already means it is down. One ListObjectsV2
+# page or one DeleteObjects call covers at most 1000 keys, which a healthy store answers in
+# a second or two; 15 s without a byte leaves room for a loaded disk. read_timeout is
+# botocore's per-socket-read inactivity timeout, not a deadline for the request: a store
+# that accepts the connection and never answers is cut off after 15 s, but one that keeps
+# trickling bytes can stretch a single request past it. No retries: the caller fails and
+# the admin repeats the delete, rather than the locks waiting out botocore's backoff.
+_FAIL_FAST_CONFIG = Config(
+    connect_timeout=2, read_timeout=15, retries={"mode": "standard", "total_max_attempts": 1}
+)
+
 # S3 DeleteObjects accepts at most this many keys per request.
 _DELETE_OBJECTS_BATCH = 1000
 
@@ -79,7 +92,15 @@ class S3StorageBackend(AbstractStorageBackend):
         endpoint_url: str | None = None,
         *,
         part_size: int,
+        fail_fast: bool = False,
     ):
+        """Create the S3 clients.
+
+        Args:
+            fail_fast: Make every call except `head_file` one short attempt with no
+                retries (`_FAIL_FAST_CONFIG`) instead of the long, retried defaults
+                tuned for uploads. For callers that must not stall on a storage outage.
+        """
         self.bucket_name = bucket_name
         self.organization_prefix = organization_prefix
         self._part_size = part_size
@@ -94,7 +115,9 @@ class S3StorageBackend(AbstractStorageBackend):
             )
 
         self.client = make_client(
-            Config(
+            _FAIL_FAST_CONFIG
+            if fail_fast
+            else Config(
                 connect_timeout=10,
                 read_timeout=300,
                 # Every upload slot may run a full archive PUT pool plus one streamed member.

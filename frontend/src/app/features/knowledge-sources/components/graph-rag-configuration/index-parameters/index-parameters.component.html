@@ -72,7 +72,7 @@
             <label>Chunk Overlap</label>
             <app-help-tooltip
                 class="icon"
-                text="The number of characters or tokens that overlap between chunks. Helps maintain context between chunks. Must be smaller than chunk size."
+                text="The number of characters or tokens that overlap between chunks. Helps maintain context between chunks. Must be at most half of the chunk size."
                 position="right"
             />
         </div>
@@ -106,12 +106,7 @@
         @if (readonly()) {
             <div class="control control--readonly readonly-chips">
                 @for (item of getControl('entity_types')?.value ?? []; track $index) {
-                    <span class="readonly-chip"
-                        >{{ item }}
-                        @if (!$last) {
-                            <span>,</span>
-                        }
-                    </span>
+                    <span class="readonly-chip">{{ item }}</span>
                 }
             </div>
         } @else {

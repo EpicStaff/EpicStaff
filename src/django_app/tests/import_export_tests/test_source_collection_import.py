@@ -25,7 +25,7 @@ from tables.import_export.registry import entity_registry
 from tables.import_export.services.export_service import ExportService
 from tables.import_export.services.import_service import ImportService
 from tables.import_export.strategies import source_collection as strategy_module
-from tables.models import EmbeddingConfig, LLMConfig
+from ai_models.models import EmbeddingConfig, LLMConfig
 from tables.models.knowledge_models import (
     GraphRag,
     GraphRagDocument,
@@ -127,6 +127,7 @@ def _naive_collection(collection, embedding_config):
         chunk_size=400,
         indexed_chunk_size=400,
         indexed_chunk_strategy="token",
+        indexed_chunk_overlap=150,
     )
     make_chunk(indexed, 1, "second", None)
     make_chunk(indexed, 0, "first", [0.25, -1.0, 2.5])
