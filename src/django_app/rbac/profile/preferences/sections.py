@@ -17,9 +17,22 @@ from functools import cache
 from zoneinfo import available_timezones
 
 from agents.models import AgentDefinition
-from ai_models.models import LLMConfig
+from ai_models.models import EmbeddingConfig, LLMConfig
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
+from tables.constants.knowledge_constants import (
+    DEFAULT_CHUNK_OVERLAP,
+    DEFAULT_CHUNK_SIZE,
+    MAX_CHUNK_OVERLAP,
+    MAX_CHUNK_SIZE,
+    MIN_CHUNK_OVERLAP,
+    MIN_CHUNK_SIZE,
+    SEARCH_LIMIT_MAX,
+    SEARCH_LIMIT_MIN,
+    SIMILARITY_THRESHOLD_MAX,
+    SIMILARITY_THRESHOLD_MIN,
+    UNIVERSAL_STRATEGIES,
+)
 from tables.validators.finite_number_validator import validate_finite_number
 
 from rbac.models.org_scoped import OrgScopedModel
@@ -220,9 +233,79 @@ class AgentsPreferencesSerializer(PreferenceSectionSerializer):
     max_retry_limit = _agent_definition_limit("max_retry_limit")
 
 
+def _optional_int(*, min_value: int, max_value: int, help_text: str) -> serializers.IntegerField:
+    return serializers.IntegerField(
+        allow_null=True,
+        default=None,
+        min_value=min_value,
+        max_value=max_value,
+        help_text=f"{help_text} Null uses the app default.",
+    )
+
+
+class KnowledgePreferencesSerializer(PreferenceSectionSerializer):
+    """Values a new knowledge collection's naive RAG and search settings open with.
+
+    The ranges are those the naive RAG document configs and search configs accept. A
+    change of the chunk size or overlap must leave the overlap below the size, compared
+    as they will be used: a key the request leaves out keeps its stored value, and null
+    stands for the app default.
+    """
+
+    chunk_strategy = serializers.ChoiceField(
+        choices=sorted(UNIVERSAL_STRATEGIES),
+        allow_null=True,
+        default=None,
+        help_text="Chunking strategy of new document configs. Null uses the app default.",
+    )
+    chunk_size = _optional_int(
+        min_value=MIN_CHUNK_SIZE, max_value=MAX_CHUNK_SIZE, help_text="Chunk size."
+    )
+    chunk_overlap = _optional_int(
+        min_value=MIN_CHUNK_OVERLAP, max_value=MAX_CHUNK_OVERLAP, help_text="Chunk overlap."
+    )
+    search_limit = _optional_int(
+        min_value=SEARCH_LIMIT_MIN,
+        max_value=SEARCH_LIMIT_MAX,
+        help_text="Number of chunks a search returns.",
+    )
+    similarity_threshold = _optional_float(
+        min_value=SIMILARITY_THRESHOLD_MIN,
+        max_value=SIMILARITY_THRESHOLD_MAX,
+        help_text="Similarity threshold of a search.",
+    )
+    embedder_id = OrgKeyedIdField(
+        EmbeddingConfig, help_text="The embedder a new naive RAG opens with, per organization."
+    )
+
+    def validate(self, attrs):
+        if "chunk_size" not in attrs and "chunk_overlap" not in attrs:
+            return attrs
+        chunk_size = self._effective_value(attrs, "chunk_size", DEFAULT_CHUNK_SIZE)
+        chunk_overlap = self._effective_value(attrs, "chunk_overlap", DEFAULT_CHUNK_OVERLAP)
+        if chunk_overlap < chunk_size:
+            return attrs
+        # The error goes on the key the request changes, the overlap when it changes both.
+        if "chunk_overlap" in attrs:
+            raise serializers.ValidationError(
+                {"chunk_overlap": [f"Must be less than the chunk size ({chunk_size})."]}
+            )
+        raise serializers.ValidationError(
+            {"chunk_size": [f"Must be greater than the chunk overlap ({chunk_overlap})."]}
+        )
+
+    def _effective_value(self, attrs: dict, name: str, app_default: int) -> int:
+        if name in attrs:
+            value = attrs[name]
+        else:
+            value = self.context.get("stored_section", {}).get(name)
+        return app_default if value is None else value
+
+
 PREFERENCE_SECTIONS: dict[str, type[PreferenceSectionSerializer]] = {
     "general": GeneralPreferencesSerializer,
     "flow_editor": FlowEditorPreferencesSerializer,
     "ai": AiPreferencesSerializer,
     "agents": AgentsPreferencesSerializer,
+    "knowledge": KnowledgePreferencesSerializer,
 }

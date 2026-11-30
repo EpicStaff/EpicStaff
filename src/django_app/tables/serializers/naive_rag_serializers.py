@@ -1,5 +1,8 @@
 from rest_framework import serializers
 from tables.constants.knowledge_constants import (
+    DEFAULT_CHUNK_OVERLAP,
+    DEFAULT_CHUNK_SIZE,
+    DEFAULT_CHUNK_STRATEGY,
     MAX_CHUNK_OVERLAP,
     MAX_CHUNK_SIZE,
     MIN_CHUNK_OVERLAP,
@@ -8,6 +11,7 @@ from tables.constants.knowledge_constants import (
     SEARCH_LIMIT_MIN,
     SIMILARITY_THRESHOLD_MAX,
     SIMILARITY_THRESHOLD_MIN,
+    UNIVERSAL_STRATEGIES,
 )
 from tables.models.knowledge_models import (
     NaiveRag,
@@ -51,9 +55,50 @@ class NaiveRagSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-class NaiveRagCreateUpdateSerializer(serializers.Serializer):
+def _validate_overlap_below_size(attrs: dict) -> dict:
+    if attrs["chunk_overlap"] >= attrs["chunk_size"]:
+        raise serializers.ValidationError(
+            {"chunk_overlap": ["'chunk_overlap' must be less than 'chunk_size'"]}
+        )
+    return attrs
+
+
+class ChunkDefaultsSerializer(serializers.Serializer):
+    """Chunk settings of the document configs a request creates.
+
+    Only strategies every file type allows are accepted, so no document is left without
+    a config. A missing field takes the app default.
+    """
+
+    chunk_strategy = serializers.ChoiceField(
+        choices=sorted(UNIVERSAL_STRATEGIES),
+        default=DEFAULT_CHUNK_STRATEGY,
+        help_text="Chunking strategy of the new document configs.",
+    )
+    chunk_size = serializers.IntegerField(
+        min_value=MIN_CHUNK_SIZE,
+        max_value=MAX_CHUNK_SIZE,
+        default=DEFAULT_CHUNK_SIZE,
+        help_text="Chunk size of the new document configs.",
+    )
+    chunk_overlap = serializers.IntegerField(
+        min_value=MIN_CHUNK_OVERLAP,
+        max_value=MAX_CHUNK_OVERLAP,
+        default=DEFAULT_CHUNK_OVERLAP,
+        help_text="Chunk overlap of the new document configs; less than the chunk size.",
+    )
+
+    def validate(self, attrs):
+        return _validate_overlap_below_size(attrs)
+
+
+class NaiveRagCreateUpdateSerializer(ChunkDefaultsSerializer):
     """
     Serializer for creating/updating NaiveRag.
+
+    The chunk settings apply only when the request creates the RAG; switching the
+    embedder of an existing RAG keeps its document configs as they are. They are
+    validated either way: whether the RAG exists is the service's to find out.
     """
 
     embedder_id = serializers.IntegerField(required=True, help_text="ID of the embedder to use")
@@ -510,10 +555,4 @@ class ChunkingConfigSerializer(serializers.Serializer):
     additional_params = serializers.JSONField(default=dict)
 
     def validate(self, attrs):
-        chunk_size = attrs["chunk_size"]
-        chunk_overlap = attrs["chunk_overlap"]
-        if chunk_overlap >= chunk_size:
-            raise serializers.ValidationError(
-                {"chunk_overlap": ["'chunk_overlap' must be less then 'chunk_size'"]}
-            )
-        return attrs
+        return _validate_overlap_below_size(attrs)

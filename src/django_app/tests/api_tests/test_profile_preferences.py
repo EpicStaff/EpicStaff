@@ -7,7 +7,7 @@ from pathlib import Path
 import ai_models
 import pytest
 from ai_models.domain.registry import ParameterRegistry
-from ai_models.models import LLMConfig
+from ai_models.models import EmbeddingConfig, LLMConfig
 from django.db import connection, transaction
 from rest_framework import status
 from rest_framework.test import APIClient
@@ -49,6 +49,15 @@ AGENTS_DEFAULTS = {
     "max_retry_limit": None,
 }
 
+KNOWLEDGE_DEFAULTS = {
+    "chunk_strategy": None,
+    "chunk_size": None,
+    "chunk_overlap": None,
+    "search_limit": None,
+    "similarity_threshold": None,
+    "embedder_id": {},
+}
+
 
 def section_url(section: str) -> str:
     return f"/api/profile/preferences/{section}/"
@@ -61,6 +70,10 @@ def member_client(client_as, member_only):
 
 def _llm_config(org, name: str = "Mine") -> LLMConfig:
     return LLMConfig.objects.create(custom_name=name, org=org)
+
+
+def _embedding_config(org, name: str = "Mine") -> EmbeddingConfig:
+    return EmbeddingConfig.objects.create(custom_name=name, org=org)
 
 
 @pytest.fixture
@@ -82,6 +95,7 @@ def test_profile_returns_default_preferences(member_client):
     assert preferences["flow_editor"] == FLOW_EDITOR_DEFAULTS
     assert preferences["ai"] == AI_DEFAULTS
     assert preferences["agents"] == AGENTS_DEFAULTS
+    assert preferences["knowledge"] == KNOWLEDGE_DEFAULTS
 
 
 @pytest.mark.django_db
@@ -399,40 +413,52 @@ def test_org_keyed_write_without_a_usable_active_org_is_refused(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("section", "key", "make_config"),
+    [
+        ("ai", "agent_llm_config_id", _llm_config),
+        ("knowledge", "embedder_id", _embedding_config),
+    ],
+)
 def test_org_keyed_id_is_saved_and_returned_under_its_orgs_key_in_any_org(
-    member_client, member_of_both, acme, beta
+    member_client, member_of_both, acme, beta, section, key, make_config
 ):
-    llm_config = _llm_config(acme)
+    config = make_config(acme)
     member_client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
 
     response = member_client.patch(
-        section_url("ai"), {"agent_llm_config_id": {str(acme.id): llm_config.pk}}, format="json"
+        section_url(section), {key: {str(acme.id): config.pk}}, format="json"
     )
 
     assert response.status_code == status.HTTP_200_OK
-    assert response.json()["agent_llm_config_id"] == {str(acme.id): llm_config.pk}
+    assert response.json()[key] == {str(acme.id): config.pk}
     member_of_both.refresh_from_db()
-    assert member_of_both.preferences == {
-        "ai": {"agent_llm_config_id": {str(acme.id): llm_config.pk}}
-    }
+    assert member_of_both.preferences == {section: {key: {str(acme.id): config.pk}}}
     # Working in beta, the acme choice is still returned under acme's key only, so
     # beta's form has nothing to preselect.
     member_client.credentials(HTTP_X_ORGANIZATION_ID=str(beta.id))
     profile = member_client.get(PROFILE_URL)
-    assert profile.json()["preferences"]["ai"]["agent_llm_config_id"] == {
-        str(acme.id): llm_config.pk
-    }
+    assert profile.json()["preferences"][section][key] == {str(acme.id): config.pk}
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("key", ["agent_llm_config_id", "agent_fallback_llm_config_id"])
-def test_org_keyed_llm_config_from_other_org_is_400(member_client, member_only, acme, beta, key):
-    beta_llm_config = _llm_config(beta, "Theirs")
+@pytest.mark.parametrize(
+    ("section", "key", "make_config"),
+    [
+        ("ai", "agent_llm_config_id", _llm_config),
+        ("ai", "agent_fallback_llm_config_id", _llm_config),
+        ("knowledge", "embedder_id", _embedding_config),
+    ],
+)
+def test_org_keyed_config_from_other_org_is_400(
+    member_client, member_only, acme, beta, section, key, make_config
+):
+    beta_config = make_config(beta, "Theirs")
     member_client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
 
     response = member_client.patch(
-        section_url("ai"),
-        {key: {str(acme.id): beta_llm_config.pk}},
+        section_url(section),
+        {key: {str(acme.id): beta_config.pk}},
         format="json",
     )
 
@@ -550,7 +576,7 @@ def test_org_keyed_entries_stay_effective_for_a_superadmin(superadmin, acme, bet
     assert effective["ai"]["agent_llm_config_id"] == stored
 
 
-# ---- The ai and agents sections ----
+# ---- The ai, agents and knowledge sections ----
 
 
 # Each limit from both sides: the value just inside is saved, the one just outside is not.
@@ -598,6 +624,22 @@ def test_org_keyed_entries_stay_effective_for_a_superadmin(superadmin, acme, bet
         ("agents", "max_retry_limit", 10, True),
         ("agents", "max_retry_limit", 11, False),
         ("agents", "max_iter", None, True),
+        # The chunk size limits within reach of the default overlap, and the overlap
+        # limits within reach of the default size, are in the chunk pair table below.
+        ("knowledge", "chunk_size", 19, False),
+        ("knowledge", "chunk_size", 8000, True),
+        ("knowledge", "chunk_size", 8001, False),
+        ("knowledge", "chunk_overlap", 0, True),
+        ("knowledge", "chunk_overlap", -1, False),
+        ("knowledge", "search_limit", 1, True),
+        ("knowledge", "search_limit", 0, False),
+        ("knowledge", "search_limit", 1000, True),
+        ("knowledge", "search_limit", 1001, False),
+        ("knowledge", "similarity_threshold", 0, True),
+        ("knowledge", "similarity_threshold", -0.01, False),
+        ("knowledge", "similarity_threshold", 1, True),
+        ("knowledge", "similarity_threshold", 1.01, False),
+        ("knowledge", "chunk_size", None, True),
     ],
 )
 def test_numeric_preference_limits(member_client, member_only, section, key, value, accepted):
@@ -620,3 +662,83 @@ def test_ai_ranges_match_the_parameter_registry(name):
     field = AiPreferencesSerializer().fields[name]
 
     assert (field.min_value, field.max_value) == (setting.minimum, setting.maximum)
+
+
+# ---- The knowledge section ----
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("value", "accepted"),
+    [("token", True), ("character", True), ("markdown", False), (None, True)],
+    ids=["token", "character", "not-for-every-file-type", "null"],
+)
+def test_knowledge_chunk_strategy_is_one_every_file_type_allows(
+    member_client, member_only, value, accepted
+):
+    response = member_client.patch(section_url("knowledge"), {"chunk_strategy": value}, format="json")
+
+    member_only.refresh_from_db()
+    if accepted:
+        assert response.status_code == status.HTTP_200_OK
+        assert member_only.preferences == {"knowledge": {"chunk_strategy": value}}
+    else:
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert member_only.preferences == {}
+
+
+# The overlap must stay below the size as both will be used: a key the body leaves out
+# keeps its stored value, and null is the app default (size 1000, overlap 150).
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("stored", "body", "refused_key"),
+    [
+        ({}, {"chunk_size": 150}, "chunk_size"),
+        ({}, {"chunk_size": 151}, None),
+        ({"chunk_overlap": 300}, {"chunk_size": 300}, "chunk_size"),
+        ({}, {"chunk_overlap": 1000}, "chunk_overlap"),
+        ({}, {"chunk_overlap": 999}, None),
+        ({"chunk_size": 500}, {"chunk_overlap": 500}, "chunk_overlap"),
+        ({}, {"chunk_size": 100, "chunk_overlap": 50}, None),
+        ({}, {"chunk_size": 100, "chunk_overlap": 100}, "chunk_overlap"),
+        ({}, {"chunk_size": 20, "chunk_overlap": 0}, None),
+        ({}, {"chunk_size": 8000, "chunk_overlap": 1000}, None),
+        ({}, {"chunk_size": 8000, "chunk_overlap": 1001}, "chunk_overlap"),
+        ({"chunk_size": 100, "chunk_overlap": 50}, {"chunk_overlap": None}, "chunk_overlap"),
+        ({"chunk_size": 2000, "chunk_overlap": 1000}, {"chunk_size": None}, "chunk_size"),
+        ({"chunk_size": 100, "chunk_overlap": 50}, {"chunk_size": None, "chunk_overlap": None}, None),
+    ],
+    ids=[
+        "size-at-default-overlap",
+        "size-just-above-default-overlap",
+        "size-at-stored-overlap",
+        "overlap-at-default-size",
+        "overlap-just-below-default-size",
+        "overlap-at-stored-size",
+        "pair-that-fits-only-together",
+        "pair-equal-patched-together",
+        "lowest-size-limit",
+        "highest-overlap-limit",
+        "overlap-above-its-limit",
+        "overlap-reset-to-default-above-stored-size",
+        "size-reset-to-default-at-stored-overlap",
+        "both-reset-together",
+    ],
+)
+def test_knowledge_chunk_overlap_stays_below_the_chunk_size(
+    member_client, member_only, stored, body, refused_key
+):
+    member_only.preferences = {"knowledge": stored} if stored else {}
+    member_only.save(update_fields=["preferences"])
+    stored_before = member_only.preferences
+
+    response = member_client.patch(section_url("knowledge"), body, format="json")
+
+    member_only.refresh_from_db()
+    if refused_key is None:
+        assert response.status_code == status.HTTP_200_OK
+        assert member_only.preferences == {"knowledge": {**stored, **body}}
+    else:
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json()["message"].startswith(f"{refused_key}: ")
+        assert member_only.preferences == stored_before
