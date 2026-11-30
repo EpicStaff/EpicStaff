@@ -1,4 +1,4 @@
-"""tables 0297 bounds LLMConfig.timeout and moves every stored timeout into the bounds.
+"""ai_models 0007 bounds LLMConfig.timeout and moves every stored timeout into the bounds.
 
 Invariant: after the migration every LLM config's timeout is null or a finite number from
 1 to 600 seconds. A NaN timeout becomes the field default (120), not the maximum, even
@@ -13,8 +13,8 @@ import pytest
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 
-BEFORE = [("tables", "0296_merge_20261118_1445")]
-AFTER = [("tables", "0297_alter_llmconfig_timeout")]
+BEFORE = [("ai_models", "0006_own_org_custom_models")]
+AFTER = [("ai_models", "0007_alter_llmconfig_timeout")]
 
 # (stored before the migration, expected after it)
 TIMEOUTS = [
@@ -44,7 +44,7 @@ def test_stored_timeouts_are_moved_into_the_bounds():
         organization = old_apps.get_model("rbac", "Organization").objects.create(
             name="llm-config-timeout-clamp"
         )
-        llm_config_model = old_apps.get_model("tables", "LLMConfig")
+        llm_config_model = old_apps.get_model("ai_models", "LLMConfig")
         config_ids = [
             llm_config_model.objects.create(
                 org=organization, custom_name=f"timeout-{index}", timeout=stored
@@ -54,7 +54,7 @@ def test_stored_timeouts_are_moved_into_the_bounds():
 
         new_apps = _migrate(AFTER)
 
-        migrated = new_apps.get_model("tables", "LLMConfig").objects.in_bulk(config_ids)
+        migrated = new_apps.get_model("ai_models", "LLMConfig").objects.in_bulk(config_ids)
         actual = [migrated[config_id].timeout for config_id in config_ids]
         assert actual == [expected for _stored, expected in TIMEOUTS]
     finally:

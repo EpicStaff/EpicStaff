@@ -23,12 +23,11 @@ from unittest import mock
 
 import litellm
 import pytest
+from ai_models.models import LLMConfig, LLMModel, Provider
 from rest_framework import status
 
 from tables.models import Graph
 from tables.models.graph_models import ClassificationDecisionTableNode
-from tables.models.llm_models import LLMConfig, LLMModel
-from tables.models.provider import Provider
 from tables.services.cdt_explain import service as cdt_explain_service
 from tables.services.secrets import secret_service
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403

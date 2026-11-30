@@ -6,9 +6,8 @@ Anything else, NaN and Infinity included, is refused with 400 and nothing is sto
 """
 
 import pytest
+from ai_models.models import LLMConfig, LLMModel, Provider
 
-from tables.models import LLMConfig, Provider
-from tables.models.llm_models import LLMModel
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 

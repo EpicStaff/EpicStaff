@@ -1,21 +1,23 @@
 import math
 
-from rest_framework import serializers
-
-from tables.models import (
+from ai_models.models import (
     EmbeddingConfig,
     EmbeddingModel,
     LLMConfig,
     LLMModel,
+)
+from ai_models.models.llm_models import (
+    LLM_CONFIG_TIMEOUT_MAX_SECONDS,
+    LLM_CONFIG_TIMEOUT_MIN_SECONDS,
+)
+from rest_framework import serializers
+
+from tables.models import (
     RealtimeConfig,
     RealtimeModel,
     RealtimeTranscriptionConfig,
     RealtimeTranscriptionModel,
     SystemOneConfig,
-)
-from tables.models.llm_models import (
-    LLM_CONFIG_TIMEOUT_MAX_SECONDS,
-    LLM_CONFIG_TIMEOUT_MIN_SECONDS,
 )
 from tables.models.realtime_models import (
     ElevenLabsRealtimeConfig,
@@ -27,10 +29,6 @@ from tables.serializers.model_serializers.llm_serializers import (
     SYSTEM_ONE_FORBIDDEN_FIELDS,
     system_one_model_error,
 )
-from tables.serializers.utils.llm_config_data_validation import (
-    LLMConfigDataFieldsValidationMixin,
-)
-from tables.utils.litellm_model_info import validate_reasoning_effort
 from tables.validators.extra_headers_validator import validate_extra_headers
 from tables.validators.token_price_validator import validate_token_prices_set_together
 
@@ -71,7 +69,7 @@ class LLMConfigTimeoutImportField(serializers.FloatField):
         return min(max(timeout, LLM_CONFIG_TIMEOUT_MIN_SECONDS), LLM_CONFIG_TIMEOUT_MAX_SECONDS)
 
 
-class LLMConfigImportSerializer(LLMConfigDataFieldsValidationMixin, BaseConfigImportSerializer):
+class LLMConfigImportSerializer(BaseConfigImportSerializer):
     model_class = LLMModel
     provider_field = "llm_provider"
     model_fk_field = "model"
@@ -93,7 +91,6 @@ class LLMConfigImportSerializer(LLMConfigDataFieldsValidationMixin, BaseConfigIm
         validate_token_prices_set_together(
             attrs.get("input_cost_per_token"), attrs.get("output_cost_per_token")
         )
-        validate_reasoning_effort(attrs.get("model"), attrs.get("reasoning_effort"))
         return attrs
 
 

@@ -14,6 +14,7 @@ import copy
 import math
 
 import pytest
+from ai_models.models import LLMConfig
 from django.urls import reverse
 from rest_framework import status
 
@@ -25,7 +26,7 @@ from tables.import_export.services.partial_export_service import (
     GraphPartialExportService,
     NodeRef,
 )
-from tables.models import Graph, LLMConfig
+from tables.models import Graph
 from tables.models.graph_models import ClassificationDecisionTableNode
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 
