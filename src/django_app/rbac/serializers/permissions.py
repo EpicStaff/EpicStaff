@@ -24,6 +24,7 @@ class CatalogResourceTypeSerializer(serializers.Serializer):
     applicable_actions = serializers.ListField(child=serializers.CharField())
     platform_actions = serializers.ListField(child=serializers.CharField())
     recommended_with = serializers.DictField(child=RecommendedPermissionSerializer(many=True))
+    entity_actions = serializers.ListField(child=serializers.CharField())
 
 
 class CatalogResponseSerializer(serializers.Serializer):

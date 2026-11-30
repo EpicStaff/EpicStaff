@@ -11,6 +11,8 @@ from operator import or_
 
 from django.conf import settings
 
+from rbac.access.bitmask import bitmask_to_actions
+from rbac.access.entity_permissions.registry import kinds_of
 from rbac.models.enums import Permission, ResourceType
 
 # Action metadata: ordered as the FE renders the matrix columns. View leads —
@@ -299,7 +301,7 @@ RECOMMENDED_WITH: dict[str, dict[str, tuple[tuple[str, str], ...]]] = {
         "export": (("knowledge_sources", "read"),),
     },
     ResourceType.FILES.value: {
-        "create": (("files", "read"), ("flows", "read")),
+        "create": (("files", "read"),),
         "update": (("files", "read"),),
         "delete": (("files", "read"),),
         "export": (("files", "read"),),
@@ -425,18 +427,32 @@ def recommended_with_for(resource_type: str) -> dict[str, list[dict]]:
     }
 
 
+def _entity_actions_for(entry: dict) -> list[str]:
+    """Action codes a role may hold on a single item of the resource type.
+
+    Empty for a type without per-item rules. The kinds of one type (python and MCP
+    tools) are drawn as one row, so their actions are merged."""
+    mask = reduce(or_, (int(kind.entity_actions) for kind in kinds_of(entry["code"])), 0)
+    return bitmask_to_actions(mask, applicable=entry["applicable_actions"])
+
+
 def build_catalog() -> dict:
     """The full `GET /api/permissions/catalog/` payload.
 
-    Composes recommendations into fresh per-resource dicts; RESOURCE_TYPE_METADATA
-    is module-level state read elsewhere and must not be mutated. The `chats` row is
-    left out while CHAT_ENABLED is false so the matrix shows nothing chat-related;
-    the seeder still validates built-in grants against the full metadata."""
+    Composes recommendations and per-item actions into fresh per-resource dicts;
+    RESOURCE_TYPE_METADATA is module-level state read elsewhere and must not be
+    mutated. The `chats` row is left out while CHAT_ENABLED is false so the matrix
+    shows nothing chat-related; the seeder still validates built-in grants against
+    the full metadata."""
     hidden = set() if settings.CHAT_ENABLED else {ResourceType.CHATS.value}
     return {
         "actions": ACTION_METADATA,
         "resource_types": [
-            {**entry, "recommended_with": recommended_with_for(entry["code"])}
+            {
+                **entry,
+                "recommended_with": recommended_with_for(entry["code"]),
+                "entity_actions": _entity_actions_for(entry),
+            }
             for entry in RESOURCE_TYPE_METADATA
             if entry["code"] not in hidden
         ],

@@ -1,0 +1,104 @@
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+
+from django.apps import apps
+from django.db.models import IntegerField, Model, OuterRef, Q, QuerySet, Subquery, Value
+from django.db.models.functions import Coalesce
+
+from rbac.access.entity_permissions.dependencies import ActionDependencies
+from rbac.models import Role
+from rbac.models.enums import Permission, ResourceType
+
+
+@dataclass(frozen=True, kw_only=True)
+class EntityPermissionKind(ABC):
+    """One kind of item a role can hold its own actions on, described as data.
+
+    Kinds differ in values, never in code paths: the one behaviour a kind overrides is
+    how a role's actions on an item are resolved (`with_actions`).
+
+    Attributes:
+        code: Name of the kind on the wire.
+        resource_type: Resource type whose default actions apply to items without an
+            own rule. Several kinds may share one.
+        model_label: `app_label.ModelName` of the item.
+        rule_model_label: `app_label.ModelName` of the model storing own rules.
+        link_field: Foreign key of the rule model that points at the item.
+        entity_actions: Actions an own rule may hold.
+        reference_action: Action needed on an item to start referencing it elsewhere.
+        dependencies: Which actions cannot be saved without another one.
+        supports_auto_grant: Whether a role chooses if its default actions apply to
+            items created by other roles.
+        name_field: Field of the item shown to people.
+    """
+
+    code: str
+    resource_type: ResourceType
+    model_label: str
+    rule_model_label: str
+    link_field: str
+    entity_actions: Permission
+    reference_action: Permission
+    dependencies: ActionDependencies
+    supports_auto_grant: bool
+    name_field: str = "name"
+
+    # Models are resolved on use, not on import, so the registry can be imported
+    # before the app registry is ready.
+    @property
+    def model(self) -> type[Model]:
+        return apps.get_model(self.model_label)
+
+    @property
+    def rule_model(self) -> type[Model]:
+        return apps.get_model(self.rule_model_label)
+
+    def org_scope_q(self, org_id: int) -> Q:
+        """Return the filter for the items of this kind an organization can reach.
+
+        It is the visibility rule every org-scoped endpoint already applies (own rows,
+        plus shared built-in rows where the model has them), minus the rows the model
+        keeps internal. Access to a single item is decided afterwards, by `with_actions`.
+        """
+        # NOTE: imported here because rbac.scoping.fields reaches rbac.access.catalog
+        # through the org context, and the catalog imports the kinds.
+        from rbac.scoping.fields import org_visible_q
+
+        visible_rows = org_visible_q(self.model, org_id)
+        internal_rows = self.model.internal_rows
+        return visible_rows if internal_rows is None else visible_rows & ~internal_rows
+
+    @abstractmethod
+    def with_actions(self, queryset: QuerySet, *, role: Role, default_mask: int) -> QuerySet:
+        """Annotate each row with `entity_permissions_mask`, the role's actions on it.
+
+        Args:
+            queryset: Rows of `model`.
+            role: The role whose own rules apply.
+            default_mask: The role's default actions for `resource_type`, used for a
+                row no rule decides.
+        """
+
+
+class FlatEntityPermissionKind(EntityPermissionKind):
+    """A kind without a hierarchy: an item's own rule, else the role's default actions."""
+
+    def with_actions(self, queryset: QuerySet, *, role: Role, default_mask: int) -> QuerySet:
+        # An own rule replaces the default even when it holds no actions (0). A role has
+        # at most one rule per item (unique constraint), so the subquery is scalar.
+        own_rule_mask = self.rule_model.objects.filter(
+            role=role, **{self.link_field: OuterRef("pk")}
+        ).values("permissions")
+        return queryset.annotate(
+            entity_permissions_mask=Coalesce(
+                Subquery(own_rule_mask), Value(default_mask), output_field=IntegerField()
+            )
+        )
+
+
+class StorageEntityPermissionKind(EntityPermissionKind):
+    """Files and folders: an item's own rule, else the rule of the nearest ancestor folder
+    that has one, else the role's default actions."""
+
+    def with_actions(self, queryset: QuerySet, *, role: Role, default_mask: int) -> QuerySet:
+        raise NotImplementedError("File and folder rules are not resolved through the tree yet.")
