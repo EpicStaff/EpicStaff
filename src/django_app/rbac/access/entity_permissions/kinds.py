@@ -89,10 +89,13 @@ class FlatEntityPermissionKind(EntityPermissionKind):
         own_rule_mask = self.rule_model.objects.filter(
             role=role, **{self.link_field: OuterRef("pk")}
         ).values("permissions")
+        # Create is held for the whole resource type: a rule never adds it. Any other
+        # bit outside `entity_actions` is no action of the kind and grants nothing.
+        holdable = int(self.entity_actions) | (default_mask & Permission.CREATE)
         return queryset.annotate(
             entity_permissions_mask=Coalesce(
                 Subquery(own_rule_mask), Value(default_mask), output_field=IntegerField()
-            )
+            ).bitand(holdable)
         )
 
 
