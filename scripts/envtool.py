@@ -91,7 +91,7 @@ class Feature(NamedTuple):
 # writes both together so they cannot drift apart.
 FEATURES = (
     Feature(
-        "Chat",
+        "Conversations",
         "CHAT_ENABLED",
         "chat",
         ("chat", "chatdb"),
@@ -967,7 +967,7 @@ def ask_production_values(
     values = production_values(public_url, serving_mode, image_tag)
     retention = screen.ask(
         "Retention",
-        "How long to keep finished sessions, chat conversations and audit events? "
+        "How long to keep finished sessions, Conversations chats and audit events? "
         "Organization admins can change it for their organization",
         choices=RETENTION_CHOICES,
     )
