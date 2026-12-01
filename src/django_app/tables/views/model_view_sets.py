@@ -77,6 +77,7 @@ from tables.constants.decision_table_constants import (
     CONDITION_INPUT_FIELDS,
 )
 from tables.exceptions import (
+    BuiltInToolCopyRequiresVenvCreateError,
     BuiltInToolModificationError,
     BulkSaveValidationError,
     ToolUpdateBreaksConnectionsError,
@@ -547,6 +548,13 @@ class PythonCodeToolViewSet(
             secret_code_access.assert_user_may_recreate(
                 request.user, self.get_active_org_id(), declared
             )
+        # A copy of a built-in tool with libraries gets a venv with them in this org.
+        if instance.built_in and instance.libraries:
+            effective_permissions = PermissionResolver().resolve(
+                user=request.user, org_id=self.get_active_org_id()
+            )
+            if not effective_permissions.can(ResourceType.VENVS, Permission.CREATE):
+                raise BuiltInToolCopyRequiresVenvCreateError()
 
     @extend_schema(methods=["POST"], **PYTHON_CODE_TOOL_FAVORITE_POST)
     @extend_schema(methods=["DELETE"], **PYTHON_CODE_TOOL_FAVORITE_DELETE)
