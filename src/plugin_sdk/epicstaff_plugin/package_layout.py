@@ -6,6 +6,9 @@ EpicStaff reads every upload through `read_package` (passing its own extraction 
 A package is a zip holding `manifest.json`, `CONTENTS.json`, an optional
 `CONTENTS.json.minisig`, the icon the manifest names, the menu icons `spa.navigation` names
 (under `icons/`), and -- per manifest section -- `spa/`, `backend/` and `database/migrations/`.
+A package with an `spa` section may also hold the single-page app's `package-lock.json` at
+`locks/spa/package-lock.json` (`SPA_LOCK_PATH`): a market scans it, and EpicStaff never serves
+it, since only `spa/` is published.
 `CONTENTS.json` lists every other file with its size and SHA-256, so signing that one file
 covers the whole package.
 """
@@ -64,6 +67,8 @@ _ICON_MEDIA_TYPES_BY_EXTENSION = {".svg": "image/svg+xml", ".png": "image/png"}
 
 NAVIGATION_ICONS_DIRECTORY = "icons/"
 SPA_DIRECTORY = "spa/"
+LOCKS_DIRECTORY = "locks/"
+SPA_LOCK_PATH = "locks/spa/package-lock.json"
 BACKEND_DIRECTORY = "backend/"
 BACKEND_SOURCE_DIRECTORY = "backend/src/"
 BACKEND_WHEELS_DIRECTORY = "backend/wheels/"
@@ -92,6 +97,8 @@ MAX_COMPRESSION_RATIO = 100
 MIN_RATIO_CHECKED_BYTES = 1024 * 1024
 MAX_SPA_FILES = 2000
 MAX_SPA_BYTES = 50 * 1024 * 1024
+# A market's cap on the SPA lock it scans; the lock does not count against the `spa/` caps.
+MAX_SPA_LOCK_BYTES = 32 * 1024 * 1024
 # The plugin node holds a package's migrations in memory while it runs them.
 MAX_MIGRATIONS_TOTAL_BYTES = 64 * 1024 * 1024
 MAX_ICON_BYTES = 64 * 1024
@@ -447,6 +454,10 @@ def layout_problems(
     problems.extend(_navigation_icon_problems(manifest, files, navigation_icons))
     if manifest.spa is not None and check_spa:
         problems.extend(_spa_problems(manifest, files))
+    if (lock := files.get(SPA_LOCK_PATH)) is not None and lock.size > MAX_SPA_LOCK_BYTES:
+        problems.append(
+            Problem(archive_file_loc(SPA_LOCK_PATH), f"is larger than {MAX_SPA_LOCK_BYTES} bytes")
+        )
     if manifest.backend is not None:
         problems.extend(_backend_problems(manifest, files))
         if requirements_lock is not None:
@@ -540,6 +551,14 @@ def _placement_problem(path: str, manifest: PluginManifest) -> str | None:
             None
             if manifest.spa is not None
             else "is under spa/, but the manifest has no spa section"
+        )
+    if path.startswith(LOCKS_DIRECTORY):
+        if path != SPA_LOCK_PATH:
+            return "is not a file a plugin package may hold"
+        return (
+            None
+            if manifest.spa is not None
+            else "is under locks/, but the manifest has no spa section"
         )
     if path.startswith(BACKEND_DIRECTORY):
         if manifest.backend is None:

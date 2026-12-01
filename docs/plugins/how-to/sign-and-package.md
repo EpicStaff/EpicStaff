@@ -117,6 +117,12 @@ finished package back with the same rules EpicStaff applies, and deletes it if i
 directories, `.DS_Store` files and `backend/requirements.in`. It refuses symbolic links. It never
 writes into the source directory.
 
+For a plugin with an app, `pack` also puts the app's `package-lock.json` in the package, at
+`locks/spa/package-lock.json`, for a market to check the app's dependencies against: it takes
+`weather/spa/package-lock.json`, then `package-lock.json` in the folder above `--spa-dir`, or the
+file you give with `--spa-lock`. Without one it warns and packs anyway; EpicStaff does not need
+it, but a market blocks an app without its lock. EpicStaff never serves it.
+
 ## Keep secrets out of a package
 
 Everything under `backend/` and `database/` goes into the package as it is, so keep there only

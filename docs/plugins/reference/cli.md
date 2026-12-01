@@ -92,13 +92,14 @@ runtime file is refused ([Keep secrets out of a package](../how-to/sign-and-pack
 
 ## `epicstaff-plugin pack`
 
-Usage: `epicstaff-plugin pack <source> --out <file> [--spa-dir <directory>] [--key <secret key>] [--download-wheels] [--platform <tag>]... [--local-wheel <wheel>]...`
+Usage: `epicstaff-plugin pack <source> --out <file> [--spa-dir <directory>] [--spa-lock <file>] [--key <secret key>] [--download-wheels] [--platform <tag>]... [--local-wheel <wheel>]...`
 
 | Argument | Meaning |
 |---|---|
 | `<source>` | The plugin source directory |
 | `--out <file>` | Required. The package to write. An existing file is replaced |
 | `--spa-dir <directory>` | The built single-page app; required when the manifest has `spa`. Its files become `spa/` in the package |
+| `--spa-lock <file>` | The single-page app's `package-lock.json`, packed as `locks/spa/package-lock.json` so the signature covers it; a market checks the app's dependencies against it. Only with an `spa` manifest section. Default: `<source>/spa/package-lock.json`, then `package-lock.json` in the folder above `--spa-dir`, the first that is a regular file. None found is a `warning:` line, not an error, but a market blocks an app without its lock. At most 32 MiB |
 | `--key <secret key>` | An unencrypted minisign secret key to sign with. Without it the package is unsigned |
 | `--download-wheels` | Downloads a binary wheel of every `backend/requirements.lock` entry for each target platform into the package's `backend/wheels/`, with `pip download` and the lock's hashes. Needs `pip` in the Python that runs `epicstaff-plugin`. Refused (exit `2`) when the source keeps its own `backend/wheels/` |
 | `--platform <tag>` | A Linux wheel platform to download for; repeat for more. Only with `--download-wheels`. Default: `manylinux_2_28_x86_64` and `manylinux_2_28_aarch64`, the platforms EpicStaff's plugin node runs on |
@@ -110,7 +111,9 @@ epicstaff-plugin pack plugin-samples/weather --spa-dir plugin-samples/weather/sp
 
 It prints the [open-code notice](../README.md#before-you-start) first, then validates the source,
 writes `CONTENTS.json`, signs it when `--key` is given, writes the package, and reads it back
-with the rules EpicStaff applies. On success it prints
+with the rules EpicStaff applies. For a plugin with an app it says which lock it packed
+(`note: packing <file> as locks/spa/package-lock.json`) or warns that it found none. On success
+it prints
 `packed <file> (<id> <version>, <n> files, unsigned)` or `(…, signed with key <key id>)`. A
 problem at any step is printed as `loc: message` lines, exit `1`, and no package is left behind.
 
@@ -500,13 +503,13 @@ printf '%s\n' "$MARKET_TOKEN" | epicstaff-plugin market login --market https://m
 ```
 
 ```
-logged in to Acme market at https://market.example.com as alice (github)
+logged in to Acme market at https://market.example.com as Alice Example <alice@example.com>
 token: laptop, expires 2027-02-24T10:00:00Z
 stored in /home/you/.config/epicstaff-plugin/market-credentials.json
 ```
 
 It calls the market's `GET /api/cli/whoami` with the token and keeps it only when the market
-accepts it. A `note:` line follows when the market does not accept uploads now, or when
+accepts it, and names the account the token belongs to as `display name <e-mail>`. A `note:` line follows when the market does not accept uploads now, or when
 `EPICSTAFF_MARKET_TOKEN` is set, since that variable is used instead of the kept token.
 
 | Exit | Meaning |
@@ -542,15 +545,14 @@ market's console to stop it now.
 
 ## `epicstaff-plugin market upload`
 
-Usage: `epicstaff-plugin market upload <package> --market <url> [--spa-lock <file>] [--repository <url> --commit <commit>] [--wait] [--wait-timeout <minutes>] [--allow-http]`
+Usage: `epicstaff-plugin market upload <package> --market <url> [--repository <url> --commit <commit>] [--wait] [--wait-timeout <minutes>] [--allow-http]`
 
 | Argument | Meaning |
 |---|---|
-| `<package>` | The `.esplugin` file, signed with a key you registered with the market ([`market key-proof`](#epicstaff-plugin-market-key-proof)) |
+| `<package>` | The `.esplugin` file, signed with a production key you registered with the market ([`market key-proof`](#epicstaff-plugin-market-key-proof)), for a plugin id registered to you. A package with an app carries its lock inside, at `locks/spa/package-lock.json` ([`pack --spa-lock`](#epicstaff-plugin-pack)) |
 | `--market <url>` | Required. The market's address. The token kept for exactly this origin is used, or `EPICSTAFF_MARKET_TOKEN` |
-| `--spa-lock <file>` | The single-page app's `package-lock.json`, sent as its declared lock: the market checks the app's dependencies against it. Default: `./spa/package-lock.json` when the package has an app and the file exists |
 | `--repository <url>`, `--commit <commit>` | The `https://` repository and commit (40 or 64 lower-case hexadecimal digits) you built from. Both or neither (exit `2` otherwise). Published in the market's index as declared by you, not verified |
-| `--wait` | After the upload is accepted, wait until it is in review, published, failed or rejected, asking every 5 seconds and backing off to 30, or longer when the market answers `429` with a `Retry-After` in seconds. It waits through `verifying`, `checking` and `approved` |
+| `--wait` | After the upload is accepted, wait until the build is `ready` to submit, `failed` or `rejected` (or `in_review` or `published`, when it got there meanwhile), asking every 5 seconds and backing off to 30, or longer when the market answers `429` with a `Retry-After` in seconds. It waits through `verifying`, `checking` and `approved`. At `ready` it prints `Ready to submit: open the market console to submit it for review`: submitting is done in the console, never by a token |
 | `--wait-timeout <minutes>` | How long `--wait` waits, 1–1440 minutes. Default `30` |
 | `--allow-http` | As for [`market login`](#epicstaff-plugin-market-login) |
 
@@ -564,10 +566,11 @@ note: the declared source is published in the market's index, shown as declared 
 uploaded weather 0.7.0: release 0b1c2d3e-4f50-4617-8829-3a4b5c6d7e8f, state verifying
 status: https://market.example.com/api/cli/uploads/0b1c2d3e-4f50-4617-8829-3a4b5c6d7e8f
 state: checking
-state: in_review
+state: ready
 release: 0b1c2d3e-4f50-4617-8829-3a4b5c6d7e8f
 plugin: weather 0.7.0
-state: in_review
+state: ready
+Ready to submit: open the market console to submit it for review
 checks: passed (high 0, medium 2)
 review: uploaded_package
 ```
@@ -575,26 +578,29 @@ review: uploaded_package
 Before anything is sent, the package is read with the rules EpicStaff applies at upload (a
 package that breaks one is `invalid` and `loc: message` lines, exit `1`), and must carry a
 signature that names it (unsigned is exit `2`, with the `sign` command to run). When the package
-has an app and no lock is sent, a `warning:` line says the market will block it.
+has an app but no `locks/spa/package-lock.json`, a `warning:` line says the market will block it.
 
-The package goes to the market's `POST /api/cli/uploads` as a streamed multipart body. Only
+The package goes to the market's `POST /api/cli/uploads` as a streamed multipart body (the
+`package` part, and `declared_source` when given). Only
 `https://` is spoken; a redirect is never followed; the token goes only to the origin it was
 kept for, and is never printed.
 
 | Exit | Meaning |
 |---|---|
-| `0` | The market accepted the upload (`202`). With `--wait`: it reached review or was published |
+| `0` | The market accepted the upload (`202`). With `--wait`: the build is ready to submit, in review or published |
 | `1` | The market refused it: `refused: <code>: <message>`, plus `try again in <n> seconds` (or `try again after <date>`) when it says so. With `--wait`: the upload failed or was rejected |
-| `2` | A wrong call: the address, an unsigned package, a declared source out of its form, a missing `--spa-lock` file, no token for the market |
+| `2` | A wrong call: the address, an unsigned package, a declared source out of its form, no token for the market |
 | `3` | With `--wait`: the upload was accepted, but the wait ended before a decision. The timeout passed; the market did not answer 10 times in a row; it refused the status read (an expired or revoked token, say); it reported a state this tool does not know, which is printed; or you stopped it. The last line is the `market upload-status` command to follow it |
 
 The market's refusal codes: `signature_missing`, `signature_invalid`,
 `signature_comment_mismatch`, `package_invalid`, `invalid_declared_source` (400);
-`key_not_registered`, `key_not_yours`, `key_revoked`, `uploads_not_allowed` (403);
-`package_already_uploaded`, `version_already_published`, `version_spent`,
-`origin_not_allowed_for_plugin`, `plugin_claimed_for_uploads` (409); `upload_too_large` (413);
-`too_many_uploads` (429). A package is accepted once: send a new version, not the same package
-again.
+`key_not_registered`, `key_not_yours`, `key_revoked`, `key_not_for_release` (a development
+key), `plugin_id_not_registered`, `uploads_not_allowed` (403); `package_already_uploaded`,
+`version_already_published`, `version_spent`, `origin_not_allowed_for_plugin`,
+`plugin_claimed_for_uploads` (409);
+`upload_too_large` (413); `too_many_uploads` (429). The same package is refused while an earlier
+build of it is in progress, ready or in review; after that build failed or was rejected it may be
+sent again. A version is spent once a build of it is approved.
 
 ## `epicstaff-plugin market upload-status`
 
@@ -607,8 +613,9 @@ Usage: `epicstaff-plugin market upload-status <release_id> --market <url> [--all
 | `--allow-http` | As for [`market login`](#epicstaff-plugin-market-login) |
 
 It prints `release:`, `plugin:`, `state:` and, when the market reports them, `failure:`,
-`checks:`, `review:` and `published at:` lines. The states are `verifying`, `checking`,
-`in_review`, `approved`, `published`, `failed` and `rejected`. Exit `0` when the market answered,
+`checks:`, `review:` and `published at:` lines, and the `Ready to submit` line for a `ready`
+build. The states are `verifying`, `checking`, `ready`, `in_review`, `approved`, `published`,
+`failed` and `rejected`. Exit `0` when the market answered,
 `1` when it refused (`not_found` for an upload that is not yours), `2` for a wrong call.
 
 ## `epicstaff-plugin market key-proof`
@@ -637,7 +644,7 @@ yours before you paste, since a proof for another developer id registers your ke
 account. Text that is not a challenge is exit `2`.
 
 To prove a password-protected key, sign with minisign itself:
-[Register your signing key](../how-to/upload-to-a-market.md#2-register-your-signing-key).
+[Register your signing key](../how-to/upload-to-a-market.md#3-register-your-signing-key-as-a-production-key).
 
 ## `epicstaff-plugin dev`
 

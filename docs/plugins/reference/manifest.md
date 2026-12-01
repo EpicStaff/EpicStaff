@@ -332,6 +332,7 @@ CONTENTS.json.minisig                 optional: the signature
 icon.svg | icon.png                   the one the manifest names
 icons/<name>.svg | icons/<name>.png   the menu icons spa.navigation names, and no others
 spa/<entry>, spa/**                   with "spa"
+locks/spa/package-lock.json           with "spa" (optional): the app's npm lock, for a market
 backend/src/**                        with "backend"
 backend/requirements.lock             with "backend" (required)
 backend/wheels/*.whl                  with "backend"
@@ -339,8 +340,17 @@ database/migrations/NNN_<name>.sql    with "database"; NNN = three digits, disti
                                       name at most 255 characters
 ```
 
-Any other file is refused, as are `spa/`, `backend/` or `database/` files without their manifest
-section.
+Any other file is refused, as are `spa/`, `backend/`, `database/` or `locks/` files without
+their manifest section. Under `locks/`, only `locks/spa/package-lock.json` is allowed.
+
+### locks/spa/package-lock.json
+
+The single-page app's `package-lock.json`, as npm wrote it. A package holds the built app, not
+its dependencies, so a market checks them against this lock; it is listed in `CONTENTS.json`,
+so the package's signature covers it. `pack` adds it
+([`pack --spa-lock`](cli.md#epicstaff-plugin-pack)). EpicStaff accepts a package with an app
+without it, and never serves it: only `spa/` is published as the app. It does not count against
+the SPA caps.
 
 ### backend/requirements.lock
 
@@ -384,7 +394,8 @@ refused when the node installs the backend, naming the wheel and the platform.
 | Compression | Stored or deflate; no encryption |
 | Paths | UTF-8 in NFC form, `/`-separated and relative: no `..` or `.` segment, no empty segment, no leading `/`, no `\`, no drive letter, no control character, at most 1024 bytes. No two paths may differ only in case, and no file may also be a folder of another (`spa/a` and `spa/a/b.js`), case ignored |
 | Entry types | Regular files only: symbolic links and special files are refused |
-| SPA | At most 2000 files and 50 MiB in total |
+| SPA | At most 2000 files and 50 MiB in total under `spa/` |
+| SPA lock | `locks/spa/package-lock.json` at most 32 MiB, a market's cap on the lock it scans |
 | Migrations | At most 64 MiB in total under `database/migrations/` |
 | Icon | At most 64 KiB |
 | Menu icons | At most 16 KiB each, and at most 12 files under `icons/` |

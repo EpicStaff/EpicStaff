@@ -84,6 +84,15 @@ def build_parser() -> argparse.ArgumentParser:
     pack_command.add_argument("source", type=Path, help="plugin source directory")
     pack_command.add_argument("--spa-dir", type=Path, help="the built single-page app")
     pack_command.add_argument(
+        "--spa-lock",
+        type=Path,
+        metavar="FILE",
+        help=(
+            "the single-page app's package-lock.json, packed as locks/spa/package-lock.json "
+            "(default: <source>/spa/package-lock.json, then package-lock.json beside --spa-dir)"
+        ),
+    )
+    pack_command.add_argument(
         "--key", type=Path, help="unencrypted minisign secret key to sign with"
     )
     pack_command.add_argument("--out", type=Path, required=True, help="package file to write")
@@ -376,16 +385,10 @@ def _add_upload_commands(market_commands: argparse._SubParsersAction) -> None:
     _add_market_address(logout_command)
 
     upload_command = market_commands.add_parser(
-        "upload", help="upload a package you built and signed to a market, for its review"
+        "upload", help="upload a package you built and signed to a market as a build"
     )
     upload_command.add_argument("package", type=Path, help="the signed .esplugin file")
     _add_market_address(upload_command)
-    upload_command.add_argument(
-        "--spa-lock",
-        type=Path,
-        metavar="FILE",
-        help="the single-page app's package-lock.json (default: ./spa/package-lock.json)",
-    )
     upload_command.add_argument(
         "--repository",
         metavar="URL",
@@ -397,7 +400,7 @@ def _add_upload_commands(market_commands: argparse._SubParsersAction) -> None:
     upload_command.add_argument(
         "--wait",
         action="store_true",
-        help="wait until the upload is in review, published, failed or rejected",
+        help="wait until the build's checks finish: ready to submit, failed or rejected",
     )
     upload_command.add_argument(
         "--wait-timeout",
@@ -636,7 +639,6 @@ def _run_market(arguments: argparse.Namespace) -> int:
             return market_upload(
                 arguments.package,
                 arguments.market,
-                spa_lock=arguments.spa_lock,
                 repository=arguments.repository,
                 commit=arguments.commit,
                 wait=arguments.wait,
@@ -668,6 +670,7 @@ def main(argv: list[str] | None = None) -> int:
                     download_wheels=arguments.download_wheels,
                     platforms=arguments.platforms,
                     local_wheel_paths=arguments.local_wheels,
+                    spa_lock=arguments.spa_lock,
                 )
             case "keygen":
                 return keygen(arguments.out)

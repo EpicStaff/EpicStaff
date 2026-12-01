@@ -1,12 +1,17 @@
 """`epicstaff-plugin market login|logout|upload|upload-status`: hand a package you built and
 signed to a market, App Store Connect style.
 
+An upload becomes a build: the market verifies its signature and runs its checks, and a build
+that passed is `ready`. Submitting a ready build for review is done in the market's console.
+The single-page app's lock travels inside the signed package (`locks/spa/package-lock.json`,
+written by `epicstaff-plugin pack`), so the signature covers it.
+
 The commands call the market's CLI API (`/api/cli/*`) with a developer API token
 (`epicstaff_plugin.cli.market_credentials`):
 
     GET  /api/cli/whoami          who the token belongs to
-    POST /api/cli/uploads         multipart: `declared_source` (JSON, optional), `spa_lock`
-                                  (optional) and `package`; 202 `{release_id, state, status_url}`
+    POST /api/cli/uploads         multipart: `declared_source` (JSON, optional) and `package`;
+                                  202 `{release_id, state, status_url}`
     GET  /api/cli/uploads/<id>    the upload's state, failure, checks and review reasons
 
 How the token is kept to its market:
@@ -21,10 +26,10 @@ How the token is kept to its market:
 Text the market answers with (a refusal's message, a plugin id, a state) is shown without its
 control characters, so an answer cannot drive the terminal.
 
-Exit codes: 0 accepted (with `--wait`: it reached review or was published), 1 refused, with the
-market's code (with `--wait`: it failed or was rejected), 2 usage, 3 accepted but the outcome is
-unknown (`--wait` stopped before a decision: the deadline passed, the market stopped answering or
-refused the status read, or it reported a state this tool does not know).
+Exit codes: 0 accepted (with `--wait`: it is ready to submit, in review or published), 1 refused,
+with the market's code (with `--wait`: it failed or was rejected), 2 usage, 3 accepted but the
+outcome is unknown (`--wait` stopped before a decision: the deadline passed, the market stopped
+answering or refused the status read, or it reported a state this tool does not know).
 """
 
 import argparse
@@ -65,7 +70,7 @@ from epicstaff_plugin.cli.output import (
     print_problems,
 )
 from epicstaff_plugin.contracts.market import DeclaredSource
-from epicstaff_plugin.package_layout import read_package_file
+from epicstaff_plugin.package_layout import SPA_LOCK_PATH, read_package_file
 from epicstaff_plugin.problems import PackageProblemsError
 from epicstaff_plugin.signing import (
     InvalidPackageSignatureError,
@@ -75,8 +80,8 @@ from epicstaff_plugin.signing import (
 
 WHOAMI_PATH = "/api/cli/whoami"
 UPLOADS_PATH = "/api/cli/uploads"
-WAIT_STATES = frozenset({"in_review", "published", "failed", "rejected"})
-"""States `--wait` stops at: a person or the market decides from there."""
+WAIT_STATES = frozenset({"ready", "in_review", "published", "failed", "rejected"})
+"""States `--wait` stops at: the developer, a person or the market decides from there."""
 REFUSED_STATES = frozenset({"failed", "rejected"})
 PASSING_STATES = frozenset({"verifying", "checking", "approved"})
 """States `--wait` waits through. Any state in neither set stops it: a later market may add one."""
@@ -86,11 +91,9 @@ DEFAULT_WAIT_MINUTES = 30
 MAX_WAIT_MINUTES = 24 * 60
 MAX_UNREACHABLE_READS = 10
 _RETRY_AFTER_SECONDS = re.compile(r"^[0-9]{1,9}$")
-# The market caps a declared SPA lock at 32 MiB; refusing a larger one here saves the upload.
-MAX_SPA_LOCK_BYTES = 32 * 1024 * 1024
+READY_MESSAGE = "Ready to submit: open the market console to submit it for review"
 MAX_ANSWER_BYTES = 1024 * 1024
 MAX_SHOWN_TEXT_LENGTH = 500
-DEFAULT_SPA_LOCK = Path("spa") / "package-lock.json"
 RELEASE_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 _TIMEOUT = httpx.Timeout(30.0, read=300.0, write=300.0)
 _TOKEN_TEXT = re.compile(r"esm_dt_[A-Za-z0-9_-]+")
@@ -130,8 +133,9 @@ class MarketError(Exception):
 
 @dataclass(frozen=True)
 class WhoAmI:
-    login: str
-    host: str
+    developer_id: str
+    email: str
+    display_name: str
     token_label: str
     token_expires_at: str
     market_name: str
@@ -228,26 +232,22 @@ class MarketApi:
             _object(answer, key) for key in ("developer", "token", "market")
         )
         return WhoAmI(
-            login=_text(developer, "login"),
-            host=_text(developer, "host"),
+            developer_id=_text(developer, "id"),
+            email=_text(developer, "email"),
+            display_name=_text(developer, "display_name"),
             token_label=_text(token, "label"),
             token_expires_at=_text(token, "expires_at"),
             market_name=_text(market, "name"),
             uploads_allowed=answer.get("uploads_allowed") is True,
         )
 
-    def upload(
-        self, package: Path, spa_lock: Path | None, declared_source: DeclaredSource | None
-    ) -> tuple[str, str]:
+    def upload(self, package: Path, declared_source: DeclaredSource | None) -> tuple[str, str]:
         """Upload the package, streamed from disk. Returns the release id and its state."""
         with contextlib.ExitStack() as files:
             parts: list[tuple[str, Any]] = []
             if declared_source is not None:
                 declared = json.dumps(declared_source.model_dump(mode="json")).encode("utf-8")
                 parts.append(("declared_source", (None, declared, "application/json")))
-            if spa_lock is not None:
-                lock = files.enter_context(spa_lock.open("rb"))
-                parts.append(("spa_lock", ("package-lock.json", lock, "application/json")))
             package_file = files.enter_context(package.open("rb"))
             parts.append(("package", (package.name, package_file, "application/octet-stream")))
             answer = self._request("POST", UPLOADS_PATH, files=parts)
@@ -334,7 +334,7 @@ def market_login(market_url: str, *, token_from_stdin: bool, allow_http: bool) -
         raise UsageError(str(error)) from None
     print(
         f"logged in to {_shown(identity.market_name)} at {origin} as "
-        f"{_shown(identity.login)} ({_shown(identity.host)})"
+        f"{_shown(identity.display_name)} <{_shown(identity.email)}>"
     )
     print(f"token: {_shown(identity.token_label)}, expires {_shown(identity.token_expires_at)}")
     print(f"stored in {path}")
@@ -368,7 +368,6 @@ def market_upload(
     package_path: Path,
     market_url: str,
     *,
-    spa_lock: Path | None,
     repository: str | None,
     commit: str | None,
     wait: bool,
@@ -399,10 +398,14 @@ def market_upload(
         print(f"reason: {error}")
         return EXIT_INVALID
     declared_source = _declared_source(repository, commit)
-    lock = _spa_lock(spa_lock, has_spa=manifest.spa is not None)
     token = _token(origin)
 
     print(f"package: {manifest.id} {manifest.version}, signed with key {verdict.key_id}")
+    if manifest.spa is not None and not any(file.path == SPA_LOCK_PATH for file in package.files):
+        print(
+            f"warning: the package has a single-page app but no {SPA_LOCK_PATH}; the market "
+            "blocks an SPA without its lock (pack it again with --spa-lock)"
+        )
     if declared_source is not None:
         print(
             "note: the declared source is published in the market's index, shown as declared "
@@ -410,7 +413,7 @@ def market_upload(
         )
     try:
         with MarketApi(origin, token) as api:
-            release_id, state = api.upload(package_path, lock, declared_source)
+            release_id, state = api.upload(package_path, declared_source)
             print(
                 f"uploaded {manifest.id} {manifest.version}: release {release_id}, state {_shown(state)}"
             )
@@ -526,6 +529,8 @@ def _print_status(status: UploadStatus) -> None:
     if status.plugin_id is not None:
         print(f"plugin: {_shown(status.plugin_id)} {_shown(status.version or '')}".rstrip())
     print(f"state: {_shown(status.state)}")
+    if status.state == "ready":
+        print(READY_MESSAGE)
     if status.failure is not None:
         print(f"failure: {status.failure}")
     if status.checks is not None:
@@ -582,27 +587,6 @@ def _declared_source(repository: str | None, commit: str | None) -> DeclaredSour
             for problem in error.errors()
         )
         raise UsageError(problems) from None
-
-
-def _spa_lock(given: Path | None, *, has_spa: bool) -> Path | None:
-    if given is not None:
-        if not given.is_file():
-            raise UsageError(f"--spa-lock: {given} is not a file")
-        if given.stat().st_size > MAX_SPA_LOCK_BYTES:
-            raise UsageError(f"--spa-lock: {given} is larger than the market's 32 MiB cap")
-        return given
-    if not has_spa:
-        return None
-    if DEFAULT_SPA_LOCK.is_file():
-        print(
-            f"note: sending ./{DEFAULT_SPA_LOCK.as_posix()} as the single-page app's declared lock"
-        )
-        return _spa_lock(DEFAULT_SPA_LOCK, has_spa=True)
-    print(
-        f"warning: the package has a single-page app but ./{DEFAULT_SPA_LOCK.as_posix()} is "
-        "missing; the market blocks an upload without its declared lock (give --spa-lock)"
-    )
-    return None
 
 
 def _token_in_environment() -> bool:

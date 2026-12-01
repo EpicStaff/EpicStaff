@@ -13,6 +13,7 @@ from epicstaff_plugin.package_layout import (
     MAX_NAVIGATION_ICON_BYTES,
     SECRET_SCAN_BYTES,
     SPA_DIRECTORY,
+    SPA_LOCK_PATH,
     PackageFile,
     is_scanned_for_secrets,
     layout_problems,
@@ -30,6 +31,9 @@ IGNORED_DIRECTORY_NAMES = frozenset({"__pycache__"})
 # lock is installed.
 SOURCE_ONLY_PATHS = frozenset({"backend/requirements.in"})
 SOURCE_DIRECTORIES = ("backend", "database")
+# The single-page app's lock `collect_source` looks for when none is given: in `spa/` of the
+# plugin source, then beside the built SPA's folder.
+SPA_LOCK_FILE_NAME = "package-lock.json"
 _HASH_CHUNK_BYTES = 1024 * 1024
 
 
@@ -99,7 +103,9 @@ class PackageSource:
         return _read_capped(file.source, limit) if file else None
 
 
-def collect_source(source_directory: Path, spa_directory: Path | None) -> PackageSource:
+def collect_source(
+    source_directory: Path, spa_directory: Path | None, spa_lock: Path | None = None
+) -> PackageSource:
     """Gather a plugin's package files from its source directory.
 
     Takes `manifest.json`, the icon it names and the menu icons `spa.navigation` names (other
@@ -110,9 +116,15 @@ def collect_source(source_directory: Path, spa_directory: Path | None) -> Packag
     regular file, or reached through a link to outside is left out, which the layout check
     reports as missing.
 
+    When the manifest has an `spa` section, the single-page app's `package-lock.json` is placed
+    at `SPA_LOCK_PATH`: `spa_lock` when given, otherwise the first regular file (not a symbolic
+    link) of `<source_directory>/spa/package-lock.json` and
+    `<spa_directory>/../package-lock.json`. No lock found is not a problem here; `pack` warns.
+
     Raises:
-        PackageProblemsError: The manifest is missing or invalid, or a file cannot be packed
-            (a symbolic link, or not a regular file).
+        PackageProblemsError: The manifest is missing or invalid, a file cannot be packed
+            (a symbolic link, or not a regular file), or `spa_lock` is given for a manifest
+            without an `spa` section or is not a file.
     """
     manifest_path = source_directory / MANIFEST_FILE_NAME
     if not manifest_path.is_file():
@@ -139,6 +151,14 @@ def collect_source(source_directory: Path, spa_directory: Path | None) -> Packag
             problems.append(Problem(f"{MANIFEST_LOC}.spa", f"{spa_directory} is not a directory"))
         else:
             files.extend(_walk(spa_directory, SPA_DIRECTORY, problems.append))
+    if spa_lock is not None and manifest.spa is None:
+        problems.append(Problem(f"{MANIFEST_LOC}.spa", "is missing, but an SPA lock was given"))
+    elif spa_lock is not None and not spa_lock.is_file():
+        problems.append(Problem(archive_file_loc(SPA_LOCK_PATH), f"{spa_lock} is not a file"))
+    elif manifest.spa is not None and (
+        found := spa_lock or _discovered_spa_lock(source_directory, spa_directory)
+    ):
+        files.append(SourceFile(SPA_LOCK_PATH, found))
     for name in SOURCE_DIRECTORIES:
         directory = source_directory / name
         if not directory.is_dir():
@@ -156,6 +176,22 @@ def collect_source(source_directory: Path, spa_directory: Path | None) -> Packag
         files=tuple(sorted(files, key=lambda file: file.path)),
         includes_spa=spa_directory is not None,
     )
+
+
+def _discovered_spa_lock(source_directory: Path, spa_directory: Path | None) -> Path | None:
+    in_source = source_directory / "spa" / SPA_LOCK_FILE_NAME
+    # Like the icons, a lock inside the source is not taken through a link that leads outside.
+    if _is_regular_file(in_source) and _is_inside(in_source, source_directory.resolve()):
+        return in_source
+    if spa_directory is not None:
+        beside_build = spa_directory / ".." / SPA_LOCK_FILE_NAME
+        if _is_regular_file(beside_build):
+            return beside_build
+    return None
+
+
+def _is_regular_file(path: Path) -> bool:
+    return path.is_file() and not path.is_symlink()
 
 
 def _walk(directory: Path, prefix: str, report: Callable[[Problem], None]) -> list[SourceFile]:

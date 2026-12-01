@@ -18,6 +18,7 @@ from epicstaff_plugin.notices import OPEN_CODE_NOTICE
 from epicstaff_plugin.package_layout import (
     CONTENTS_FILE_NAME,
     SIGNATURE_FILE_NAME,
+    SPA_LOCK_PATH,
     build_contents,
     read_package_file,
 )
@@ -36,6 +37,7 @@ def pack(
     download_wheels: bool = False,
     platforms: Sequence[str] = (),
     local_wheel_paths: Sequence[Path] = (),
+    spa_lock: Path | None = None,
 ) -> int:
     if not source_directory.is_dir():
         raise UsageError(f"{source_directory} is not a directory")
@@ -50,7 +52,7 @@ def pack(
     # Downloaded wheels and the packaged lock live here until the package is written.
     with tempfile.TemporaryDirectory(prefix="epicstaff-plugin-pack-") as work_directory:
         try:
-            source = collect_source(source_directory, spa_directory)
+            source = collect_source(source_directory, spa_directory, spa_lock)
             if source.manifest.spa is not None and not source.includes_spa:
                 raise PackageProblemsError(
                     [
@@ -59,6 +61,7 @@ def pack(
                         )
                     ]
                 )
+            _report_spa_lock(source)
             if download_wheels or local_wheels:
                 source = with_backend_wheels(
                     source,
@@ -73,6 +76,19 @@ def pack(
             print_problems(error.problems)
             return EXIT_INVALID
         return _write(source, secret_key, output)
+
+
+def _report_spa_lock(source: PackageSource) -> None:
+    if source.manifest.spa is None:
+        return
+    lock = source.file(SPA_LOCK_PATH)
+    if lock is None:
+        print(
+            "warning: no package-lock.json for the single-page app was found (give --spa-lock); "
+            "the market blocks an SPA without its lock"
+        )
+    else:
+        print(f"note: packing {lock.source} as {SPA_LOCK_PATH}")
 
 
 def _write(source: PackageSource, secret_key: SecretKey | None, output: Path) -> int:
