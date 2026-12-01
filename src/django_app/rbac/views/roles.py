@@ -109,6 +109,8 @@ class RoleAdminViewSet(CrossOrgAdminViewSet):
             name=cleaned["name"],
             description=cleaned["description"],
             permissions=cleaned["permissions"],
+            auto_grant_new_entities=cleaned["auto_grant_new_entities"],
+            entity_permission_changes=cleaned["entity_permission_changes"],
         )
         return Response(RoleResponseSerializer(role).data, status=status.HTTP_201_CREATED)
 

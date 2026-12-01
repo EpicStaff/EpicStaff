@@ -1,11 +1,12 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from typing import ClassVar
 
 from django.apps import apps
 from django.db.models import IntegerField, Model, OuterRef, Q, QuerySet, Subquery, Value
 from django.db.models.functions import Coalesce
 
-from rbac.access.entity_permissions._file_rules import _RoleFileRules
+from rbac.access.entity_permissions._file_rules import _FOLDER, _RoleFileRules
 from rbac.access.entity_permissions.dependencies import ActionDependencies
 from rbac.models import Role
 from rbac.models.enums import Permission, ResourceType
@@ -69,6 +70,21 @@ class EntityPermissionKind(ABC):
         internal_rows = self.model.internal_rows
         return visible_rows if internal_rows is None else visible_rows & ~internal_rows
 
+    # NOTE: the three members below say what an own rule on one given item may hold.
+    # They serve the role permission editor and stay private until their public names
+    # are approved.
+
+    # Fields of an item the two methods below read; the editor loads them with the item.
+    _rule_item_fields: ClassVar[tuple[str, ...]] = ()
+
+    def _is_folder(self, item: Model) -> bool:
+        """Return whether a rule on `item` is a folder rule, which also decides for what lies inside."""
+        return False
+
+    def _rule_actions_on(self, item: Model) -> Permission:
+        """Return the actions an own rule on `item` may hold."""
+        return self.entity_actions
+
     @abstractmethod
     def with_actions(self, queryset: QuerySet, *, role: Role, default_mask: int) -> QuerySet:
         """Annotate each row with `entity_permissions_mask`, the role's actions on it.
@@ -103,6 +119,17 @@ class FlatEntityPermissionKind(EntityPermissionKind):
 class StorageEntityPermissionKind(EntityPermissionKind):
     """Files and folders: an item's own rule, else the rule of the nearest ancestor folder
     that has one, else the role's default actions."""
+
+    _rule_item_fields: ClassVar[tuple[str, ...]] = ("item_type",)
+
+    def _is_folder(self, item: Model) -> bool:
+        return item.item_type == _FOLDER
+
+    def _rule_actions_on(self, item: Model) -> Permission:
+        # Create on a folder says "something may be put into it". Whether a file may be
+        # created is asked of its folder, so a rule on a file never holds it.
+        folder_only = Permission.CREATE if self._is_folder(item) else Permission(0)
+        return self.entity_actions | folder_only
 
     def with_actions(self, queryset: QuerySet, *, role: Role, default_mask: int) -> QuerySet:
         # What a rule gives depends on the item: a folder rule may hold Create, a file

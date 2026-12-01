@@ -116,7 +116,9 @@ def test_create_role_superadmin_bypasses_ceiling(service, superadmin, org):
         org_id=org.id,
         name="Anything",
         description=None,
-        permissions=[_perm("secrets", int(Permission.CREATE | Permission.DELETE))],
+        permissions=[
+            _perm("secrets", int(Permission.READ | Permission.CREATE | Permission.DELETE))
+        ],
     )
     assert role.pk is not None
 

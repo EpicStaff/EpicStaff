@@ -1,0 +1,175 @@
+"""The checks a role's access changes pass before anything is written."""
+
+from collections import Counter, defaultdict
+from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING
+
+from django.db.models import Model
+
+from rbac.access.bitmask import actions_to_bitmask
+from rbac.access.effective import EffectivePermissions
+from rbac.access.entity_permissions._editor_lines import _listed
+from rbac.access.entity_permissions.dependencies import ActionDependencies
+from rbac.access.entity_permissions.kinds import EntityPermissionKind
+from rbac.access.entity_permissions.registry import kinds_of
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
+from rbac.models import Role
+from rbac.validation.base import BaseRBACValidator, FieldError
+
+if TYPE_CHECKING:
+    from rbac.access.entity_permissions.editor import EntityRuleChange, RoleAccessChanges
+
+# The fields are the keys the role endpoints take these changes under.
+_DEFAULT_ACTIONS_FIELD = "permissions"
+_AUTO_GRANT_FIELD = "auto_grant_new_entities"
+_RULES_FIELD = "entity_permission_changes"
+
+_NOT_FOUND = "Not found."
+_SHARED_ITEM = "A built-in item is shared by every organization and cannot have its own rule."
+_LISTED_TWICE = "Listed more than once; list each item at most once."
+_BUILT_IN_ROLE = "A built-in role cannot have this."
+_NO_AUTO_GRANT = "This resource type has no such setting."
+
+
+class _RuleTargets:
+    """Reads the items a save's rule changes are about, as far as the actor may know of them.
+
+    An item is found when it is stored in the role's organization (or shared with it),
+    is outside the recycle bin, is not a row the model keeps internal, and the actor
+    can view it. Anything else is left out, whatever the reason, so the caller answers
+    it like an item that does not exist.
+
+    Each item found carries `entity_permissions_mask`, the actor's own actions on it.
+    """
+
+    def __init__(self, role: Role, actor: EffectivePermissions):
+        self._resolver = EntityPermissionResolver(actor, role.org_id)
+
+    def read(self, rules: Sequence["EntityRuleChange"]) -> dict[tuple[str, int], Model]:
+        """Return the items found, by kind code and id, in one query per kind."""
+        entity_ids = defaultdict(list)
+        for rule in rules:
+            entity_ids[rule.kind].append(rule.entity_id)
+        return {
+            (kind.code, item.pk): item
+            for kind, ids_of_kind in entity_ids.items()
+            for item in self._items(kind, ids_of_kind)
+        }
+
+    def _items(self, kind: EntityPermissionKind, entity_ids: Sequence[int]) -> Sequence[Model]:
+        viewable = self._resolver.accessible(kind).filter(pk__in=entity_ids)
+        return list(viewable.only("org", kind.name_field, *kind._rule_item_fields))
+
+
+class _AccessChangeValidator(BaseRBACValidator):
+    """Refuses access changes a role must not hold, naming every one of them at once.
+
+    The static shape of a request is checked before this, by `RoleValidationService`;
+    here is what needs the role, the actor and the stored items.
+
+    Args:
+        role: The role being changed.
+        actor: Whoever asks for the change; an item they cannot view is "not found".
+    """
+
+    def __init__(self, role: Role, actor: EffectivePermissions):
+        self._role = role
+        self._targets = _RuleTargets(role, actor)
+
+    def validate(self, changes: "RoleAccessChanges") -> Mapping[tuple[str, int], Model]:
+        """Return the items the rule changes are about, by kind code and id.
+
+        Raises:
+            FormValidationError: A change is refused; carries one field error per
+                resource type or item, with the reason.
+        """
+        # A built-in role belongs to no organization, so there are no items to read for it.
+        self._raise_if_any(self._built_in_role_errors(changes))
+        targets = self._targets.read(changes.entity_rules)
+        self._raise_if_any(
+            [
+                *self._default_action_errors(changes.default_actions or {}),
+                *self._auto_grant_errors(changes.auto_grant_new_entities),
+                *self._rule_errors(changes.entity_rules, targets),
+            ]
+        )
+        return targets
+
+    def _built_in_role_errors(self, changes: "RoleAccessChanges") -> list[FieldError]:
+        if not self._role.is_built_in:
+            return []
+        refused = {
+            _AUTO_GRANT_FIELD: changes.auto_grant_new_entities,
+            _RULES_FIELD: changes.entity_rules,
+        }
+        return [
+            FieldError(field, None, _BUILT_IN_ROLE) for field, given in refused.items() if given
+        ]
+
+    def _default_action_errors(self, default_actions: Mapping[str, int]) -> list[FieldError]:
+        errors = []
+        for resource_type, mask in default_actions.items():
+            for dependencies in self._dependencies_of(resource_type):
+                lacking = dependencies.violations(mask)
+                if lacking:
+                    value = {"resource_type": resource_type, "actions": lacking}
+                    reason = _requires(dependencies, lacking)
+                    errors.append(FieldError(_DEFAULT_ACTIONS_FIELD, value, reason))
+        return errors
+
+    @staticmethod
+    def _dependencies_of(resource_type: str) -> list[ActionDependencies]:
+        # The kinds of one type are drawn as one row, so the row answers to each of
+        # them; kinds that ask the same are asked once.
+        of_kinds = dict.fromkeys(kind.dependencies for kind in kinds_of(resource_type))
+        return list(of_kinds) or [ActionDependencies()]
+
+    @staticmethod
+    def _auto_grant_errors(auto_grant: Mapping[str, bool]) -> list[FieldError]:
+        return [
+            FieldError(_AUTO_GRANT_FIELD, {"resource_type": resource_type}, _NO_AUTO_GRANT)
+            for resource_type in auto_grant
+            if not _has_auto_grant(resource_type)
+        ]
+
+    def _rule_errors(
+        self, rules: Sequence["EntityRuleChange"], targets: Mapping[tuple[str, int], Model]
+    ) -> list[FieldError]:
+        times_listed = Counter((rule.kind.code, rule.entity_id) for rule in rules)
+        # Keyed by item: an item listed twice is named once.
+        errors = {}
+        for rule in rules:
+            item_key = (rule.kind.code, rule.entity_id)
+            listed_twice = _LISTED_TWICE if times_listed[item_key] > 1 else None
+            reason = listed_twice or self._refusal(rule, targets.get(item_key))
+            if reason:
+                value = {"entity_kind": rule.kind.code, "entity_id": rule.entity_id}
+                errors[item_key] = FieldError(_RULES_FIELD, value, reason)
+        return list(errors.values())
+
+    def _refusal(self, rule: "EntityRuleChange", item: Model | None) -> str | None:
+        """Return why the rule change is refused, or None when it may be written."""
+        if item is None:
+            return _NOT_FOUND
+        # An item the organization does not own is one shared by all of them.
+        if item.org_id != self._role.org_id:
+            return _SHARED_ITEM
+        if rule.mask is None:
+            return None
+        kind = rule.kind
+        not_holdable = rule.mask & ~int(kind._rule_actions_on(item))
+        if not_holdable:
+            return f"{_listed(not_holdable)} cannot be held on this item."
+        lacking = kind.dependencies.violations(rule.mask, is_folder_rule=kind._is_folder(item))
+        return _requires(kind.dependencies, lacking) if lacking else None
+
+
+def _has_auto_grant(resource_type: str) -> bool:
+    """Whether a role chooses, for this type, if its Default Actions apply to new items."""
+    kinds = kinds_of(resource_type)
+    return bool(kinds) and all(kind.supports_auto_grant for kind in kinds)
+
+
+def _requires(dependencies: ActionDependencies, lacking_action_codes: Sequence[str]) -> str:
+    lacking = _listed(actions_to_bitmask(lacking_action_codes))
+    return f"{lacking} cannot be given without {_listed(dependencies.required_by_every_action)}."

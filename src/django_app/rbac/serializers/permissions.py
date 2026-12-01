@@ -35,13 +35,14 @@ class CatalogResponseSerializer(serializers.Serializer):
 class RolePermissionEntrySerializer(serializers.Serializer):
     resource_type = serializers.CharField()
     actions = serializers.ListField(child=serializers.CharField())
+    auto_grant_new_entities = serializers.BooleanField()
 
 
 class RoleResponseSerializer(serializers.Serializer):
     """Renders Role with the attributes RoleManagementService attaches —
     `_perm_rows`, `_assigned_count`, `_assigned_by_org`, `_effective_org_id`.
-    Filters zero-permission rows from the response so the FE doesn't see
-    noise."""
+    Filters the rows that say nothing from the response so the FE doesn't see
+    noise: no Default Actions and the new-items setting left at its default."""
 
     id = serializers.IntegerField()
     name = serializers.CharField()
@@ -72,9 +73,10 @@ class RoleResponseSerializer(serializers.Serializer):
                         row.permissions,
                         applicable=applicable_actions_for(row.resource_type),
                     ),
+                    "auto_grant_new_entities": row.auto_grant_new_entities,
                 }
                 for row in getattr(instance, "_perm_rows", [])
-                if row.permissions != 0
+                if row.permissions != 0 or not row.auto_grant_new_entities
             ],
         }
 

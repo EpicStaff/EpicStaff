@@ -14,6 +14,12 @@ from user_audit.recorder import record_user_action
 
 from rbac.access.asserts import assert_within_ceiling
 from rbac.access.effective import EffectivePermissions
+from rbac.access.entity_permissions.editor import (
+    EntityRuleChange,
+    RoleAccessChanges,
+    RolePermissionEditor,
+)
+from rbac.access.entity_permissions.registry import kind_for
 from rbac.exceptions import (
     BuiltInRoleImmutableError,
     OrganizationNotFoundError,
@@ -24,13 +30,20 @@ from rbac.exceptions import (
 )
 from rbac.governance.cross_org_base import CrossOrgResourceService
 from rbac.governance.guards import UserManagementGuards
-from rbac.models import Organization, OrganizationUser, Role, RolePermission
+from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole, Permission, ResourceType
+
+# The keys of a partial update that change what the role may do.
+_ACCESS_CHANGE_KEYS = frozenset(
+    {"permissions", "auto_grant_new_entities", "entity_permission_changes"}
+)
 
 
 class RoleManagementService(CrossOrgResourceService):
     rbac_resource_type = ResourceType.ROLES
     not_found_exception = RoleNotFoundError
+
+    _access_editor = RolePermissionEditor()
 
     def assert_mutable(self, role: Role) -> None:
         """Future write methods call this before update/delete. Shipped
@@ -56,10 +69,25 @@ class RoleManagementService(CrossOrgResourceService):
 
     # ---- writes ----
 
-    def create_role(self, actor, org_id, name, description, permissions) -> Role:
+    def create_role(
+        self,
+        actor,
+        org_id,
+        name,
+        description,
+        permissions,
+        auto_grant_new_entities=None,
+        entity_permission_changes=(),
+    ) -> Role:
         """Create an org-scoped custom role. `permissions` is a list of
-        {resource_type, bitmask}. Enforces the ceiling rule and per-org
-        CREATE. Atomic."""
+        {resource_type, bitmask}; `auto_grant_new_entities` and
+        `entity_permission_changes` are as `RoleValidationService` cleans
+        them. Enforces the ceiling rule and per-org CREATE. Atomic.
+
+        Raises:
+            FormValidationError: The role may not hold the access asked for
+                (see `RolePermissionEditor.apply`); nothing is created.
+        """
         with transaction.atomic():
             effective = self._resolver.resolve(user=actor, org_id=org_id)
             self.assert_can(effective=effective, action=Permission.CREATE)
@@ -77,13 +105,25 @@ class RoleManagementService(CrossOrgResourceService):
                 )
             except IntegrityError as exc:
                 raise RoleNameConflictError() from exc
-            self._write_permission_rows(role=role, permissions=permissions)
+            self._access_editor.apply(
+                role=role,
+                changes=self._access_changes(
+                    permissions, auto_grant_new_entities, entity_permission_changes
+                ),
+                actor=effective,
+            )
             record_user_action(action=UserAction.CREATED, org_id=org_id, target=role)
         return self._build_role_response(role_id=role.id)
 
     def update_role(self, actor, role_id, changes) -> Role:
-        """Apply a partial update (subset of name/description/permissions).
-        `permissions`, if present, is a full replacement. Atomic + row-locked.
+        """Apply a partial update (subset of name / description / permissions /
+        auto_grant_new_entities / entity_permission_changes, as
+        `RoleValidationService` cleans them). `permissions`, if present, is the
+        whole of the Default Actions: a resource type it leaves out keeps its row
+        with no actions. Own rules change only where `entity_permission_changes`
+        names an item. Atomic + row-locked: a refused access change
+        (FormValidationError, see `RolePermissionEditor.apply`) leaves the name
+        and description as they were too.
 
         A role the caller cannot see raises RoleNotFoundError (404) from
         `resolve_for_write`, so this endpoint never confirms an id that the
@@ -109,18 +149,11 @@ class RoleManagementService(CrossOrgResourceService):
                 role.save(update_fields=["name", "description", "updated_at"])
             except IntegrityError as exc:
                 raise RoleNameConflictError() from exc
-            permissions_changed = False
-            if "permissions" in changes:
-                # The validator drops a resource granted nothing, so equal maps grant the same.
-                permissions_changed = dict(
-                    role.permissions_set.values_list("resource_type", "permissions")
-                ) != {entry["resource_type"]: entry["bitmask"] for entry in changes["permissions"]}
-                role.permissions_set.all().delete()
-                self._write_permission_rows(role=role, permissions=changes["permissions"])
+            access_changed = self._apply_access_changes(role, changes, actor=effective)
             self._record_update(
                 role,
                 previous_name=previous_name,
-                other_change=permissions_changed or role.description != previous_description,
+                other_change=access_changed or role.description != previous_description,
             )
         return self._build_role_response(role_id=role.id)
 
@@ -506,15 +539,42 @@ class RoleManagementService(CrossOrgResourceService):
         if clash.exists():
             raise RoleNameConflictError()
 
+    def _apply_access_changes(self, role, changes, actor) -> bool:
+        """Write the access a partial update names; return whether anything changed."""
+        if not _ACCESS_CHANGE_KEYS & changes.keys():
+            return False
+        summary = self._access_editor.apply(
+            role=role,
+            changes=self._access_changes(
+                changes.get("permissions"),
+                changes.get("auto_grant_new_entities"),
+                changes.get("entity_permission_changes"),
+            ),
+            actor=actor,
+        )
+        return summary.changed
+
     @staticmethod
-    def _write_permission_rows(role, permissions) -> None:
-        RolePermission.objects.bulk_create(
-            [
-                RolePermission(
-                    role=role,
-                    resource_type=entry["resource_type"],
-                    permissions=entry["bitmask"],
+    def _access_changes(
+        permissions, auto_grant_new_entities, entity_permission_changes
+    ) -> RoleAccessChanges:
+        """Adapt the validator's cleaned shapes onto the editor's input. Collapsing
+        `permissions` into a mapping cannot lose an entry -- RoleValidationService
+        rejects a duplicate resource_type. `permissions=None` leaves the Default
+        Actions untouched."""
+        return RoleAccessChanges(
+            default_actions=(
+                None
+                if permissions is None
+                else {entry["resource_type"]: entry["bitmask"] for entry in permissions}
+            ),
+            auto_grant_new_entities=auto_grant_new_entities or {},
+            entity_rules=[
+                EntityRuleChange(
+                    kind=kind_for(change["entity_kind"]),
+                    entity_id=change["entity_id"],
+                    mask=change["bitmask"],
                 )
-                for entry in permissions
-            ]
+                for change in entity_permission_changes or ()
+            ],
         )

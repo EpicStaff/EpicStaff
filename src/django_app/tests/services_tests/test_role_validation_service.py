@@ -138,3 +138,96 @@ def test_run_is_not_an_action_code(validator):
             }
         )
     assert any("flows" in e["field"] for e in exc.value.errors)
+
+
+# ---- the new-items checkbox and own rules on items ----
+
+
+def test_checkbox_and_rule_changes_are_cleaned(validator):
+    cleaned = validator.validate_update(
+        {
+            "permissions": [
+                {"resource_type": "flows", "actions": ["read"], "auto_grant_new_entities": False},
+                {"resource_type": "agents", "actions": [], "auto_grant_new_entities": True},
+                {"resource_type": "secrets", "actions": ["read"]},
+            ],
+            "entity_permission_changes": [
+                {"entity_kind": "flow", "entity_id": 7, "actions": ["read", "update"]},
+                {"entity_kind": "secret", "entity_id": 8, "actions": []},
+                {"entity_kind": "file", "entity_id": 9, "actions": None},
+            ],
+        }
+    )
+
+    assert cleaned == {
+        "permissions": [
+            {"resource_type": "flows", "bitmask": 2},
+            {"resource_type": "secrets", "bitmask": 2},
+        ],
+        "auto_grant_new_entities": {"flows": False, "agents": True},
+        "entity_permission_changes": [
+            {"entity_kind": "flow", "entity_id": 7, "bitmask": 6},
+            {"entity_kind": "secret", "entity_id": 8, "bitmask": 0},
+            {"entity_kind": "file", "entity_id": 9, "bitmask": None},
+        ],
+    }
+
+
+def test_create_without_the_new_inputs_cleans_them_to_nothing(validator):
+    cleaned = validator.validate_create({"org_id": 10, "name": "Support"})
+
+    assert cleaned["auto_grant_new_entities"] == {}
+    assert cleaned["entity_permission_changes"] == []
+
+
+def _rule_change(**fields):
+    change = {"entity_kind": "flow", "entity_id": 7, "actions": ["read"], **fields}
+    return {"entity_permission_changes": [change]}
+
+
+_CHECKBOX_AS_TEXT = {
+    "permissions": [
+        {"resource_type": "flows", "actions": ["read"], "auto_grant_new_entities": "no"}
+    ]
+}
+_FIRST_CHANGE = "entity_permission_changes[0]"
+
+
+@pytest.mark.parametrize(
+    ("payload", "field", "reason"),
+    [
+        (_CHECKBOX_AS_TEXT, "permissions[0].auto_grant_new_entities", "Must be true or false."),
+        ({"entity_permission_changes": {}}, "entity_permission_changes", "Must be a list."),
+        ({"entity_permission_changes": ["flow"]}, _FIRST_CHANGE, "Must be an object."),
+        (_rule_change(entity_kind="crew"), f"{_FIRST_CHANGE}.entity_kind", "Unknown entity kind."),
+        (_rule_change(entity_kind=["flow"]), f"{_FIRST_CHANGE}.entity_kind", "Unknown entity kind."),
+        (_rule_change(entity_id="7"), f"{_FIRST_CHANGE}.entity_id", "Must be an integer."),
+        (_rule_change(entity_id=True), f"{_FIRST_CHANGE}.entity_id", "Must be an integer."),
+        (_rule_change(entity_id=7.5), f"{_FIRST_CHANGE}.entity_id", "Must be an integer."),
+        (_rule_change(actions="read"), f"{_FIRST_CHANGE}.actions", "Must be a list or null."),
+        (_rule_change(actions=["read", "run"]), f"{_FIRST_CHANGE}.actions", "Unknown actions ['run']."),
+        (_rule_change(actions=[["read"]]), f"{_FIRST_CHANGE}.actions", "Unknown actions [['read']]."),
+    ],
+    ids=[
+        "checkbox-not-a-boolean", "changes-not-a-list", "change-not-an-object", "unknown-kind",
+        "kind-not-text", "id-as-text", "id-as-boolean", "id-as-fraction", "actions-not-a-list",
+        "unknown-action", "action-not-text",
+    ],
+)
+def test_malformed_checkbox_or_rule_change_is_rejected(validator, payload, field, reason):
+    with pytest.raises(FormValidationError) as exc:
+        validator.validate_update(payload)
+
+    assert [(error["field"], error["reason"]) for error in exc.value.errors] == [(field, reason)]
+
+
+def test_rule_change_without_actions_is_rejected(validator):
+    """Leaving `actions` out must not read as "remove the rule": that is `null`, said on purpose."""
+    with pytest.raises(FormValidationError) as exc:
+        validator.validate_update(
+            {"entity_permission_changes": [{"entity_kind": "flow", "entity_id": 7}]}
+        )
+
+    assert [(error["field"], error["reason"]) for error in exc.value.errors] == [
+        ("entity_permission_changes[0].actions", "This field is required.")
+    ]

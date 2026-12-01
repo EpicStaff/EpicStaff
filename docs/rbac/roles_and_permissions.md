@@ -489,7 +489,13 @@ same org case-insensitively → `400 role_name_conflict`. `description`
 is optional, 1000 characters or fewer. `permissions` is a list of
 `{resource_type, actions}`; an action outside that resource's
 `applicable_actions` (from the catalog) fails validation; an entry
-that reduces to a zero bitmask is dropped rather than stored.
+that reduces to a zero bitmask is dropped rather than stored. Every
+action needs `read` next to it: `["update"]` alone is refused with a
+field error on `permissions`.
+
+An entry may also carry `auto_grant_new_entities` (boolean) and the
+body may carry `entity_permission_changes`; both are described under
+`PATCH` below.
 
 **Response 201:** the created role, same shape as a list element.
 
@@ -500,9 +506,47 @@ that reduces to a zero bitmask is dropped rather than stored.
 
 ## `PATCH /api/admin/roles/{id}/`
 
-Edit a custom role's `name`, `description`, and/or `permissions` — any
-subset; omitted fields are left untouched. Sending `permissions` is a
-**full replacement** of the role's permission set, not a merge.
+Edit a custom role's `name`, `description`, `permissions` and/or
+`entity_permission_changes` — any subset; omitted fields are left
+untouched. Sending `permissions` is a **full replacement** of the
+role's Default Actions, not a merge: a resource type left out keeps
+no actions. The role's own rules on single items are not touched by
+`permissions`.
+
+```json
+{
+  "permissions": [
+    { "resource_type": "flows", "actions": ["read"], "auto_grant_new_entities": false }
+  ],
+  "entity_permission_changes": [
+    { "entity_kind": "flow", "entity_id": 12, "actions": ["read", "update"] },
+    { "entity_kind": "flow", "entity_id": 15, "actions": [] },
+    { "entity_kind": "flow", "entity_id": 18, "actions": null }
+  ]
+}
+```
+
+- `auto_grant_new_entities` — whether the role's Default Actions apply
+  to items other roles create. Optional; left out, the stored value
+  stays. Only resource types with per-item rules have it (not `files`).
+  Every `permissions` entry of a role response carries the stored
+  value, and a resource type with no actions is still listed while its
+  value is `false`.
+- `entity_permission_changes` — sets or removes the role's own rule on
+  single items, and touches only the items it lists. `actions` is the
+  whole rule: `[]` is a rule with no actions (the item is hidden from
+  the role), `null` removes the rule so the item follows the Default
+  Actions again. Every action needs `read` next to it, except `create`
+  alone on a folder. `create` can be held by a rule on a folder only.
+  An item is listed at most once.
+
+A refused change answers `400` with one field error per resource type
+or item — `field` is `permissions`, `auto_grant_new_entities` or
+`entity_permission_changes`, `value` names the resource type or the
+item — and nothing is saved, the name and description included. An
+item that does not exist, is in the recycle bin, belongs to another
+organization or is hidden from the caller is refused alike, as
+`"Not found."`.
 
 **Auth:** UPDATE on ROLES in the role's own org, plus the ceiling rule
 when `permissions` is included. Built-in roles always reject with

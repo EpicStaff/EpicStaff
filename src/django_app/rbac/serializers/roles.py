@@ -1,11 +1,37 @@
 from rest_framework import serializers
 
+from rbac.access.entity_permissions.registry import ENTITY_PERMISSION_KINDS
 from rbac.serializers.permissions import RoleResponseSerializer
 
 
 class RolePermissionInputSerializer(serializers.Serializer):
     resource_type = serializers.CharField()
     actions = serializers.ListField(child=serializers.CharField(), allow_empty=True)
+    auto_grant_new_entities = serializers.BooleanField(
+        required=False,
+        help_text=(
+            "Whether the Default Actions apply to items other roles create. Only for "
+            "resource types with per-item rules that have this setting; left out, the "
+            "stored value stays."
+        ),
+    )
+
+
+class _EntityPermissionChangeInputSerializer(serializers.Serializer):
+    """One change of the role's own rule on one item."""
+
+    entity_kind = serializers.ChoiceField(choices=list(ENTITY_PERMISSION_KINDS))
+    entity_id = serializers.IntegerField()
+    actions = serializers.ListField(
+        child=serializers.CharField(),
+        allow_empty=True,
+        allow_null=True,
+        help_text=(
+            "The actions the rule holds; an empty list is a rule with no actions, which "
+            "hides the item. null removes the rule, so the item follows the Default "
+            "Actions again."
+        ),
+    )
 
 
 class RoleWriteSerializer(serializers.Serializer):
@@ -19,6 +45,7 @@ class RoleWriteSerializer(serializers.Serializer):
     name = serializers.CharField(required=False)
     description = serializers.CharField(required=False, allow_null=True, allow_blank=True)
     permissions = RolePermissionInputSerializer(many=True, required=False)
+    entity_permission_changes = _EntityPermissionChangeInputSerializer(many=True, required=False)
 
 
 class RoleListResponseSerializer(serializers.Serializer):

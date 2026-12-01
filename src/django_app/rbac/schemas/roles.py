@@ -176,12 +176,16 @@ ROLES_CREATE_POST = {
 }
 
 ROLES_UPDATE_PATCH = {
-    "summary": "Edit a custom role (name / description / permissions)",
+    "summary": "Edit a custom role (name / description / permissions / own rules on items)",
     "description": (
         "Partial update. If `permissions` is sent it fully replaces the "
-        "role's matrix. Built-in roles are immutable; the ceiling rule "
-        "applies to added bits. Changes take effect for assignees on their "
-        "next request."
+        "role's Default Actions; every action needs `read` next to it. "
+        "`entity_permission_changes` sets or removes the role's own rules on "
+        "single items and touches only the items it lists. An item that is "
+        "missing, in the recycle bin, in another organization or hidden from "
+        "the caller is refused as 'Not found.' (400). Built-in roles are "
+        "immutable; the ceiling rule applies to added bits. Changes take "
+        "effect for assignees on their next request."
     ),
     "request": RoleWriteSerializer,
     "responses": {
@@ -197,6 +201,16 @@ ROLES_UPDATE_PATCH = {
             value={
                 "name": "Billing L2",
                 "permissions": [{"resource_type": "secrets", "actions": ["read"]}],
+            },
+            request_only=True,
+        ),
+        OpenApiExample(
+            "Own rules on two flows: set one, remove the other",
+            value={
+                "entity_permission_changes": [
+                    {"entity_kind": "flow", "entity_id": 12, "actions": ["read", "update"]},
+                    {"entity_kind": "flow", "entity_id": 15, "actions": None},
+                ],
             },
             request_only=True,
         ),
