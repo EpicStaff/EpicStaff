@@ -3,6 +3,8 @@ from collections import defaultdict, deque
 from django.db import transaction
 from loguru import logger
 from proxies.sandbox.services import VenvService
+from rbac.access.entity_permissions.reference_guard import EntityReferenceGuard
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.authorship import record_last_edits
 from rbac.models import LastEditTrackedModel
 from rbac.models.enums import Permission
@@ -64,6 +66,12 @@ class ImportService:
 
         id_mapper = IDMapper()
         denied_resources = set()
+        # A trusted internal import checks no reference either.
+        reference_guard = (
+            None
+            if effective_permissions is None
+            else EntityReferenceGuard(EntityPermissionResolver(effective_permissions, org_id))
+        )
         assert_no_top_level_node_lists(export_data)
         export_data = prepare_import_data(export_data)
         # A trigger node in the file is live once created, so the whole import needs
@@ -115,6 +123,7 @@ class ImportService:
                             created_graph_rag_ids=created_graph_rag_ids,
                             archive=archive,
                             actor=actor,
+                            _reference_guard=reference_guard,
                             **strategy_kwargs,
                         )
 

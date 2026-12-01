@@ -13,6 +13,7 @@ from tables.import_export.serializers.surface_knowledge import (
     knowledge_key_of_rows,
 )
 from tables.import_export.strategies.base import EntityImportExportStrategy
+from tables.import_export.strategies.nodes.inline_surface_helpers import surface_reference_ids
 from tables.import_export.utils import (
     compared_values,
     ensure_unique_identifier,
@@ -63,6 +64,13 @@ class SurfaceStrategy(EntityImportExportStrategy):
                 existing_names=existing_names,
             )
 
+        self._assert_may_reference(
+            id_mapper,
+            surface_reference_ids(
+                {"tools": tools, "knowledge": knowledge}, id_mapper, kwargs.get("org_id")
+            ),
+            reference_guard=kwargs.get("_reference_guard"),
+        )
         serializer = self.serializer_class(data=data)
         serializer.is_valid(raise_exception=True)
         surface = serializer.save(

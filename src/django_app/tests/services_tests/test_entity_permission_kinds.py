@@ -33,7 +33,7 @@ def test_registry_holds_the_seven_kinds():
 @pytest.mark.parametrize(
     ("code", "resource_type", "entity_actions", "reference_action", "supports_auto_grant"),
     [
-        ("flow", ResourceType.FLOWS, VIEW_EDIT_DELETE_EXPORT | Permission.USE, Permission.READ, True),
+        ("flow", ResourceType.FLOWS, VIEW_EDIT_DELETE_EXPORT | Permission.USE, Permission.USE, True),
         ("agent", ResourceType.AGENTS, VIEW_EDIT_DELETE_EXPORT, Permission.READ, True),
         ("python_tool", ResourceType.TOOLS, VIEW_EDIT_DELETE_EXPORT, Permission.READ, True),
         ("mcp_tool", ResourceType.TOOLS, VIEW_EDIT_DELETE_EXPORT, Permission.READ, True),

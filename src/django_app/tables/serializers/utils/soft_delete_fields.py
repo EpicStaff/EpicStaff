@@ -1,4 +1,6 @@
 from django.db.models import Q
+from rbac.access.entity_permissions.registry import kind_for_model
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.scoping.fields import OrgScopedPrimaryKeyRelatedField
 from rest_framework import serializers
 from tables.models.base_models import SOFT_DELETE_FIELD_NAMES, without_internal_rows
@@ -52,13 +54,52 @@ class KeptLinkPrimaryKeyRelatedField(OrgScopedPrimaryKeyRelatedField):
 
     def get_queryset(self):
         queryset = super().get_queryset()
+        if self.context.get("request") is None:
+            # Already empty: org scope cannot be applied without a request.
+            return queryset
         owner, source = self._owner()
         kept_ids = (
             current_linked_ids(serializer=owner, source=source)
             if owner is not None
             else frozenset()
         )
-        return queryset.filter(Q(active=True) | Q(pk__in=kept_ids))
+        return queryset.filter(Q(pk__in=self._linkable_rows(queryset, owner)) | Q(pk__in=kept_ids))
+
+    def _linkable_rows(self, queryset, owner) -> Q:
+        """The live rows a new link may name: of an item kind, the items the caller may view.
+
+        A hidden item is then refused here like a missing one, before any other check
+        of the write can answer. One the row already links to in another field of the
+        same kind is let through: moving it between fields that send it to the same
+        place is no new reference, and only `SecretUseService` knows which fields those
+        are. It decides that, and Use, for every write of a secret reference.
+        """
+        live_rows = queryset.filter(active=True)
+        kind = kind_for_model(queryset.model)
+        if kind is None:
+            return live_rows.values("pk")
+        resolver = EntityPermissionResolver.for_request(self.context["request"])
+        linked_by_the_row = self._linked_by_the_row(owner, queryset.model)
+        return live_rows.filter(
+            Q(pk__in=resolver.accessible(kind).values("pk")) | Q(pk__in=linked_by_the_row)
+        ).values("pk")
+
+    @staticmethod
+    def _linked_by_the_row(owner, model) -> frozenset:
+        """What the row links to now through every kept-link field of `owner` to `model`."""
+        if owner is None:
+            return frozenset()
+        linked = set()
+        for field in owner.fields.values():
+            relation = (
+                field.child_relation if isinstance(field, serializers.ManyRelatedField) else field
+            )
+            if (
+                isinstance(relation, KeptLinkPrimaryKeyRelatedField)
+                and relation.queryset.model is model
+            ):
+                linked |= current_linked_ids(serializer=owner, source=field.source)
+        return frozenset(linked)
 
     def _owner(self):
         """The serializer holding this field, and the field's source on it.

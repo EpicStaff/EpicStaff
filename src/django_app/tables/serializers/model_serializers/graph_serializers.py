@@ -1,11 +1,15 @@
 from django.db import transaction
 from django.db.models import Prefetch
+from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION
+from rbac.access.entity_permissions.registry import kind_for
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.authorship import (
     AuthorStampingSerializerMixin,
     LastEditFieldsSerializerMixin,
     authorship_prefetches,
 )
 from rbac.authorship.policy import AUTHOR_FIELD
+from rbac.models.enums import Permission
 from rbac.scoping.fields import (
     OrgScopedPrimaryKeyRelatedField,
     OrgScopedUniqueValidator,
@@ -175,7 +179,19 @@ class GraphLightSerializer(
 
     def get_subflows(self, obj):
         graphs = Graph.objects.get_transitive_subflows(obj.id)
-        return GraphLightBaseSerializer(graphs, many=True).data
+        request = self.context.get("request")
+        # Without a request this is an internal render, with no caller to hide from.
+        if request is None:
+            return GraphLightBaseSerializer(graphs, many=True).data
+        # The caller's actions ride on the same query; a subflow the caller cannot view
+        # is shown by name only, like any item a visible one references.
+        flows = EntityPermissionResolver.for_request(request).with_actions(kind_for("flow"), graphs)
+        return [
+            GraphLightBaseSerializer(flow).data
+            if getattr(flow, _MASK_ANNOTATION) & Permission.READ
+            else {"id": None, "name": flow.name}
+            for flow in flows
+        ]
 
 
 class GraphLastEditStateSerializer(serializers.ModelSerializer):

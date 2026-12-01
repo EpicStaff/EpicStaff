@@ -3,10 +3,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from rbac.authorship import AuthorStampingSerializerMixin, LastEditFieldsSerializerMixin
-from rbac.scoping.fields import (
-    OrgScopedPrimaryKeyRelatedField,
-    OrgVisiblePrimaryKeyRelatedField,
-)
+from rbac.models.enums import Permission
+from rbac.scoping.entity_permission_fields import EntityPermissionRelatedField
+from rbac.scoping.fields import OrgScopedPrimaryKeyRelatedField
 from rest_framework import serializers
 from tables.constants.knowledge_constants import (
     COMMUNITY_LEVEL_MAX,
@@ -46,11 +45,8 @@ from tables.constants.knowledge_constants import (
     TOP_P_MAX,
     TOP_P_MIN,
 )
-from tables.models.graph_models import StorageFile
-from tables.models.knowledge_models.collection_models import SourceCollection
 from tables.models.label_models import Label
-from tables.models.mcp_models import McpTool
-from tables.models.python_models import PythonCodeTool
+from tables.serializers.utils.reference_names import ReferenceNamesSerializerMixin
 from tables.validators.finite_number_validator import validate_finite_number
 from tables.validators.search_config_validator import validate_proportion_sum
 
@@ -73,22 +69,31 @@ from agents.services.surface_service import SurfaceService
 from agents.validators.surface_validator import SurfaceValidator
 
 
-class SurfacePythonToolReadSerializer(serializers.ModelSerializer):
+class SurfacePythonToolReadSerializer(ReferenceNamesSerializerMixin, serializers.ModelSerializer):
+    reference_name_fields = {"python_tool": "python_tool"}
+
     class Meta:
         model = SurfacePythonTool
         fields = ["python_tool", "mode"]
+        read_only_fields = fields
 
 
-class SurfaceMcpToolReadSerializer(serializers.ModelSerializer):
+class SurfaceMcpToolReadSerializer(ReferenceNamesSerializerMixin, serializers.ModelSerializer):
+    reference_name_fields = {"mcp_tool": "mcp_tool"}
+
     class Meta:
         model = SurfaceMcpTool
         fields = ["mcp_tool", "mode"]
+        read_only_fields = fields
 
 
-class SurfaceStorageItemReadSerializer(serializers.ModelSerializer):
+class SurfaceStorageItemReadSerializer(ReferenceNamesSerializerMixin, serializers.ModelSerializer):
+    reference_name_fields = {"storage_file": "file"}
+
     class Meta:
         model = SurfaceStorageItem
         fields = ["storage_file", "can_list", "can_view", "can_edit", "can_delete"]
+        read_only_fields = fields
 
 
 class SurfaceNaiveSearchConfigReadSerializer(serializers.ModelSerializer):
@@ -169,7 +174,9 @@ class SurfaceGraphDriftSearchConfigReadSerializer(serializers.ModelSerializer):
         ]
 
 
-class SurfaceKnowledgeReadSerializer(serializers.ModelSerializer):
+class SurfaceKnowledgeReadSerializer(ReferenceNamesSerializerMixin, serializers.ModelSerializer):
+    reference_name_fields = {"collection": "knowledge_source"}
+
     naive_search_config = SurfaceNaiveSearchConfigReadSerializer(read_only=True)
     graph_basic_search_config = SurfaceGraphBasicSearchConfigReadSerializer(read_only=True)
     graph_local_search_config = SurfaceGraphLocalSearchConfigReadSerializer(read_only=True)
@@ -186,15 +193,16 @@ class SurfaceKnowledgeReadSerializer(serializers.ModelSerializer):
             "graph_global_search_config",
             "graph_drift_search_config",
         ]
+        read_only_fields = fields
 
 
 class SurfacePythonToolWriteSerializer(serializers.Serializer):
-    python_tool = OrgVisiblePrimaryKeyRelatedField(queryset=PythonCodeTool.objects.all())
+    python_tool = EntityPermissionRelatedField(kind="python_tool")
     mode = serializers.ChoiceField(choices=ToolMode.choices)
 
 
 class SurfaceMcpToolWriteSerializer(serializers.Serializer):
-    mcp_tool = OrgScopedPrimaryKeyRelatedField(queryset=McpTool.objects.all())
+    mcp_tool = EntityPermissionRelatedField(kind="mcp_tool")
     mode = serializers.ChoiceField(choices=ToolMode.choices)
 
 
@@ -248,7 +256,8 @@ class SurfaceStorageItemWriteSerializer(serializers.Serializer):
     class Meta:
         list_serializer_class = SurfaceStorageItemListSerializer
 
-    storage_file = OrgScopedPrimaryKeyRelatedField(queryset=StorageFile.objects.all())
+    # View on the file; what an agent may then do with it is the surface's own setting.
+    storage_file = EntityPermissionRelatedField(kind="file")
     can_list = serializers.ChoiceField(choices=StorageAccess.choices, default=StorageAccess.UNSET)
     can_view = serializers.ChoiceField(choices=StorageAccess.choices, default=StorageAccess.UNSET)
     can_edit = serializers.ChoiceField(choices=StorageAccess.choices, default=StorageAccess.UNSET)
@@ -427,7 +436,7 @@ class SurfaceGraphDriftSearchConfigWriteSerializer(serializers.Serializer):
 
 
 class SurfaceKnowledgeWriteSerializer(serializers.Serializer):
-    collection = OrgScopedPrimaryKeyRelatedField(queryset=SourceCollection.objects.all())
+    collection = EntityPermissionRelatedField(kind="knowledge_source")
     naive_search_config = SurfaceNaiveSearchConfigWriteSerializer(
         required=False, allow_null=True, default=None
     )
@@ -445,7 +454,11 @@ class SurfaceKnowledgeWriteSerializer(serializers.Serializer):
     )
 
 
-class SurfaceReadSerializer(LastEditFieldsSerializerMixin, serializers.ModelSerializer):
+class SurfaceReadSerializer(
+    ReferenceNamesSerializerMixin, LastEditFieldsSerializerMixin, serializers.ModelSerializer
+):
+    reference_name_fields = {"owner_agent": "agent"}
+
     python_tools = SurfacePythonToolReadSerializer(many=True, read_only=True)
     mcp_tools = SurfaceMcpToolReadSerializer(many=True, read_only=True)
     storage_items = SurfaceStorageItemReadSerializer(many=True, read_only=True)
@@ -483,10 +496,10 @@ class SurfaceWriteSerializer(AuthorStampingSerializerMixin, serializers.Serializ
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        from agents.models.agent_models import AgentDefinition
-
-        self.fields["owner_agent"] = OrgScopedPrimaryKeyRelatedField(
-            queryset=AgentDefinition.objects.all(),
+        # Owning a surface edits the agent: a new owner needs Edit on it.
+        self.fields["owner_agent"] = EntityPermissionRelatedField(
+            kind="agent",
+            action=Permission.UPDATE,
             required=False,
             allow_null=True,
             default=None,

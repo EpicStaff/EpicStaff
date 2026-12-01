@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from django.db import transaction
 from loguru import logger
 from proxies.sandbox.services import VenvService
+from rbac.access.entity_permissions.reference_guard import EntityReferenceGuard
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.authorship import record_last_edits
 from rbac.models import LastEditTrackedModel
 from rbac.models.enums import Permission
@@ -201,6 +203,13 @@ class PartialImportService:
 
         denied_resources = set()
         created_resources: list[LastEditTrackedModel] = []
+        # The pasted nodes are checked when the flow is saved; the dependencies created
+        # here persist, so the references they start are checked now.
+        reference_guard = (
+            None
+            if effective_permissions is None
+            else EntityReferenceGuard(EntityPermissionResolver(effective_permissions, org_id))
+        )
 
         for entity_type in dep_types:
             if not self.registry.has_strategy(entity_type):
@@ -235,6 +244,7 @@ class PartialImportService:
                     org_id=org_id,
                     user=user,
                     created_venv_ids=created_venv_ids,
+                    _reference_guard=reference_guard,
                 )
                 if instance is not None:
                     id_mapper.map(entity_type, old_id, instance.id, was_created)

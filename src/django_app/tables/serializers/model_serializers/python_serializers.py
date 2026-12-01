@@ -1,5 +1,7 @@
 from django.db import transaction
 from proxies.sandbox.models import SandboxVenvBinding
+from rbac.access.entity_permissions.registry import kind_for_model
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.authorship import (
     AuthorStampingSerializerMixin,
     AuthorSummarySerializerMixin,
@@ -10,7 +12,6 @@ from rbac.scoping.fields import (
     OrgScopedUniqueTogetherValidator,
     OrgScopedUniqueValidator,
     OrgVisiblePrimaryKeyRelatedField,
-    resolve_active_org_id,
 )
 from rbac.serializers.entity_permission_fields import EntityActionsAllowedSerializerMixin
 from rest_framework import serializers
@@ -157,15 +158,16 @@ class PythonCodeSerializer(ContentHashWritableMixin, serializers.ModelSerializer
         )
 
     def _available_secret_names(self) -> list[str]:
-        """The active org's secret names, or empty when they cannot be determined."""
+        """The names of the secrets the caller may view, or empty when they cannot be determined."""
         request = self.context.get("request")
         if request is None:
             return []
         try:
-            org_id = resolve_active_org_id(request=request)
+            resolver = EntityPermissionResolver.for_request(request)
         except Exception:
             return []
-        return sorted(Secret.objects.filter(org_id=org_id).values_list("name", flat=True))
+        viewable = resolver.accessible(kind_for_model(Secret))
+        return sorted(viewable.values_list("name", flat=True))
 
 
 class PythonCodeToolSerializer(

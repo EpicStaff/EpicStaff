@@ -33,7 +33,8 @@ _KINDS: tuple[EntityPermissionKind, ...] = (
         rule_model_label="rbac.RoleFlowEntityPermission",
         link_field="graph",
         entity_actions=_VIEW_EDIT_DELETE_EXPORT | Permission.USE,
-        reference_action=Permission.READ,
+        # A flow is referenced as a subflow, which runs it.
+        reference_action=Permission.USE,
         dependencies=_EVERY_ACTION_NEEDS_VIEW,
         supports_auto_grant=True,
     ),

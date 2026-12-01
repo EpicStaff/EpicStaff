@@ -341,12 +341,22 @@ class SessionViewSet(
     @action(detail=True, methods=["get"], url_path="output-files")
     def output_files(self, request, pk=None):
         session = self.get_object()
-        qs = (
+        outputs = list(
             SessionStorageFile.objects.filter(session=session)
             .select_related("storage_file")
             .order_by("added_at")
         )
-        return Response(SessionOutputFileSerializer(qs, many=True).data)
+        viewable_file_ids = set(
+            self.get_entity_permission_resolver()
+            .accessible(kind_for("file"))
+            .filter(pk__in=[output.storage_file_id for output in outputs])
+            .values_list("pk", flat=True)
+        )
+        return Response(
+            SessionOutputFileSerializer(
+                outputs, many=True, context={"viewable_file_ids": viewable_file_ids}
+            ).data
+        )
 
 
 class RunSession(APIView):

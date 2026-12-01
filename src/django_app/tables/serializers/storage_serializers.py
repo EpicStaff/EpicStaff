@@ -346,13 +346,34 @@ class GraphStorageFileSerializer(serializers.Serializer):
 
 
 class SessionOutputFileSerializer(serializers.Serializer):
-    id = serializers.IntegerField(source="storage_file.id", read_only=True)
-    path = serializers.CharField(source="storage_file.path", read_only=True)
+    """A file a run wrote. One the caller cannot view is shown by its name alone.
+
+    Expects `viewable_file_ids` in the context: the ids of the files the caller may view.
+    """
+
+    id = serializers.IntegerField(
+        source="storage_file.id",
+        read_only=True,
+        allow_null=True,
+        help_text="Null for a file the caller cannot view.",
+    )
+    path = serializers.CharField(
+        source="storage_file.path",
+        read_only=True,
+        allow_null=True,
+        help_text="Null for a file the caller cannot view.",
+    )
     name = serializers.SerializerMethodField()
     added_at = serializers.DateTimeField(read_only=True)
 
     def get_name(self, obj):
         return obj.storage_file.path.rsplit("/", 1)[-1]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if instance.storage_file_id not in self.context["viewable_file_ids"]:
+            data["id"] = data["path"] = None
+        return data
 
 
 class StorageRemoveFromGraphSerializer(serializers.Serializer):

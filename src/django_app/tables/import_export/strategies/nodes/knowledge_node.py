@@ -95,6 +95,11 @@ class KnowledgeNodeStrategy(EntityImportExportStrategy):
             else None
         )
         data["source_collection"] = collection_id
+        self._assert_may_reference(
+            id_mapper,
+            {EntityType.SOURCE_COLLECTION: [collection_id]},
+            reference_guard=kwargs.get("_reference_guard"),
+        )
 
         rag_type = data.get("rag_type")
         rag_id = data.get("rag_id")

@@ -1,0 +1,196 @@
+"""Names of the items an object references, shown even when the caller cannot view them."""
+
+from collections.abc import Iterable, Mapping, Sequence
+from types import MappingProxyType
+from typing import NamedTuple
+
+from django.db.models.manager import BaseManager
+from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION
+from rbac.access.entity_permissions.registry import kind_for
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
+from rbac.authorship import OMIT_AUTHORSHIP_CONTEXT_KEY
+from rbac.models.enums import Permission
+from rbac.scoping.entity_permission_fields import _persisted_ids
+from rest_framework import serializers
+from rest_framework.fields import SkipField, get_attribute
+from rest_framework.relations import ManyRelatedField
+
+
+class _Reference(NamedTuple):
+    name: str
+    viewable: bool
+
+
+class _RequestReferences:
+    """The referenced items of one request: each item's name, and whether the caller may view it.
+
+    Read from the organization's items, the hidden ones included, once per item for the
+    whole request; an id that is no live item of the organization has no entry.
+    """
+
+    def __init__(self, request):
+        self._resolver = EntityPermissionResolver.for_request(request)
+        self._known: dict[str, dict[int, _Reference | None]] = {}
+
+    @classmethod
+    def of(cls, request) -> "_RequestReferences":
+        references = getattr(request, "_entity_references", None)
+        if references is None:
+            references = request._entity_references = cls(request)
+        return references
+
+    def load(self, kind_code: str, entity_ids: Iterable[int]) -> None:
+        """Read, in one query, the items of these ids not read yet in this request."""
+        known = self._known.setdefault(kind_code, {})
+        unread = set(entity_ids) - set(known)
+        if not unread:
+            return
+        kind = kind_for(kind_code)
+        rows = (
+            self._resolver.with_actions(kind)
+            .filter(pk__in=unread)
+            .values_list("pk", kind.name_field, _MASK_ANNOTATION)
+        )
+        known.update(dict.fromkeys(unread))
+        viewing = int(Permission.READ)
+        for entity_id, name, mask in rows:
+            known[entity_id] = _Reference(name, mask & viewing == viewing)
+
+    def get(self, kind_code: str, entity_id: int) -> _Reference | None:
+        self.load(kind_code, [entity_id])
+        return self._known[kind_code][entity_id]
+
+
+def _values_at(holder, hops: Sequence[str]) -> list:
+    """The objects a serializer field renders for `holder`: each row of a related manager."""
+    # Read as DRF reads a field's source: a mapping by key, a missing related row as None.
+    value = get_attribute(holder, hops)
+    if value is None:
+        return []
+    if isinstance(value, BaseManager):
+        return list(value.all())
+    return list(value) if isinstance(value, (list, tuple)) else [value]
+
+
+def _rendered_objects(serializer) -> list | None:
+    """Every object `serializer` renders in the response it belongs to; None when unknown.
+
+    Followed through the sources of the serializers above it, so a related manager the
+    view prefetched is read from the prefetch.
+    """
+    parent = serializer.parent
+    if parent is None:
+        return None if serializer.instance is None else [serializer.instance]
+    if isinstance(parent, serializers.ListSerializer):
+        if parent.parent is None:
+            return None if parent.instance is None else list(parent.instance)
+        holders, hops = _rendered_objects(parent.parent), parent.source_attrs
+    else:
+        holders, hops = _rendered_objects(parent), serializer.source_attrs
+    if holders is None:
+        return None
+    return [row for holder in holders for row in _values_at(holder, hops)]
+
+
+def _renders_for_a_person(context) -> bool:
+    """Whether a caller will read this render: not without a request, nor a change-detection state."""
+    return context.get("request") is not None and not context.get(OMIT_AUTHORSHIP_CONTEXT_KEY)
+
+
+class _ReferenceNamesField(serializers.Field):
+    """The names of what the rendered object references; left out when no caller reads them."""
+
+    def __init__(self):
+        super().__init__(read_only=True)
+
+    def get_attribute(self, instance):
+        if not _renders_for_a_person(self.context):
+            raise SkipField()
+        return instance
+
+    def to_representation(self, instance):
+        return self.parent._reference_names_of(instance)
+
+
+class ReferenceNamesSerializerMixin:
+    """Add read-only `reference_names`: the names of the items the object references.
+
+    A name is shown whether or not the caller may view the item; nothing else about an
+    item the caller cannot view is. A single reference gives the item's name, or None
+    without a reference: `{"agent_definition": "HR salary agent"}`. A many reference
+    gives the names by id: `{"tool_ids": {"5": "Web search"}}`. An id that names no live
+    item of the organization has no name.
+
+    The names of every object rendered next to this one (the rows of the same list,
+    across the lists above it) are read together: one query per kind for the request.
+    Rendered without a request, or for a payload no person reads (`OMIT_AUTHORSHIP_CONTEXT_KEY`:
+    change-detection state, internal lookups), the field is left out.
+
+    Attributes:
+        reference_name_fields: Serializer field name → code of the kind it references.
+    """
+
+    reference_name_fields: Mapping[str, str] = MappingProxyType({})
+    # Reference paths below the object, read with its own so a nested serializer the
+    # object renders separately (an inline surface) finds its names already read:
+    # source path → kind code.
+    _preloaded_reference_paths: Mapping[tuple[str, ...], str] = MappingProxyType({})
+
+    def get_fields(self):
+        fields = super().get_fields()
+        fields["reference_names"] = _ReferenceNamesField()
+        return fields
+
+    def _renders_for_a_person(self) -> bool:
+        return _renders_for_a_person(self.context)
+
+    def _referenced_item(self, instance, field_name: str) -> _Reference | None:
+        """The item a single reference field points at; None without a request or an item."""
+        entity_ids = self._ids_in(instance, field_name)
+        if self.context.get("request") is None or not entity_ids:
+            return None
+        self._load_references(instance)
+        [entity_id] = entity_ids
+        return _RequestReferences.of(self.context["request"]).get(
+            self.reference_name_fields[field_name], entity_id
+        )
+
+    def _reference_names_of(self, instance) -> dict:
+        self._load_references(instance)
+        references = _RequestReferences.of(self.context["request"])
+        names = {}
+        for field_name, kind_code in self.reference_name_fields.items():
+            items = {
+                entity_id: references.get(kind_code, entity_id)
+                for entity_id in sorted(self._ids_in(instance, field_name))
+            }
+            if isinstance(self.fields[field_name], ManyRelatedField):
+                names[field_name] = {
+                    str(entity_id): item.name for entity_id, item in items.items() if item
+                }
+            else:
+                item = next(iter(items.values()), None)
+                names[field_name] = item.name if item else None
+        return names
+
+    def _load_references(self, instance) -> None:
+        """Read the referenced items of every object rendered next to `instance`, once."""
+        if getattr(self, "_references_loaded", False):
+            return
+        self._references_loaded = True
+        objects = _rendered_objects(self) or []
+        if instance not in objects:
+            objects = [*objects, instance]
+        ids_by_kind: dict[str, set[int]] = {}
+        for field_name, kind_code in self.reference_name_fields.items():
+            for rendered in objects:
+                ids_by_kind.setdefault(kind_code, set()).update(self._ids_in(rendered, field_name))
+        for hops, kind_code in self._preloaded_reference_paths.items():
+            for rendered in objects:
+                ids_by_kind.setdefault(kind_code, set()).update(_persisted_ids(rendered, hops))
+        references = _RequestReferences.of(self.context["request"])
+        for kind_code, entity_ids in ids_by_kind.items():
+            references.load(kind_code, entity_ids)
+
+    def _ids_in(self, instance, field_name: str) -> frozenset:
+        return _persisted_ids(instance, self.fields[field_name].source_attrs)
