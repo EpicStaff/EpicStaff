@@ -113,7 +113,7 @@ function render(provider: RealtimeProvider, save: Save): ComponentFixture<Realti
 function submit(fixture: ComponentFixture<RealtimeConfigDialogComponent>): void {
     const saveButton = Array.from(
         (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>('.footer app-button')
-    ).find((button) => button.textContent!.includes('Save Changes'))!;
+    ).find((button) => button.textContent!.includes('Save changes'))!;
     saveButton.querySelector('button')!.click();
     fixture.detectChanges();
 }

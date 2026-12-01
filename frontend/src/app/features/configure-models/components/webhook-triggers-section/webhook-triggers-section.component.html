@@ -10,7 +10,7 @@
             type="primary"
             [disabled]="status() === 'error'"
             (click)="onAdd()"
-            >Add Trigger</app-button
+            >Create trigger</app-button
         >
     </div>
 
@@ -25,7 +25,7 @@
         />
     } @else if (triggers().length === 0) {
         <div class="tab__empty-state">
-            <p>No webhook triggers yet. Click <strong>Add Trigger</strong> to create one.</p>
+            <p>No webhook triggers yet. Click <strong>Create trigger</strong> to create one.</p>
         </div>
     } @else {
         <div class="trigger-list">
@@ -102,7 +102,7 @@
                                         (cdkMenuItemTriggered)="onViewDetails(trigger, menuTriggerButton)"
                                         (keydown.escape)="onMenuItemEscape($event, menuTrigger, menuTriggerButton)"
                                     >
-                                        View Details
+                                        View details
                                     </button>
                                 </div>
                             </ng-template>

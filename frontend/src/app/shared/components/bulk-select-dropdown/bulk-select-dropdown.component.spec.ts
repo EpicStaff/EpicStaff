@@ -125,7 +125,7 @@ describe('BulkSelectDropdownComponent', () => {
         expect(menuItem(overlay)).toBeNull();
     });
 
-    it('enters select mode and opens the "Select All" menu with one click on "Select"', () => {
+    it('enters select mode and opens the "Select all" menu with one click on "Select"', () => {
         const rendered = render();
         const { host, element, overlay } = rendered;
 
@@ -134,7 +134,7 @@ describe('BulkSelectDropdownComponent', () => {
         expect(host.selectModeEnteredCount).toBe(1);
         expect(host.selectMode()).toBe(true);
         expect(overlay.querySelector('[role="menu"]')).not.toBeNull();
-        expect(menuItem(overlay)?.textContent?.trim()).toBe('Select All');
+        expect(menuItem(overlay)?.textContent?.trim()).toBe('Select all');
         expect(mainButton(element).getAttribute('aria-expanded')).toBe('true');
         expect(mainButton(element).getAttribute('aria-controls')).toBe(overlay.querySelector('[role="menu"]')!.id);
         // The "Pressed" look: still "Select", chevron flipped, no × while nothing is selected.
@@ -204,10 +204,10 @@ describe('BulkSelectDropdownComponent', () => {
         return rendered;
     }
 
-    it('opens "Select All" and "Clear Selection" from "Select (N)" with menu="select-clear"', () => {
+    it('opens "Select all" and "Clear selection" from "Select (N)" with menu="select-clear"', () => {
         const { host, fixture, overlay } = openSelectClearMenu(false);
 
-        expect(menuItemLabels(overlay)).toEqual(['Select All', 'Clear Selection']);
+        expect(menuItemLabels(overlay)).toEqual(['Select all', 'Clear selection']);
         expect(overlay.querySelector('.bulk-select-menu__divider')).not.toBeNull();
 
         overlay.querySelectorAll<HTMLButtonElement>('.bulk-select-menu__item')[0].click();
@@ -215,11 +215,11 @@ describe('BulkSelectDropdownComponent', () => {
         expect(host.selectAllToggledCount).toBe(1);
     });
 
-    it('turns "Select All" off, without flipping it, once everything is selected (menu="select-clear")', () => {
+    it('turns "Select all" off, without flipping it, once everything is selected (menu="select-clear")', () => {
         const { host, fixture, overlay } = openSelectClearMenu(true);
         const selectAll = overlay.querySelectorAll<HTMLButtonElement>('.bulk-select-menu__item')[0];
 
-        expect(selectAll.textContent?.trim()).toBe('Select All');
+        expect(selectAll.textContent?.trim()).toBe('Select all');
         expect(selectAll.getAttribute('aria-disabled')).toBe('true');
 
         selectAll.click();
@@ -227,7 +227,7 @@ describe('BulkSelectDropdownComponent', () => {
         expect(host.selectAllToggledCount).toBe(0);
     });
 
-    it('clears the selection and keeps select mode with "Clear Selection" (menu="select-clear")', () => {
+    it('clears the selection and keeps select mode with "Clear selection" (menu="select-clear")', () => {
         const { host, fixture, element, overlay } = openSelectClearMenu(false);
 
         overlay.querySelectorAll<HTMLButtonElement>('.bulk-select-menu__item')[1].click();
@@ -330,7 +330,7 @@ describe('BulkSelectDropdownComponent', () => {
         expect(host.selectModeEnteredCount).toBe(1);
     });
 
-    it('reports "Select All" and reads "Deselect All" when everything is selected', () => {
+    it('reports "Select all" and reads "Deselect all" when everything is selected', () => {
         const rendered = render();
         const { fixture, host, overlay } = rendered;
         clickSelect(rendered);
@@ -345,7 +345,7 @@ describe('BulkSelectDropdownComponent', () => {
         fixture.detectChanges();
         clickSelect(rendered);
 
-        expect(menuItem(overlay)?.textContent?.trim()).toBe('Deselect All');
+        expect(menuItem(overlay)?.textContent?.trim()).toBe('Deselect all');
     });
 
     it('clears the selection and leaves select mode with the ×, keeping focus on the control', () => {
@@ -397,7 +397,7 @@ describe('BulkSelectDropdownComponent', () => {
         expect(escapesPastMenu).toEqual([]);
     });
 
-    it('opens from the keyboard, entering select mode and focusing "Select All"', () => {
+    it('opens from the keyboard, entering select mode and focusing "Select all"', () => {
         const { fixture, host, element, overlay } = render();
         mainButton(element).focus();
 
@@ -481,7 +481,7 @@ describe('BulkSelectDropdownComponent', () => {
             fixture.detectChanges();
 
             clickSelect(rendered);
-            expect(menuItemLabels(overlay)).toEqual(['Select All']);
+            expect(menuItemLabels(overlay)).toEqual(['Select all']);
 
             host.selectedCount.set(2);
             fixture.detectChanges();

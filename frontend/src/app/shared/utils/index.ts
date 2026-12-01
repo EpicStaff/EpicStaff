@@ -32,6 +32,7 @@ export * from './provider-display-name.util';
 export * from './read-export-envelope.util';
 export * from './recycle-bin-notice.util';
 export * from './retry-after.util';
+export * from './role-display-name.util';
 export * from './role-permissions-to-set.util';
 export * from './secret-code-lock.util';
 export * from './secret-name.util';

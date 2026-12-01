@@ -57,7 +57,7 @@ export interface SecretUsageSummary {
 const CATEGORY_DISPLAY: Record<SecretUsageCategoryDto['key'], { label: string; icon: SecretUsageCategoryIcon }> = {
     flows: { label: 'Flows', icon: { kind: 'svg', value: 'flows' } },
     tools: { label: 'Tools', icon: { kind: 'svg', value: 'tools' } },
-    llm_configs: { label: 'LLM Configs', icon: { kind: 'tabler', value: 'ti ti-robot' } },
+    llm_configs: { label: 'Model Configurations', icon: { kind: 'tabler', value: 'ti ti-robot' } },
 };
 
 /**

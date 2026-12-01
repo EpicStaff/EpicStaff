@@ -36,7 +36,7 @@
                     [leftIcon]="'plus'"
                     (click)="addRow()"
                 >
-                    Add Condition
+                    Add condition
                 </app-button>
             </div>
         }
@@ -247,7 +247,7 @@
                 class="context-menu-item"
                 (click)="addRowAbove()"
             >
-                <i class="ti ti-row-insert-top"></i> Add Row Above
+                <i class="ti ti-row-insert-top"></i> Add row above
             </button>
             <button
                 type="button"
@@ -255,7 +255,7 @@
                 class="context-menu-item"
                 (click)="addRowBelow()"
             >
-                <i class="ti ti-row-insert-bottom"></i> Add Row Below
+                <i class="ti ti-row-insert-bottom"></i> Add row below
             </button>
         </div>
     }
@@ -313,7 +313,7 @@
                 [class.active]="expandGroupMultiSelect?.isOpen()"
                 (click)="openExpandGroupSubmenu($event)"
             >
-                <span>Expand Group</span>
+                <span>Expand group</span>
                 <app-svg-icon
                     icon="chevron-right"
                     size="12px"
@@ -336,7 +336,7 @@
             class="group-menu-item"
             (click)="handleGroupMenuExpandAll()"
         >
-            Expand All Groups
+            Expand all groups
         </button>
         <button
             type="button"
@@ -344,7 +344,7 @@
             class="group-menu-item"
             (click)="handleGroupMenuCollapseAll()"
         >
-            Collapse All Groups
+            Collapse all groups
         </button>
     </div>
 </ng-template>
@@ -372,7 +372,7 @@
             class="chm-menu-item"
             (click)="handleExpandAllBadgeEntries()"
         >
-            <span>Expand All</span>
+            <span>Expand all</span>
         </button>
     </div>
 </ng-template>

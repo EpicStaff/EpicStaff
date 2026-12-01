@@ -87,14 +87,14 @@ export class FilesListPageComponent {
 
     readonly tabs: FilesTabConfig[] = [
         {
-            label: 'Knowledge Sources',
-            link: FILES_TAB.KnowledgeSources,
-            isPermitted: () => this.permissionService.can(ResourceCode.KnowledgeSources, ActionCode.Read),
-        },
-        {
             label: 'Files',
             link: FILES_TAB.Storage,
             isPermitted: () => this.permissionService.can(ResourceCode.Files, ActionCode.Read),
+        },
+        {
+            label: 'Knowledge',
+            link: FILES_TAB.KnowledgeSources,
+            isPermitted: () => this.permissionService.can(ResourceCode.KnowledgeSources, ActionCode.Read),
         },
         {
             label: 'Key-Value Tables',

@@ -153,7 +153,9 @@ export class CopyRoleDialogComponent {
     private handleError(err: HttpErrorResponse): void {
         const code: string | undefined = err.error?.code;
         if (code === 'permission_escalation_denied') {
-            this.toast.error("You can't duplicate this role — it grants permissions you don't have in the target org.");
+            this.toast.error(
+                "You can't duplicate this role — it grants permissions you don't have in the target organization."
+            );
             return;
         }
         this.toast.error(err.error?.message ?? 'Failed to duplicate role');

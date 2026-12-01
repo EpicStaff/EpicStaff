@@ -22,7 +22,7 @@
                         leftIcon="plus"
                         (click)="onCreate()"
                     >
-                        Create venv
+                        Create virtual environment
                     </app-button>
                 } @else {
                     <app-button
@@ -43,7 +43,7 @@
                     [active]="activeTab() === 'venvs'"
                     (action)="selectTab('venvs')"
                 >
-                    Venvs
+                    Virtual Environments
                 </app-tab-button>
                 @if (canReadCustomLibraries()) {
                     <span class="tab-sep">/</span>
@@ -251,9 +251,9 @@
             <div class="venvs-page__list">
                 <div class="venvs-page__empty text-body">
                     @if (searchTerm().trim()) {
-                        <p>No venvs match "{{ searchTerm() }}".</p>
+                        <p>No virtual environments match "{{ searchTerm() }}".</p>
                     } @else {
-                        <p>No venvs found. Create your first venv to get started.</p>
+                        <p>No virtual environments found. Create your first virtual environment to get started.</p>
                     }
                 </div>
             </div>

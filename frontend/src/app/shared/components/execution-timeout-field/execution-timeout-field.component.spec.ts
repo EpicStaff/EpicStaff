@@ -190,7 +190,7 @@ describe('ExecutionTimeoutFieldComponent', () => {
         render(new ExecutionTimeoutFormField(90, TEST_EXECUTION_TIMEOUT_LIMITS));
         const host = fixture.nativeElement as HTMLElement;
 
-        expect(input().getAttribute('aria-label')).toContain('Execution timeout');
+        expect(input().getAttribute('aria-label')).toContain('Code timeout');
         const messageRegion = host.querySelector('[aria-live="polite"]');
         expect(messageRegion).not.toBeNull();
         const [hintId, messageId] = input().getAttribute('aria-describedby')!.split(' ');
@@ -922,7 +922,7 @@ describe('ExecutionTimeoutFieldComponent', () => {
         render(new ExecutionTimeoutFormField(90, TEST_EXECUTION_TIMEOUT_LIMITS));
         const group = (fixture.nativeElement as HTMLElement).querySelector('[role="group"]')!;
 
-        expect(group.getAttribute('aria-label')).toBe('Execution timeout');
+        expect(group.getAttribute('aria-label')).toBe('Code timeout');
         expect(group.contains(input())).toBe(true);
         expect(group.contains(button('Decrease'))).toBe(true);
         expect(group.contains(button('Increase'))).toBe(true);
@@ -931,26 +931,26 @@ describe('ExecutionTimeoutFieldComponent', () => {
     it('shows the default label above the field', () => {
         render(new ExecutionTimeoutFormField(90, TEST_EXECUTION_TIMEOUT_LIMITS));
 
-        expect(visibleLabel()).toBe('Execution timeout');
+        expect(visibleLabel()).toBe('Code timeout');
     });
 
     it('shows the label the form gives above the field', () => {
         render(new ExecutionTimeoutFormField(90, TEST_EXECUTION_TIMEOUT_LIMITS), {
-            label: 'Post-computation execution timeout',
+            label: 'Post-computation code timeout',
         });
 
-        expect(visibleLabel()).toBe('Post-computation execution timeout');
+        expect(visibleLabel()).toBe('Post-computation code timeout');
     });
 
     it('names the group and the input by the label the form gives', () => {
         render(new ExecutionTimeoutFormField(90, TEST_EXECUTION_TIMEOUT_LIMITS), {
-            label: 'Pre-computation execution timeout',
+            label: 'Pre-computation code timeout',
         });
 
         expect((fixture.nativeElement as HTMLElement).querySelector('[role="group"]')!.getAttribute('aria-label')).toBe(
-            'Pre-computation execution timeout'
+            'Pre-computation code timeout'
         );
-        expect(input().getAttribute('aria-label')).toBe('Pre-computation execution timeout, hh:mm:ss');
+        expect(input().getAttribute('aria-label')).toBe('Pre-computation code timeout, hh:mm:ss');
     });
 
     it('shows a hint under the field and describes the input by it', () => {

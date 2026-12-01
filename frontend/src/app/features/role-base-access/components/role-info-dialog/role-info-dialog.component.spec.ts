@@ -164,7 +164,7 @@ describe('RoleInfoDialogComponent with extension rows', () => {
         render(MEMBER);
         const duplicate = (): HTMLButtonElement =>
             Array.from(element.querySelectorAll<HTMLButtonElement>('.header button')).find(
-                (button) => button.textContent?.trim() === 'Duplicate Role'
+                (button) => button.textContent?.trim() === 'Duplicate role'
             )!;
 
         expect(duplicate().disabled).toBe(true);

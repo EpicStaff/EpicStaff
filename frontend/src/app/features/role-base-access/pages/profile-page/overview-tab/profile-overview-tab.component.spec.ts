@@ -185,7 +185,7 @@ describe('ProfileOverviewTabComponent roles', () => {
             user({ memberships: [membership(1, FLOW_DESIGNER), membership(2, MEMBER), membership(3, FLOW_DESIGNER)] })
         );
 
-        expect(chipLabels()).toEqual(['Flow Designer', 'Member']);
+        expect(chipLabels()).toEqual(['Flow Designer', 'Editor']);
         expect(fixture.nativeElement.querySelectorAll('button.role-tag').length).toBe(0);
     });
 
@@ -203,7 +203,7 @@ describe('ProfileOverviewTabComponent roles', () => {
     });
 
     it.each([
-        ['Org 1', 'Member', ['Roles'], ['Read']],
+        ['Org 1', 'Editor', ['Roles'], ['Read']],
         ['Org 2', 'Flow Designer', ['Flows'], ['Create', 'Delete']],
     ])(
         'opens the permissions %s grants through its role, whichever org is active',
