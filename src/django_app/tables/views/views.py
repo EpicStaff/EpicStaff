@@ -767,20 +767,15 @@ class InitRealtimeAPIView(APIView):
             # AGENTS.READ normally — same as a JWT session.
             agent_definition = AgentDefinition.objects.filter(pk=agent_definition_id).first()
             if agent_definition is None:
-                raise ValidationError(
-                    {
-                        "agent_definition_id": f'Invalid pk "{agent_definition_id}" - object does not exist.'
-                    }
-                )
+                raise self._no_such_agent_definition(agent_definition_id)
             org_id = agent_definition.org_id
             # Twilio's MediaStream bridge has no end-user session (see comment
             # above) — created_by/user_id stays None for these sessions.
             user_id = None
         else:
-            # Org isolation: starting a realtime session is a read/use of an
-            # agent, so require AGENTS.READ and reject an agent_definition_id
-            # outside the active org (rejected like a missing id — existence
-            # never leaks).
+            # Starting a realtime session reads the agent, so it needs View on that
+            # agent. An agent outside the active org, or one the caller cannot view,
+            # is rejected like a missing id: existence never leaks.
             org_id = self._org_context.resolve(
                 request=request, view_kwargs=getattr(self, "kwargs", {})
             )
@@ -790,17 +785,17 @@ class InitRealtimeAPIView(APIView):
                 resource_type=ResourceType.AGENTS,
                 action=Permission.READ,
             )
+            EntityPermissionResolver.for_user(request.user, org_id).assert_can(
+                kind_for("agent"),
+                [agent_definition_id],
+                Permission.READ,
+                not_found=self._no_such_agent_definition(agent_definition_id),
+            )
             # Browser /chats flow: a real authenticated user (JWT session or
             # USER-type ApiKey) is making this request — attribute the
             # resulting RealtimeSessionItem rows to them via created_by.
             user_id = request.user.id if getattr(request.user, "is_authenticated", False) else None
 
-        if not AgentDefinition.objects.filter(pk=agent_definition_id, org_id=org_id).exists():
-            raise ValidationError(
-                {
-                    "agent_definition_id": f'Invalid pk "{agent_definition_id}" - object does not exist.'
-                }
-            )
         # Outside the try below, whose generic handler would turn the 409 into a 400.
         assert_run_admitted(RunSubject(RunKind.REALTIME, agent_definition_id, org_id))
 
@@ -818,6 +813,12 @@ class InitRealtimeAPIView(APIView):
             return Response(status=status.HTTP_400_BAD_REQUEST, data={"error": str(e)})
         else:
             return Response(data={"connection_key": connection_key}, status=status.HTTP_201_CREATED)
+
+    @staticmethod
+    def _no_such_agent_definition(agent_definition_id: int) -> ValidationError:
+        return ValidationError(
+            {"agent_definition_id": f'Invalid pk "{agent_definition_id}" - object does not exist.'}
+        )
 
 
 class QuickstartView(APIView):

@@ -160,12 +160,14 @@ def test_soft_deleted_rows_are_excluded(admin_client, acme, surface):
     ]
 
 
-def test_deleted_owner_agent_is_not_listed(admin_client, acme):
+def test_surface_of_a_deleted_owner_agent_is_not_found(admin_client, acme):
+    # Binning an agent bins the surfaces it owns; one left live follows its owner,
+    # which is no longer there.
     owner = _agent(acme, "Owner")
     owned = Surface.objects.create(name="owned", org=acme, owner_agent=owner)
     _bin(owner)
 
-    assert _usage(admin_client, acme, owned).data["agents"] == []
+    assert _usage(admin_client, acme, owned).status_code == 404
 
 
 def test_surface_of_another_org_is_404(admin_client, acme, beta):
@@ -194,7 +196,7 @@ def _seed_usage(org, surface):
     return node
 
 
-def test_without_flows_read_flows_are_only_counted(client_as, custom_role_user, acme, surface):
+def test_without_flows_read_flows_show_their_names_only(client_as, custom_role_user, acme, surface):
     _seed_usage(acme, surface)
     user = custom_role_user(
         acme,
@@ -205,13 +207,16 @@ def test_without_flows_read_flows_are_only_counted(client_as, custom_role_user, 
     resp = _usage(client_as(user), acme, surface)
 
     assert resp.status_code == 200
-    assert resp.data["flows"] == []
-    assert resp.data["hidden_flow_count"] == 2
+    assert resp.data["flows"] == [
+        {"id": None, "name": "flow", "nodes": []},
+        {"id": None, "name": "other", "nodes": []},
+    ]
+    assert resp.data["hidden_flow_count"] == 0
     assert len(resp.data["agents"]) == 2
     assert resp.data["hidden_agent_count"] == 0
 
 
-def test_without_agents_read_agents_are_only_counted_and_node_agents_nulled(
+def test_without_agents_read_agents_show_their_names_only(
     client_as, custom_role_user, acme, surface
 ):
     node = _seed_usage(acme, surface)
@@ -224,19 +229,18 @@ def test_without_agents_read_agents_are_only_counted_and_node_agents_nulled(
     resp = _usage(client_as(user), acme, surface)
 
     assert resp.status_code == 200
-    assert resp.data["agents"] == []
-    # One agent defaulting the surface in two places is still one hidden agent.
-    assert resp.data["hidden_agent_count"] == 1
+    # One agent defaulting the surface in two places is listed once, by name only.
+    assert resp.data["agents"] == [{"id": None, "name": "Researcher", "place": None}]
+    assert resp.data["hidden_agent_count"] == 0
     assert resp.data["hidden_flow_count"] == 0
     flow = next(flow for flow in resp.data["flows"] if flow["id"] == node.graph_id)
     assert flow["nodes"][0]["agent_id"] is None
-    assert flow["nodes"][0]["agent_name"] is None
+    assert flow["nodes"][0]["agent_name"] == "Researcher"
     assert flow["nodes"][0]["node_name"] == "n"
-    assert "Researcher" not in resp.content.decode()
 
 
-def test_without_agents_read_owner_agent_is_only_counted(client_as, custom_role_user, acme):
-    owned = Surface.objects.create(name="owned", org=acme, owner_agent=_agent(acme, "Secret Owner"))
+def test_without_agents_read_owner_agent_shows_its_name_only(client_as, custom_role_user, acme):
+    owned = Surface.objects.create(name="owned", org=acme, owner_agent=_agent(acme, "Owner"))
     user = custom_role_user(
         acme,
         "no-agents-owner@example.com",
@@ -245,10 +249,8 @@ def test_without_agents_read_owner_agent_is_only_counted(client_as, custom_role_
 
     resp = _usage(client_as(user), acme, owned)
 
-    assert resp.status_code == 200
-    assert resp.data["agents"] == []
-    assert resp.data["hidden_agent_count"] == 1
-    assert "Secret Owner" not in resp.content.decode()
+    # A surface an agent owns follows that agent: it is not found without View on it.
+    assert resp.status_code == 404
 
 
 def test_query_count_does_not_grow_with_rows(admin_client, acme, surface):

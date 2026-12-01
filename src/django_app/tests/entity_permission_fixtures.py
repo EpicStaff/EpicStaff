@@ -9,8 +9,8 @@ from agents.models import AgentDefinition
 from django.db.models import F
 from rest_framework.test import APIClient
 
-from rbac.models import Role, RoleFlowEntityPermission, RolePermission
-from rbac.models.enums import ResourceType
+from rbac.access.entity_permissions.registry import kind_for_model
+from rbac.models import Role, RolePermission
 from tables.models import (
     Graph,
     McpTool,
@@ -51,10 +51,11 @@ def make_role(org, name, auto_grant_off=(), **default_actions):
     return role
 
 
-def give_rule(role, flow, actions):
-    """Store the role's own rule on the flow and widen the computed mask, as saving a role does."""
-    RoleFlowEntityPermission.objects.create(role=role, graph=flow, permissions=int(actions))
-    RolePermission.objects.filter(role=role, resource_type=ResourceType.FLOWS.value).update(
+def give_rule(role, item, actions):
+    """Store the role's own rule on the item and widen the computed mask, as saving a role does."""
+    kind = kind_for_model(type(item))
+    kind.rule_model.objects.create(role=role, **{kind.link_field: item}, permissions=int(actions))
+    RolePermission.objects.filter(role=role, resource_type=kind.resource_type.value).update(
         allowed_permissions=F("allowed_permissions").bitor(int(actions))
     )
 

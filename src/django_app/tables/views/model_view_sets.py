@@ -1653,9 +1653,17 @@ class RealtimeSessionItemViewSet(OrgScopedViewSetMixin, viewsets.ReadOnlyModelVi
     serializer_class = RealtimeSessionItemSerializer
 
 
-class RealtimeAgentDefinitionViewSet(OrgScopedChildViewSetMixin, viewsets.ModelViewSet):
+class RealtimeAgentDefinitionViewSet(
+    EntityPermissionQuerysetMixin, OrgScopedChildViewSetMixin, viewsets.ModelViewSet
+):
+    """The realtime part of an agent follows the agent: reading needs View, any write Edit."""
+
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.AGENTS
+    # Not about flows only: any write to a row that belongs to an item needs Edit on it.
+    rbac_action_map = FLOW_CONTENT_ACTION_MAP
+    entity_permission_kind = "agent"
+    entity_permission_root_path = "agent_definition"
     org_filter_path = "agent_definition__org_id"
     queryset = RealtimeAgentDefinition.objects.all()
     serializer_class = RealtimeAgentDefinitionSerializer

@@ -5,6 +5,7 @@ from rbac.access.action_map import DEFAULT_ACTION_MAP
 from rbac.access.gates import HasOrgPermission
 from rbac.authorship import authorship_prefetches
 from rbac.models.enums import Permission, ResourceType
+from rbac.scoping.entity_permission_mixins import EntityPermissionQuerysetMixin
 from rbac.scoping.mixins import OrgScopedViewSetMixin
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
@@ -39,6 +40,7 @@ from agents.services.agent_definition_copy_service import AgentDefinitionCopySer
     export_jobs=extend_schema(request=KnowledgeExportJobCreateSerializer),
 )
 class AgentDefinitionViewSet(
+    EntityPermissionQuerysetMixin,
     OrgScopedViewSetMixin,
     CopyActionMixin,
     ExportJobActionMixin,
@@ -48,6 +50,7 @@ class AgentDefinitionViewSet(
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.AGENTS
+    entity_permission_kind = "agent"
     rbac_action_map = {
         **DEFAULT_ACTION_MAP,
         **RECYCLE_BIN_ACTION_MAP,

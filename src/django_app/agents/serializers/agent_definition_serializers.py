@@ -4,6 +4,7 @@ from ai_models.models import LLMConfig
 from django.db import IntegrityError
 from rbac.authorship import AuthorStampingSerializerMixin, LastEditFieldsSerializerMixin
 from rbac.scoping.fields import OrgScopedPrimaryKeyRelatedField, OrgScopedUniqueValidator
+from rbac.serializers.entity_permission_fields import EntityActionsAllowedSerializerMixin
 from rest_framework import serializers
 from tables.models.label_models import Label
 
@@ -81,7 +82,9 @@ class InstructionListField(serializers.ListField):
         return [dict(instruction) for instruction in instruction_list]
 
 
-class AgentDefinitionReadSerializer(LastEditFieldsSerializerMixin, serializers.ModelSerializer):
+class AgentDefinitionReadSerializer(
+    EntityActionsAllowedSerializerMixin, LastEditFieldsSerializerMixin, serializers.ModelSerializer
+):
     default_surfaces = serializers.SerializerMethodField()
     instructions = serializers.CharField(read_only=True)
     agent_definition_realtime_config_id = serializers.SerializerMethodField()

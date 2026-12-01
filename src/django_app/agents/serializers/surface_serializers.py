@@ -558,21 +558,31 @@ class SurfaceCombineRequestSerializer(serializers.Serializer):
 
 
 class SurfaceUsageAgentSerializer(serializers.Serializer):
-    id = serializers.IntegerField()
+    id = serializers.IntegerField(
+        allow_null=True, help_text="Null for an agent the caller cannot view."
+    )
     name = serializers.CharField()
-    place = serializers.ChoiceField(choices=SurfacePlace.choices)
+    place = serializers.ChoiceField(
+        choices=SurfacePlace.choices,
+        allow_null=True,
+        help_text="Null for an agent the caller cannot view.",
+    )
 
 
 class SurfaceUsageNodeSerializer(serializers.Serializer):
     id = serializers.IntegerField(help_text="Primary key of the task or agent node.")
     node_name = serializers.CharField()
     node_type = serializers.ChoiceField(choices=["task", "agent"])
-    agent_id = serializers.IntegerField(allow_null=True)
+    agent_id = serializers.IntegerField(
+        allow_null=True, help_text="Null without an agent, or for an agent the caller cannot view."
+    )
     agent_name = serializers.CharField(allow_null=True)
 
 
 class SurfaceUsageFlowSerializer(serializers.Serializer):
-    id = serializers.IntegerField()
+    id = serializers.IntegerField(
+        allow_null=True, help_text="Null for a flow the caller cannot view; it has no nodes then."
+    )
     name = serializers.CharField()
     nodes = SurfaceUsageNodeSerializer(many=True)
 
@@ -580,5 +590,9 @@ class SurfaceUsageFlowSerializer(serializers.Serializer):
 class SurfaceUsageSerializer(serializers.Serializer):
     agents = SurfaceUsageAgentSerializer(many=True)
     flows = SurfaceUsageFlowSerializer(many=True)
-    hidden_agent_count = serializers.IntegerField()
-    hidden_flow_count = serializers.IntegerField()
+    hidden_agent_count = serializers.IntegerField(
+        help_text="Always 0: agents the caller cannot view are listed by name."
+    )
+    hidden_flow_count = serializers.IntegerField(
+        help_text="Always 0: flows the caller cannot view are listed by name."
+    )
