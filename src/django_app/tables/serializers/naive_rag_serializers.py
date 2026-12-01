@@ -498,6 +498,13 @@ class PreviewChunksByIdsResponseSerializer(serializers.Serializer):
 
 
 class ChunkingConfigSerializer(serializers.Serializer):
+    """A document's complete chunking settings, checked for type and range.
+
+    The rules that span fields or need the document (overlap against size, strategy
+    for the file type, chunker parameters) are `NaiveRagService.validate_chunking_settings`,
+    which every caller runs on the validated data.
+    """
+
     chunk_strategy = serializers.ChoiceField(choices=NaiveRagDocumentConfig.ChunkStrategy.choices)
     chunk_size = serializers.IntegerField(
         min_value=MIN_CHUNK_SIZE,
@@ -508,12 +515,3 @@ class ChunkingConfigSerializer(serializers.Serializer):
         max_value=MAX_CHUNK_OVERLAP,
     )
     additional_params = serializers.JSONField(default=dict)
-
-    def validate(self, attrs):
-        chunk_size = attrs["chunk_size"]
-        chunk_overlap = attrs["chunk_overlap"]
-        if chunk_overlap >= chunk_size:
-            raise serializers.ValidationError(
-                {"chunk_overlap": ["'chunk_overlap' must be less then 'chunk_size'"]}
-            )
-        return attrs

@@ -26,6 +26,15 @@ def _ensure_aware(dt: datetime | None) -> datetime | None:
     return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
 
 
+def max_every_for_unit(unit: str) -> int | None:
+    """Return the largest repeat interval `every` that `build_trigger` accepts for `unit`.
+
+    None when `unit` is not a known repeat unit.
+    """
+    strategy = UNIT_STRATEGIES.get(unit)
+    return strategy.max_every if strategy is not None else None
+
+
 def build_trigger(
     node: ScheduleTriggerNodePayload,
     node_tz: tzinfo,
@@ -33,7 +42,8 @@ def build_trigger(
     """Resolve an APScheduler trigger via the Strategy registry.
 
     Returns None on missing/invalid config (no run_mode, missing every/unit
-    for repeat, unknown unit). Caller decides what to do with None.
+    for repeat, unknown unit, every outside 1..`max_every_for_unit(unit)`). Caller
+    decides what to do with None.
     """
     end_dt = _ensure_aware(node.end_date_time) if node.end_type == "on_date" else None
     start_dt = _ensure_aware(node.start_date_time)
@@ -54,7 +64,7 @@ def build_trigger(
         return None
 
     strategy = UNIT_STRATEGIES.get(node.unit)
-    if strategy is None:
+    if strategy is None or not 1 <= node.every <= strategy.max_every:
         return None
 
     return strategy.build(ctx)

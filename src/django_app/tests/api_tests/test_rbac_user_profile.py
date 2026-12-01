@@ -30,6 +30,8 @@ AVATAR_URL = "/api/profile/avatar/"
 REQUEST_URL = "/api/profile/password-change/request/"
 CONFIRM_URL = "/api/profile/password-change/confirm/"
 
+pytestmark = pytest.mark.usefixtures("pin_throttle_clock")
+
 
 def tour_url(tour_key: str) -> str:
     return f"/api/profile/tours/{quote(tour_key, safe='')}/complete/"
