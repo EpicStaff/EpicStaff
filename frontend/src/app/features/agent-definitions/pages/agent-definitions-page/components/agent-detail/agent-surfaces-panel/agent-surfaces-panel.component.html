@@ -12,6 +12,7 @@
             aria-label="Search surface"
             [ngModel]="searchQuery()"
             (ngModelChange)="searchQuery.set($event)"
+            [ngModelOptions]="{ standalone: true }"
         />
     </label>
 
@@ -149,6 +150,7 @@
                                     maxlength="255"
                                     [ngModel]="draftName()"
                                     (ngModelChange)="draftName.set($event)"
+                                    [ngModelOptions]="{ standalone: true }"
                                     appEnterBlur
                                     (blur)="saveDraft()"
                                 />

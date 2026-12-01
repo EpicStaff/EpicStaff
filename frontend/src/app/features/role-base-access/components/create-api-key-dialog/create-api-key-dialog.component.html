@@ -28,7 +28,7 @@
                 <div>
                     <!-- The dialog opens with the focus here, its first field. -->
                     <app-custom-input
-                        cdkFocusInitial
+                        [autofocus]="true"
                         formControlName="name"
                         label="Name"
                         placeholder="e.g. Deploy Bot"

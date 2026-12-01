@@ -220,6 +220,7 @@
                                                         [matTooltip]="col.header"
                                                         [ngModel]="getCellValue(row._id, col.key)"
                                                         (ngModelChange)="onCellChange(row._id, col.key, $event)"
+                                                        [ngModelOptions]="{ standalone: true }"
                                                         [disabled]="!!isCellDisabled()?.(row, col.key)"
                                                     />
                                                 }
@@ -234,6 +235,7 @@
                                                     [tooltip]="col.header"
                                                     [ngModel]="getCellValue(row._id, col.key)"
                                                     (ngModelChange)="onCellChange(row._id, col.key, $event)"
+                                                    [ngModelOptions]="{ standalone: true }"
                                                     [disabled]="!!isCellDisabled()?.(row, col.key)"
                                                 />
                                             }

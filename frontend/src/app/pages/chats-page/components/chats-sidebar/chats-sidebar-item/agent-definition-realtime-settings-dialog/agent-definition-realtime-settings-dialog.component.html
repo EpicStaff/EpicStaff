@@ -50,7 +50,7 @@
                 }
                 <!-- Provider Selection; the dialog opens with the focus here, its first field. -->
                 <app-radio-button
-                    cdkFocusInitial
+                    [autofocus]="true"
                     label="Voice Provider"
                     tooltipText="Select which AI provider handles this agent's real-time voice calls."
                     [options]="providers"

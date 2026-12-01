@@ -3,6 +3,7 @@ import { Overlay, OverlayModule, OverlayPositionBuilder, OverlayRef } from '@ang
 import { TemplatePortal } from '@angular/cdk/portal';
 import { NgClass } from '@angular/common';
 import {
+    AfterViewInit,
     ChangeDetectionStrategy,
     Component,
     computed,
@@ -91,7 +92,7 @@ let nextSelectId = 0;
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class SelectComponent implements ControlValueAccessor {
+export class SelectComponent implements ControlValueAccessor, AfterViewInit {
     icon = input<string>('help_outline');
     label = input<string>('');
     required = input<boolean>(false);
@@ -262,12 +263,20 @@ export class SelectComponent implements ControlValueAccessor {
     @ViewChild('triggerBtn') triggerBtn!: ElementRef<HTMLButtonElement>;
     @ViewChild('dropdownTemplate') dropdownTemplate!: TemplateRef<unknown>;
 
+    readonly autofocus = input<boolean>(false);
+
     private overlayRef!: OverlayRef;
 
     private overlay = inject(Overlay);
     private overlayPositionBuilder = inject(OverlayPositionBuilder);
     private vcr = inject(ViewContainerRef);
     private destroyRef = inject(DestroyRef);
+
+    ngAfterViewInit(): void {
+        if (this.autofocus()) {
+            queueMicrotask(() => this.triggerBtn?.nativeElement.focus());
+        }
+    }
 
     toggle() {
         if (this.isDisabled() || this.readonly()) return;

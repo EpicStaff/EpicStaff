@@ -3,6 +3,7 @@ import {
     Component,
     computed,
     DestroyRef,
+    effect,
     forwardRef,
     inject,
     input,
@@ -177,6 +178,19 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
         auth_kind: [null as WebhookTriggerAuthKind | null, [Validators.required]],
         auth_secret_id: [null as number | null],
     });
+
+    constructor() {
+        effect(() => {
+            // The whole form is disabled from the host — leave sub-control state alone so re-enabling later works.
+            if (this.disabled()) return;
+            const control = this.form.controls.auth_kind;
+            if (this.authKindLocked()) {
+                control.disable({ emitEvent: false });
+            } else {
+                control.enable({ emitEvent: false });
+            }
+        });
+    }
 
     existingItems = computed<SelectItem[]>(() => {
         const allowed = new Set(this.allowedProviders());

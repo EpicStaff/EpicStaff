@@ -53,6 +53,7 @@
                     class="select-rag__config-select"
                     [placeholder]="'Select LLM config'"
                     [(ngModel)]="selectedLLM"
+                    [ngModelOptions]="{ standalone: true }"
                 />
             </div>
         }

@@ -111,6 +111,7 @@ export class AddEditChannelDialogComponent implements OnInit {
             webhook_trigger: [(tw?.webhook_trigger?.id ?? null) as WebhookTriggerWrite | null],
         });
         trackPickedSecrets(this.form, ['auth_token_secret_id'], this.pickedSecretIds, this.destroyRef);
+        this.syncPhoneNumberDisabledState();
 
         this.agentDefinitionsApi
             .getAgentDefinitions()
@@ -125,12 +126,18 @@ export class AddEditChannelDialogComponent implements OnInit {
         this.form
             .get('account_sid')!
             .valueChanges.pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe(() => this.resetPhoneNumbers());
+            .subscribe(() => {
+                this.resetPhoneNumbers();
+                this.syncPhoneNumberDisabledState();
+            });
 
         this.form
             .get('auth_token_secret_id')!
             .valueChanges.pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe(() => this.resetPhoneNumbers());
+            .subscribe(() => {
+                this.resetPhoneNumbers();
+                this.syncPhoneNumberDisabledState();
+            });
 
         if (ch?.id && tw?.account_sid && tw?.auth_token_secret_id != null && tw?.phone_number) {
             this.fetchPhoneNumbers();
@@ -402,6 +409,16 @@ export class AddEditChannelDialogComponent implements OnInit {
         const sid = this.form?.get('account_sid')?.value;
         const secretId = this.form?.get('auth_token_secret_id')?.value;
         return !sid || !secretId;
+    }
+
+    private syncPhoneNumberDisabledState(): void {
+        const control = this.form.get('phone_number');
+        if (!control) return;
+        if (this.phoneNumberSelectDisabled()) {
+            control.disable({ emitEvent: false });
+        } else {
+            control.enable({ emitEvent: false });
+        }
     }
 
     private resetPhoneNumbers(): void {

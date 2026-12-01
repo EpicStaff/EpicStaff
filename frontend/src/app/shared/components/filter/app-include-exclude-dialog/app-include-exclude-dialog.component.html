@@ -49,6 +49,7 @@
             [attr.aria-label]="primaryTab.searchPlaceholder ?? 'Search'"
             [ngModel]="primarySearch()"
             (ngModelChange)="primarySearch.set($event)"
+            [ngModelOptions]="{ standalone: true }"
         />
 
         <div class="list">
@@ -86,6 +87,7 @@
             [attr.aria-label]="labelsTab.searchPlaceholder ?? 'Search label'"
             [ngModel]="labelSearch()"
             (ngModelChange)="labelSearch.set($event)"
+            [ngModelOptions]="{ standalone: true }"
         />
 
         <div class="list">

@@ -74,6 +74,7 @@
                 aria-label="Search a trigger"
                 [ngModel]="searchTerm()"
                 (ngModelChange)="onSearchInput($event)"
+                [ngModelOptions]="{ standalone: true }"
                 (click)="$event.stopPropagation()"
             />
             <button

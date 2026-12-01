@@ -229,7 +229,9 @@ export class CreateCustomToolDialogComponent {
             validators: [Validators.required],
             asyncValidators: [this.uniqueNameValidator()],
         }),
-        description: this.fb.control(this.selectedTool()?.description ?? '', [Validators.required]),
+        description: this.fb.control({ value: this.selectedTool()?.description ?? '', disabled: this.isBuiltIn() }, [
+            Validators.required,
+        ]),
         pythonCode: this.fb.control(this.selectedTool()?.python_code?.code ?? DEFAULT_PYTHON_CODE, [
             Validators.required,
         ]),
@@ -356,6 +358,15 @@ export class CreateCustomToolDialogComponent {
             const active = this.activeEditor();
             if (active === ActiveEditor.Json) {
                 queueMicrotask(() => this.monacoJsonEditor?.layout());
+            }
+        });
+
+        effect(() => {
+            const control = this.form.controls.description;
+            if (this.isBuiltIn()) {
+                control.disable({ emitEvent: false });
+            } else {
+                control.enable({ emitEvent: false });
             }
         });
 

@@ -55,6 +55,7 @@
                     cdkFocusInitial
                     [ngModel]="searchQuery()"
                     (ngModelChange)="searchQuery.set($event)"
+                    [ngModelOptions]="{ standalone: true }"
                 />
             </div>
             @if (canCreateFiles() && canUpdateFlows()) {
