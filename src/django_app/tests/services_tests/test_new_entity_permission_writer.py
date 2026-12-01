@@ -681,19 +681,52 @@ def test_bulk_create_on_a_queryset_writes_rules(kind, acme, support):
     assert rule_mask(support, item) == NO_ACTIONS
 
 
-@pytest.mark.django_db
-def test_bulk_create_that_cannot_tell_its_new_rows_is_refused_and_leaves_nothing(acme, support):
-    with pytest.raises(ValueError, match="primary key"), transaction.atomic():
-        Graph.objects.bulk_create([new_row(FLOW, acme)], ignore_conflicts=True)
+UPSERT = {"update_conflicts": True, "unique_fields": ["uuid"], "update_fields": ["description"]}
 
-    assert not Graph.all_objects.filter(org=acme).exists()
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("positional", "named"),
+    [
+        pytest.param((), {"ignore_conflicts": True}, id="ignore_conflicts"),
+        pytest.param((None, True), {}, id="ignore_conflicts given by position"),
+        pytest.param((), UPSERT, id="update_conflicts"),
+    ],
+)
+def test_bulk_create_that_cannot_tell_its_new_rows_is_refused_and_leaves_nothing(
+    positional, named, acme, admin_acme, support
+):
+    refund_bot = saved_row(FLOW, acme, created_by=admin_acme, description="Answers refunds")
+    # An admin lets the role see the flow again: its rule is removed.
+    rules_of(FLOW).delete()
+    rows = [
+        Graph(name=refund_bot.name, org=acme, uuid=refund_bot.uuid, description="Upserted"),
+        new_row(FLOW, acme),
+    ]
+
+    with pytest.raises(ValueError, match="ignore_conflicts or update_conflicts"):
+        Graph.objects.bulk_create(rows, *positional, **named)
+
+    assert list(Graph.all_objects.filter(org=acme).values_list("pk", "description")) == [
+        (refund_bot.pk, "Answers refunds")
+    ]
+    # The flow the role may see is not hidden from it by the back door.
+    assert not rules_of(FLOW).exists()
 
 
 @pytest.mark.django_db(transaction=True)
-def test_bulk_create_and_its_rules_are_one_transaction_of_their_own(acme, support):
+def test_bulk_create_and_its_rules_are_one_transaction_of_their_own(acme, monkeypatch):
+    class RulesFailed(Exception):
+        pass
+
+    def fail(self, kind, entities):
+        raise RulesFailed
+
+    monkeypatch.setattr(NewEntityPermissionWriter, "write_for", fail)
+
     # No transaction around the call: the rows must not stay when their rules cannot be written.
-    with pytest.raises(ValueError, match="primary key"):
-        Graph.objects.bulk_create([new_row(FLOW, acme)], ignore_conflicts=True)
+    with pytest.raises(RulesFailed):
+        Graph.objects.bulk_create([new_row(FLOW, acme)])
 
     assert not Graph.all_objects.filter(org=acme).exists()
 

@@ -78,19 +78,10 @@ class NewEntityPermissionWriter:
 
         Args:
             kind: The kind of the items.
-            entities: Items just created, of any organizations.
-
-        Raises:
-            ValueError: An item has no primary key, so its row cannot be found:
-                `bulk_create(ignore_conflicts=True)` does not say which rows it created.
+            entities: Items just created and stored, of any organizations.
         """
         if not kind.supports_auto_grant:
             return
-        if any(entity.pk is None for entity in entities):
-            raise ValueError(
-                f"Cannot write the rules of new {kind.model.__name__} rows without their "
-                "primary key; create them without ignore_conflicts."
-            )
         item_id = f"{kind.link_field}_id"
         rules = [
             kind.rule_model(role_id=role_id, permissions=_NO_ACTIONS, **{item_id: entity_id})

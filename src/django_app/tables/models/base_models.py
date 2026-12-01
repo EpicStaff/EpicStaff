@@ -154,42 +154,69 @@ def without_internal_rows(queryset):
 
 
 class _NewItemRulesQuerySet(models.QuerySet):
-    """Queryset of every SoftDeleteFields model: gives rows made by `bulk_create` their rules.
+    """Queryset of `_SoftDeleteManager`: gives rows made by `bulk_create` their rules.
 
     `bulk_create` sends no `post_save`, so the roles that do not apply their Default
-    Actions to new items would see the rows it creates. The rows of a model roles hold
-    per-item rules on are handed to `NewEntityPermissionWriter` here; a first `save()`
+    Actions to new items would see the rows it creates. The rows of a model whose kind
+    has that setting are handed to `NewEntityPermissionWriter` here; a first `save()`
     reaches it through the signal `rbac.apps` connects.
     """
 
-    def bulk_create(self, objs, *args, **kwargs):
+    def bulk_create(
+        self,
+        objs,
+        batch_size=None,
+        ignore_conflicts=False,
+        update_conflicts=False,
+        update_fields=None,
+        unique_fields=None,
+    ):
+        """Create the rows as `QuerySet.bulk_create` does, with the rules of new items.
+
+        Raises:
+            ValueError: `ignore_conflicts` or `update_conflicts` on a model whose kind has
+                the new-items setting. Neither says which rows were created: the rules
+                of the new ones could not be written, or an upsert would hide a stored
+                item from the roles that have the setting off. Nothing is inserted.
+        """
         # NOTE: imported here because rbac.access reads the models this module defines.
         from rbac.access.entity_permissions.new_entity_writer import NewEntityPermissionWriter
         from rbac.access.entity_permissions.registry import kind_for_model
 
+        options = {
+            "batch_size": batch_size,
+            "ignore_conflicts": ignore_conflicts,
+            "update_conflicts": update_conflicts,
+            "update_fields": update_fields,
+            "unique_fields": unique_fields,
+        }
         kind = kind_for_model(self.model)
-        if kind is None:
-            return super().bulk_create(objs, *args, **kwargs)
+        if kind is None or not kind.supports_auto_grant:
+            return super().bulk_create(objs, **options)
+        if ignore_conflicts or update_conflicts:
+            raise ValueError(
+                f"{self.model.__name__} rows cannot be created with ignore_conflicts or "
+                "update_conflicts: the rows created could not be told from the rows "
+                "already stored, so the rules of new items could not be written."
+            )
         # As QuerySet.bulk_create does, so that `self.db` is the database written to.
         self._for_write = True
         # One transaction: the rows never exist without the rules that hide them.
-        # NOTE: with `update_conflicts` the rows updated come back too and count as
-        # new: an item without a rule gets one. `ignore_conflicts` does not say which
-        # rows it created, so the writer refuses it. No product code does either today.
         with transaction.atomic(using=self.db, savepoint=False):
-            created = super().bulk_create(objs, *args, **kwargs)
+            created = super().bulk_create(objs, **options)
             NewEntityPermissionWriter().write_for(kind, created)
         return created
 
 
 class _SoftDeleteManager(models.Manager.from_queryset(_NewItemRulesQuerySet)):
-    """What every manager of a SoftDeleteFields model is, or is built on; `all_objects` is one.
+    """The manager `ActiveManager` and `DeletedManager` are built on, and the `all_objects`
+    a model inherits from `SoftDeleteFields`.
 
-    A plain `models.Manager()` on a model roles hold per-item rules on would
-    `bulk_create` rows without their rules.
+    A model that declares a manager of its own does not get the `bulk_create` hook
+    there: `GraphVersion` and `RealtimeChannel` keep a plain `all_objects`. A model whose
+    kind has the new-items setting must not, or `bulk_create` through that manager
+    would create rows without their rules.
     """
-
-    # NOTE: private until its public name is approved.
 
 
 class ActiveManager(_SoftDeleteManager):
