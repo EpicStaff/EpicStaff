@@ -10,6 +10,7 @@ from rbac.access.bitmask import bitmask_to_actions
 from rbac.access.catalog import applicable_actions_for
 from rbac.access.entity_permissions._wording import _action_label, _item_noun
 from rbac.access.entity_permissions.kinds import EntityPermissionKind
+from rbac.models.enums import Permission
 
 
 @dataclass(frozen=True)
@@ -18,13 +19,14 @@ class DeniedEntity:
 
     Attributes:
         entity_type: Code of the item's kind (`EntityPermissionKind.code`).
-        id: Primary key of the item.
+        id: Primary key of the item; None for an item the caller cannot view, which is
+            named only (a reference to it shows its name).
         name: The item's name as shown to people.
         action: Code of the refused action.
     """
 
     entity_type: str
-    id: int
+    id: int | None
     name: str
     action: str
 
@@ -90,7 +92,8 @@ def _denied_entities(
     given and else on some item of the kind. Any other bit is refused all the same and
     named nowhere: Create on a flow is held for the whole type, Create on a file is
     asked of its folder, and a bit that is no action of the kind's resource type has
-    no code.
+    no code. An item refused View is one the caller cannot view: it is named, as a
+    reference to it shows its name, and its id is left out.
 
     Args:
         name: The item's name; None only for an item that is never named to anybody.
@@ -100,8 +103,9 @@ def _denied_entities(
     holdable = kind._actions_a_rule_may_hold if item is None else kind._rule_actions_on(item)
     named = missing & int(holdable)
     action_codes = bitmask_to_actions(named, applicable=applicable_actions_for(kind.resource_type))
+    shown_id = None if missing & int(Permission.READ) else entity_id
     return [
-        DeniedEntity(entity_type=kind.code, id=entity_id, name=name, action=action_code)
+        DeniedEntity(entity_type=kind.code, id=shown_id, name=name, action=action_code)
         for action_code in action_codes
     ]
 

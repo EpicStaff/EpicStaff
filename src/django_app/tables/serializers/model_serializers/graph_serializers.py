@@ -48,6 +48,7 @@ from tables.serializers.model_serializers.node_serializers.trigger_serializers i
     WebhookTriggerNodeSerializer,
 )
 from tables.serializers.model_serializers.tag_serializers import GraphTagSerializer
+from tables.serializers.utils.reference_names import _name_only
 from tables.serializers.utils.soft_delete_fields import ExcludeSoftDeleteFieldsMixin
 from tables.validators.note_metadata import validate_note_metadata
 
@@ -178,19 +179,48 @@ class GraphLightSerializer(
         fields = [*GraphLightBaseSerializer.Meta.fields, "created_by", "subflows"]
 
     def get_subflows(self, obj):
-        graphs = Graph.objects.get_transitive_subflows(obj.id)
         request = self.context.get("request")
         # Without a request this is an internal render, with no caller to hide from.
         if request is None:
+            graphs = Graph.objects.get_transitive_subflows(obj.id)
             return GraphLightBaseSerializer(graphs, many=True).data
-        # The caller's actions ride on the same query; a subflow the caller cannot view
-        # is shown by name only, like any item a visible one references.
-        flows = EntityPermissionResolver.for_request(request).with_actions(kind_for("flow"), graphs)
+        return self._subflows_shown_to_the_caller(obj, request)
+
+    @staticmethod
+    def _subflows_shown_to_the_caller(obj, request) -> list[dict]:
+        """The subflows reachable from `obj` through flows the caller may view.
+
+        A subflow the caller cannot view is shown by its name only, like any item a
+        visible one references, and nothing is followed through it: what it uses is
+        its own content. Two queries, as before: the links, then the flows with the
+        caller's actions on them.
+        """
+        links = Graph.objects._transitive_subflow_links(obj.id)
+        subflows_of: dict[int, list[int]] = {}
+        for flow_id, subflow_id in links:
+            subflows_of.setdefault(flow_id, []).append(subflow_id)
+        flows = EntityPermissionResolver.for_request(request).with_actions(
+            kind_for("flow"),
+            Graph.objects.filter(id__in={subflow_id for _, subflow_id in links}).prefetch_related(
+                "tags"
+            ),
+        )
+        viewable = {flow.pk: getattr(flow, _MASK_ANNOTATION) & Permission.READ for flow in flows}
+        reached, frontier = set(), [obj.id]
+        while frontier:
+            next_frontier = []
+            for flow_id in frontier:
+                for subflow_id in subflows_of.get(flow_id, ()):
+                    if subflow_id in reached or subflow_id not in viewable:
+                        continue
+                    reached.add(subflow_id)
+                    if viewable[subflow_id]:
+                        next_frontier.append(subflow_id)
+            frontier = next_frontier
         return [
-            GraphLightBaseSerializer(flow).data
-            if getattr(flow, _MASK_ANNOTATION) & Permission.READ
-            else {"id": None, "name": flow.name}
+            GraphLightBaseSerializer(flow).data if viewable[flow.pk] else _name_only(flow.name)
             for flow in flows
+            if flow.pk in reached
         ]
 
 

@@ -5,6 +5,7 @@ from types import MappingProxyType
 from typing import NamedTuple
 
 from django.db.models.manager import BaseManager
+from drf_spectacular.utils import extend_schema_field
 from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION
 from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
@@ -14,6 +15,11 @@ from rbac.scoping.entity_permission_fields import _persisted_ids
 from rest_framework import serializers
 from rest_framework.fields import SkipField, get_attribute
 from rest_framework.relations import ManyRelatedField
+
+
+def _name_only(name: str) -> dict:
+    """How a referenced item the caller cannot view is rendered in place of its details."""
+    return {"id": None, "name": name}
 
 
 class _Reference(NamedTuple):
@@ -97,6 +103,21 @@ def _renders_for_a_person(context) -> bool:
     return context.get("request") is not None and not context.get(OMIT_AUTHORSHIP_CONTEXT_KEY)
 
 
+@extend_schema_field(
+    {
+        "type": "object",
+        "description": (
+            "Names of the items this object references, by field: a name or null for a "
+            "single reference, names by id for a many reference."
+        ),
+        "additionalProperties": {
+            "oneOf": [
+                {"type": "string", "nullable": True},
+                {"type": "object", "additionalProperties": {"type": "string"}},
+            ]
+        },
+    }
+)
 class _ReferenceNamesField(serializers.Field):
     """The names of what the rendered object references; left out when no caller reads them."""
 

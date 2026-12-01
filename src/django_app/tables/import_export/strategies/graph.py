@@ -15,7 +15,6 @@ from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
 from loguru import logger
-from rbac.access.entity_permissions.reference_guard import EntityReferenceGuard
 from rbac.authorship import record_last_edits, resolve_author
 
 from tables.graph_collab.notifications import GraphEditNotifier
@@ -265,7 +264,6 @@ class GraphStrategy(EntityImportExportStrategy):
             id_mapper,
             old_graph_id=old_id,
             user=kwargs.get("user"),
-            _reference_guard=kwargs.get("_reference_guard"),
             # Node uuids follow the flow: kept when the file replaces its flow in
             # place, new for a flow created by this import.
             keep_node_uuids=replaced_graph is not None,
@@ -415,7 +413,6 @@ class GraphStrategy(EntityImportExportStrategy):
         *,
         keep_node_uuids: bool,
         preserve_node_numbers: bool = False,
-        _reference_guard: EntityReferenceGuard | None = None,
     ) -> IDMapper:
         """Create a graph's nodes and edges from exported data.
 
@@ -448,7 +445,6 @@ class GraphStrategy(EntityImportExportStrategy):
             user,
             keep_node_uuids=keep_node_uuids,
             preserve_node_numbers=preserve_node_numbers,
-            reference_guard=_reference_guard,
         )
 
         # Pass 2: create edges with remapped node IDs,
@@ -488,7 +484,6 @@ class GraphStrategy(EntityImportExportStrategy):
         *,
         keep_node_uuids: bool,
         preserve_node_numbers: bool = False,
-        reference_guard: EntityReferenceGuard | None = None,
     ) -> list:
         supported_nodes = self._supported_nodes(
             sorted(
@@ -544,12 +539,7 @@ class GraphStrategy(EntityImportExportStrategy):
 
             # The graph's org: a node relinks to collections and other rows of that org.
             node = strategy.create_entity(
-                node_data,
-                id_mapper,
-                user=user,
-                node_number=node_number,
-                org_id=graph.org_id,
-                _reference_guard=reference_guard,
+                node_data, id_mapper, user=user, node_number=node_number, org_id=graph.org_id
             )
             if node:
                 created_nodes.append(node)

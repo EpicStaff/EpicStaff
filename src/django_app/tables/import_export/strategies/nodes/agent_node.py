@@ -75,7 +75,6 @@ class AgentNodeStrategy(EntityImportExportStrategy):
                 EntityType.AGENT_DEFINITION: [data["agent_definition"]],
                 **surface_reference_ids(inline_surface_data, id_mapper, kwargs.get("org_id")),
             },
-            reference_guard=kwargs.get("_reference_guard"),
         )
 
         serializer = self.serializer_class(data={**data, "graph": graph_id})

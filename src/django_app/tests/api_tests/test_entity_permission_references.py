@@ -4,28 +4,30 @@ The custom role "Support" may View, Create and Edit flows, and View agents, tool
 sources, files and secrets by default. An own rule gives it Run on the flow "Refund bot";
 "Order status" has no rule, so it can be viewed and not run; an own rule with no actions
 hides the flow "Payroll", the agent "Payroll agent", the MCP tool "Payroll API", the
-secret "Payroll key" and the file "payroll/salaries.csv".
+knowledge source "Payroll docs", the secret "Payroll key" and the file
+"payroll/salaries.csv".
 """
 
 import re
 from types import SimpleNamespace
 
 import pytest
-from agents.models import AgentDefinition
+from agents.models import AgentDefinition, Surface, SurfaceMcpTool
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from ai_models.models import LLMConfig
-from rbac.access.entity_permissions.errors import EntityPermissionDeniedError
-from rbac.access.resolver import PermissionResolver
 from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
 from tables.models import Graph, Session, SessionStorageFile
 from tables.import_export.enums import EntityType
 from tables.import_export.registry import entity_registry
-from tables.import_export.services.export_service import ExportService
-from tables.import_export.services.import_service import ImportService
-from tables.models.graph_models import AgentNode, SubGraphNode, TaskNode
+from tables.import_export.services.partial_export_service import (
+    GraphPartialExportService,
+    NodeRef,
+)
+from tables.graph_versioning.services import GraphVersioningService
+from tables.models.graph_models import KnowledgeNode, SubGraphNode, TaskNode
 from tests.entity_permission_fixtures import (
     ITEM_FACTORIES,
     client_of,
@@ -34,7 +36,7 @@ from tests.entity_permission_fixtures import (
     make_role,
     store,
 )
-from tests.helpers import UNRESTRICTED_EXPORT_POLICY
+from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 READ, CREATE, UPDATE, USE = Permission.READ, Permission.CREATE, Permission.UPDATE, Permission.USE
@@ -60,6 +62,7 @@ def support_role(acme):
             ResourceType.SECRETS.value: int(READ),
             ResourceType.SURFACES.value: int(READ | CREATE | UPDATE),
             ResourceType.LLM_CONFIGS.value: int(READ | CREATE),
+            ResourceType.VOICE.value: int(READ),
         },
     )
 
@@ -92,6 +95,7 @@ def items(acme, support_role):
         python_tool=make_python_tool("Order lookup", org=acme),
         secret=ITEM_FACTORIES["secret"](acme, "Orders key"),
         hidden_secret=ITEM_FACTORIES["secret"](acme, "Payroll key"),
+        hidden_knowledge_source=ITEM_FACTORIES["knowledge_source"](acme, "Payroll docs"),
     )
     give_rule(support_role, items.runnable_subflow, READ | USE)
     for hidden in (
@@ -99,6 +103,7 @@ def items(acme, support_role):
         items.hidden_agent,
         items.hidden_mcp_tool,
         items.hidden_secret,
+        items.hidden_knowledge_source,
     ):
         give_rule(support_role, hidden, 0)
     return items
@@ -113,15 +118,21 @@ def save_flow(client, flow, **node_lists):
     )
 
 
-# Each referencing field, with a write that sets it to an id.
+# Each referencing field: a write that sets it to an id, and the rows that write stores.
 REFERENCE_WRITES = {
-    "agent on a task node": lambda items, target_id: (
-        "/api/tasknodes/",
-        {"graph": items.flow.id, "node_name": "triage", "agent_definition": target_id},
+    "agent on a task node": (
+        lambda items, target_id: (
+            "/api/tasknodes/",
+            {"graph": items.flow.id, "node_name": "triage", "agent_definition": target_id},
+        ),
+        lambda items: TaskNode.objects.filter(graph=items.flow),
     ),
-    "MCP tool on a surface": lambda items, target_id: (
-        "/api/surfaces/",
-        {"name": "Triage", "mcp_tools": [{"mcp_tool": target_id, "mode": "allow"}]},
+    "MCP tool on a surface": (
+        lambda items, target_id: (
+            "/api/surfaces/",
+            {"name": "Triage", "mcp_tools": [{"mcp_tool": target_id, "mode": "allow"}]},
+        ),
+        lambda items: Surface.objects.filter(name="Triage"),
     ),
 }
 HIDDEN_TARGETS = {"agent on a task node": "hidden_agent", "MCP tool on a surface": "hidden_mcp_tool"}
@@ -130,15 +141,16 @@ VISIBLE_TARGETS = {"agent on a task node": "agent", "MCP tool on a surface": "mc
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("reference", REFERENCE_WRITES)
-def test_attaching_a_hidden_agent_to_a_node_is_400_not_found(support_client, items, reference):
+def test_attaching_a_hidden_item_is_400_like_a_missing_one(support_client, items, reference):
+    write, stored = REFERENCE_WRITES[reference]
     hidden_id = getattr(items, HIDDEN_TARGETS[reference]).id
 
-    hidden = support_client.post(*REFERENCE_WRITES[reference](items, hidden_id), format="json")
-    missing = support_client.post(*REFERENCE_WRITES[reference](items, MISSING_ID), format="json")
+    hidden = support_client.post(*write(items, hidden_id), format="json")
+    missing = support_client.post(*write(items, MISSING_ID), format="json")
 
     assert hidden.status_code == 400, hidden.content
     assert without_digits(hidden) == without_digits(missing)
-    assert not TaskNode.objects.filter(graph=items.flow).exists()
+    assert not stored(items).exists()
 
 
 @pytest.mark.django_db
@@ -146,9 +158,12 @@ def test_attaching_a_hidden_agent_to_a_node_is_400_not_found(support_client, ite
 def test_attaching_a_visible_agent_passes(support_client, items, reference):
     visible_id = getattr(items, VISIBLE_TARGETS[reference]).id
 
-    response = support_client.post(*REFERENCE_WRITES[reference](items, visible_id), format="json")
+    write, stored = REFERENCE_WRITES[reference]
+
+    response = support_client.post(*write(items, visible_id), format="json")
 
     assert response.status_code == 201, response.content
+    assert stored(items).count() == 1
 
 
 @pytest.mark.django_db
@@ -250,31 +265,53 @@ def test_bulk_save_checks_new_references_in_the_lookup_it_already_ran(
     assert with_rules <= without_rules
 
 
-@pytest.mark.django_db
-def test_import_refuses_a_reference_the_importer_cannot_access(support_user, acme, items):
-    """The import reuses the organization's agent it matches; the importer cannot view it."""
-    exported_flow = Graph.objects.create(name="Payroll run", org=acme)
-    AgentNode.objects.create(graph=exported_flow, node_name="pay", agent_definition=items.hidden_agent)
+def _knowledge_node_file(acme, collection_id):
+    """A pasted knowledge node that names a collection by id alone, as an old or crafted file does."""
+    source = Graph.objects.create(name=f"Docs source {collection_id}", org=acme)
+    node = KnowledgeNode.objects.create(graph=source, node_name="docs")
     export_data = (
-        ExportService(entity_registry)
-        .export_entities(EntityType.GRAPH, [exported_flow.id], policy=UNRESTRICTED_EXPORT_POLICY)
+        GraphPartialExportService(entity_registry)
+        .export(
+            [NodeRef(entity_type=EntityType.KNOWLEDGE_NODE, node_id=node.id)],
+            org_id=acme.id,
+            policy=UNRESTRICTED_EXPORT_POLICY,
+        )
         .data
     )
-    flows_before = Graph.objects.count()
+    for entry in export_data[EntityType.KNOWLEDGE_NODE]:
+        entry.pop("source_collection_name", None)
+        entry["source_collection"] = collection_id
+    return export_data
 
-    with pytest.raises(EntityPermissionDeniedError) as refusal:
-        ImportService(entity_registry).import_data(
-            export_data,
-            EntityType.GRAPH,
-            org_id=acme.id,
-            user=support_user,
-            effective_permissions=PermissionResolver().resolve(user=support_user, org_id=acme.id),
+
+@pytest.mark.django_db
+def test_import_treats_a_hidden_item_like_a_missing_one(support_client, acme, items):
+    """A file can name an existing collection by id; a hidden one must not relink or be named."""
+
+    def paste(collection_id):
+        node_file = data_to_json_file(data=_knowledge_node_file(acme, collection_id), filename="n.json")
+        return support_client.post(
+            f"/api/graphs/{items.flow.id}/partial-import/", {"file": node_file}, format="multipart"
         )
 
-    assert refusal.value.extra_response_data["denied_entities"] == [
-        {"entity_type": "agent", "id": items.hidden_agent.id, "name": "Payroll agent", "action": "read"}
-    ]
-    assert Graph.objects.count() == flows_before
+    hidden = paste(items.hidden_knowledge_source.pk)
+    missing = paste(MISSING_ID)
+
+    def outcome(response):
+        """What the paste did with the link, and what it created; ids and times left out."""
+        assert response.status_code == 200, response.content
+        body = response.json()
+        return (
+            [
+                (node["source_collection"], node["reference_names"])
+                for node in body["content"]["knowledge_node_list"]
+            ],
+            body["summary"],
+        )
+
+    assert outcome(hidden) == outcome(missing)
+    assert outcome(hidden)[0] == [(None, {"source_collection": None})]
+    assert "Payroll docs" not in hidden.content.decode()
 
 
 @pytest.mark.django_db
@@ -296,20 +333,25 @@ def test_reference_names_shows_the_name_of_a_hidden_target(support_client, items
 
 @pytest.mark.django_db
 def test_hidden_subflow_detail_is_name_only(support_client, items):
-    """Item 1 of the flows review: neither the node nor the light flow tells more than the name."""
+    """Neither the node nor the light flow tells more than the name, nor follows a hidden flow."""
     SubGraphNode.objects.create(graph=items.flow, node_name="hidden", subgraph=items.hidden_subflow)
     SubGraphNode.objects.create(graph=items.flow, node_name="shown", subgraph=items.view_only_subflow)
+    # Reached only through the hidden flow: the caller never learns what "Payroll" uses.
+    SubGraphNode.objects.create(
+        graph=items.hidden_subflow, node_name="inner", subgraph=items.runnable_subflow
+    )
 
     flow = support_client.get(f"/api/graphs/{items.flow.id}/")
     light = support_client.get(f"/api/graph-light/{items.flow.id}/")
 
     assert flow.status_code == 200, flow.content
     details = {node["node_name"]: node["subgraph_detail"] for node in flow.json()["subgraph_node_list"]}
-    assert details["hidden"] == {"id": items.hidden_subflow.id, "name": "Payroll"}
+    assert details["hidden"] == {"id": None, "name": "Payroll"}
     assert details["shown"]["name"] == "Order status" and "description" in details["shown"]
     assert light.status_code == 200, light.content
     subflows = sorted(light.json()["subflows"], key=lambda subflow: subflow["name"])
-    assert subflows[0]["name"] == "Order status" and subflows[0]["id"] == items.view_only_subflow.id
+    assert [subflow["name"] for subflow in subflows] == ["Order status", "Payroll"]
+    assert subflows[0]["id"] == items.view_only_subflow.id
     assert subflows[1] == {"id": None, "name": "Payroll"}
 
 
@@ -374,3 +416,136 @@ def test_session_output_file_the_caller_cannot_view_is_shown_by_name_only(
         (shown.id, "reports/orders.csv", "orders.csv"),
         (None, None, "salaries.csv"),
     ]
+
+
+# ---- version restore, flow fields, subflow usage, surfaces, Twilio ----
+
+
+def _version_using(flow, subflow):
+    """A version of `flow` holding a subflow node to `subflow`; the live flow then drops it."""
+    node = SubGraphNode.objects.create(graph=flow, node_name="sub", subgraph=subflow)
+    version = GraphVersioningService().save_version(graph=flow, name="with subflow")
+    node.delete()
+    return version
+
+
+def _bring_back(client, version, route):
+    version.graph.refresh_from_db()
+    return client.post(
+        f"/api/graph-versions/{version.id}/{route}/",
+        {"save_version": version.graph.save_version},
+        format="json",
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("route", ["restore", "create-graph"])
+def test_restore_refuses_a_subflow_the_restorer_cannot_run(support_client, items, route):
+    version = _version_using(items.flow, items.view_only_subflow)
+
+    response = _bring_back(support_client, version, route)
+
+    assert response.status_code == 403, response.content
+    assert response.json()["denied_entities"] == [
+        {
+            "entity_type": "flow",
+            "id": items.view_only_subflow.id,
+            "name": "Order status",
+            "action": "use",
+        }
+    ]
+    assert not SubGraphNode.objects.filter(subgraph=items.view_only_subflow).exists()
+
+
+@pytest.mark.django_db
+def test_restore_keeps_a_subflow_the_flow_already_holds_and_drops_a_hidden_new_one(
+    support_client, items
+):
+    # The version holds two subflows: "Order status", which the live flow still holds and
+    # the caller cannot run, and "Payroll", hidden and no longer in the live flow.
+    SubGraphNode.objects.create(graph=items.flow, node_name="kept", subgraph=items.view_only_subflow)
+    version = _version_using(items.flow, items.hidden_subflow)
+
+    response = _bring_back(support_client, version, "restore")
+
+    assert response.status_code == 200, response.content
+    # The hidden subflow comes back as a missing one does: its node without the subflow.
+    assert sorted(
+        SubGraphNode.objects.filter(graph=items.flow).values_list("subgraph", flat=True),
+        key=str,
+    ) == sorted([items.view_only_subflow.id, None], key=str)
+    assert "Payroll" not in response.content.decode()
+
+
+@pytest.mark.django_db
+def test_versioning_a_hidden_or_foreign_flow_answers_like_a_missing_one(support_client, items, beta):
+    foreign = Graph.objects.create(name="Beta flow", org=beta)
+
+    def save_version(flow_id):
+        return support_client.post(
+            "/api/graph-versions/", {"graph_id": flow_id, "name": ""}, format="json"
+        )
+
+    hidden = save_version(items.hidden_subflow.id)
+
+    assert hidden.status_code == 400, hidden.content
+    assert "graph_id" in hidden.content.decode()
+    assert without_digits(hidden) == without_digits(save_version(foreign.id))
+    assert without_digits(hidden) == without_digits(save_version(MISSING_ID))
+
+
+@pytest.mark.django_db
+def test_subflow_usage_names_a_hidden_parent_without_its_id(support_client, items):
+    SubGraphNode.objects.create(graph=items.flow, node_name="sub", subgraph=items.runnable_subflow)
+    SubGraphNode.objects.create(
+        graph=items.hidden_subflow, node_name="sub", subgraph=items.runnable_subflow
+    )
+
+    response = support_client.get(f"/api/graphs/{items.runnable_subflow.id}/subflow-usage/")
+
+    assert response.status_code == 200, response.content
+    assert response.json() == {
+        "parent_flow_ids": [items.flow.id],
+        "parent_flows": [
+            {"id": items.flow.id, "name": "Support flow"},
+            {"id": None, "name": "Payroll"},
+        ],
+    }
+
+
+@pytest.mark.django_db
+def test_patching_a_surface_keeps_its_hidden_tool(support_client, acme, items):
+    surface = Surface.objects.create(name="Triage", org=acme)
+    SurfaceMcpTool.objects.create(surface=surface, mcp_tool=items.hidden_mcp_tool, mode="allow")
+
+    response = support_client.patch(
+        f"/api/surfaces/{surface.id}/",
+        {
+            "name": "Triage 2",
+            "mcp_tools": [{"mcp_tool": items.hidden_mcp_tool.id, "mode": "allow"}],
+        },
+        format="json",
+    )
+
+    assert response.status_code == 200, response.content
+    assert list(surface.mcp_tools.values_list("mcp_tool", flat=True)) == [items.hidden_mcp_tool.id]
+    assert response.json()["mcp_tools"][0]["reference_names"] == {"mcp_tool": "Payroll API"}
+
+
+@pytest.mark.django_db
+def test_twilio_lookup_needs_use_on_the_secret(support_client, items):
+    def look_up(secret_id):
+        return support_client.get(
+            "/api/twilio-channels/phone-numbers/",
+            {"sid": "AC" + "0" * 32, "auth_token_secret_id": secret_id},
+        )
+
+    view_only = look_up(items.secret.id)
+    hidden = look_up(items.hidden_secret.id)
+
+    assert view_only.status_code == 403, view_only.content
+    assert view_only.json()["denied_entities"] == [
+        {"entity_type": "secret", "id": items.secret.id, "name": "Orders key", "action": "use"}
+    ]
+    assert hidden.status_code == 400, hidden.content
+    assert without_digits(hidden) == without_digits(look_up(MISSING_ID))

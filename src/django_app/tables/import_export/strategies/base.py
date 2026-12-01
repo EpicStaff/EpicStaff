@@ -3,6 +3,7 @@ from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 from django.db.models import Q
+from rbac.access.entity_permissions.reference_guard import EntityReferenceGuard
 
 from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
@@ -89,13 +90,22 @@ class EntityImportExportStrategy(ABC):
         if is_main and not self.reuse_when_main:
             instance = self.create_entity(data, id_mapper, **create_kwargs)
         else:
-            existing = self.find_existing(data, id_mapper, org_id=kwargs.get("org_id"))
+            existing = self._find_reusable(data, id_mapper, org_id=kwargs.get("org_id"))
             if existing:
                 return existing
 
             instance = self.create_entity(data, id_mapper, **create_kwargs)
 
         return instance
+
+    def _find_reusable(self, data: dict, id_mapper: IDMapper, org_id: int | None) -> Any | None:
+        """Return the existing row the entry is mapped onto, or None to create it.
+
+        `find_existing`, minus an item the importer cannot view: the entry then lands
+        exactly as it would if that item did not exist.
+        """
+        existing = self.find_existing(data, id_mapper, org_id=org_id)
+        return existing if existing is not None and id_mapper._may_reuse(existing) else None
 
     def find_existing(
         self, data: dict, id_mapper: IDMapper, org_id: int | None = None
@@ -126,25 +136,23 @@ class EntityImportExportStrategy(ABC):
 
     @staticmethod
     def _assert_may_reference(
-        id_mapper: IDMapper,
-        targets: Mapping[EntityType, Iterable[int | None]],
-        *,
-        reference_guard,
+        id_mapper: IDMapper, targets: Mapping[EntityType, Iterable[int | None]]
     ) -> None:
         """Refuse a row that would reference an existing item the importer may not reference.
 
         `targets` are the ids the row will link to, after import. An item this import
-        created is the importer's own and needs nothing; one it reused or relinked
-        needs what a reference made in the editor needs. Without `reference_guard` (a
-        trusted internal import) nothing is checked.
+        created is the importer's own and needs nothing. One it reused or relinked is
+        one the importer may view (`IDMapper._may_reuse`), so what is refused here is
+        an item in view lacking the kind's reference action, such as a subflow the
+        importer cannot run. A trusted internal import checks nothing.
 
         Raises:
             EntityPermissionDeniedError: Names every refused item; the import's
                 transaction rolls back, so nothing of the file is stored.
         """
-        if reference_guard is None:
+        if id_mapper._entity_permissions is None:
             return
-        reference_guard.assert_may_reference(
+        EntityReferenceGuard(id_mapper._entity_permissions).assert_may_reference(
             {
                 _REFERENCED_KINDS[entity_type]: set(entity_ids)
                 - set(id_mapper.get_created_ids(entity_type))

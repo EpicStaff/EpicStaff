@@ -55,10 +55,9 @@ SECRET_USE_CHECK_BY_SERIALIZER: dict[str, str] = {
 #: secrets:USE gate does not apply to it. See the RBAC backend guide section 5.6.
 EXEMPT: set[tuple[str, str]] = {
     # Query input of the Twilio phone-numbers lookup, not a stored reference: nothing
-    # is saved, the token is only sent to Twilio and never returned, and the id is
-    # already org-scoped. The lookup is gated by voice:READ alone, as it was before the
-    # id went through a serializer; requiring secrets:USE would remove the lookup from
-    # the Member and Viewer roles, so it is a product decision, not made here.
+    # is saved and the token is only sent to Twilio, never returned. Not a
+    # SecretUseService write: the field itself (EntityPermissionRelatedField) requires
+    # View and Use on that secret, as sending the token is a use of it.
     ("TwilioAuthTokenSecretSerializer", "auth_token_secret_id"),
 }
 

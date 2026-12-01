@@ -346,8 +346,8 @@ def _record_prepare_calls(service, monkeypatch):
     recorded = []
     original_prepare = service._prepare
 
-    def recording_prepare(version):
-        prepared = original_prepare(version)
+    def recording_prepare(version, *args):
+        prepared = original_prepare(version, *args)
         recorded.append(copy.deepcopy(prepared))
         return prepared
 

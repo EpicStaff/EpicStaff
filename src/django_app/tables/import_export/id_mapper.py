@@ -1,6 +1,11 @@
 from collections import defaultdict
 from dataclasses import dataclass
 
+from django.db.models import Model, QuerySet
+from rbac.access.entity_permissions.registry import kind_for_model
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
+from rbac.models.enums import Permission
+
 
 @dataclass
 class EntityMapping:
@@ -17,6 +22,34 @@ class EntityMapping:
 class IDMapper:
     def __init__(self):
         self._mappings: dict[str, dict[int, EntityMapping]] = defaultdict(dict)
+        # What the importer may do on the organization's items; None for a trusted
+        # internal import, which may map the file onto any item of the organization.
+        self._entity_permissions: EntityPermissionResolver | None = None
+
+    @classmethod
+    def _for_importer(cls, entity_permissions: EntityPermissionResolver | None) -> "IDMapper":
+        """Return a mapper that maps the file only onto existing items the importer may view.
+
+        An item the importer cannot view is never reused or relinked: the file's entry
+        lands as it would if the item did not exist, so an import tells nothing about it.
+        """
+        id_mapper = cls()
+        id_mapper._entity_permissions = entity_permissions
+        return id_mapper
+
+    def _may_reuse(self, item: Model) -> bool:
+        """Whether the file may be mapped onto this existing row."""
+        kind = kind_for_model(type(item))
+        if self._entity_permissions is None or kind is None:
+            return True
+        return self._entity_permissions.can(kind, item, Permission.READ)
+
+    def _reusable(self, queryset: QuerySet) -> QuerySet:
+        """Narrow existing rows to those the file may be mapped onto, in the same query."""
+        kind = kind_for_model(queryset.model)
+        if self._entity_permissions is None or kind is None:
+            return queryset
+        return queryset.filter(pk__in=self._entity_permissions.accessible(kind).values("pk"))
 
     def map(
         self,

@@ -26,6 +26,8 @@ from drf_spectacular.utils import (
 )
 from rbac.access.action_map import DEFAULT_ACTION_MAP, FLOW_CONTENT_ACTION_MAP
 from rbac.access.asserts import assert_org_permission
+from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION
+from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.gates import (
     DenyPersonalAndSystemApiKeys,
     DenyPluginCredential,
@@ -60,9 +62,6 @@ from rest_framework import (
     viewsets,
 )
 from rest_framework.decorators import action
-from rest_framework.exceptions import (
-    NotFound,
-)
 from rest_framework.exceptions import (
     ValidationError as DRFValidationError,
 )
@@ -960,14 +959,32 @@ class GraphViewSet(
 
     @action(detail=True, methods=["get"], url_path="subflow-usage")
     def subflow_usage(self, request, pk=None):
-        """Return the IDs of flows that reference this flow as a subgraph node."""
+        """Return the flows that use this flow as a subflow.
+
+        `parent_flows` names every one (references show names); a flow the caller cannot
+        view has a null id. `parent_flow_ids` lists the ids of the flows the caller may
+        view only. One query.
+        """
         graph = self.get_object()
-        parent_flow_ids = list(
-            SubGraphNode.objects.filter(subgraph=graph, graph__org_id=self.get_active_org_id())
-            .values_list("graph_id", flat=True)
-            .distinct()
+        using_flow_ids = SubGraphNode.objects.filter(
+            subgraph=graph, graph__org_id=self.get_active_org_id()
+        ).values("graph_id")
+        parents = (
+            self.get_entity_permission_resolver()
+            .with_actions(kind_for("flow"), Graph.objects.filter(pk__in=using_flow_ids))
+            .order_by("pk")
+            .values_list("pk", "name", _MASK_ANNOTATION)
         )
-        return Response({"parent_flow_ids": parent_flow_ids})
+        shown = [
+            {"id": flow_id if mask & Permission.READ else None, "name": name}
+            for flow_id, name, mask in parents
+        ]
+        return Response(
+            {
+                "parent_flow_ids": [parent["id"] for parent in shown if parent["id"] is not None],
+                "parent_flows": shown,
+            }
+        )
 
     @extend_schema(**GRAPH_DELETE_BY_UUID_DELETE)
     @action(
@@ -1189,16 +1206,12 @@ class GraphVersionViewSet(
         return GraphVersionReadSerializer
 
     def create(self, request, *args, **kwargs):
-        serializer_class = self.get_serializer_class()
-        write_serializer = serializer_class(data=request.data)
+        # The flow field requires Edit on the flow, and answers a flow of another org or
+        # one the caller cannot view like a missing one.
+        write_serializer = self.get_serializer(data=request.data)
         write_serializer.is_valid(raise_exception=True)
 
         graph = write_serializer.validated_data["graph"]
-        # Cannot version a flow outside the active org.
-        if graph.org_id != self.get_active_org_id():
-            raise NotFound()
-        # Saving a version edits the flow; a flow the caller cannot view is not found too.
-        self.assert_entity_action([graph.pk], Permission.UPDATE)
 
         version = GraphVersioningService().save_version(
             graph=graph,

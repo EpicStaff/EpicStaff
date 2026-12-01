@@ -69,7 +69,6 @@ class SurfaceStrategy(EntityImportExportStrategy):
             surface_reference_ids(
                 {"tools": tools, "knowledge": knowledge}, id_mapper, kwargs.get("org_id")
             ),
-            reference_guard=kwargs.get("_reference_guard"),
         )
         serializer = self.serializer_class(data=data)
         serializer.is_valid(raise_exception=True)

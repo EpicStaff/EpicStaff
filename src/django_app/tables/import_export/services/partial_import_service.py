@@ -4,8 +4,6 @@ from dataclasses import dataclass
 from django.db import transaction
 from loguru import logger
 from proxies.sandbox.services import VenvService
-from rbac.access.entity_permissions.reference_guard import EntityReferenceGuard
-from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.authorship import record_last_edits
 from rbac.models import LastEditTrackedModel
 from rbac.models.enums import Permission
@@ -18,6 +16,7 @@ from tables.import_export.id_mapper import IDMapper
 from tables.import_export.permissions import ENTITY_RESOURCE_MAP
 from tables.import_export.preparation import convert_to_current_version, prepare_import_data
 from tables.import_export.registry import EntityRegistry
+from tables.import_export.services.import_service import _entity_permissions_of
 from tables.import_export.strategies.graph import GraphStrategy
 from tables.models import Graph
 from tables.serializers.model_serializers.graph_serializers import GraphSerializer
@@ -100,7 +99,9 @@ class PartialImportService:
         if not nodes_data:
             raise ValidationError({"detail": "No nodes found in the import file."})
 
-        id_mapper = IDMapper()
+        # The file is mapped only onto items the importer may view; the pasted nodes are
+        # checked again when the flow is saved, the persisted dependencies here.
+        id_mapper = IDMapper._for_importer(_entity_permissions_of(effective_permissions, org_id))
         # A trigger node among the imported nodes is live once saved, so the import
         # needs flows:USE; refused here, before the transaction opens, so nothing is
         # written. Only the collected node entries are imported, so only they count.
@@ -203,14 +204,6 @@ class PartialImportService:
 
         denied_resources = set()
         created_resources: list[LastEditTrackedModel] = []
-        # The pasted nodes are checked when the flow is saved; the dependencies created
-        # here persist, so the references they start are checked now.
-        reference_guard = (
-            None
-            if effective_permissions is None
-            else EntityReferenceGuard(EntityPermissionResolver(effective_permissions, org_id))
-        )
-
         for entity_type in dep_types:
             if not self.registry.has_strategy(entity_type):
                 logger.warning(
@@ -223,7 +216,7 @@ class PartialImportService:
             strategy = self.registry.get_strategy(entity_type)
             for entity_data in export_data.get(entity_type, []):
                 old_id = entity_data["id"]
-                existing = strategy.find_existing(entity_data, id_mapper, org_id=org_id)
+                existing = strategy._find_reusable(entity_data, id_mapper, org_id=org_id)
                 was_created = existing is None
 
                 if was_created and effective_permissions is not None:
@@ -244,7 +237,6 @@ class PartialImportService:
                     org_id=org_id,
                     user=user,
                     created_venv_ids=created_venv_ids,
-                    _reference_guard=reference_guard,
                 )
                 if instance is not None:
                     id_mapper.map(entity_type, old_id, instance.id, was_created)

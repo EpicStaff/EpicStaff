@@ -244,7 +244,6 @@ class AgentDefinitionStrategy(EntityImportExportStrategy):
                 org_id=kwargs.get("org_id"),
                 user=kwargs.get("user"),
                 owner_agent=agent_definition,
-                _reference_guard=kwargs.get("_reference_guard"),
             )
             id_mapper.map(EntityType.SURFACE, entry["id"], surface.id, was_created=True)
             owned_surfaces.append(surface)

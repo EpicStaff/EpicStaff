@@ -44,7 +44,7 @@ from tables.serializers.utils.mixins import (
     NestedPythonCodeMixin,
     assert_node_ref_in_graph,
 )
-from tables.serializers.utils.reference_names import ReferenceNamesSerializerMixin
+from tables.serializers.utils.reference_names import ReferenceNamesSerializerMixin, _name_only
 from tables.serializers.utils.soft_delete_fields import ExcludeSoftDeleteFieldsMixin
 from tables.services.key_value_table_service import KeyValueTableService
 from tables.services.rag_assignment_service import SearchConfigService
@@ -800,8 +800,9 @@ class SubGraphNodeSerializer(
                 instance.subgraph, context=self.context
             ).data
         else:
-            # Only the name of a subflow the caller cannot view; the id is the node's own.
-            data["subgraph_detail"] = {"id": instance.subgraph_id, "name": instance.subgraph.name}
+            # Only the name of a subflow the caller cannot view; the node's own `subgraph`
+            # keeps its id.
+            data["subgraph_detail"] = _name_only(instance.subgraph.name)
         return data
 
     def _shows_subflow_details(self, instance) -> bool:

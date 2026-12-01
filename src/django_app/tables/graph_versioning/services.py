@@ -1,11 +1,16 @@
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import TypedDict
 
 from django.db import transaction
+from rbac.access.entity_permissions.reference_guard import EntityReferenceGuard
+from rbac.access.entity_permissions.registry import kind_for
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.authorship import record_last_edit
 
 from tables.graph_versioning.manager import GraphVersioningManager
 from tables.import_export.constants import IMPORT_VERSION
+from tables.import_export.enums import EntityType
 from tables.models import (
     Graph,
     GraphVersion,
@@ -68,6 +73,66 @@ class PreparedVersion:
     filter_warnings: tuple[dict, ...]
 
 
+# The dependencies of a version that are items a role holds actions on: kind code by
+# `EntityType` value.
+_DEPENDENCY_KINDS = {
+    EntityType.GRAPH.value: "flow",
+    EntityType.AGENT_DEFINITION.value: "agent",
+    EntityType.PYTHON_CODE_TOOL.value: "python_tool",
+    EntityType.MCP_TOOL.value: "mcp_tool",
+}
+
+
+class _VersionReferences:
+    """What a user may bring back of the items a version references.
+
+    Writing a version's nodes into a flow starts a reference to every dependency it
+    keeps, except those the flow references already. A new one the user cannot view is
+    restored as a missing one is: its node is dropped or its link cleared, with the
+    same warning. One in view still needs the kind's reference action (a subflow: Run).
+
+    Args:
+        already_referenced: The live flow's dependencies, by `EntityType` value; empty
+            for a new flow.
+    """
+
+    def __init__(self, user, org_id: int, already_referenced: Mapping[str, Iterable[int]]):
+        self._resolver = EntityPermissionResolver.for_user(user, org_id)
+        self._already = {
+            type_value: set(already_referenced.get(type_value, ()))
+            for type_value in _DEPENDENCY_KINDS
+        }
+
+    def move_hidden_to_missing(self, dependencies: dict) -> None:
+        """Move each new dependency the user cannot view from `available` to `missing`; one query per kind."""
+        available, missing = dependencies["available"], dependencies["missing"]
+        for type_value, kind_code in _DEPENDENCY_KINDS.items():
+            new_ids = set(available.get(type_value) or ()) - self._already[type_value]
+            if not new_ids:
+                continue
+            viewable = set(
+                self._resolver.accessible(kind_for(kind_code))
+                .filter(pk__in=new_ids)
+                .values_list("pk", flat=True)
+            )
+            hidden = new_ids - viewable
+            available[type_value] = [i for i in available[type_value] if i not in hidden]
+            missing[type_value] = [*(missing.get(type_value) or ()), *sorted(hidden)]
+
+    def assert_may_reference(self, available: Mapping[str, Iterable[int]]) -> None:
+        """Refuse the write when a new dependency in view lacks its kind's reference action.
+
+        Raises:
+            EntityPermissionDeniedError: Names every refused item.
+        """
+        EntityReferenceGuard(self._resolver).assert_may_reference(
+            {kind: available.get(type_value, ()) for type_value, kind in _DEPENDENCY_KINDS.items()},
+            already_referenced={
+                kind: self._already[type_value] for type_value, kind in _DEPENDENCY_KINDS.items()
+            },
+        )
+
+
 class VersionPreview(TypedDict):
     snapshot: dict
     warnings: list[dict]
@@ -110,7 +175,10 @@ class GraphVersioningService:
         version's recorded node authorship is not replayed.
         """
         source_graph = version.graph
-        prepared = self._prepare(version)
+        references = self._references_of(user, source_graph, into=None)
+        prepared = self._prepare(version, references)
+        if references is not None:
+            references.assert_may_reference(prepared.available_dependencies)
         warnings = list(prepared.filter_warnings)
         warnings.extend(
             self._manager.storage_grant_capped_warnings(
@@ -185,7 +253,9 @@ class GraphVersioningService:
             would re-link, mapped to its secret id (see
             ``GraphVersioningManager.resolve_secret_declarations``).
         """
-        prepared = self._prepare(version)
+        prepared = self._prepare(
+            version, self._references_of(user, version.graph, into=version.graph)
+        )
         resolved_secrets, secret_warnings = self._manager.resolve_secret_declarations(
             declarations=prepared.converted_snapshot.get("secret_declarations"),
             snapshot_nodes=prepared.filtered_snapshot["nodes"],
@@ -264,7 +334,10 @@ class GraphVersioningService:
         graph = version.graph
         Graph.increment_version_if_current(pk=graph.pk, expected=expected_save_version)
 
-        prepared = self._prepare(version)
+        references = self._references_of(user, graph, into=graph)
+        prepared = self._prepare(version, references)
+        if references is not None:
+            references.assert_may_reference(prepared.available_dependencies)
         # Restoring replaces every node, and the grants of the version are capped to what the
         # user may hand out (`apply_snapshot_to_graph`), so a version from before grants, whose
         # missing boxes read as ticked, restores for a user who lacks one of them, with that
@@ -326,10 +399,24 @@ class GraphVersioningService:
             "auto_backup_version_id": auto_backup_id,
         }
 
-    def _prepare(self, version: GraphVersion) -> PreparedVersion:
+    def _references_of(self, user, source_graph: Graph, *, into: Graph | None):
+        """What `user` may bring back of a version of `source_graph` into the flow `into`.
+
+        None for a call without an acting user, which is internal: nothing is checked.
+        """
+        if user is None:
+            return None
+        already_referenced = {} if into is None else self._manager.collect_dependencies(into)
+        return _VersionReferences(user, source_graph.org_id, already_referenced)
+
+    def _prepare(
+        self, version: GraphVersion, references: _VersionReferences | None = None
+    ) -> PreparedVersion:
         dependencies_validation = self._manager.validate_dependencies(
             version.dependencies or {}, version.graph.org_id
         )
+        if references is not None:
+            references.move_hidden_to_missing(dependencies_validation)
         # Must run before conversion: it mutates version.snapshot in place, so a
         # v4-or-earlier snapshot's synthetic venv ids would otherwise look "recorded".
         self._manager.resolve_venv_availability(

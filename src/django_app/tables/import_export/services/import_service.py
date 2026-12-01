@@ -3,7 +3,6 @@ from collections import defaultdict, deque
 from django.db import transaction
 from loguru import logger
 from proxies.sandbox.services import VenvService
-from rbac.access.entity_permissions.reference_guard import EntityReferenceGuard
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.authorship import record_last_edits
 from rbac.models import LastEditTrackedModel
@@ -64,14 +63,10 @@ class ImportService:
             settings = ImportSettings()
         mark_request_handled()
 
-        id_mapper = IDMapper()
+        # The file is mapped only onto items the importer may view; a trusted internal
+        # import onto any item of the organization.
+        id_mapper = IDMapper._for_importer(_entity_permissions_of(effective_permissions, org_id))
         denied_resources = set()
-        # A trusted internal import checks no reference either.
-        reference_guard = (
-            None
-            if effective_permissions is None
-            else EntityReferenceGuard(EntityPermissionResolver(effective_permissions, org_id))
-        )
         assert_no_top_level_node_lists(export_data)
         export_data = prepare_import_data(export_data)
         # A trigger node in the file is live once created, so the whole import needs
@@ -123,7 +118,6 @@ class ImportService:
                             created_graph_rag_ids=created_graph_rag_ids,
                             archive=archive,
                             actor=actor,
-                            _reference_guard=reference_guard,
                             **strategy_kwargs,
                         )
 
@@ -175,7 +169,7 @@ class ImportService:
 
         existing = None
         if not is_main or strategy.reuse_when_main:
-            existing = strategy.find_existing(entity_data, id_mapper, org_id=org_id)
+            existing = strategy._find_reusable(entity_data, id_mapper, org_id=org_id)
 
         was_created = existing is None
 
@@ -281,3 +275,10 @@ class ImportService:
             raise ValueError("Circular graph dependency detected!")
 
         return sorted_graphs
+
+
+def _entity_permissions_of(effective_permissions, org_id: int | None):
+    """The importer's actions on single items; None for a trusted internal import."""
+    if effective_permissions is None:
+        return None
+    return EntityPermissionResolver(effective_permissions, org_id)

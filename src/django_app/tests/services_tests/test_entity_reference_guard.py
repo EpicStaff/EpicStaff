@@ -60,9 +60,10 @@ def test_new_references_are_refused_all_together_naming_every_item(guard, items)
 
     assert refusal.value.extra_response_data["denied_entities"] == [
         {"entity_type": "flow", "id": items.view_only_flow.id, "name": "Order status", "action": "use"},
-        {"entity_type": "flow", "id": items.hidden_flow.id, "name": "Payroll", "action": "read"},
-        {"entity_type": "flow", "id": items.hidden_flow.id, "name": "Payroll", "action": "use"},
-        {"entity_type": "agent", "id": items.hidden_agent.id, "name": "Payroll agent", "action": "read"},
+        # Out of the caller's sight: named, as a reference to it shows its name, without its id.
+        {"entity_type": "flow", "id": None, "name": "Payroll", "action": "read"},
+        {"entity_type": "flow", "id": None, "name": "Payroll", "action": "use"},
+        {"entity_type": "agent", "id": None, "name": "Payroll agent", "action": "read"},
     ]
 
 

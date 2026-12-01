@@ -34,9 +34,8 @@ PARENT_FIELDS = {
     ("TelegramTriggerNodeReadSerializer", "graph"),
     ("WebhookTriggerNodeReadSerializer", "graph"),
     ("GraphNoteSerializer", "graph"),
-    # A flow's variables per member and a version of a flow belong to the flow.
+    # A flow's variables per member belong to the flow.
     ("GraphOrganizationUserSerializer", "graph"),
-    ("GraphVersionCreateSerializer", "graph_id"),
     # The agent a realtime definition configures, and the tool a tool config belongs to.
     ("RealtimeAgentDefinitionSerializer", "agent_definition"),
     ("PythonCodeToolConfigSerializer", "tool"),
@@ -47,9 +46,21 @@ PARENT_FIELDS = {
 # in the import strategy (import, not request, decides what is referenced).
 IMPORT_EXPORT_MODULE = "tables.import_export."
 
+# Serializers that cannot be built without arguments, each with the reason none of them
+# hides a reference field: DRF's and drf-spectacular's generic bases, and list wrappers
+# that need a `child` (their child is walked on its own).
+CANNOT_BE_BUILT_BARE = {
+    "HyperlinkedModelSerializer": "DRF base, no model",
+    "ListSerializer": "DRF list wrapper, needs a child",
+    "ModelSerializer": "DRF base, no model",
+    "PolymorphicProxySerializer": "drf-spectacular schema helper, needs components",
+    "SecretUsageCountListSerializer": "list wrapper, needs a child",
+    "SurfaceStorageItemListSerializer": "list wrapper of SurfaceStorageItemWriteSerializer",
+}
+
 
 def _all_serializer_classes():
-    from tables import urls  # noqa: F401  -- importing registers every serializer
+    from django_app import urls  # noqa: F401  -- importing every route registers every serializer
 
     seen, stack = set(), [BaseSerializer]
     while stack:
@@ -78,14 +89,15 @@ def _is_access_aware(relation) -> bool:
 
 @pytest.mark.django_db
 def test_every_reference_field_to_a_kind_uses_the_access_aware_field():
-    unchecked, discovered = [], set()
+    unchecked, discovered, not_built = [], set(), []
     for serializer_class in _all_serializer_classes():
         if serializer_class.__module__.startswith(IMPORT_EXPORT_MODULE):
             continue
         try:
             fields = list(_kind_fields_of(serializer_class()))
-        except Exception:
-            # Abstract bases and list wrappers; test_secret_reference_coverage pins which.
+        except Exception as error:
+            if serializer_class.__name__ not in CANNOT_BE_BUILT_BARE:
+                not_built.append(f"{serializer_class.__module__}.{serializer_class.__name__}: {error!r}")
             continue
         for name, relation in fields:
             key = (serializer_class.__name__, name)
@@ -93,6 +105,10 @@ def test_every_reference_field_to_a_kind_uses_the_access_aware_field():
             if key not in PARENT_FIELDS and not _is_access_aware(relation):
                 unchecked.append(f"{serializer_class.__module__}.{serializer_class.__name__}.{name}")
 
+    assert not not_built, (
+        "These serializers could not be built bare, so their fields were not checked; fix "
+        "that, or add them to CANNOT_BE_BUILT_BARE with the reason: " + "; ".join(not_built)
+    )
     assert not unchecked, (
         "These fields name an item of a kind by id without checking the caller's access to "
         "it: use EntityPermissionRelatedField, or add the field to PARENT_FIELDS with the "

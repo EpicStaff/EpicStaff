@@ -71,6 +71,29 @@ class GraphManager(ActiveManager):
 
         return self.filter(id__in=subgraph_ids).prefetch_related("tags")
 
+    def _transitive_subflow_links(self, graph_id) -> list[tuple[int, int]]:
+        """Return every (flow, subflow) link reachable from `graph_id`, each once, in one query."""
+        from django.db import connection
+
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                WITH RECURSIVE subgraph_links AS (
+                    SELECT sn.graph_id, sn.subgraph_id
+                    FROM tables_subgraphnode sn
+                    WHERE sn.graph_id = %s AND sn.active = true AND sn.subgraph_id IS NOT NULL
+                    UNION
+                    SELECT sn.graph_id, sn.subgraph_id
+                    FROM tables_subgraphnode sn
+                    INNER JOIN subgraph_links sl ON sn.graph_id = sl.subgraph_id
+                    WHERE sn.active = true AND sn.subgraph_id IS NOT NULL
+                )
+                SELECT graph_id, subgraph_id FROM subgraph_links
+                """,
+                [graph_id],
+            )
+            return [tuple(row) for row in cursor.fetchall()]
+
 
 class Graph(OrgScopedModel, LastEditTrackedModel, TimestampMixin, SoftDeleteMixin):
     objects = GraphManager()

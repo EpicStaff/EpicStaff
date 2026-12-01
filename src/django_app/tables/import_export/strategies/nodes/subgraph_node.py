@@ -32,7 +32,6 @@ class SubgraphNodeStrategy(EntityImportExportStrategy):
         self._assert_may_reference(
             id_mapper,
             {EntityType.GRAPH: [subgraph_id]},
-            reference_guard=kwargs.get("_reference_guard"),
         )
         serializer = self.serializer_class(
             data={**data, "graph": graph_id, "subgraph": subgraph_id}

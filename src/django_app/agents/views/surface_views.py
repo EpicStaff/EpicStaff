@@ -7,7 +7,7 @@ from rbac.access.action_map import DEFAULT_ACTION_MAP
 from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.access.gates import HasOrgPermission
-from rbac.authorship import authorship_prefetches
+from rbac.authorship import OMIT_AUTHORSHIP_CONTEXT_KEY, authorship_prefetches
 from rbac.models.enums import Permission, ResourceType
 from rbac.scoping.mixins import OrgScopedViewSetMixin
 from rest_framework import status, viewsets
@@ -103,11 +103,10 @@ class SurfaceViewSet(OrgScopedViewSetMixin, RecycleBinActionsMixin, viewsets.Mod
     @transaction.atomic
     def create(self, request, *args, **kwargs):
         ctx = self.get_serializer_context()
-        write_serializer = self._write_serializer(
-            SurfaceWriteSerializer, data=request.data, context=ctx
-        )
+        # The `owner_agent` field answers a hidden agent like a missing one and needs
+        # Edit on a new owner.
+        write_serializer = SurfaceWriteSerializer(data=request.data, context=ctx)
         write_serializer.is_valid(raise_exception=True)
-        self._assert_may_be_owned_by(write_serializer)
         self.perform_create(write_serializer)
         instance = write_serializer.instance
         instance.refresh_from_db()
@@ -124,11 +123,10 @@ class SurfaceViewSet(OrgScopedViewSetMixin, RecycleBinActionsMixin, viewsets.Mod
         ctx = self.get_serializer_context()
         ctx["partial"] = True
 
-        write_serializer = self._write_serializer(
-            SurfacePatchWriteSerializer, instance, data=request.data, partial=True, context=ctx
+        write_serializer = SurfacePatchWriteSerializer(
+            instance, data=request.data, partial=True, context=ctx
         )
         write_serializer.is_valid(raise_exception=True)
-        self._assert_may_be_owned_by(write_serializer)
         instance = write_serializer.save()
         instance.refresh_from_db()
 
@@ -159,9 +157,11 @@ class SurfaceViewSet(OrgScopedViewSetMixin, RecycleBinActionsMixin, viewsets.Mod
 
         validated_ids = {s.pk for s in request_serializer.validated_data["surface_ids"]}
         surfaces_qs = self.get_queryset().filter(id__in=validated_ids)
-        surface_dicts = [
-            SurfaceReadSerializer(surface, context=ctx).data for surface in surfaces_qs
-        ]
+        # Only ids and modes are combined: the payload is rendered without names or
+        # authorship, which no one reads here.
+        surface_dicts = SurfaceReadSerializer(
+            surfaces_qs, many=True, context={**ctx, OMIT_AUTHORSHIP_CONTEXT_KEY: True}
+        ).data
 
         combined = SurfaceCombineService.combine(surface_dicts)
         return Response(combined, status=status.HTTP_200_OK)
@@ -192,25 +192,6 @@ class SurfaceViewSet(OrgScopedViewSetMixin, RecycleBinActionsMixin, viewsets.Mod
 
     def _shared_or_of_viewable_agent(self) -> Q:
         return Q(owner_agent__isnull=True) | Q(owner_agent__in=self._viewable_agents().values("pk"))
-
-    def _write_serializer(self, serializer_class, *args, **kwargs):
-        """Build a write serializer whose `owner_agent` accepts only agents the caller may view.
-
-        An agent the caller cannot view is then refused by the field itself, in the
-        field's words for an id that does not exist.
-        """
-        serializer = serializer_class(*args, **kwargs)
-        owner_agent = serializer.fields["owner_agent"]
-        owner_agent.queryset = owner_agent.queryset.filter(
-            pk__in=self._viewable_agents().values("pk")
-        )
-        return serializer
-
-    def _assert_may_be_owned_by(self, write_serializer) -> None:
-        """Require Edit on the agent a write makes the owner of the surface."""
-        owner_agent = write_serializer.validated_data.get("owner_agent")
-        if owner_agent is not None:
-            self._assert_on_owner_agent(owner_agent.pk, Permission.UPDATE)
 
     def _assert_on_owner_agent(self, agent_id: int, action: Permission) -> None:
         self._entity_permissions().assert_can(_AGENT, [agent_id], action, not_found=NotFound())
