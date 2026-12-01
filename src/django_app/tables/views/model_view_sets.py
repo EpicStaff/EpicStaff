@@ -762,8 +762,13 @@ class GraphViewSet(
 
     def perform_create(self, serializer):
         org_id = self.get_active_org_id()
-        created_graph = serializer.save(org_id=org_id, created_by=resolve_author(self.request.user))
-        GraphOrganization.objects.create(graph=created_graph)
+        # One transaction: the flow never exists without what is written with it, the
+        # rules that hide it from roles among them (NewEntityPermissionWriter).
+        with transaction.atomic():
+            created_graph = serializer.save(
+                org_id=org_id, created_by=resolve_author(self.request.user)
+            )
+            GraphOrganization.objects.create(graph=created_graph)
 
     def check_copy_allowed(self, request, instance) -> None:
         # Copied trigger nodes are live at once (they share the source's webhook trigger).

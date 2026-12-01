@@ -536,6 +536,13 @@ no actions. The role's own rules on single items are not touched by
   entry carries the key only for those five types, so the entries of
   a response can be sent back unchanged. A resource type with no
   actions is still listed while its value is `false`.
+  While it is `false`, every item of that type created in the role's
+  organization gets, for this role, an own rule with no actions at the
+  moment it is created, so the role does not see it until that rule is
+  edited. The one exception is an item created by a member of the role
+  itself: it gets no rule and follows the Default Actions. Who created
+  an item is read only then; the rule stays when the creator leaves or
+  changes role, and setting the value back to `true` removes no rule.
 - `entity_permission_changes` — sets or removes the role's own rule on
   single items, and touches only the items it lists. `actions` is the
   whole rule: `[]` is a rule with no actions (the item is hidden from

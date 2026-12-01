@@ -74,7 +74,6 @@ class GraphManager(ActiveManager):
 
 class Graph(OrgScopedModel, LastEditTrackedModel, TimestampMixin, SoftDeleteMixin):
     objects = GraphManager()
-    all_objects = models.Manager()
 
     tags = models.ManyToManyField(to="GraphTag", blank=True, default=[])
     labels = models.ManyToManyField(Label, blank=True, related_name="flows")

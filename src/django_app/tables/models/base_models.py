@@ -153,7 +153,46 @@ def without_internal_rows(queryset):
     return queryset if internal_rows is None else queryset.exclude(internal_rows)
 
 
-class ActiveManager(models.Manager):
+class _NewItemRulesQuerySet(models.QuerySet):
+    """Queryset of every SoftDeleteFields model: gives rows made by `bulk_create` their rules.
+
+    `bulk_create` sends no `post_save`, so the roles that do not apply their Default
+    Actions to new items would see the rows it creates. The rows of a model roles hold
+    per-item rules on are handed to `NewEntityPermissionWriter` here; a first `save()`
+    reaches it through the signal `rbac.apps` connects.
+    """
+
+    def bulk_create(self, objs, *args, **kwargs):
+        # NOTE: imported here because rbac.access reads the models this module defines.
+        from rbac.access.entity_permissions.new_entity_writer import NewEntityPermissionWriter
+        from rbac.access.entity_permissions.registry import kind_for_model
+
+        kind = kind_for_model(self.model)
+        if kind is None:
+            return super().bulk_create(objs, *args, **kwargs)
+        # As QuerySet.bulk_create does, so that `self.db` is the database written to.
+        self._for_write = True
+        # One transaction: the rows never exist without the rules that hide them.
+        # NOTE: with `update_conflicts` the rows updated come back too and count as
+        # new: an item without a rule gets one. `ignore_conflicts` does not say which
+        # rows it created, so the writer refuses it. No product code does either today.
+        with transaction.atomic(using=self.db, savepoint=False):
+            created = super().bulk_create(objs, *args, **kwargs)
+            NewEntityPermissionWriter().write_for(kind, created)
+        return created
+
+
+class _SoftDeleteManager(models.Manager.from_queryset(_NewItemRulesQuerySet)):
+    """What every manager of a SoftDeleteFields model is, or is built on; `all_objects` is one.
+
+    A plain `models.Manager()` on a model roles hold per-item rules on would
+    `bulk_create` rows without their rules.
+    """
+
+    # NOTE: private until its public name is approved.
+
+
+class ActiveManager(_SoftDeleteManager):
     """
     `objects` on every SoftDeleteFields model: the rows not in the
     recycle bin, minus the model's `internal_rows`.
@@ -163,7 +202,7 @@ class ActiveManager(models.Manager):
         return without_internal_rows(super().get_queryset().filter(active=True))
 
 
-class DeletedManager(models.Manager):
+class DeletedManager(_SoftDeleteManager):
     """`deleted_objects` on every SoftDeleteFields model: the rows in the recycle bin, minus `internal_rows`."""
 
     def get_queryset(self):
@@ -354,7 +393,7 @@ class SoftDeleteFields(models.Model):
 
     objects = ActiveManager()
     deleted_objects = DeletedManager()
-    all_objects = models.Manager()
+    all_objects = _SoftDeleteManager()
 
     class Meta:
         abstract = True

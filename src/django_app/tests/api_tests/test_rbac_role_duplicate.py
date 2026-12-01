@@ -104,7 +104,11 @@ def test_duplicate_in_the_same_org_copies_rules(admin_client, support, acme):
     refund_bot = Graph.objects.create(name="Refund bot", org=acme)
     stripe_key = Secret.objects.create(name="STRIPE_KEY", value="ciphertext", org=acme)
     RoleFlowEntityPermission.objects.create(role=support, graph=refund_bot, permissions=READ | UPDATE)
-    RoleSecretEntityPermission.objects.create(role=support, secret=stripe_key, permissions=0)
+    # Support has the new-items setting off for secrets, so creating the secret gave the
+    # role its rule with no actions.
+    assert list(
+        RoleSecretEntityPermission.objects.filter(role=support).values_list("secret_id", "permissions")
+    ) == [(stripe_key.id, 0)]
 
     response = admin_client.post(
         duplicate_url(support), {"name": "Support copy", "description": "Second line"}, format="json"

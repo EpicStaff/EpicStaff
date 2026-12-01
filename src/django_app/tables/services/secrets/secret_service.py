@@ -1,3 +1,4 @@
+from django.db import transaction
 from tables.models import Secret
 from tables.services.secrets.encryption import secret_encryption
 from tables.validators.secret_name_validator import validate_secret_name
@@ -16,7 +17,10 @@ class SecretService:
         secret = Secret(system=system, **fields)
         validate_secret_name(secret.name)
         secret_encryption.encrypt(text=text).write_to(secret)
-        secret.save()
+        # One transaction: the secret never exists without what its first save writes
+        # with it, the rules that hide it from roles among them (NewEntityPermissionWriter).
+        with transaction.atomic():
+            secret.save()
         return secret
 
 
