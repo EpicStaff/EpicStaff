@@ -15,7 +15,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ButtonComponent, ConfirmationDialogService, LoadingSpinnerComponent } from '@shared/components';
 import { EnterSubmitDirective } from '@shared/directives';
 import { FullMembership, Organization } from '@shared/models';
-import { escapeHtml } from '@shared/utils';
+import { escapeHtml, roleDisplayName } from '@shared/utils';
 import { catchError, concat, filter, forkJoin, map, Observable, of, switchMap, toArray } from 'rxjs';
 import { finalize } from 'rxjs/operators';
 
@@ -143,7 +143,7 @@ export class CreateUserDialogComponent implements OnInit {
         const rolesList = user.memberships
             .map(
                 (m) =>
-                    `<strong>${escapeHtml(m.role.name)}</strong> in <strong>${escapeHtml(m.organization.name)}</strong>`
+                    `<strong>${escapeHtml(roleDisplayName(m.role.name))}</strong> in <strong>${escapeHtml(m.organization.name)}</strong>`
             )
             .join(', ');
         return this.confirmation

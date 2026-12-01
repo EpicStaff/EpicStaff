@@ -83,7 +83,7 @@
                                 #sectionBox
                                 class="section-checkbox"
                                 color="secondary"
-                                [ariaLabel]="'Select all ' + section.title + ' configs'"
+                                [ariaLabel]="'Select all ' + section.title + ' configurations'"
                                 [checked]="ticked > 0 && ticked === total"
                                 [indeterminate]="ticked > 0 && ticked < total"
                                 [disabled]="isDeleting() || total === 0"
@@ -104,10 +104,10 @@
                             type="outline-ghost"
                             leftIcon="plus"
                             iconSize="16px"
-                            [ariaLabel]="'Add ' + section.title + ' config'"
+                            [ariaLabel]="'Create ' + section.title + ' configuration'"
                             (click)="onAdd(section.key)"
                         >
-                            Add
+                            Create
                         </app-button>
                     </div>
 

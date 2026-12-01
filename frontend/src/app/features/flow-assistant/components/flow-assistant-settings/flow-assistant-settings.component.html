@@ -24,12 +24,14 @@
             <label
                 class="form-label"
                 for="llm-config-select"
-                >LLM Configuration</label
+                >Model configuration</label
             >
             @if (isLoadingConfigs()) {
                 <div class="form-loading">Loading configurations…</div>
             } @else if (llmConfigs().length === 0) {
-                <div class="form-empty-state">No LLM configurations found. Configure an LLM in settings first.</div>
+                <div class="form-empty-state">
+                    No model configurations found. Create one on the AI Models page first.
+                </div>
             } @else {
                 <select
                     id="llm-config-select"

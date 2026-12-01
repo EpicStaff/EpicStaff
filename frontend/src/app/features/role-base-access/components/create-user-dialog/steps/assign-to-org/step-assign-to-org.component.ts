@@ -29,6 +29,7 @@ import {
 } from '@shared/components';
 import { OverflowBadgeDirective, OverflowItemDirective, OverflowItemsDirective } from '@shared/directives';
 import { ActionCode, FullMembership, Organization, ResourceCode, UserRole } from '@shared/models';
+import { roleDisplayName } from '@shared/utils';
 import { catchError, forkJoin, of } from 'rxjs';
 
 import { PermissionsService } from '../../../../../../services/auth/permissions.service';
@@ -163,7 +164,7 @@ export class StepAssignToOrgComponent implements OnInit, OnDestroy {
 
     ngOnInit(): void {
         const memberships = this.existingMemberships();
-        memberships.forEach((m) => this.roleNames.set(m.role.id, m.role.name));
+        memberships.forEach((m) => this.roleNames.set(m.role.id, roleDisplayName(m.role.name)));
         const membershipMap = new Map(memberships.map((m) => [m.organization.id, m.role.id]));
 
         const assignableOrgs = this.organizations().filter((org) =>

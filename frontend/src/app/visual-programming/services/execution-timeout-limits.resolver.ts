@@ -19,7 +19,7 @@ export const executionTimeoutLimitsResolver: ResolveFn<ExecutionTimeoutLimits | 
         .load()
         .pipe(
             catchError(() => {
-                toastService.error('Could not load the execution timeout limits, so the flow cannot be opened.');
+                toastService.error('Could not load the code timeout limits, so the flow cannot be opened.');
                 return of(new RedirectCommand(router.parseUrl('/flows')));
             })
         );

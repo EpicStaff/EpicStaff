@@ -88,7 +88,7 @@ describe('ExtractedChunksMessageComponent', () => {
         expect(texts(element, '.chunk-text')).toEqual(['first', 'second']);
     });
 
-    it('links a naive chunk to its place in Knowledge Sources in a new tab', () => {
+    it('links a naive chunk to its place in Knowledge in a new tab', () => {
         const element = render({
             rag_type: 'naive',
             collection_id: 4,

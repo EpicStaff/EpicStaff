@@ -216,7 +216,7 @@ describe('CreateCustomToolDialogComponent execution timeout', () => {
 
         expect(customTools.updatePythonCodeToolV2).not.toHaveBeenCalled();
         expect(toast.warning).toHaveBeenCalledExactlyOnceWith(
-            `Execution timeout must be at least ${TEST_EXECUTION_TIMEOUT_LIMITS.minSeconds} seconds`
+            `Code timeout must be at least ${TEST_EXECUTION_TIMEOUT_LIMITS.minSeconds} seconds`
         );
     });
 
@@ -249,7 +249,7 @@ describe('CreateCustomToolDialogComponent execution timeout', () => {
 
         expect(timeoutInput()).toBeNull();
         expect(toast.error).toHaveBeenCalledExactlyOnceWith(
-            'Could not load the execution timeout limits, so the timeout cannot be edited.'
+            'Could not load the code timeout limits, so the timeout cannot be edited.'
         );
 
         fixture.componentInstance.submit();

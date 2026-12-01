@@ -465,7 +465,9 @@ describe('CdtDecisionTreeDialogComponent — explanations', () => {
                 21,
                 expect.objectContaining({ llm_config: MODEL })
             );
-            expect(detailText()).toBe('The selected model has no API key. Choose another model or add a key.');
+            expect(detailText()).toBe(
+                'The selected model has no provider key. Choose another model or add a provider key.'
+            );
         });
 
         it('asks about a model the picker does not list, and lets the endpoint say it is gone', () => {
@@ -523,7 +525,7 @@ describe('CdtDecisionTreeDialogComponent — explanations', () => {
         // The developer-approved wording, pinned: a rewording has to be a decision, not a drive-by.
         it('says the approved sentences for a missing key and a missing model', () => {
             expect(explainErrorMessage(missingKeyError())).toBe(
-                'The selected model has no API key. Choose another model or add a key.'
+                'The selected model has no provider key. Choose another model or add a provider key.'
             );
             expect(
                 explainErrorMessage(
@@ -749,7 +751,9 @@ describe('CdtDecisionTreeDialogComponent — explanations', () => {
             clickExplainAll();
 
             expect(explainApi.explain).toHaveBeenCalledTimes(1);
-            expect(notice()).toBe('The selected model has no API key. Choose another model or add a key.');
+            expect(notice()).toBe(
+                'The selected model has no provider key. Choose another model or add a provider key.'
+            );
         });
 
         it('counts an explanation too long to save among the steps that could not be explained', () => {

@@ -66,7 +66,7 @@ export function createQuickStartTour(): TourDefinition {
                     },
                     body: [
                         'Connect an AI provider and EpicStaff sets up your default models for you.',
-                        'Follow a few simple steps to set up your workspace and start exploring.',
+                        'Follow a few simple steps to set up your organization and start exploring.',
                     ],
                 },
                 // Next to the collapsed app navigation, where the tour starts.
@@ -106,7 +106,7 @@ export function createQuickStartTour(): TourDefinition {
                 content: {
                     title: 'Quickstart',
                     body: [
-                        'Quickstart is the fastest way to get going: one provider and one API key configure your default models.',
+                        'Quickstart is the fastest way to get going: one provider and one provider key configure your default models.',
                     ],
                 },
                 // From here on every step points inside the Quickstart tab.
@@ -146,7 +146,7 @@ export function createQuickStartTour(): TourDefinition {
                 id: 'api-key',
                 target: { anchor: QUICK_START_TOUR_ANCHORS.quickstartApiKey, side: 'bottom', waitMs: TARGET_WAIT_MS },
                 content: {
-                    title: 'Add your API key',
+                    title: 'Add your provider key',
                     body: [
                         'Paste the API key from your provider dashboard. It is stored as a secret and used only to call that provider.',
                     ],

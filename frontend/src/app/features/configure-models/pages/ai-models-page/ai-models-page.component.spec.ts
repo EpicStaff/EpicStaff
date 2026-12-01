@@ -329,7 +329,7 @@ function render(
     return { fixture, open, openDialog, runBulkDelete };
 }
 
-/** Fires the card's "View Details" output, as choosing the menu item does; returns the card's ⋮ trigger. */
+/** Fires the card's "View details" output, as choosing the menu item does; returns the card's ⋮ trigger. */
 function viewDetailsOn(fixture: ComponentFixture<AiModelsPageComponent>, model: LlmLibraryModel): HTMLElement {
     const cardElement = fixture.debugElement
         .queryAll(By.directive(LlmLibraryCardComponent))
@@ -341,7 +341,7 @@ function viewDetailsOn(fixture: ComponentFixture<AiModelsPageComponent>, model: 
     return trigger;
 }
 
-describe('AiModelsPageComponent "View Details"', () => {
+describe('AiModelsPageComponent "View details"', () => {
     it('opens "Configuration Details" with the LLM config of an LLM card', () => {
         const llmModel = libraryModel(ModelTypes.LLM, SHARED_ID);
         const { fixture, open } = render([llmModel, libraryModel(ModelTypes.EMBEDDING, SHARED_ID)]);
@@ -404,14 +404,14 @@ describe('AiModelsPageComponent select mode', () => {
         return main.textContent?.replace(/\s+/g, ' ').trim() ?? '';
     }
 
-    it('keeps "Add Model" in select mode until a card is ticked, then shows "Select (1)" and a red "Delete"', () => {
+    it('keeps "Create model" in select mode until a card is ticked, then shows "Select (1)" and a red "Delete"', () => {
         const model = libraryModel(ModelTypes.LLM, SHARED_ID);
         const { fixture } = render([model], { grantedActions: [ActionCode.Create, ActionCode.Delete] });
 
         enterSelectMode(fixture);
 
         expect(fixture.componentInstance.selectMode()).toBe(true);
-        expect(headerButtonLabels(fixture)).toEqual(['Add Model']);
+        expect(headerButtonLabels(fixture)).toEqual(['Create model']);
         expect(selectLabel(fixture)).toBe('Select');
 
         tickCard(fixture, model, true);
@@ -445,12 +445,12 @@ describe('AiModelsPageComponent select mode', () => {
         enterSelectMode(fixture);
         tickCard(fixture, model, true);
 
-        chooseMenuItem(fixture, 'Clear Selection');
+        chooseMenuItem(fixture, 'Clear selection');
 
         expect(fixture.componentInstance.selectedKeys().size).toBe(0);
         expect(fixture.componentInstance.selectMode()).toBe(true);
         expect(selectLabel(fixture)).toBe('Select');
-        expect(headerButtonLabels(fixture)).toEqual(['Add Model']);
+        expect(headerButtonLabels(fixture)).toEqual(['Create model']);
     });
 
     describe('with nothing ticked', () => {
@@ -577,7 +577,7 @@ describe('AiModelsPageComponent select mode', () => {
         tickCard(fixture, model, false);
 
         expect(fixture.componentInstance.selectMode()).toBe(false);
-        expect(headerButtonLabels(fixture)).toEqual(['Add Model']);
+        expect(headerButtonLabels(fixture)).toEqual(['Create model']);
         expect((fixture.nativeElement as HTMLElement).querySelector('.llm-card__checkbox')).toBeNull();
     });
 
@@ -615,7 +615,7 @@ describe('AiModelsPageComponent select mode', () => {
         enterSelectMode(fixture);
         tickCard(fixture, llmModel, true);
 
-        chooseMenuItem(fixture, 'Select All');
+        chooseMenuItem(fixture, 'Select all');
 
         expect(fixture.componentInstance.selectedKeys()).toEqual(
             new Set([`llm:${SHARED_ID}`, `embedding:${SHARED_ID}`])
@@ -628,7 +628,7 @@ describe('AiModelsPageComponent select mode', () => {
         ['Embedding', ModelConfigDialogComponent, { kind: 'embedding' }],
         ['Voice', RealtimeConfigDialogComponent, { config: null, provider: 'openai' }],
         ['System One', SystemOneConfigDialogComponent, { config: null }],
-    ])('opens the %s create dialog from the Add Model menu', (item, component, data) => {
+    ])('opens the %s create dialog from the Create model menu', (item, component, data) => {
         const { fixture, openDialog } = render([libraryModel(ModelTypes.LLM, SHARED_ID)], {
             grantedActions: [ActionCode.Create],
         });
@@ -644,7 +644,7 @@ describe('AiModelsPageComponent select mode', () => {
         expect(openDialog).toHaveBeenCalledExactlyOnceWith(component, expect.objectContaining({ data }));
     });
 
-    it('puts the focus on Add Model once a bulk delete is done', () => {
+    it('puts the focus on Create model once a bulk delete is done', () => {
         const model = libraryModel(ModelTypes.LLM, SHARED_ID);
         const { fixture, runBulkDelete } = render([model], { grantedActions: [ActionCode.Create, ActionCode.Delete] });
         runBulkDelete.mockReturnValue(of([]));
@@ -657,13 +657,13 @@ describe('AiModelsPageComponent select mode', () => {
         // A full tick: the focus moves in an after-render hook.
         TestBed.inject(NgZone).run(() => TestBed.tick());
 
-        expect(headerButtonLabels(fixture)).toEqual(['Add Model']);
+        expect(headerButtonLabels(fixture)).toEqual(['Create model']);
         expect(document.activeElement).toBe(
             (fixture.nativeElement as HTMLElement).querySelector('.header-right > .add-button')
         );
     });
 
-    it('offers a read-only user no "Add Model" in the header', () => {
+    it('offers a read-only user no "Create model" in the header', () => {
         const { fixture } = render([libraryModel(ModelTypes.LLM, SHARED_ID)], { grantedActions: [] });
 
         expect(headerButtonLabels(fixture)).toEqual([]);
@@ -675,7 +675,7 @@ describe('AiModelsPageComponent select mode', () => {
         expect((fixture.nativeElement as HTMLElement).querySelector('app-bulk-select-dropdown')).toBeNull();
     });
 
-    it('orders the header as search, capabilities, Select, then Add Model or Delete', () => {
+    it('orders the header as search, capabilities, Select, then Create model or Delete', () => {
         const model = libraryModel(ModelTypes.LLM, SHARED_ID);
         const { fixture } = render([model], {
             grantedActions: [ActionCode.Create, ActionCode.Delete],
@@ -688,7 +688,7 @@ describe('AiModelsPageComponent select mode', () => {
                 return child.tagName.toLowerCase();
             });
 
-        expect(headerOrder()).toEqual(['app-search', 'filter', 'app-bulk-select-dropdown', 'Add Model']);
+        expect(headerOrder()).toEqual(['app-search', 'filter', 'app-bulk-select-dropdown', 'Create model']);
 
         enterSelectMode(fixture);
         tickCard(fixture, model, true);
@@ -738,7 +738,7 @@ describe('AiModelsPageComponent voice config cards', () => {
     });
 
     it.each(Object.entries(VOICE_CONFIGS))(
-        'opens "Configuration Details" with the config of a %s card when "View Details" is chosen',
+        'opens "Configuration Details" with the config of a %s card when "View details" is chosen',
         (_, config) => {
             const { fixture, open } = render([], { voiceConfigs: Object.values(VOICE_CONFIGS) });
             const card = voiceCard(fixture, config)!;
@@ -892,7 +892,7 @@ describe('AiModelsPageComponent System One configs', () => {
             .click();
 
         const groups = runBulkDelete.mock.calls[0][0] as { label: { singular: string }; items: unknown[] }[];
-        expect(groups.map((group) => group.label.singular)).toEqual(['LLM config', 'System One config']);
+        expect(groups.map((group) => group.label.singular)).toEqual(['LLM configuration', 'System One configuration']);
         expect(groups[1].items).toEqual([{ id: 21, name: 'Jev prod' }]);
         expect(groups[1]).toEqual(expect.objectContaining({ target: TestBed.inject(SystemOneConfigStorageService) }));
     });
@@ -910,7 +910,7 @@ describe('AiModelsPageComponent System One configs', () => {
         expect(runBulkDelete).toHaveBeenCalledExactlyOnceWith([
             expect.objectContaining({
                 target: TestBed.inject(SystemOneConfigStorageService),
-                label: { singular: 'System One config', plural: 'System One configs' },
+                label: { singular: 'System One configuration', plural: 'System One configurations' },
                 items: [{ id: 22, name: 'Judge' }],
             }),
         ]);
@@ -1284,7 +1284,7 @@ describe('AiModelsPageComponent Capabilities filter and search', () => {
             .querySelector<HTMLButtonElement>('.header-right > app-button button')!
             .click();
         const groups = runBulkDelete.mock.calls[0][0] as { label: { singular: string }; items: unknown[] }[];
-        expect(groups.map((group) => group.label.singular)).toEqual(['embedding config']);
+        expect(groups.map((group) => group.label.singular)).toEqual(['embedding configuration']);
         expect(groups[0].items).toEqual([{ id: SHARED_ID, name: EMBEDDING_CONFIG.custom_name }]);
     });
 

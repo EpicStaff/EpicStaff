@@ -76,7 +76,15 @@ const ATLAS = buildAvailablePlugin({
     ],
 });
 /** The fixed top items this setup shows, in order (Audit is off). */
-const STATIC_TOP_LABELS = ['Agents', 'Tools', 'Virtual Environments', 'Storage', 'Flows', 'Chats', 'Conversations'];
+const STATIC_TOP_LABELS = [
+    'Agents',
+    'Tools',
+    'Virtual Environments',
+    'Storage',
+    'Flows',
+    'Agent Chats',
+    'Conversations',
+];
 
 function tour(key: string, label: string, icon: string): TourDefinition {
     return { key, label, icon, autoStart: 'manual', isAvailable: () => true, steps: [] };
@@ -1319,7 +1327,7 @@ describe('LeftSidebarComponent page shortcuts', () => {
         expect((await press('ArrowDown')).defaultPrevented).toBe(true);
     });
 
-    it('steps from Chats to Audit when the audit trail is shown', async () => {
+    it('steps from Agent Chats to Audit when the audit trail is shown', async () => {
         config.isSessionAuditEnabled = true;
         await startAt('/chats');
 
@@ -1328,7 +1336,7 @@ describe('LeftSidebarComponent page shortcuts', () => {
         expect(router.url).toBe('/audit');
     });
 
-    it('steps from Chats to Recycle Bin past the Apps row, which leads to no page', async () => {
+    it('steps from Agent Chats to Recycle Bin past the Apps row, which leads to no page', async () => {
         availablePlugins.set([ATLAS, WEATHER]);
         await startAt('/chats');
 
@@ -1365,7 +1373,7 @@ describe('LeftSidebarComponent page shortcuts', () => {
             expected: '/venvs',
         },
         {
-            name: 'Workspace',
+            name: 'Administration',
             hide: () => (workspaceAllowed = false),
             start: '/agents',
             code: 'ArrowUp',

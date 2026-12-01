@@ -1137,7 +1137,7 @@ describe('WebhookTriggerNodePanelComponent run python code', () => {
 
             expect(logMessages(runPanel).slice(2)).toEqual([
                 'stderr: KeyError: order',
-                'error: Execution failed (return code: 1)',
+                'error: Code run failed (return code: 1)',
             ]);
             expect(runPanel.codeTestRun.status()).toBe('error');
         });

@@ -88,7 +88,7 @@ describe('CustomLibraryDialogComponent', () => {
         )!;
     }
 
-    function submit(caption = 'Create Library'): void {
+    function submit(caption = 'Create library'): void {
         footerButton(caption).click();
         fixture.detectChanges();
     }
@@ -199,7 +199,7 @@ describe('CustomLibraryDialogComponent', () => {
         choose(chosenFile('acme_utils-2.0-py3-none-any.whl'));
         expect(http.match(() => true)).toHaveLength(0);
 
-        submit('Save Changes');
+        submit('Save changes');
         http.expectOne({ method: 'DELETE', url: `${LIBRARIES_URL}7/wheels/1/` }).flush(null, {
             status: 204,
             statusText: 'No Content',

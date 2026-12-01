@@ -76,18 +76,18 @@ function openMenuLabels(host: HTMLElement, opened: ExplorerTreeMenuOpenEvent[]):
     return opened[opened.length - 1].items.map((item) => item.label);
 }
 
-describe('TreeNodeComponent row menu "View Details"', () => {
+describe('TreeNodeComponent row menu "View details"', () => {
     it('sits between Duplicate and Export on an agent row', () => {
         const { host, opened } = render(AGENT_NODE, FULL_ACCESS);
 
-        expect(openMenuLabels(host, opened)).toEqual(['Duplicate', 'View Details', 'Export', 'Delete']);
+        expect(openMenuLabels(host, opened)).toEqual(['Duplicate', 'View details', 'Export', 'Delete']);
     });
 
     it('is offered to a user who can only read agents, as the only item', () => {
         const { host, opened } = render(AGENT_NODE, READ_ONLY);
 
         expect(moreButton(host)).not.toBeNull();
-        expect(openMenuLabels(host, opened)).toEqual(['View Details']);
+        expect(openMenuLabels(host, opened)).toEqual(['View details']);
     });
 
     it('leaves out Duplicate on an agent owning a surface when the user cannot create surfaces', () => {
@@ -98,7 +98,7 @@ describe('TreeNodeComponent row menu "View Details"', () => {
 
         const { host, opened } = render(AGENT_NODE, cannotCreateSurfaces, store);
 
-        expect(openMenuLabels(host, opened)).toEqual(['View Details', 'Export', 'Delete']);
+        expect(openMenuLabels(host, opened)).toEqual(['View details', 'Export', 'Delete']);
     });
 
     it('opens the menu for that agent with the ⋮ button as the trigger', () => {
@@ -124,7 +124,7 @@ describe('TreeNodeComponent row menu "View Details"', () => {
     ])('is not offered on %s row', (_description, node) => {
         const { host, opened } = render(node, FULL_ACCESS);
 
-        expect(openMenuLabels(host, opened)).not.toContain('View Details');
+        expect(openMenuLabels(host, opened)).not.toContain('View details');
     });
 
     it.each<[string, BranchTreeNode]>([

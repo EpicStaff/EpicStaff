@@ -226,7 +226,7 @@ describe('ChatPageComponent', () => {
             )
             .map((section) => section.dataset['section'] as ChatInboxSection);
     /**
-     * New Test Chat, on Bot Testing: the column moves there first, as the user would; undefined where the user cannot
+     * Create test chat, on Bot Testing: the column moves there first, as the user would; undefined where the user cannot
      * build desks (Bot Testing is aria-disabled: it stays focusable, so its reason can be read) or the button is not
      * offered.
      */
@@ -428,7 +428,7 @@ describe('ChatPageComponent', () => {
         expect(seen()['c-1']).toBe('2026-10-10T10:05:00Z');
     });
 
-    it('offers New Test Chat on a desk only, disabled while the desk loads', () => {
+    it('offers Create test chat on a desk only, disabled while the desk loads', () => {
         expect(newTestChat()).toBeUndefined();
 
         const desks$ = new Subject<ChatBinding[]>();
@@ -458,7 +458,7 @@ describe('ChatPageComponent', () => {
         expect(TestBed.inject(ConversationListPreferencesService).tab()).toBe('inbox');
     });
 
-    it('tests the route binding from New Test Chat on Bot Testing, selects it and writes as the visitor', () => {
+    it('tests the route binding from Create test chat on Bot Testing, selects it and writes as the visitor', () => {
         const component = fixture.componentInstance;
         const created = row({
             id: 'c-9',
@@ -681,7 +681,7 @@ describe('ChatPageComponent', () => {
         }
     });
 
-    it('shows a fixed status and no Settings without chats:update, no Operator name without chats:use, no New Test Chat or Copy install snippet without chats:create or update', () => {
+    it('shows a fixed status and no Settings without chats:update, no Operator name without chats:use, no Create test chat or Copy install snippet without chats:create or update', () => {
         listBindings([binding]);
         scopeTo('b-1');
         expect(headerButton('Test')).toBeUndefined();
