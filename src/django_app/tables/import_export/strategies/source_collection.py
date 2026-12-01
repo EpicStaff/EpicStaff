@@ -520,6 +520,9 @@ class SourceCollectionStrategy(EntityImportExportStrategy):
                 config.status = NaiveRagDocumentConfig.NaiveRagDocumentStatus.COMPLETED
                 for field in _CONFIG_INDEXED_FIELDS:
                     setattr(config, field, config_entry[field])
+                # Absent from files exported before it was recorded: the edit of such a
+                # document then outdates the index for good, as it did before.
+                config.indexed_content_hash = config_entry.get("indexed_content_hash")
                 vector_length = self._create_chunks(
                     config, archive, config_entry["chunks_path"], vector_length
                 )
@@ -529,7 +532,12 @@ class SourceCollectionStrategy(EntityImportExportStrategy):
             filled[config.pk] = config
         NaiveRagDocumentConfig.objects.bulk_update(
             filled.values(),
-            fields=[*_CONFIG_SETTING_FIELDS, "status", *_CONFIG_INDEXED_FIELDS],
+            fields=[
+                *_CONFIG_SETTING_FIELDS,
+                "status",
+                *_CONFIG_INDEXED_FIELDS,
+                "indexed_content_hash",
+            ],
             batch_size=_BATCH_SIZE,
         )
 
@@ -635,12 +643,19 @@ class SourceCollectionStrategy(EntityImportExportStrategy):
                 )
             linked_document_ids.add(document_id)
             status = document_entry["status"]
+            indexed_content_hash = document_entry.get("indexed_content_hash")
             if not has_index or status not in _INDEXED_GRAPH_DOCUMENT_STATUSES:
                 status = GraphRagDocument.Status.NEW
+                indexed_content_hash = None
             links.append(
                 (
                     document_entry["id"],
-                    GraphRagDocument(graph_rag=graph_rag, document_id=document_id, status=status),
+                    GraphRagDocument(
+                        graph_rag=graph_rag,
+                        document_id=document_id,
+                        status=status,
+                        indexed_content_hash=indexed_content_hash,
+                    ),
                 )
             )
         created = GraphRagDocument.objects.bulk_create(

@@ -429,16 +429,35 @@ class GraphRagService:
         """Outdate every indexed document of each graph that had indexed one of these documents.
 
         A graph cannot drop one document's contribution, so its next run must rebuild it
-        from all of its documents, as after an indexed document is deleted.
+        from all of its documents, as after an indexed document is deleted. A graph whose
+        indexed documents all hold again the content it was built from is no longer
+        outdated by the change, and is up to date again when nothing else outdated it.
         """
+        status = GraphRagDocument.Status
         rags = GraphRag.objects.filter(
             graph_rag_documents__document_id__in=document_ids,
-            graph_rag_documents__status=GraphRagDocument.Status.COMPLETED,
+            graph_rag_documents__status__in=[status.COMPLETED, status.OUTDATED],
         ).distinct()
         code, detail = DOCUMENT_CONTENT_CHANGED_REASON
         for rag in rags:
-            GraphRagService._mark_completed_documents_outdated(rag)
-            rag.add_outdated_reason(code, detail)
+            indexed_links = rag.graph_rag_documents.filter(
+                status__in=[status.COMPLETED, status.OUTDATED]
+            ).select_related("document__document_content")
+            built_from_current_content = all(
+                _holds_indexed_content(link.document, link.indexed_content_hash)
+                for link in indexed_links
+            )
+            if built_from_current_content:
+                if code not in rag.outdated_reasons:
+                    continue
+                rag.outdated_reasons.pop(code)
+                if not rag.outdated_reasons:
+                    rag.graph_rag_documents.filter(status=status.OUTDATED).update(
+                        status=status.COMPLETED
+                    )
+            else:
+                GraphRagService._mark_completed_documents_outdated(rag)
+                rag.add_outdated_reason(code, detail)
             rag.update_rag_status()
             rag.save(update_fields=["outdated_reasons", "rag_status"])
 
@@ -618,3 +637,13 @@ class GraphRagService:
             "collection_id": collection_id,
             "deleted_document_count": doc_count,
         }
+
+
+def _holds_indexed_content(document, indexed_content_hash: str | None) -> bool:
+    """Whether `document` holds the content a graph recorded it was built from."""
+    content = document.document_content
+    return (
+        indexed_content_hash is not None
+        and content is not None
+        and content.content_hash == indexed_content_hash
+    )

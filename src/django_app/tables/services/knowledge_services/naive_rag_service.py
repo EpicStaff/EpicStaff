@@ -725,6 +725,8 @@ class NaiveRagService:
     def mark_documents_content_changed(document_ids: list[int]) -> None:
         """Outdate the indexed configs of documents whose content changed, and drop their previews.
 
+        A config whose document holds again the content it was indexed from is no longer
+        outdated by the change, and is up to date again when nothing else outdated it.
         Configs never indexed keep their status: the next run indexes them anyway. The
         previews go for every config of these documents, because the indexer reuses a
         stored preview while the chunking settings are unchanged and would embed the
@@ -734,17 +736,32 @@ class NaiveRagService:
         NaiveRagPreviewChunk.objects.filter(naive_rag_document_config__in=configs).delete()
 
         code, detail = DOCUMENT_CONTENT_CHANGED_REASON
+        status = NaiveRagDocumentConfig.NaiveRagDocumentStatus
         affected_rag_ids = set()
-        for config in configs.filter(
-            status=NaiveRagDocumentConfig.NaiveRagDocumentStatus.COMPLETED
+        for config in configs.filter(status__in=[status.COMPLETED, status.OUTDATED]).select_related(
+            "document__document_content"
         ):
-            config.status = NaiveRagDocumentConfig.NaiveRagDocumentStatus.OUTDATED
-            config.add_outdated_reason(code, detail)
+            if _holds_indexed_content(config.document, config.indexed_content_hash):
+                if code not in config.outdated_reasons:
+                    continue
+                config.outdated_reasons.pop(code)
+                if not config.outdated_reasons:
+                    config.status = status.COMPLETED
+            else:
+                config.status = status.OUTDATED
+                config.add_outdated_reason(code, detail)
             config.save(update_fields=["status", "outdated_reasons"])
             affected_rag_ids.add(config.naive_rag_id)
 
         for rag in NaiveRag.objects.filter(naive_rag_id__in=affected_rag_ids):
-            rag.add_outdated_reason(code, detail)
+            still_changed = any(
+                code in reasons
+                for reasons in rag.naive_rag_configs.values_list("outdated_reasons", flat=True)
+            )
+            if still_changed:
+                rag.add_outdated_reason(code, detail)
+            else:
+                rag.outdated_reasons.pop(code, None)
             rag.update_rag_status()
             rag.save(update_fields=["outdated_reasons", "rag_status"])
 
@@ -990,3 +1007,13 @@ class NaiveRagService:
         chunks_by_id = {c.preview_chunk_id: c for c in chunks}
 
         return [chunks_by_id[i] for i in unique_ids if i in chunks_by_id]
+
+
+def _holds_indexed_content(document, indexed_content_hash: str | None) -> bool:
+    """Whether `document` holds the content an index recorded it was built from."""
+    content = document.document_content
+    return (
+        indexed_content_hash is not None
+        and content is not None
+        and content.content_hash == indexed_content_hash
+    )

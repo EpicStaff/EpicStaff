@@ -154,6 +154,7 @@ def graph_document_orm_to_graph_document(row: GraphRagDocument) -> GraphDocument
         name=document.file_name,
         extension=f".{document.file_type}",
         content_key=document.document_content.object_key,
+        content_hash=document.document_content.content_hash,
         created_at=row.created_at,
         status=row.status,
     )

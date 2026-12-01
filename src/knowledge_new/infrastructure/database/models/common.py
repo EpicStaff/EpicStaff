@@ -104,6 +104,8 @@ class DocumentContent(BaseModel):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     object_key = Column(String(512), nullable=False, unique=True)
+    # SHA-256 of the file's bytes, which django_app writes with every new version.
+    content_hash = Column(String(64), nullable=False)
 
     metadata_records = relationship("DocumentMetadata", back_populates="document_content")
 

@@ -155,6 +155,137 @@ class TestGraph:
         assert rag.outdated_reasons == {}
 
 
+def _set_content_hash(document, content_hash):
+    """Stand in for an edit: the document's content row now holds `content_hash`."""
+    content = document.document_content
+    content.content_hash = content_hash
+    content.save(update_fields=["content_hash"])
+
+
+def _indexed(link, document):
+    """Record on a RAG link that its index was built from `document`'s current content."""
+    link.indexed_content_hash = document.document_content.content_hash
+    link.save(update_fields=["indexed_content_hash"])
+    return link
+
+
+@pytest.mark.django_db
+class TestNaiveContentBackToIndexed:
+    def test_config_is_up_to_date_again_when_the_content_is_back(
+        self, naive_rag, source_collection
+    ):
+        document = _document(source_collection, "doc.txt")
+        indexed_hash = document.document_content.content_hash
+        config = _indexed(make_naive_rag_config(naive_rag, document, NAIVE_STATUS.COMPLETED), document)
+
+        _set_content_hash(document, "e" * 64)
+        NaiveRagService.mark_documents_content_changed([document.document_id])
+        _set_content_hash(document, indexed_hash)
+        NaiveRagService.mark_documents_content_changed([document.document_id])
+
+        config.refresh_from_db()
+        naive_rag.refresh_from_db()
+        assert config.status == NAIVE_STATUS.COMPLETED
+        assert config.outdated_reasons == {}
+        assert naive_rag.rag_status == NaiveRag.NaiveRagStatus.COMPLETED
+        assert naive_rag.outdated_reasons == {}
+
+    def test_another_reason_keeps_the_config_outdated(self, naive_rag, source_collection):
+        document = _document(source_collection, "doc.txt")
+        config = _indexed(make_naive_rag_config(naive_rag, document, NAIVE_STATUS.OUTDATED), document)
+        config.outdated_reasons = {"chunk_settings_changed": "Chunk settings were changed.", **REASON}
+        config.save(update_fields=["outdated_reasons"])
+
+        NaiveRagService.mark_documents_content_changed([document.document_id])
+
+        config.refresh_from_db()
+        naive_rag.refresh_from_db()
+        assert config.status == NAIVE_STATUS.OUTDATED
+        assert config.outdated_reasons == {"chunk_settings_changed": "Chunk settings were changed."}
+        assert naive_rag.rag_status == NaiveRag.NaiveRagStatus.OUTDATED
+
+    def test_rag_stays_outdated_while_another_document_still_differs(
+        self, naive_rag, source_collection
+    ):
+        back = _document(source_collection, "back.txt")
+        still_changed = _document(source_collection, "changed.txt")
+        back_config = _indexed(make_naive_rag_config(naive_rag, back, NAIVE_STATUS.COMPLETED), back)
+        _indexed(make_naive_rag_config(naive_rag, still_changed, NAIVE_STATUS.COMPLETED), still_changed)
+        back_hash = back.document_content.content_hash
+
+        _set_content_hash(back, "e" * 64)
+        _set_content_hash(still_changed, "f" * 64)
+        NaiveRagService.mark_documents_content_changed([back.document_id, still_changed.document_id])
+        _set_content_hash(back, back_hash)
+        NaiveRagService.mark_documents_content_changed([back.document_id])
+
+        back_config.refresh_from_db()
+        naive_rag.refresh_from_db()
+        assert back_config.status == NAIVE_STATUS.COMPLETED
+        assert naive_rag.rag_status == NaiveRag.NaiveRagStatus.OUTDATED
+        assert naive_rag.outdated_reasons == REASON
+
+    def test_index_without_a_recorded_content_stays_outdated(self, naive_rag, source_collection):
+        document = _document(source_collection, "doc.txt")
+        config = make_naive_rag_config(naive_rag, document, NAIVE_STATUS.OUTDATED)
+        config.outdated_reasons = dict(REASON)
+        config.save(update_fields=["outdated_reasons"])
+
+        NaiveRagService.mark_documents_content_changed([document.document_id])
+
+        config.refresh_from_db()
+        assert config.status == NAIVE_STATUS.OUTDATED
+        assert config.outdated_reasons == REASON
+
+
+@pytest.mark.django_db
+class TestGraphContentBackToIndexed:
+    def test_graph_is_up_to_date_again_when_every_document_is_back(
+        self, source_collection, test_embedding_config, llm_config
+    ):
+        rag = _graph_rag(source_collection, test_embedding_config, llm_config)
+        changed = _document(source_collection, "changed.txt")
+        other = _document(source_collection, "other.txt")
+        changed_link = _indexed(make_graph_rag_document(rag, changed, GRAPH_STATUS.COMPLETED), changed)
+        other_link = _indexed(make_graph_rag_document(rag, other, GRAPH_STATUS.COMPLETED), other)
+        indexed_hash = changed.document_content.content_hash
+
+        _set_content_hash(changed, "e" * 64)
+        GraphRagService.mark_documents_content_changed([changed.document_id])
+        _set_content_hash(changed, indexed_hash)
+        GraphRagService.mark_documents_content_changed([changed.document_id])
+
+        changed_link.refresh_from_db()
+        other_link.refresh_from_db()
+        rag.refresh_from_db()
+        assert changed_link.status == GRAPH_STATUS.COMPLETED
+        assert other_link.status == GRAPH_STATUS.COMPLETED
+        assert rag.rag_status == GraphRag.GraphRagStatus.COMPLETED
+        assert rag.outdated_reasons == {}
+
+    def test_graph_stays_outdated_while_one_document_still_differs(
+        self, source_collection, test_embedding_config, llm_config
+    ):
+        rag = _graph_rag(source_collection, test_embedding_config, llm_config)
+        back = _document(source_collection, "back.txt")
+        still_changed = _document(source_collection, "changed.txt")
+        back_link = _indexed(make_graph_rag_document(rag, back, GRAPH_STATUS.COMPLETED), back)
+        _indexed(make_graph_rag_document(rag, still_changed, GRAPH_STATUS.COMPLETED), still_changed)
+        back_hash = back.document_content.content_hash
+
+        _set_content_hash(back, "e" * 64)
+        _set_content_hash(still_changed, "f" * 64)
+        GraphRagService.mark_documents_content_changed([back.document_id, still_changed.document_id])
+        _set_content_hash(back, back_hash)
+        GraphRagService.mark_documents_content_changed([back.document_id])
+
+        back_link.refresh_from_db()
+        rag.refresh_from_db()
+        assert back_link.status == GRAPH_STATUS.OUTDATED
+        assert rag.rag_status == GraphRag.GraphRagStatus.OUTDATED
+        assert rag.outdated_reasons == REASON
+
+
 @pytest.mark.django_db
 class TestIndexingCollectionNames:
     def test_naive_document_queued_in_a_run_counts_as_indexing(

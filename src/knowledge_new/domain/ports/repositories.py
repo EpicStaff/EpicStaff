@@ -254,6 +254,19 @@ class AbstractGraphRagRepository(abc.ABC):
         """
 
     @abc.abstractmethod
+    async def record_indexed_content_hashes(
+        self,
+        rag_id: int,
+        content_hashes: dict[int, str | None],
+    ):
+        """Record, per document of the RAG `rag_id`, the content hash a build read.
+
+        Args:
+            rag_id: Primary key of the GraphRAG collection.
+            content_hashes: Content hash of each document read, by document primary key.
+        """
+
+    @abc.abstractmethod
     async def has_completed_document(self, rag_id: int) -> bool:
         """Return True if `rag_id` has at least one document with COMPLETED status.
 

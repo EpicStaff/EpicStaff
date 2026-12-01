@@ -60,6 +60,10 @@ class GraphIndexOrchestrator(AbstractIndexOrchestrator):
             secrets = open_sealed_secrets(command, self.cryptographer)
             config = await self._get_config_under_uow(rag.id, target_slot)
             text_documents = await self._read_texts(documents)
+            # What the build is made from: an edit cannot replace these files until it ends.
+            self.state["indexed_content_hashes"] = {
+                document.id: document.content_hash for document in documents
+            }
             rag.mark_as_processing(command.document_ids)
             await self.uow.graph_rag_repo.update_rag(rag)
             await self.uow.commit()
@@ -109,7 +113,10 @@ class GraphIndexOrchestrator(AbstractIndexOrchestrator):
             )
 
         await self._update_status_of_documents(
-            rag.id, command.document_ids, DocumentStatusEnum.COMPLETED
+            rag.id,
+            command.document_ids,
+            DocumentStatusEnum.COMPLETED,
+            indexed_content_hashes=self.state["indexed_content_hashes"],
         )
         await self._record_usage(rag.id)
         await self._finish_rag(rag, command.document_ids)
@@ -253,6 +260,7 @@ class GraphIndexOrchestrator(AbstractIndexOrchestrator):
         rag_id: int,
         ids: frozenset[int],
         status: DocumentStatusEnum,
+        indexed_content_hashes: dict[int, str | None] | None = None,
     ):
         async with self.uow:
             await self.uow.graph_rag_repo.update_status_of_documents(
@@ -260,6 +268,10 @@ class GraphIndexOrchestrator(AbstractIndexOrchestrator):
                 ids=ids,
                 status=status,
             )
+            if indexed_content_hashes:
+                await self.uow.graph_rag_repo.record_indexed_content_hashes(
+                    rag_id=rag_id, content_hashes=indexed_content_hashes
+                )
             await self.uow.commit()
 
     async def _finish_rag(self, rag: Rag, document_ids: set[int]):

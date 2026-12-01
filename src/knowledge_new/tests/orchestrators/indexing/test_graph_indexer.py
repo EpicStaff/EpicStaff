@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import types
 from datetime import UTC, datetime
 from typing import Literal
@@ -74,6 +75,7 @@ def _text_document(doc_id: int, *, status: str = "new", text: str = "hello world
         name=f"doc_{doc_id}.txt",
         extension=".txt",
         content_key=content_key,
+        content_hash=hashlib.sha256(text.encode()).hexdigest(),
         created_at=datetime(2024, 1, 1, tzinfo=UTC),
         status=status,
     )
@@ -125,6 +127,7 @@ class FakeGraphRagRepo:
         self.rag_status_log: list[IndexStatusEnum] = []
         self.rag_slot_log: list[SlotEnum | None] = []
         self.status_updates: list[tuple[frozenset[int], str]] = []
+        self.indexed_content_hashes: dict[int, str | None] = {}
         self.build_index_call_count: int = 0
         self._document_statuses: dict[int, str] = dict(other_document_statuses or {})
         self.get_config_calls: list[tuple[int, SlotEnum | None]] = []
@@ -176,6 +179,12 @@ class FakeGraphRagRepo:
         self.status_updates.append((frozenset(ids), status))
         for doc_id in ids:
             self._document_statuses[doc_id] = status
+
+    async def record_indexed_content_hashes(
+        self, rag_id: int, content_hashes: dict[int, str | None]
+    ) -> None:
+        self.events.append(("record_indexed_content_hashes", frozenset(content_hashes)))
+        self.indexed_content_hashes.update(content_hashes)
 
     async def has_completed_document(self, rag_id: int) -> bool:
         return any(s == DocumentStatusEnum.COMPLETED for s in self._document_statuses.values())
@@ -229,6 +238,8 @@ async def test_index_builds_the_graph_from_the_documents_and_completes_the_rag(m
     assert config.completion_models["default_completion_model"].api_key == "sk-llm"
     assert repo.rag_status_log == [IndexStatusEnum.PROCESSING, IndexStatusEnum.COMPLETED]
     assert repo.status_updates == [(frozenset({1, 2}), DocumentStatusEnum.COMPLETED)]
+    # The graph remembers the content it was built from, so an edit undone can undo the outdating.
+    assert repo.indexed_content_hashes == {1: doc_a.content_hash, 2: doc_b.content_hash}
     assert rag.indexing_document_ids == set()
 
     df: pandas.DataFrame = captured["input_documents"]
@@ -335,6 +346,7 @@ async def test_indexing_errors_raise_exception_group_and_mark_rag_failed(monkeyp
         await GraphIndexOrchestrator(uow, CRYPTOGRAPHER, CONTENT_READER).execute(request)
 
     assert repo.status_updates == [(frozenset({7}), DocumentStatusEnum.FAILED)]
+    assert repo.indexed_content_hashes == {}
     assert repo.rag_status_log == [IndexStatusEnum.PROCESSING, IndexStatusEnum.FAILED]
 
 

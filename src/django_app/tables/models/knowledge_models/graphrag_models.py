@@ -221,6 +221,15 @@ class GraphRagDocument(SoftDeleteFields, models.Model):
         max_length=20,
     )
     created_at = models.DateTimeField(auto_now_add=True)
+    indexed_content_hash = models.CharField(
+        max_length=64,
+        null=True,
+        blank=True,
+        help_text=(
+            "SHA-256 of the document content the last successful graph build read; knowledge "
+            "writes it. An edit that brings the content back to it undoes the outdating."
+        ),
+    )
 
     class Meta:
         db_table = "graph_rag_document"

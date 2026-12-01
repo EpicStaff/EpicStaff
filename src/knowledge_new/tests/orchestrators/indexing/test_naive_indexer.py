@@ -223,6 +223,16 @@ async def test_new_document_is_chunked_embedded_and_saved(embedding_api):
     assert rag.indexing_document_ids == set()
 
 
+async def test_an_indexed_document_remembers_the_content_it_was_indexed_from(embedding_api):
+    document = _document(content_hash="a" * 64)
+    repo = FakeNaiveRagRepo(documents=[document], rag=_new_rag())
+
+    await _index(repo, 7)
+
+    assert document.status == DocumentStatusEnum.COMPLETED
+    assert document.indexed_content_hash == "a" * 64
+
+
 async def test_document_already_indexed_with_the_same_config_is_skipped(embedding_api):
     document = _document(status=DocumentStatusEnum.COMPLETED, last_indexing_config=PARAGRAPH_CONFIG)
     rag = _new_rag()

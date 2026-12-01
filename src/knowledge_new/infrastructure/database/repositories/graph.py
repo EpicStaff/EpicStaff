@@ -94,6 +94,21 @@ class GraphRagSQLAlchemyRepository(BaseSQLAlchemyRepositoryMixin, AbstractGraphR
             .values(status=status)
         )
 
+    async def record_indexed_content_hashes(
+        self,
+        rag_id: int,
+        content_hashes: dict[int, str | None],
+    ):
+        for document_id, content_hash in content_hashes.items():
+            await self._session.execute(
+                update(GraphRagDocument)
+                .where(
+                    GraphRagDocument.graph_rag_id == rag_id,
+                    GraphRagDocument.graph_rag_document_id == document_id,
+                )
+                .values(indexed_content_hash=content_hash)
+            )
+
     async def has_completed_document(self, rag_id: int) -> bool:
         result = await self._session.execute(
             select(
