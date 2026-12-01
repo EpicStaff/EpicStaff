@@ -1,9 +1,14 @@
 from abc import ABC, abstractmethod
+from functools import cached_property
 
 from django.db import models, transaction
 from django.db.models.deletion import ProtectedError, RestrictedError
 from rbac.access.effective import EffectivePermissions
+from rbac.access.entity_permissions.kinds import EntityPermissionKind
+from rbac.access.entity_permissions.registry import kind_for_model
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models import LastEditTrackedModel
+from rbac.models.enums import Permission
 from rest_framework.exceptions import NotFound
 from src.shared.models import UserAction
 from tables.exceptions import InUseRestrictedError
@@ -29,6 +34,11 @@ class BaseDeleteService(ABC):
     state), this is a template method: the shared part is the valuable part, so
     it needs `model` and overridable hooks. The style is still copied from
     copy_services -- absolute imports, `...` abstract bodies, one-line summaries.
+
+    A `model` whose rows take per-item rules (a kind in the entity permission
+    registry) is checked per item, on every path: a row the caller cannot View is
+    not found, like a missing or foreign id, and every row found needs Delete, all
+    or nothing. Any other model keeps the resource-type gate of its viewset alone.
     """
 
     def __init__(self, *, org_id: int, effective: EffectivePermissions, user) -> None:
@@ -82,6 +92,7 @@ class BaseDeleteService(ABC):
         """
         if not self._resolve([instance.pk], lock=True):
             raise NotFound()
+        self._assert_may_delete([instance.pk])
         report = self.collect_usage([instance.pk])[instance.pk]
         if report.blocked:
             raise InUseRestrictedError()
@@ -109,6 +120,7 @@ class BaseDeleteService(ABC):
             # instance, so anything derived from `found` afterwards would see
             # None. This is the one ordering constraint in the method.
             found_ids = [obj.pk for obj in found]
+            self._assert_may_delete(found_ids)
             usage = self.collect_usage(found_ids)
             deletable, skipped = self._partition(found, usage)
             deletable_ids = [obj.pk for obj in deletable]
@@ -132,6 +144,7 @@ class BaseDeleteService(ABC):
         ids = list(dict.fromkeys(ids))
         found = self._resolve(ids, lock=False)
         found_ids = [obj.pk for obj in found]
+        self._assert_may_delete(found_ids)
         usage = self.collect_usage(found_ids)
         deletable, skipped = self._partition(found, usage)
 
@@ -145,8 +158,8 @@ class BaseDeleteService(ABC):
         )
 
     def _resolve(self, ids: list[int], *, lock: bool) -> list[models.Model]:
-        """The requested rows this org may delete, in request order."""
-        queryset = self.get_deletable_queryset().filter(pk__in=ids)
+        """The requested rows this org may delete and the caller may View, in request order."""
+        queryset = self._viewable(self.get_deletable_queryset()).filter(pk__in=ids)
         if lock:
             # of=("self",) so a queryset that joins to reach its org (e.g.
             # GraphVersion via graph__org_id) locks only the target rows.
@@ -158,14 +171,43 @@ class BaseDeleteService(ABC):
 
     @staticmethod
     def _not_found_ids(ids: list[int], found_ids: list[int]) -> list[int]:
-        """Ids that do not exist, belong to another org, or are not deletable.
+        """Ids that do not exist, belong to another org, are not deletable or not viewable.
 
-        All three collapse into one bucket on purpose: telling them apart would
+        All four collapse into one bucket on purpose: telling them apart would
         leak the existence of rows the caller cannot act on. Takes ids rather
         than instances because the instances may already have been deleted.
         """
         resolved = set(found_ids)
         return [entity_id for entity_id in ids if entity_id not in resolved]
+
+    @cached_property
+    def _entity_permission_kind(self) -> EntityPermissionKind | None:
+        return kind_for_model(self.model)
+
+    @cached_property
+    def _entity_permissions(self) -> EntityPermissionResolver:
+        return EntityPermissionResolver(self.effective, self.org_id)
+
+    def _viewable(self, queryset: models.QuerySet) -> models.QuerySet:
+        """Narrow `queryset` to the rows the caller may View, when the model takes per-item rules."""
+        if self._entity_permission_kind is None:
+            return queryset
+        return self._entity_permissions.accessible(self._entity_permission_kind, queryset=queryset)
+
+    def _assert_may_delete(self, found_ids: list[int]) -> None:
+        """Require Delete on every found row, all or nothing, when the model takes per-item rules.
+
+        The rows come from `_resolve`, so each is viewable: a refusal names only rows
+        the caller can see.
+
+        Raises:
+            EntityPermissionDeniedError: Some found row lacks Delete; nothing is deleted.
+        """
+        if self._entity_permission_kind is None or not found_ids:
+            return
+        self._entity_permissions.assert_can(
+            self._entity_permission_kind, found_ids, Permission.DELETE, not_found=NotFound()
+        )
 
     def _partition(
         self, found: list[models.Model], usage: dict[int, UsageReport]
