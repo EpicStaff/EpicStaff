@@ -229,10 +229,11 @@ def _secret_feeds_tunnels(secret_id: int) -> bool:
 
 @receiver(post_save, sender=Secret)
 def secret_post_save_handler(sender, instance: Secret, created: bool = False, **_):
-    """A secret's value never changes: a save after the first is a bin or a restore.
+    """A save after the first is a bin, a restore or a value change.
 
-    Its tunnels keep the link either way, so re-push the registry: a binned
-    secret drops out of it, a restored one comes back.
+    Its tunnels keep the link in each case, so re-push the registry: a binned
+    secret drops out of it, a restored or changed one comes back with its value.
+    SecretService.change_value reaches the other integrations after this re-push.
     """
     if created or not _secret_feeds_tunnels(instance.pk):
         return

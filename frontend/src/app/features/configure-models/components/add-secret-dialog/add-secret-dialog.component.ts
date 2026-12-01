@@ -1,6 +1,6 @@
-import { DialogRef } from '@angular/cdk/dialog';
+import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { HttpErrorResponse } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
     AbstractControl,
@@ -32,6 +32,10 @@ function secretNameValidator(control: AbstractControl): ValidationErrors | null 
     return isAllowedSecretName(value) ? null : { secretName: true };
 }
 
+export interface AddSecretDialogData {
+    secret: Pick<Secret, 'id' | 'name'>;
+}
+
 @Component({
     selector: 'app-add-secret-dialog',
     templateUrl: './add-secret-dialog.component.html',
@@ -53,17 +57,29 @@ export class AddSecretDialogComponent {
     private readonly dialogRef = inject(DialogRef<Secret | null>);
     private readonly secretsStorageService = inject(SecretsStorageService);
     private readonly destroyRef = inject(DestroyRef);
+    private readonly secretToChange = inject<AddSecretDialogData | null>(DIALOG_DATA, { optional: true })?.secret;
+
+    protected readonly isChangeMode = this.secretToChange !== undefined;
+    protected readonly title = this.isChangeMode ? 'Change value' : 'Add Secret';
+    protected readonly valuePlaceholder = this.isChangeMode ? 'Paste the new value' : 'Paste the secret value';
 
     public readonly form: FormGroup = this.fb.group({
         // Checked here as well as on the server so the error shows before the request instead of after it.
-        name: ['', [Validators.required, notWhitespaceValidator(), secretNameValidator]],
+        name: this.secretToChange
+            ? [{ value: this.secretToChange.name, disabled: true }]
+            : ['', [Validators.required, notWhitespaceValidator(), secretNameValidator]],
         value: ['', Validators.required],
     });
 
     public readonly isSubmitting = signal<boolean>(false);
     public readonly errorMessage = signal<string | null>(null);
+    protected readonly submitLabel = computed(() => {
+        if (this.isChangeMode) return this.isSubmitting() ? 'Saving...' : 'Save';
+        return this.isSubmitting() ? 'Adding...' : 'Add Secret';
+    });
 
     public onCancel(): void {
+        if (this.isSubmitting()) return;
         this.dialogRef.close(null);
     }
 
@@ -73,21 +89,28 @@ export class AddSecretDialogComponent {
             return;
         }
 
+        const disableCloseBeforeSubmit = this.dialogRef.disableClose;
+        this.dialogRef.disableClose = true;
         this.isSubmitting.set(true);
         this.errorMessage.set(null);
 
-        this.secretsStorageService
-            .createSecret(this.form.value)
-            .pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe({
-                next: (secret) => {
-                    this.isSubmitting.set(false);
-                    this.dialogRef.close(secret);
-                },
-                error: (err: HttpErrorResponse) => {
-                    this.isSubmitting.set(false);
-                    this.errorMessage.set(extractHttpErrorMessage(err));
-                },
-            });
+        const request$ = this.secretToChange
+            ? this.secretsStorageService.updateSecretValue(
+                  this.secretToChange.id,
+                  this.form.controls['value'].value as string
+              )
+            : this.secretsStorageService.createSecret(this.form.value);
+
+        request$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+            next: (secret) => {
+                this.isSubmitting.set(false);
+                this.dialogRef.close(secret);
+            },
+            error: (err: HttpErrorResponse) => {
+                this.dialogRef.disableClose = disableCloseBeforeSubmit;
+                this.isSubmitting.set(false);
+                this.errorMessage.set(extractHttpErrorMessage(err));
+            },
+        });
     }
 }

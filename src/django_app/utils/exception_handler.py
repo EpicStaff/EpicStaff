@@ -199,6 +199,7 @@ def custom_exception_handler(exc, context):
     from tables.services.secrets.exceptions import (
         ModelEndpointNotSettableError,
         SecretUseDeniedError,
+        SecretValueRejectedError,
     )
 
     # DRF's own `exception_handler()` converts Django's `Http404`/
@@ -212,7 +213,9 @@ def custom_exception_handler(exc, context):
         exc = NotFound(*exc.args)
     elif isinstance(exc, PermissionDenied):
         exc = DRFPermissionDenied(*exc.args)
-    elif isinstance(exc, (SecretUseDeniedError, ModelEndpointNotSettableError)):
+    elif isinstance(
+        exc, (SecretUseDeniedError, SecretValueRejectedError, ModelEndpointNotSettableError)
+    ):
         # A domain error raised by a secret check. Rendered as the field error a
         # serializer would report, so the 400 message names the field.
         exc = ValidationError(exc.field_errors())

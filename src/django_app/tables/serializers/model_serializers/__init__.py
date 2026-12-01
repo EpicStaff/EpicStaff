@@ -75,6 +75,7 @@ from .secret_serializers import (
     SecretNameSerializer,
     SecretSerializer,
     SecretUsageCountListSerializer,
+    SecretValueSerializer,
 )
 from .session_serializers import (
     AgentSessionMessageSerializer,
@@ -144,6 +145,7 @@ __all__ = [
     "SecretNameSerializer",
     "SecretSerializer",
     "SecretUsageCountListSerializer",
+    "SecretValueSerializer",
     "SessionLightSerializer",
     "SessionSerializer",
     "SessionTriggerSerializer",

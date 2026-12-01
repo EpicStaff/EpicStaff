@@ -22,9 +22,7 @@ from tables.services.run_admission import RunAdmissionRefusedError, log_trigger_
 from tables.services.secrets import SecretResolutionError, secret_resolver
 from tables.services.session_manager_service import SessionManagerService
 from tables.services.trigger_spec import TriggerSpec
-from tables.validators.telegram_secret_token_validator import (
-    validate_telegram_secret_token,
-)
+from tables.validators.trigger_auth_secret_validator import validate_trigger_auth_plaintext
 from utils.singleton_meta import SingletonMeta
 
 USER_SETTABLE_AUTH_KINDS = (
@@ -32,8 +30,6 @@ USER_SETTABLE_AUTH_KINDS = (
     WebhookTriggerAuthKind.TELEGRAM,
     WebhookTriggerAuthKind.TWILIO,
 )
-
-AUTH_SECRET_MIN_LENGTH = 32
 
 WEBHOOK_TRIGGER_PATH_MAX_LENGTH = WebhookTrigger._meta.get_field("path").max_length
 
@@ -395,13 +391,7 @@ class WebhookTriggerService(metaclass=SingletonMeta):
                 org_id=trigger.org_id,
                 context="Plaintext secret for webhook trigger auth",
             )
-            if len(plaintext) < AUTH_SECRET_MIN_LENGTH:
-                raise ValueError(
-                    f"The provided secret must be at least {AUTH_SECRET_MIN_LENGTH} characters long."
-                )
-
-            if kind == WebhookTriggerAuthKind.TELEGRAM:
-                validate_telegram_secret_token(plaintext)
+            validate_trigger_auth_plaintext(plaintext, kind=kind)
 
         auth, _ = WebhookTriggerAuth.objects.update_or_create(
             trigger=trigger,
