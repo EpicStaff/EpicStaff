@@ -141,6 +141,17 @@ class AbstractStorageBackend(ABC):
         """Abort every multipart upload not yet completed under the folder `prefix`; return
         how many. Their parts take space no object, listing or notification shows."""
 
+    @abstractmethod
+    def incomplete_upload_parts(self, prefix: str) -> dict[str, int]:
+        """Bytes the parts of each multipart upload not yet completed under the folder
+        `prefix` take, by upload id, whoever started it. Their parts take space no object,
+        listing or notification shows."""
+
+    @abstractmethod
+    def key_size(self, key: str) -> int | None:
+        """Size of the object stored under exactly `key` (the full key, a folder marker's
+        trailing "/" included, never rewritten by the path rules), or None when there is none."""
+
     def discard_keys(self, keys: list[str]) -> None:
         """Best-effort removal of the keys a failed write created; failures are only logged."""
         if not keys:

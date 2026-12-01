@@ -33,7 +33,7 @@ from src.shared.models.sessions import SessionData
 from src.shared.models.storage_scope import StorageAction, StorageCredentials
 from tables.models import PythonCodeResult, RealtimeAgentChat, Session
 from tables.services.storage_service import get_storage_backend
-from tables.services.storage_service.quota import is_over_quota
+from tables.services.storage_service.quota import is_over_quota, org_incomplete_uploads
 from tables.services.storage_service.reconciler import StorageReconciler
 
 from storage_credentials.clients.minio_admin_client import StorageAdminGateway
@@ -279,8 +279,10 @@ class SessionCredentialService:
         `allowed_paths` allow only its `shared_actions`. A request with none of them has
         the shared folders left out, and the run still gets its own folders.
 
-        Nothing is minted for an organization over its storage quota: run code writes
-        straight to the store, past the upload quota check.
+        Nothing is minted for an organization over its storage quota, counted with the parts
+        of its incomplete multipart uploads as the periodic check counts them
+        (`incomplete_upload_check`): run code writes straight to the store, past the upload
+        quota check.
 
         Raises:
             OrganizationStorageFullError: the organization is over its storage quota.
@@ -289,9 +291,17 @@ class SessionCredentialService:
                 because an account may do nothing to the shared folders and the run has
                 no folder of its own, or a path holds an IAM wildcard or policy variable.
             TemporaryPolicyTooLargeError: too many files are attached for one policy.
-            TemporaryCredentialIssueError: minting or persisting failed.
+            TemporaryCredentialIssueError: listing the incomplete uploads, minting or
+                persisting failed.
         """
-        if is_over_quota(org_id):
+        try:
+            incomplete_uploads = org_incomplete_uploads(org_id)
+        except Exception as error:
+            logger.exception(
+                "Failed to list the incomplete uploads of org_id={}: {}", org_id, error
+            )
+            raise TemporaryCredentialIssueError() from error
+        if is_over_quota(org_id, incomplete_uploads):
             logger.info(
                 "Refused storage credentials for {}: org {} is over quota", owner_label, org_id
             )
@@ -555,6 +565,17 @@ class SessionCredentialService:
                 org_id_path=org_id_path,
                 owner_label=f"runs of org {org_id}",
             )
+
+    def organizations_with_accounts(self) -> list[int]:
+        """Ids of the organizations owning a temporary storage account not yet revoked, through
+        the same owner paths `revoke_for_organization` revokes by."""
+        return list(
+            TemporaryStorageAccount.objects.annotate(owner_org_id=self._owner_org_id())
+            .filter(owner_org_id__isnull=False)
+            .order_by("owner_org_id")
+            .values_list("owner_org_id", flat=True)
+            .distinct()
+        )
 
     async def _delete_service_accounts(self, org_creds, access_keys: list[str]) -> list[str]:
         """Delete service accounts on one gateway; returns the access keys confirmed gone."""

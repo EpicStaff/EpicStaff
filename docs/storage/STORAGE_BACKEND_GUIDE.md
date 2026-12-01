@@ -414,7 +414,9 @@ Minting itself (`_mint_and_persist()`):
   `CheckConstraint`. `secret_key` is never persisted — it only ever travels
   in the in-memory/Redis payload for that one execution.
 - Nothing is minted for an organization over its storage quota
-  (`is_over_quota`, used bytes strictly above `ORG_STORAGE_QUOTA`): run code
+  (`is_over_quota`, used bytes plus the parts of its incomplete multipart
+  uploads strictly above `ORG_STORAGE_QUOTA`; a failure to list the uploads
+  fails the mint like any storage error): run code
   writes straight to the store, past the upload quota check, so the credential
   is the gate. The caller gets `409 organization_storage_full`
   (`OrganizationStorageFullError`, a run admission refusal): a session is
@@ -475,8 +477,10 @@ learns about those writes from the store itself. `storage` sends every
   `STORAGE_ACCESS_KEY`) are skipped: the app indexes its own writes in the
   request, and reconciling in between would race it (a rename's delete event
   would drop the row being moved, with its flow attachments).
-- Skipped too: other buckets, keys outside `org_<id>/`, folder markers and the
-  recycle bin.
+- Skipped too: other buckets, keys outside `org_<id>/`, removed folder markers
+  and the recycle bin. A created folder marker (a key ending in `/`) is read
+  again: one with a body is deleted, since the index keeps no row for a marker;
+  an empty one is left alone.
 - An object with a blocked executable extension, or with a key the index
   cannot name (a backslash, which `storage_key` rewrites), is deleted from the
   store. It is never indexed, so kept it would be bytes outside the quota.
@@ -490,6 +494,19 @@ learns about those writes from the store itself. `storage` sends every
 
 The end-of-run reconcile of the run's granted folders still runs as before; it
 is the fallback for anything a notification missed.
+
+Parts of a multipart upload never completed send no notification, and the store
+can neither refuse multipart uploads to a temporary account nor say who started
+one. Every five minutes manager asks django (a `storage_multipart_check` entry
+on the `recycle_bin.purge_requests` stream) to sum the parts under `org_<id>/`
+of each organization with a temporary account
+(`storage_service/incomplete_upload_check.py`). An organization whose indexed
+bytes plus those parts are over its quota is listed again, and if it is still
+over counting only the uploads seen both times (one completed in between is
+already indexed), it loses every temporary account (`revoke_for_organization`),
+which stops its runs adding parts or completing an upload. The mint refuses by
+the same rule, so a revoked organization gets no new account. A storage outage
+stops that check run.
 
 ### Deny Statement Verification
 

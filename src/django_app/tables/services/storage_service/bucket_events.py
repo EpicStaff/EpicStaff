@@ -52,9 +52,10 @@ class BucketObjectChange:
 def changes_from_notification(payload: dict) -> list[BucketObjectChange]:
     """The records of a store notification that concern an organization's live files.
 
-    Skipped: other buckets, keys outside `org_<id>/`, folder markers (a key ending in "/",
-    which the app indexes through its folder rows), the recycle bin (managed by the app), and
-    records written by django's own storage account.
+    Skipped: other buckets, keys outside `org_<id>/`, removed folder markers (a key ending in
+    "/", which the app indexes through its folder rows), the recycle bin (managed by the app),
+    and records written by django's own storage account. A created folder marker is kept: run
+    code may give one a body (`delete_marker_with_content`).
     """
     changes = []
     for record in payload.get("Records") or []:
@@ -69,15 +70,11 @@ def changes_from_notification(payload: dict) -> list[BucketObjectChange]:
         if match is None:
             continue
         path = match.group(2)
-        if path.endswith("/") or is_trash_path(path):
+        created = str(record.get("eventName") or "").startswith(_CREATED_EVENT_PREFIX)
+        if (path.endswith("/") and not created) or is_trash_path(path):
             continue
         changes.append(
-            BucketObjectChange(
-                org_id=int(match.group(1)),
-                key=key,
-                path=path,
-                created=str(record.get("eventName") or "").startswith(_CREATED_EVENT_PREFIX),
-            )
+            BucketObjectChange(org_id=int(match.group(1)), key=key, path=path, created=created)
         )
     return changes
 
@@ -110,6 +107,25 @@ def delete_unindexable_object(change: BucketObjectChange) -> None:
     get_storage_backend(organization_prefix="").delete_keys([change.key])
 
 
+def delete_marker_with_content(change: BucketObjectChange) -> None:
+    """Delete a folder marker run code wrote with a body; an empty marker is left alone.
+
+    The index keeps no row for a marker, so the bytes of a marker with a body would stay
+    outside the quota. The exact key notified is deleted, as in `delete_unindexable_object`.
+    """
+    backend = get_storage_backend(organization_prefix="")
+    size = backend.key_size(change.key)
+    if not size:
+        return
+    logger.warning(
+        "Deleting folder marker {!r} written to storage in org {} with {} bytes in it",
+        change.path,
+        change.org_id,
+        size,
+    )
+    backend.delete_keys([change.key])
+
+
 class BucketEventService:
     """Apply the store's change notifications to the file index."""
 
@@ -138,6 +154,9 @@ class BucketEventService:
 
     def _apply_one(self, change: BucketObjectChange) -> bool:
         """Apply one change; False when its organization no longer exists."""
+        if change.path.endswith("/"):
+            delete_marker_with_content(change)
+            return True
         if not is_indexable_path(change.org_id, change.path):
             # Never re-read: the lookup would name the normalized path, another object, or
             # write a row the index cannot hold, failing this notification on every resend.

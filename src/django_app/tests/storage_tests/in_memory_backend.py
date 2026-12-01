@@ -40,6 +40,10 @@ class InMemoryStorageBackend(AbstractStorageBackend):
         self._objects: dict[str, tuple[bytes, datetime]] = {}
         # Full keys of multipart uploads started and never completed, one entry per upload.
         self.incomplete_uploads: list[str] = []
+        # Bytes the parts of the incomplete upload at a full key take; absent means none.
+        self.incomplete_upload_part_bytes: dict[str, int] = {}
+        # Upload id of the incomplete upload at a full key; absent means the key itself.
+        self.incomplete_upload_ids: dict[str, str] = {}
 
     def _full_path(self, path: str) -> str:
         """Prepend the organization prefix to a caller-provided path."""
@@ -170,7 +174,24 @@ class InMemoryStorageBackend(AbstractStorageBackend):
             full_prefix += "/"
         aborted = [key for key in self.incomplete_uploads if key.startswith(full_prefix)]
         self.incomplete_uploads = [key for key in self.incomplete_uploads if key not in aborted]
+        for key in aborted:
+            self.incomplete_upload_part_bytes.pop(key, None)
+            self.incomplete_upload_ids.pop(key, None)
         return len(aborted)
+
+    def incomplete_upload_parts(self, prefix: str) -> dict[str, int]:
+        full_prefix = self._full_path(prefix)
+        if not full_prefix.endswith("/"):
+            full_prefix += "/"
+        return {
+            self.incomplete_upload_ids.get(key, key): self.incomplete_upload_part_bytes.get(key, 0)
+            for key in self.incomplete_uploads
+            if key.startswith(full_prefix)
+        }
+
+    def key_size(self, key: str) -> int | None:
+        stored = self._objects.get(key)
+        return None if stored is None else len(stored[0])
 
     def delete_prefix(self, prefix: str) -> None:
         """Delete every object under prefix, including any folder marker keyed as the prefix itself."""

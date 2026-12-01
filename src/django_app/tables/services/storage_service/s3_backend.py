@@ -387,6 +387,48 @@ class S3StorageBackend(AbstractStorageBackend):
         return aborted
 
     @_outage_as_storage_unreachable()
+    def incomplete_upload_parts(self, prefix: str) -> dict[str, int]:
+        """Sum the parts of each multipart upload not yet completed under `prefix`.
+
+        One listing of the uploads; the parts are listed only for the uploads it finds. An
+        upload completed or aborted after the listing is left out.
+        """
+        full_prefix = self._full_path(prefix)
+        if not full_prefix.endswith("/"):
+            full_prefix += "/"
+        part_bytes = {}
+        uploads = self.client.get_paginator("list_multipart_uploads")
+        for page in uploads.paginate(Bucket=self.bucket_name, Prefix=full_prefix):
+            for upload in page.get("Uploads", []):
+                size = self._upload_part_bytes(upload["Key"], upload["UploadId"])
+                if size is not None:
+                    part_bytes[upload["UploadId"]] = size
+        return part_bytes
+
+    def _upload_part_bytes(self, key: str, upload_id: str) -> int | None:
+        """Bytes the upload's parts take; None when the upload is gone."""
+        parts = self.client.get_paginator("list_parts")
+        total = 0
+        try:
+            for page in parts.paginate(Bucket=self.bucket_name, Key=key, UploadId=upload_id):
+                total += sum(part["Size"] for part in page.get("Parts", []))
+        except ClientError as error:
+            if error.response["Error"]["Code"] == "NoSuchUpload":
+                return None
+            raise
+        return total
+
+    @_outage_as_storage_unreachable()
+    def key_size(self, key: str) -> int | None:
+        try:
+            head = self.client.head_object(Bucket=self.bucket_name, Key=key)
+        except ClientError as error:
+            if error.response["Error"]["Code"] == "404":
+                return None
+            raise
+        return head["ContentLength"]
+
+    @_outage_as_storage_unreachable()
     def delete_keys(self, keys: list[str]) -> None:
         for start in range(0, len(keys), _DELETE_OBJECTS_BATCH):
             batch = keys[start : start + _DELETE_OBJECTS_BATCH]

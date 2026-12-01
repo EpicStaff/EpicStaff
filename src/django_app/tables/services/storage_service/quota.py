@@ -4,8 +4,10 @@ from django.conf import settings
 from django.db import transaction
 from django.db.models import Sum
 from rbac.models import Organization
+from storage_credentials.resource_names import org_storage_prefix
 from tables.exceptions import StorageQuotaExceeded
 from tables.models import StorageFile
+from tables.services.storage_service import get_storage_backend
 from tables.services.storage_service.dataclasses import BinPurgeGrant, PurgedBinEntry
 from tables.services.storage_service.db_sync import StorageFileSync
 from tables.services.storage_service.recycle_bin import StorageRecycleBinService
@@ -48,8 +50,23 @@ def org_writable_bytes(org_id: int, replacing=(), *, bin_purge: BinPurgeGrant | 
     return max(0, purgeable - _shortfall(org_id, 0, replacing))
 
 
-def is_over_quota(org_id: int) -> bool:
-    return org_used_bytes(org_id) > settings.ORG_STORAGE_QUOTA
+def org_incomplete_uploads(org_id: int) -> dict[str, int]:
+    """Bytes the parts of each multipart upload not yet completed under the org's prefix
+    take, by upload id, whoever started it. No StorageFile row accounts for them.
+
+    Raises:
+        StorageUnreachable: the store is down, timed out or failed on its side.
+    """
+    return get_storage_backend(organization_prefix="").incomplete_upload_parts(
+        f"{org_storage_prefix(org_id)}/"
+    )
+
+
+def is_over_quota(org_id: int, incomplete_uploads: Mapping[str, int] | None = None) -> bool:
+    """True when the org stores more than its quota: its StorageFile rows, plus the parts of
+    the `incomplete_uploads` given (`org_incomplete_uploads`), which no row accounts for."""
+    upload_bytes = sum(incomplete_uploads.values()) if incomplete_uploads else 0
+    return org_used_bytes(org_id) + upload_bytes > settings.ORG_STORAGE_QUOTA
 
 
 def ensure_fits_quota(
