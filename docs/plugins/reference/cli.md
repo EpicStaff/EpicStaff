@@ -656,7 +656,7 @@ human-only command does not get a refusal: the market checks the request as if i
 keeps it as a **pending action** for the token's owner, and answers `202`:
 
 ```json
-{"ok": true, "data": {"pending_action": {"id": "...", "status": "pending", "summary": "Approve weather 0.7.0",
+{"ok": true, "data": {"pending_action": {"id": "...", "status": "pending", "summary": "POST /releases/<id>/approve",
                                          "expires_at": "...", "status_url": "/api/cli/pending-actions/..."}}}
 ```
 
