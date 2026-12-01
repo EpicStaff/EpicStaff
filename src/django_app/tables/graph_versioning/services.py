@@ -8,15 +8,18 @@ from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.authorship import record_last_edit
 
+from tables.exceptions import CodeWithSecretsRequiresSecretsUsePermissionError
 from tables.graph_versioning.manager import GraphVersioningManager
 from tables.import_export.constants import IMPORT_VERSION
-from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
+from tables.import_export.permissions import _ENTITY_PERMISSION_KINDS
 from tables.models import (
     Graph,
     GraphVersion,
     Label,
 )
+from tables.services.secrets.secret_code_inspector import SecretCodeInspector
+from tables.services.secrets.secret_use_service import SecretActor, secret_use_service
 from tables.services.storage_grants.actor import GrantActor
 from tables.services.storage_grants.flow_checks import (
     actions_granted_in_flows,
@@ -75,15 +78,10 @@ class PreparedVersion:
 
 
 # The dependencies of a version that are items a role holds actions on: kind code by
-# `EntityType` value.
+# `EntityType` value. A source collection is not in the version's checked manifest (no
+# model there): it is relinked by id while the nodes are written, through `_id_mapper`.
 _DEPENDENCY_KINDS = {
-    EntityType.GRAPH.value: "flow",
-    EntityType.AGENT_DEFINITION.value: "agent",
-    EntityType.PYTHON_CODE_TOOL.value: "python_tool",
-    EntityType.MCP_TOOL.value: "mcp_tool",
-    # Not in the version's checked manifest (no model there): a collection is relinked
-    # by id while the nodes are written, through `_id_mapper`.
-    EntityType.SOURCE_COLLECTION.value: "knowledge_source",
+    entity_type.value: kind_code for entity_type, kind_code in _ENTITY_PERMISSION_KINDS.items()
 }
 
 
@@ -95,17 +93,34 @@ class _VersionReferences:
     restored as a missing one is: its node is dropped or its link cleared, with the
     same warning. One in view still needs the kind's reference action (a subflow: Run).
 
+    The secrets the version's code declares, and the bot tokens of its Telegram
+    triggers, are linked again by name. One the flow holds now comes back as it is; one
+    out of the user's sight comes back as a gone one does: not linked, with the same
+    warning. A secret in view that the code newly declares needs Use.
+
     Args:
         already_referenced: The live flow's dependencies, by `EntityType` value; empty
             for a new flow.
+        already_linked_secret_ids: The secrets the live flow's code declares and its
+            Telegram triggers hold; empty for a new flow.
     """
 
-    def __init__(self, user, org_id: int, already_referenced: Mapping[str, Iterable[int]]):
+    def __init__(
+        self,
+        user,
+        org_id: int,
+        already_referenced: Mapping[str, Iterable[int]],
+        already_linked_secret_ids: Iterable[int] = (),
+    ):
         self._resolver = EntityPermissionResolver.for_user(user, org_id)
+        self._org_id = org_id
         self._already = {
             type_value: set(already_referenced.get(type_value, ()))
             for type_value in _DEPENDENCY_KINDS
         }
+        self._already_linked_secret_ids = frozenset(already_linked_secret_ids)
+        # One read of the organization's secrets serves every secret check of the write.
+        self._secret_actor = SecretActor.for_user(user, org_id)
 
     def move_hidden_to_missing(self, dependencies: dict) -> None:
         """Move each new dependency the user cannot view from `available` to `missing`; one query per kind."""
@@ -137,6 +152,50 @@ class _VersionReferences:
                 kind: self._already[type_value] for type_value, kind in _DEPENDENCY_KINDS.items()
             },
         )
+
+    def _may_link_secret(self, secret) -> bool:
+        """Whether a secret that still exists may be linked again: held now, or in the user's sight."""
+        if secret.pk in self._already_linked_secret_ids:
+            return True
+        return not self._secret_actor.permissions.not_viewable([secret.pk])
+
+    def _assert_may_use_declared_secrets(self, declarations: dict | None) -> None:
+        """Require Use for the secrets the version's code declares.
+
+        Code that declares any name needs Use on some secret, whether the name resolves
+        today or not: a secret purged since can be recreated under its name, and the
+        restored code reads it again. A secret out of the user's sight is answered the
+        same way, and is then linked to nothing (`_may_link_secret`). On top of that,
+        each secret in view the code newly declares needs Use itself; one the flow's code
+        declares now needs nothing more.
+
+        Raises:
+            CodeWithSecretsRequiresSecretsUsePermissionError: The user lacks Use on every
+                secret, or on one the code newly declares.
+        """
+        recorded = (declarations or {}).get("nodes") or {}
+        names = sorted(
+            {
+                name
+                for names_by_code_field in recorded.values()
+                for names in names_by_code_field.values()
+                for name in names
+            }
+        )
+        if not names:
+            return
+        if not secret_use_service.may_use(self._secret_actor):
+            raise CodeWithSecretsRequiresSecretsUsePermissionError()
+        resolved, _ = GraphVersioningManager._resolve_names(names=names, org_id=self._org_id)
+        newly_declared = [
+            secret.pk
+            for secret in resolved
+            if secret.pk not in self._already_linked_secret_ids and self._may_link_secret(secret)
+        ]
+        # Use alone: a secret a plugin's service account may not reference is dropped by
+        # the restore with a warning (`restore_secret_declarations`), not refused here.
+        if newly_declared and not secret_use_service.may_use(self._secret_actor, newly_declared):
+            raise CodeWithSecretsRequiresSecretsUsePermissionError()
 
     def assert_may_reference(self, available: Mapping[str, Iterable[int]]) -> None:
         """Refuse the write when a new dependency in view lacks its kind's reference action.
@@ -198,6 +257,9 @@ class GraphVersioningService:
         prepared = self._prepare(version, references)
         if references is not None:
             references.assert_may_reference(prepared.available_dependencies)
+            references._assert_may_use_declared_secrets(
+                prepared.converted_snapshot.get("secret_declarations")
+            )
         warnings = list(prepared.filter_warnings)
         warnings.extend(
             self._manager.storage_grant_capped_warnings(
@@ -226,6 +288,7 @@ class GraphVersioningService:
                 declarations=prepared.converted_snapshot.get("secret_declarations"),
                 node_mapper=node_mapper,
                 user=user,
+                _may_link=None if references is None else references._may_link_secret,
             )
         )
 
@@ -358,6 +421,9 @@ class GraphVersioningService:
         prepared = self._prepare(version, references)
         if references is not None:
             references.assert_may_reference(prepared.available_dependencies)
+            references._assert_may_use_declared_secrets(
+                prepared.converted_snapshot.get("secret_declarations")
+            )
         # Restoring replaces every node, and the grants of the version are capped to what the
         # user may hand out (`apply_snapshot_to_graph`), so a version from before grants, whose
         # missing boxes read as ticked, restores for a user who lacks one of them, with that
@@ -411,6 +477,7 @@ class GraphVersioningService:
                 declarations=prepared.converted_snapshot.get("secret_declarations"),
                 node_mapper=node_mapper,
                 user=user,
+                _may_link=None if references is None else references._may_link_secret,
             )
         )
 
@@ -430,8 +497,18 @@ class GraphVersioningService:
         """
         if user is None:
             return None
-        already_referenced = {} if into is None else self._manager.collect_dependencies(into)
-        return _VersionReferences(user, source_graph.org_id, already_referenced)
+        if into is None:
+            return _VersionReferences(user, source_graph.org_id, {})
+        held_bot_tokens = into.telegram_trigger_node_list.exclude(
+            telegram_bot_api_key_secret=None
+        ).values_list("telegram_bot_api_key_secret_id", flat=True)
+        return _VersionReferences(
+            user,
+            source_graph.org_id,
+            self._manager.collect_dependencies(into),
+            already_linked_secret_ids=SecretCodeInspector.declared_in_graph(into)
+            | set(held_bot_tokens),
+        )
 
     def _prepare(
         self, version: GraphVersion, references: _VersionReferences | None = None

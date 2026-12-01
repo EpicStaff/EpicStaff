@@ -27,6 +27,7 @@ from drf_spectacular.utils import (
 from rbac.access.action_map import DEFAULT_ACTION_MAP, FLOW_CONTENT_ACTION_MAP
 from rbac.access.asserts import assert_org_permission
 from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION
+from rbac.access.entity_permissions.reference_guard import EntityReferenceGuard
 from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.gates import (
     DenyPersonalAndSystemApiKeys,
@@ -818,6 +819,12 @@ class GraphViewSet(
         declared = SecretCodeInspector.declared_in_graph(instance)
         if declared:
             secret_code_access.assert_user_may_recreate(request.user, instance.org_id, declared)
+        # The copy references what the source does, each reference anew: one to an item
+        # the caller may not reference is never carried over, and never silently dropped.
+        EntityReferenceGuard(self.get_entity_permission_resolver())._assert_may_copy(
+            self.entity_permission_kind,
+            entity_registry.get_strategy(EntityType.GRAPH)._entity_references(instance),
+        )
 
     @extend_schema(
         request=GraphNodesPartialExportSerializer,
@@ -863,7 +870,9 @@ class GraphViewSet(
         org_id = self.get_active_org_id()
         if vd["replace_existing"]:
             # Replacing overwrites existing flows in place, like partial_import and
-            # save_flow; the action map only gates CREATE.
+            # save_flow; the action map only gates CREATE. Edit on some flow, refused
+            # early: Edit on the very flow it replaces is asked when the import writes
+            # over it (`GraphStrategy._assert_may_replace`).
             assert_org_permission(request.user, org_id, ResourceType.FLOWS, Permission.UPDATE)
 
         data = self.import_export_service.import_entity(
@@ -1258,7 +1267,6 @@ class GraphVersionViewSet(
 
         version = self.get_object()
         self._check_trigger_nodes_may_be_recreated(request, version)
-        self._check_secret_code_may_be_recreated(request, version)
         backup = request.query_params.get("backup", "").lower() == "true"
         # The restore writes the version's flow name back onto this same instance.
         previous_flow_name = version.graph.name
@@ -1297,7 +1305,6 @@ class GraphVersionViewSet(
     def create_graph(self, request, *args, **kwargs):
         version = self.get_object()
         self._check_trigger_nodes_may_be_recreated(request, version)
-        self._check_secret_code_may_be_recreated(request, version)
         result = GraphVersioningService().create_graph_from_version(version, user=request.user)
         record_user_action(
             action=UserAction.CREATED,
@@ -1312,15 +1319,6 @@ class GraphVersionViewSet(
         # `nodes` layout are the same in every snapshot version.
         if TriggerNodeInspector.has_any_in_flow_entry(version.snapshot or {}):
             trigger_node_access.assert_user_may_recreate(request.user, version.graph.org_id)
-
-    @staticmethod
-    def _check_secret_code_may_be_recreated(request, version: GraphVersion) -> None:
-        # The restored code is the caller's own, and reads the secrets it declares, now or
-        # once a purged one is recreated. Snapshot names may not resolve, so no secrets are
-        # passed: the restore itself drops and warns about each secret a plugin's service
-        # account may not reference (`restore_secret_declarations`).
-        if SecretCodeInspector.snapshot_declares_any(version.snapshot or {}):
-            secret_code_access.assert_user_may_recreate(request.user, version.graph.org_id)
 
     @action(detail=True, methods=["get"], url_path="preview")
     def preview(self, request, *args, **kwargs):

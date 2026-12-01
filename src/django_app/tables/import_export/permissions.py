@@ -13,6 +13,8 @@ configs map to LLM_CONFIGS.
 """
 
 from rbac.access.effective import EffectivePermissions
+from rbac.access.entity_permissions.registry import kind_for
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.access.resolver import PermissionResolver
 from rbac.models.enums import Permission, ResourceType
 
@@ -95,27 +97,58 @@ EXPORT_EXEMPT_TYPES: frozenset[EntityType] = frozenset(
 )
 
 
-class ExportAccessPolicy:
-    """Decides which dependency types an export may bundle for one caller."""
+# The kind of item a role may hold own rules on (`EntityPermissionKind.code`), by the
+# entity type of its rows.
+_ENTITY_PERMISSION_KINDS: dict[EntityType, str] = {
+    EntityType.GRAPH: "flow",
+    EntityType.AGENT_DEFINITION: "agent",
+    EntityType.PYTHON_CODE_TOOL: "python_tool",
+    EntityType.MCP_TOOL: "mcp_tool",
+    EntityType.SOURCE_COLLECTION: "knowledge_source",
+}
 
-    def __init__(self, effective_permissions: EffectivePermissions):
+
+class ExportAccessPolicy:
+    """Decides which dependencies an export may bundle for one caller: Export on each.
+
+    A dependency of a type with per-item rules is asked per item, by the caller's role
+    and its own rules, in the organization the export reads; one query per kind, the
+    first time a dependency of that kind is asked about. Without an organization, or for
+    a principal that takes no rules, the resource type decides.
+    """
+
+    def __init__(self, effective_permissions: EffectivePermissions, org_id: int | None = None):
         self._effective_permissions = effective_permissions
+        self._entity_permissions = (
+            EntityPermissionResolver(effective_permissions, org_id)
+            if org_id is not None and effective_permissions.has_entity_rules
+            else None
+        )
+        self._exportable_ids: dict[str, frozenset[int]] = {}
 
     @classmethod
     def for_user(cls, user, org_id: int | None) -> "ExportAccessPolicy":
         """Build the policy from `user`'s effective permissions in the organization."""
-        return cls(PermissionResolver().resolve(user=user, org_id=org_id))
+        return cls(PermissionResolver().resolve(user=user, org_id=org_id), org_id)
 
-    def allows(self, entity_type: EntityType) -> bool:
-        """Whether a dependency of this type may be bundled into an export."""
+    def allows(self, entity_type: EntityType, entity_id: int) -> bool:
+        """Whether this dependency may be bundled into an export."""
         resource = EXPORT_RESOURCE_MAP.get(entity_type)
         if resource is None:
             return True
-        return self._effective_permissions.can(resource, Permission.EXPORT)
+        kind_code = _ENTITY_PERMISSION_KINDS.get(entity_type)
+        if self._entity_permissions is None or kind_code is None:
+            return self._effective_permissions.can(resource, Permission.EXPORT)
+        return entity_id in self._exportable_ids_of(kind_code)
 
-    def can_reveal_names(self, entity_type: EntityType) -> bool:
-        """Whether the caller may see the names of excluded entities of this type."""
-        resource = EXPORT_RESOURCE_MAP.get(entity_type)
-        if resource is None:
-            return True
-        return self._effective_permissions.can(resource, Permission.READ)
+    def _exportable_ids_of(self, kind_code: str) -> frozenset[int]:
+        # NOTE: reads the ids of every item of the kind the caller may export, once per
+        # export. Ask for the dependency ids alone if an organization ever holds so many
+        # items that this read shows up.
+        if kind_code not in self._exportable_ids:
+            self._exportable_ids[kind_code] = frozenset(
+                self._entity_permissions.accessible(
+                    kind_for(kind_code), Permission.EXPORT
+                ).values_list("pk", flat=True)
+            )
+        return self._exportable_ids[kind_code]

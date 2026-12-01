@@ -68,13 +68,19 @@ class TransferJobService:
             api_key: The API key the request authenticated with, if any; never client input.
 
         Raises:
-            ExportEntitiesNotFoundError: An id is no item `user` may export from `org_id`.
+            ExportEntitiesNotFoundError: An id is no item `user` may export from `org_id`,
+                or one whose item (a session's flow) `user` cannot view.
+            EntityPermissionDeniedError: `user` can view every item and lacks the
+                definition's `permission` on some.
             TooManyTransferJobsError: `user` or `org_id` is at its unfinished-job limit.
         """
         request = definition.build_request(validated_data)
         selected = definition.selected_items(user=user, org_id=org_id, request=request)
         if selected.count() != len(request["ids"]):
             raise ExportEntitiesNotFoundError()
+        definition._assert_may_export(
+            selected, user=user, org_id=org_id, not_found=ExportEntitiesNotFoundError()
+        )
         display_name = definition.display_name(selected, request)
 
         with transaction.atomic():

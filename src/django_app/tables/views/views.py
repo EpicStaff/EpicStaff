@@ -269,9 +269,18 @@ class SessionViewSet(
         if "ids" in validated_data:
             return validated_data
         filters = {key: value for key, value in validated_data.items() if key != "export_format"}
+        # A flow named by `graph_id` is chosen as a whole: View finds it, and the job then
+        # needs Export on it. Without one, the sessions of every flow the caller may
+        # export match, and no other.
+        chosen_action = Permission.READ if "graph_id" in filters else Permission.EXPORT
         return {
             "ids": select_sessions_to_export(
-                self.get_active_org_id(), filters, limit=SESSION_EXPORT_MAX_IDS
+                self.get_active_org_id(),
+                filters,
+                limit=SESSION_EXPORT_MAX_IDS,
+                _flows=self.get_entity_permission_resolver().accessible(
+                    kind_for(self.entity_permission_kind), chosen_action
+                ),
             ),
             "export_format": validated_data["export_format"],
         }

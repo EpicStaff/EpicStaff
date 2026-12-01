@@ -161,6 +161,23 @@ class SurfaceContentService:
             SurfaceContentService._copy_knowledge_search_configs(knowledge, new_knowledge, content)
 
     @staticmethod
+    def _entity_references(parents, content: SurfaceContentModels) -> dict[str, set[int]]:
+        """Return the items with own rules the content of `parents` references, by kind code.
+
+        What `copy_content` re-links for a copy of those surfaces; one query per kind.
+        """
+        owners = {f"{content.parent_field}__in": parents}
+        return {
+            kind_code: set(model.objects.filter(**owners).values_list(field, flat=True))
+            for kind_code, model, field in (
+                ("python_tool", content.python_tool, "python_tool_id"),
+                ("mcp_tool", content.mcp_tool, "mcp_tool_id"),
+                ("knowledge_source", content.knowledge, "collection_id"),
+                ("file", content.storage_item, "storage_file_id"),
+            )
+        }
+
+    @staticmethod
     def _copy_knowledge_search_configs(
         source_knowledge, new_knowledge, content: SurfaceContentModels
     ) -> None:

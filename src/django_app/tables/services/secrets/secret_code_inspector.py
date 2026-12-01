@@ -49,22 +49,6 @@ class SecretCodeInspector:
         return frozenset(rows.values_list("pk", flat=True))
 
     @staticmethod
-    def snapshot_declares_any(snapshot: dict) -> bool:
-        """Return whether a version snapshot's code declares any secret, by name. No query.
-
-        Whether the names resolve today does not matter: a secret purged or binned now
-        can be recreated or restored later, and the restored code reads it again. A
-        snapshot saved before declarations were recorded declares none. A Telegram
-        trigger's bot token is not a code declaration and does not count.
-        """
-        recorded = (snapshot.get("secret_declarations") or {}).get("nodes") or {}
-        return any(
-            names
-            for names_by_code_field in recorded.values()
-            for names in names_by_code_field.values()
-        )
-
-    @staticmethod
     def declared_in_restore(root: Model) -> frozenset[int]:
         """Return the pks of the secrets declared by code that restoring the binned `root` brings back or live.
 
@@ -121,11 +105,10 @@ class SecretCodeAccess:
             secrets: The declared secrets, in any form `linked_ids` takes; `actor`
                 needs Use on every one, binned ones included. A pinned-org principal
                 (a plugin's service account) must also be able to reference every
-                one. None when the caller cannot tell which they are (a version
-                snapshot declares by name): then only the resource-type gate is
-                asked, Use on some secret, and the caller limits them itself; a
-                version restore drops and warns about each secret the principal may
-                not reference.
+                one. None when the caller cannot tell which they are: then only the
+                resource-type gate is asked, Use on some secret, and the caller limits
+                them itself. No caller passes None any more; a version restore asks
+                per secret (`_VersionReferences._assert_may_use_declared_secrets`).
 
         Raises:
             CodeWithSecretsRequiresSecretsUsePermissionError (403): `actor` lacks Use on

@@ -7,16 +7,8 @@ from rbac.access.entity_permissions.reference_guard import EntityReferenceGuard
 
 from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
+from tables.import_export.permissions import _ENTITY_PERMISSION_KINDS
 from tables.import_export.schemas import ImportSettings
-
-# The kind of item an imported row may reference that already exists in the organization.
-_REFERENCED_KINDS = {
-    EntityType.GRAPH: "flow",
-    EntityType.AGENT_DEFINITION: "agent",
-    EntityType.PYTHON_CODE_TOOL: "python_tool",
-    EntityType.MCP_TOOL: "mcp_tool",
-    EntityType.SOURCE_COLLECTION: "knowledge_source",
-}
 
 
 class EntityImportExportStrategy(ABC):
@@ -154,7 +146,7 @@ class EntityImportExportStrategy(ABC):
             return
         EntityReferenceGuard(id_mapper._entity_permissions).assert_may_reference(
             {
-                _REFERENCED_KINDS[entity_type]: set(entity_ids)
+                _ENTITY_PERMISSION_KINDS[entity_type]: set(entity_ids)
                 - set(id_mapper.get_created_ids(entity_type))
                 for entity_type, entity_ids in targets.items()
             },

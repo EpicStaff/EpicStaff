@@ -179,12 +179,15 @@ class TransferJobRunner:
         definition = export_definition(job.main_entity)
         user, org_id = job.created_by, job.org_id
         resource_type = definition.resource_type_for(job.request)
+        not_found = TransferJobError("not_found", "Some of the requested items do not exist.")
         # Checked again here: the creator's rights may have changed since the job was queued.
         assert_org_permission(user, org_id, resource_type, definition.permission)
         entity_ids = job.request["ids"]
         selected = definition.selected_items(user=user, org_id=org_id, request=job.request)
         if not entity_ids or selected.count() != len(set(entity_ids)):
-            raise TransferJobError("not_found", "Some of the requested items do not exist.")
+            raise not_found
+        # And on every item, by the creator's own rules.
+        definition._assert_may_export(selected, user=user, org_id=org_id, not_found=not_found)
 
         artifact = definition.write_archive(job, selected, user=user, org_id=org_id)
         try:
@@ -201,8 +204,10 @@ class TransferJobRunner:
             # and an archive its creator may no longer export would be stored for nobody
             # (its download re-checks the same right). Revoked after this point, the job
             # completes, and its download is refused like one whose right was revoked
-            # after completion.
+            # after completion. The items are read again: one deleted meanwhile is no
+            # longer asked about, as on download.
             assert_org_permission(user, org_id, resource_type, definition.permission)
+            definition._assert_may_export(selected, user=user, org_id=org_id, not_found=not_found)
             with open(artifact.path, "rb") as archive:
                 job.archive_key = self._store.upload_file(job.id, EXPORT_ARCHIVE_NAME, archive)
         finally:
@@ -227,6 +232,8 @@ class TransferJobRunner:
         assert_org_permission(user, org_id, ENTITY_RESOURCE_MAP[entity_type], Permission.CREATE)
         settings = ImportSettings(**job.request.get("settings", {}))
         if settings.replace_existing:
+            # Edit on some item; on the very flow it replaces, when the import writes over
+            # it (`GraphStrategy._assert_may_replace`).
             assert_org_permission(user, org_id, ENTITY_RESOURCE_MAP[entity_type], Permission.UPDATE)
 
         with temporary_archive(partial(self._store.download_to, job.archive_key)) as path:

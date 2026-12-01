@@ -6,22 +6,28 @@ from agents.models import (
     AgentInlineSurfaceKnowledge,
     AgentInlineSurfaceMcpTool,
     AgentInlineSurfacePythonTool,
+    AgentInlineSurfaceStorageItem,
     InlineSurfaceKnowledge,
     InlineSurfaceMcpTool,
     InlineSurfacePythonTool,
+    InlineSurfaceStorageItem,
     Surface,
 )
 from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
 from loguru import logger
+from rbac.access.entity_permissions.registry import kind_for
 from rbac.authorship import record_last_edits, resolve_author
+from rbac.models.enums import Permission
+from rest_framework.exceptions import NotFound
 
 from tables.graph_collab.notifications import GraphEditNotifier
 from tables.import_export.constants import NODE_MAPPING_KEY
 from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
 from tables.import_export.node_uuids import KeptNodeUuids
+from tables.import_export.permissions import _ENTITY_PERMISSION_KINDS
 from tables.import_export.registry import entity_registry
 from tables.import_export.serializers.graph import (
     EdgeImportSerializer,
@@ -167,6 +173,35 @@ class GraphStrategy(EntityImportExportStrategy):
 
         return deps
 
+    def _entity_references(self, instance: Graph) -> dict[str, set[int]]:
+        """Return the items with own rules the flow's nodes reference, by kind code.
+
+        What a copy of the flow references anew: its subflows, agents, tools, knowledge
+        sources, the files of its nodes' tool sets and the secrets of its Telegram
+        triggers. The secrets its code declares are asked of when that code is copied
+        (`copy_python_code`).
+        """
+        dependencies = self.extract_dependencies_from_instance(instance)
+        references = {
+            kind_code: set(dependencies.get(entity_type, ()))
+            for entity_type, kind_code in _ENTITY_PERMISSION_KINDS.items()
+        }
+        references["secret"] = set(
+            instance.telegram_trigger_node_list.exclude(
+                telegram_bot_api_key_secret=None
+            ).values_list("telegram_bot_api_key_secret_id", flat=True)
+        )
+        references["file"] = set(
+            InlineSurfaceStorageItem.objects.filter(
+                inline_surface__task_node__graph=instance
+            ).values_list("storage_file_id", flat=True)
+        ) | set(
+            AgentInlineSurfaceStorageItem.objects.filter(
+                agent_inline_surface__agent_node__graph=instance
+            ).values_list("storage_file_id", flat=True)
+        )
+        return references
+
     def export_entity(self, instance: Graph) -> dict:
         data = self.serializer_class(instance).data
         data["nodes"] = self._export_nodes(instance)
@@ -194,10 +229,14 @@ class GraphStrategy(EntityImportExportStrategy):
                 .first()
             )
             holder_is_active = uuid_holder is not None and uuid_holder.active
-            if uuid_holder is None and Graph.all_objects.filter(uuid=imported_uuid).exists():
+            if (uuid_holder is None and Graph.all_objects.filter(uuid=imported_uuid).exists()) or (
+                holder_is_active and not id_mapper._may_reuse(uuid_holder)
+            ):
+                # A flow the importer cannot view lands as one of another organization:
+                # never replaced, never told apart from one that is not there.
                 logger.warning(
-                    "Graph uuid {} is held by a flow in another organization; "
-                    "importing it with a new uuid instead",
+                    "Graph uuid {} is held by a flow of another organization or one the "
+                    "importer cannot view; importing it with a new uuid instead",
                     imported_uuid,
                 )
             elif holder_is_active and not replace_existing:
@@ -209,6 +248,7 @@ class GraphStrategy(EntityImportExportStrategy):
                     imported_uuid,
                 )
             elif holder_is_active:
+                self._assert_may_replace(id_mapper, uuid_holder)
                 replaced_graph = uuid_holder
             else:
                 if uuid_holder:
@@ -298,6 +338,22 @@ class GraphStrategy(EntityImportExportStrategy):
             ),
             # The import is already committed; a failed broadcast must not turn it into a 500.
             robust=True,
+        )
+
+    @staticmethod
+    def _assert_may_replace(id_mapper: IDMapper, graph: Graph) -> None:
+        """Require Edit on a flow the import writes over, which the importer can view.
+
+        A trusted internal import checks nothing.
+
+        Raises:
+            EntityPermissionDeniedError: The importer lacks Edit on `graph`, named; the
+                import's transaction rolls back, so nothing of the file is stored.
+        """
+        if id_mapper._entity_permissions is None:
+            return
+        id_mapper._entity_permissions.assert_can(
+            kind_for("flow"), [graph.pk], Permission.UPDATE, not_found=NotFound()
         )
 
     def _prepare_in_place_replace(self, graph: Graph) -> list[tuple[int | None, int | None]]:

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from django.db import transaction
+from rbac.access.entity_permissions.reference_guard import EntityReferenceGuard
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.access.resolver import PermissionResolver
 from rbac.authorship import record_last_edits, resolve_author
 from rbac.models.enums import Permission, ResourceType
@@ -13,6 +15,10 @@ from tables.services.copy_services.helpers import name_lock_key, next_copy_name
 from agents.exceptions import AgentWithOwnedSurfacesRequiresSurfacesCreateError
 from agents.models.agent_models import AgentDefaultSurface, AgentDefinition
 from agents.models.surface_models import Surface
+from agents.services.surface_content_service import (
+    CATALOG_SURFACE_CONTENT,
+    SurfaceContentService,
+)
 from agents.services.surface_service import SurfaceService
 
 # Room kept after a cut base name for a " #N" copy suffix, N up to 9999.
@@ -67,6 +73,7 @@ class AgentDefinitionCopyService(BaseCopyService):
         owned_surfaces = list(Surface.objects.filter(owner_agent=agent).order_by("pk"))
         if owned_surfaces:
             self._assert_may_clone_surfaces(user, org_id)
+            self._assert_may_reference_surface_content(user, org_id, owned_surfaces)
         default_rows = list(AgentDefaultSurface.objects.filter(agent_definition=agent))
 
         # The endpoint validates `name`, but CopyActionMixin passes it on untrimmed.
@@ -134,6 +141,17 @@ class AgentDefinitionCopyService(BaseCopyService):
         effective_permissions = self._resolver.resolve(user=user, org_id=org_id)
         if not effective_permissions.can(ResourceType.SURFACES, Permission.CREATE):
             raise AgentWithOwnedSurfacesRequiresSurfacesCreateError()
+
+    @staticmethod
+    def _assert_may_reference_surface_content(user, org_id: int, owned_surfaces) -> None:
+        # A cloned surface references the tools, collections and files its source does,
+        # each anew. A copy without an acting user is internal and checks nothing.
+        if user is None:
+            return
+        EntityReferenceGuard(EntityPermissionResolver.for_user(user, org_id))._assert_may_copy(
+            "agent",
+            SurfaceContentService._entity_references(owned_surfaces, CATALOG_SURFACE_CONTENT),
+        )
 
     @staticmethod
     def _pick_names(

@@ -245,8 +245,10 @@ class SourceCollectionViewSet(
     @extend_schema(**SOURCE_COLLECTION_COPY_POST)
     @action(detail=True, methods=["post"])
     def copy(self, request, pk=None):
-        # get_object() is org-scoped (404 for another org's collection).
+        # get_object() is org-scoped (404 for another org's collection, or one the caller
+        # cannot view). A copy needs Export on its source besides Create on the type.
         collection = self.get_object()
+        self.assert_entity_action([collection.pk], Permission.EXPORT)
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 

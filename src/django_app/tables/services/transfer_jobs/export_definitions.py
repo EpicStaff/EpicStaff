@@ -13,6 +13,10 @@ scoped, named and written. Adding an exportable entity:
    (whose validated data `build_request` reads). Map `export_jobs` to the
    definition's `permission` in its `rbac_action_map`, gated on the resource type
    `resource_type_for` names.
+4. The job also needs `permission` on each item it exports (`_assert_may_export`). An
+   `EnvelopeExportDefinition` of a model with own rules finds its kind by itself; any
+   other definition sets `_entity_permission_kind`, and `_entity_permission_path` when
+   its rows follow another item (a session its flow).
 
 This module is serializer-free: request bodies are validated by the viewset, and
 a definition only reads their validated data.
@@ -26,6 +30,8 @@ from enum import StrEnum
 
 from agents.models import AgentDefinition
 from django.db.models import Model, Q, QuerySet
+from rbac.access.entity_permissions.registry import kind_for, kind_for_model
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models.enums import Permission, ResourceType
 from tables.import_export.archive import ExportArchiveWriter
 from tables.import_export.enums import EntityType
@@ -111,6 +117,12 @@ class ExportJobDefinition(ABC):
     # How the job list names a job of several items: "3 <plural_label>".
     plural_label: str
 
+    # The kind of item (`EntityPermissionKind.code`) whose `permission` the job needs on
+    # each item it exports, and the path from a selected row to that item ("pk" for the
+    # row itself). No kind: the resource type alone decides.
+    _entity_permission_kind: str | None = None
+    _entity_permission_path: str = "pk"
+
     def resource_type_for(self, request: dict) -> ResourceType:
         """The resource type on which starting, running and downloading the job need `permission`.
 
@@ -129,6 +141,30 @@ class ExportJobDefinition(ABC):
         The job is started, and run, only when this finds every id of `request`.
         """
         return self.scoped_queryset(user=user, org_id=org_id).filter(pk__in=request["ids"])
+
+    def _assert_may_export(
+        self, selected: QuerySet, *, user: User, org_id: int, not_found: Exception
+    ) -> None:
+        """Require `permission` on every item the selected rows export, by `user`'s own rules.
+
+        A query for the items' ids, the role's and the check's: none per item. An item
+        `user` cannot view answers like a missing one, before anything else.
+
+        Raises:
+            not_found: An item is one `user` cannot view.
+            EntityPermissionDeniedError: Every item is viewable and some lack `permission`.
+        """
+        if self._entity_permission_kind is None:
+            return
+        item_ids = (
+            selected.order_by().values_list(self._entity_permission_path, flat=True).distinct()
+        )
+        EntityPermissionResolver.for_user(user, org_id).assert_can(
+            kind_for(self._entity_permission_kind),
+            list(item_ids),
+            self.permission,
+            not_found=not_found,
+        )
 
     def build_request(self, validated_data: dict) -> dict:
         """The job's stored request, from the validated body of its `export-jobs` action."""
@@ -196,6 +232,13 @@ class EnvelopeExportDefinition(ExportJobDefinition):
         self.lane = lane
         self.permission = permission
         self._carries_knowledge_flag = carries_knowledge_flag
+
+    @property
+    def _entity_permission_kind(self) -> str | None:
+        # Looked up on use: the definitions are built at import, before the app registry
+        # may answer for a model.
+        kind = kind_for_model(self._model)
+        return kind.code if kind is not None else None
 
     def resource_type_for(self, request: dict) -> ResourceType:
         return ENTITY_RESOURCE_MAP[self.entity_type]
@@ -268,6 +311,9 @@ class SessionExportDefinition(ExportJobDefinition):
     main_entity = TransferJob.MainEntity.SESSION
     file_prefix = "session"
     resource_type = ResourceType.FLOWS
+    # A session follows its flow.
+    _entity_permission_kind = "flow"
+    _entity_permission_path = "graph"
     # One job may carry thousands of sessions with every message.
     lane = TransferLane.HEAVY
     plural_label = "sessions"
@@ -334,6 +380,9 @@ class ClassificationDecisionTableExportDefinition(ExportJobDefinition):
     main_entity = TransferJob.MainEntity.CLASSIFICATION_DECISION_TABLE_NODE
     file_prefix = "CDT"
     resource_type = ResourceType.FLOWS
+    # A node follows its flow.
+    _entity_permission_kind = "flow"
+    _entity_permission_path = "graph"
     plural_label = "decision tables"
 
     def scoped_queryset(self, *, user: User, org_id: int) -> QuerySet:
@@ -378,12 +427,14 @@ class FlowNodesExportDefinition(ExportJobDefinition):
     """Nodes picked in the flow editor with their dependencies, as `export.json`.
 
     The archive imports into a flow through `partial-import`. The job's `ids` hold
-    the one flow the nodes belong to; the node and edge ids are checked when it runs.
+    the one flow the nodes belong to, which the job needs Export on; the node and edge
+    ids are checked to be that flow's when it runs.
     """
 
     main_entity = TransferJob.MainEntity.FLOW_NODES
     file_prefix = "graph_nodes"
     resource_type = ResourceType.FLOWS
+    _entity_permission_kind = "flow"
     plural_label = "flows"
 
     def scoped_queryset(self, *, user: User, org_id: int) -> QuerySet:
@@ -414,6 +465,7 @@ class FlowNodesExportDefinition(ExportJobDefinition):
     def write_archive(
         self, job: TransferJob, selected: QuerySet, *, user: User, org_id: int
     ) -> ExportArtifact:
+        self._assert_nodes_of(selected.get(), job.request)
         node_refs = [
             NodeRef(entity_type=LIST_KEY_TO_ENTITY_TYPE[list_key], node_id=node_id)
             for list_key, node_ids in job.request["nodes"].items()
@@ -434,6 +486,25 @@ class FlowNodesExportDefinition(ExportJobDefinition):
             base_name=self.base_name(selected, job.request),
             excluded=result.excluded,
         )
+
+    @staticmethod
+    def _assert_nodes_of(flow: Graph, request: dict) -> None:
+        """Refuse nodes and edges of any other flow: they follow their own flow, not this one.
+
+        One query per list of nodes and one for the edges. A node of another flow is
+        answered like a missing one, whether the creator may export that flow or not.
+
+        Raises:
+            TransferJobError: A node or edge is not one of `flow`'s.
+        """
+        requested = [
+            (getattr(flow, list_key), node_ids) for list_key, node_ids in request["nodes"].items()
+        ]
+        if request["edge_list"]:
+            requested.append((flow.edge_list, request["edge_list"]))
+        for rows_of_the_flow, row_ids in requested:
+            if rows_of_the_flow.filter(pk__in=row_ids).count() != len(set(row_ids)):
+                raise TransferJobError("not_found", "Some of the requested items do not exist.")
 
 
 def _partial_export_errors(errors: list[dict]) -> str:

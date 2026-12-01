@@ -18,7 +18,8 @@ MAX_EXCLUDED_NAMES_PER_TYPE = 5
 class ExcludedEntity:
     entity_type: EntityType
     entity_id: int
-    # None when the caller may not read this type, or the name was not looked up.
+    # Shown even for an item the caller cannot view, as a reference to it shows its name.
+    # None when the name was not looked up, or the row is not of the organization.
     name: str | None = None
 
 
@@ -48,7 +49,7 @@ class ExcludedEntityRecorder:
             return False
         if entity_type == EntityType.SURFACE and not self._admits_owned_surface(entity_id):
             return False
-        if self._policy.allows(entity_type):
+        if self._policy.allows(entity_type, entity_id):
             return True
 
         entity_type = EntityType(entity_type)
@@ -67,11 +68,9 @@ class ExcludedEntityRecorder:
                 .first()
             )
         owner_id = self._surface_owner_ids[surface_id]
-        return owner_id is None or self._policy.allows(EntityType.AGENT_DEFINITION)
+        return owner_id is None or self._policy.allows(EntityType.AGENT_DEFINITION, owner_id)
 
     def _lookup_name(self, entity_type: EntityType, entity_id: int) -> str | None:
-        if not self._policy.can_reveal_names(entity_type):
-            return None
         if self._named_count.get(entity_type, 0) >= MAX_EXCLUDED_NAMES_PER_TYPE:
             return None
         strategy = self._registry.get_strategy(entity_type)

@@ -143,5 +143,48 @@ class EntityPermissionDeniedError(PermissionDenied):
 
     def __init__(self, *, denied: list[DeniedEntity], hidden_denied_count: int = 0):
         # With nothing to name, the message is the plain refusal, never an empty one.
-        super().__init__(detail=_DenialWording(denied, hidden_denied_count).text() or None)
+        super().__init__(detail=self._wording(denied, hidden_denied_count) or None)
         self.extra_response_data = _denial_body(denied, hidden_denied_count)
+
+    def _wording(self, denied: Sequence[DeniedEntity], hidden_denied_count: int) -> str:
+        return _DenialWording(denied, hidden_denied_count).text()
+
+
+class _CopyReferenceWording:
+    """Says which referenced items keep a copy from being made: `Can't copy: this flow uses
+    the agent "Accountant", which you can't access.`"""
+
+    def __init__(self, copied_kind_code: str, denied: Sequence[DeniedEntity]):
+        self._copied_kind_code = copied_kind_code
+        self._denied = denied
+
+    def text(self) -> str:
+        # An item refused several actions is one item to the reader.
+        items = list(
+            dict.fromkeys(
+                f'the {_item_noun(entity.entity_type)} "{entity.name}"' for entity in self._denied
+            )
+        )
+        used = items[0] if len(items) == 1 else f"{', '.join(items[:-1])} and {items[-1]}"
+        return (
+            f"Can't copy: this {_item_noun(self._copied_kind_code)} uses {used}, "
+            "which you can't access."
+        )
+
+
+class _CopyReferenceDeniedError(EntityPermissionDeniedError):
+    """A copy refused because it would reference items the copier may not reference (403).
+
+    The body is every refusal's (`denied_entities`, `hidden_denied_count`); only the
+    message says it is the copy that was refused.
+
+    Args:
+        copied_kind_code: Code of the kind of item being copied.
+    """
+
+    def __init__(self, *, copied_kind_code: str, denied: list[DeniedEntity]):
+        self._copied_kind_code = copied_kind_code
+        super().__init__(denied=denied)
+
+    def _wording(self, denied: Sequence[DeniedEntity], hidden_denied_count: int) -> str:
+        return _CopyReferenceWording(self._copied_kind_code, denied).text()

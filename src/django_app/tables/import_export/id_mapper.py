@@ -8,6 +8,8 @@ from rbac.access.entity_permissions.registry import kind_for_model
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models.enums import Permission
 
+from tables.services.secrets.secret_use_service import SecretActor
+
 
 @dataclass
 class EntityMapping:
@@ -29,6 +31,8 @@ class IDMapper:
         self._entity_permissions: EntityPermissionResolver | None = None
         # Items the flow being written references already, by kind code.
         self._already_referenced: Mapping[str, frozenset] = MappingProxyType({})
+        # The importer as a writer of secret references, by (user, org id); see `_secret_actor_of`.
+        self._secret_actors: dict[tuple[object, int | None], SecretActor | None] = {}
 
     @classmethod
     def _for_importer(
@@ -71,6 +75,17 @@ class IDMapper:
         viewable = self._entity_permissions.accessible(kind).values("pk")
         held = self._already_referenced.get(kind.code, frozenset())
         return queryset.filter(Q(pk__in=viewable) | Q(pk__in=held))
+
+    def _secret_actor_of(self, user, org_id: int | None) -> "SecretActor | None":
+        """Return the importer as the actor whose secret references are checked; None without a user.
+
+        Built once per import, so the organization's secrets are read once for all the
+        rows the file creates, not once per row.
+        """
+        key = (user, org_id)
+        if key not in self._secret_actors:
+            self._secret_actors[key] = SecretActor.for_user(user, org_id)
+        return self._secret_actors[key]
 
     def map(
         self,

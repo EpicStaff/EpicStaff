@@ -115,7 +115,13 @@ class ConfigValidationService:
         self._raise_errors(provider, parameters, parameter_errors, connection, connection_errors)
 
     def validate_import(
-        self, provider: str, parameters: object, connection: object, org_id: int
+        self,
+        provider: str,
+        parameters: object,
+        connection: object,
+        org_id: int,
+        *,
+        actor: SecretActor | None,
     ) -> None:
         """Refuse what no imported config may store, whatever export version it came from.
 
@@ -126,14 +132,17 @@ class ConfigValidationService:
         shows "needs review". Run it after `drop_unsupported` and
         `drop_undeclared_connection_fields`, or an undeclared field is refused.
 
+        Args:
+            actor: The importer, as in `validate`: a marker naming a secret it may not
+                view fails like one naming no secret. None (a trusted internal import)
+                looks the names up among all the organization's secrets.
+
         Raises:
             ConfigValidationError: Shaped as in `validate`.
         """
         parameter_errors = {} if isinstance(parameters, dict) else [_NOT_AN_OBJECT]
-        # NOTE: an import looks marker names up among all the organization's secrets,
-        # whoever imports; which of them the importer may reference is not decided here.
         connection_errors = self._connection_errors(
-            provider, connection, org_id, actor=None, stored_connection=None
+            provider, connection, org_id, actor=actor, stored_connection=None
         )
         if isinstance(connection_errors, dict):
             connection_errors = {

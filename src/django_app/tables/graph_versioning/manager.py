@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime
@@ -119,26 +120,37 @@ class GraphVersioningManager:
         }
 
     def restore_secret_declarations(
-        self, *, graph: Graph, declarations: dict | None, node_mapper: IDMapper, user
+        self,
+        *,
+        graph: Graph,
+        declarations: dict | None,
+        node_mapper: IDMapper,
+        user,
+        _may_link: Callable[[Secret], bool] | None = None,
     ) -> list[dict]:
         """Re-link the declarations a snapshot recorded, warning about the rest.
 
         Restoring a version, or creating a flow from one, hands the restoring user
         code that reads the secrets it declares, in a flow they can then edit and run.
-        So the caller needs secrets:USE to restore a version whose code declares any
-        secret, even one purged or binned since: it can come back later, and the code
-        reads it again. The restore and create-graph endpoints refuse one without it
-        before anything is written (`GraphVersionViewSet._check_secret_code_may_be_recreated`,
-        through `SecretCodeAccess`), so a person reaching here may re-link every declaration; a declaration whose
-        secret is gone links nothing and is warned about. A Telegram trigger's bot token is
-        not gated: it is only ever sent to Telegram's fixed host, and editing the node
-        keeps it without the permission.
+        So the caller needs Use on some secret when the code declares any name, and Use
+        on each secret in view the code newly declares; the restore refuses one without
+        it before anything is written
+        (`_VersionReferences._assert_may_use_declared_secrets`), so a person reaching here
+        may re-link every declaration `_may_link` allows. A declaration whose secret is
+        gone, or is one `_may_link` refuses (a secret out of the user's sight the flow
+        does not hold), links nothing and is warned about alike. A Telegram trigger's bot
+        token needs no Use: it is only ever sent to Telegram's fixed host, and editing the
+        node keeps it without the permission.
 
-        A plugin's service account needs secrets:USE like anyone, and is limited further:
+        A plugin's service account needs Use like anyone, and is limited further:
         `create_graph_from_version` would make it the owner of a new node bound by name
         to a secret it never created, which it may then read by running the flow. So a
         secret a pinned principal (`user`) may not reference is dropped and warned
         about, never re-linked.
+
+        Args:
+            _may_link: Whether a secret that still exists may be linked again; every
+                one when None (an internal restore).
         """
         if not declarations:
             return []
@@ -154,6 +166,7 @@ class GraphVersioningManager:
                 recorded=declarations.get("nodes") or {},
                 node_mapper=node_mapper,
                 principal=principal,
+                may_link=_may_link,
             )
         )
         warnings.extend(
@@ -162,9 +175,24 @@ class GraphVersioningManager:
                 recorded=declarations.get("telegram") or {},
                 node_mapper=node_mapper,
                 principal=principal,
+                may_link=_may_link,
             )
         )
         return warnings
+
+    @classmethod
+    def _resolve_linkable_names(
+        cls, *, names: list[str], org_id: int, may_link: Callable[[Secret], bool] | None
+    ) -> tuple[list[Secret], list[str]]:
+        """`_resolve_names`, a secret `may_link` refuses counted among those gone."""
+        resolved, missing = cls._resolve_names(names=names, org_id=org_id)
+        if may_link is None:
+            return resolved, missing
+        refused = {secret.name for secret in resolved if not may_link(secret)}
+        return (
+            [secret for secret in resolved if secret.name not in refused],
+            [name for name in names if name in refused or name in missing],
+        )
 
     @staticmethod
     def _resolve_names(*, names: list[str], org_id: int) -> tuple[list[Secret], list[str]]:
@@ -184,7 +212,7 @@ class GraphVersioningManager:
         return resolved, missing
 
     def _restore_node_declarations(
-        self, *, graph: Graph, recorded: dict, node_mapper: IDMapper, principal=None
+        self, *, graph: Graph, recorded: dict, node_mapper: IDMapper, principal=None, may_link=None
     ) -> list[dict]:
         # Warnings carry the snapshot node id: change_old_warnings_ids maps it to the
         # restored id afterwards, or drops it when the node was not restored.
@@ -231,6 +259,7 @@ class GraphVersioningManager:
                         node_id=snapshot_node_id,
                         field=code_field,
                         principal=principal,
+                        may_link=may_link,
                     )
                 )
         return warnings
@@ -251,7 +280,7 @@ class GraphVersioningManager:
         return None
 
     def _restore_telegram_declarations(
-        self, *, graph: Graph, recorded: dict, node_mapper: IDMapper, principal=None
+        self, *, graph: Graph, recorded: dict, node_mapper: IDMapper, principal=None, may_link=None
     ) -> list[dict]:
         warnings: list[dict] = []
         for old_node_id, name in recorded.items():
@@ -274,7 +303,9 @@ class GraphVersioningManager:
                 )
                 continue
 
-            resolved, missing = self._resolve_names(names=[name], org_id=graph.org_id)
+            resolved, missing = self._resolve_linkable_names(
+                names=[name], org_id=graph.org_id, may_link=may_link
+            )
             if missing:
                 warnings.extend(
                     self._dropped(
@@ -319,9 +350,12 @@ class GraphVersioningManager:
         node_id: int,
         field: str,
         principal=None,
+        may_link=None,
     ) -> list[dict]:
         """Attach every name that still resolves and the caller may reference; warn about the rest."""
-        resolved, missing = self._resolve_names(names=names, org_id=org_id)
+        resolved, missing = self._resolve_linkable_names(
+            names=names, org_id=org_id, may_link=may_link
+        )
         allowed, denied = self._referenceable(principal, resolved, org_id=org_id)
         # Through all_objects: a binned link the version doesn't have must go too.
         python_code.secrets(manager="all_objects").set(allowed)

@@ -532,6 +532,7 @@ def test_restore_brings_back_a_hidden_item_only_where_the_flow_holds_it(
 
     assert response.status_code == 200, response.content
     assert referenced(items.flow) - {None} == ({item.pk} if held_now else set())
+    assert "Payroll" not in response.content.decode()
 
 
 @pytest.mark.django_db

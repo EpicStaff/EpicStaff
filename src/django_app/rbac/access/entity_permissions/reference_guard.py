@@ -3,7 +3,12 @@
 from collections.abc import Iterable, Mapping
 from types import MappingProxyType
 
-from rbac.access.entity_permissions.errors import EntityPermissionDeniedError, _denied_entities
+from rbac.access.entity_permissions.errors import (
+    DeniedEntity,
+    EntityPermissionDeniedError,
+    _CopyReferenceDeniedError,
+    _denied_entities,
+)
 from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION
 from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
@@ -46,6 +51,34 @@ class EntityReferenceGuard:
             EntityPermissionDeniedError: Some newly referenced items lack an action;
                 names every one of them.
         """
+        denied = self._denied(references, already_referenced)
+        if denied:
+            raise EntityPermissionDeniedError(denied=denied)
+
+    def _assert_may_copy(
+        self, copied_kind_code: str, references: Mapping[str, Iterable[int]]
+    ) -> None:
+        """Require what `assert_may_reference` does of every reference a copy re-creates.
+
+        A copy is a new item: it holds no reference yet, so every one is new.
+
+        Args:
+            copied_kind_code: Code of the kind of item being copied, for the message.
+            references: Ids the source references, by kind code.
+
+        Raises:
+            EntityPermissionDeniedError: Names every item the copy may not reference,
+                in the words of a refused copy.
+        """
+        denied = self._denied(references, MappingProxyType({}))
+        if denied:
+            raise _CopyReferenceDeniedError(copied_kind_code=copied_kind_code, denied=denied)
+
+    def _denied(
+        self,
+        references: Mapping[str, Iterable[int]],
+        already_referenced: Mapping[str, Iterable[int]],
+    ) -> list[DeniedEntity]:
         denied = []
         for kind_code, entity_ids in references.items():
             kind = kind_for(kind_code)
@@ -65,5 +98,4 @@ class EntityReferenceGuard:
                 if mask & needed != needed
                 for entry in _denied_entities(kind, entity_id, name, needed & ~mask)
             )
-        if denied:
-            raise EntityPermissionDeniedError(denied=denied)
+        return denied

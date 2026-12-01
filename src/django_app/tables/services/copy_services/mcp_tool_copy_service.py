@@ -1,4 +1,6 @@
 from django.db import transaction
+from rbac.access.entity_permissions.reference_guard import EntityReferenceGuard
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.authorship import record_last_edit, resolve_author
 from tables.models import Label
 from tables.models.mcp_models import McpTool
@@ -9,7 +11,8 @@ from tables.services.copy_services.helpers import next_copy_name
 class McpToolCopyService(BaseCopyService):
     """Copy service for McpTool entities.
 
-    Duplicates all scalar fields and the tool-scope labels M2M.
+    Duplicates all scalar fields and the tool-scope labels M2M. The copy sends the
+    source's auth secret, a reference made anew: it needs Use on that secret.
     """
 
     def copy(
@@ -21,6 +24,11 @@ class McpToolCopyService(BaseCopyService):
     ) -> McpTool:
         target_org_id = org_id if org_id is not None else tool.org_id
         base_name = name if name else tool.name
+        # A copy without an acting user is internal and checks nothing.
+        if user is not None and tool.auth_secret_id is not None:
+            EntityReferenceGuard(
+                EntityPermissionResolver.for_user(user, target_org_id)
+            )._assert_may_copy("mcp_tool", {"secret": [tool.auth_secret_id]})
 
         with transaction.atomic():
             new_tool = McpTool.objects.create(

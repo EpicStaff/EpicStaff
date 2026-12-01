@@ -18,7 +18,8 @@ from tables.import_export.strategies.nodes.node_maps import NODE_TYPE_TO_ENTITY_
 from tables.models import Graph
 from ai_models.models import LLMConfig, LLMModel, Provider
 from tables.services.secrets import secret_service
-from tests.entity_permission_fixtures import assert_use_denied
+from rbac.models import OrganizationUser
+from tests.entity_permission_fixtures import assert_use_denied, client_of, give_rule
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -168,3 +169,51 @@ def test_partial_import_of_a_new_marker_without_use_is_rejected_and_rolled_back(
     assert not LLMModel.objects.filter(name="marker-import-model").exists()
     assert LLMConfig.objects.count() == configs_before
     assert target.agent_node_list.count() == nodes_before
+
+
+@pytest.mark.django_db
+def test_a_connection_marker_naming_a_hidden_secret_is_refused_like_an_absent_one(
+    custom_role_user, exportable_graph_with_agent_node, default_org, gateway_token
+):
+    """The importer cannot view "GATEWAY_TOKEN": its name answers as one no secret has."""
+    user = custom_role_user(
+        default_org,
+        "hidden-marker-importer@example.com",
+        {
+            ResourceType.FLOWS: CRUD,
+            ResourceType.LLM_CONFIGS: CRUD,
+            ResourceType.SECRETS: Permission.READ | Permission.USE,
+        },
+    )
+    give_rule(OrganizationUser.objects.get(user=user).role, gateway_token, 0)
+    client = client_of(user, default_org)
+
+    def import_naming(secret_name):
+        export_data = _with_new_model_and_marked_config(
+            ExportService(entity_registry)
+            .export_entities(
+                EntityType.GRAPH,
+                [exportable_graph_with_agent_node.id],
+                policy=UNRESTRICTED_EXPORT_POLICY,
+            )
+            .data,
+            "connection",
+        )
+        export_data[EntityType.LLM_CONFIG][0]["connection"]["aws_access_key_id"] = (
+            f"epicstaff_secret({secret_name})"
+        )
+        return client.post(
+            reverse("graphs-import-entity"),
+            {"file": data_to_json_file(data=export_data, filename="flow.json")},
+            format="multipart",
+        )
+
+    hidden = import_naming("GATEWAY_TOKEN")
+    absent = import_naming("NO_SUCH_TOKEN")
+
+    assert hidden.status_code == 400, hidden.content
+    assert "No secret named 'GATEWAY_TOKEN'." in hidden.json()["message"]
+    assert hidden.content.decode().replace("GATEWAY_TOKEN", "NO_SUCH_TOKEN") == (
+        absent.content.decode()
+    )
+    assert not LLMConfig.objects.filter(custom_name="marker-import-config").exists()
