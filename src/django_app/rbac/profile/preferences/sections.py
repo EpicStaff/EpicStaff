@@ -36,6 +36,7 @@ from tables.constants.knowledge_constants import (
 )
 from tables.models.mcp_models import McpTool
 from tables.models.realtime_models import RealtimeAgentDefinition, RealtimeProvider
+from tables.services.knowledge_services.chunking_rules import max_chunk_overlap
 from tables.validators.finite_number_validator import validate_finite_number
 from tables.validators.language_code_validator import validate_iso_639_1_language
 
@@ -251,9 +252,9 @@ class KnowledgePreferencesSerializer(PreferenceSectionSerializer):
     """Values a new knowledge collection's naive RAG and search settings open with.
 
     The ranges are those the naive RAG document configs and search configs accept. A
-    change of the chunk size or overlap must leave the overlap below the size, compared
-    as they will be used: a key the request leaves out keeps its stored value, and null
-    stands for the app default.
+    change of the chunk size or overlap must leave the overlap at most half of the size
+    (`max_chunk_overlap`), compared as they will be used: a key the request leaves out
+    keeps its stored value, and null stands for the app default.
     """
 
     chunk_strategy = serializers.ChoiceField(
@@ -287,16 +288,18 @@ class KnowledgePreferencesSerializer(PreferenceSectionSerializer):
             return attrs
         chunk_size = self._effective_value(attrs, "chunk_size", DEFAULT_CHUNK_SIZE)
         chunk_overlap = self._effective_value(attrs, "chunk_overlap", DEFAULT_CHUNK_OVERLAP)
-        if chunk_overlap < chunk_size:
+        if chunk_overlap <= max_chunk_overlap(chunk_size):
             return attrs
         # The error goes on the key the request changes, the overlap when it changes both.
         if "chunk_overlap" in attrs:
             raise serializers.ValidationError(
-                {"chunk_overlap": [f"Must be less than the chunk size ({chunk_size})."]}
+                {"chunk_overlap": [f"Must be at most half of the chunk size ({chunk_size})."]}
             )
-        raise serializers.ValidationError(
-            {"chunk_size": [f"Must be greater than the chunk overlap ({chunk_overlap})."]}
+        message = (
+            f"Too small for the chunk overlap ({chunk_overlap}): the overlap must be "
+            "at most half of the chunk size."
         )
+        raise serializers.ValidationError({"chunk_size": [message]})
 
     def _effective_value(self, attrs: dict, name: str, app_default: int) -> int:
         if name in attrs:

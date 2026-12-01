@@ -17,6 +17,7 @@ import {
 } from '@shared/constants';
 import { ChunkStrategyPreference, idInOrg, KnowledgeDefaults } from '@shared/models';
 import { EmbeddingConfigStorageService } from '@shared/services';
+import { maxChunkOverlap, minChunkSizeForOverlap } from '@shared/utils';
 
 import { ActiveOrgService } from '../../../../../../../services/auth/active-org.service';
 import { UserPreferencesService } from '../../../../../../../services/auth/user-preferences.service';
@@ -136,25 +137,25 @@ export class KnowledgeSectionComponent {
             NUMBER_KEYS.some((key) => this.knowledge()[key] !== null)
     );
 
-    /** The chunk size stays above the overlap in effect, so the server can create document configs with both. */
+    /** The chunk size stays at least twice the overlap in effect, so the server can create document configs with both. */
     protected readonly chunkSize = computed<NumberPreference<'chunk_size'>>(() => {
-        const min = Math.max(MIN_CHUNK_SIZE, this.effectiveOverlap() + 1);
+        const min = Math.max(MIN_CHUNK_SIZE, minChunkSizeForOverlap(this.effectiveOverlap()));
         if (min === MIN_CHUNK_SIZE) return CHUNK_SIZE;
         return {
             ...CHUNK_SIZE,
             min,
-            rangeError: `Enter a value from ${min} to ${MAX_CHUNK_SIZE}, more than the chunk overlap`,
+            rangeError: `Enter a value from ${min} to ${MAX_CHUNK_SIZE}, at least twice the chunk overlap`,
         };
     });
 
-    /** The overlap stays below the chunk size in effect. */
+    /** The overlap stays at most half of the chunk size in effect. */
     protected readonly chunkOverlap = computed<NumberPreference<'chunk_overlap'>>(() => {
-        const max = Math.min(MAX_CHUNK_OVERLAP, this.effectiveSize() - 1);
+        const max = Math.min(MAX_CHUNK_OVERLAP, maxChunkOverlap(this.effectiveSize()));
         if (max === MAX_CHUNK_OVERLAP) return CHUNK_OVERLAP;
         return {
             ...CHUNK_OVERLAP,
             max,
-            rangeError: `Enter a value from ${MIN_CHUNK_OVERLAP} to ${max}, less than the chunk size`,
+            rangeError: `Enter a value from ${MIN_CHUNK_OVERLAP} to ${max}, at most half of the chunk size`,
         };
     });
 

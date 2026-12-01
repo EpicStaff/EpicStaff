@@ -1,4 +1,5 @@
-from rest_framework.throttling import AnonRateThrottle, SimpleRateThrottle
+from rest_framework.throttling import AnonRateThrottle
+from utils.throttling import FixedWindowRateThrottle
 
 
 def _submitted_account(request, view) -> str:
@@ -14,7 +15,7 @@ def _submitted_account(request, view) -> str:
     return raw.lower().strip() if isinstance(raw, str) else ""
 
 
-class LoginThrottle(SimpleRateThrottle):
+class LoginThrottle(FixedWindowRateThrottle):
     """
     Throttle for credential-accepting endpoints (LoginView, SwaggerTokenView,
     PasswordChangeRequestView).
@@ -43,7 +44,7 @@ class LoginThrottle(SimpleRateThrottle):
         return self.cache_format % {"scope": self.scope, "ident": ident}
 
 
-class LoginIpThrottle(AnonRateThrottle):
+class LoginIpThrottle(FixedWindowRateThrottle, AnonRateThrottle):
     """
     IP-only throttle for LoginView and SwaggerTokenView, applied alongside
     `LoginThrottle`.
@@ -70,7 +71,7 @@ class LoginIpThrottle(AnonRateThrottle):
     scope = "login_ip"
 
 
-class LoginAccountThrottle(SimpleRateThrottle):
+class LoginAccountThrottle(FixedWindowRateThrottle):
     """
     Per-account throttle for LoginView and SwaggerTokenView, applied alongside
     `LoginThrottle` and `LoginIpThrottle`.
@@ -97,7 +98,7 @@ class LoginAccountThrottle(SimpleRateThrottle):
         return self.cache_format % {"scope": self.scope, "ident": email}
 
 
-class PasswordResetRequestThrottle(SimpleRateThrottle):
+class PasswordResetRequestThrottle(FixedWindowRateThrottle):
     """
     Throttle for POST /api/auth/password-reset/request/.
 
@@ -121,7 +122,7 @@ class PasswordResetRequestThrottle(SimpleRateThrottle):
         return self.cache_format % {"scope": self.scope, "ident": ident}
 
 
-class PasswordResetRequestIpThrottle(AnonRateThrottle):
+class PasswordResetRequestIpThrottle(FixedWindowRateThrottle, AnonRateThrottle):
     """
     IP-only throttle for POST /api/auth/password-reset/request/, applied
     alongside `PasswordResetRequestThrottle`.
@@ -143,7 +144,7 @@ class PasswordResetRequestIpThrottle(AnonRateThrottle):
     scope = "password_reset_request_ip"
 
 
-class TokenRefreshThrottle(AnonRateThrottle):
+class TokenRefreshThrottle(FixedWindowRateThrottle, AnonRateThrottle):
     """
     Throttle for POST /api/auth/refresh/.
 
@@ -163,7 +164,7 @@ class TokenRefreshThrottle(AnonRateThrottle):
     scope = "token_refresh"
 
 
-class PasswordResetConfirmThrottle(AnonRateThrottle):
+class PasswordResetConfirmThrottle(FixedWindowRateThrottle, AnonRateThrottle):
     """
     Throttle for POST /api/auth/password-reset/confirm/.
 

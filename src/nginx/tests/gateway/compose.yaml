@@ -45,6 +45,7 @@ services:
       # The load balancer only (lb, x-load-balancer-address), after an address nothing connects
       # from: a list, as an operator may write one.
       NGINX_TRUSTED_PROXIES: 192.0.2.10, 10.235.251.250
+      NGINX_REAL_IP_ENABLED: "false"
       DJANGO_HOST: decision
       # One server: nginx sends Django's requests to its own port, DJANGO_PORT + 1, where the
       # stand-in decision service listens (8000).

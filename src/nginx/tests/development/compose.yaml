@@ -33,6 +33,7 @@ x-nginx-environment: &nginx-environment
   NGINX_HSTS_ENABLED: "false"
   # Nothing in front of nginx on the developer's machine.
   NGINX_TRUSTED_PROXIES: none
+  NGINX_REAL_IP_ENABLED: "false"
   DJANGO_HOST: decision
   # One server: nginx sends Django's requests to its own port, DJANGO_PORT + 1, where the
   # stand-in decision service listens (8000).

@@ -116,7 +116,8 @@ def _chunk_settings(config_filter):
         ({"chunk_size": 1200}, ("token", 1200, 150)),
         ({"chunk_size": 20, "chunk_overlap": 0}, ("token", 20, 0)),
         ({"chunk_size": 8000, "chunk_overlap": 1000}, ("token", 8000, 1000)),
-        ({"chunk_overlap": 999}, ("token", 1000, 999)),
+        ({"chunk_overlap": 500}, ("token", 1000, 500)),
+        ({"chunk_size": 300}, ("token", 300, 150)),
     ],
     ids=[
         "app-defaults",
@@ -124,7 +125,8 @@ def _chunk_settings(config_filter):
         "size-only",
         "lowest-limits",
         "highest-limits",
-        "overlap-just-below-default-size",
+        "overlap-exactly-half-the-default-size",
+        "size-exactly-twice-the-default-overlap",
     ],
 )
 def test_creating_a_rag_gives_every_document_a_config_with_the_passed_chunk_settings(
@@ -142,16 +144,17 @@ def test_creating_a_rag_gives_every_document_a_config_with_the_passed_chunk_sett
     )
 
 
-# Each limit row keeps the other field clear of the overlap-below-size check, so only the limit can refuse it.
+# Each limit row keeps the other field clear of the half-size check, so only the limit can refuse it.
 @pytest.mark.parametrize(
     "chunk_body",
     [
         {"chunk_size": 19, "chunk_overlap": 0},
         {"chunk_size": 8001},
         {"chunk_overlap": -1},
-        {"chunk_size": 2000, "chunk_overlap": 1001},
-        {"chunk_size": 100, "chunk_overlap": 100},
-        {"chunk_size": 100},
+        {"chunk_size": 4000, "chunk_overlap": 1001},
+        {"chunk_overlap": 501},
+        {"chunk_size": 299},
+        {"chunk_size": 101, "chunk_overlap": 51},
         {"chunk_strategy": "markdown"},
     ],
     ids=[
@@ -159,8 +162,9 @@ def test_creating_a_rag_gives_every_document_a_config_with_the_passed_chunk_sett
         "size-above-maximum",
         "overlap-below-minimum",
         "overlap-above-maximum",
-        "overlap-equals-size",
-        "size-below-default-overlap",
+        "overlap-just-over-half-the-default-size",
+        "size-just-under-twice-the-default-overlap",
+        "odd-size-rounds-the-half-down",
         "strategy-not-for-every-file-type",
     ],
 )
@@ -267,7 +271,7 @@ def test_initialize_gives_new_configs_the_passed_chunk_settings(auth_client, nai
 def test_initialize_with_invalid_chunk_settings_is_400_and_creates_nothing(auth_client, naive_rag, multiple_documents):
     response = auth_client.post(
         reverse("naive-rag-initialize-configs", args=[naive_rag.naive_rag_id]),
-        {"chunk_size": 100, "chunk_overlap": 100},
+        {"chunk_size": 100, "chunk_overlap": 51},
         format="json",
     )
 
@@ -291,9 +295,25 @@ def test_a_get_never_creates_configs(auth_client, naive_rag, multiple_documents)
         ({"chunk_size": 1500}, status.HTTP_200_OK, (1500, 150, "token")),
         ({"chunk_size": 10}, status.HTTP_400_BAD_REQUEST, (1000, 150, "token")),
         ({"chunk_size": 100, "chunk_overlap": 150}, status.HTTP_400_BAD_REQUEST, (1000, 150, "token")),
+        ({"chunk_size": 1001, "chunk_overlap": 1000}, status.HTTP_400_BAD_REQUEST, (1000, 150, "token")),
+        ({"chunk_size": 1000, "chunk_overlap": 501}, status.HTTP_400_BAD_REQUEST, (1000, 150, "token")),
+        ({"chunk_size": 1000, "chunk_overlap": 500}, status.HTTP_200_OK, (1000, 500, "token")),
+        ({"chunk_size": 200}, status.HTTP_400_BAD_REQUEST, (1000, 150, "token")),
+        ({"chunk_strategy": "csv"}, status.HTTP_400_BAD_REQUEST, (1000, 150, "token")),
         ({}, status.HTTP_400_BAD_REQUEST, (1000, 150, "token")),
     ],
-    ids=["all-fields", "partial", "size-below-minimum", "overlap-over-size", "nothing-to-update"],
+    ids=[
+        "all-fields",
+        "partial",
+        "size-below-minimum",
+        "overlap-over-size",
+        "one-unit-step",
+        "overlap-just-over-half",
+        "overlap-exactly-half",
+        "size-under-twice-the-stored-overlap",
+        "strategy-not-allowed-for-the-file-type",
+        "nothing-to-update",
+    ],
 )
 def test_updating_a_config(auth_client, naive_rag, naive_rag_document_config, body, expected_status, expected):
     response = auth_client.put(_config_url(naive_rag, naive_rag_document_config.pk), body, format="json")
@@ -364,6 +384,16 @@ def test_bulk_update_applies_valid_items_and_reports_the_invalid_ones_with_207(
     valid.refresh_from_db()
     invalid.refresh_from_db()
     assert (valid.chunk_size, invalid.chunk_size) == (2500, 1000)
+
+
+def test_bulk_update_refuses_an_overlap_over_half_the_size(auth_client, naive_rag, initialized_configs):
+    config = initialized_configs[0]
+
+    response = _bulk_update(auth_client, naive_rag, [{"id": config.pk, "chunk_size": 1001, "chunk_overlap": 1000}])
+
+    assert response.json()["failed_count"] == 1
+    config.refresh_from_db()
+    assert (config.chunk_size, config.chunk_overlap) == (1000, 150)
 
 
 @pytest.mark.parametrize(
@@ -475,10 +505,33 @@ def test_chunk_preview_with_invalid_chunker_params_is_400_before_knowledge_is_ca
     knowledge_client = mocker.patch("tables.views.knowledge_views.naive_rag_views.KnowledgeClient")
     response = auth_client.post(
         reverse("process-document-chunking", args=[naive_rag_document_config.naive_rag_id, naive_rag_document_config.pk]),
-        {"chunk_strategy": "csv", "chunk_size": 1000, "chunk_overlap": 150, "additional_params": additional_params},
+        {"chunk_strategy": "token", "chunk_size": 1000, "chunk_overlap": 150, "additional_params": additional_params},
         format="json",
     )
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
     assert response.json()["errors"][0]["field"].startswith("additional_params.")
+    knowledge_client.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("settings", "field"),
+    [
+        ({"chunk_strategy": "token", "chunk_size": 1001, "chunk_overlap": 1000}, "chunk_overlap"),
+        ({"chunk_strategy": "csv", "chunk_size": 1000, "chunk_overlap": 150}, "chunk_strategy"),
+    ],
+    ids=["one-unit-step", "strategy-not-allowed-for-the-file-type"],
+)
+def test_chunk_preview_breaking_a_chunking_rule_is_400_before_knowledge_is_called(
+    auth_client, naive_rag_document_config, settings, field, mocker
+):
+    knowledge_client = mocker.patch("tables.views.knowledge_views.naive_rag_views.KnowledgeClient")
+    response = auth_client.post(
+        reverse("process-document-chunking", args=[naive_rag_document_config.naive_rag_id, naive_rag_document_config.pk]),
+        settings,
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert [error["field"] for error in response.json()["errors"]] == [field]
     knowledge_client.assert_not_called()

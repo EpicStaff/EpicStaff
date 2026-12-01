@@ -536,11 +536,11 @@ NAIVE_RAG_DOCUMENT_CONFIGS_INITIALIZE_POST = {
             description="Invalid chunk settings; no config is created.",
             examples=[
                 OpenApiExample(
-                    name="Overlap not below size",
+                    name="Overlap over half the size",
                     value={
                         "status_code": 400,
                         "code": "invalid",
-                        "message": "chunk_overlap: 'chunk_overlap' must be less than 'chunk_size'",
+                        "message": "chunk_overlap: 'chunk_overlap' must be at most half of 'chunk_size'",
                     },
                     response_only=True,
                     status_codes=["400"],
@@ -833,7 +833,7 @@ NAIVE_RAG_COLLECTIONS_POST = {
             response=OpenApiTypes.STR,
             description=(
                 "Invalid body (embedder_id missing, a chunk setting out of its range or not "
-                "allowed for every file type, the overlap not below the size) or a RAG "
+                "allowed for every file type, the overlap over half the size) or a RAG "
                 "configuration error. Nothing is created."
             ),
             examples=[
@@ -848,11 +848,11 @@ NAIVE_RAG_COLLECTIONS_POST = {
                     status_codes=["400"],
                 ),
                 OpenApiExample(
-                    name="Overlap not below size",
+                    name="Overlap over half the size",
                     value={
                         "status_code": 400,
                         "code": "invalid",
-                        "message": "chunk_overlap: 'chunk_overlap' must be less than 'chunk_size'",
+                        "message": "chunk_overlap: 'chunk_overlap' must be at most half of 'chunk_size'",
                     },
                     response_only=True,
                     status_codes=["400"],

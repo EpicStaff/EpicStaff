@@ -250,23 +250,36 @@ describe('KnowledgeSectionComponent', () => {
     });
 
     it.each([
+        { stored: {}, label: 'Chunk overlap', text: '500', saved: { chunk_overlap: 500 } },
+        { stored: { chunk_size: 500 }, label: 'Chunk overlap', text: '250', saved: { chunk_overlap: 250 } },
+        { stored: {}, label: 'Chunk size', text: '300', saved: { chunk_size: 300 } },
+    ])('saves $label $text with $stored: the overlap is exactly half of the size', ({ stored, label, text, saved }) => {
+        render(stored);
+
+        type(label, text);
+
+        expect(savedBody()).toEqual(saved);
+        expect(fieldError(label)).toBeUndefined();
+    });
+
+    it.each([
         {
             stored: {},
             label: 'Chunk overlap',
-            text: '1000',
-            error: 'Enter a value from 0 to 999, less than the chunk size',
+            text: '501',
+            error: 'Enter a value from 0 to 500, at most half of the chunk size',
         },
         {
             stored: { chunk_size: 500 },
             label: 'Chunk overlap',
-            text: '500',
-            error: 'Enter a value from 0 to 499, less than the chunk size',
+            text: '251',
+            error: 'Enter a value from 0 to 250, at most half of the chunk size',
         },
         {
             stored: {},
             label: 'Chunk size',
-            text: '150',
-            error: 'Enter a value from 151 to 8000, more than the chunk overlap',
+            text: '299',
+            error: 'Enter a value from 300 to 8000, at least twice the chunk overlap',
         },
     ])('$label $text with $stored is marked and not saved', ({ stored, label, text, error }) => {
         render(stored);
@@ -290,14 +303,14 @@ describe('KnowledgeSectionComponent', () => {
         expect(fieldError('Chunk size')).toBeUndefined();
     });
 
-    it('does not reset the chunk size to a default the stored overlap does not fit below', () => {
+    it('does not reset the chunk size to a default less than twice the stored overlap', () => {
         render({ chunk_size: 2000, chunk_overlap: 1000 });
 
         resetButton('Chunk size').click();
         fixture.detectChanges();
 
         expectNoSave();
-        expect(fieldError('Chunk size')).toBe('Enter a value from 1001 to 8000, more than the chunk overlap');
+        expect(fieldError('Chunk size')).toBe('Enter a value from 2000 to 8000, at least twice the chunk overlap');
         expect(isShown(resetButton('Chunk size'))).toBe(true);
     });
 

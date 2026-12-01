@@ -6,6 +6,7 @@ import {
     DEFAULT_NAIVE_SIMILARITY_THRESHOLD,
 } from '@shared/constants';
 import { idInOrg, NewChunkSettings } from '@shared/models';
+import { maxChunkOverlap } from '@shared/utils';
 
 import { ActiveOrgService } from './auth/active-org.service';
 import { UserPreferencesService } from './auth/user-preferences.service';
@@ -22,7 +23,7 @@ export class NewKnowledgeDefaultsService {
 
     /**
      * The chunk settings to send when document configs are created. A size and an overlap that don't fit together
-     * (the overlap must stay below the size) are both left out, so the server's defaults apply rather than the
+     * (the overlap must be at most half of the size) are both left out, so the server's defaults apply rather than the
      * server refusing to create the configs.
      */
     readonly chunkSettings: Signal<NewChunkSettings> = computed(() => {
@@ -52,9 +53,9 @@ export class NewKnowledgeDefaultsService {
         return overlap ?? DEFAULT_CHUNK_OVERLAP;
     }
 
-    /** Whether a stored chunk size and overlap fit together: the overlap in effect stays below the size in effect. */
+    /** Whether a stored chunk size and overlap fit together: the overlap in effect is at most half of the size in effect. */
     fitsChunkSize(size: number | null, overlap: number | null): boolean {
-        return this.chunkOverlapInEffect(overlap) < this.chunkSizeInEffect(size);
+        return this.chunkOverlapInEffect(overlap) <= maxChunkOverlap(this.chunkSizeInEffect(size));
     }
 
     /** The user's embedder for the active org while it is one of `availableIds`; else none. */

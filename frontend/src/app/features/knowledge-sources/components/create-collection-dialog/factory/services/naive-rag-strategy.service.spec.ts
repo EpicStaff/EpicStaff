@@ -124,13 +124,13 @@ describe('NaiveRagStrategy create', () => {
             chunkSettings: { chunk_strategy: 'character', chunk_size: 500, chunk_overlap: 50 },
         },
         {
-            case: 'my size above the default overlap',
-            knowledge: { chunk_size: 400 },
-            chunkSettings: { chunk_size: 400 },
+            case: 'my size of exactly twice the default overlap',
+            knowledge: { chunk_size: 300 },
+            chunkSettings: { chunk_size: 300 },
         },
         {
-            case: 'my strategy only, when my size is not above the default overlap',
-            knowledge: { chunk_strategy: 'character', chunk_size: 150 },
+            case: 'my strategy only, when my size is less than twice the default overlap',
+            knowledge: { chunk_strategy: 'character', chunk_size: 299 },
             chunkSettings: { chunk_strategy: 'character' },
         },
     ] satisfies { case: string; knowledge: Partial<KnowledgeDefaults>; chunkSettings: object }[])(

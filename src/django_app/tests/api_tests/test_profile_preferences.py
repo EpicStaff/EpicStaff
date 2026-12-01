@@ -702,45 +702,47 @@ def test_knowledge_chunk_strategy_is_one_every_file_type_allows(
         assert member_only.preferences == {}
 
 
-# The overlap must stay below the size as both will be used: a key the body leaves out
-# keeps its stored value, and null is the app default (size 1000, overlap 150).
+# The overlap must be at most half of the size as both will be used: a key the body
+# leaves out keeps its stored value, and null is the app default (size 1000, overlap 150).
 @pytest.mark.django_db
 @pytest.mark.parametrize(
     ("stored", "body", "refused_key"),
     [
-        ({}, {"chunk_size": 150}, "chunk_size"),
-        ({}, {"chunk_size": 151}, None),
-        ({"chunk_overlap": 300}, {"chunk_size": 300}, "chunk_size"),
-        ({}, {"chunk_overlap": 1000}, "chunk_overlap"),
-        ({}, {"chunk_overlap": 999}, None),
-        ({"chunk_size": 500}, {"chunk_overlap": 500}, "chunk_overlap"),
+        ({}, {"chunk_size": 299}, "chunk_size"),
+        ({}, {"chunk_size": 300}, None),
+        ({"chunk_overlap": 300}, {"chunk_size": 599}, "chunk_size"),
+        ({}, {"chunk_overlap": 501}, "chunk_overlap"),
+        ({}, {"chunk_overlap": 500}, None),
+        ({"chunk_size": 500}, {"chunk_overlap": 251}, "chunk_overlap"),
         ({}, {"chunk_size": 100, "chunk_overlap": 50}, None),
-        ({}, {"chunk_size": 100, "chunk_overlap": 100}, "chunk_overlap"),
+        ({}, {"chunk_size": 100, "chunk_overlap": 51}, "chunk_overlap"),
+        ({}, {"chunk_size": 101, "chunk_overlap": 51}, "chunk_overlap"),
         ({}, {"chunk_size": 20, "chunk_overlap": 0}, None),
         ({}, {"chunk_size": 8000, "chunk_overlap": 1000}, None),
         ({}, {"chunk_size": 8000, "chunk_overlap": 1001}, "chunk_overlap"),
         ({"chunk_size": 100, "chunk_overlap": 50}, {"chunk_overlap": None}, "chunk_overlap"),
-        ({"chunk_size": 2000, "chunk_overlap": 1000}, {"chunk_size": None}, "chunk_size"),
+        ({"chunk_size": 2000, "chunk_overlap": 501}, {"chunk_size": None}, "chunk_size"),
         ({"chunk_size": 100, "chunk_overlap": 50}, {"chunk_size": None, "chunk_overlap": None}, None),
     ],
     ids=[
-        "size-at-default-overlap",
-        "size-just-above-default-overlap",
-        "size-at-stored-overlap",
-        "overlap-at-default-size",
-        "overlap-just-below-default-size",
-        "overlap-at-stored-size",
+        "size-just-under-twice-the-default-overlap",
+        "size-exactly-twice-the-default-overlap",
+        "size-just-under-twice-the-stored-overlap",
+        "overlap-just-over-half-the-default-size",
+        "overlap-exactly-half-the-default-size",
+        "overlap-just-over-half-the-stored-size",
         "pair-that-fits-only-together",
-        "pair-equal-patched-together",
+        "pair-just-over-half-patched-together",
+        "odd-size-rounds-the-half-down",
         "lowest-size-limit",
         "highest-overlap-limit",
         "overlap-above-its-limit",
-        "overlap-reset-to-default-above-stored-size",
-        "size-reset-to-default-at-stored-overlap",
+        "overlap-reset-to-default-over-half-the-stored-size",
+        "size-reset-to-default-under-twice-the-stored-overlap",
         "both-reset-together",
     ],
 )
-def test_knowledge_chunk_overlap_stays_below_the_chunk_size(
+def test_knowledge_chunk_overlap_is_at_most_half_the_chunk_size(
     member_client, member_only, stored, body, refused_key
 ):
     member_only.preferences = {"knowledge": stored} if stored else {}

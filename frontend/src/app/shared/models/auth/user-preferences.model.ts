@@ -56,7 +56,7 @@ export type ChunkStrategyPreference = 'token' | 'character';
 export interface KnowledgeDefaults {
     readonly chunk_strategy: ChunkStrategyPreference | null;
     readonly chunk_size: number | null;
-    /** Less than the chunk size in effect; the server checks it only when document configs are created. */
+    /** At most half of the chunk size in effect; the server checks it only when document configs are created. */
     readonly chunk_overlap: number | null;
     /** The most chunks a naive RAG search returns. */
     readonly search_limit: number | null;
@@ -68,7 +68,7 @@ export interface KnowledgeDefaults {
 
 /**
  * The chunk settings document configs are created with: a new RAG's, or those "Re-include Files" adds. A missing one
- * takes the server default; the overlap must be less than the size in effect.
+ * takes the server default; the overlap must be at most half of the size in effect.
  */
 export interface NewChunkSettings {
     chunk_strategy?: ChunkStrategyPreference;

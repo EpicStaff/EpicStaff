@@ -138,6 +138,8 @@ class SessionCredentialService:
         )
         demand = collect_storage_grant_demand(session_data)
         keys_by_request: dict[_AccountRequest, list[str]] = defaultdict(list)
+        # Every action for ungranted tool code is an accepted risk. See `_visit_tools` in
+        # storage_demand_collector.py.
         default_request = _AccountRequest(frozenset(StorageAction), demand.ungranted_paths)
         if demand.has_ungranted:
             keys_by_request[default_request] = []

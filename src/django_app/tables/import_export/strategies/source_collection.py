@@ -14,13 +14,15 @@ from utils.exception_handler import flatten_error_detail
 from utils.logger import logger
 
 from tables.clients.knowledge import ARTIFACT_TIMEOUT, KnowledgeClient
-from tables.exceptions import DocumentUploadException
+from tables.constants.knowledge_constants import GRAPHRAG_MAX_CHUNK_OVERLAP, MAX_CHUNK_OVERLAP
+from tables.exceptions import DocumentUploadException, InvalidChunkParametersException
 from tables.import_export.archive import ExportArchiveWriter, ImportArchive, invalid_archive
 from tables.import_export.constants import MAX_REUSE_CANDIDATES
 from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
 from tables.import_export.serializers.source_collection import (
     GraphRagIndexConfigExportSerializer,
+    IndexedChunkingSettingsImportSerializer,
     SourceCollectionExportSerializer,
 )
 from tables.import_export.strategies.base import EntityImportExportStrategy
@@ -38,10 +40,17 @@ from tables.models.knowledge_models import (
     SourceCollection,
 )
 from tables.models.knowledge_models.collection_models import is_bare_file_name
+from tables.serializers.knowledge_serializers import validate_collection_description
+from tables.serializers.naive_rag_serializers import ChunkingConfigSerializer
+from tables.services.knowledge_services.chunking_rules import clamp_released_chunk_overlap
 from tables.services.knowledge_services.document_management_service import (
     DocumentManagementService,
 )
-from tables.services.knowledge_services.naive_rag_service import NaiveRagService
+from tables.services.knowledge_services.graph_rag_service import GraphRagService
+from tables.services.knowledge_services.naive_rag_service import (
+    CHUNKING_SETTING_FIELDS,
+    NaiveRagService,
+)
 
 # Rows read or written per database round trip; a collection can hold hundreds of
 # thousands of chunks, so they are never all in memory at once.
@@ -64,13 +73,16 @@ _IMPORTED_CHUNK_FIELDS = (
     "overlap_end_index",
     "metadata",
 )
-_CONFIG_SETTING_FIELDS = ("chunk_strategy", "chunk_size", "chunk_overlap", "additional_params")
 _CONFIG_INDEXED_FIELDS = (
     "indexed_chunk_strategy",
     "indexed_chunk_size",
     "indexed_chunk_overlap",
     "indexed_additional_params",
 )
+# The outdated reasons an API edit of chunking settings records; an import that clamps
+# the overlap of an indexed config records the same.
+_DOCUMENT_CONFIG_CHANGED = ("document_config_changed", "Document config was changed.")
+_INDEX_CONFIG_CHANGED = ("index_config_changed", "Index config was changed.")
 # Graph document statuses that describe index data which travelled; any other value
 # in a file means nothing is indexed.
 _INDEXED_GRAPH_DOCUMENT_STATUSES = frozenset(
@@ -142,6 +154,63 @@ def _ensure_line_size(line: bytes, name: str) -> None:
 def _is_non_negative_int(value) -> bool:
     # bool is an int subclass; the columns this checks are positive integers.
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _valid_chunking_settings(
+    config_entry: dict, config: NaiveRagDocumentConfig
+) -> tuple[dict, bool]:
+    """Return the entry's chunking settings once they pass the rules an API edit passes.
+
+    The settings drive the next indexing run, so a value the API refuses (a huge chunk
+    size, an overlap that advances a few tokens per chunk) would multiply the chunks and
+    embedding calls of that run. An overlap an earlier release accepted is clamped to
+    half the size instead of refused (`clamp_released_chunk_overlap`).
+
+    Returns:
+        The settings to store, and whether the overlap was clamped.
+    """
+    document_id = config_entry["document"]
+    settings = ChunkingConfigSerializer(
+        data={
+            field: config_entry[field] for field in CHUNKING_SETTING_FIELDS if field in config_entry
+        }
+    )
+    if not settings.is_valid():
+        raise invalid_archive(
+            f"document {document_id} has an invalid chunking config: "
+            f"{flatten_error_detail(settings.errors)}"
+        )
+    values = settings.validated_data
+    overlap_in_file = values["chunk_overlap"]
+    values["chunk_overlap"] = clamp_released_chunk_overlap(
+        values["chunk_size"], overlap_in_file, max_overlap=MAX_CHUNK_OVERLAP
+    )
+    try:
+        NaiveRagService.validate_chunking_settings(**values, file_type=config.document.file_type)
+    except InvalidChunkParametersException as error:
+        raise invalid_archive(
+            f"document {document_id} has an invalid chunking config: {_chunk_error_reasons(error)}"
+        ) from error
+    return values, values["chunk_overlap"] != overlap_in_file
+
+
+def _chunk_error_reasons(error: InvalidChunkParametersException) -> str:
+    return "; ".join(f"{item['field']}: {item['reason']}" for item in error.errors)
+
+
+def _valid_indexed_settings(config_entry: dict) -> dict:
+    """Return the settings the travelled chunks were made with, checked for shape only.
+
+    They record history, so the current limits do not apply; but knowledge_new rebuilds
+    a chunking config from them, which a wrong type or an unknown strategy would break.
+    """
+    settings = IndexedChunkingSettingsImportSerializer(data=config_entry)
+    if not settings.is_valid():
+        raise invalid_archive(
+            f"document {config_entry['document']} has an invalid indexed chunking config: "
+            f"{flatten_error_detail(settings.errors)}"
+        )
+    return settings.validated_data
 
 
 class SourceCollectionStrategy(EntityImportExportStrategy):
@@ -392,9 +461,18 @@ class SourceCollectionStrategy(EntityImportExportStrategy):
         if created_graph_rag_ids is None:
             created_graph_rag_ids = []
 
+        if not isinstance(data["description"], str):
+            raise invalid_archive("the collection description is not text")
+        try:
+            description = validate_collection_description(data["description"])
+        except ValidationError as error:
+            raise invalid_archive(
+                f"the collection description is invalid: {flatten_error_detail(error.detail)}"
+            ) from error
+
         collection = SourceCollection.objects.create(
             collection_name=data["collection_name"],
-            description=data["description"],
+            description=description,
             collection_origin=data["collection_origin"],
             org_id=org_id,
             created_by=resolve_author(user),
@@ -505,13 +583,20 @@ class SourceCollectionStrategy(EntityImportExportStrategy):
                 continue
             if config.pk in filled:
                 raise invalid_archive(f"document {config_entry['document']} is configured twice")
-            for field in _CONFIG_SETTING_FIELDS:
-                setattr(config, field, config_entry[field])
+            settings, overlap_clamped = _valid_chunking_settings(config_entry, config)
+            for field, value in settings.items():
+                setattr(config, field, value)
             if config_entry["chunks_path"] is not None:
                 # Index data travelled: the config is indexed, whatever status the file says.
                 config.status = NaiveRagDocumentConfig.NaiveRagDocumentStatus.COMPLETED
-                for field in _CONFIG_INDEXED_FIELDS:
-                    setattr(config, field, config_entry[field])
+                for field, value in _valid_indexed_settings(config_entry).items():
+                    setattr(config, field, value)
+                if overlap_clamped:
+                    # The chunks were made with the overlap in the file, not the clamped
+                    # one; marked the way an API edit of the settings marks the config.
+                    config.status = NaiveRagDocumentConfig.NaiveRagDocumentStatus.OUTDATED
+                    config.add_outdated_reason(*_DOCUMENT_CONFIG_CHANGED)
+                    naive_rag.add_outdated_reason(*_DOCUMENT_CONFIG_CHANGED)
                 vector_length = self._create_chunks(
                     config, archive, config_entry["chunks_path"], vector_length
                 )
@@ -521,12 +606,17 @@ class SourceCollectionStrategy(EntityImportExportStrategy):
             filled[config.pk] = config
         NaiveRagDocumentConfig.objects.bulk_update(
             filled.values(),
-            fields=[*_CONFIG_SETTING_FIELDS, "status", *_CONFIG_INDEXED_FIELDS],
+            fields=[
+                *CHUNKING_SETTING_FIELDS,
+                "status",
+                "outdated_reasons",
+                *_CONFIG_INDEXED_FIELDS,
+            ],
             batch_size=_BATCH_SIZE,
         )
 
         naive_rag.update_rag_status()
-        naive_rag.save(update_fields=["rag_status"])
+        naive_rag.save(update_fields=["rag_status", "outdated_reasons"])
         id_mapper.map(NAIVE_RAG_KEY, entry["id"], naive_rag.naive_rag_id)
 
     @staticmethod
@@ -597,6 +687,7 @@ class SourceCollectionStrategy(EntityImportExportStrategy):
             source_collection=collection, rag_type=BaseRagType.RagType.GRAPH
         )
         index_config = None
+        overlap_clamped = False
         if entry["index_config"] is not None:
             # The serializer's fields are the whole whitelist; other keys are ignored.
             config = GraphRagIndexConfigExportSerializer(data=entry["index_config"])
@@ -605,7 +696,24 @@ class SourceCollectionStrategy(EntityImportExportStrategy):
                     f"graph RAG {entry['id']} has an invalid index config: "
                     f"{flatten_error_detail(config.errors)}"
                 )
-            index_config = GraphRagIndexConfig.objects.create(**config.validated_data)
+            index_config = GraphRagIndexConfig(**config.validated_data)
+            # The settings drive the next GraphRAG run, so they pass the rule an API edit
+            # passes, once an overlap an earlier release accepted is clamped to half the size.
+            overlap_in_file = index_config.chunk_overlap
+            index_config.chunk_overlap = clamp_released_chunk_overlap(
+                index_config.chunk_size, overlap_in_file, max_overlap=GRAPHRAG_MAX_CHUNK_OVERLAP
+            )
+            overlap_clamped = index_config.chunk_overlap != overlap_in_file
+            try:
+                GraphRagService.validate_chunk_params(
+                    index_config.chunk_size, index_config.chunk_overlap
+                )
+            except InvalidChunkParametersException as error:
+                raise invalid_archive(
+                    f"graph RAG {entry['id']} has an invalid index config: "
+                    f"{_chunk_error_reasons(error)}"
+                ) from error
+            index_config.save()
         graph_rag = GraphRag.objects.create(
             base_rag_type=base,
             embedder_id=id_mapper.get_or_none(EntityType.EMBEDDING_CONFIG, entry["embedder"]),
@@ -629,6 +737,11 @@ class SourceCollectionStrategy(EntityImportExportStrategy):
             status = document_entry["status"]
             if not has_index or status not in _INDEXED_GRAPH_DOCUMENT_STATUSES:
                 status = GraphRagDocument.Status.NEW
+            elif overlap_clamped and status == GraphRagDocument.Status.COMPLETED:
+                # The index was built with the overlap in the file, not the clamped one;
+                # marked the way an API edit of the index config marks the documents.
+                status = GraphRagDocument.Status.OUTDATED
+                graph_rag.add_outdated_reason(*_INDEX_CONFIG_CHANGED)
             links.append(
                 (
                     document_entry["id"],
@@ -645,7 +758,7 @@ class SourceCollectionStrategy(EntityImportExportStrategy):
         }
 
         graph_rag.update_rag_status()
-        graph_rag.save(update_fields=["rag_status"])
+        graph_rag.save(update_fields=["rag_status", "outdated_reasons"])
         id_mapper.map(GRAPH_RAG_KEY, entry["id"], graph_rag.graph_rag_id)
 
         if has_index:
