@@ -74,6 +74,11 @@ export class UserPreferencesService {
                 ...stored.voice,
                 ...pendingSections.voice,
             },
+            code: {
+                ...DEFAULT_USER_PREFERENCES.code,
+                ...stored.code,
+                ...pendingSections.code,
+            },
         };
     });
 

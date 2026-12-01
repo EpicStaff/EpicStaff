@@ -1,4 +1,5 @@
-import { NODE_COLORS, NodeType } from '@shared/models';
+import { DEFAULT_PYTHON_NODE_CODE } from '@shared/constants';
+import { CustomPythonCode, NODE_COLORS, NodeType } from '@shared/models';
 import { browserTimeZone } from '@shared/utils';
 
 import { AgentNodeData } from '../models/agent-node.model';
@@ -42,9 +43,9 @@ export const DEFAULT_NODE_DATA: Partial<Record<NodeType, () => unknown>> = {
         inline_surface: null,
         tasks: [],
     }),
-    [NodeType.PYTHON]: () => ({
+    [NodeType.PYTHON]: (): CustomPythonCode => ({
         name: 'Python Code Node',
-        code: 'def main():\n    return\n',
+        code: DEFAULT_PYTHON_NODE_CODE,
         entrypoint: 'main',
     }),
     [NodeType.TASK]: (): TaskNodeData => ({

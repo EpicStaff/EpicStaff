@@ -548,6 +548,20 @@ describe('PythonNodePanelComponent Input List and main() signature', () => {
             expect(panel.isDirty()).toBe(false);
         });
 
+        it('shows a new node with the rows of its starting parameters once each, and stays clean', () => {
+            const code = 'def main(payload, retries=3):\n    return payload\n';
+            // The input map the node factory gives a new node starting with this code.
+            open(code, { payload: 'variables.', retries: 'variables.' });
+
+            editCode(code);
+
+            expect(rows()).toEqual([
+                { key: 'payload', value: 'variables.' },
+                { key: 'retries', value: 'variables.' },
+            ]);
+            expect(panel.isDirty()).toBe(false);
+        });
+
         it('follows the signature only once the typing stops: a rename keeps the path, a new name gets a row', () => {
             open('def main(count: int = 1, *args):\n    return count\n', { count: 'variables.count' });
 

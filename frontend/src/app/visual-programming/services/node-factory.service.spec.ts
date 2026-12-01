@@ -2,25 +2,22 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { GetMeResponse, NodeType } from '@shared/models';
+import { CustomPythonCode, GetMeResponse, NodeType, UserPreferences } from '@shared/models';
 
 import { ProfileService } from '../../services/auth/profile.service';
 import { API_URL, memberOf, ORGANIZATION_A } from '../../services/auth/testing/current-user-fixtures';
 import { ConfigService } from '../../services/config';
 import { DEFAULT_NODE_DATA } from '../core/constants/default-node-data';
-import { NodeModel, ScheduleTriggerNodeModel } from '../core/models/node.model';
+import { NodeModel, PythonNodeModel, ScheduleTriggerNodeModel } from '../core/models/node.model';
 import { ScheduleTriggerNodeData } from '../core/models/schedule-trigger.model';
 import { FlowService } from './flow.service';
 import { FlowViewOverrideService } from './flow-view-override.service';
 import { NodeFactoryService } from './node-factory.service';
 
-/** Signs in a user whose default timezone for new schedules is `zone`; replaces the profile before anything reads it. */
-function signInWithDefaultTimezone(zone: string): void {
+/** Signs in a member of org A with its preferences changed by `preferences`; replaces the profile before anything reads it. */
+function signInWith(preferences: (current: UserPreferences) => UserPreferences): void {
     const user = memberOf(ORGANIZATION_A);
-    const signedIn: GetMeResponse = {
-        ...user,
-        preferences: { ...user.preferences, general: { ...user.preferences.general, default_timezone: zone } },
-    };
+    const signedIn: GetMeResponse = { ...user, preferences: preferences(user.preferences) };
     TestBed.resetTestingModule();
     TestBed.configureTestingModule({
         providers: [
@@ -30,6 +27,16 @@ function signInWithDefaultTimezone(zone: string): void {
             { provide: ProfileService, useValue: { currentUserSignal: signal(signedIn) } },
         ],
     });
+}
+
+/** Signs in a user whose default timezone for new schedules is `zone`. */
+function signInWithDefaultTimezone(zone: string): void {
+    signInWith((preferences) => ({ ...preferences, general: { ...preferences.general, default_timezone: zone } }));
+}
+
+/** Signs in a user whose own code for new Python nodes is `template`; `null` leaves it to the app's. */
+function signInWithPythonTemplate(template: string | null): void {
+    signInWith((preferences) => ({ ...preferences, code: { ...preferences.code, python_template: template } }));
 }
 
 /** Opens flow 5 with the signed-in user's own zone for its new schedule triggers. */
@@ -155,6 +162,57 @@ describe('NodeFactoryService', () => {
             expect(created.data.runMode).toBe('repeat');
             expect(created.data.isActive).toBe(true);
         });
+    });
+});
+
+describe('NodeFactoryService python code', () => {
+    const MY_TEMPLATE = 'import json\n\ndef main(payload):\n    return json.dumps(payload)\n';
+
+    function createPythonNode(overrides?: Partial<NodeModel>): PythonNodeModel {
+        return TestBed.inject(NodeFactoryService).createNode(NodeType.PYTHON, overrides) as PythonNodeModel;
+    }
+
+    it('new python node uses my template', () => {
+        signInWithPythonTemplate(MY_TEMPLATE);
+
+        const created = createPythonNode();
+
+        expect(created.data.code).toBe(MY_TEMPLATE);
+        expect(created.data.entrypoint).toBe('main');
+    });
+
+    it('new python node uses the app template when I have none', () => {
+        signInWithPythonTemplate(null);
+
+        const created = createPythonNode();
+
+        expect(created.data.code).toBe('def main():\n    return\n');
+        expect(created.data.entrypoint).toBe('main');
+        expect(created.input_map).toEqual({});
+    });
+
+    it('lists an Input List row for each parameter of my template', () => {
+        signInWithPythonTemplate('def main(payload, retries: int = 3, **kwargs):\n    return payload\n');
+
+        const created = createPythonNode();
+
+        expect(created.input_map).toEqual({ payload: 'variables.', retries: 'variables.' });
+    });
+
+    it('keeps the code and inputs of a node created from given data, whatever my template', () => {
+        signInWithPythonTemplate(MY_TEMPLATE);
+        const given: CustomPythonCode = {
+            name: 'Parse order',
+            code: 'def main(order):\n    return order\n',
+            entrypoint: 'main',
+        };
+
+        const withInputs = createPythonNode({ data: given, input_map: { order: 'variables.order' } });
+        const withoutInputs = createPythonNode({ data: given });
+
+        expect(withInputs.data.code).toBe('def main(order):\n    return order\n');
+        expect(withInputs.input_map).toEqual({ order: 'variables.order' });
+        expect(withoutInputs.input_map).toEqual({});
     });
 });
 

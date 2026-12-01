@@ -93,6 +93,16 @@ export interface VoiceDefaults {
     readonly stop_prompt: string | null;
 }
 
+/** What new Python nodes and new MCP tools start with. `null` means "use the app default". */
+export interface CodeDefaults {
+    /** The code a new Python node starts with; it calls the template's `main` function. */
+    readonly python_template: string | null;
+    /** Seconds a new MCP tool waits for the answer to a request. */
+    readonly mcp_timeout: number | null;
+    /** Seconds a new MCP tool waits for its server session to start. */
+    readonly mcp_init_timeout: number | null;
+}
+
 /** The effective preferences: the server's defaults merged with what the user stored. */
 export interface UserPreferences {
     readonly general: GeneralPreferences;
@@ -101,6 +111,7 @@ export interface UserPreferences {
     readonly agents: AgentDefaults;
     readonly knowledge: KnowledgeDefaults;
     readonly voice: VoiceDefaults;
+    readonly code: CodeDefaults;
 }
 
 export type PreferenceSection = keyof UserPreferences;
@@ -148,6 +159,11 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
         voice_by_provider: {},
         language: null,
         stop_prompt: null,
+    },
+    code: {
+        python_template: null,
+        mcp_timeout: null,
+        mcp_init_timeout: null,
     },
 };
 
