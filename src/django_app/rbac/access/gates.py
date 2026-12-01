@@ -1,7 +1,4 @@
-from functools import reduce
-
 from django.core.exceptions import ImproperlyConfigured
-from django.db.models import Model
 from rest_framework.exceptions import NotFound
 from rest_framework.permissions import SAFE_METHODS, BasePermission
 
@@ -145,9 +142,10 @@ class HasOrgPermission(BaseRbacPermission):
     def has_object_permission(self, request, view, obj) -> bool:
         """Require the request's action on the item `obj` is, or belongs to.
 
-        Only for a view that names an `entity_permission_kind`; any other view passes,
-        as it always did. A row served by `EntityPermissionQuerysetMixin` carries the
-        caller's actions, so checking it costs no query; any other object costs one.
+        Only for a view that names an `entity_permission_kind`, which is a view of
+        `EntityPermissionQuerysetMixin`; any other view passes, as it always did. An
+        item that mixin served carries the caller's actions, so checking it costs no
+        query; any other object costs one.
 
         Raises:
             NotFound: The caller cannot view the item.
@@ -159,7 +157,8 @@ class HasOrgPermission(BaseRbacPermission):
         if kind is None or required is None:
             return True
         resolver = EntityPermissionResolver.for_request(request)
-        item = self._item_of(kind, view, obj, resolver)
+        # The view knows which item an object it serves belongs to.
+        item = view._entity_permission_item_of(obj)
         held = resolver.mask_of(kind, item) if item is not None else 0
         if not held & Permission.READ:
             raise NotFound()
@@ -184,22 +183,6 @@ class HasOrgPermission(BaseRbacPermission):
     def _entity_permission_kind_of(view) -> EntityPermissionKind | None:
         kind_code = getattr(view, "entity_permission_kind", None)
         return None if kind_code is None else kind_for(kind_code)
-
-    @staticmethod
-    def _item_of(
-        kind: EntityPermissionKind, view, obj: Model, resolver: EntityPermissionResolver
-    ) -> Model | None:
-        """The item of the kind that decides access to `obj`; None when it is out of reach.
-
-        `obj` itself, or the item at the end of the view's `entity_permission_root_path`,
-        read once with the caller's actions on it.
-        """
-        if isinstance(obj, kind.model):
-            return obj
-        *steps_to_holder, item_field = view.entity_permission_root_path.split("__")
-        holder = reduce(getattr, steps_to_holder, obj)
-        item_id = getattr(holder, holder._meta.get_field(item_field).attname)
-        return resolver.with_actions(kind).filter(pk=item_id).first()
 
 
 class IsSystemApiKeyAuthenticated(BasePermission):

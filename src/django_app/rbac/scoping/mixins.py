@@ -93,14 +93,14 @@ class OrgScopedChildViewSetMixin(OrgScopedResolverMixin):
                 break
         if org_id != self.get_active_org_id():
             raise NotFound()
-        self._assert_entity_action_through_parent(parent)
+        self._assert_entity_action_through_parent(serializer, parent_field)
 
-    def _assert_entity_action_through_parent(self, parent) -> None:
+    def _assert_entity_action_through_parent(self, serializer, parent_field: str) -> None:
         """Hook for per-item permissions; nothing is required of the parent here.
 
         `EntityPermissionQuerysetMixin` requires the request's action on the item the
-        parent is, or belongs to: no `get_object()` runs for a row that does not exist
-        yet, or for the parent a row is moved to.
+        validated parent is, or belongs to: no `get_object()` runs for a row that does
+        not exist yet, or for the parent a row is moved to.
         """
 
 

@@ -14,14 +14,18 @@ from django.db import connection
 from django.db.models import F
 from django.test.utils import CaptureQueriesContext
 from rest_framework.exceptions import NotFound
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory, force_authenticate
+from rest_framework.viewsets import ReadOnlyModelViewSet
 
 from rbac.access.entity_permissions.errors import EntityPermissionDeniedError
+from rbac.access.gates import HasOrgPermission
 from rbac.models import OrganizationUser, Role, RoleFlowEntityPermission, RolePermission
 from rbac.models.enums import Permission, ResourceType
 from rbac.scoping.entity_permission_mixins import EntityPermissionQuerysetMixin
-from tables.models import Graph
+from rbac.scoping.mixins import OrgScopedChildViewSetMixin
+from tables.models import Graph, Session
 from tables.models.graph_models import GraphNote
 from tables.views.model_view_sets import GraphNoteViewSet, GraphViewSet
 from tests.custom_role_fixtures import *  # noqa: F401,F403
@@ -482,8 +486,8 @@ def test_list_reads_the_rules_inside_its_own_queries(support_client, support, ac
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("flow_count", [5, 50])
-def test_list_query_count_does_not_grow_with_items(
-    acme, member_of, org_client_as, client_as, admin_acme, flow_count
+def test_rules_add_no_query_to_the_flow_list(
+    acme, member_of, org_client_as, admin_acme, flow_count
 ):
     """A role with a rule on every flow lists them in as many queries as a role without rules.
 
@@ -652,7 +656,7 @@ def test_child_object_check_costs_one_query(call_notes, notes):
 @pytest.mark.django_db
 @pytest.mark.parametrize(
     ("flow_name", "expected_status"),
-    [("refund_bot", 201), ("order_status", 403), ("payroll", 404)],
+    [("refund_bot", 201), ("order_status", 403), ("payroll", 400)],
     ids=["edit-on-the-flow", "view-only-flow", "hidden-flow"],
 )
 def test_child_create_needs_edit_on_the_flow_it_goes_into(
@@ -678,3 +682,97 @@ def test_child_cannot_be_moved_into_a_flow_without_edit(call_notes, notes, flows
     assert response.data["denied_entities"][0]["id"] == flows.order_status.id
     notes.on_refund_bot.refresh_from_db()
     assert notes.on_refund_bot.graph_id == flows.refund_bot.id
+
+
+def refusal_of(response, parent_id):
+    """The status and body of a refusal, without the parent id the caller sent.
+
+    The message echoes that id back, so two refusals are the same answer when they
+    differ in nothing else.
+    """
+    message = response.data["message"].replace(f'"{parent_id}"', '"<parent id>"')
+    return response.status_code, {**response.data, "message": message}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("write", ["create", "move"])
+def test_child_under_a_hidden_flow_is_refused_like_a_missing_or_foreign_one(
+    call_notes, notes, flows, beta, write
+):
+    foreign_flow = Graph.objects.create(name="Beta flow", org=beta)
+
+    def write_under(parent_id):
+        if write == "create":
+            body = {"graph": parent_id, "content": "New note", "metadata": {}}
+            return call_notes("post", "create", body)
+        return call_notes("patch", "partial_update", {"graph": parent_id}, notes.on_refund_bot)
+
+    hidden = refusal_of(write_under(flows.payroll.id), flows.payroll.id)
+    missing = refusal_of(write_under(MISSING_ID), MISSING_ID)
+    foreign = refusal_of(write_under(foreign_flow.id), foreign_flow.id)
+
+    assert hidden == missing == foreign
+    assert hidden == (
+        400,
+        {
+            "status_code": 400,
+            "code": "invalid",
+            "message": 'graph: Invalid pk "<parent id>" - object does not exist.',
+        },
+    )
+    assert GraphNote.objects.filter(graph=flows.payroll).count() == 1
+    notes.on_refund_bot.refresh_from_db()
+    assert notes.on_refund_bot.graph_id == flows.refund_bot.id
+
+
+# ---- a row several steps away from its flow ----
+
+
+class SubSessionViewSet(
+    EntityPermissionQuerysetMixin, OrgScopedChildViewSetMixin, ReadOnlyModelViewSet
+):
+    """A two-step root path over real models: a run follows the flow of its parent run."""
+
+    permission_classes = [IsAuthenticated, HasOrgPermission]
+    rbac_resource_type = ResourceType.FLOWS
+    org_filter_path = "parent_session__graph__org_id"
+    entity_permission_kind = "flow"
+    entity_permission_root_path = "parent_session__graph"
+    queryset = Session.objects.all()
+
+
+def run_of(flow, parent_session=None):
+    return Session.objects.create(
+        graph=flow, parent_session=parent_session, status=Session.SessionStatus.RUN
+    )
+
+
+@pytest.fixture
+def sub_session_view(support_user, acme):
+    """`SubSessionViewSet` in the middle of a retrieve by the Support user."""
+    view = SubSessionViewSet()
+    view.request = Request(as_view_request(support_user, acme))
+    view.kwargs = {}
+    view.action = "retrieve"
+    return view
+
+
+@pytest.mark.django_db
+def test_row_two_steps_away_follows_its_flow(sub_session_view, flows):
+    viewable = run_of(None, parent_session=run_of(flows.order_status))
+    hidden = run_of(None, parent_session=run_of(flows.payroll))
+
+    sub_session_view.check_object_permissions(sub_session_view.request, viewable)
+    with pytest.raises(NotFound):
+        sub_session_view.check_object_permissions(sub_session_view.request, hidden)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "has_parent_run", [False, True], ids=["no-parent-run", "parent-run-without-a-flow"]
+)
+def test_row_with_an_empty_link_to_its_flow_answers_as_missing(sub_session_view, has_parent_run):
+    row = run_of(None, parent_session=run_of(None) if has_parent_run else None)
+
+    with pytest.raises(NotFound):
+        sub_session_view.check_object_permissions(sub_session_view.request, row)
