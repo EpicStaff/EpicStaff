@@ -620,15 +620,17 @@ name), `page`, `page_size`, and for a built-in role `org_id`.
 
 One folder of the file tree: the files and folders directly in
 `parent_path` (as storage holds it: no leading `/`, a folder ends with
-`/`; empty or left out for the root), folders first. Not paginated.
+`/`; empty or left out for the root), folders first. Not paginated; a folder that does not exist and one the
+caller cannot view both answer `200` with no rows.
 Each row has the fields above plus `path`, `item_type` (`file` /
 `folder`), `inherited_from` and `items_inside_differ`:
 
 - `source` `inherited` — the item has no own rule and takes the rule of
   the nearest folder above it that has one; `inherited_from` is that
   folder's path (else `null`).
-- `items_inside_differ` — a folder holds at least one item whose own
-  rule gives other actions than the folder has.
+- `items_inside_differ` — a folder holds at least one item the caller
+  can view whose own rule gives other actions than the folder has.
+  Rules on items hidden from the caller never set it.
 - `create` appears on folder rows only.
 
 **Auth (both):** READ on ROLES in the role's organization (or in

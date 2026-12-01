@@ -95,7 +95,7 @@ class _RoleAccessRows:
         if search:
             rows = rows.filter(**{f"{kind.name_field}__icontains": search})
         return rows.annotate(**{_ROLE_RULE: self._own_rule_of_role(kind)}).order_by(
-            kind.name_field, "pk"
+            Lower(kind.name_field), "pk"
         )
 
     def item_rows(self, kind: EntityPermissionKind, items: list[Model]) -> list[_RoleItemRow]:
@@ -118,7 +118,9 @@ class _RoleAccessRows:
     def file_rows(self, parent_path: str) -> list[_RoleFileRow]:
         """Return the files and folders directly in `parent_path`, folders first, then by name.
 
-        Three queries at most: the caller's file rules, the role's, and the rows.
+        Four queries at most: the caller's file rules, the role's, the rows, and which
+        items holding a rule of the role inside the folder the caller can view: a rule on
+        an item hidden from the caller changes no `items_inside_differ`.
 
         Args:
             parent_path: A folder as storage holds it; "" is the root.
@@ -134,7 +136,20 @@ class _RoleAccessRows:
         ).order_by(_FOLDERS_FIRST, Lower("name"), "pk")
         role_rules = _RoleFileRules(kind, self._role_with_rules)
         default_mask = self._role_access.default_mask(kind.resource_type)
-        return [self._file_row(kind, item, role_rules, default_mask) for item in items]
+        viewable_rule_paths = self._viewable_paths(
+            kind, role_rules.rule_paths_inside(self._org_id, folder.text)
+        )
+        return [
+            self._file_row(kind, item, role_rules, default_mask, viewable_rule_paths)
+            for item in items
+        ]
+
+    def _viewable_paths(self, kind: EntityPermissionKind, paths: list[str]) -> set[str]:
+        """Return the paths among `paths` whose items the caller can view; no query for none."""
+        if not paths:
+            return set()
+        stored = kind.model._default_manager.filter(org_id=self._org_id, path__in=paths)
+        return set(self._caller.accessible(kind, queryset=stored).values_list("path", flat=True))
 
     def _file_row(
         self,
@@ -142,6 +157,7 @@ class _RoleAccessRows:
         item: Model,
         role_rules: _RoleFileRules,
         default_mask: int,
+        viewable_rule_paths: set[str],
     ) -> _RoleFileRow:
         own_rule = role_rules.rule_at(self._org_id, item.path)
         folder_rule = (
@@ -160,7 +176,12 @@ class _RoleAccessRows:
             source=_file_source(own_rule, folder_rule),
             inherited_from=None if folder_rule is None else folder_rule.path,
             items_inside_differ=is_folder
-            and role_rules.differs_inside(self._org_id, item.path, default_mask=default_mask),
+            and role_rules.differs_inside(
+                self._org_id,
+                item.path,
+                default_mask=default_mask,
+                counted_paths=viewable_rule_paths,
+            ),
             editable_actions=self._editable(kind, item),
         )
 

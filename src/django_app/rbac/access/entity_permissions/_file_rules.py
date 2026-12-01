@@ -1,6 +1,6 @@
 """A role's own rules on files and folders, resolved through the folder tree."""
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass
 from functools import cached_property
 from typing import TYPE_CHECKING, NamedTuple
@@ -156,16 +156,30 @@ class _RoleFileRules:
                 return folder_rule
         return None
 
-    def differs_inside(self, org_id: int, folder_path: str, *, default_mask: int) -> bool:
+    def rule_paths_inside(self, org_id: int, folder_path: str) -> list[str]:
+        """Return the paths of the items below the folder that hold a rule of the role."""
+        folder = _StoredPath.of_folder(folder_path)
+        return [rule.path for rule in self._rules_inside(org_id, folder)]
+
+    def differs_inside(
+        self, org_id: int, folder_path: str, *, default_mask: int, counted_paths: Collection[str]
+    ) -> bool:
         """Return whether a rule below the folder gives an item other actions than the folder has.
 
-        Every rule of the role inside counts, on items the caller of this check may not
-        view too; what the folder passes on is compared within what each item can hold.
+        Only the rules on the items at `counted_paths` count: whoever asks may know of
+        those alone. What the folder passes on is compared within what each item can hold.
         """
         folder = _StoredPath.of_folder(folder_path)
         folder_mask = self.mask_for_path(org_id, folder.text, default_mask=default_mask)
         return any(
             rule.mask != self._mask_inside_from(folder_mask, onto_folder=rule.reaches_inside)
+            for rule in self._rules_inside(org_id, folder)
+            if rule.path in counted_paths
+        )
+
+    def _rules_inside(self, org_id: int, folder: _StoredPath) -> Iterator[_OwnRule]:
+        return (
+            rule
             for rule in self._rules.values()
             if rule.org_id == org_id
             and rule.path.startswith(folder.text)

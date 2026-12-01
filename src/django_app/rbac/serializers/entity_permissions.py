@@ -93,7 +93,10 @@ class RoleFileEntityPermissionRowSerializer(RoleEntityPermissionRowSerializer):
         help_text="The folder whose rule gives `actions`, when `source` is inherited.",
     )
     items_inside_differ = serializers.BooleanField(
-        help_text="A folder holds an item whose own rule gives other actions than the folder has."
+        help_text=(
+            "A folder holds an item the caller can view whose own rule gives other actions "
+            "than the folder has."
+        )
     )
 
 

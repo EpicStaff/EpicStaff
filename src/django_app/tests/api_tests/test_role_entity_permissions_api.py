@@ -336,18 +336,103 @@ def test_file_tree_reports_inherited_from(admin_client, support, acme):
 
 @pytest.mark.django_db
 def test_file_tree_marks_folders_whose_items_differ(admin_client, support, acme):
-    _same, _differ, _plain, odd, _top = store(
-        acme, "same/", "differ/", "same/a.csv", "differ/deep/b.csv", "top.csv"
+    _same, _differ, _equal, _plain, odd, even, _top = store(
+        acme, "same/", "differ/", "equal/", "same/a.csv", "differ/deep/b.csv", "equal/c.csv", "top.csv"
     )
     RoleFileEntityPermission.objects.create(role=support, storage_file=odd, permissions=READ | EXPORT)
+    # The same actions the folder passes on: an own rule, and still nothing differs.
+    RoleFileEntityPermission.objects.create(role=support, storage_file=even, permissions=READ)
 
     response = admin_client.get(files_url(support), {"parent_path": ""})
 
     assert response.status_code == status.HTTP_200_OK, response.content
     differ = {row["path"]: row["items_inside_differ"] for row in response.json()["results"]}
-    assert differ == {"differ/": True, "same/": False, "top.csv": False}
+    assert differ == {"differ/": True, "equal/": False, "same/": False, "top.csv": False}
     sources = {row["path"]: row["source"] for row in response.json()["results"]}
-    assert sources == {"differ/": "default_actions", "same/": "default_actions", "top.csv": "default_actions"}
+    assert set(sources.values()) == {"default_actions"}
+
+
+@pytest.mark.django_db
+def test_folder_marker_ignores_rules_on_items_the_caller_cannot_view(
+    limited_admin_client, limited_role, support, acme
+):
+    _differ, hidden = store(acme, "differ/", "differ/deep/b.csv")
+    RoleFileEntityPermission.objects.create(role=limited_role, storage_file=hidden, permissions=0)
+    RoleFileEntityPermission.objects.create(role=support, storage_file=hidden, permissions=READ | EXPORT)
+
+    response = limited_admin_client.get(files_url(support))
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert [(row["path"], row["items_inside_differ"]) for row in response.json()["results"]] == [
+        ("differ/", False)
+    ]
+
+
+@pytest.mark.django_db
+def test_file_tree_inherits_from_the_nearest_folder_rule(admin_client, support, acme):
+    outer, inner, _report = store(acme, "a/", "a/b/", "a/b/c.csv")
+    RoleFileEntityPermission.objects.create(role=support, storage_file=outer, permissions=READ | UPDATE)
+    RoleFileEntityPermission.objects.create(role=support, storage_file=inner, permissions=READ | DELETE)
+
+    response = admin_client.get(files_url(support), {"parent_path": "a/b/"})
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    [row] = response.json()["results"]
+    assert (row["source"], row["inherited_from"], row["actions"]) == (
+        "inherited",
+        "a/b/",
+        ["read", "delete"],
+    )
+
+
+@pytest.mark.django_db
+def test_file_tree_reads_a_folder_with_or_without_its_final_slash(admin_client, support, acme):
+    store(acme, "finance/", "finance/a.csv")
+
+    with_slash = admin_client.get(files_url(support), {"parent_path": "finance/"})
+    without_slash = admin_client.get(files_url(support), {"parent_path": "finance"})
+
+    assert with_slash.status_code == without_slash.status_code == status.HTTP_200_OK
+    assert [row["path"] for row in without_slash.json()["results"]] == ["finance/a.csv"]
+    assert without_slash.json() == with_slash.json()
+
+
+@pytest.mark.django_db
+def test_missing_and_hidden_folders_answer_alike(
+    limited_admin_client, limited_role, support, acme
+):
+    secret, _inside = store(acme, "secret/", "secret/plans.txt")
+    RoleFileEntityPermission.objects.create(role=limited_role, storage_file=secret, permissions=0)
+
+    missing = limited_admin_client.get(files_url(support), {"parent_path": "nothing-here/"})
+    hidden = limited_admin_client.get(files_url(support), {"parent_path": "secret/"})
+
+    assert missing.status_code == hidden.status_code == status.HTTP_200_OK
+    assert missing.json() == hidden.json() == {"results": []}
+
+
+@pytest.mark.django_db
+def test_superadmin_sees_every_item_and_may_give_every_action(client_as, superadmin, support, acme):
+    Graph.objects.create(name="Refund bot", org=acme)
+    store(acme, "finance/", "notes.txt")
+    client = client_as(superadmin)
+
+    flows = rows_by_name(client.get(items_url(support), {"entity_kind": "flow"}))
+    files = rows_by_name(client.get(files_url(support)))
+
+    assert flows["Refund bot"]["editable_actions"] == ["read", "update", "delete", "export", "use"]
+    assert files["finance"]["editable_actions"] == ["create", "read", "update", "delete", "export"]
+    assert files["notes.txt"]["editable_actions"] == ["read", "update", "delete", "export"]
+
+
+@pytest.mark.django_db
+def test_list_orders_by_name_ignoring_case(admin_client, support, acme):
+    for name in ("beta bot", "Alpha bot", "Gamma bot"):
+        Graph.objects.create(name=name, org=acme)
+
+    response = admin_client.get(items_url(support), {"entity_kind": "flow"})
+
+    assert [row["name"] for row in response.json()["results"]] == ["Alpha bot", "beta bot", "Gamma bot"]
 
 
 @pytest.mark.django_db
@@ -445,3 +530,28 @@ def test_listing_uses_one_query_per_page(limited_admin_client, limited_role, sup
     # The page itself and the paginator's count: the masks of both roles travel inside the page.
     assert len(reading_flows) == 2
     assert sum("COUNT(" in sql for sql in reading_flows) == 1
+
+
+@pytest.mark.django_db
+def test_file_tree_query_count_does_not_grow_with_the_folder(
+    limited_admin_client, limited_role, support, acme
+):
+    def add_files(numbers):
+        files = store(acme, "big/", *(f"big/file-{number:03}.txt" for number in numbers))[1:]
+        RoleFileEntityPermission.objects.bulk_create(
+            [RoleFileEntityPermission(role=support, storage_file=item, permissions=READ) for item in files[::2]]
+            + [RoleFileEntityPermission(role=limited_role, storage_file=item, permissions=READ) for item in files[1::2]]
+        )
+
+    def queries_to_list():
+        with CaptureQueriesContext(connection) as captured:
+            response = limited_admin_client.get(files_url(support))
+        assert response.status_code == status.HTTP_200_OK, response.content
+        return len(captured)
+
+    add_files(range(2))
+    for_two = queries_to_list()
+    add_files(range(2, 40))
+    for_forty = queries_to_list()
+
+    assert for_forty == for_two
