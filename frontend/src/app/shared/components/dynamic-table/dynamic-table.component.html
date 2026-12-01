@@ -236,7 +236,7 @@
                                                     [ngModel]="getCellValue(row._id, col.key)"
                                                     (ngModelChange)="onCellChange(row._id, col.key, $event)"
                                                     [ngModelOptions]="{ standalone: true }"
-                                                    [disabled]="!!isCellDisabled()?.(row, col.key)"
+                                                    [locked]="!!isCellDisabled()?.(row, col.key)"
                                                 />
                                             }
                                             @case ('checkbox') {

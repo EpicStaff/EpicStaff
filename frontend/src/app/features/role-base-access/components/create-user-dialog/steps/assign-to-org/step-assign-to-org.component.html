@@ -52,7 +52,7 @@
                 variant="boxed"
                 [items]="bulkRoleItems()"
                 [selectedValue]="bulkRoleId()"
-                [disabled]="disabled()"
+                [locked]="disabled()"
                 (changed)="onBulkRoleSelected($event)"
             />
             <app-search

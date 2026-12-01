@@ -122,7 +122,7 @@ export class SelectComponent implements ControlValueAccessor, AfterViewInit {
      * through it alone: a button takes no `aria-invalid`.
      */
     ariaDescribedby = input<string | null>(null);
-    disabled = input<boolean>(false);
+    locked = input<boolean>(false);
     hideTrigger = input<boolean>(false);
     panelClass = input<string | string[]>('');
     variant = input<SelectVariant>('default');
@@ -158,7 +158,7 @@ export class SelectComponent implements ControlValueAccessor, AfterViewInit {
     allowCustomValue = input<boolean>(false);
     /**
      * When true, renders the selected value as plain text instead of an interactive trigger.
-     * Semantically distinct from `disabled` (which shows a greyed-out clickable control).
+     * Semantically distinct from `locked` (which shows a greyed-out clickable control).
      * Use this for read-only permission views.
      */
     readonly = input<boolean>(false);
@@ -233,7 +233,7 @@ export class SelectComponent implements ControlValueAccessor, AfterViewInit {
         return labelId ? `${labelId} ${this.triggerId}` : null;
     });
     private controlDisabled = signal(false);
-    isDisabled = computed(() => this.disabled() || this.controlDisabled());
+    isDisabled = computed(() => this.controlDisabled() || this.locked());
 
     selectedItem = computed(() => {
         const value = this.selectedValue();
