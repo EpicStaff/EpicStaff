@@ -489,9 +489,10 @@ same org case-insensitively → `400 role_name_conflict`. `description`
 is optional, 1000 characters or fewer. `permissions` is a list of
 `{resource_type, actions}`; an action outside that resource's
 `applicable_actions` (from the catalog) fails validation; an entry
-that reduces to a zero bitmask is dropped rather than stored. Every
-action needs `read` next to it: `["update"]` alone is refused with a
-field error on `permissions`.
+with no actions stores nothing, unless it carries
+`auto_grant_new_entities: false`, which is stored without actions.
+Every action needs `read` next to it: `["update"]` alone is refused
+with a field error on `permissions`.
 
 An entry may also carry `auto_grant_new_entities` (boolean) and the
 body may carry `entity_permission_changes`; both are described under
@@ -528,10 +529,13 @@ no actions. The role's own rules on single items are not touched by
 
 - `auto_grant_new_entities` — whether the role's Default Actions apply
   to items other roles create. Optional; left out, the stored value
-  stays. Only resource types with per-item rules have it (not `files`).
-  Every `permissions` entry of a role response carries the stored
-  value, and a resource type with no actions is still listed while its
-  value is `false`.
+  stays. Only `flows`, `agents`, `tools`, `knowledge_sources` and
+  `secrets` have it; on any other resource type (`files`, `roles`, …)
+  the key is refused with a field error on `auto_grant_new_entities`,
+  whatever its value. A role response mirrors this: a `permissions`
+  entry carries the key only for those five types, so the entries of
+  a response can be sent back unchanged. A resource type with no
+  actions is still listed while its value is `false`.
 - `entity_permission_changes` — sets or removes the role's own rule on
   single items, and touches only the items it lists. `actions` is the
   whole rule: `[]` is a rule with no actions (the item is hidden from

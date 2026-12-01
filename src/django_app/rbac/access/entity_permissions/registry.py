@@ -136,3 +136,14 @@ def kind_for_model(model: type[Model]) -> EntityPermissionKind | None:
 def kinds_of(resource_type: str) -> tuple[EntityPermissionKind, ...]:
     """Return the kinds sharing a resource type; empty for a type without per-item rules."""
     return tuple(kind for kind in _KINDS if kind.resource_type == resource_type)
+
+
+# NOTE: private until its public name is approved; the role permission editor and the
+# role response both ask it, so they cannot disagree about which types have the setting.
+def _has_auto_grant(resource_type: str) -> bool:
+    """Return whether a role chooses, for this type, if its default actions apply to new items.
+
+    True when the type has per-item rules and every kind of it supports the choice.
+    """
+    kinds = kinds_of(resource_type)
+    return bool(kinds) and all(kind.supports_auto_grant for kind in kinds)

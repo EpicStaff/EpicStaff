@@ -11,7 +11,7 @@ from rbac.access.effective import EffectivePermissions
 from rbac.access.entity_permissions._editor_lines import _listed
 from rbac.access.entity_permissions.dependencies import ActionDependencies
 from rbac.access.entity_permissions.kinds import EntityPermissionKind
-from rbac.access.entity_permissions.registry import kinds_of
+from rbac.access.entity_permissions.registry import _has_auto_grant, kinds_of
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models import Role
 from rbac.validation.base import BaseRBACValidator, FieldError
@@ -162,12 +162,6 @@ class _AccessChangeValidator(BaseRBACValidator):
             return f"{_listed(not_holdable)} cannot be held on this item."
         lacking = kind.dependencies.violations(rule.mask, is_folder_rule=kind._is_folder(item))
         return _requires(kind.dependencies, lacking) if lacking else None
-
-
-def _has_auto_grant(resource_type: str) -> bool:
-    """Whether a role chooses, for this type, if its Default Actions apply to new items."""
-    kinds = kinds_of(resource_type)
-    return bool(kinds) and all(kind.supports_auto_grant for kind in kinds)
 
 
 def _requires(dependencies: ActionDependencies, lacking_action_codes: Sequence[str]) -> str:

@@ -25,7 +25,7 @@ from rbac.models import (
     RoleSecretEntityPermission,
 )
 from rbac.models.enums import Permission
-from tables.models import Graph, PythonCode, PythonCodeTool, Secret, StorageFile
+from tables.models import Graph, McpTool, PythonCode, PythonCodeTool, Secret, StorageFile
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tables.services.recycle_bin.restore_service import RestoreService
 from tables.services.storage_service.db_sync import StorageFileSync
@@ -34,6 +34,7 @@ from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 FLOW = kind_for("flow")
 AGENT = kind_for("agent")
 PYTHON_TOOL = kind_for("python_tool")
+MCP_TOOL = kind_for("mcp_tool")
 SECRET = kind_for("secret")
 FILE = kind_for("file")
 
@@ -46,6 +47,7 @@ READ, CREATE, UPDATE, DELETE, EXPORT, USE = (
     int(Permission.USE),
 )
 NOT_FOUND = "Not found."
+FLOW_RULES_TABLE = "rbac_role_flow_entity_permission"
 
 
 @pytest.fixture
@@ -464,14 +466,23 @@ def test_allowed_shrinks_after_a_reset(editor, support, refund_bot, any_actor):
 @pytest.mark.django_db
 def test_allowed_counts_the_rules_of_both_kinds_of_one_type(editor, support, acme, any_actor):
     python_tool = make_python_tool("refund lookup", org=acme)
+    mcp_tool = McpTool.objects.create(
+        name="refund search", org=acme, transport="https://example.com/mcp", tool_name="search"
+    )
 
     editor.apply(
         role=support,
-        changes=access({"tools": READ}, entity_rules=[rule(PYTHON_TOOL, python_tool, READ | EXPORT)]),
+        changes=access(
+            {"tools": READ},
+            entity_rules=[
+                rule(PYTHON_TOOL, python_tool, READ | EXPORT),
+                rule(MCP_TOOL, mcp_tool, READ | DELETE),
+            ],
+        ),
         actor=any_actor,
     )
 
-    assert default_row(support, "tools").allowed_permissions == 18
+    assert default_row(support, "tools").allowed_permissions == 26
 
 
 @pytest.mark.django_db
@@ -691,7 +702,7 @@ def test_refused_access_changes_leave_the_role_as_it_was(roles, admin_acme, acme
 
 @pytest.mark.django_db
 def test_update_role_query_count_is_bounded(roles, admin_acme, acme):
-    """Saving 200 rule changes costs no more queries than saving 2."""
+    """Saving 200 rule changes, half of them resets, costs no more queries than saving 4."""
     role = roles.create_role(
         actor=admin_acme,
         org_id=acme.id,
@@ -699,25 +710,37 @@ def test_update_role_query_count_is_bounded(roles, admin_acme, acme):
         description=None,
         permissions=[granted("flows", READ)],
     )
-    flows = Graph.objects.bulk_create([Graph(name=f"flow {number}", org=acme) for number in range(202)])
+    flows = Graph.objects.bulk_create([Graph(name=f"flow {number}", org=acme) for number in range(204)])
+    set_few, reset_few, set_many, reset_many = flows[:2], flows[2:4], flows[4:104], flows[104:]
+    RoleFlowEntityPermission.objects.bulk_create(
+        [
+            RoleFlowEntityPermission(role=role, graph=flow, permissions=READ)
+            for flow in [*reset_few, *reset_many]
+        ]
+    )
 
-    def queries_to_save_rules_on(some_flows):
+    def queries_to_save(to_set, to_reset):
+        rule_on = lambda flow, mask: {"entity_kind": "flow", "entity_id": flow.pk, "bitmask": mask}
         changes = {
             "entity_permission_changes": [
-                {"entity_kind": "flow", "entity_id": flow.pk, "bitmask": READ | UPDATE}
-                for flow in some_flows
+                *(rule_on(flow, READ | UPDATE) for flow in to_set),
+                *(rule_on(flow, None) for flow in to_reset),
             ]
         }
         with CaptureQueriesContext(connection) as captured:
             roles.update_role(actor=admin_acme, role_id=role.id, changes=changes)
-        return len(captured)
+        return [query["sql"] for query in captured]
 
-    for_two = queries_to_save_rules_on(flows[:2])
-    for_two_hundred = queries_to_save_rules_on(flows[2:])
+    for_four = queries_to_save(set_few, reset_few)
+    for_two_hundred = queries_to_save(set_many, reset_many)
 
-    assert len(rule_masks(FLOW, role)) == 202
+    assert rule_masks(FLOW, role) == {flow.pk: READ | UPDATE for flow in [*set_few, *set_many]}
     # The first save also stores the computed mask, which the second leaves as it is.
-    assert for_two_hundred <= for_two
+    assert len(for_two_hundred) <= len(for_four)
+    # The resets go in one statement that names the items itself: the rules are not read first.
+    deletes = [sql for sql in for_two_hundred if sql.startswith(f'DELETE FROM "{FLOW_RULES_TABLE}"')]
+    assert len(deletes) == 1
+    assert '"graph_id" IN' in deletes[0]
 
 
 # ---- what the editor reports ----
