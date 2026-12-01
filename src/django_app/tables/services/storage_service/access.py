@@ -75,8 +75,8 @@ class StorageAccess:
         self._appearance_by_path: dict[str, _Appearance] = {}
         self._pass_through_by_folder: dict[str, set[str]] = {}
 
-    # NOTE: private until its name is approved. There is no default: code that writes
-    # storage for nobody in particular (an agent run, a reconciler, a test) says so here.
+    # NOTE: there is no default access. Code that works on storage for nobody in
+    # particular (an agent run, a reconciler, a test) says so by asking for this one.
     @classmethod
     def _unrestricted(cls, org_id: int) -> "StorageAccess":
         """Return the access of code acting for the organization itself: every action, everywhere."""
@@ -138,7 +138,9 @@ class StorageAccess:
         ]
         raise EntityPermissionDeniedError(denied=named)
 
-    def clear_path(self, path: str, *, is_folder: bool, exact_name: bool = False) -> str:
+    def clear_path(
+        self, path: str, *, is_folder: bool, exact_name: bool = False, into: bool = False
+    ) -> str:
         """Return where an item written to `path` goes, around the items the caller does not know of.
 
         A write into a folder the caller does not know of must answer as if nothing were
@@ -150,7 +152,9 @@ class StorageAccess:
 
         A write into a folder the caller does not know of goes to the first "#N" folder
         next to it they can view and create in, if there is one, so that writes aimed at
-        one folder land together, as they would in a missing one.
+        one folder land together, as they would in a missing one. An item the write makes
+        always gets a fresh number: an existing one would refuse it where a missing name
+        takes it.
 
         Args:
             path: A path as a request names it, without a final "/".
@@ -158,6 +162,8 @@ class StorageAccess:
                 takes the name too.
             exact_name: The write needs the name free of a file and a folder alike, as a
                 rename does; otherwise a file is kept from its name only by a file.
+            into: `path` is the folder the write goes into (the destination of a move
+                or a copy, the target folder of an archive), not an item it makes.
         """
         names = path.rstrip("/").split("/")
         prefixes = ["/".join(names[:depth]) for depth in range(1, len(names) + 1)]
@@ -166,14 +172,16 @@ class StorageAccess:
         )
         for depth, prefix in enumerate(prefixes, start=1):
             # Every name above the item is a folder the write goes into.
-            as_folder = is_folder or depth < len(prefixes)
+            goes_into = into or depth < len(prefixes)
+            as_folder = is_folder or goes_into
             either_form = as_folder or (exact_name and depth == len(prefixes))
             taking = [prefix, f"{prefix}/"] if either_form else [prefix]
             if any(
                 stored_path in stored and not self.appearance(stored_path).shown
                 for stored_path in taking
             ):
-                return "/".join([self._free_name(prefix, as_folder=as_folder), *names[depth:]])
+                free_name = self._free_name(prefix, as_folder=as_folder, reuse=goes_into)
+                return "/".join([free_name, *names[depth:]])
         return path
 
     def holds(self, path: str, action: Permission) -> bool:
@@ -225,14 +233,14 @@ class StorageAccess:
         rows = self._resolver.with_actions(self._kind, StorageFile.objects.filter(path__in=paths))
         return set(rows.values_list("path", flat=True))
 
-    def _free_name(self, path: str, *, as_folder: bool) -> str:
+    def _free_name(self, path: str, *, as_folder: bool, reuse: bool) -> str:
         """Return the "#N" variant of `path` a write goes to instead.
 
-        A folder reuses the first "#N" folder the caller can view and create in; any
-        other write takes the first free number.
+        With `reuse`, for a folder the write goes into, the first "#N" folder the caller
+        can view and create in; otherwise, and when there is none, the first free number.
         """
         siblings = self._stored_paths_in(_folder_above(path))
-        if as_folder:
+        if reuse:
             reusable = self._first_numbered_folder_to_write_into(path, siblings)
             if reusable is not None:
                 return reusable

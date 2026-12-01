@@ -57,13 +57,13 @@ def check_target(org_id: int, target: str, access: StorageAccess) -> str:
     """
     target = access.clear_path(target, is_folder=False)
     access.require_create_in(target.rpartition("/")[0])
-    if target in check_no_file_above(org_id, target):
+    if replaces_a_file(org_id, target):
         authorize_overwrite(access, target)
     return target
 
 
-def check_no_file_above(org_id: int, target: str) -> set[str]:
-    """Refuse a target whose folder on the way is a file; return the files at the target.
+def replaces_a_file(org_id: int, target: str) -> bool:
+    """Return whether a file is stored at `target`, refusing a target with a file on the way.
 
     Raises:
         StoragePathIsFile: A folder on the way is a file (409).
@@ -77,7 +77,7 @@ def check_no_file_above(org_id: int, target: str) -> set[str]:
     )
     if existing_files.intersection(parents):
         raise StoragePathIsFile(target.rpartition("/")[0])
-    return existing_files & {target}
+    return target in existing_files
 
 
 def authorize_overwrite(access: StorageAccess, target: str) -> None:

@@ -421,6 +421,40 @@ def test_writes_into_one_hidden_folder_land_in_one_numbered_folder(hidden_items,
 
 
 @pytest.mark.django_db
+def test_a_write_skips_numbered_folders_the_caller_cannot_view_or_create_in(
+    member, backend, acme
+):
+    support, client = member(EVERY_FILE_ACTION)
+    put(backend, acme, HIDDEN_FILE, "payroll #2/x.csv", "payroll #3/y.csv")
+    give_rule(support, row(acme, "payroll/"), 0)
+    # One the caller may put things into but not view, and one they may view but not fill.
+    give_rule(support, row(acme, "payroll #2/"), CREATE)
+    give_rule(support, row(acme, "payroll #3/"), READ)
+
+    response = client.post(f"{STORAGE}/mkdir/", {"path": "payroll/a"}, format="json")
+
+    assert response.status_code == 201, response.content
+    assert response.json()["path"] == "payroll #4/a"
+    for guarded, only_child in (("payroll #2/", "payroll #2/x.csv"), ("payroll #3/", "payroll #3/y.csv")):
+        assert set(
+            StorageFile.objects.filter(org=acme, parent_path=guarded).values_list("path", flat=True)
+        ) == {only_child}
+
+
+@pytest.mark.django_db
+def test_a_folder_made_at_a_hidden_name_gets_a_fresh_number(member, backend, acme):
+    """A numbered folder that exists would refuse the mkdir, where a missing name takes it."""
+    support, client = member(EVERY_FILE_ACTION)
+    put(backend, acme, HIDDEN_FILE, "payroll #2/z.csv")
+    give_rule(support, row(acme, "payroll/"), 0)
+
+    response = client.post(f"{STORAGE}/mkdir/", {"path": "payroll"}, format="json")
+
+    assert response.status_code == 201, response.content
+    assert response.json() == {"path": "payroll #3", "created": True}
+
+
+@pytest.mark.django_db
 def test_zip_manifest_header_stays_within_2_kb_and_counts_every_skipped_file(
     member, backend, acme
 ):

@@ -37,10 +37,10 @@ from tables.services.storage_service.upload.guards import (
     within_time_limits,
 )
 from tables.services.storage_service.upload.target import (
-    check_no_file_above,
     check_target,
     clean_folder,
     join_storage_path,
+    replaces_a_file,
     target_path,
 )
 from tables.validators.file_upload_validator import FileValidator
@@ -92,11 +92,12 @@ async def upload_archive(
     if declared_size is not None and declared_size > cap:
         raise UploadTooLarge()
     # The archive becomes a new folder in the target folder, under a name no item takes.
-    path = await sync_to_async(access.clear_path)(clean_folder(path), is_folder=True)
+    path = await sync_to_async(access.clear_path)(clean_folder(path), is_folder=True, into=True)
     await sync_to_async(access.require_create_in)(path)
     target = join_storage_path(path, target.rpartition("/")[2])
-    # Whether it replaces a file is known once it turns out not to be an archive.
-    await sync_to_async(check_no_file_above)(org_id, target)
+    # Only the 409 for a file on the way is wanted here: whether the upload replaces a
+    # file matters once it turns out not to be an archive (`check_target` then).
+    await sync_to_async(replaces_a_file)(org_id, target)
     # No connection may be held through the wait for a slot.
     await sync_to_async(close_old_connections)()
     async with get_upload_admission().admit(org_id):

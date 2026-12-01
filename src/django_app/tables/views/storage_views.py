@@ -511,7 +511,7 @@ class StorageAPIView(OrgScopedResolverMixin, ViewSet):
                     not_found=ValidationError({"from": f"Source path does not exist: {from_path}"}),
                     with_contents=True,
                 )
-                to_path = self._access.clear_path(to_path, is_folder=True)
+                to_path = self._access.clear_path(to_path, is_folder=True, into=True)
                 self._access.require_create_in(to_path)
                 # Within one org a move adds no bytes, so it never purges.
                 self.manager.move(org_id, from_path, to_path, user=request.user)
@@ -549,7 +549,7 @@ class StorageAPIView(OrgScopedResolverMixin, ViewSet):
                     from_path,
                     not_found=ValidationError({"from": f"Source path does not exist: {from_path}"}),
                 )
-                to_path = self._access.clear_path(to_path, is_folder=True)
+                to_path = self._access.clear_path(to_path, is_folder=True, into=True)
                 self._access.require_create_in(to_path)
                 bin_access = StorageBinPurgeAccess.for_request(request, org_id)
                 # A folder is copied with what the caller may Export inside it.

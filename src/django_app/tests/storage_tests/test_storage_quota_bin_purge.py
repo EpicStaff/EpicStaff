@@ -421,12 +421,12 @@ class TestServiceWrites:
         quota(25)
 
         if purges:
-            _, purged = _write_file_row(org.id, "note.txt", 20, None, None, recycle_bin, bin_purge)
+            _, purged = _write_file_row(org.id, "note.txt", 20, StorageAccess._unrestricted(org.id), None, recycle_bin, bin_purge)
             assert purged == [PurgedBinEntry("old.txt", 10)]
             assert _binned_paths(org) == set()
         else:
             with pytest.raises(StorageQuotaExceeded):
-                _write_file_row(org.id, "note.txt", 20, None, None, recycle_bin, bin_purge)
+                _write_file_row(org.id, "note.txt", 20, StorageAccess._unrestricted(org.id), None, recycle_bin, bin_purge)
             assert _binned_paths(org) == {"old.txt"}
 
     @pytest.mark.parametrize(("bin_purge", "purges"), [(GRANT, True), (None, False)])
@@ -459,7 +459,7 @@ class TestUploadFailingAfterThePurge:
     ):
         _bin_file(manager, org, "old.txt", 10, days_ago=3)
         quota(25)
-        replaced, purged = _write_file_row(org.id, "note.txt", 20, None, None, recycle_bin, GRANT)
+        replaced, purged = _write_file_row(org.id, "note.txt", 20, StorageAccess._unrestricted(org.id), None, recycle_bin, GRANT)
 
         # The store never completed the upload: no object at the target.
         _undo_file_row(org.id, "note.txt", 20, replaced, backend, purged, GRANT)
@@ -474,7 +474,7 @@ class TestUploadFailingAfterThePurge:
         assert f"org {org.id}" in warnings[0]
 
     def test_an_undo_with_nothing_purged_does_not_warn(self, backend, recycle_bin, org, log_lines):
-        replaced, purged = _write_file_row(org.id, "note.txt", 20, None, None, recycle_bin, None)
+        replaced, purged = _write_file_row(org.id, "note.txt", 20, StorageAccess._unrestricted(org.id), None, recycle_bin, None)
 
         _undo_file_row(org.id, "note.txt", 20, replaced, backend, purged, None)
 
@@ -486,7 +486,7 @@ class TestUploadFailingAfterThePurge:
     ):
         _bin_file(manager, org, "old.txt", 10, days_ago=3)
         quota(25)
-        replaced, purged = _write_file_row(org.id, "note.txt", 20, None, None, recycle_bin, GRANT)
+        replaced, purged = _write_file_row(org.id, "note.txt", 20, StorageAccess._unrestricted(org.id), None, recycle_bin, GRANT)
         backend.put_bytes(storage_key(org.id, "note.txt"), b"y" * 20)
 
         _undo_file_row(org.id, "note.txt", 20, replaced, backend, purged, GRANT)
