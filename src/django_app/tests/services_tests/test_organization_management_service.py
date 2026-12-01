@@ -571,17 +571,14 @@ def test_org_report_survives_storage_being_unreachable(
 
 
 @pytest.mark.django_db
-def test_storage_purge_runs_after_a_real_delete(
-    actor,
-    populated_org,
-    _surviving_org,
-    _no_storage_calls,
-    django_capture_on_commit_callbacks,
+def test_storage_purge_runs_before_the_delete_commits(
+    actor, populated_org, _surviving_org, _no_storage_calls
 ):
-    with django_capture_on_commit_callbacks(execute=True):
-        OrganizationManagementService().delete_organization(
-            actor=actor, org_id=populated_org.pk, verification_phrase=f"delete-{populated_org.name}"
-        )
+    """No on-commit callback runs here, so the purge seen is the one inside the delete."""
+    OrganizationManagementService().delete_organization(
+        actor=actor, org_id=populated_org.pk, verification_phrase=f"delete-{populated_org.name}"
+    )
+
     _no_storage_calls.return_value.delete_prefix.assert_called_once_with("")
 
 
@@ -630,21 +627,116 @@ def test_storage_deprovision_failure_does_not_undo_the_delete(
 
 
 @pytest.mark.django_db
-def test_storage_failure_does_not_undo_the_delete(
-    actor,
-    populated_org,
-    _surviving_org,
-    _no_storage_calls,
-    django_capture_on_commit_callbacks,
+@pytest.mark.parametrize("failure", ["unreachable", "bad_credentials"])
+def test_a_storage_purge_failure_refuses_the_delete(
+    failure, actor, populated_org, _surviving_org, _no_storage_calls
 ):
-    _no_storage_calls.return_value.delete_prefix.side_effect = RuntimeError("minio down")
+    from tables.exceptions import OrganizationStoragePurgeError
+    from tables.models.label_models import Label
+    from tables.services.storage_service.base import StorageUnreachable
 
-    with django_capture_on_commit_callbacks(execute=True):
+    label = Label.objects.create(name="kept", org=populated_org)
+    if failure == "unreachable":
+        _no_storage_calls.return_value.delete_prefix.side_effect = StorageUnreachable("down")
+    else:
+        _no_storage_calls.side_effect = RuntimeError("bad credentials")
+
+    with pytest.raises(OrganizationStoragePurgeError):
         OrganizationManagementService().delete_organization(
             actor=actor, org_id=populated_org.pk, verification_phrase=f"delete-{populated_org.name}"
         )
 
-    assert not Organization.objects.filter(pk=populated_org.pk).exists()
+    assert Organization.objects.filter(pk=populated_org.pk).exists()
+    assert Label.objects.filter(pk=label.pk).exists()
+
+
+@pytest.mark.django_db
+def test_a_recording_that_cannot_be_deleted_refuses_the_delete(
+    mocker, actor, populated_org, _surviving_org, settings, tmp_path
+):
+    """Recording audio lives outside the organization's prefix, so it is purged on its own."""
+    from django.core.files.storage import default_storage
+    from django.core.files.uploadedfile import SimpleUploadedFile
+
+    from tables.exceptions import OrganizationStoragePurgeError
+    from tables.models.realtime_models import (
+        ConversationRecording,
+        OpenAIRealtimeConfig,
+        RealtimeAgentChat,
+    )
+
+    settings.MEDIA_ROOT = str(tmp_path)
+    openai_config = OpenAIRealtimeConfig.objects.create(org=populated_org, custom_name="kept")
+    chat = RealtimeAgentChat.objects.create(connection_key="k", openai_config=openai_config)
+    recording = ConversationRecording.objects.create(
+        rt_agent_chat=chat, recording_type=ConversationRecording.RecordingType.INBOUND
+    )
+    recording.file.save("clip.wav", SimpleUploadedFile("clip.wav", b"fake-audio"), save=True)
+    mocker.patch.object(default_storage, "delete", side_effect=PermissionError("read-only"))
+
+    with pytest.raises(OrganizationStoragePurgeError):
+        OrganizationManagementService().delete_organization(
+            actor=actor, org_id=populated_org.pk, verification_phrase=f"delete-{populated_org.name}"
+        )
+
+    assert Organization.objects.filter(pk=populated_org.pk).exists()
+    assert ConversationRecording.objects.filter(pk=recording.pk).exists()
+    assert RealtimeAgentChat.objects.filter(pk=chat.pk).exists()
+
+
+def _s3_backend_listing(mocker, prefix: str, keys: list[str]):
+    """A real S3StorageBackend whose S3 client is a mock that lists `keys` under `prefix`."""
+    from datetime import datetime, timezone
+    from unittest.mock import patch
+
+    from tables.services.storage_service.s3_backend import S3StorageBackend
+
+    with patch("tables.services.storage_service.s3_backend.boto3"):
+        backend = S3StorageBackend(
+            bucket_name="test",
+            access_key="k",
+            secret_key="s",
+            organization_prefix=prefix,
+            endpoint_url=None,
+            part_size=8,
+        )
+    backend.client = mocker.MagicMock()
+    paginator = mocker.MagicMock()
+    paginator.paginate.return_value = [
+        {
+            "Contents": [
+                {"Key": key, "Size": 10, "LastModified": datetime.now(timezone.utc)}
+                for key in keys
+            ]
+        }
+    ]
+    backend.client.get_paginator.return_value = paginator
+    return backend
+
+
+@pytest.mark.django_db
+def test_a_key_that_delete_objects_refuses_refuses_the_delete(
+    mocker, actor, populated_org, _surviving_org, _no_storage_calls
+):
+    """DeleteObjects answers 200 and lists the keys it could not delete; one such key keeps the organization."""
+    from tables.exceptions import OrganizationStoragePurgeError
+    from tables.models.label_models import Label
+
+    label = Label.objects.create(name="kept", org=populated_org)
+    prefix = f"org_{populated_org.pk}/"
+    backend = _s3_backend_listing(mocker, prefix, [f"{prefix}a.txt", f"{prefix}b.txt"])
+    backend.client.delete_objects.return_value = {
+        "Errors": [{"Key": f"{prefix}b.txt", "Code": "AccessDenied", "Message": "Access Denied"}]
+    }
+    _no_storage_calls.return_value = backend
+
+    with pytest.raises(OrganizationStoragePurgeError):
+        OrganizationManagementService().delete_organization(
+            actor=actor, org_id=populated_org.pk, verification_phrase=f"delete-{populated_org.name}"
+        )
+
+    assert Organization.objects.filter(pk=populated_org.pk).exists()
+    assert Label.objects.filter(pk=label.pk).exists()
 
 
 @pytest.mark.django_db
@@ -657,38 +749,12 @@ def test_storage_purge_does_not_short_circuit_on_a_folder_marker(
     django_capture_on_commit_callbacks,
 ):
     """A zero-byte `org_{id}/` marker must not divert the purge into a single-object delete."""
-    from datetime import datetime, timezone
-    from unittest.mock import patch
-
-    from tables.services.storage_service.s3_backend import S3StorageBackend
-
     prefix = f"org_{populated_org.pk}/"
-    with patch("tables.services.storage_service.s3_backend.boto3"):
-        backend = S3StorageBackend(
-            bucket_name="test",
-            access_key="k",
-            secret_key="s",
-            organization_prefix=prefix,
-            endpoint_url=None,
-            part_size=8,
-        )
-    backend.client = mocker.MagicMock()
+    backend = _s3_backend_listing(mocker, prefix, [prefix, f"{prefix}a.txt"])
     # head_object succeeding is exactly the case that used to swallow the purge.
     backend.client.head_object.return_value = {"ContentLength": 0}
-    paginator = mocker.MagicMock()
-    paginator.paginate.return_value = [
-        {
-            "Contents": [
-                {"Key": prefix, "Size": 0, "LastModified": datetime.now(timezone.utc)},
-                {
-                    "Key": f"{prefix}a.txt",
-                    "Size": 10,
-                    "LastModified": datetime.now(timezone.utc),
-                },
-            ]
-        }
-    ]
-    backend.client.get_paginator.return_value = paginator
+    # DeleteObjects answers with no "Errors" key when every key was deleted.
+    backend.client.delete_objects.return_value = {}
     _no_storage_calls.return_value = backend
 
     with django_capture_on_commit_callbacks(execute=True):

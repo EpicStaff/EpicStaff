@@ -16,10 +16,10 @@ from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from loguru import logger
 
-BEFORE = [("ai_models", "0006_own_org_custom_models")]
-CLEANED = [("ai_models", "0007_remove_settings_models_no_longer_accept")]
+BEFORE = [("ai_models", "0008_llmmodelfavorite")]
+CLEANED = [("ai_models", "0009_remove_settings_models_no_longer_accept")]
 CLEANUP_MIGRATION = importlib.import_module(
-    "ai_models.migrations.0007_remove_settings_models_no_longer_accept"
+    "ai_models.migrations.0009_remove_settings_models_no_longer_accept"
 )
 
 # Case -> (provider, model row name, organization's own custom row, stored, expected after).

@@ -182,7 +182,7 @@ def remove_settings_models_no_longer_accept(apps, schema_editor):
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("ai_models", "0006_own_org_custom_models"),
+        ("ai_models", "0008_llmmodelfavorite"),
     ]
 
     operations = [

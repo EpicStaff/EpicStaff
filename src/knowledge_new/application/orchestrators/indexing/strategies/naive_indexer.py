@@ -1,5 +1,6 @@
 from typing import cast
 
+from application.chunking_limits import check_chunking_limits
 from application.commands import RunIndex
 from application.orchestrators.indexing.base import AbstractIndexOrchestrator
 from application.ports import AbstractEmbedder
@@ -58,6 +59,10 @@ class NaiveIndexOrchestrator(AbstractIndexOrchestrator):
             await self._update_document(rag.id, document)
 
             try:
+                # Stored preview chunks skip the chunker, so the stored config is checked
+                # here too. Only the config is checked, not the chunks: a preview cut with
+                # other settings than the stored ones is not caught here.
+                check_chunking_limits(document.config)
                 if not document.preview_chunks or document.has_config_changed():
                     extractor = build_file_text_extractor(document.extension)
                     text = await extractor.extract(document.content)

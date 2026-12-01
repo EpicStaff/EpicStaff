@@ -8,7 +8,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('ai_models', '0007_remove_settings_models_no_longer_accept'),
+        ('ai_models', '0009_remove_settings_models_no_longer_accept'),
     ]
 
     operations = [
