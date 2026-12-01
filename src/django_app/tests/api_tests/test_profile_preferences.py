@@ -65,6 +65,12 @@ VOICE_DEFAULTS = {
     "stop_prompt": None,
 }
 
+CODE_DEFAULTS = {
+    "python_template": None,
+    "mcp_timeout": None,
+    "mcp_init_timeout": None,
+}
+
 
 def section_url(section: str) -> str:
     return f"/api/profile/preferences/{section}/"
@@ -104,6 +110,7 @@ def test_profile_returns_default_preferences(member_client):
     assert preferences["agents"] == AGENTS_DEFAULTS
     assert preferences["knowledge"] == KNOWLEDGE_DEFAULTS
     assert preferences["voice"] == VOICE_DEFAULTS
+    assert preferences["code"] == CODE_DEFAULTS
 
 
 @pytest.mark.django_db
@@ -864,3 +871,59 @@ def test_voice_by_provider_is_replaced_as_a_whole(member_client, member_only, bo
     member_only.refresh_from_db()
     assert member_only.preferences == {"voice": {"voice_by_provider": body, "language": "uk"}}
 
+
+# ---- The code section ----
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("key", "value", "accepted"),
+    [
+        ("python_template", "    # setup\ndef main():\n    return 1\n", True),
+        ("python_template", "x" * 20000, True),
+        ("python_template", "x" * 20001, False),
+        ("python_template", "   ", False),
+        ("python_template", None, True),
+        ("mcp_timeout", 1, True),
+        ("mcp_timeout", 0, False),
+        ("mcp_timeout", 1800, True),
+        ("mcp_timeout", 1801, False),
+        ("mcp_timeout", 1.5, False),
+        ("mcp_timeout", 10**400, False),
+        ("mcp_timeout", None, True),
+        ("mcp_init_timeout", 1, True),
+        ("mcp_init_timeout", 0, False),
+        ("mcp_init_timeout", 120, True),
+        ("mcp_init_timeout", 121, False),
+    ],
+    ids=[
+        "template-kept-as-written",
+        "template-at-max-length",
+        "template-over-max-length",
+        "template-whitespace",
+        "template-null",
+        "timeout-min",
+        "timeout-below-min",
+        "timeout-max",
+        "timeout-over-max",
+        "timeout-not-whole-seconds",
+        "timeout-too-large-for-a-float",
+        "timeout-null",
+        "init-timeout-min",
+        "init-timeout-below-min",
+        "init-timeout-max",
+        "init-timeout-over-max",
+    ],
+)
+def test_code_preference_values(member_client, member_only, key, value, accepted):
+    response = member_client.patch(section_url("code"), {key: value}, format="json")
+
+    member_only.refresh_from_db()
+    if accepted:
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()[key] == value
+        assert member_only.preferences == {"code": {key: value}}
+    else:
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json()["message"].startswith(f"{key}: ")
+        assert member_only.preferences == {}

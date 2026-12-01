@@ -18,6 +18,7 @@ from zoneinfo import available_timezones
 
 from agents.models import AgentDefinition
 from ai_models.models import EmbeddingConfig, LLMConfig
+from django.core.validators import MaxValueValidator, MinValueValidator
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 from tables.constants.knowledge_constants import (
@@ -33,6 +34,7 @@ from tables.constants.knowledge_constants import (
     SIMILARITY_THRESHOLD_MIN,
     UNIVERSAL_STRATEGIES,
 )
+from tables.models.mcp_models import McpTool
 from tables.models.realtime_models import RealtimeAgentDefinition, RealtimeProvider
 from tables.validators.finite_number_validator import validate_finite_number
 from tables.validators.language_code_validator import validate_iso_639_1_language
@@ -383,6 +385,52 @@ class VoicePreferencesSerializer(PreferenceSectionSerializer):
     )
 
 
+# The model's code field is unbounded; this caps what every profile response carries.
+_PYTHON_TEMPLATE_MAX_LENGTH = 20_000
+
+
+def _mcp_tool_limit(field_name: str, help_text: str) -> serializers.IntegerField:
+    """An optional whole number of seconds, checked like the MCP tool field it prefills."""
+    model_field = McpTool._meta.get_field(field_name)
+    return serializers.IntegerField(
+        allow_null=True,
+        default=None,
+        # Only the range: the model's finite-number check would overflow on a huge integer.
+        validators=[
+            validator
+            for validator in model_field.validators
+            if isinstance(validator, (MinValueValidator, MaxValueValidator))
+        ],
+        help_text=f"{help_text} Null uses the app default.",
+    )
+
+
+class CodePreferencesSerializer(PreferenceSectionSerializer):
+    """Values a new Python node and a new MCP tool open with. Null uses the app default.
+
+    The template is not checked to be valid Python. The MCP limits are those of the same
+    `McpTool` fields, narrowed to whole seconds.
+    """
+
+    python_template = serializers.CharField(
+        allow_null=True,
+        default=None,
+        max_length=_PYTHON_TEMPLATE_MAX_LENGTH,
+        # Code keeps its indentation and final newline exactly as written.
+        trim_whitespace=False,
+        help_text="Code a new Python node opens with. Null uses the app default.",
+    )
+    mcp_timeout = _mcp_tool_limit("timeout", "Request timeout of a new MCP tool, in seconds.")
+    mcp_init_timeout = _mcp_tool_limit(
+        "init_timeout", "Session initialization timeout of a new MCP tool, in seconds."
+    )
+
+    def validate_python_template(self, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise serializers.ValidationError("This field may not be blank.")
+        return value
+
+
 PREFERENCE_SECTIONS: dict[str, type[PreferenceSectionSerializer]] = {
     "general": GeneralPreferencesSerializer,
     "flow_editor": FlowEditorPreferencesSerializer,
@@ -390,4 +438,5 @@ PREFERENCE_SECTIONS: dict[str, type[PreferenceSectionSerializer]] = {
     "agents": AgentsPreferencesSerializer,
     "knowledge": KnowledgePreferencesSerializer,
     "voice": VoicePreferencesSerializer,
+    "code": CodePreferencesSerializer,
 }
