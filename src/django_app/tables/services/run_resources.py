@@ -128,6 +128,7 @@ RUN_REFERENCES: tuple[FollowField | FollowChildren, ...] = (
     FollowChildren("tables.KnowledgeNodeGraphRagDriftSearchConfig", "knowledge_node"),
     FollowField("tables.KeyValueNode", "key_value_table"),
     FollowField("tables.ClassificationDecisionTableNode", "default_llm_config"),
+    FollowField("tables.ClassificationDecisionTableNode", "fallback_llm_config"),
     FollowField("tables.ClassificationDecisionTableNode", "pre_python_code"),
     FollowField("tables.ClassificationDecisionTableNode", "post_python_code"),
     FollowChildren("tables.ClassificationDecisionTablePrompt", "cdt_node"),

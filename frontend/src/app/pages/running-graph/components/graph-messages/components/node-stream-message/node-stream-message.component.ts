@@ -7,13 +7,13 @@ import {
     MessageType,
     NodeStreamLlmFallbackData,
     NodeStreamLlmFallbackSkippedData,
-    NodeStreamLlmRef,
     NodeStreamTaskFinishData,
     NodeStreamToolCallData,
     NodeStreamToolResultData,
     TaskNodeStreamMessageData,
 } from '../../../../models/graph-session-message.model';
 import { RuntimeNodeLabelPipe } from '../../../../pipes/runtime-node-label.pipe';
+import { formatLlmFallback } from '../../helper_functions/llm-fallback';
 
 type NodeStreamMessageData = TaskNodeStreamMessageData | AgentNodeStreamMessageData;
 type NodeStreamType = MessageType.TASK_NODE_STREAM | MessageType.AGENT_NODE_STREAM;
@@ -35,14 +35,6 @@ interface NodeStreamTaskGroup {
     iterations: number | null;
     toolInvocations: number | null;
     tokenUsage: Record<string, number> | null;
-}
-
-function describeLlm({ config_name, model }: NodeStreamLlmRef): string {
-    return config_name ? `"${config_name}" (${model})` : model;
-}
-
-function formatLlmFallback({ primary, fallback, error_type }: NodeStreamLlmFallbackData): string {
-    return `Primary LLM ${describeLlm(primary)} failed with ${error_type}. Switched to fallback ${describeLlm(fallback)}.`;
 }
 
 // Icon/color per node type, matching the conventions already used by the sibling

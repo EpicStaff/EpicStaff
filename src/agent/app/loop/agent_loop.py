@@ -27,7 +27,6 @@ from loguru import logger
 from app.emitters.base import Emitter
 from app.exceptions import FallbackLLMFailedError, RunCancelled, SecretDecryptionError
 from app.llm.client import LLMChunk, LLMClient
-from app.llm.retry import FALLBACK_TRIGGERS
 from app.llm.router_pool import CONNECTION_KEY
 from app.logging_utils import format_exception_for_log, redact_messages, redact_value
 from app.loop.context import AgentContext
@@ -36,6 +35,7 @@ from app.secret_decryption import decrypt_header_markers
 from app.tools.registry import ToolRegistry
 from app.usage import TokenUsageAccumulator
 from shared.litellm_model_names import litellm_call_model, litellm_routed_provider
+from shared.llm_fallback_triggers import FALLBACK_TRIGGERS
 from shared.models.agent_service import LoopResult, StopReason, ToolResult
 from shared.models.ai_providers import LLMConfigData, LLMData
 from shared.untrusted_content import wrap_untrusted_tool_result
