@@ -4,7 +4,7 @@ from collections.abc import Iterable, Sequence
 
 from django.core.exceptions import ImproperlyConfigured
 from django.db.models import Model
-from rest_framework.exceptions import NotFound, ValidationError
+from rest_framework.exceptions import NotFound
 from rest_framework.relations import PrimaryKeyRelatedField
 
 from rbac.access.entity_permissions.registry import kind_for
@@ -25,7 +25,9 @@ class EntityPermissionQuerysetMixin:
     `entity_permission_root_path`: a row follows the item it belongs to. The first step
     of that path must be the parent field of the view's `org_filter_path` ("graph" for
     "graph__org_id"): a row created under a parent, or moved to one, is checked through
-    that parent. The serializer must name that parent by primary key. A child viewset
+    that parent. The serializer must name that parent by primary key: the parent field
+    then accepts only parents the caller may view, so a hidden parent is refused like a
+    missing one, and the parent's Edit is required before saving. A child viewset
     that breaks either rule raises `ImproperlyConfigured` where it is defined.
 
     An action that reaches rows without `get_object()` asks for the action itself: with
@@ -97,6 +99,31 @@ class EntityPermissionQuerysetMixin:
             **{f"{self.entity_permission_root_path}__in": self._viewable_items().values("pk")}
         )
 
+    def get_serializer(self, *args, **kwargs):
+        serializer = super().get_serializer(*args, **kwargs)
+        self._narrow_parent_field(serializer)
+        return serializer
+
+    def _narrow_parent_field(self, serializer) -> None:
+        """Let the parent field of a child view accept only parents of items the caller may View.
+
+        A parent the caller cannot view is then refused by the field itself, before any
+        validator or write check runs, in the field's own words for an id that does not
+        exist: the same key and message as a missing or foreign parent. Only narrows a
+        writable parent field; one subquery, run by the field's own lookup.
+        """
+        if self.entity_permission_root_path is None:
+            return
+        parent_field = self.org_filter_path.partition("__")[0]
+        fields = getattr(serializer, "child", serializer).fields
+        field = fields.get(parent_field)
+        if field is None or field.read_only or getattr(field, "queryset", None) is None:
+            return
+        # The parent is the first step of the root path; the item is at the path's end.
+        _, *further_steps = self.entity_permission_root_path.split("__")
+        item_lookup = "__".join([*further_steps, "in"]) if further_steps else "pk__in"
+        field.queryset = field.queryset.filter(**{item_lookup: self._viewable_items().values("pk")})
+
     def get_entity_permission_resolver(self) -> EntityPermissionResolver:
         """Return what the caller may do on single items of the active organization."""
         return EntityPermissionResolver.for_request(self.request)
@@ -157,8 +184,7 @@ class EntityPermissionQuerysetMixin:
         _, *further_steps = self.entity_permission_root_path.split("__")
         item = self._viewable_item_reached_from(parent, further_steps)
         if item is None:
-            # A parent the caller cannot view is refused in the words the parent field
-            # itself uses for an id that does not exist, so the two cannot be told apart.
-            does_not_exist = serializer.fields[parent_field].error_messages["does_not_exist"]
-            raise ValidationError({parent_field: [does_not_exist.format(pk_value=parent.pk)]})
+            # The parent field accepts only parents of viewable items
+            # (`_narrow_parent_field`), so this is a rule changed since validation.
+            raise NotFound()
         self.check_object_permissions(self.request, item)

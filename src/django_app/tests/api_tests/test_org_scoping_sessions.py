@@ -146,8 +146,8 @@ def test_graph_session_messages_only_active_org(member_client_a, org_a, org_b):
 
 @pytest.mark.django_db
 def test_bulk_delete_deleted_count_matches_rows_actually_removed(admin_client_a, org_a):
-    # Member role has flows CRU (no DELETE) -- bulk_delete requires DELETE,
-    # so use the Org Admin client here (see rbac_action_map on SessionViewSet).
+    # bulk_delete needs Edit on each session's flow (see rbac_action_map on
+    # SessionViewSet); the Org Admin client holds it on every flow.
     s1 = _make_session(org_a, "flow 1")
     s2 = _make_session(org_a, "flow 2")
 

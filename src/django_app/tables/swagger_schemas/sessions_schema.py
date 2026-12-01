@@ -539,7 +539,8 @@ SESSION_BULK_DELETE_POST = {
     "description": (
         "Deletes the requested sessions that belong to the active organization in a single atomic transaction. "
         "`ids` echoes the requested IDs verbatim, while `deleted` counts the requested IDs that were deleted — "
-        "IDs that don't exist or belong to another organization are silently skipped, so `deleted` may be less than `len(ids)`. "
+        "IDs that don't exist, belong to another organization or belong to a flow the caller cannot view are silently skipped, so `deleted` may be less than `len(ids)`. "
+        "Deleting a session edits its flow: when the caller can view a requested session's flow but lacks `update` on it, nothing is deleted (403). "
         "Sub-sessions of a deleted session are deleted with it; they count toward `deleted` only when their own ID was requested."
     ),
     "request": BulkIdsSerializer,
@@ -584,6 +585,14 @@ SESSION_BULK_DELETE_POST = {
             ],
         ),
         401: UNAUTHORIZED_401_RESPONSE,
+        403: OpenApiResponse(
+            response=OpenApiTypes.STR,
+            description=(
+                "The caller lacks `update` on the `flows` resource type in the active org, or can view "
+                "the flow of a requested session but lacks `update` on it. In the second case nothing is "
+                "deleted and the body names every such flow in `denied_entities`."
+            ),
+        ),
     },
 }
 

@@ -7,15 +7,18 @@ reading needs View on the flow, any write Edit, and a child of a hidden flow ans
 exactly like a missing one.
 """
 
+import re
+import uuid
 from types import SimpleNamespace
 
 import pytest
+from django.utils import timezone
 
 from rbac.access.entity_permissions.errors import EntityPermissionDeniedError
 from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
 from tables.exceptions import GraphNotFoundError, SessionNotFoundError
-from tables.models import Graph, PythonCode, Session, WebhookTrigger
+from tables.models import Graph, PythonCode, Secret, Session, WebhookTrigger
 from tables.models.flow_assistant_models import FlowAssistant, FlowAssistantConversation
 from tables.models.graph_models import (
     AgentNode,
@@ -27,6 +30,7 @@ from tables.models.graph_models import (
     EndNode,
     FileExtractorNode,
     GraphNote,
+    GraphSessionMessage,
     GraphVersion,
     KnowledgeNode,
     PythonNode,
@@ -102,6 +106,22 @@ NODE_ROUTES = {
 }
 
 
+def _session_message(flow):
+    session = Session.objects.create(graph=flow, status=Session.SessionStatus.END)
+    return GraphSessionMessage.objects.create(
+        session=session, created_at=timezone.now(), message_data={}, uuid=uuid.uuid4()
+    )
+
+
+# The node routes and the other rows that follow a flow, for the hidden-is-missing check.
+CHILD_ROUTES = {
+    **NODE_ROUTES,
+    "graph-session-messages": _session_message,
+    "graph-versions": lambda flow: GraphVersion.objects.create(graph=flow, name="v1", snapshot={}),
+    "sessions": lambda flow: Session.objects.create(graph=flow, status=Session.SessionStatus.END),
+}
+
+
 @pytest.fixture
 def flows(acme):
     return SimpleNamespace(
@@ -134,16 +154,17 @@ def denied_update_of(flow):
 
 def without_id(response, sent_id):
     """Status and body of a refusal, without the id the caller sent and the body echoes."""
-    return response.status_code, response.content.decode().replace(str(sent_id), "<id>")
+    return response.status_code, re.sub(rf"\b{sent_id}\b", "<id>", response.content.decode())
 
 
 # ---- nodes ----
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("route", NODE_ROUTES)
+@pytest.mark.parametrize("route", CHILD_ROUTES)
 def test_node_of_a_hidden_flow_is_404_on_every_node_endpoint(support_client, flows, route):
-    hidden_node = NODE_ROUTES[route](flows.payroll)
+    hidden_node = CHILD_ROUTES[route](flows.payroll)
+    visible_node = CHILD_ROUTES[route](flows.order_status)
 
     hidden = support_client.get(f"/api/{route}/{hidden_node.pk}/")
     missing = support_client.get(f"/api/{route}/{MISSING_ID}/")
@@ -152,18 +173,35 @@ def test_node_of_a_hidden_flow_is_404_on_every_node_endpoint(support_client, flo
     assert hidden.status_code == 404, hidden.content
     assert hidden.json() == missing.json()
     assert listed.status_code == 200, listed.content
-    assert hidden_node.pk not in {row["id"] for row in listed.json()["results"]}
+    listed_ids = {row["id"] for row in listed.json()["results"]}
+    assert visible_node.pk in listed_ids
+    assert hidden_node.pk not in listed_ids
 
 
-def _node_create(route, flow):
-    """The route, body and stored rows of creating one node of `route` in `flow`."""
+def _node_create(route, flow, secret_id=None):
+    """The body and stored rows of creating one node of `route` in `flow`; None is a missing flow."""
     if route == "agentnodetasks":
-        agent_node = AgentNode.objects.create(graph=flow, node_name="agent")
-        body = {"agent_node": agent_node.id, "name": "task", "order": 0}
+        agent_node = flow and AgentNode.objects.create(graph=flow, node_name="agent")
+        body = {"agent_node": agent_node.id if agent_node else MISSING_ID, "name": "task", "order": 0}
         return body, AgentNodeTask.objects.filter(agent_node=agent_node)
     bodies = {
+        # A node reference outside the flow: the serializer refuses it only once the
+        # flow itself is accepted.
+        "edges": ({"start_node_id": 1, "end_node_id": 2, "metadata": {}}, Edge),
         "pythonnodes": (
             {"node_name": "code", "python_code": {"code": "def main(): ...", "entrypoint": "main"}},
+            PythonNode,
+        ),
+        # Behind the secret Use check, which would refuse this code before the parent.
+        "pythonnodes+secret": (
+            {
+                "node_name": "code",
+                "python_code": {
+                    "code": "def main(): ...",
+                    "entrypoint": "main",
+                    "secret_ids": [secret_id],
+                },
+            },
             PythonNode,
         ),
         "decision-table-node": ({"node_name": "decide", "condition_groups": []}, DecisionTableNode),
@@ -173,7 +211,7 @@ def _node_create(route, flow):
         ),
     }
     body, model = bodies[route]
-    return {**body, "graph": flow.id}, model.objects.filter(graph=flow)
+    return {**body, "graph": flow.id if flow else MISSING_ID}, model.objects.filter(graph=flow)
 
 
 # Each saves through its own path: the mixin's create, a create() of its own, a service,
@@ -203,23 +241,27 @@ def test_creating_a_node_in_a_view_only_flow_is_403(support_client, flows, route
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("route", CREATE_ROUTES)
+@pytest.mark.parametrize("route", [*CREATE_ROUTES, "edges", "pythonnodes+secret"])
 def test_creating_a_node_in_a_hidden_flow_fails_like_a_foreign_flow(
-    support_client, flows, beta, route
+    support_client, flows, acme, beta, route
 ):
     foreign_flow = Graph.objects.create(name="Beta flow", org=beta)
-    hidden_body, hidden_stored = _node_create(route, flows.payroll)
-    foreign_body, _ = _node_create(route, foreign_flow)
+    # The role holds no Use on secrets.
+    secret = Secret.objects.create(name="API_TOKEN", value="ciphertext", org=acme)
     parent_field = "agent_node" if route == "agentnodetasks" else "graph"
+    url = f"/api/{route.split('+')[0]}/"
 
-    hidden = support_client.post(f"/api/{route}/", hidden_body, format="json")
-    foreign = support_client.post(f"/api/{route}/", foreign_body, format="json")
+    def refusal_under(flow):
+        body, stored = _node_create(route, flow, secret_id=secret.id)
+        response = support_client.post(url, body, format="json")
+        assert not stored.exists()
+        return without_id(response, body[parent_field])
 
-    assert hidden.status_code == 400, hidden.content
-    assert without_id(hidden, hidden_body[parent_field]) == without_id(
-        foreign, foreign_body[parent_field]
-    )
-    assert not hidden_stored.exists()
+    hidden = refusal_under(flows.payroll)
+
+    assert hidden[0] == 400, hidden
+    assert parent_field in hidden[1]
+    assert hidden == refusal_under(foreign_flow) == refusal_under(None)
 
 
 # ---- running, stopping and following a run ----
@@ -266,6 +308,34 @@ def test_collab_websocket_refuses_a_hidden_flow(support_user, flows):
 
     with pytest.raises(GraphNotFoundError):
         assert_graph_readable(support_user, flows.payroll.id, api_key_org_id=None)
+
+
+@pytest.mark.django_db
+def test_session_bulk_delete_with_a_view_only_flow_deletes_nothing(support_client, flows):
+    editable_run = Session.objects.create(graph=flows.refund_bot, status=Session.SessionStatus.END)
+    view_only_run = Session.objects.create(
+        graph=flows.order_status, status=Session.SessionStatus.END
+    )
+
+    response = support_client.post(
+        "/api/sessions/bulk_delete/", {"ids": [editable_run.id, view_only_run.id]}, format="json"
+    )
+
+    assert response.status_code == 403, response.content
+    assert response.json()["denied_entities"] == denied_update_of(flows.order_status)
+    assert Session.objects.filter(id__in=[editable_run.id, view_only_run.id]).count() == 2
+
+
+@pytest.mark.django_db
+def test_run_python_code_of_a_view_only_flow_is_403(support_client, flows):
+    node = NODE_ROUTES["pythonnodes"](flows.order_status)
+
+    response = support_client.post(
+        "/api/run-python-code/", {"python_code_id": node.python_code_id}, format="json"
+    )
+
+    assert response.status_code == 403, response.content
+    assert response.json()["denied_entities"] == denied_update_of(flows.order_status)
 
 
 # ---- flow assistant ----

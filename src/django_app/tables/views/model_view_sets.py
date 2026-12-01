@@ -2229,7 +2229,7 @@ class ClassificationDecisionTableNodeModelViewSet(
     @transaction.atomic
     def create(self, request, *args, **kwargs):
         node, _ = self._node_service.create_or_update(
-            data=request.data, request=request, check_parent=self._assert_parent_in_active_org
+            data=request.data, request=request, **self._parent_checks()
         )
         return Response(self.get_serializer(node).data, status=status.HTTP_201_CREATED)
 
@@ -2242,9 +2242,18 @@ class ClassificationDecisionTableNodeModelViewSet(
             instance=instance,
             partial=partial,
             request=request,
-            check_parent=self._assert_parent_in_active_org,
+            **self._parent_checks(),
         )
         return Response(self.get_serializer(node).data, status=status.HTTP_200_OK)
+
+    def _parent_checks(self) -> dict:
+        """The service builds its own serializer, so it is handed the view's parent checks:
+        a flow the caller cannot view fails at the `graph` field like a missing one, and
+        the flow the node goes into needs Edit."""
+        return {
+            "narrow_parent": self._narrow_parent_field,
+            "check_parent": self._assert_parent_in_active_org,
+        }
 
     @extend_schema(
         request=CdtExplainRequestSerializer,

@@ -36,11 +36,14 @@ class ClassificationDecisionTableNodeService:
         partial: bool = False,
         *,
         request=None,
+        narrow_parent: Callable[[ClassificationDecisionTableNodeSerializer], None] | None = None,
         check_parent: Callable[[ClassificationDecisionTableNodeSerializer], None] | None = None,
     ) -> tuple[ClassificationDecisionTableNode, list | None]:
         """Create or update a node with its children.
 
         Args:
+            narrow_parent: Given the node serializer before it validates; narrows the
+                flows its `graph` field accepts, so a refused flow fails at the field.
             check_parent: Asked with the validated node serializer before anything is
                 written; raises to refuse the flow the node goes into or moves to.
         """
@@ -58,6 +61,8 @@ class ClassificationDecisionTableNodeService:
         serializer = ClassificationDecisionTableNodeSerializer(
             instance, data=data, partial=partial, context=context
         )
+        if narrow_parent is not None:
+            narrow_parent(serializer)
         serializer.is_valid(raise_exception=True)
         if check_parent is not None:
             check_parent(serializer)

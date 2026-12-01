@@ -116,7 +116,11 @@ from tables.services.session_access import (
 from tables.services.session_export_selection import select_sessions_to_export
 from tables.services.session_manager_service import SessionManagerService
 from tables.services.transfer_jobs.export_definitions import export_definition
-from tables.services.trigger_nodes import trigger_node_owns_python_code
+from tables.services.trigger_nodes import (
+    _PYTHON_CODE_HOLDER_FLOW_PATHS,
+    _flow_ids_holding_python_code,
+    trigger_node_owns_python_code,
+)
 from tables.services.trigger_spec import TriggerSpec
 from tables.services.trigger_test_run.registry import TEST_RUN_STRATEGIES
 from tables.services.trigger_test_run.service import SessionTestRunService
@@ -660,19 +664,20 @@ class RunPythonCodeAPIView(APIView):
             self._python_code_visible_q(org_id), pk=python_code.pk
         ).exists():
             raise not_found
-        # Code a node holds needs Edit on that node's flow; code of a flow the caller
-        # cannot view is answered like code that does not exist. A tool's code has no flow.
-        holding_flow_ids = self._flow_ids_holding(python_code.pk)
-        self._assert_on_flows(
-            request.user, org_id, holding_flow_ids, Permission.UPDATE, not_found=not_found
-        )
-        # After the visibility checks, so the USE gate only ever speaks about code the
-        # caller can already see.
+        # Code a node holds needs Edit on that node's flow, and code a trigger node holds
+        # also Run, asked in one check; code of a flow the caller cannot view is answered
+        # like code that does not exist, before anything about Run. A tool's code has no
+        # flow. Run held on the flow implies it on the type, so no type gate is asked.
+        required = Permission.UPDATE
         if trigger_node_owns_python_code(python_code.pk, org_id):
-            self._assert_flows_permission(request.user, org_id, Permission.USE)
-            self._assert_on_flows(
-                request.user, org_id, holding_flow_ids, Permission.USE, not_found=not_found
-            )
+            required |= Permission.USE
+        self._assert_on_flows(
+            request.user,
+            org_id,
+            _flow_ids_holding_python_code(python_code.pk),
+            required,
+            not_found=not_found,
+        )
 
         execution_id = run_python_code_service.run_code(
             python_code_id=python_code.id,
@@ -696,27 +701,14 @@ class RunPythonCodeAPIView(APIView):
             kind_for("flow"), flow_ids, action, not_found=not_found
         )
 
-    # How a PythonCode reaches the flow of each node that can hold it.
-    _FLOW_OF_HOLDING_NODE = (
-        "pythonnode__graph",
-        "webhooktriggernode__graph",
-        "cdt_pre_nodes__graph",
-        "cdt_post_nodes__graph",
-    )
-
-    @classmethod
-    def _flow_ids_holding(cls, python_code_id: int) -> set[int]:
-        rows = PythonCode.objects.filter(pk=python_code_id).values_list(*cls._FLOW_OF_HOLDING_NODE)
-        return {flow_id for row in rows for flow_id in row if flow_id is not None}
-
-    @classmethod
-    def _python_code_visible_q(cls, org_id: int) -> Q:
+    @staticmethod
+    def _python_code_visible_q(org_id: int) -> Q:
         """A PythonCode is visible to an org if it is referenced by an org-owned
         tool (built-in tools are global) or by a node in one of the org's
         graphs. Used to scope run-python-code so a caller cannot execute another
         org's stored code by id."""
         visible = Q(pythoncodetool__built_in=True) | Q(pythoncodetool__org_id=org_id)
-        for flow_path in cls._FLOW_OF_HOLDING_NODE:
+        for flow_path in _PYTHON_CODE_HOLDER_FLOW_PATHS:
             visible |= Q(**{f"{flow_path}__org_id": org_id})
         return visible
 

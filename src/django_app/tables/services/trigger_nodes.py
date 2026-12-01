@@ -213,6 +213,22 @@ _TRIGGER_NODE_PYTHON_CODE_FIELDS: tuple[tuple[type, str], ...] = tuple(
 )
 
 
+# NOTE: private until a public name is approved; run-python-code reads both.
+# How a PythonCode reaches the flow of each node type that can hold one.
+_PYTHON_CODE_HOLDER_FLOW_PATHS: tuple[str, ...] = (
+    "pythonnode__graph",
+    "webhooktriggernode__graph",
+    "cdt_pre_nodes__graph",
+    "cdt_post_nodes__graph",
+)
+
+
+def _flow_ids_holding_python_code(python_code_id: int) -> set[int]:
+    """Return the ids of the flows whose nodes hold this PythonCode, in one query."""
+    rows = PythonCode.objects.filter(pk=python_code_id).values_list(*_PYTHON_CODE_HOLDER_FLOW_PATHS)
+    return {flow_id for row in rows for flow_id in row if flow_id is not None}
+
+
 def trigger_node_owns_python_code(python_code_id: int, org_id: int) -> bool:
     """Return whether a live trigger node in `org_id` holds this PythonCode.
 
