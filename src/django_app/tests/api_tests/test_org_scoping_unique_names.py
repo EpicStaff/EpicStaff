@@ -140,6 +140,10 @@ def test_a_built_in_tool_cannot_be_deleted(client_a):
 
     resp = client_a.delete(f"/api/python-code-tool/{built_in.id}/")
 
-    assert resp.status_code == 400
+    # No role holds Delete on a shared built-in tool, so the per-item check refuses it.
+    assert resp.status_code == 403, resp.data
+    assert resp.json()["denied_entities"] == [
+        {"entity_type": "python_tool", "id": built_in.id, "name": "builtin", "action": "delete"}
+    ]
     untouched = PythonCodeTool.all_objects.get(id=built_in.id)
     assert (untouched.active, untouched.soft_deleted_at) == (True, None)

@@ -115,7 +115,8 @@ class EntityPermissionQuerysetMixin:
         exist: the same key and message as a missing or foreign parent. Only narrows a
         writable parent field; one subquery, run by the field's own lookup.
         """
-        if self.entity_permission_root_path is None:
+        # The OpenAPI schema is built without a request, so there is no caller to narrow for.
+        if self.entity_permission_root_path is None or getattr(self, "swagger_fake_view", False):
             return
         # The parent is the first step of the root path; the item is at the path's end.
         parent_field, *further_steps = self.entity_permission_root_path.split("__")

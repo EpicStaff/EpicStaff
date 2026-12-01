@@ -20,6 +20,7 @@ from drf_spectacular.utils import (
     OpenApiParameter,
     OpenApiResponse,
     extend_schema,
+    extend_schema_field,
     extend_schema_view,
     inline_serializer,
 )
@@ -536,6 +537,8 @@ class PythonCodeToolViewSet(
 
     def destroy(self, request, *args, **kwargs):
         instance = self.get_object()
+        # Backstop only: the per-item check in get_object() already refuses Delete on a
+        # built-in tool (no role holds it on a shared item), so this is not the live path.
         if instance.built_in:
             raise BuiltInToolModificationError()
         return super().destroy(request, *args, **kwargs)
@@ -599,7 +602,7 @@ class _PythonCodeToolConfigFilter(filters.FilterSet):
     would tell that it exists. As a number every id answers the same way.
     """
 
-    tool = filters.NumberFilter(field_name="tool_id")
+    tool = extend_schema_field(OpenApiTypes.INT)(filters.NumberFilter(field_name="tool_id"))
 
     class Meta:
         model = PythonCodeToolConfig
