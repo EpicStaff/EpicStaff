@@ -345,11 +345,18 @@ class FirstSetupDisabledError(CustomAPIExeption):
 class PermissionEscalationError(CustomAPIExeption):
     """Raised by RoleManagementService when a create/update would grant a
     permission bit the caller does not itself hold in that org (ceiling /
-    no-escalation rule). Superadmin bypasses the rule."""
+    no-escalation rule). Superadmin bypasses the rule.
+
+    Every response of this code carries `denied_entities` and
+    `hidden_denied_count`: a refusal that is about no single item has them
+    empty, the ceiling on single items fills them in."""
 
     status_code = 403
     default_detail = "You cannot grant permissions you do not have in this organization."
     default_code = "permission_escalation_denied"
+    # Shared by every instance, so never changed in place: a refusal about items sets
+    # its own on the instance.
+    extra_response_data = {"denied_entities": [], "hidden_denied_count": 0}
 
 
 class RoleNameConflictError(CustomAPIExeption):

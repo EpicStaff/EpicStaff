@@ -1,7 +1,6 @@
 """What a principal may do on single items: an item's own rule, else the role's Default Actions."""
 
 import pytest
-from agents.models import AgentDefinition
 from rest_framework.exceptions import NotFound
 from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory, force_authenticate
@@ -23,8 +22,9 @@ from rbac.models import (
     RoleSecretEntityPermission,
 )
 from rbac.models.enums import Permission, ResourceType
-from tables.models import Graph, McpTool, PythonCode, PythonCodeTool, Secret, SourceCollection
+from tables.models import Graph, Secret
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
+from tests.entity_permission_fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from utils.exception_handler import custom_exception_handler
 
@@ -65,26 +65,6 @@ def flow_rule(role, flow, mask):
     return RoleFlowEntityPermission.objects.create(role=role, graph=flow, permissions=int(mask))
 
 
-def make_python_tool(name, **fields):
-    code = PythonCode.objects.create(
-        code="def main(): return 1", entrypoint="main", global_kwargs={}
-    )
-    return PythonCodeTool.objects.create(name=name, description="", python_code=code, **fields)
-
-
-# One minimal item per flat kind; a new flat kind fails here until it gets its line.
-ITEM_FACTORIES = {
-    "flow": lambda org, name: Graph.objects.create(name=name, org=org),
-    "agent": lambda org, name: AgentDefinition.objects.create(name=name, org=org),
-    "python_tool": lambda org, name: make_python_tool(name, org=org),
-    "mcp_tool": lambda org, name: McpTool.objects.create(
-        name=name, org=org, transport="https://example.com/mcp", tool_name="search"
-    ),
-    "knowledge_source": lambda org, name: SourceCollection.objects.create(
-        collection_name=name, org=org
-    ),
-    "secret": lambda org, name: Secret.objects.create(name=name, value="ciphertext", org=org),
-}
 FLAT_KINDS = [
     kind for kind in ENTITY_PERMISSION_KINDS.values() if isinstance(kind, FlatEntityPermissionKind)
 ]
@@ -499,6 +479,24 @@ def test_assert_can_names_only_the_missing_action(acme, support, support_resolve
     assert [denied["action"] for denied in error.value.extra_response_data["denied_entities"]] == [
         "use"
     ]
+
+
+@pytest.mark.django_db
+def test_assert_can_names_only_actions_a_rule_on_the_item_may_hold(
+    acme, support, support_resolver
+):
+    """Create is held for all flows, never on one: refused all the same, named for none."""
+    flow = Graph.objects.create(name="Refund bot", org=acme)
+
+    with pytest.raises(EntityPermissionDeniedError) as both_lacking:
+        support_resolver.assert_can(FLOW, [flow.id], CREATE | DELETE, not_found=NotFound())
+    with pytest.raises(EntityPermissionDeniedError) as create_lacking:
+        support_resolver.assert_can(FLOW, [flow.id], CREATE, not_found=NotFound())
+
+    assert both_lacking.value.extra_response_data["denied_entities"] == [
+        {"entity_type": "flow", "id": flow.id, "name": "Refund bot", "action": "delete"}
+    ]
+    assert create_lacking.value.extra_response_data["denied_entities"] == []
 
 
 @pytest.mark.django_db

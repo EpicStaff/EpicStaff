@@ -6,17 +6,17 @@ from django.test.utils import CaptureQueriesContext
 from rest_framework import status
 from rest_framework.test import APIClient
 
+from rbac.access.entity_permissions import kind_for
 from rbac.models import (
     OrganizationUser,
-    Role,
     RoleFileEntityPermission,
     RoleFlowEntityPermission,
     RolePermission,
 )
 from rbac.models.enums import Permission
-from tables.models import Graph, PythonCode, PythonCodeTool, StorageFile
+from tables.models import Graph, PythonCode, PythonCodeTool, Secret, StorageFile
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
-from tables.services.storage_service.db_sync import StorageFileSync
+from tests.entity_permission_fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 READ, CREATE, UPDATE, DELETE, EXPORT, USE = (
@@ -41,24 +41,6 @@ def files_url(role):
     return f"/api/admin/roles/{role.id}/entity-permissions/files/"
 
 
-def make_role(org, name, **default_actions):
-    role = Role.objects.create(name=name, org=org, is_built_in=False)
-    for resource_type, mask in default_actions.items():
-        RolePermission.objects.create(
-            role=role, resource_type=resource_type, permissions=mask, allowed_permissions=mask
-        )
-    return role
-
-
-def store(org, *paths):
-    StorageFileSync.on_bulk_upload(
-        org.id,
-        files=[(path, 1) for path in paths if not path.endswith("/")],
-        folders=[path for path in paths if path.endswith("/")],
-    )
-    return [StorageFile.objects.get(org=org, path=path) for path in paths]
-
-
 def rows_by_name(response):
     return {row["name"]: row for row in response.json()["results"]}
 
@@ -67,11 +49,6 @@ def rows_by_name(response):
 def support(acme):
     """The custom role being edited: View and Export on every flow by default."""
     return make_role(acme, "Support", flows=READ | EXPORT, files=READ)
-
-
-@pytest.fixture
-def admin_client(client_as, admin_acme):
-    return client_as(admin_acme)
 
 
 @pytest.fixture
@@ -234,6 +211,71 @@ def test_list_omits_binned_items_and_built_in_tools(admin_client, support, acme,
 
     assert list(rows_by_name(flows)) == ["Refund bot"]
     assert list(rows_by_name(tools)) == ["Refund lookup"]
+
+
+VIEW_EDIT_DELETE_EXPORT = ["read", "update", "delete", "export"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("entity_kind", "resource_type", "own_rule", "own_actions", "actions_of_the_kind"),
+    [
+        ("agent", "agents", READ | UPDATE, ["read", "update"], VIEW_EDIT_DELETE_EXPORT),
+        ("mcp_tool", "tools", READ | DELETE, ["read", "delete"], VIEW_EDIT_DELETE_EXPORT),
+        (
+            "knowledge_source",
+            "knowledge_sources",
+            READ | EXPORT,
+            ["read", "export"],
+            VIEW_EDIT_DELETE_EXPORT,
+        ),
+        # A secret has its own actions: View, Delete and Use.
+        ("secret", "secrets", READ | USE, ["read", "use"], ["read", "delete", "use"]),
+    ],
+)
+def test_list_returns_the_items_of_every_other_kind(
+    admin_client, acme, beta, entity_kind, resource_type, own_rule, own_actions, actions_of_the_kind
+):
+    """The role "Night shift" views the items of the kind by default and has one own rule."""
+    kind = kind_for(entity_kind)
+    night_shift = make_role(acme, "Night shift", **{resource_type: READ})
+    by_default = ITEM_FACTORIES[entity_kind](acme, "Alpha")
+    with_a_rule = ITEM_FACTORIES[entity_kind](acme, "Bravo")
+    ITEM_FACTORIES[entity_kind](beta, "Charlie of Beta")
+    kind.rule_model.objects.create(
+        role=night_shift, permissions=own_rule, **{kind.link_field: with_a_rule}
+    )
+
+    response = admin_client.get(items_url(night_shift), {"entity_kind": entity_kind})
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json()["results"] == [
+        {
+            "entity_id": by_default.pk,
+            "name": "Alpha",
+            "actions": ["read"],
+            "source": "default_actions",
+            "editable_actions": actions_of_the_kind,
+        },
+        {
+            "entity_id": with_a_rule.pk,
+            "name": "Bravo",
+            "actions": own_actions,
+            "source": "own",
+            "editable_actions": actions_of_the_kind,
+        },
+    ]
+
+
+@pytest.mark.django_db
+def test_list_omits_a_secret_the_platform_keeps_internal(admin_client, acme):
+    night_shift = make_role(acme, "Night shift", secrets=READ)
+    Secret.all_objects.create(name="system_storage", value="ciphertext", org=acme, system=True)
+    Secret.objects.create(name="STRIPE_KEY", value="ciphertext", org=acme)
+
+    response = admin_client.get(items_url(night_shift), {"entity_kind": "secret"})
+
+    assert list(rows_by_name(response)) == ["STRIPE_KEY"]
 
 
 @pytest.mark.django_db

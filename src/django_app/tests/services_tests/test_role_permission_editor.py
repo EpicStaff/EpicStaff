@@ -25,10 +25,10 @@ from rbac.models import (
     RoleSecretEntityPermission,
 )
 from rbac.models.enums import Permission
-from tables.models import Graph, McpTool, PythonCode, PythonCodeTool, Secret, StorageFile
+from tables.models import Graph, McpTool, Secret
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tables.services.recycle_bin.restore_service import RestoreService
-from tables.services.storage_service.db_sync import StorageFileSync
+from tests.entity_permission_fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 FLOW = kind_for("flow")
@@ -102,20 +102,6 @@ def mask_on(role, kind, item):
 
 def field_errors(raised):
     return [(error["field"], error["reason"]) for error in raised.value.errors]
-
-
-def store(org, *paths):
-    StorageFileSync.on_bulk_upload(
-        org.id,
-        files=[(path, 1) for path in paths if not path.endswith("/")],
-        folders=[path for path in paths if path.endswith("/")],
-    )
-    return [StorageFile.objects.get(org=org, path=path) for path in paths]
-
-
-def make_python_tool(name, **fields):
-    code = PythonCode.objects.create(code="def main(): return 1", entrypoint="main", global_kwargs={})
-    return PythonCodeTool.objects.create(name=name, description="", python_code=code, **fields)
 
 
 # ---- what is refused ----

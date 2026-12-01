@@ -66,13 +66,13 @@ def assert_row_org_permission(
 
 
 def assert_within_ceiling(effective, by_resource) -> None:
-    """Assert every bit in `by_resource` is within `effective`'s own permissions.
+    """Assert every bit in `by_resource` is within `effective`'s own Default Actions.
 
-    The escalation ceiling: you cannot grant authority you do not hold. Shared
-    by the two places authority is handed out -- authoring a custom role (the
-    bits written into it) and assigning any role to a member (the bits it
-    grants) -- so the rule is stated once and the two cannot drift. Superadmin
-    bypasses inside `EffectivePermissions.covers`.
+    The escalation ceiling on what a role gives by default: you cannot grant
+    authority you do not hold. It is the first check wherever a role lands on
+    a member; `assert_role_assignment_allowed` follows it with the checks on
+    single items. Saving a role is held by `EntityPermissionCeiling` instead.
+    Superadmin bypasses inside `EffectivePermissions.covers`.
 
     Raises:
         PermissionEscalationError (403): a requested bit exceeds `effective`.

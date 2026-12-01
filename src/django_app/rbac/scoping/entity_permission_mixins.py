@@ -2,8 +2,10 @@
 
 from collections.abc import Iterable, Sequence
 
+from django.core.exceptions import ImproperlyConfigured
 from django.db.models import Model
 from rest_framework.exceptions import NotFound, ValidationError
+from rest_framework.relations import PrimaryKeyRelatedField
 
 from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
@@ -23,7 +25,8 @@ class EntityPermissionQuerysetMixin:
     `entity_permission_root_path`: a row follows the item it belongs to. The first step
     of that path must be the parent field of the view's `org_filter_path` ("graph" for
     "graph__org_id"): a row created under a parent, or moved to one, is checked through
-    that parent.
+    that parent. The serializer must name that parent by primary key. A child viewset
+    that breaks either rule raises `ImproperlyConfigured` where it is defined.
 
     An action that reaches rows without `get_object()` asks for the action itself: with
     `check_object_permissions` on a row it has loaded, or with `assert_entity_action`
@@ -37,6 +40,54 @@ class EntityPermissionQuerysetMixin:
 
     entity_permission_kind: str
     entity_permission_root_path: str | None = None
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        cls._assert_child_follows_its_parent()
+
+    @classmethod
+    def _assert_child_follows_its_parent(cls) -> None:
+        """Refuse a child viewset whose writes would be checked on the wrong item.
+
+        Only what the class itself declares is read: a serializer chosen per request
+        by `get_serializer_class` is not seen here.
+
+        Raises:
+            ImproperlyConfigured: The root path does not start with the parent field
+                of `org_filter_path`, or `serializer_class` does not name that parent
+                by primary key.
+        """
+        root_path = cls.entity_permission_root_path
+        org_filter_path = getattr(cls, "org_filter_path", None)
+        if root_path is None or not org_filter_path:
+            return
+        parent_field = org_filter_path.partition("__")[0]
+        if root_path.split("__")[0] != parent_field:
+            raise ImproperlyConfigured(
+                f"{cls.__name__}.entity_permission_root_path must start with {parent_field!r}, "
+                f"the parent field of its org_filter_path {org_filter_path!r}: a row created "
+                "under a parent, or moved to one, is checked through that parent."
+            )
+        serializer_class = getattr(cls, "serializer_class", None)
+        if serializer_class is not None and not cls._names_by_primary_key(
+            serializer_class, parent_field
+        ):
+            # A hidden parent is answered in the words the field has for a primary key
+            # that does not exist; a field of another type has no such words.
+            raise ImproperlyConfigured(
+                f"{cls.__name__} reads its parent {parent_field!r} through "
+                f"{serializer_class.__name__}, which must name it by primary key "
+                "(a PrimaryKeyRelatedField)."
+            )
+
+    @staticmethod
+    def _names_by_primary_key(serializer_class, field_name: str) -> bool:
+        declared = serializer_class._declared_fields.get(field_name)
+        if declared is not None:
+            return isinstance(declared, PrimaryKeyRelatedField)
+        # A model serializer builds the fields it does not declare, relations as this type.
+        built_as = getattr(serializer_class, "serializer_related_field", PrimaryKeyRelatedField)
+        return issubclass(built_as, PrimaryKeyRelatedField)
 
     def get_queryset(self):
         queryset = super().get_queryset()

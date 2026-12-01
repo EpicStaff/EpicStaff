@@ -775,6 +775,20 @@ def test_assert_can_names_the_files_that_lack_the_action(acme, support, django_a
 
 
 @pytest.mark.django_db
+def test_assert_can_names_create_refused_on_a_folder(acme, support):
+    """Unlike on a flow, Create is an action a rule on a folder may hold, so it is named."""
+    store(acme, "inbox/")
+    inbox = stored(acme, "inbox/")
+
+    with pytest.raises(EntityPermissionDeniedError) as refusal:
+        resolver_of(support, acme).assert_can(FILE, [inbox.id], CREATE, not_found=NotFound())
+
+    assert refusal.value.extra_response_data["denied_entities"] == [
+        {"entity_type": "file", "id": inbox.id, "name": "inbox", "action": "create"}
+    ]
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize(
     ("entity_id", "queries"),
     [(2**63 - 1, 2), (2**63, 0)],

@@ -3,6 +3,7 @@
 from rest_framework import serializers
 from rest_framework.fields import SkipField
 
+from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION
 from rbac.access.entity_permissions.registry import kind_for_model
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 
@@ -16,7 +17,7 @@ class _EntityActionsAllowedField(serializers.ListField):
         super().__init__(read_only=True)
 
     def get_attribute(self, instance) -> list[str]:
-        mask = getattr(instance, "entity_permissions_mask", None)
+        mask = getattr(instance, _MASK_ANNOTATION, None)
         if mask is None:
             # Not a row of the access query: left out, never asked of the database per row.
             raise SkipField()

@@ -1,16 +1,18 @@
 """The escalation ceiling: nobody hands out, through a role, an action they do not hold themselves."""
 
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from types import MappingProxyType
 
 from django.db.models import IntegerField, Model, OuterRef, Q, Subquery, Value
 from django.db.models.expressions import Expression
 
-from rbac.access.bitmask import bitmask_to_actions
-from rbac.access.catalog import applicable_actions_for
 from rbac.access.effective import EffectivePermissions
-from rbac.access.entity_permissions.errors import DeniedEntity, _DenialWording
+from rbac.access.entity_permissions.errors import (
+    _denial_body,
+    _DenialWording,
+    _denied_entities,
+)
 from rbac.access.entity_permissions.kinds import EntityPermissionKind
 from rbac.access.entity_permissions.registry import ENTITY_PERMISSION_KINDS, _has_auto_grant
 from rbac.exceptions import PermissionEscalationError
@@ -39,6 +41,10 @@ class RoleAccessSnapshot:
     default_actions: Mapping[str, int]
     auto_grant_new_entities: Mapping[str, bool]
     entity_rules: Mapping[tuple[EntityPermissionKind, int], int | None]
+
+
+# What a whole role is measured from: no Default Actions and no new-items setting on.
+_NOTHING_HELD = RoleAccessSnapshot(default_actions={}, auto_grant_new_entities={}, entity_rules={})
 
 
 class _Access:
@@ -150,7 +156,7 @@ class _RulePoints:
 
     def of(self, kind: EntityPermissionKind, named_item_ids: Collection[int]) -> list[Model]:
         """Return the rule points of the kind, in one query; none is run without a rule to find."""
-        # ponytail: every rule point of both roles is loaded and compared in memory, which
+        # NOTE: every rule point of both roles is loaded and compared in memory, which
         # is fine up to tens of thousands of rules on one kind. Beyond that, compare the
         # flat kinds in the database and keep the folder tree in memory.
         roles_with_rules = [role for role in (self._role, self._actor_role) if role is not None]
@@ -287,11 +293,6 @@ class _NewItemsRule:
         ).exists()
 
 
-def _action_codes(excess: _Excess) -> list[str]:
-    applicable = applicable_actions_for(excess.kind.resource_type)
-    return bitmask_to_actions(excess.actions, applicable=applicable)
-
-
 def _escalation(excesses: Sequence[_Excess] = ()) -> PermissionEscalationError:
     """Return the refusal, naming the items the actor can view and counting the others.
 
@@ -299,12 +300,10 @@ def _escalation(excesses: Sequence[_Excess] = ()) -> PermissionEscalationError:
     item carries the same two keys, empty.
     """
     denied = [
-        DeniedEntity(
-            entity_type=excess.kind.code, id=excess.entity_id, name=excess.name, action=action
-        )
+        entry
         for excess in excesses
         if excess.viewable
-        for action in _action_codes(excess)
+        for entry in _denied_entities(excess.kind, excess.entity_id, excess.name, excess.actions)
     ]
     hidden_count = sum(not excess.viewable for excess in excesses)
     sentences = [
@@ -312,10 +311,7 @@ def _escalation(excesses: Sequence[_Excess] = ()) -> PermissionEscalationError:
         _DenialWording(denied, hidden_count).text(),
     ]
     error = PermissionEscalationError(detail=" ".join(filter(None, sentences)))
-    error.extra_response_data = {
-        "denied_entities": [asdict(entity) for entity in denied],
-        "hidden_denied_count": hidden_count,
-    }
+    error.extra_response_data = _denial_body(denied, hidden_count)
     return error
 
 
@@ -374,15 +370,18 @@ class EntityPermissionCeiling:
         self._assert_within(actor, org_id, role, gain, kinds)
 
     def assert_role_within(self, *, actor: EffectivePermissions, org_id: int, role: Role) -> None:
-        """Refuse a role that holds, by default or on any item, more than the actor does.
+        """Refuse a role that holds more than the actor does: by default, on any item,
+        or on the items other roles create later.
 
-        The whole role is compared, as when it is handed to a person or copied.
+        The whole role is compared, as when it is handed to a person or copied:
+        everything it holds counts as gained from nothing. A built-in role applies
+        its Default Actions to new items, whatever its rows say.
 
         Args:
             actor: The permissions, in the organization, of whoever hands the role out.
             org_id: The organization the role is used in.
-            role: A built-in role or one of this organization; its Default Actions are
-                read from `permissions_set`, so prefetch it.
+            role: A built-in role or one of this organization; its Default Actions and
+                new-items settings are read from `permissions_set`, so prefetch it.
 
         Raises:
             PermissionEscalationError: The role holds an action the actor does not;
@@ -391,13 +390,27 @@ class EntityPermissionCeiling:
         """
         if actor.is_superadmin:
             return
-        whole_role = RoleAccessSnapshot(
-            default_actions=EffectivePermissions.bits_of(role),
-            auto_grant_new_entities={},
-            entity_rules={},
-        )
+        whole_role = self._stored_access(role)
+        _NewItemsRule(actor).assert_within(_NOTHING_HELD, whole_role)
         gain = _AccessGain(before=_NoAccess(), after=_RoleAccess(whole_role))
         self._assert_within(actor, org_id, role, gain, ENTITY_PERMISSION_KINDS.values())
+
+    @staticmethod
+    def _stored_access(role: Role) -> RoleAccessSnapshot:
+        """Return a role's Default Actions and new-items settings as stored; its rules stay stored."""
+        # Read once: without a prefetch every `.all()` is a query of its own.
+        rows = list(role.permissions_set.all())
+        # A type left out is read as "on", which is what a built-in role always is.
+        settings = (
+            {}
+            if role.is_built_in
+            else {row.resource_type: row.auto_grant_new_entities for row in rows}
+        )
+        return RoleAccessSnapshot(
+            default_actions={row.resource_type: row.permissions for row in rows},
+            auto_grant_new_entities=settings,
+            entity_rules={},
+        )
 
     @staticmethod
     def _assert_within(
@@ -415,7 +428,8 @@ class EntityPermissionCeiling:
 
 
 class EntityPermissionRoleAssignmentCheck:
-    """Refuses assigning a role that holds, on some item, more than the assigner does.
+    """Refuses assigning a role that holds more than the assigner does, on some item or
+    on the items other roles create later.
 
     Registered with rbac's role-assignment checks at app load.
     """

@@ -21,6 +21,8 @@ _VIEW_EDIT_DELETE_EXPORT = (
     Permission.READ | Permission.UPDATE | Permission.DELETE | Permission.EXPORT
 )
 _EVERY_ACTION_NEEDS_VIEW = ActionDependencies()
+# The one kind whose items form a tree; the code that works on storage paths asks for it.
+_FILE_KIND_CODE = "file"
 
 # Kinds of one resource type stay in this order wherever they are listed together.
 _KINDS: tuple[EntityPermissionKind, ...] = (
@@ -92,7 +94,7 @@ _KINDS: tuple[EntityPermissionKind, ...] = (
         supports_auto_grant=True,
     ),
     StorageEntityPermissionKind(
-        code="file",
+        code=_FILE_KIND_CODE,
         resource_type=ResourceType.FILES,
         model_label="tables.StorageFile",
         rule_model_label="rbac.RoleFileEntityPermission",

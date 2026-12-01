@@ -2,16 +2,14 @@
 
 from collections.abc import Mapping, Sequence
 from collections.abc import Set as AbstractSet
-from functools import reduce
-from operator import or_
 from typing import TYPE_CHECKING
 
-from rbac.access.catalog import ACTION_METADATA, RESOURCE_TYPE_METADATA
+from rbac.access.catalog import RESOURCE_TYPE_METADATA
 from rbac.access.effective import EffectivePermissions
-from rbac.access.entity_permissions.kinds import EntityPermissionKind
+from rbac.access.entity_permissions._wording import _ACTIONS, _action_labels, _item_noun
+from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION, EntityPermissionKind
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models import Role, RolePermission
-from rbac.models.enums import Permission
 
 if TYPE_CHECKING:
     from rbac.access.entity_permissions._editor_diff import (
@@ -21,24 +19,7 @@ if TYPE_CHECKING:
         _OwnRuleChange,
     )
 
-_MASK = "entity_permissions_mask"
-_ACTIONS: tuple[tuple[int, str], ...] = tuple(
-    (entry["bit"], entry["label"]) for entry in ACTION_METADATA
-)
-_ACTIONS_WITH_A_LABEL = reduce(or_, (bit for bit, _ in _ACTIONS))
 _RESOURCE_TYPE_LABELS = {entry["code"]: entry["label"] for entry in RESOURCE_TYPE_METADATA}
-
-
-def _action_labels(mask: int) -> list[str]:
-    """Return the names people see for the actions in `mask`, in catalog order.
-
-    An action the catalog does not draw comes last, under its code.
-    """
-    without_a_label = Permission(mask & ~_ACTIONS_WITH_A_LABEL)
-    return [
-        *(label for bit, label in _ACTIONS if mask & bit),
-        *(action.name.capitalize() for action in without_a_label),
-    ]
 
 
 def _listed(mask: int) -> str:
@@ -53,11 +34,6 @@ def _added_and_removed(before: int, after: int) -> str:
     added = (f"+ {label}" for label in _action_labels(after & ~before))
     removed = (f"\N{MINUS SIGN} {label}" for label in _action_labels(before & ~after))
     return ", ".join([*added, *removed])
-
-
-def _item_noun(kind: EntityPermissionKind) -> str:
-    # A kind's code is its singular name in snake case.
-    return kind.code.replace("_", " ")
 
 
 def _resource_type_noun(resource_type: str) -> str:
@@ -98,7 +74,7 @@ class _ChangeLines:
 
     @staticmethod
     def _own_rule_line(change: "_OwnRuleChange") -> str:
-        item = f'{_item_noun(change.kind).capitalize()} "{change.name}"'
+        item = f'{_item_noun(change.kind.code).capitalize()} "{change.name}"'
         if change.after is None:
             return f"{item}: reset to default"
         if change.before is None:
@@ -125,7 +101,7 @@ class _ImpactOnItems:
         saver: The permissions, in the role's organization, of whoever saves.
     """
 
-    # ponytail: every item of the kinds is read three times (ids the saver views, and
+    # NOTE: every item of the kinds is read three times (ids the saver views, and
     # id and mask before and after) and compared here. Fine for a save dialog up to tens
     # of thousands of items; beyond that, count in the database against a temporary
     # table of the masks before.
@@ -167,7 +143,7 @@ class _ImpactOnItems:
         )
         resolver = EntityPermissionResolver(role_access, self._role.org_id)
         return {
-            kind.code: dict(resolver.with_actions(kind).values_list("pk", _MASK))
+            kind.code: dict(resolver.with_actions(kind).values_list("pk", _MASK_ANNOTATION))
             for kind in self._kinds
         }
 
@@ -207,7 +183,7 @@ def _counted_items(
     hidden_count = sum(item_id not in viewable for item_id in item_ids)
     visible_count = len(item_ids) - hidden_count
     counts = [
-        f"{visible_count} {_plural(_item_noun(kind), visible_count)}" if visible_count else "",
+        f"{visible_count} {_plural(_item_noun(kind.code), visible_count)}" if visible_count else "",
         f"{hidden_count} {_plural('item', hidden_count)} you can't see" if hidden_count else "",
     ]
     return " and ".join(filter(None, counts))

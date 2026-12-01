@@ -5,9 +5,10 @@ from dataclasses import asdict, dataclass
 
 from rest_framework.exceptions import PermissionDenied
 
-from rbac.access.catalog import ACTION_METADATA
-
-_ACTION_LABELS = {entry["code"]: entry["label"] for entry in ACTION_METADATA}
+from rbac.access.bitmask import bitmask_to_actions
+from rbac.access.catalog import applicable_actions_for
+from rbac.access.entity_permissions._wording import _action_label, _item_noun
+from rbac.access.entity_permissions.kinds import EntityPermissionKind
 
 
 @dataclass(frozen=True)
@@ -55,10 +56,9 @@ class _DenialWording:
 
     @staticmethod
     def _sentence_about(action: str, entity_type: str, names: list[str]) -> str:
-        action_label = _ACTION_LABELS[action]
+        action_label = _action_label(action)
         refusal = f"You can't {action_label.lower()}"
-        # A kind's code is its singular name in snake case.
-        item_noun = entity_type.replace("_", " ")
+        item_noun = _item_noun(entity_type)
         quoted_names = ", ".join(f'"{name}"' for name in names)
         if len(names) == 1:
             return (
@@ -72,6 +72,36 @@ class _DenialWording:
         hidden_items = "1 item" if count == 1 else f"{count} items"
         opening = "It also affects" if self._denied else "You can't do this: it affects"
         return f"{opening} {hidden_items} you can't see."
+
+
+def _denied_entities(
+    kind: EntityPermissionKind, entity_id: int, name: str | None, missing: int
+) -> list[DeniedEntity]:
+    """Return one entry per action refused on one item, in catalog order.
+
+    The one place that says which refused actions are named, for every refusal about
+    items: the actions in `missing` that an own rule of the kind may hold. Any other
+    bit is refused all the same and named nowhere: Create on a flow is held for the
+    whole type, and a bit that is no action of the kind's resource type has no code.
+
+    Args:
+        name: The item's name; None only for an item that is never named to anybody.
+        missing: The refused actions, as a bit mask.
+    """
+    named = missing & int(kind._actions_a_rule_may_hold)
+    action_codes = bitmask_to_actions(named, applicable=applicable_actions_for(kind.resource_type))
+    return [
+        DeniedEntity(entity_type=kind.code, id=entity_id, name=name, action=action_code)
+        for action_code in action_codes
+    ]
+
+
+def _denial_body(denied: Sequence[DeniedEntity], hidden_denied_count: int) -> dict:
+    """Return the keys every refusal about items adds to its response."""
+    return {
+        "denied_entities": [asdict(entity) for entity in denied],
+        "hidden_denied_count": hidden_denied_count,
+    }
 
 
 class EntityPermissionDeniedError(PermissionDenied):
@@ -93,7 +123,4 @@ class EntityPermissionDeniedError(PermissionDenied):
     def __init__(self, *, denied: list[DeniedEntity], hidden_denied_count: int = 0):
         # With nothing to name, the message is the plain refusal, never an empty one.
         super().__init__(detail=_DenialWording(denied, hidden_denied_count).text() or None)
-        self.extra_response_data = {
-            "denied_entities": [asdict(entity) for entity in denied],
-            "hidden_denied_count": hidden_denied_count,
-        }
+        self.extra_response_data = _denial_body(denied, hidden_denied_count)

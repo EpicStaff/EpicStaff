@@ -14,15 +14,12 @@ from rbac.access.bitmask import bitmask_to_actions
 from rbac.access.catalog import applicable_actions_for
 from rbac.access.effective import EffectivePermissions
 from rbac.access.entity_permissions._file_rules import _RoleFileRules, _StoredPath
-from rbac.access.entity_permissions.errors import DeniedEntity, EntityPermissionDeniedError
-from rbac.access.entity_permissions.kinds import EntityPermissionKind
-from rbac.access.entity_permissions.registry import kind_for
+from rbac.access.entity_permissions.errors import EntityPermissionDeniedError, _denied_entities
+from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION, EntityPermissionKind
+from rbac.access.entity_permissions.registry import _FILE_KIND_CODE, kind_for
 from rbac.access.resolver import PermissionResolver, resolve_request_permissions
 from rbac.models.enums import Permission
 from rbac.scoping.fields import resolve_active_org_id
-
-_MASK = "entity_permissions_mask"
-_FILE_KIND_CODE = "file"
 
 
 class _ViewableItem(NamedTuple):
@@ -124,7 +121,9 @@ class EntityPermissionResolver:
         rows = self._rows_in_scope(kind, queryset)
         default_mask = self._default_mask(kind)
         if not self._effective.has_entity_rules:
-            return rows.annotate(**{_MASK: Value(default_mask, output_field=IntegerField())})
+            return rows.annotate(
+                **{_MASK_ANNOTATION: Value(default_mask, output_field=IntegerField())}
+            )
         return kind.with_actions(rows, role=self._effective.role, default_mask=default_mask)
 
     def accessible(
@@ -146,10 +145,15 @@ class EntityPermissionResolver:
         database once. The `entity_permissions_mask` on `entity` is trusted, so it must
         come from this resolver's `with_actions`, never from another principal's.
         """
-        annotated_mask = getattr(entity, _MASK, None)
+        annotated_mask = getattr(entity, _MASK_ANNOTATION, None)
         if annotated_mask is not None:
             return annotated_mask
-        mask = self.with_actions(kind).filter(pk=entity.pk).values_list(_MASK, flat=True).first()
+        mask = (
+            self.with_actions(kind)
+            .filter(pk=entity.pk)
+            .values_list(_MASK_ANNOTATION, flat=True)
+            .first()
+        )
         return mask or 0
 
     def can(self, kind: EntityPermissionKind, entity: Model, action: Permission) -> bool:
@@ -184,7 +188,7 @@ class EntityPermissionResolver:
         viewable_rows = (
             self.accessible(kind)
             .filter(pk__in=requested_ids)
-            .values_list("pk", kind.name_field, _MASK)
+            .values_list("pk", kind.name_field, _MASK_ANNOTATION)
         )
         viewable = {item.id: item for item in starmap(_ViewableItem, viewable_rows)}
         if len(viewable) != len(requested_ids):
@@ -198,17 +202,18 @@ class EntityPermissionResolver:
         if lacking:
             raise EntityPermissionDeniedError(
                 denied=[
-                    DeniedEntity(
-                        entity_type=kind.code, id=item.id, name=item.name, action=action_code
-                    )
+                    entry
                     for item in lacking
-                    for action_code in self._action_codes(kind, int(action) & ~item.mask)
+                    for entry in _denied_entities(
+                        kind, item.id, item.name, int(action) & ~item.mask
+                    )
                 ]
             )
 
     def actions_allowed(self, kind: EntityPermissionKind, mask: int) -> list[str]:
         """Return the codes of the kind's own actions held in `mask`, in catalog order."""
-        return self._action_codes(kind, mask & int(kind.entity_actions))
+        applicable = applicable_actions_for(kind.resource_type)
+        return bitmask_to_actions(mask & int(kind.entity_actions), applicable=applicable)
 
     def file_mask_for_path(self, path: str) -> int:
         """Return the principal's actions at one storage path; see `file_masks_for_paths`."""
@@ -264,7 +269,7 @@ class EntityPermissionResolver:
         mask = self._file_rules.mask_expression(default_mask=self._default_mask(kind))
         lacking = (
             self._rows_in_scope(kind)
-            .annotate(**{_MASK: mask})
+            .annotate(**{_MASK_ANNOTATION: mask})
             .filter(_StoredPath.of_folder(folder_path).holds_q())
             .exclude(self._holding(action))
             .count()
@@ -297,14 +302,10 @@ class EntityPermissionResolver:
         return self._effective.default_mask(kind.resource_type) & holdable
 
     @staticmethod
-    def _action_codes(kind: EntityPermissionKind, mask: int) -> list[str]:
-        return bitmask_to_actions(mask, applicable=applicable_actions_for(kind.resource_type))
-
-    @staticmethod
     def _holds(mask: int, action: Permission) -> bool:
         return mask & int(action) == int(action)
 
     @staticmethod
     def _holding(action: Permission) -> Exact:
         """The filter for rows whose `entity_permissions_mask` holds `action`."""
-        return Exact(F(_MASK).bitand(int(action)), int(action))
+        return Exact(F(_MASK_ANNOTATION).bitand(int(action)), int(action))

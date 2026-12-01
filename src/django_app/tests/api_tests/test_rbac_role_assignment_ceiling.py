@@ -1,5 +1,6 @@
 """Over the API, nobody hands out more on a single item than they hold on it themselves:
-neither by assigning a role to a member nor by saving a role."""
+neither by assigning a role to a member, nor by deleting a role its holders then leave,
+nor by saving a role."""
 
 import pytest
 from rest_framework import status
@@ -152,6 +153,129 @@ def test_assigning_in_another_organization_stays_not_found(
     response = change_role(client_as(team_lead), membership, role_viewer)
 
     assert response.status_code == status.HTTP_404_NOT_FOUND
+
+
+# ---- assigning a role that applies its Default Actions to new items ----
+
+
+@pytest.fixture
+def assigner_of(custom_role_user, admin_acme, superadmin, acme):
+    """Factory -> an assigner by name; a "shift lead" manages members and views flows."""
+
+    def shift_lead(applies_to_new_flows):
+        user = custom_role_user(
+            acme,
+            "shift-lead-ceiling@example.com",
+            {ResourceType.MEMBERSHIPS: EVERY_ACTION_ON_ROLES, ResourceType.FLOWS: Permission.READ},
+        )
+        own_role = OrganizationUser.objects.get(user=user, org=acme).role
+        RolePermission.objects.filter(role=own_role, resource_type="flows").update(
+            auto_grant_new_entities=applies_to_new_flows
+        )
+        return user
+
+    assigners = {
+        "shift lead, setting off": lambda: shift_lead(False),
+        "shift lead, setting on": lambda: shift_lead(True),
+        "built-in org admin": lambda: admin_acme,
+        "superadmin": lambda: superadmin,
+    }
+    return lambda name: assigners[name]()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("assigner", "expected_status"),
+    [
+        ("shift lead, setting off", status.HTTP_403_FORBIDDEN),
+        ("shift lead, setting on", status.HTTP_200_OK),
+        ("built-in org admin", status.HTTP_200_OK),
+        ("superadmin", status.HTTP_200_OK),
+    ],
+)
+def test_assigning_a_role_that_views_new_flows_needs_the_same_of_the_assigner(
+    client_as, assigner_of, acme, newcomer, assigner, expected_status
+):
+    """The role "Reader" views the flows other roles create later. A shift lead whose own
+    Default Actions do not apply to new flows would hand out more than they hold."""
+    night_shift = Role.objects.create(name="Night shift", org=acme, is_built_in=False)
+    reader = Role.objects.create(name="Reader", org=acme, is_built_in=False)
+    RolePermission.objects.create(
+        role=reader, resource_type="flows", permissions=int(Permission.READ)
+    )
+    membership = OrganizationUser.objects.create(user=newcomer, org=acme, role=night_shift)
+
+    response = change_role(client_as(assigner_of(assigner)), membership, reader)
+
+    assert response.status_code == expected_status, response.json()
+    membership.refresh_from_db()
+    if expected_status == status.HTTP_403_FORBIDDEN:
+        body = response.json()
+        assert body["code"] == "permission_escalation_denied"
+        assert (body["denied_entities"], body["hidden_denied_count"]) == ([], 0)
+        assert membership.role == night_shift
+    else:
+        assert membership.role == reader
+
+
+# ---- deleting a role: its holders land on the built-in Viewer role ----
+
+
+@pytest.fixture
+def interns(acme):
+    """The custom role "Interns", which holds nothing."""
+    return Role.objects.create(name="Interns", org=acme, is_built_in=False)
+
+
+def delete_role(client, role, *, preview=False):
+    return client.delete(f"{ROLES_URL}{role.id}/{'?dry_run=true' if preview else ''}")
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("preview", [False, True], ids=["delete", "preview"])
+def test_deleting_a_role_does_not_reassign_holders_beyond_the_deleter(
+    client_as, team_lead, acme, interns, newcomer, preview
+):
+    """Viewer views every flow, the flow "Payroll" included, which the deleter cannot see."""
+    membership = OrganizationUser.objects.create(user=newcomer, org=acme, role=interns)
+
+    response = delete_role(client_as(team_lead), interns, preview=preview)
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.json()
+    body = response.json()
+    assert body["code"] == "permission_escalation_denied"
+    assert (body["denied_entities"], body["hidden_denied_count"]) == ([], 1)
+    assert "Payroll" not in response.content.decode()
+    assert Role.objects.filter(pk=interns.pk).exists()
+    membership.refresh_from_db()
+    assert membership.role == interns
+
+
+@pytest.mark.django_db
+def test_deleting_a_role_nobody_holds_is_not_held_to_the_ceiling(client_as, team_lead, interns):
+    previewed = delete_role(client_as(team_lead), interns, preview=True)
+    deleted = delete_role(client_as(team_lead), interns)
+
+    assert previewed.status_code == status.HTTP_200_OK, previewed.json()
+    assert deleted.status_code == status.HTTP_200_OK, deleted.json()
+    assert deleted.json() == {"reassigned_count": 0}
+    assert not Role.objects.filter(pk=interns.pk).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("deleter", ["admin_acme", "superadmin"])
+def test_built_in_org_admin_and_superadmin_delete_a_held_role_and_its_holders_become_viewers(
+    request, client_as, acme, payroll, interns, newcomer, role_viewer, deleter
+):
+    membership = OrganizationUser.objects.create(user=newcomer, org=acme, role=interns)
+
+    response = delete_role(client_as(request.getfixturevalue(deleter)), interns)
+
+    assert response.status_code == status.HTTP_200_OK, response.json()
+    assert response.json() == {"reassigned_count": 1}
+    assert not Role.objects.filter(pk=interns.pk).exists()
+    membership.refresh_from_db()
+    assert membership.role == role_viewer
 
 
 # ---- saving a role ----

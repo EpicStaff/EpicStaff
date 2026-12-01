@@ -14,11 +14,11 @@ from rbac.models import Role
 from rbac.models.enums import Permission
 
 if TYPE_CHECKING:
-    from rbac.access.entity_permissions.kinds import EntityPermissionKind
+    from rbac.access.entity_permissions.kinds import StorageEntityPermissionKind
 
 _FOLDER = "folder"
 
-# ponytail: the mask is one CASE branch per rule of the role, so the statement grows
+# NOTE: the mask is one CASE branch per rule of the role, so the statement grows
 # with the rules: 1,000 rules is the ceiling. Measured on an organization of 35,000
 # stored items, listing a folder of 100 rows took 0.6 ms with 210 rules, 16 ms with
 # 1,000 and 39 ms with 2,000; checking a folder of 10,000 rows took 0.3 s with 1,000
@@ -114,7 +114,7 @@ class _RoleFileRules:
 
     def __init__(
         self,
-        kind: "EntityPermissionKind",
+        kind: "StorageEntityPermissionKind",
         role: Role | None,
         *,
         rule_rows: Iterable[tuple[int, str, str, int]] | None = None,
@@ -122,8 +122,8 @@ class _RoleFileRules:
         self._kind = kind
         self._role = role
         self._given_rule_rows = rule_rows
-        self._file_actions = int(kind.entity_actions)
-        self._folder_actions = int(kind.entity_actions | Permission.CREATE)
+        self._file_actions = int(kind._rule_actions(on_folder=False))
+        self._folder_actions = int(kind._rule_actions(on_folder=True))
 
     def mask_for_path(self, org_id: int, path: str, *, default_mask: int) -> int:
         """Return the role's actions at `path` of the organization, stored there or not.

@@ -17,6 +17,7 @@ from rbac.models import (
 from rbac.models.enums import Permission
 from tables.models import Graph, McpTool, PythonCode, PythonCodeTool, Secret
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
+from tests.entity_permission_fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 READ, CREATE, UPDATE, DELETE, EXPORT, USE = (
@@ -31,19 +32,6 @@ READ, CREATE, UPDATE, DELETE, EXPORT, USE = (
 
 def duplicate_url(role):
     return f"/api/admin/roles/{role.id}/duplicate/"
-
-
-def make_role(org, name, auto_grant_off=(), **default_actions):
-    role = Role.objects.create(name=name, org=org, is_built_in=False)
-    for resource_type, mask in default_actions.items():
-        RolePermission.objects.create(
-            role=role,
-            resource_type=resource_type,
-            permissions=mask,
-            allowed_permissions=mask,
-            auto_grant_new_entities=resource_type not in auto_grant_off,
-        )
-    return role
 
 
 def stored_access(role):
@@ -64,11 +52,6 @@ def flow_rules(role):
 
 def role_named(name):
     return Role.objects.get(name=name)
-
-
-@pytest.fixture
-def admin_client(client_as, admin_acme):
-    return client_as(admin_acme)
 
 
 @pytest.fixture

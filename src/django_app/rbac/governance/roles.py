@@ -12,6 +12,7 @@ from src.shared.models import UserAction
 from user_audit.context import mark_request_handled
 from user_audit.recorder import record_user_action
 
+from rbac.access.asserts import assert_within_ceiling
 from rbac.access.effective import EffectivePermissions
 from rbac.access.entity_permissions.editor import (
     EntityRuleChange,
@@ -31,6 +32,7 @@ from rbac.exceptions import (
 )
 from rbac.governance.cross_org_base import CrossOrgResourceService
 from rbac.governance.guards import UserManagementGuards
+from rbac.governance.role_assignment_checks import assert_role_assignment_allowed
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole, Permission, ResourceType
 
@@ -289,7 +291,8 @@ class RoleManagementService(CrossOrgResourceService):
         Viewer. No mutation.
 
         Uses the same authorization as `delete_role` — membership in the
-        role's org (404 otherwise, no existence leak) plus the DELETE verb —
+        role's org (404 otherwise, no existence leak), the DELETE verb and,
+        for a role somebody holds, the assignment ceiling on the Viewer role —
         so the preview never disagrees with the real delete. Read-only, so
         the role is fetched without a row lock."""
         role = self._fetch_role_or_404(role_id=role_id)
@@ -297,6 +300,9 @@ class RoleManagementService(CrossOrgResourceService):
         effective = self.resolve_for_write(actor, role.org_id, action=Permission.DELETE)
         self.assert_can(effective=effective, action=Permission.DELETE)
         self._assert_not_own_role(actor=actor, role=role)
+        self._assert_holders_may_land_on(
+            self._landing_role_of_holders(), effective=effective, role=role
+        )
         memberships = OrganizationUser.objects.filter(role_id=role.id).select_related("user")
         affected = [
             {
@@ -315,16 +321,24 @@ class RoleManagementService(CrossOrgResourceService):
     def delete_role(self, actor, role_id) -> int:
         """Reassign every member to the built-in Viewer role, then delete
         the role. Members are never evicted. Returns the reassigned count.
-        Atomic + row-locked."""
+        Atomic + row-locked.
+
+        Moving the holders is an assignment of the Viewer role by the actor,
+        so it is held to the assignment ceiling. A role nobody holds is
+        deleted without it.
+
+        Raises:
+            PermissionEscalationError: The role has holders and the Viewer
+                role gives more than the actor holds; nothing is changed.
+        """
         with transaction.atomic():
-            role = self._get_locked_role(role_id=role_id)
+            role = self._get_locked_role(role_id=role_id, to_delete=True)
             self.assert_mutable(role)
             effective = self.resolve_for_write(actor, role.org_id, action=Permission.DELETE)
             self.assert_can(effective=effective, action=Permission.DELETE)
             self._assert_not_own_role(actor=actor, role=role)
-            viewer_role = Role.objects.get(
-                name=BuiltInRole.VIEWER, is_built_in=True, org__isnull=True
-            )
+            viewer_role = self._landing_role_of_holders()
+            self._assert_holders_may_land_on(viewer_role, effective=effective, role=role)
             reassigned = OrganizationUser.objects.filter(role_id=role.id).update(
                 role_id=viewer_role.id
             )
@@ -644,13 +658,20 @@ class RoleManagementService(CrossOrgResourceService):
 
     # ---- internals ----
 
-    def _get_locked_role(self, role_id) -> Role:
+    def _get_locked_role(self, role_id, *, to_delete: bool = False) -> Role:
+        """Fetch a role with its row locked until the transaction ends.
+
+        A save or a duplicate changes no key of the row, so it takes the lock that
+        leaves foreign-key checks alone (FOR NO KEY UPDATE): an item created meanwhile
+        can still write its rules for the role. Saves, duplicates and deletes of one
+        role still wait for each other. A delete takes the whole row.
+        """
         try:
             pk = int(role_id)
         except (TypeError, ValueError) as exc:
             raise RoleNotFoundError() from exc
         try:
-            return Role.objects.select_for_update().get(pk=pk)
+            return Role.objects.select_for_update(no_key=not to_delete).get(pk=pk)
         except Role.DoesNotExist as exc:
             raise RoleNotFoundError() from exc
 
@@ -686,6 +707,30 @@ class RoleManagementService(CrossOrgResourceService):
             user_id=getattr(actor, "id", None), role_id=role.id
         ).exists():
             raise SelfRoleDeletionError()
+
+    @staticmethod
+    def _landing_role_of_holders() -> Role:
+        """Return the built-in Viewer role, which the holders of a deleted role are moved to."""
+        return Role.objects.prefetch_related("permissions_set").get(
+            name=BuiltInRole.VIEWER, is_built_in=True, org__isnull=True
+        )
+
+    @staticmethod
+    def _assert_holders_may_land_on(landing_role, *, effective, role) -> None:
+        """Hold the move of a deleted role's holders to the assignment ceiling.
+
+        Moving them is an assignment of `landing_role` by the actor, in the role's
+        organization: the same two checks a membership change runs. A role nobody
+        holds moves nobody and is not checked.
+
+        Raises:
+            PermissionEscalationError: Somebody holds the role and `landing_role`
+                gives more than the actor holds.
+        """
+        if not OrganizationUser.objects.filter(role_id=role.id).exists():
+            return
+        assert_within_ceiling(effective, EffectivePermissions.bits_of(landing_role))
+        assert_role_assignment_allowed(effective=effective, role=landing_role, org_id=role.org_id)
 
     @staticmethod
     def _assert_name_available(org_id, name, exclude_role_id) -> None:

@@ -1,6 +1,5 @@
 """The copy of one role's stored access onto a role just created."""
 
-from rbac.access.entity_permissions.ceiling import RoleAccessSnapshot
 from rbac.access.entity_permissions.kinds import EntityPermissionKind
 from rbac.access.entity_permissions.registry import ENTITY_PERMISSION_KINDS
 from rbac.models import Role, RolePermission
@@ -24,8 +23,8 @@ class _RoleAccessCopy:
     def copies_own_rules(self) -> bool:
         return self._source.org_id in (None, self._target.org_id)
 
-    def write(self) -> RoleAccessSnapshot:
-        """Write the copy and return the target's Default Actions and new-items settings.
+    def write(self) -> None:
+        """Write the copy: the Default Actions, the new-items settings and the own rules.
 
         One query to read the source's rows and one to insert them; then, within one
         organization, one read and one insert per rule table, whatever the number of rules.
@@ -50,13 +49,6 @@ class _RoleAccessCopy:
         if self.copies_own_rules and not self._source.is_built_in:
             for kind in ENTITY_PERMISSION_KINDS.values():
                 self._copy_rules(kind)
-        return RoleAccessSnapshot(
-            default_actions={resource_type: permissions for resource_type, permissions, _ in rows},
-            auto_grant_new_entities={
-                resource_type: auto_grant for resource_type, _, auto_grant in rows
-            },
-            entity_rules={},
-        )
 
     def _copy_rules(self, kind: EntityPermissionKind) -> None:
         item_id = f"{kind.link_field}_id"

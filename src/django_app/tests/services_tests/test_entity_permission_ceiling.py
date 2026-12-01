@@ -14,21 +14,24 @@ from rbac.access.entity_permissions.editor import (
 from rbac.exceptions import FormValidationError, PermissionEscalationError
 from rbac.models import Role, RolePermission
 from rbac.models.enums import Permission
-from tables.models import Graph, PythonCode, PythonCodeTool, StorageFile
+from tables.models import Graph, Secret
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tables.services.storage_service.db_sync import StorageFileSync
+from tests.entity_permission_fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 FLOW = kind_for("flow")
 PYTHON_TOOL = kind_for("python_tool")
+SECRET = kind_for("secret")
 FILE = kind_for("file")
 
-READ, CREATE, UPDATE, DELETE, EXPORT = (
+READ, CREATE, UPDATE, DELETE, EXPORT, USE = (
     int(Permission.READ),
     int(Permission.CREATE),
     int(Permission.UPDATE),
     int(Permission.DELETE),
     int(Permission.EXPORT),
+    int(Permission.USE),
 )
 SUPERADMIN = EffectivePermissions(is_superadmin=True, role=None)
 
@@ -99,20 +102,6 @@ def refused_items(raised):
     body = raised.value.extra_response_data
     named = [(entity["name"], entity["action"]) for entity in body["denied_entities"]]
     return named, body["hidden_denied_count"]
-
-
-def store(org, *paths):
-    StorageFileSync.on_bulk_upload(
-        org.id,
-        files=[(path, 1) for path in paths if not path.endswith("/")],
-        folders=[path for path in paths if path.endswith("/")],
-    )
-    return [StorageFile.objects.get(org=org, path=path) for path in paths]
-
-
-def make_python_tool(org, name):
-    code = PythonCode.objects.create(code="def main(): return 1", entrypoint="main", global_kwargs={})
-    return PythonCodeTool.objects.create(name=name, description="", python_code=code, org=org)
 
 
 # ---- an own rule: the saver must hold what the rule adds, on that item ----
@@ -367,7 +356,7 @@ def test_widening_default_ignores_another_organizations_flow(editor, acme, beta)
 
 @pytest.mark.django_db
 def test_widening_default_of_a_type_with_two_kinds_checks_the_items_of_both(editor, acme):
-    tool = make_python_tool(acme, "Invoice parser")
+    tool = make_python_tool("Invoice parser", org=acme)
     saver = custom_role(
         acme, "Role manager", {"tools": READ | UPDATE}, rules=[(PYTHON_TOOL, tool, READ)]
     )
@@ -379,6 +368,86 @@ def test_widening_default_of_a_type_with_two_kinds_checks_the_items_of_both(edit
         )
 
     assert refused_items(raised) == ([("Invoice parser", "update")], 0)
+
+
+# ---- the other kinds: the same rules, each with its own actions ----
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("kind_code", "action", "action_code"),
+    [
+        ("agent", UPDATE, "update"),
+        ("mcp_tool", DELETE, "delete"),
+        ("knowledge_source", EXPORT, "export"),
+        # A secret has no Edit and no Export: its own actions are View, Use and Delete.
+        ("secret", USE, "use"),
+    ],
+)
+def test_an_action_the_saver_lacks_on_one_item_is_beyond_them_for_every_kind(
+    editor, ceiling, acme, kind_code, action, action_code
+):
+    """The saver holds the action by default, but only views the one item "Shared item"."""
+    kind = kind_for(kind_code)
+    resource_type = kind.resource_type.value
+    item = ITEM_FACTORIES[kind_code](acme, "Shared item")
+    saver = custom_role(
+        acme, "Role manager", {resource_type: READ | action}, rules=[(kind, item, READ)]
+    )
+    support = custom_role(acme, "Support", {resource_type: READ})
+    holds_it_on_the_item = custom_role(
+        acme, "Night shift", {resource_type: READ}, rules=[(kind, item, READ | action)]
+    )
+    refusal = ([("Shared item", action_code)], 0)
+
+    with pytest.raises(PermissionEscalationError) as by_an_own_rule:
+        editor.apply(
+            role=support,
+            changes=access(entity_rules=[(kind, item, READ | action)]),
+            actor=acting_with(saver),
+        )
+    with pytest.raises(PermissionEscalationError) as by_the_default:
+        editor.apply(
+            role=support, changes=access({resource_type: READ | action}), actor=acting_with(saver)
+        )
+    with pytest.raises(PermissionEscalationError) as by_assigning:
+        ceiling.assert_role_within(
+            actor=acting_with(saver), org_id=acme.id, role=holds_it_on_the_item
+        )
+
+    assert refused_items(by_an_own_rule) == refusal
+    assert refused_items(by_the_default) == refusal
+    assert refused_items(by_assigning) == refusal
+    assert rule_masks(kind, support) == {}
+    assert default_actions_of(support) == {resource_type: READ}
+
+    # Once the saver holds the action on the item, all three are within them.
+    kind.rule_model.objects.filter(role=saver).update(permissions=READ | action)
+    ceiling.assert_role_within(actor=acting_with(saver), org_id=acme.id, role=holds_it_on_the_item)
+    editor.apply(
+        role=support,
+        changes=access({resource_type: READ | action}, entity_rules=[(kind, item, READ | action)]),
+        actor=acting_with(saver),
+    )
+
+    assert rule_masks(kind, support) == {item.pk: READ | action}
+    assert default_actions_of(support) == {resource_type: READ | action}
+
+
+@pytest.mark.django_db
+def test_widening_secrets_default_ignores_a_secret_the_platform_keeps_internal(editor, acme):
+    """No role reaches a system secret, so a rule stored on one holds nobody back."""
+    internal = Secret.all_objects.create(
+        name="system_storage", value="ciphertext", org=acme, system=True
+    )
+    saver = custom_role(
+        acme, "Role manager", {"secrets": READ | USE}, rules=[(SECRET, internal, 0)]
+    )
+    support = custom_role(acme, "Support", {"secrets": READ})
+
+    editor.apply(role=support, changes=access({"secrets": READ | USE}), actor=acting_with(saver))
+
+    assert default_actions_of(support) == {"secrets": READ | USE}
 
 
 # ---- removing is always allowed, and never tells of an item the saver cannot see ----
@@ -794,6 +863,50 @@ def test_role_with_default_actions_beyond_the_assigners_is_refused(ceiling, acme
 
 
 @pytest.mark.django_db
+def test_role_that_applies_its_default_actions_to_new_flows_needs_that_of_the_assigner(
+    ceiling, acme, role_viewer
+):
+    """The assigner views flows, but not the flows other roles create later: a role that
+    views those too holds more. A built-in role always does."""
+    assigner = acting_with(
+        custom_role(
+            acme,
+            "Team lead",
+            EffectivePermissions.bits_of(role_viewer),
+            new_items_setting_off=("flows",),
+        )
+    )
+    views_new_flows = custom_role(acme, "Support", {"flows": READ})
+    views_no_new_flows = custom_role(
+        acme, "Night shift", {"flows": READ}, new_items_setting_off=("flows",)
+    )
+
+    # No row of a built-in role can turn that off for it.
+    RolePermission.objects.filter(role=role_viewer, resource_type="flows").update(
+        auto_grant_new_entities=False
+    )
+
+    for role in (views_new_flows, role_viewer):
+        with pytest.raises(PermissionEscalationError) as raised:
+            ceiling.assert_role_within(actor=assigner, org_id=acme.id, role=role)
+
+        assert refused_items(raised) == ([], 0)
+    ceiling.assert_role_within(actor=assigner, org_id=acme.id, role=views_no_new_flows)
+
+
+@pytest.mark.django_db
+def test_role_that_applies_its_default_actions_to_new_flows_is_within_an_assigner_who_does(
+    ceiling, acme, role_viewer, role_org_admin
+):
+    with_the_setting_on = custom_role(acme, "Team lead", EffectivePermissions.bits_of(role_viewer))
+    support = custom_role(acme, "Support", {"flows": READ})
+
+    for assigner in (acting_with(with_the_setting_on), acting_with(role_org_admin), SUPERADMIN):
+        for role in (support, role_viewer):
+            ceiling.assert_role_within(actor=assigner, org_id=acme.id, role=role)
+
+
+@pytest.mark.django_db
 def test_role_with_a_rule_beyond_the_assigner_on_a_flow_in_the_recycle_bin_is_refused(
     ceiling, acme, refund_bot
 ):
@@ -995,7 +1108,7 @@ def test_rule_on_a_folder_in_the_recycle_bin_is_not_counted_yet(editor, acme):
 def test_ceiling_uses_one_query_per_kind(
     ceiling, acme, refund_bot, payroll, role_org_admin, role_viewer, django_assert_num_queries
 ):
-    tool = make_python_tool(acme, "Invoice parser")
+    tool = make_python_tool("Invoice parser", org=acme)
     (finance,) = store(acme, "finance/")
     items = [(FLOW, refund_bot), (FLOW, payroll), (PYTHON_TOOL, tool), (FILE, finance)]
     assigner = acting_with(
@@ -1026,7 +1139,9 @@ def test_ceiling_uses_one_query_per_kind(
     org_admin = acting_with(role_org_admin)
     viewer = Role.objects.prefetch_related("permissions_set").get(pk=role_viewer.pk)
 
-    with django_assert_num_queries(len(ENTITY_PERMISSION_KINDS)):
+    # One per kind, and one that asks whether the assigner's own Default Actions apply
+    # to new items: the role's do.
+    with django_assert_num_queries(len(ENTITY_PERMISSION_KINDS) + 1):
         ceiling.assert_role_within(actor=assigner, org_id=acme.id, role=support)
     # The flows by the Default Actions, the files by the rule; no other kind is touched.
     # One more asks whether the assigner's own Default Actions apply to new flows.

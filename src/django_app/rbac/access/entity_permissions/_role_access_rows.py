@@ -10,16 +10,13 @@ from rbac.access.bitmask import bitmask_to_actions
 from rbac.access.catalog import applicable_actions_for
 from rbac.access.effective import EffectivePermissions
 from rbac.access.entity_permissions._file_rules import _FOLDER, _RoleFileRules, _StoredPath
-from rbac.access.entity_permissions.kinds import EntityPermissionKind
-from rbac.access.entity_permissions.registry import kind_for
+from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION, EntityPermissionKind
+from rbac.access.entity_permissions.registry import _FILE_KIND_CODE, kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models import Role
 
-# The caller's actions on a row, as the caller's resolver annotates it.
-_CALLER_MASK = "entity_permissions_mask"
 # The stored own rule of the edited role on a row; None is "no own rule".
 _ROLE_RULE = "role_rule_mask"
-_FILE_KIND_CODE = "file"
 
 _OWN = "own"
 _INHERITED = "inherited"
@@ -206,7 +203,8 @@ class _RoleAccessRows:
     def _editable(self, kind: EntityPermissionKind, item: Model) -> list[str]:
         if self._role_with_rules is None:
             return []
-        return self._codes(kind, item, getattr(item, _CALLER_MASK))
+        # The caller's own actions on the row, as the caller's resolver put them there.
+        return self._codes(kind, item, getattr(item, _MASK_ANNOTATION))
 
     @staticmethod
     def _codes(kind: EntityPermissionKind, item: Model, mask: int) -> list[str]:

@@ -10,9 +10,11 @@ from types import SimpleNamespace
 
 import pytest
 from ai_models.models import LLMConfig
+from django.core.exceptions import ImproperlyConfigured
 from django.db import connection
 from django.db.models import F
 from django.test.utils import CaptureQueriesContext
+from rest_framework import serializers
 from rest_framework.exceptions import NotFound
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.request import Request
@@ -27,6 +29,7 @@ from rbac.scoping.entity_permission_mixins import EntityPermissionQuerysetMixin
 from rbac.scoping.mixins import OrgScopedChildViewSetMixin
 from tables.models import Graph, Session
 from tables.models.graph_models import GraphNote
+from tables.serializers.model_serializers.graph_serializers import GraphNoteSerializer
 from tables.views.model_view_sets import GraphNoteViewSet, GraphViewSet
 from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
@@ -776,3 +779,45 @@ def test_row_with_an_empty_link_to_its_flow_answers_as_missing(sub_session_view,
 
     with pytest.raises(NotFound):
         sub_session_view.check_object_permissions(sub_session_view.request, row)
+
+
+# ---- a view wired wrongly is refused where it is defined, not on the request that trips it ----
+
+
+def test_child_view_is_refused_when_its_root_path_does_not_start_at_its_parent_field():
+    """A note is created under `graph`; a path starting elsewhere would check another flow."""
+    with pytest.raises(ImproperlyConfigured, match="entity_permission_root_path.*'graph'"):
+
+        class NoteFollowingAnotherFlow(EntityPermissionQuerysetMixin, GraphNoteViewSet):
+            entity_permission_kind = "flow"
+            entity_permission_root_path = "session__graph"
+
+
+def test_child_view_is_refused_when_its_parent_is_not_named_by_primary_key():
+    """A hidden parent is answered in the words of a primary key that does not exist."""
+
+    class NoteByFlowNameSerializer(GraphNoteSerializer):
+        graph = serializers.SlugRelatedField(slug_field="name", queryset=Graph.objects.all())
+
+    with pytest.raises(ImproperlyConfigured, match="'graph'.*primary key"):
+
+        class NoteByFlowNameViewSet(EntityPermissionQuerysetMixin, GraphNoteViewSet):
+            serializer_class = NoteByFlowNameSerializer
+            entity_permission_kind = "flow"
+            entity_permission_root_path = "graph"
+
+
+@pytest.mark.django_db
+def test_view_naming_a_kind_without_the_mixin_fails_loudly(support_user, acme, notes):
+    class NoteViewSetWithoutTheMixin(GraphNoteViewSet):
+        entity_permission_kind = "flow"
+
+    view = NoteViewSetWithoutTheMixin()
+    view.request = Request(as_view_request(support_user, acme))
+    view.kwargs = {}
+    view.action = "retrieve"
+
+    with pytest.raises(ImproperlyConfigured, match="EntityPermissionQuerysetMixin"):
+        view.check_permissions(view.request)
+    with pytest.raises(ImproperlyConfigured, match="EntityPermissionQuerysetMixin"):
+        view.check_object_permissions(view.request, notes.on_refund_bot)

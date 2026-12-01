@@ -7,7 +7,7 @@ from rbac.access.cross_org_resolver import (
     CrossOrgPermissionResolver,
 )
 from rbac.access.effective import EffectivePermissions
-from rbac.access.entity_permissions.errors import DeniedEntity, EntityPermissionDeniedError
+from rbac.access.entity_permissions.errors import EntityPermissionDeniedError, _denied_entities
 from rbac.access.entity_permissions.kinds import EntityPermissionKind
 from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
@@ -16,6 +16,7 @@ from rbac.access.principals import is_plugin_credential
 from rbac.access.resolver import PermissionResolver
 from rbac.models import ApiKey
 from rbac.models.enums import Permission
+from rbac.scoping.entity_permission_mixins import EntityPermissionQuerysetMixin
 
 
 class IsSuperadmin(BasePermission):
@@ -166,23 +167,28 @@ class HasOrgPermission(BaseRbacPermission):
         missing = int(required & kind.entity_actions) & ~held
         # Decided by the masks alone: an action without a code is refused all the same.
         if missing:
-            raise EntityPermissionDeniedError(
-                denied=[
-                    DeniedEntity(
-                        entity_type=kind.code,
-                        id=item.pk,
-                        name=getattr(item, kind.name_field),
-                        action=action,
-                    )
-                    for action in resolver.actions_allowed(kind, missing)
-                ]
-            )
+            name = getattr(item, kind.name_field)
+            raise EntityPermissionDeniedError(denied=_denied_entities(kind, item.pk, name, missing))
         return True
 
     @staticmethod
     def _entity_permission_kind_of(view) -> EntityPermissionKind | None:
+        """Return the kind of item the view checks access on; None for a view that names none.
+
+        Raises:
+            ImproperlyConfigured: The view names a kind without being a view of
+                `EntityPermissionQuerysetMixin`, which serves its items and says which
+                item a row belongs to.
+        """
         kind_code = getattr(view, "entity_permission_kind", None)
-        return None if kind_code is None else kind_for(kind_code)
+        if kind_code is None:
+            return None
+        if not isinstance(view, EntityPermissionQuerysetMixin):
+            raise ImproperlyConfigured(
+                f"{view.__class__.__name__} sets entity_permission_kind {kind_code!r} but is "
+                "not a view of EntityPermissionQuerysetMixin."
+            )
+        return kind_for(kind_code)
 
 
 class IsSystemApiKeyAuthenticated(BasePermission):

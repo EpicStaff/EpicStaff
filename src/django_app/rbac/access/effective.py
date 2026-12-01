@@ -73,10 +73,8 @@ class EffectivePermissions:
 
     @staticmethod
     def bits_of(role) -> dict[str, int]:
-        """A Role's Default Actions per resource type. The single way to read
-        them, so the resolver and the escalation ceiling cannot disagree
-        about what a role grants. `role.permissions_set` should be
-        prefetched by the caller."""
+        """A Role's Default Actions per resource type, as `from_role` reads
+        them. `role.permissions_set` should be prefetched by the caller."""
         return EffectivePermissions.from_role(role).by_resource
 
     @classmethod

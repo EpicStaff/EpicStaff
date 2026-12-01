@@ -18,7 +18,6 @@ from ai_models.models import Provider
 from django.db import connection, transaction
 from django.db.models.signals import post_save
 from django.test.utils import CaptureQueriesContext
-from rest_framework.test import APIClient
 from storage_credentials.services.org_credential_store import org_credential_store
 
 from rbac.access.effective import EffectivePermissions
@@ -57,6 +56,7 @@ from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tables.services.recycle_bin.restore_service import RestoreService
 from tables.services.storage_service.db_sync import StorageFileSync
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
+from tests.entity_permission_fixtures import client_of
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 NO_ACTIONS = 0
@@ -193,13 +193,6 @@ def kind_id(kind):
 
 
 # --- every path of the product that creates an item ------------------------------------------
-
-
-def client_of(user, org):
-    client = APIClient()
-    client.force_authenticate(user=user)
-    client.credentials(HTTP_X_ORGANIZATION_ID=str(org.id))
-    return client
 
 
 def created_over_api(model, url, body):

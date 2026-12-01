@@ -580,7 +580,7 @@ answers `200`:
 {
   "changed": true,
   "summary": [
-    "Flows: Default Actions changed: removed Export.",
+    "Default Actions for flows: − Export",
     "Export will be removed from 12 flows and 4 items you can't see."
   ]
 }

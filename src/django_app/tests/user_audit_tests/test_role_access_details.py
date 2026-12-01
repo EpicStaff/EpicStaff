@@ -6,6 +6,7 @@ from rest_framework import status
 from rbac.models import Role, RoleFlowEntityPermission, RolePermission
 from rbac.models.enums import Permission
 from tables.models import Graph
+from tests.entity_permission_fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 pytestmark = pytest.mark.django_db
@@ -28,11 +29,6 @@ def support(acme):
         role=role, resource_type="flows", permissions=READ | EXPORT, allowed_permissions=READ | EXPORT
     )
     return role
-
-
-@pytest.fixture
-def admin_client(client_as, admin_acme):
-    return client_as(admin_acme)
 
 
 def role_url(role):

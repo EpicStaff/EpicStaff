@@ -73,12 +73,14 @@ def test_rules_stay_when_the_item_is_binned(custom_role, graph):
 
 
 @pytest.mark.django_db
-def test_a_file_rule_stays_while_the_file_is_binned_and_goes_on_purge(custom_role, default_org):
+def test_a_file_rule_stays_while_the_file_is_binned_and_goes_on_purge(default_org):
+    # In the file's organization: a purge refuses to cascade into another organization's rows.
+    file_readers = Role.objects.create(name="File readers", org=default_org, is_built_in=False)
     storage_manager = StorageManager(InMemoryStorageBackend(organization_prefix=""))
     seed_file(storage_manager._backend, default_org.id, "a.txt", b"a")
     storage_file = StorageFile.objects.get(org=default_org, path="a.txt")
     rule = RoleFileEntityPermission.objects.create(
-        role=custom_role, storage_file=storage_file, permissions=2
+        role=file_readers, storage_file=storage_file, permissions=2
     )
 
     storage_manager.delete(default_org.id, "a.txt", user=None)

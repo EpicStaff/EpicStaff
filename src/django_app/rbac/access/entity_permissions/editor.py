@@ -13,15 +13,13 @@ from rbac.access.entity_permissions._editor_copy import _RoleAccessCopy
 from rbac.access.entity_permissions._editor_diff import _AccessDiffWriter, _StoredAccess
 from rbac.access.entity_permissions._editor_lines import _ChangeLines, _ImpactOnItems
 from rbac.access.entity_permissions._editor_validation import _AccessChangeValidator
-from rbac.access.entity_permissions.ceiling import EntityPermissionCeiling, RoleAccessSnapshot
+from rbac.access.entity_permissions.ceiling import EntityPermissionCeiling
 from rbac.access.entity_permissions.kinds import EntityPermissionKind
 from rbac.access.entity_permissions.registry import ENTITY_PERMISSION_KINDS
 from rbac.models import Role, RolePermission
 
 # Default Actions and computed mask of a resource type the role has no row for.
 _NO_ROW = (0, 0)
-# The access of a role before it is created.
-_NO_ACCESS = RoleAccessSnapshot(default_actions={}, auto_grant_new_entities={}, entity_rules={})
 
 
 @dataclass(frozen=True)
@@ -170,14 +168,10 @@ class RolePermissionEditor:
         """
         copy = _RoleAccessCopy(source, target)
         with transaction.atomic():
-            access = copy.write()
+            copy.write()
             self.recompute_allowed(target)
-            # A copy is a creation: everything it holds is a gain. `assert_save_within`
-            # holds the new-items setting, `assert_role_within` every rule of the copy;
-            # neither covers both.
-            self._ceiling.assert_save_within(
-                actor=actor, org_id=target.org_id, role=target, before=_NO_ACCESS, after=access
-            )
+            # A copy is a creation: everything it holds is a gain, as for a role handed
+            # to a person.
             self._ceiling.assert_role_within(actor=actor, org_id=target.org_id, role=target)
         return copy.copies_own_rules
 

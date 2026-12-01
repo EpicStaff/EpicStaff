@@ -14,6 +14,7 @@ from rbac.access.entity_permissions import (
 from rbac.models import Role, RoleFlowEntityPermission
 from rbac.models.enums import Permission, ResourceType
 from tables.models import Graph, PythonCode, PythonCodeTool, Secret
+from tests.entity_permission_fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 VIEW_EDIT_DELETE_EXPORT = Permission.READ | Permission.UPDATE | Permission.DELETE | Permission.EXPORT
@@ -185,12 +186,16 @@ def _in_scope(kind_code, org):
     return set(kind.model.all_objects.filter(kind.org_scope_q(org.id)).values_list("name", flat=True))
 
 
+@ALL_KINDS
 @pytest.mark.django_db
-def test_org_scope_keeps_other_organizations_out(acme, beta):
-    Graph.objects.create(name="acme flow", org=acme)
-    Graph.objects.create(name="beta flow", org=beta)
+def test_org_scope_keeps_other_organizations_out(kind, acme, beta):
+    own = ITEM_FACTORIES[kind.code](acme, "acme item")
+    foreign = ITEM_FACTORIES[kind.code](beta, "beta item")
 
-    assert _in_scope("flow", acme) == {"acme flow"}
+    in_scope = kind.model._base_manager.filter(kind.org_scope_q(acme.id))
+
+    assert in_scope.filter(pk=own.pk).exists()
+    assert not in_scope.filter(pk=foreign.pk).exists()
 
 
 @pytest.mark.django_db

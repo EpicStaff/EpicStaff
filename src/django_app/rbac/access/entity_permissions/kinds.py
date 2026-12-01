@@ -12,6 +12,9 @@ from rbac.access.entity_permissions.dependencies import ActionDependencies
 from rbac.models import Role
 from rbac.models.enums import Permission, ResourceType
 
+# The name under which a row carries a principal's actions on it (`with_actions`).
+_MASK_ANNOTATION = "entity_permissions_mask"
+
 
 @dataclass(frozen=True, kw_only=True)
 class EntityPermissionKind(ABC):
@@ -86,6 +89,11 @@ class EntityPermissionKind(ABC):
         """Return the actions an own rule on `item` may hold."""
         return self.entity_actions
 
+    @property
+    def _actions_a_rule_may_hold(self) -> Permission:
+        """The actions an own rule may hold on some item of the kind: every `_rule_actions_on`."""
+        return self.entity_actions
+
     def _rule_point_rows(self) -> QuerySet:
         """Return the rows whose own rules the escalation ceiling compares, of every organization.
 
@@ -135,10 +143,11 @@ class FlatEntityPermissionKind(EntityPermissionKind):
         own_rule_mask = self.rule_model.objects.filter(
             role=role, **{self.link_field: OuterRef("pk")}
         ).values("permissions")
+        own_rule_else_default = Coalesce(
+            Subquery(own_rule_mask), Value(default_mask), output_field=IntegerField()
+        )
         return queryset.annotate(
-            entity_permissions_mask=Coalesce(
-                Subquery(own_rule_mask), Value(default_mask), output_field=IntegerField()
-            ).bitand(self._holdable(default_mask))
+            **{_MASK_ANNOTATION: own_rule_else_default.bitand(self._holdable(default_mask))}
         )
 
     def _holdable(self, default_mask: int) -> int:
@@ -157,11 +166,23 @@ class StorageEntityPermissionKind(EntityPermissionKind):
     def _is_folder(self, item: Model) -> bool:
         return item.item_type == _FOLDER
 
-    def _rule_actions_on(self, item: Model) -> Permission:
+    def _rule_actions(self, *, on_folder: bool) -> Permission:
+        """Return the actions an own rule may hold on a folder, or on a file.
+
+        The one place that says a folder holds Create: writing a rule, reading what
+        the rules give and naming a refused action all ask here.
+        """
         # Create on a folder says "something may be put into it". Whether a file may be
         # created is asked of its folder, so a rule on a file never holds it.
-        folder_only = Permission.CREATE if self._is_folder(item) else Permission(0)
+        folder_only = Permission.CREATE if on_folder else Permission(0)
         return self.entity_actions | folder_only
+
+    def _rule_actions_on(self, item: Model) -> Permission:
+        return self._rule_actions(on_folder=self._is_folder(item))
+
+    @property
+    def _actions_a_rule_may_hold(self) -> Permission:
+        return self._rule_actions(on_folder=True)
 
     def _rule_point_rows(self) -> QuerySet:
         # TODO: count the rules of files and folders in the recycle bin too. A binned
@@ -194,5 +215,5 @@ class StorageEntityPermissionKind(EntityPermissionKind):
         # on the kind, whose name is waiting for approval.
         rules = _RoleFileRules(self, role)
         return queryset.annotate(
-            entity_permissions_mask=rules.mask_expression(default_mask=default_mask)
+            **{_MASK_ANNOTATION: rules.mask_expression(default_mask=default_mask)}
         )

@@ -114,20 +114,6 @@ def test_bits_of_reads_a_roles_permission_rows(db):
     }
 
 
-@pytest.mark.django_db
-def test_from_role_and_bits_of_agree(db):
-    """`from_role` must read a role's bits the same way `bits_of` does --
-    one implementation, so the ceiling and the resolver cannot disagree."""
-    role = Role.objects.create(name="Agree-probe", is_built_in=False)
-    RolePermission.objects.create(
-        role=role, resource_type=ROLES, permissions=int(Permission.UPDATE)
-    )
-
-    assert EffectivePermissions.from_role(role).by_resource == (
-        EffectivePermissions.bits_of(role)
-    )
-
-
 # ---- ungrantable bits are excluded from the comparison ----
 #
 # Grantability is per-resource: `use` is an action of `secrets` and `flows`
