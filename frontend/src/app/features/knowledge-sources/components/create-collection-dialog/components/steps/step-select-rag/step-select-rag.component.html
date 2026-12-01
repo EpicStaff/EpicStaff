@@ -20,7 +20,7 @@
 
         <div class="select-rag__config-row">
             <label
-                for="collection-name"
+                id="select-rag-embedder-label"
                 class="select-rag__config-label"
             >
                 Embedder
@@ -35,6 +35,7 @@
             <app-select
                 class="select-rag__config-select"
                 tooltip="Embedder"
+                ariaLabelledby="select-rag-embedder-label"
                 [items]="embeddingConfigs()"
                 [(selectedValue)]="selectedEmbedder"
             />
@@ -42,12 +43,7 @@
 
         @if (selectedRag() === 'graph') {
             <div class="select-rag__config-row">
-                <label
-                    for="collection-name"
-                    class="select-rag__config-label"
-                >
-                    LLM Model
-                </label>
+                <label class="select-rag__config-label">LLM Model</label>
 
                 <app-llm-model-selector
                     class="select-rag__config-select"
