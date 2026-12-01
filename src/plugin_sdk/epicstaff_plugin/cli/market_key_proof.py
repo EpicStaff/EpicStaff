@@ -1,5 +1,6 @@
-"""`epicstaff-plugin market key-proof`: sign a market's key-proof challenge, so the market can
-register your public key as one that signs your uploads.
+"""`epicstaff-plugin market dev keys proof`: sign a market's key-proof challenge offline, so the
+market can register your public key as one that signs your uploads. (`market dev keys register`
+does the challenge, the proof and the registration in one step.)
 
 The proof is printed on standard output, to paste into the market's console with the public
 key. What it binds (the market, your developer id and the key) goes to standard error, so read

@@ -1,7 +1,9 @@
 """Entry point of `epicstaff-plugin`.
 
-Exit codes: 0 ok (for `dev`: stopped), 1 validation failed (for `dev`: could not start), 2 usage
-error, 3 (`market upload --wait` only) the upload was accepted but its outcome is unknown.
+Exit codes: 0 ok (for `dev`: stopped), 1 validation failed or refused (for `dev`: could not
+start), 2 usage error, 3 (`--wait` only) the outcome is unknown. The market service commands
+(`market login|logout|whoami|profiles|account|dev|admin`) add 4 sign in needed, 5 not
+permitted, 6 a person must confirm and 7 try later (`market_service.render`).
 """
 
 import argparse
@@ -9,6 +11,7 @@ import sys
 from pathlib import Path
 from typing import NoReturn
 
+from epicstaff_plugin.cli import market_service
 from epicstaff_plugin.cli.backend_wheels import DEFAULT_PLATFORMS
 from epicstaff_plugin.cli.development import (
     DEFAULT_HOST,
@@ -31,15 +34,6 @@ from epicstaff_plugin.cli.market import (
     read_markdown,
     screenshots,
     valid_for_days,
-)
-from epicstaff_plugin.cli.market_key_proof import market_key_proof
-from epicstaff_plugin.cli.market_upload import (
-    DEFAULT_WAIT_MINUTES,
-    market_login,
-    market_logout,
-    market_upload,
-    market_upload_status,
-    wait_minutes,
 )
 from epicstaff_plugin.cli.output import EXIT_USAGE, UsageError, print_error
 from epicstaff_plugin.cli.pack import pack
@@ -199,8 +193,8 @@ def _add_market_commands(commands: argparse._SubParsersAction) -> None:
     market_command = commands.add_parser(
         "market",
         help=(
-            "create, fill, revoke from, re-key and check a plugin market folder, or upload a "
-            "package to a market service"
+            "create, fill, revoke from, re-key and check a plugin market folder, or work with a "
+            "market service: sign in, upload and submit builds, review and moderate"
         ),
     )
     market_commands = market_command.add_subparsers(
@@ -284,7 +278,7 @@ def _add_market_commands(commands: argparse._SubParsersAction) -> None:
     _add_listing_command(market_commands)
     _add_revoke_command(market_commands)
     _add_key_and_access_commands(market_commands)
-    _add_upload_commands(market_commands)
+    market_service.register(market_commands)
 
     check_command = market_commands.add_parser(
         "check", help="check a market folder as EpicStaff would, packages and images included"
@@ -351,84 +345,6 @@ def _add_key_and_access_commands(market_commands: argparse._SubParsersAction) ->
         metavar="DAYS",
         default=DEFAULT_VALID_FOR_DAYS,
         help=f"days until the index expires (default: {DEFAULT_VALID_FOR_DAYS})",
-    )
-
-
-def _add_market_address(command: argparse.ArgumentParser) -> None:
-    command.add_argument(
-        "--market",
-        required=True,
-        metavar="URL",
-        help="the market's https:// address, such as https://market.example.com",
-    )
-    command.add_argument(
-        "--allow-http",
-        action="store_true",
-        help="allow an http:// address on localhost or 127.0.0.1, for a market in development",
-    )
-
-
-def _add_upload_commands(market_commands: argparse._SubParsersAction) -> None:
-    login_command = market_commands.add_parser(
-        "login", help="check a developer API token with a market and keep it for its address"
-    )
-    _add_market_address(login_command)
-    login_command.add_argument(
-        "--token-stdin",
-        action="store_true",
-        help="read the token from standard input instead of asking for it",
-    )
-
-    logout_command = market_commands.add_parser(
-        "logout", help="forget the token kept for a market (revoke it in the market's console)"
-    )
-    _add_market_address(logout_command)
-
-    upload_command = market_commands.add_parser(
-        "upload", help="upload a package you built and signed to a market as a build"
-    )
-    upload_command.add_argument("package", type=Path, help="the signed .esplugin file")
-    _add_market_address(upload_command)
-    upload_command.add_argument(
-        "--repository",
-        metavar="URL",
-        help="https:// repository you built from, published as declared (needs --commit)",
-    )
-    upload_command.add_argument(
-        "--commit", metavar="SHA", help="the commit of --repository you built from"
-    )
-    upload_command.add_argument(
-        "--wait",
-        action="store_true",
-        help="wait until the build's checks finish: ready to submit, failed or rejected",
-    )
-    upload_command.add_argument(
-        "--wait-timeout",
-        type=wait_minutes,
-        metavar="MINUTES",
-        default=DEFAULT_WAIT_MINUTES,
-        help=f"stop waiting after this many minutes, exit 3 (default: {DEFAULT_WAIT_MINUTES})",
-    )
-
-    status_command = market_commands.add_parser("upload-status", help="show the state of an upload")
-    status_command.add_argument("release_id", metavar="RELEASE_ID", help="the upload's release id")
-    _add_market_address(status_command)
-
-    key_proof_command = market_commands.add_parser(
-        "key-proof",
-        help="sign a market's key-proof challenge, to register your public key with it",
-    )
-    key_proof_command.add_argument(
-        "--key", type=Path, required=True, help="unencrypted minisign secret key to register"
-    )
-    challenge = key_proof_command.add_mutually_exclusive_group(required=True)
-    challenge.add_argument(
-        "--challenge-file", type=Path, metavar="FILE", help="file holding the market's challenge"
-    )
-    challenge.add_argument(
-        "--challenge",
-        metavar="TEXT",
-        help="the challenge itself, or - to read it from standard input",
     )
 
 
@@ -571,6 +487,8 @@ def _listing_details(arguments: argparse.Namespace) -> ListingDetails:
 
 
 def _run_market(arguments: argparse.Namespace) -> int:
+    if market_service.handles(arguments):
+        return market_service.run(arguments)
     match arguments.market_command:
         case "init":
             return market_init(
@@ -627,36 +545,14 @@ def _run_market(arguments: argparse.Namespace) -> int:
             return market_check(arguments.directory, arguments.public_key)
         case "schema":
             return market_schema(arguments.out_dir)
-        case "login":
-            return market_login(
-                arguments.market,
-                token_from_stdin=arguments.token_stdin,
-                allow_http=arguments.allow_http,
-            )
-        case "logout":
-            return market_logout(arguments.market, allow_http=arguments.allow_http)
-        case "upload":
-            return market_upload(
-                arguments.package,
-                arguments.market,
-                repository=arguments.repository,
-                commit=arguments.commit,
-                wait=arguments.wait,
-                allow_http=arguments.allow_http,
-                wait_minutes=arguments.wait_timeout,
-            )
-        case "upload-status":
-            return market_upload_status(
-                arguments.release_id, arguments.market, allow_http=arguments.allow_http
-            )
-        case "key-proof":
-            return market_key_proof(arguments.key, arguments.challenge_file, arguments.challenge)
     raise AssertionError(f"unhandled market command {arguments.market_command}")
 
 
 def main(argv: list[str] | None = None) -> int:
     """Run one command and return its exit code (argparse exits with 2 on bad usage itself)."""
     arguments = build_parser().parse_args(argv)
+    # What a person runs to repeat this command (a market service command that needs one).
+    arguments.command_line = list(sys.argv[1:] if argv is None else argv)
     try:
         match arguments.command:
             case "validate":

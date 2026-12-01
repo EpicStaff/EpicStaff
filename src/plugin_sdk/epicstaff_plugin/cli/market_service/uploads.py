@@ -1,0 +1,293 @@
+"""`market dev upload` and `market dev builds status`: hand a package you built and signed to a
+market, App Store Connect style.
+
+An upload becomes a build: the market verifies its signature and runs its checks, and a build
+that passed is `ready`, to submit with `market dev builds submit`. The single-page app's lock
+travels inside the signed package (`locks/spa/package-lock.json`, written by
+`epicstaff-plugin pack`), so the signature covers it.
+
+    POST /api/cli/uploads         multipart: `declared_source` (JSON, optional) and `package`;
+                                  202 `{release_id, state, status_url}`
+    GET  /api/cli/uploads/<id>    the upload's state, failure, checks and review reasons
+
+`--wait` polls the status until a person or the market decides. The upload was accepted, so
+anything that ends the wait before a decision is exit 3, never a refusal.
+"""
+
+import contextlib
+import json
+import re
+import time
+from pathlib import Path
+from typing import Any
+
+from pydantic import ValidationError
+
+from epicstaff_plugin.cli.market_service.call import (
+    FIRST_POLL_SECONDS,
+    MAX_POLL_SECONDS,
+    MAX_UNREACHABLE_READS,
+    Call,
+    Done,
+)
+from epicstaff_plugin.cli.market_service.client import MarketError, segment
+from epicstaff_plugin.cli.market_service.render import shown
+from epicstaff_plugin.cli.output import (
+    EXIT_INVALID,
+    EXIT_OK,
+    EXIT_OUTCOME_UNKNOWN,
+    UsageError,
+)
+from epicstaff_plugin.contracts.market import DeclaredSource
+from epicstaff_plugin.package_layout import SPA_LOCK_PATH, read_package_file
+from epicstaff_plugin.problems import PackageProblemsError
+from epicstaff_plugin.signing import (
+    InvalidPackageSignatureError,
+    SignatureFormatError,
+    evaluate_package_signature,
+)
+
+UPLOADS_PATH = "/uploads"
+WAIT_STATES = frozenset({"ready", "in_review", "published", "failed", "rejected"})
+"""States `--wait` stops at: the developer, a person or the market decides from there."""
+REFUSED_STATES = frozenset({"failed", "rejected"})
+PASSING_STATES = frozenset({"verifying", "checking", "approved"})
+"""States `--wait` waits through. Any state in neither set stops it: a later market may add one."""
+RELEASE_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+
+
+def release_id(text: str) -> str:
+    if not RELEASE_ID_PATTERN.match(text):
+        raise UsageError("a release id is 1-64 letters, digits, '_' or '-'")
+    return text
+
+
+def upload(call: Call) -> Any:
+    arguments = call.arguments
+    package_path: Path = arguments.package
+    if not package_path.is_file():
+        raise UsageError(f"{package_path} is not a file")
+    try:
+        package = read_package_file(package_path)
+    except PackageProblemsError as error:
+        problems = [{"loc": problem.loc, "message": problem.message} for problem in error.problems]
+        call.output.line("invalid")
+        for problem in problems:
+            call.output.line(f"{problem['loc']}: {problem['message']}")
+        raise Done(
+            {"problems": problems},
+            EXIT_INVALID,
+            printed=not call.output.json_mode,
+            code="package_invalid",
+            message="invalid",
+        ) from None
+    manifest = package.manifest
+    if package.signature is None:
+        raise UsageError(
+            f"{package_path} is not signed; sign it first: "
+            f"epicstaff-plugin sign {package_path} --key <secret key>"
+        )
+    try:
+        verdict = evaluate_package_signature(
+            package.contents, manifest.id, manifest.version, package.signature, []
+        )
+    except (InvalidPackageSignatureError, SignatureFormatError) as error:
+        call.output.line(f"reason: {error}")
+        raise Done(
+            {"reason": str(error)},
+            EXIT_INVALID,
+            printed=not call.output.json_mode,
+            code="signature_invalid",
+            message=str(error),
+        ) from None
+    declared_source = _declared_source(arguments.repository, arguments.commit)
+
+    call.output.note(f"package: {manifest.id} {manifest.version}, signed with key {verdict.key_id}")
+    if manifest.spa is not None and not any(file.path == SPA_LOCK_PATH for file in package.files):
+        call.output.note(
+            f"warning: the package has a single-page app but no {SPA_LOCK_PATH}; the market "
+            "blocks an SPA without its lock (pack it again with --spa-lock)"
+        )
+    if declared_source is not None:
+        call.output.note(
+            "note: the declared source is published in the market's index, shown as declared "
+            "by you and not verified"
+        )
+    with contextlib.ExitStack() as files:
+        parts: list[tuple[str, Any]] = []
+        if declared_source is not None:
+            declared = json.dumps(declared_source.model_dump(mode="json")).encode("utf-8")
+            parts.append(("declared_source", (None, declared, "application/json")))
+        package_file = files.enter_context(package_path.open("rb"))
+        parts.append(("package", (package_path.name, package_file, "application/octet-stream")))
+        answer = call.client.upload_multipart(UPLOADS_PATH, parts).data
+    identifier = answer.get("release_id") if isinstance(answer, dict) else None
+    if not isinstance(identifier, str) or not RELEASE_ID_PATTERN.match(identifier):
+        raise MarketError(
+            "the market answered with a release id this tool cannot use", code="answer_invalid"
+        )
+    state = shown(answer.get("state"))
+    call.output.note(
+        f"uploaded {manifest.id} {manifest.version}: release {identifier}, state {state}"
+    )
+    call.output.note(f"status: {call.client.url(f'{UPLOADS_PATH}/{segment(identifier)}')}")
+    if not arguments.wait:
+        return answer
+    return _wait(call, identifier, state, arguments.wait_timeout)
+
+
+def status(call: Call) -> Any:
+    identifier = release_id(call.arguments.release_id)
+    answer = _status(call, identifier)
+    _print_status(call, answer)
+    raise Done(answer, EXIT_OK, printed=not call.output.json_mode)
+
+
+def _status(call: Call, identifier: str) -> dict[str, Any]:
+    answer = call.get(f"{UPLOADS_PATH}/{segment(identifier)}")
+    if not isinstance(answer, dict) or answer.get("release_id") != identifier:
+        raise MarketError(
+            "the market answered with the status of another release", code="answer_invalid"
+        )
+    return answer
+
+
+def _wait(call: Call, identifier: str, state: str, minutes: int) -> Any:
+    """Poll every 5 seconds, backing off to 30, and as long as a `429` asks."""
+    deadline = time.monotonic() + minutes * 60
+    delay = FIRST_POLL_SECONDS
+    unreachable_reads = 0
+    answer: dict[str, Any] = {"release_id": identifier, "state": state}
+    try:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                _outcome_unknown(
+                    call, identifier, answer, f"stopped waiting after {minutes} minutes"
+                )
+            time.sleep(min(delay, remaining))
+            delay = min(delay * 2, MAX_POLL_SECONDS)
+            try:
+                answer = _status(call, identifier)
+            except MarketError as error:
+                if error.status == 429:
+                    if error.retry_after_seconds is not None:
+                        delay = max(delay, float(error.retry_after_seconds))
+                    call.output.note(
+                        f"note: the market asks to slow down; asking again in {delay:g} seconds"
+                    )
+                    continue
+                if not error.transient:
+                    _outcome_unknown(
+                        call,
+                        identifier,
+                        answer,
+                        f"the market refused the status read: {error.code}: {error}",
+                    )
+                unreachable_reads += 1
+                if unreachable_reads >= MAX_UNREACHABLE_READS:
+                    _outcome_unknown(
+                        call,
+                        identifier,
+                        answer,
+                        f"the market did not answer {unreachable_reads} times in a row: {error}",
+                    )
+                call.output.note(f"note: {error}; asking again")
+                continue
+            unreachable_reads = 0
+            current = shown(answer.get("state"))
+            if current != state:
+                state = current
+                call.output.note(f"state: {state}")
+            if state in WAIT_STATES:
+                break
+            if state not in PASSING_STATES:
+                _print_status(call, answer)
+                _outcome_unknown(
+                    call, identifier, answer, f"this tool does not know the state {state}"
+                )
+    except KeyboardInterrupt:
+        _outcome_unknown(call, identifier, answer, "stopped waiting")
+    _print_status(call, answer)
+    if state in REFUSED_STATES:
+        raise Done(
+            answer,
+            EXIT_INVALID,
+            printed=not call.output.json_mode,
+            code=f"build_{state}",
+            message=f"the build is {state}",
+        )
+    raise Done(answer, EXIT_OK, printed=not call.output.json_mode)
+
+
+def _outcome_unknown(call: Call, identifier: str, answer: dict[str, Any], reason: str) -> None:
+    call.output.note(f"{reason}; the upload was accepted and goes on")
+    allow_http = " --allow-http" if call.origin.startswith("http://") else ""
+    call.output.note(
+        "see where it is with: epicstaff-plugin market dev builds status "
+        f"{identifier} --market {call.origin}{allow_http}"
+    )
+    raise Done(
+        answer,
+        EXIT_OUTCOME_UNKNOWN,
+        code="outcome_unknown",
+        message=f"{reason}; the upload goes on",
+    )
+
+
+def _print_status(call: Call, answer: dict[str, Any]) -> None:
+    line = call.output.line
+    line(f"release: {shown(answer.get('release_id'))}")
+    plugin = shown(answer.get("plugin_id"))
+    if plugin:
+        line(f"plugin: {plugin} {shown(answer.get('version'))}".rstrip())
+    state = shown(answer.get("state"))
+    line(f"state: {state}")
+    if state == "ready":
+        line(
+            "Ready to submit: epicstaff-plugin market dev builds submit "
+            f"{shown(answer.get('release_id'))}"
+        )
+    failure = answer.get("failure")
+    if isinstance(failure, dict):
+        code = shown(failure.get("code")) or "unknown"
+        message = shown(failure.get("message"))
+        line(f"failure: {code}: {message}" if message else f"failure: {code}")
+    checks = answer.get("checks")
+    if isinstance(checks, dict):
+        line(f"checks: {_checks_text(checks)}")
+    review = answer.get("review")
+    reasons = review.get("reasons") if isinstance(review, dict) else None
+    if isinstance(reasons, list) and reasons:
+        line(f"review: {', '.join(shown(reason) for reason in reasons if isinstance(reason, str))}")
+    published_at = shown(answer.get("published_at"))
+    if published_at:
+        line(f"published at: {published_at}")
+
+
+def _checks_text(checks: dict[str, Any]) -> str:
+    verdict = shown(checks.get("verdict")) or "unknown"
+    counts = checks.get("counts")
+    if not isinstance(counts, dict) or not counts:
+        return verdict
+    shown_counts = ", ".join(
+        f"{shown(name)} {count}"
+        for name, count in counts.items()
+        if isinstance(count, int) and not isinstance(count, bool)
+    )
+    return f"{verdict} ({shown_counts})" if shown_counts else verdict
+
+
+def _declared_source(repository: str | None, commit: str | None) -> DeclaredSource | None:
+    if repository is None and commit is None:
+        return None
+    if repository is None or commit is None:
+        raise UsageError("a declared source needs both --repository and --commit")
+    try:
+        return DeclaredSource.model_validate({"repository": repository, "commit": commit})
+    except ValidationError as error:
+        problems = "; ".join(
+            f"--{'.'.join(str(part) for part in problem['loc'])}: {problem['msg']}"
+            for problem in error.errors()
+        )
+        raise UsageError(problems) from None

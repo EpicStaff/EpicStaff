@@ -188,7 +188,7 @@ secret key. The proof is bound to one market, one account and one challenge:
 | Trusted comment | The challenge line itself, without the line feed |
 | The market's `challenge` field | The trusted comment followed by `\n`: the exact bytes to sign. A file holding them signs the same with `minisign -S -m <file> -t "<challenge line>"` |
 
-`epicstaff-plugin market key-proof` makes such a proof ([CLI](cli.md#epicstaff-plugin-market-key-proof)).
+`epicstaff-plugin market dev keys register` makes such a proof and registers the key in one step, and `market dev keys proof` makes one to paste into the console ([CLI](cli.md#epicstaff-plugin-market-dev-keys-register)).
 
 ## `revocations.json`
 

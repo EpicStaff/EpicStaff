@@ -1,0 +1,373 @@
+"""`market dev ...`: a developer's plugins, builds, signing keys, tokens and Store pages on a
+market service. Not to be confused with `epicstaff-plugin dev`, which runs a plugin's backend on
+this machine.
+
+A token reaches what its scopes name (`plugins`, `builds`, `listing`, each `read` or `write`;
+`listing:request` asks for the listed switch and deprecations). Keys and tokens are your personal
+sign-in's only.
+"""
+
+import argparse
+from pathlib import Path
+from typing import Any
+
+from epicstaff_plugin.cli.keys import read_secret_key
+from epicstaff_plugin.cli.market_key_proof import market_key_proof
+from epicstaff_plugin.cli.market_service import listing_commands, release_views, uploads
+from epicstaff_plugin.cli.market_service.call import (
+    DEFAULT_WAIT_MINUTES,
+    Call,
+    group,
+    leaf,
+    profile_argument,
+    wait_minutes,
+)
+from epicstaff_plugin.cli.market_service.client import MarketError, segment
+from epicstaff_plugin.cli.market_service.profiles import (
+    CredentialsError,
+    Profile,
+    now_text,
+    parse_secret,
+    store_profile,
+)
+from epicstaff_plugin.cli.market_service.render import shown
+from epicstaff_plugin.cli.output import UsageError
+from epicstaff_plugin.signing import parse_key_proof_challenge, sign_key_proof
+
+DEVELOPER_SCOPES = (
+    "plugins:read",
+    "plugins:write",
+    "builds:read",
+    "builds:write",
+    "listing:read",
+    "listing:write",
+    "listing:request",
+)
+KEY_PURPOSES = ("production", "development")
+BUILD_STATES = (
+    "verifying",
+    "checking",
+    "ready",
+    "in_review",
+    "approved",
+    "published",
+    "failed",
+    "rejected",
+)
+MAX_TOKEN_DAYS = 365
+MAX_RESTRICTED_PLUGINS = 25
+WHY_KEY = "registering a signing key needs your password and a code"
+WHY_TOKEN = "creating a token needs your password and a code"
+RELEASES = "/developer/releases"
+
+
+def register(market_commands: argparse._SubParsersAction) -> None:
+    dev = group(
+        market_commands,
+        "dev",
+        "a developer's plugins, builds, keys, tokens and Store pages on a market service (not "
+        "`epicstaff-plugin dev`, which runs a backend on this machine)",
+        dest="dev_command",
+    )
+
+    plugins = group(dev, "plugins", "your plugins", dest="plugins_command")
+    leaf(plugins, "list", "list your plugins", lambda call: call.get("/developer/plugins"))
+    _plugin(leaf(plugins, "show", "show a plugin's App page: versions, builds", plugin_show))
+
+    plugin_ids = group(dev, "plugin-ids", "your registered plugin ids", dest="plugin_ids_command")
+    leaf(plugin_ids, "list", "list the plugin ids registered to you", plugin_ids_list)
+    register_id = leaf(plugin_ids, "register", "register a plugin id to you", plugin_ids_register)
+    register_id.add_argument("plugin", metavar="ID", help="the manifest's id")
+
+    releases = group(dev, "releases", "your releases across plugins", dest="releases_command")
+    releases_list = leaf(releases, "list", "list your releases", releases_list_command, paged=True)
+    releases_list.add_argument("--state", choices=BUILD_STATES, help="only this state")
+
+    upload = leaf(dev, "upload", "upload a package you built and signed as a build", uploads.upload)
+    upload.add_argument("package", type=Path, metavar="PACKAGE", help="the signed .esplugin file")
+    upload.add_argument(
+        "--repository",
+        metavar="URL",
+        help="https:// repository you built from, published as declared (needs --commit)",
+    )
+    upload.add_argument("--commit", metavar="SHA", help="the commit of --repository you built from")
+    upload.add_argument(
+        "--wait",
+        action="store_true",
+        help="wait until the build's checks finish: ready to submit, failed or rejected",
+    )
+    upload.add_argument(
+        "--wait-timeout",
+        type=wait_minutes,
+        metavar="MINUTES",
+        default=DEFAULT_WAIT_MINUTES,
+        help=f"stop waiting after this many minutes, exit 3 (default: {DEFAULT_WAIT_MINUTES})",
+    )
+
+    builds = group(dev, "builds", "your builds: read, follow, submit", dest="builds_command")
+    builds_list = _plugin(
+        leaf(builds, "list", "list a plugin's builds", builds_list_command, paged=True)
+    )
+    builds_list.add_argument("--state", choices=BUILD_STATES, help="only this state")
+    release_views.register(builds, RELEASES, "build")
+    status = leaf(
+        builds, "status", "show an upload's state, as `upload --wait` does", uploads.status
+    )
+    status.add_argument("release_id", metavar="ID", help="the build's release id")
+    for name, help_text in (
+        ("submit", "submit a ready build for review"),
+        ("withdraw", "take a build out of review"),
+    ):
+        command = leaf(builds, name, help_text, build_action)
+        command.add_argument("release_id", metavar="ID", help="the build's release id")
+        command.set_defaults(build_action=name)
+
+    keys = group(dev, "keys", "your signing keys", dest="keys_command")
+    leaf(
+        keys,
+        "list",
+        "list your signing keys",
+        lambda call: call.list("/developer/keys"),
+        paged=True,
+    )
+    key_uploads = leaf(
+        keys, "uploads", "list the uploads a key signed", key_uploads_command, paged=True
+    )
+    key_uploads.add_argument("key_id", metavar="ID", help="the key's id")
+    key_register = leaf(
+        keys,
+        "register",
+        "register a public key: asks the market for a challenge, signs it with your secret key "
+        "and confirms with your password and code",
+        keys_register,
+    )
+    key_register.add_argument(
+        "--key", type=Path, required=True, help="unencrypted minisign secret key to register"
+    )
+    key_register.add_argument(
+        "--purpose",
+        choices=KEY_PURPOSES,
+        required=True,
+        help="production keys sign builds you submit; development keys are refused for uploads",
+    )
+    key_register.add_argument("--label", required=True, help="the key's name in your key list")
+    key_proof = keys.add_parser(
+        "proof",
+        help="sign a market's key-proof challenge offline, to paste into the console",
+        description="sign a market's key-proof challenge offline, to paste into the console",
+    )
+    key_proof.add_argument(
+        "--key", type=Path, required=True, help="unencrypted minisign secret key to register"
+    )
+    challenge = key_proof.add_mutually_exclusive_group(required=True)
+    challenge.add_argument(
+        "--challenge-file", type=Path, metavar="FILE", help="file holding the market's challenge"
+    )
+    challenge.add_argument(
+        "--challenge",
+        metavar="TEXT",
+        help="the challenge itself, or - to read it from standard input",
+    )
+    key_proof.set_defaults(
+        offline_handler=lambda arguments: market_key_proof(
+            arguments.key, arguments.challenge_file, arguments.challenge
+        )
+    )
+    key_revoke = leaf(keys, "revoke", "revoke one of your signing keys", key_revoke_command)
+    key_revoke.add_argument("key_id", metavar="ID", help="the key's id")
+    key_revoke.add_argument("--reason", help="why, kept with the revocation")
+
+    tokens = group(dev, "tokens", "your developer API tokens", dest="tokens_command")
+    leaf(
+        tokens,
+        "list",
+        "list your tokens (never their secrets)",
+        lambda call: call.list("/developer/tokens"),
+        paged=True,
+    )
+    token_create = leaf(
+        tokens,
+        "create",
+        "create a developer API token, confirmed with your password and code; shown once",
+        tokens_create,
+    )
+    add_token_options(token_create, DEVELOPER_SCOPES, MAX_TOKEN_DAYS)
+    token_create.add_argument(
+        "--plugin",
+        action="append",
+        dest="plugins",
+        metavar="ID",
+        help=f"restrict the token to this plugin id; repeat for more (at most "
+        f"{MAX_RESTRICTED_PLUGINS}; default: every plugin of yours)",
+    )
+    token_revoke = leaf(tokens, "revoke", "revoke one of your tokens", token_revoke_command)
+    token_revoke.add_argument("token_id", metavar="ID", help="the token's id")
+    token_revoke.add_argument("--reason", help="why, kept with the revocation")
+
+    listing = group(dev, "listing", "your plugins' Store pages", dest="listing_command")
+    versions = group(dev, "versions", "deprecate your published versions", dest="versions_command")
+    listing_commands.register(listing, versions, "/developer/plugins", human_only=True, reads=True)
+
+
+def add_token_options(
+    parser: argparse.ArgumentParser, scopes: tuple[str, ...], max_days: int
+) -> None:
+    parser.add_argument(
+        "--label", required=True, help="the token's name, such as the machine it is for"
+    )
+    parser.add_argument(
+        "--days",
+        type=int,
+        metavar="N",
+        help=f"how long it lasts, 1-{max_days} days (default: the market's)",
+    )
+    parser.add_argument(
+        "--scope",
+        action="append",
+        dest="scopes",
+        required=True,
+        choices=scopes,
+        metavar="AREA:LEVEL",
+        help="what the token may do; repeat for more: " + ", ".join(scopes),
+    )
+    parser.add_argument(
+        "--save-as",
+        type=profile_argument,
+        metavar="PROFILE",
+        help="keep the token here as this profile instead of printing it",
+    )
+
+
+def _plugin(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
+    parser.add_argument("plugin", metavar="PLUGIN", help="the plugin id")
+    return parser
+
+
+def plugin_show(call: Call) -> Any:
+    return call.get(f"/developer/plugins/{segment(call.arguments.plugin)}")
+
+
+def plugin_ids_list(call: Call) -> Any:
+    return call.get("/developer/plugin-ids")
+
+
+def plugin_ids_register(call: Call) -> Any:
+    return call.send("POST", "/developer/plugin-ids", {"id": call.arguments.plugin})
+
+
+def releases_list_command(call: Call) -> Any:
+    return call.list(RELEASES, {"state": call.arguments.state})
+
+
+def builds_list_command(call: Call) -> Any:
+    return call.list(
+        f"/developer/plugins/{segment(call.arguments.plugin)}/builds",
+        {"state": call.arguments.state},
+    )
+
+
+def build_action(call: Call) -> Any:
+    release = segment(call.arguments.release_id)
+    return call.send("POST", f"{RELEASES}/{release}/{call.arguments.build_action}")
+
+
+def key_uploads_command(call: Call) -> Any:
+    return call.list(f"/developer/keys/{segment(call.arguments.key_id)}/uploads")
+
+
+def keys_register(call: Call) -> Any:
+    call.require_session(WHY_KEY)
+    secret_key = read_secret_key(call.arguments.key)
+    answer = call.send("POST", "/developer/keys/challenge")
+    text = answer.get("challenge") if isinstance(answer, dict) else None
+    try:
+        challenge = parse_key_proof_challenge(text if isinstance(text, str) else "")
+    except ValueError as error:
+        raise MarketError(f"the market's challenge: {error}", code="answer_invalid") from None
+    # The proof is good for the market it names: never sign one naming another market.
+    if challenge.origin != call.origin:
+        raise MarketError(
+            f"the challenge names the market {challenge.origin}, not {call.origin}; nothing was "
+            "signed",
+            code="challenge_mismatch",
+        )
+    public_key = secret_key.public_key
+    call.output.note(
+        f"signed the key proof for developer {shown(challenge.developer)} at {challenge.origin} "
+        f"with key {public_key.display_id} ({public_key.fingerprint})"
+    )
+    body = {
+        "public_key": public_key.to_text(),
+        "label": call.arguments.label,
+        "purpose": call.arguments.purpose,
+        "proof": sign_key_proof(challenge, secret_key),
+    }
+    return call.confirmed("POST", "/developer/keys", body, why=WHY_KEY)
+
+
+def key_revoke_command(call: Call) -> Any:
+    return call.send(
+        "POST",
+        f"/developer/keys/{segment(call.arguments.key_id)}/revoke",
+        {"reason": call.arguments.reason} if call.arguments.reason else {},
+    )
+
+
+def tokens_create(call: Call) -> Any:
+    plugins = call.arguments.plugins
+    if plugins is not None and not 1 <= len(plugins) <= MAX_RESTRICTED_PLUGINS:
+        raise UsageError(f"--plugin is given 1-{MAX_RESTRICTED_PLUGINS} times")
+    body: dict[str, Any] = {
+        "label": call.arguments.label,
+        "scopes": sorted(set(call.arguments.scopes)),
+    }
+    if plugins is not None:
+        body["plugins"] = sorted(set(plugins))
+    return create_token(call, "/developer/tokens", body, WHY_TOKEN)
+
+
+def create_token(call: Call, path: str, body: dict[str, Any], why: str) -> Any:
+    """Create a token (confirmed), then print it once, or keep it as `--save-as` names."""
+    days = call.arguments.days
+    if days is not None:
+        body["expires_in_days"] = days
+    save_as = call.arguments.save_as
+    created = call.confirmed("POST", path, body, why=why)
+    token = created.get("token") if isinstance(created, dict) else None
+    if not isinstance(token, str):
+        raise MarketError("the market's answer has no token", code="answer_invalid")
+    if save_as is None:
+        call.output.note("the token is shown once: keep it now")
+        return created
+    try:
+        secret = parse_secret(token)
+    except ValueError:
+        raise MarketError("the market's answer has no token", code="answer_invalid") from None
+    owner = call.credential.profile
+    profile = Profile(
+        name=save_as,
+        kind=secret.kind,
+        secret=secret,
+        account_id=owner.account_id if owner else None,
+        email=owner.email if owner else None,
+        role=owner.role if owner else None,
+        label=created.get("label") if isinstance(created.get("label"), str) else None,
+        expires_at=created.get("expires_at")
+        if isinstance(created.get("expires_at"), str)
+        else None,
+        saved_at=now_text(),
+    )
+    try:
+        path_kept = store_profile(call.origin, profile, make_default=False)
+    except CredentialsError as error:
+        raise UsageError(f"{error}; the token was created: revoke it, it was not kept") from None
+    call.output.note(f"kept the token as profile {save_as} in {path_kept}")
+    return {key: value for key, value in created.items() if key != "token"} | {"saved_as": save_as}
+
+
+def token_revoke_command(call: Call) -> Any:
+    return call.send(
+        "POST",
+        f"/developer/tokens/{segment(call.arguments.token_id)}/revoke",
+        {"reason": call.arguments.reason} if call.arguments.reason else {},
+    )
