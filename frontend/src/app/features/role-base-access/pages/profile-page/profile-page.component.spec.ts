@@ -209,6 +209,9 @@ describe('ProfilePageComponent with the API keys tab open', () => {
             'Shortcuts',
             'LLM',
             'Agents',
+            'Knowledge',
+            'Voice',
+            'Code',
         ]);
     });
 
