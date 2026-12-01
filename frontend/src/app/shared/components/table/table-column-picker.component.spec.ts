@@ -107,7 +107,7 @@ describe('TableColumnPickerComponent', () => {
         clickItem('Audit visibility');
         expect(headerLabels()).toEqual(['Organization', 'Admin', 'Members', 'Sessions', 'Actions']);
 
-        clickFooter('Save Changes');
+        clickFooter('Save changes');
 
         expect(headerLabels()).toEqual(['Organization', 'Members', 'Sessions', 'Audit visibility', 'Actions']);
     });
@@ -132,7 +132,7 @@ describe('TableColumnPickerComponent', () => {
         expect(checkedNames()).toEqual(['Admin', 'Audit visibility', 'Sessions']);
         expect(headerLabels()).toEqual(['Organization', 'Admin', 'Members', 'Sessions', 'Actions']);
 
-        clickFooter('Save Changes');
+        clickFooter('Save changes');
 
         expect(headerLabels()).toEqual(['Organization', 'Admin', 'Members', 'Sessions', 'Audit visibility', 'Actions']);
     });

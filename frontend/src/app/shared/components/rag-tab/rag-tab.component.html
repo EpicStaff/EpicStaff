@@ -5,9 +5,9 @@
             <div class="form-group">
                 <app-knowledge-selector
                     formControlName="knowledge_collection"
-                    label="Select Knowledge Source"
-                    tooltipText="Choose a knowledge source to provide additional context and information for this agent."
-                    placeholder="Select Knowledge Source"
+                    label="Knowledge collection"
+                    tooltipText="Choose a knowledge collection to provide additional context and information for this agent."
+                    placeholder="Select knowledge collection"
                     [collections]="allKnowledgeSources()"
                     [loading]="loadingKnowledgeSources()"
                 />

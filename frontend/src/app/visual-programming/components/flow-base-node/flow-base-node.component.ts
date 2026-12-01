@@ -357,11 +357,11 @@ export class FlowBaseNodeComponent implements OnInit {
         if (agentId == null) return '';
         const agent = this.agentDefinitionsApi.definitions().find((a) => a.id === agentId);
         if (!agent) return '';
-        if (agent.llm_config == null) return 'The assigned agent has no LLM model configured.';
+        if (agent.llm_config == null) return 'The assigned agent has no AI model configured.';
         if (!this.llmConfigStorage.isConfigsLoaded()) return '';
         const availableIds = new Set(this.llmConfigStorage.configs().map((c) => c.id));
         if (!availableIds.has(agent.llm_config)) {
-            return "The assigned agent's LLM model was deleted. Reassign a model to the agent.";
+            return "The assigned agent's AI model was deleted. Reassign a model to the agent.";
         }
         return '';
     }

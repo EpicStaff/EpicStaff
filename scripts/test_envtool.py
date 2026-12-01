@@ -762,7 +762,7 @@ class SetupWizardTest(unittest.TestCase):
         self.assertEqual(values["DJANGO_LOG_LEVEL"], "DEBUG")
 
     def test_production_sizes_the_server_from_its_cpus(self):
-        # Chat on, advanced settings declined.
+        # Conversations on, advanced settings declined.
         answers = ["https://es.example.com", "1", "y", "n", "n", "n", "v1", "1", "n"]
         expected = {
             2: ("1", "1", "Detected 2 CPUs: using the Small server size"),
@@ -951,7 +951,7 @@ class SetupWizardTest(unittest.TestCase):
 
     def test_auditor_services_stop_only_when_both_audit_switches_off(self):
         self.dev_file_with()
-        # Chat kept; the session switch goes off while the user switch stays on.
+        # Conversations kept; the session switch goes off while the user switch stays on.
         _, output = self.run_setup("dev", ["1", "", "n", "", ""])
         self.assertNotIn("stop auditor", output)
         self.assertIn(
@@ -1153,7 +1153,7 @@ class TerminalOutputTest(unittest.TestCase):
         self.assertIn("\x1b[32m", output)
         final_screen = ANSI_CODE.sub("", output.split("\x1b[2J\x1b[H")[-1])
         self.assertIn("EpicStaff setup", final_screen)
-        self.assertIn("✓ Chat: no", final_screen)
+        self.assertIn("✓ Conversations: no", final_screen)
         self.assertIn("✓ Session audit trail: yes", final_screen)
         self.assertIn("✓ Wrote", final_screen)
 
@@ -1168,7 +1168,7 @@ class TerminalOutputTest(unittest.TestCase):
     def test_output_that_is_not_a_terminal_has_no_escape_codes(self):
         output = self.run_setup(["n", "y", "y", "y", ""], {}, io.StringIO())
         self.assertNotIn("\x1b", output)
-        self.assertIn("✓ Chat: no", output)
+        self.assertIn("✓ Conversations: no", output)
 
 
 class MainTest(unittest.TestCase):

@@ -12,7 +12,7 @@ import {
 const KNOWN_USAGE_LABELS: Record<string, BulkDeleteLabel> = {
     flows: { singular: 'flow', plural: 'flows' },
     agents: { singular: 'agent', plural: 'agents' },
-    knowledge_sources: { singular: 'knowledge source', plural: 'knowledge sources' },
+    knowledge_sources: { singular: 'knowledge collection', plural: 'knowledge collections' },
 };
 
 /** Maps a raw dry-run `BulkDeleteResponse` onto the dialog's view model. */

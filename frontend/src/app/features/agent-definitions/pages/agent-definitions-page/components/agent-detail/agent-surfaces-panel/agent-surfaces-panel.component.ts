@@ -82,7 +82,7 @@ export class AgentSurfacesPanelComponent {
     llmConfigId = input<number | null>(null);
     defaultSurfaces = input<AgentDefaultSurface[]>([]);
     sharedSurfaceIds = input<ReadonlySet<number>>(new Set<number>());
-    /** The groups in explorer order; "Add From Shared" lists the shared surfaces under them. */
+    /** The groups in explorer order; "Add from shared" lists the shared surfaces under them. */
     groups = input<LabelDto[]>([]);
     saving = input<boolean>(false);
     /** Last surface-save failure from the store; forwarded to each card for per-id revert. */

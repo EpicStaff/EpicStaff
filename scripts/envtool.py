@@ -90,7 +90,13 @@ class Feature(NamedTuple):
 # A feature is on only when its flag is true AND its compose profile is active; the wizard
 # writes both together so they cannot drift apart.
 FEATURES = (
-    Feature("Chat", "CHAT_ENABLED", "chat", ("chat", "chatdb"), ("CHAT_WORKERS", "CHAT_LOG_LEVEL")),
+    Feature(
+        "Conversations",
+        "CHAT_ENABLED",
+        "chat",
+        ("chat", "chatdb"),
+        ("CHAT_WORKERS", "CHAT_LOG_LEVEL"),
+    ),
     # Both audit switches share the auditor stack: its profile is on when either is.
     Feature(
         "Session audit trail",
@@ -897,7 +903,7 @@ def ask_production_values(
         values["PLUGINS_HOST_TEMPLATE"] = plugins_host_template
     retention = screen.ask(
         "Retention",
-        "How long to keep finished sessions, chat conversations and audit events? "
+        "How long to keep finished sessions, Conversations chats and audit events? "
         "Organization admins can change it for their organization",
         choices=RETENTION_CHOICES,
     )

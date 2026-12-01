@@ -89,8 +89,8 @@ const PANEL_CASES: PanelCase[] = [
         notes: [
             { text: 'This version uses the secret DB_PASS; it no longer exists.', placement: SECRETS_PICKER },
             {
-                text: 'This version uses venv #31; it no longer exists.',
-                placement: { after: 'app-select[label="Venv"]' },
+                text: 'This version uses virtual environment #31; it no longer exists.',
+                placement: { after: 'app-select[label="Virtual environment"]' },
             },
         ],
     },

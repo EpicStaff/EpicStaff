@@ -27,17 +27,17 @@ describe('PermissionsService storage tab', () => {
         expect(service.resolveDefaultRoute()).toBe('/storage/key-value-tables');
     });
 
-    it('prefers Knowledge Sources, then Files, over Key-Value Tables', () => {
+    it('prefers Files, then Knowledge, over Key-Value Tables', () => {
         expect(
             serviceWith([
                 ResourceCode.KeyValueTables,
-                ResourceCode.Files,
                 ResourceCode.KnowledgeSources,
+                ResourceCode.Files,
             ]).resolveStorageTab()
-        ).toBe('/storage/knowledge-sources');
+        ).toBe('/storage/files');
         TestBed.resetTestingModule();
-        expect(serviceWith([ResourceCode.KeyValueTables, ResourceCode.Files]).resolveStorageTab()).toBe(
-            '/storage/files'
+        expect(serviceWith([ResourceCode.KeyValueTables, ResourceCode.KnowledgeSources]).resolveStorageTab()).toBe(
+            '/storage/knowledge-sources'
         );
     });
 

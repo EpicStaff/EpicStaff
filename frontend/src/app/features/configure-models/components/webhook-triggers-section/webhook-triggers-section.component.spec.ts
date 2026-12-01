@@ -99,7 +99,7 @@ class ResizeObserverStub {
 beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
 afterEach(() => vi.unstubAllGlobals());
 
-describe('WebhookTriggersSectionComponent "View Details"', () => {
+describe('WebhookTriggersSectionComponent "View details"', () => {
     it('puts the ⋮ button before Edit and Delete', () => {
         const { fixture } = render(true);
         const actions = (fixture.nativeElement as HTMLElement).querySelectorAll('.trigger-card__action');
@@ -122,7 +122,7 @@ describe('WebhookTriggersSectionComponent "View Details"', () => {
         ]);
     });
 
-    it('offers "View Details" to a user who can only read webhook triggers', () => {
+    it('offers "View details" to a user who can only read webhook triggers', () => {
         const { fixture, overlay } = render(false);
         const host = fixture.nativeElement as HTMLElement;
 
@@ -130,7 +130,7 @@ describe('WebhookTriggersSectionComponent "View Details"', () => {
         moreButtons(host)[0].click();
         fixture.detectChanges();
 
-        expect(viewDetailsItem(overlay)?.textContent?.trim()).toBe('View Details');
+        expect(viewDetailsItem(overlay)?.textContent?.trim()).toBe('View details');
     });
 
     it('marks the ⋮ button active while its menu is open', () => {
@@ -435,7 +435,7 @@ describe('WebhookTriggersSectionComponent ?triggerId= deep link', () => {
     });
 });
 
-describe('WebhookTriggersSectionComponent "View Details" inside the Configure Models dialog', () => {
+describe('WebhookTriggersSectionComponent "View details" inside the Configure Models dialog', () => {
     function openHostDialog(): { dialog: Dialog; overlay: HTMLElement; tick: () => void } {
         configure(true, [TRIGGER]);
         const dialog = TestBed.inject(Dialog);

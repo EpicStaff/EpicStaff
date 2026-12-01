@@ -547,7 +547,7 @@ describe('CdtSystemOneEntryComponent on the Changes tab of a version preview', (
 
     it.each([
         { canvas: 8, shown: 'cheap — LLM: gpt-4o' },
-        { canvas: 5, shown: 'System One config #5' },
+        { canvas: 5, shown: 'System One configuration #5' },
         { canvas: null, shown: 'empty' },
     ])(
         'marks a changed config with the canvas config by its name ($canvas → $shown), without a badge',
@@ -702,7 +702,7 @@ describe('CdtSystemOneEntryComponent on the Changes tab of a version preview', (
         });
 
         expect(shownMissingReferenceNotes(root).map(({ text }) => text)).toEqual([
-            'This version uses System One config #9; it no longer exists.',
+            'This version uses System One configuration #9; it no longer exists.',
         ]);
     });
 

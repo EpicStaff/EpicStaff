@@ -236,10 +236,10 @@ export class PermissionsService implements StorageService {
     }
 
     /** First `/storage/*` tab the caller can read in the active org, or `null` if none.
-     *  Ordered like the tabs: knowledge-sources → files → key-value-tables. */
+     *  Ordered like the tabs: files → knowledge-sources → key-value-tables. */
     resolveStorageTab(): string | null {
-        if (this.can(ResourceCode.KnowledgeSources, ActionCode.Read)) return '/storage/knowledge-sources';
         if (this.can(ResourceCode.Files, ActionCode.Read)) return '/storage/files';
+        if (this.can(ResourceCode.KnowledgeSources, ActionCode.Read)) return '/storage/knowledge-sources';
         if (this.can(ResourceCode.KeyValueTables, ActionCode.Read)) return '/storage/key-value-tables';
         return null;
     }
