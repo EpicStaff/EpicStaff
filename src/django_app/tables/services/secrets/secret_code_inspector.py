@@ -2,10 +2,13 @@
 
 Copying a flow or a tool, restoring or creating a flow from a version, and restoring a
 recycle-bin item that brings secret-declaring code back or live all give the caller
-code that reads those secrets, which needs Use on each of them (`SecretCodeAccess`,
-shared as `secret_code_access`). `SecretCodeInspector` answers whether, and which, secrets a
-source's code declares. Asked before anything is written, so a refusal leaves nothing
-behind. A Telegram trigger's bot token is not a code declaration.
+code that reads those secrets, which needs Use on each of them. A copy or a version
+restore asks it of `EntityReferenceGuard`, whose refusal names the secrets; restoring a
+recycle-bin item asks `SecretCodeAccess` (shared as `secret_code_access`), which also
+holds a plugin's service account to the secrets it may reference on every copy.
+`SecretCodeInspector` answers whether, and which, secrets a source's code declares.
+Asked before anything is written, so a refusal leaves nothing behind. A Telegram
+trigger's bot token is not a code declaration.
 """
 
 from functools import reduce
@@ -89,11 +92,14 @@ _NOT_REFERENCEABLE = (
 
 
 class SecretCodeAccess:
-    """Who may copy or restore code that declares secrets: Use on each secret it declares.
+    """Who may restore code that declares secrets from the recycle bin, and who may copy it as a plugin.
 
-    Every copy and restore path asks here, so they refuse alike. The resolver decides;
-    superadmin passes through it, never through a check here. A refusal names no
-    secret, so one the caller cannot view is refused like one it may only view.
+    Use on each secret the code declares. Restoring a recycle-bin item asks here; a copy
+    asks here last (`copy_python_code`), after `EntityReferenceGuard` has asked Use and
+    named any refused secret, so what a copy can still meet here is the restriction of
+    a plugin's service account. The resolver decides; superadmin passes through it,
+    never through a check here. A refusal names no secret, so one the caller cannot
+    view is refused like one it may only view.
     """
 
     def assert_may_recreate(self, actor: SecretActor | None, secrets) -> None:

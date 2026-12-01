@@ -352,9 +352,7 @@ class SessionExportDefinition(ExportJobDefinition):
         # messages must not be held in the memory the web workers share. A session's
         # only dependencies are its own sub-sessions, each of which follows its own
         # flow: one of a flow the creator may not export is left out, named by its flow.
-        exclusions = ExcludedEntityRecorder(
-            entity_registry, ExportAccessPolicy.for_user(user, org_id), org_id
-        )
+        exclusions = ExcludedEntityRecorder(ExportAccessPolicy.for_user(user, org_id), org_id)
         sessions = ExportedSessions.collect(
             selected,
             job.request["ids"],

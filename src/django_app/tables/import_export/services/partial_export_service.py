@@ -75,7 +75,7 @@ class GraphPartialExportService:
         policy: ExportAccessPolicy,
     ) -> PartialExportResult:
         result = PartialExportResult()
-        exclusions = ExcludedEntityRecorder(self.registry, policy, org_id)
+        exclusions = ExcludedEntityRecorder(policy, org_id)
 
         if not node_refs:
             result.errors.append({"error": "No nodes provided for export."})

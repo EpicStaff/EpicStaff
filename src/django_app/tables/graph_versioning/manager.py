@@ -131,16 +131,14 @@ class GraphVersioningManager:
         """Re-link the declarations a snapshot recorded, warning about the rest.
 
         Restoring a version, or creating a flow from one, hands the restoring user
-        code that reads the secrets it declares, in a flow they can then edit and run.
-        So the caller needs Use on some secret when the code declares any name, and Use
-        on each secret in view the code newly declares; the restore refuses one without
-        it before anything is written
-        (`_VersionReferences._assert_may_use_declared_secrets`), so a person reaching here
-        may re-link every declaration `_may_link` allows. A declaration whose secret is
-        gone, or is one `_may_link` refuses (a secret out of the user's sight the flow
-        does not hold), links nothing and is warned about alike. A Telegram trigger's bot
-        token needs no Use: it is only ever sent to Telegram's fixed host, and editing the
-        node keeps it without the permission.
+        code that reads the secrets it declares, and triggers that send their bot
+        tokens, in a flow they can then edit and run. Each secret is asked on its own,
+        before anything is written (`_VersionReferences._assert_may_reference_secrets`):
+        Use on each one a node's code newly declares, on each one held under code the
+        restore changes, and on each bot token no trigger of the flow holds now. So a
+        person reaching here may re-link every declaration `_may_link` allows. A
+        declaration whose secret is gone, or is one `_may_link` refuses (a secret out of
+        the user's sight the flow does not hold), links nothing and is warned about alike.
 
         A plugin's service account needs Use like anyone, and is limited further:
         `create_graph_from_version` would make it the owner of a new node bound by name

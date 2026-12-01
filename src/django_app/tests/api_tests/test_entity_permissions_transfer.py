@@ -14,12 +14,15 @@ import pytest
 from agents.models import (
     AgentDefinition,
     InlineSurface,
+    InlineSurfacePythonTool,
     InlineSurfaceStorageItem,
     Surface,
     SurfacePythonTool,
 )
 
+from rbac.access.entity_permissions.reference_guard import EntityReferenceGuard
 from rbac.access.entity_permissions.registry import kind_for_model
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
 from tables.graph_versioning.services import GraphVersioningService
@@ -31,6 +34,8 @@ from tables.models import (
     Graph,
     McpTool,
     PythonCode,
+    PythonCodeTool,
+    Secret,
     Session,
     TransferJob,
 )
@@ -221,6 +226,26 @@ def set_rule(role, item, actions):
     kind.rule_model.objects.filter(role=role, **{kind.link_field: item}).update(
         permissions=int(actions)
     )
+
+
+def test_built_in_tool_is_bundled_with_a_flow_by_the_tools_export_gate(support_client, items):
+    """A built-in tool takes no rule: the role's Export on tools, here from a rule on
+    another tool, bundles it, while a custom tool without Export is left out."""
+    flow = items["flow"].B
+    built_in = make_python_tool("Built-in search", built_in=True)
+    node = TaskNode.objects.create(graph=flow, node_name="tools")
+    inline_surface = InlineSurface.objects.create(task_node=node)
+    for tool in (built_in, items["python_tool"].A):
+        InlineSurfacePythonTool.objects.create(
+            inline_surface=inline_surface, python_tool=tool, mode="allow"
+        )
+
+    finished = run_job(start_export(support_client, "flows", flow.pk).json()["job_id"])
+
+    assert finished.job.status == TransferJob.Status.COMPLETED, finished.job.error
+    bundled = [tool["name"] for tool in finished.envelope.get("PythonCodeTool", [])]
+    assert bundled == ["Built-in search"]
+    assert [entry["name"] for entry in finished.job.result["excluded"]] == ["python_tool A"]
 
 
 def test_runner_rechecks_per_entity_when_the_creator_lost_export(
@@ -420,6 +445,7 @@ DECLARED_SECRETS = {
     "held under the same code, view only": (READ, "same code", 200, True),
     "held under the same code, hidden": (0, "same code", 200, True),
     "held under changed code, view only": (READ, "changed code", 403, True),
+    "held under changed code, hidden": (0, "changed code", 403, True),
 }
 
 
@@ -454,8 +480,16 @@ def test_restore_needs_use_on_each_secret_the_version_newly_declares(
     restored_code = PythonNode.objects.get(graph=flow).python_code
     assert (secret.pk in restored_code.secrets.values_list("pk", flat=True)) is linked
     if status == 403:
+        # Out of sight, it is named without its id, as the flow's reference to it shows it.
+        refused = ("use",) if rule & READ else ("read", "use")
         assert response.json()["denied_entities"] == [
-            {"entity_type": "secret", "id": secret.pk, "name": "Payroll key", "action": "use"}
+            {
+                "entity_type": "secret",
+                "id": secret.pk if rule & READ else None,
+                "name": "Payroll key",
+                "action": action,
+            }
+            for action in refused
         ]
         assert PythonNode.objects.get(graph=flow).pk == node.pk
     elif not linked:
@@ -464,6 +498,37 @@ def test_restore_needs_use_on_each_secret_the_version_newly_declares(
             'Secret "Payroll key" was declared when this version was saved, but it no '
             "longer exists in this organization. The declaration is dropped."
         ]
+
+
+def test_restore_needs_use_on_a_secret_another_node_holds(
+    support_client, support_role, acme, items
+):
+    """A declaration is compared with its own code's only: under unchanged code, a secret
+    held by another node of the flow is a new reference for this one."""
+    flow = items["flow"].B
+    secret = ITEM_FACTORIES["secret"](acme, "Payroll key")
+    give_rule(support_role, secret, READ)
+    codes = []
+    for node_name in ("holder", "reader"):
+        code = PythonCode.objects.create(code=PAYROLL_CODE, entrypoint="main")
+        code.secrets.set([secret])
+        PythonNode.objects.create(graph=flow, node_name=node_name, python_code=code)
+        codes.append(code)
+    version = GraphVersioningService().save_version(graph=flow, name="both declare the key")
+    codes[1].secrets.clear()
+    flow.refresh_from_db()
+
+    response = support_client.post(
+        f"/api/graph-versions/{version.id}/restore/",
+        {"save_version": flow.save_version},
+        format="json",
+    )
+
+    assert response.status_code == 403, response.content
+    assert response.json()["denied_entities"] == [
+        {"entity_type": "secret", "id": secret.pk, "name": "Payroll key", "action": "use"}
+    ]
+    assert not PythonNode.objects.get(node_name="reader").python_code.secrets.exists()
 
 
 # The rule on a Telegram trigger's bot token, whether the live flow still holds the
@@ -583,6 +648,37 @@ def test_flow_copy_names_a_declared_secret_in_view_without_use(
     ]
 
 
+@pytest.mark.parametrize("rule", [READ, 0], ids=["view only", "hidden"])
+def test_python_tool_copy_names_a_declared_secret_without_use(
+    support_client, support_role, acme, items, rule
+):
+    tool = items["python_tool"].B
+    secret = ITEM_FACTORIES["secret"](acme, "Payroll key")
+    give_rule(support_role, secret, rule)
+    tool.python_code.secrets.set([secret])
+    tools_before = PythonCodeTool.objects.count()
+
+    response = support_client.post(f"/api/python-code-tool/{tool.pk}/copy/", {}, format="json")
+
+    assert response.status_code == 403, response.content
+    assert response.json()["message"] == (
+        'Can\'t copy: this python tool uses the secret "Payroll key", which you can\'t access.'
+    )
+    assert {(entry["id"], entry["action"]) for entry in response.json()["denied_entities"]} == (
+        {(secret.pk, "use")} if rule else {(None, "read"), (None, "use")}
+    )
+    assert PythonCodeTool.objects.count() == tools_before
+
+
+def test_a_refused_reference_never_names_an_internal_secret(support_user, acme):
+    internal = Secret.all_objects.create(
+        name="storage admin", value="ciphertext", org=acme, system=True
+    )
+    guard = EntityReferenceGuard(EntityPermissionResolver.for_user(support_user, acme.id))
+
+    guard.assert_may_reference({"secret": [internal.pk]})
+
+
 # ---- sessions ----
 
 
@@ -596,19 +692,27 @@ def test_session_export_leaves_out_sub_sessions_of_flows_not_exportable(support_
     )
     for flow in (flows.A, flows.C):
         Session.objects.create(graph=flow, status=Session.SessionStatus.END, parent_session=parent)
+    # A sub-session whose flow is gone follows no flow, so nothing leaves it out.
+    flowless_child = Session.objects.create(
+        graph=None, status=Session.SessionStatus.END, parent_session=parent
+    )
+    binned = Graph.objects.create(name="Archived flow", org=flows.B.org)
+    Session.objects.create(graph=binned, status=Session.SessionStatus.END, parent_session=parent)
+    binned.delete()
 
     finished = run_job(start_export(support_client, "sessions", parent.pk).json()["job_id"])
 
     assert finished.job.status == TransferJob.Status.COMPLETED, finished.job.error
     exported = json.loads(finished.members["sessions.json"])[EntityType.SESSION]
     assert sorted(entry["session"]["id"] for entry in exported) == sorted(
-        [parent.pk, exported_child.pk]
+        [parent.pk, exported_child.pk, flowless_child.pk]
     )
     excluded = finished.job.result["excluded"]
-    assert len(excluded) == 2
+    assert len(excluded) == 3
     assert {(entry["entity_id"], entry["name"]) for entry in excluded} == {
         (flows.A.pk, "flow A"),
         (None, "flow C"),
+        (None, "Archived flow"),
     }
 
 

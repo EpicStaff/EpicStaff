@@ -282,9 +282,6 @@ from tables.services.recycle_bin.sources import RecycleBinSource
 from tables.services.redis_service import RedisService
 from tables.services.run_admission import RunKind, RunSubject, assert_run_admitted
 from tables.services.secrets import secret_resolver, secret_usage_service
-from tables.services.secrets.secret_code_inspector import (
-    secret_code_access,
-)
 from tables.services.secrets.secret_use_checks import (
     check_elevenlabs_realtime_config_write,
     check_gemini_realtime_config_write,
@@ -540,14 +537,6 @@ class PythonCodeToolViewSet(
         if instance.built_in:
             raise BuiltInToolModificationError()
         return super().destroy(request, *args, **kwargs)
-
-    def check_copy_allowed(self, request, instance) -> None:
-        # The copy is the caller's own code, which reads the secrets it declares.
-        declared = instance.python_code.linked_secrets()
-        if declared:
-            secret_code_access.assert_user_may_recreate(
-                request.user, self.get_active_org_id(), declared
-            )
 
     @extend_schema(methods=["POST"], **PYTHON_CODE_TOOL_FAVORITE_POST)
     @extend_schema(methods=["DELETE"], **PYTHON_CODE_TOOL_FAVORITE_DELETE)

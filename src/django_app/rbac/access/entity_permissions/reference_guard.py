@@ -88,7 +88,9 @@ class EntityReferenceGuard:
                 continue
             needed = int(Permission.READ | kind.reference_action)
             # Items in the recycle bin too: a reference to one stays until it is purged,
-            # and works again once it is restored.
+            # and works again once it is restored. `with_actions` still narrows them to
+            # the organization's and leaves out the rows the model keeps internal (a
+            # system secret), so such a row is never named.
             rows = (
                 self._resolver.with_actions(kind, kind.model._base_manager.all())
                 .filter(pk__in=new_ids)

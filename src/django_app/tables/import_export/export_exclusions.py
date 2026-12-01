@@ -3,11 +3,10 @@
 from dataclasses import dataclass
 
 from agents.models import Surface
-from rbac.scoping.fields import org_visible_q
+from rbac.access.entity_permissions.registry import kind_for
 
 from tables.import_export.enums import EntityType
-from tables.import_export.permissions import ExportAccessPolicy
-from tables.import_export.registry import EntityRegistry
+from tables.import_export.permissions import _ENTITY_PERMISSION_KINDS, ExportAccessPolicy
 
 # Excluded entities named per type; the rest are counted without a name, so a large
 # export does not look up every name.
@@ -27,8 +26,7 @@ class ExcludedEntity:
 class ExcludedEntityRecorder:
     """Applies an ExportAccessPolicy to dependency edges and remembers what it refused."""
 
-    def __init__(self, registry: EntityRegistry, policy: ExportAccessPolicy, org_id: int | None):
-        self._registry = registry
+    def __init__(self, policy: ExportAccessPolicy, org_id: int | None):
         self._policy = policy
         self._org_id = org_id
         self._excluded: dict[tuple[EntityType, int], ExcludedEntity] = {}
@@ -76,13 +74,15 @@ class ExcludedEntityRecorder:
     def _lookup_name(self, entity_type: EntityType, entity_id: int) -> str | None:
         if self._named_count.get(entity_type, 0) >= MAX_EXCLUDED_NAMES_PER_TYPE:
             return None
-        strategy = self._registry.get_strategy(entity_type)
-        instance = strategy.get_instance(entity_id)
-        if instance is None:
-            return None
-        # A row of another organization still counts as excluded, but its name stays hidden.
-        model = type(instance)
-        if not model.objects.filter(org_visible_q(model, self._org_id), pk=entity_id).exists():
-            return None
-        self._named_count[entity_type] = self._named_count.get(entity_type, 0) + 1
-        return strategy.get_preview_data(instance).get("name")
+        # Only an item with own rules is ever left out (`ExportAccessPolicy`). It is named
+        # from the recycle bin too, as a reference to a binned item still shows its name;
+        # a row of another organization, or one its model keeps internal, never is.
+        kind = kind_for(_ENTITY_PERMISSION_KINDS[entity_type])
+        name = (
+            kind.model._base_manager.filter(kind.org_scope_q(self._org_id), pk=entity_id)
+            .values_list(kind.name_field, flat=True)
+            .first()
+        )
+        if name is not None:
+            self._named_count[entity_type] = self._named_count.get(entity_type, 0) + 1
+        return name

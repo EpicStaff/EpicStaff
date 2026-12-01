@@ -19,9 +19,10 @@ from tables.models import (
     Label,
     PythonCode,
 )
+from tables.models.python_models import linked_secrets_prefetch
 from tables.services.secrets.python_code_sites import GRAPH_PYTHON_CODE_SITES
 from tables.services.secrets.secret_code_inspector import SecretCodeInspector
-from tables.services.secrets.secret_use_checks import _changed_code_field
+from tables.services.secrets.secret_use_checks import _CODE_FIELDS, _changed_code_field
 from tables.services.secrets.secret_use_service import SecretActor
 from tables.services.storage_grants.actor import GrantActor
 from tables.services.storage_grants.flow_checks import (
@@ -100,18 +101,23 @@ class _VersionReferences:
     triggers, are linked again by name, each asked on its own as an edit of the flow
     would ask it:
 
-    - one the flow holds now needs nothing, unless the restore changes the code that
-      declares it: then it needs Use, as changing that code by an edit would;
-    - one the flow does not hold is a new reference: it needs Use when the user can
-      view it, and is linked to nothing, with a deleted one's warning, when not.
+    - a secret a node's code declares now needs nothing, unless the restore changes
+      that code: then it needs Use, as changing that code by an edit would. Held is
+      asked of that code alone, as an edit asks it: a secret another node declares is
+      a new reference here;
+    - a bot token is held when any trigger of the flow holds it now;
+    - a new reference needs Use when the user can view the secret, or the flow holds it
+      elsewhere; one out of sight that the flow does not hold is linked to nothing, with
+      a deleted one's warning.
 
     Args:
         already_referenced: The live flow's dependencies, by `EntityType` value; empty
             for a new flow.
         already_linked_secret_ids: The secrets the live flow's code declares and its
             Telegram triggers hold; empty for a new flow.
+        held_bot_token_ids: The secrets the live flow's Telegram triggers hold.
         live_code: The live flow's code, by the node's uuid and the code field holding
-            it; empty for a new flow.
+            it, with its declared secrets prefetched; empty for a new flow.
     """
 
     def __init__(
@@ -120,6 +126,7 @@ class _VersionReferences:
         org_id: int,
         already_referenced: Mapping[str, Iterable[int]],
         already_linked_secret_ids: Iterable[int] = (),
+        held_bot_token_ids: Iterable[int] = (),
         live_code: Mapping[tuple[str, str], PythonCode] = MappingProxyType({}),
     ):
         self._resolver = EntityPermissionResolver.for_user(user, org_id)
@@ -129,6 +136,7 @@ class _VersionReferences:
             for type_value in _DEPENDENCY_KINDS
         }
         self._already_linked_secret_ids = frozenset(already_linked_secret_ids)
+        self._held_bot_token_ids = frozenset(held_bot_token_ids)
         self._live_code = live_code
         # One read of the organization's secrets serves every secret check of the write.
         self._secret_actor = SecretActor.for_user(user, org_id)
@@ -208,34 +216,41 @@ class _VersionReferences:
             names=sorted(names), org_id=self._org_id
         )
         secrets_by_name = {secret.name: secret for secret in resolved}
-        uses = [
-            (secrets_by_name[name], self._code_changes(node, code_field))
+        checked = {
+            secrets_by_name[name].pk
             for node, code_field, names in declared_by_code
             for name in names
             if name in secrets_by_name
-        ] + [(secrets_by_name[name], False) for name in bot_token_names if name in secrets_by_name]
-        EntityReferenceGuard(self._resolver).assert_may_reference(
-            {
-                "secret": {
-                    secret.pk
-                    for secret, code_changes in uses
-                    if self._needs_use(secret, code_changes=code_changes)
-                }
-            }
-        )
+            and self._code_needs_use(secrets_by_name[name], node, code_field)
+        } | {
+            secrets_by_name[name].pk
+            for name in bot_token_names
+            if name in secrets_by_name
+            and secrets_by_name[name].pk not in self._held_bot_token_ids
+            and self._may_link_secret(secrets_by_name[name])
+        }
+        EntityReferenceGuard(self._resolver).assert_may_reference({"secret": checked})
 
-    def _needs_use(self, secret, *, code_changes: bool) -> bool:
-        """Whether linking `secret` again asks Use: anew in sight, or held under changed code."""
-        if secret.pk in self._already_linked_secret_ids:
-            return code_changes
+    def _code_needs_use(self, secret, node: dict, code_field: str) -> bool:
+        """Whether restoring `node`'s `code_field`, declaring `secret`, asks Use on it.
+
+        Held means declared by the live code of that very node and field.
+        """
+        live = self._live_code.get((str(node.get("uuid")), code_field))
+        if live is not None and secret in live.linked_secrets():
+            return self._code_changes(live, node.get(code_field))
         return self._may_link_secret(secret)
 
-    def _code_changes(self, node: dict, code_field: str) -> bool:
-        """Whether restoring `node` puts other code into `code_field` than the live flow runs there."""
-        live = self._live_code.get((str(node.get("uuid")), code_field))
-        if live is None:
+    @staticmethod
+    def _code_changes(live: PythonCode, restored) -> bool:
+        """Whether `restored`, a snapshot's code, runs other code than `live`.
+
+        Fails closed: a missing code, or one without every field an edit compares,
+        counts as changed.
+        """
+        if not isinstance(restored, dict) or any(key not in restored for key, _ in _CODE_FIELDS):
             return True
-        return _changed_code_field(live, node.get(code_field) or {}) is not None
+        return _changed_code_field(live, restored) is not None
 
     def assert_may_reference(self, available: Mapping[str, Iterable[int]]) -> None:
         """Refuse the write when a new dependency in view lacks its kind's reference action.
@@ -541,21 +556,25 @@ class GraphVersioningService:
             return None
         if into is None:
             return _VersionReferences(user, source_graph.org_id, {})
-        held_bot_tokens = into.telegram_trigger_node_list.exclude(
-            telegram_bot_api_key_secret=None
-        ).values_list("telegram_bot_api_key_secret_id", flat=True)
+        held_bot_tokens = set(
+            into.telegram_trigger_node_list.exclude(telegram_bot_api_key_secret=None).values_list(
+                "telegram_bot_api_key_secret_id", flat=True
+            )
+        )
         live_code = {
             (str(row.uuid), site.code_field): getattr(row, site.code_field)
             for site in GRAPH_PYTHON_CODE_SITES
-            for row in site.model.objects.filter(graph=into).select_related(site.code_field)
+            for row in site.model.objects.filter(graph=into)
+            .select_related(site.code_field)
+            .prefetch_related(linked_secrets_prefetch(site.code_field))
             if getattr(row, site.code_field) is not None
         }
         return _VersionReferences(
             user,
             source_graph.org_id,
             self._manager.collect_dependencies(into),
-            already_linked_secret_ids=SecretCodeInspector.declared_in_graph(into)
-            | set(held_bot_tokens),
+            already_linked_secret_ids=SecretCodeInspector.declared_in_graph(into) | held_bot_tokens,
+            held_bot_token_ids=held_bot_tokens,
             live_code=live_code,
         )
 
