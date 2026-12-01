@@ -12,6 +12,7 @@ from rbac.schemas.roles import (
     ROLES_RETRIEVE_GET,
     ROLES_UPDATE_PATCH,
 )
+from rbac.serializers.entity_permissions import RoleAccessChangeSummarySerializer
 from rbac.serializers.permissions import RoleResponseSerializer
 from rbac.validation.role import RoleValidationService
 from rbac.views.cross_org_base import CrossOrgAdminPagination, CrossOrgAdminViewSet
@@ -24,7 +25,7 @@ class RoleAdminViewSet(CrossOrgAdminViewSet):
                                                   ?assignable_org_ids= filter)
     retrieve:        GET    /api/admin/roles/{id}/
     create:          POST   /api/admin/roles/            (org_id in body)
-    partial_update:  PATCH  /api/admin/roles/{id}/
+    partial_update:  PATCH  /api/admin/roles/{id}/       (?dry_run=true previews)
     destroy:         DELETE /api/admin/roles/{id}/       (?dry_run=true previews)
 
     The door gate is HasResourcePermissionAnywhere(ROLES); precise per-org
@@ -117,6 +118,9 @@ class RoleAdminViewSet(CrossOrgAdminViewSet):
     @extend_schema(**ROLES_UPDATE_PATCH)
     def partial_update(self, request, pk=None):
         cleaned = self._validator.validate_update(request.data)
+        if self._is_truthy(request.query_params.get("dry_run")):
+            summary = self._service.preview_update(actor=request.user, role_id=pk, changes=cleaned)
+            return Response(RoleAccessChangeSummarySerializer(summary).data)
         role = self._service.update_role(actor=request.user, role_id=pk, changes=cleaned)
         return Response(RoleResponseSerializer(role).data)
 

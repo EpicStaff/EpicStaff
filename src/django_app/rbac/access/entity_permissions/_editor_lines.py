@@ -1,6 +1,7 @@
 """The plain lines that say what a save changes in a role, and what that does to items."""
 
 from collections.abc import Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from functools import reduce
 from operator import or_
 from typing import TYPE_CHECKING
@@ -102,20 +103,32 @@ class _ImpactOnItems:
     write, as the resolver answers them. So the counts follow whatever decides an
     item's actions: the Default Actions, its own rule, a folder rule above it.
 
-    The actions before are read on construction: build this before the write, ask for
-    `lines` after it.
+    Items the saver cannot view are counted apart and never named: "Export will be
+    removed from 12 flows and 4 items you can't see."
+
+    The actions before, and what the saver can view, are read on construction: build
+    this before the write, ask for `lines` after it.
 
     Args:
         role: The role being changed.
         kinds: The kinds whose items the save can reach; none means nothing is read.
+        saver: The permissions, in the role's organization, of whoever saves.
     """
 
-    # ponytail: every item of the kinds is read twice, id and mask, and compared here.
-    # Fine for a save dialog up to tens of thousands of items; beyond that, count in
-    # the database against a temporary table of the masks before.
-    def __init__(self, role: Role, kinds: Sequence[EntityPermissionKind]):
+    # ponytail: every item of the kinds is read three times (ids the saver views, and
+    # id and mask before and after) and compared here. Fine for a save dialog up to tens
+    # of thousands of items; beyond that, count in the database against a temporary
+    # table of the masks before.
+    def __init__(
+        self, role: Role, kinds: Sequence[EntityPermissionKind], saver: EffectivePermissions
+    ):
         self._role = role
         self._kinds = kinds
+        saver_resolver = EntityPermissionResolver(saver, role.org_id)
+        self._viewable = {
+            kind.code: set(saver_resolver.accessible(kind).values_list("pk", flat=True))
+            for kind in kinds
+        }
         self._before = self._masks()
 
     def lines(self) -> list[str]:
@@ -123,7 +136,9 @@ class _ImpactOnItems:
         return [
             line
             for kind in self._kinds
-            for line in self._lines_of(kind, self._before[kind.code], after[kind.code])
+            for line in self._lines_of(
+                kind, self._before[kind.code], after[kind.code], self._viewable[kind.code]
+            )
         ]
 
     def _masks(self) -> dict[str, dict[int, int]]:
@@ -148,7 +163,10 @@ class _ImpactOnItems:
 
     @staticmethod
     def _lines_of(
-        kind: EntityPermissionKind, before: Mapping[int, int], after: Mapping[int, int]
+        kind: EntityPermissionKind,
+        before: Mapping[int, int],
+        after: Mapping[int, int],
+        viewable: AbstractSet[int],
     ) -> list[str]:
         lines = []
         # Create is held for a whole resource type, not on an item: only the kind's own
@@ -157,16 +175,33 @@ class _ImpactOnItems:
             if not bit & kind.entity_actions:
                 continue
             # An item another request stored in between has no mask on one side.
-            gained = sum(
-                mask & bit & ~before.get(item_id, 0) != 0 for item_id, mask in after.items()
-            )
-            lost = sum(mask & bit & ~after.get(item_id, 0) != 0 for item_id, mask in before.items())
+            gained = [
+                item_id for item_id, mask in after.items() if mask & bit & ~before.get(item_id, 0)
+            ]
+            lost = [
+                item_id for item_id, mask in before.items() if mask & bit & ~after.get(item_id, 0)
+            ]
             if gained:
-                lines.append(f"{label} will be added to {_counted_items(kind, gained)}.")
+                lines.append(f"{label} will be added to {_counted_items(kind, gained, viewable)}.")
             if lost:
-                lines.append(f"{label} will be removed from {_counted_items(kind, lost)}.")
+                lines.append(
+                    f"{label} will be removed from {_counted_items(kind, lost, viewable)}."
+                )
         return lines
 
 
-def _counted_items(kind: EntityPermissionKind, count: int) -> str:
-    return f"{count} {_item_noun(kind)}{'' if count == 1 else 's'}"
+def _counted_items(
+    kind: EntityPermissionKind, item_ids: Sequence[int], viewable: AbstractSet[int]
+) -> str:
+    """Return "12 flows", "12 flows and 4 items you can't see" or "4 items you can't see"."""
+    hidden_count = sum(item_id not in viewable for item_id in item_ids)
+    visible_count = len(item_ids) - hidden_count
+    counts = [
+        f"{visible_count} {_plural(_item_noun(kind), visible_count)}" if visible_count else "",
+        f"{hidden_count} {_plural('item', hidden_count)} you can't see" if hidden_count else "",
+    ]
+    return " and ".join(filter(None, counts))
+
+
+def _plural(noun: str, count: int) -> str:
+    return noun if count == 1 else f"{noun}s"

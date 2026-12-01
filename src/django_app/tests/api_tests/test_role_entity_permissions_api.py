@@ -1,0 +1,447 @@
+"""The role editor's API for per-item rules: a dry run of a save, the items of one kind, the file tree."""
+
+import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
+from rest_framework import status
+from rest_framework.test import APIClient
+
+from rbac.models import (
+    OrganizationUser,
+    Role,
+    RoleFileEntityPermission,
+    RoleFlowEntityPermission,
+    RolePermission,
+)
+from rbac.models.enums import Permission
+from tables.models import Graph, PythonCode, PythonCodeTool, StorageFile
+from tables.services.recycle_bin.deleting import move_to_recycle_bin
+from tables.services.storage_service.db_sync import StorageFileSync
+from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+
+READ, CREATE, UPDATE, DELETE, EXPORT, USE = (
+    int(Permission.READ),
+    int(Permission.CREATE),
+    int(Permission.UPDATE),
+    int(Permission.DELETE),
+    int(Permission.EXPORT),
+    int(Permission.USE),
+)
+
+
+def role_url(role):
+    return f"/api/admin/roles/{role.id}/"
+
+
+def items_url(role):
+    return f"/api/admin/roles/{role.id}/entity-permissions/"
+
+
+def files_url(role):
+    return f"/api/admin/roles/{role.id}/entity-permissions/files/"
+
+
+def make_role(org, name, **default_actions):
+    role = Role.objects.create(name=name, org=org, is_built_in=False)
+    for resource_type, mask in default_actions.items():
+        RolePermission.objects.create(
+            role=role, resource_type=resource_type, permissions=mask, allowed_permissions=mask
+        )
+    return role
+
+
+def store(org, *paths):
+    StorageFileSync.on_bulk_upload(
+        org.id,
+        files=[(path, 1) for path in paths if not path.endswith("/")],
+        folders=[path for path in paths if path.endswith("/")],
+    )
+    return [StorageFile.objects.get(org=org, path=path) for path in paths]
+
+
+def rows_by_name(response):
+    return {row["name"]: row for row in response.json()["results"]}
+
+
+@pytest.fixture
+def support(acme):
+    """The custom role being edited: View and Export on every flow by default."""
+    return make_role(acme, "Support", flows=READ | EXPORT, files=READ)
+
+
+@pytest.fixture
+def admin_client(client_as, admin_acme):
+    return client_as(admin_acme)
+
+
+@pytest.fixture
+def limited_role(acme):
+    """The custom role of an admin who reads roles and holds View and Edit on flows."""
+    return make_role(
+        acme, "Limited admin", roles=READ | UPDATE, flows=READ | UPDATE, files=READ | CREATE
+    )
+
+
+@pytest.fixture
+def limited_admin_client(client_as, django_user_model, acme, limited_role):
+    user = django_user_model.objects.create_user(
+        email="limited-admin@example.com", password="StrongPass123!"
+    )
+    OrganizationUser.objects.create(user=user, org=acme, role=limited_role)
+    return client_as(user)
+
+
+# ---- dry run of a save ----
+
+
+@pytest.mark.django_db
+def test_dry_run_returns_summary_and_changes_nothing(admin_client, support, acme):
+    Graph.objects.create(name="Refund bot", org=acme)
+    Graph.objects.create(name="Billing bot", org=acme)
+
+    response = admin_client.patch(
+        f"{role_url(support)}?dry_run=true",
+        {
+            "name": "Renamed",
+            "permissions": [
+                {"resource_type": "flows", "actions": ["read"]},
+                {"resource_type": "files", "actions": ["read"]},
+            ],
+        },
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json() == {
+        "changed": True,
+        "summary": [
+            "Flows: Default Actions changed: removed Export.",
+            "Export will be removed from 2 flows.",
+        ],
+    }
+    support.refresh_from_db()
+    assert support.name == "Support"
+    stored = dict(
+        RolePermission.objects.filter(role=support).values_list("resource_type", "permissions")
+    )
+    assert stored == {"flows": READ | EXPORT, "files": READ}
+
+
+@pytest.mark.django_db
+def test_dry_run_of_a_rename_alone_reports_a_change(admin_client, support):
+    response = admin_client.patch(
+        f"{role_url(support)}?dry_run=true", {"name": "Renamed"}, format="json"
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json() == {"changed": True, "summary": []}
+    support.refresh_from_db()
+    assert support.name == "Support"
+
+
+@pytest.mark.django_db
+def test_refused_dry_run_answers_like_a_real_save(admin_client, support):
+    edit_without_view = {"permissions": [{"resource_type": "flows", "actions": ["update"]}]}
+
+    dry_run = admin_client.patch(f"{role_url(support)}?dry_run=true", edit_without_view, format="json")
+    real = admin_client.patch(role_url(support), edit_without_view, format="json")
+
+    assert dry_run.status_code == real.status_code == status.HTTP_400_BAD_REQUEST
+    assert dry_run.json() == real.json()
+
+
+# ---- the items of one kind ----
+
+
+@pytest.mark.django_db
+def test_list_flows_of_a_role_shows_actions_and_source(admin_client, support, acme):
+    billing_bot = Graph.objects.create(name="Billing bot", org=acme)
+    refund_bot = Graph.objects.create(name="Refund bot", org=acme)
+    RoleFlowEntityPermission.objects.create(role=support, graph=refund_bot, permissions=READ | UPDATE)
+
+    response = admin_client.get(items_url(support), {"entity_kind": "flow"})
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    body = response.json()
+    assert body["count"] == 2
+    every_flow_action = ["read", "update", "delete", "export", "use"]
+    assert body["results"] == [
+        {
+            "entity_id": billing_bot.id,
+            "name": "Billing bot",
+            "actions": ["read", "export"],
+            "source": "default_actions",
+            "editable_actions": every_flow_action,
+        },
+        {
+            "entity_id": refund_bot.id,
+            "name": "Refund bot",
+            "actions": ["read", "update"],
+            "source": "own",
+            "editable_actions": every_flow_action,
+        },
+    ]
+
+
+@pytest.mark.django_db
+def test_list_searches_by_name_and_pages(admin_client, support, acme):
+    for number in range(3):
+        Graph.objects.create(name=f"Refund bot {number}", org=acme)
+    Graph.objects.create(name="Billing bot", org=acme)
+
+    response = admin_client.get(
+        items_url(support), {"entity_kind": "flow", "search": "refund", "page_size": 2, "page": 2}
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    body = response.json()
+    assert body["count"] == 3
+    assert [row["name"] for row in body["results"]] == ["Refund bot 2"]
+
+
+@pytest.mark.django_db
+def test_list_omits_items_the_caller_cannot_view(limited_admin_client, limited_role, support, acme):
+    Graph.objects.create(name="Billing bot", org=acme)
+    secret_bot = Graph.objects.create(name="Secret bot", org=acme)
+    RoleFlowEntityPermission.objects.create(role=limited_role, graph=secret_bot, permissions=0)
+    # The edited role holds a rule there: still nothing about the item may reach the caller.
+    RoleFlowEntityPermission.objects.create(role=support, graph=secret_bot, permissions=READ)
+
+    response = limited_admin_client.get(items_url(support), {"entity_kind": "flow"})
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json()["count"] == 1
+    assert list(rows_by_name(response)) == ["Billing bot"]
+    assert "Secret bot" not in response.content.decode()
+
+
+@pytest.mark.django_db
+def test_list_omits_binned_items_and_built_in_tools(admin_client, support, acme, beta):
+    binned = Graph.objects.create(name="Binned bot", org=acme)
+    move_to_recycle_bin(binned, None)
+    Graph.objects.create(name="Beta bot", org=beta)
+    Graph.objects.create(name="Refund bot", org=acme)
+
+    def python_tool(name, **fields):
+        code = PythonCode.objects.create(code="def main(): return 1", entrypoint="main", global_kwargs={})
+        return PythonCodeTool.objects.create(name=name, description="", python_code=code, **fields)
+
+    python_tool("Shared built-in", built_in=True, org=None)
+    python_tool("Refund lookup", org=acme)
+
+    flows = admin_client.get(items_url(support), {"entity_kind": "flow"})
+    tools = admin_client.get(items_url(support), {"entity_kind": "python_tool"})
+
+    assert list(rows_by_name(flows)) == ["Refund bot"]
+    assert list(rows_by_name(tools)) == ["Refund lookup"]
+
+
+@pytest.mark.django_db
+def test_built_in_role_lists_default_actions_in_the_named_organization(
+    admin_client, role_member, acme
+):
+    Graph.objects.create(name="Refund bot", org=acme)
+
+    response = admin_client.get(items_url(role_member), {"entity_kind": "flow", "org_id": acme.id})
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json()["results"] == [
+        {
+            "entity_id": Graph.objects.get(name="Refund bot").id,
+            "name": "Refund bot",
+            "actions": ["read", "update", "use"],
+            "source": "default_actions",
+            # A built-in role cannot hold own rules.
+            "editable_actions": [],
+        }
+    ]
+
+
+@pytest.mark.django_db
+def test_built_in_role_needs_an_organization(admin_client, role_member):
+    response = admin_client.get(items_url(role_member), {"entity_kind": "flow"})
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert [error["field"] for error in response.json()["errors"]] == ["org_id"]
+
+
+@pytest.mark.django_db
+def test_built_in_role_in_an_organization_the_caller_cannot_read_is_404(
+    admin_client, role_member, beta
+):
+    response = admin_client.get(items_url(role_member), {"entity_kind": "flow", "org_id": beta.id})
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
+
+
+@pytest.mark.django_db
+def test_user_api_key_lists_a_built_in_role_in_its_own_organization_only(
+    issue_api_key, admin_acme, role_member, role_org_admin, acme, beta
+):
+    OrganizationUser.objects.create(user=admin_acme, org=beta, role=role_org_admin)
+    Graph.objects.create(name="Acme bot", org=acme)
+    Graph.objects.create(name="Beta bot", org=beta)
+    raw_key, _ = issue_api_key(user=admin_acme, org=acme)
+    client = APIClient()
+    client.credentials(HTTP_X_API_KEY=raw_key)
+
+    response = client.get(items_url(role_member), {"entity_kind": "flow", "org_id": beta.id})
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert list(rows_by_name(response)) == ["Acme bot"]
+
+
+# ---- the file tree ----
+
+
+@pytest.mark.django_db
+def test_file_tree_reports_inherited_from(admin_client, support, acme):
+    finance, _report = store(acme, "finance/", "finance/a.csv")
+    RoleFileEntityPermission.objects.create(
+        role=support, storage_file=finance, permissions=READ | UPDATE | CREATE
+    )
+
+    root = admin_client.get(files_url(support))
+    inside = admin_client.get(files_url(support), {"parent_path": "finance/"})
+
+    assert root.status_code == inside.status_code == status.HTTP_200_OK, root.content
+    assert root.json()["results"] == [
+        {
+            "entity_id": finance.id,
+            "path": "finance/",
+            "name": "finance",
+            "item_type": "folder",
+            "actions": ["create", "read", "update"],
+            "source": "own",
+            "inherited_from": None,
+            "items_inside_differ": False,
+            "editable_actions": ["create", "read", "update", "delete", "export"],
+        }
+    ]
+    assert inside.json()["results"] == [
+        {
+            "entity_id": StorageFile.objects.get(path="finance/a.csv").id,
+            "path": "finance/a.csv",
+            "name": "a.csv",
+            "item_type": "file",
+            # A file never holds Create: it is asked of the folder.
+            "actions": ["read", "update"],
+            "source": "inherited",
+            "inherited_from": "finance/",
+            "items_inside_differ": False,
+            "editable_actions": ["read", "update", "delete", "export"],
+        }
+    ]
+
+
+@pytest.mark.django_db
+def test_file_tree_marks_folders_whose_items_differ(admin_client, support, acme):
+    _same, _differ, _plain, odd, _top = store(
+        acme, "same/", "differ/", "same/a.csv", "differ/deep/b.csv", "top.csv"
+    )
+    RoleFileEntityPermission.objects.create(role=support, storage_file=odd, permissions=READ | EXPORT)
+
+    response = admin_client.get(files_url(support), {"parent_path": ""})
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    differ = {row["path"]: row["items_inside_differ"] for row in response.json()["results"]}
+    assert differ == {"differ/": True, "same/": False, "top.csv": False}
+    sources = {row["path"]: row["source"] for row in response.json()["results"]}
+    assert sources == {"differ/": "default_actions", "same/": "default_actions", "top.csv": "default_actions"}
+
+
+@pytest.mark.django_db
+def test_file_tree_rejects_a_path_starting_with_a_slash(admin_client, support):
+    response = admin_client.get(files_url(support), {"parent_path": "/finance/"})
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert [error["field"] for error in response.json()["errors"]] == ["parent_path"]
+
+
+# ---- what the caller may turn on ----
+
+
+@pytest.mark.django_db
+def test_editable_actions_follow_the_ceiling(limited_admin_client, limited_role, support, acme):
+    billing_bot = Graph.objects.create(name="Billing bot", org=acme)
+    refund_bot = Graph.objects.create(name="Refund bot", org=acme)
+    RoleFlowEntityPermission.objects.create(
+        role=limited_role, graph=refund_bot, permissions=READ | UPDATE | DELETE
+    )
+    store(acme, "finance/", "notes.txt")
+
+    flows = rows_by_name(limited_admin_client.get(items_url(support), {"entity_kind": "flow"}))
+    files = rows_by_name(limited_admin_client.get(files_url(support)))
+
+    assert flows["Billing bot"]["entity_id"] == billing_bot.id
+    assert flows["Billing bot"]["editable_actions"] == ["read", "update"]
+    assert flows["Refund bot"]["editable_actions"] == ["read", "update", "delete"]
+    # Create is held for the whole type: a folder rule may hold it, a file rule may not.
+    assert files["finance"]["editable_actions"] == ["create", "read"]
+    assert files["notes.txt"]["editable_actions"] == ["read"]
+
+
+# ---- refusals ----
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("entity_kind", ["nothing", "file", ""])
+def test_unknown_entity_kind_is_400(admin_client, support, entity_kind):
+    response = admin_client.get(items_url(support), {"entity_kind": entity_kind})
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    errors = response.json()["errors"]
+    assert [error["field"] for error in errors] == ["entity_kind"]
+    if entity_kind == "file":
+        assert "entity-permissions/files/" in errors[0]["reason"]
+
+
+@pytest.mark.django_db
+def test_other_org_role_is_404(admin_client, beta):
+    beta_role = make_role(beta, "Beta support", flows=READ)
+
+    for response in (
+        admin_client.get(items_url(beta_role), {"entity_kind": "flow"}),
+        admin_client.get(files_url(beta_role)),
+    ):
+        assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
+
+
+@pytest.mark.django_db
+def test_caller_without_roles_read_is_refused(client_as, member_only, support):
+    client = client_as(member_only)
+
+    for response in (
+        client.get(items_url(support), {"entity_kind": "flow"}),
+        client.get(files_url(support)),
+    ):
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+
+
+@pytest.mark.django_db
+def test_listing_uses_one_query_per_page(limited_admin_client, limited_role, support, acme):
+    def add_flows(numbers):
+        flows = Graph.objects.bulk_create([Graph(name=f"flow {number:03}", org=acme) for number in numbers])
+        # Rules of both roles, so neither side can be answered without reading them.
+        RoleFlowEntityPermission.objects.bulk_create(
+            [RoleFlowEntityPermission(role=support, graph=flow, permissions=READ) for flow in flows[::2]]
+            + [RoleFlowEntityPermission(role=limited_role, graph=flow, permissions=READ) for flow in flows[1::2]]
+        )
+
+    def queries_to_list(expected_rows):
+        with CaptureQueriesContext(connection) as captured:
+            response = limited_admin_client.get(items_url(support), {"entity_kind": "flow"})
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert len(response.json()["results"]) == expected_rows
+        return [query["sql"] for query in captured]
+
+    add_flows(range(2))
+    for_two = queries_to_list(2)
+    add_flows(range(2, 40))
+    for_forty = queries_to_list(40)
+
+    assert len(for_forty) == len(for_two)
+    reading_flows = [sql for sql in for_forty if 'FROM "tables_graph"' in sql]
+    # The page itself and the paginator's count: the masks of both roles travel inside the page.
+    assert len(reading_flows) == 2
+    assert sum("COUNT(" in sql for sql in reading_flows) == 1

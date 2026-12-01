@@ -132,15 +132,45 @@ class _RoleFileRules:
             path: The path as storage holds it; a folder ends with "/".
             default_mask: The actions of an item no rule decides.
         """
-        stored_path = _StoredPath(path)
-        own_rule = self._rules.get((org_id, path))
+        own_rule = self.rule_at(org_id, path)
         if own_rule is not None:
             return own_rule.mask
-        for folder_path in stored_path.folders_above():
+        folder_rule = self.nearest_folder_rule_above(org_id, path)
+        if folder_rule is not None:
+            return self._mask_inside(folder_rule, onto_folder=_StoredPath(path).is_folder)
+        return default_mask
+
+    def rule_at(self, org_id: int, path: str) -> _OwnRule | None:
+        """Return the role's own rule on the item stored at `path`, if it has one."""
+        return self._rules.get((org_id, path))
+
+    def nearest_folder_rule_above(self, org_id: int, path: str) -> _OwnRule | None:
+        """Return the rule of the nearest folder above `path` that has one, if any.
+
+        Raises:
+            ValueError: `path` starts with "/".
+        """
+        for folder_path in _StoredPath(path).folders_above():
             folder_rule = self._rules.get((org_id, folder_path))
             if folder_rule is not None and folder_rule.reaches_inside:
-                return self._mask_inside(folder_rule, onto_folder=stored_path.is_folder)
-        return default_mask
+                return folder_rule
+        return None
+
+    def differs_inside(self, org_id: int, folder_path: str, *, default_mask: int) -> bool:
+        """Return whether a rule below the folder gives an item other actions than the folder has.
+
+        Every rule of the role inside counts, on items the caller of this check may not
+        view too; what the folder passes on is compared within what each item can hold.
+        """
+        folder = _StoredPath.of_folder(folder_path)
+        folder_mask = self.mask_for_path(org_id, folder.text, default_mask=default_mask)
+        return any(
+            rule.mask != self._mask_inside_from(folder_mask, onto_folder=rule.reaches_inside)
+            for rule in self._rules.values()
+            if rule.org_id == org_id
+            and rule.path.startswith(folder.text)
+            and rule.path != folder.text
+        )
 
     def pass_through_folder_paths(
         self, org_id: int, parent_path: str, *, default_mask: int
@@ -210,7 +240,11 @@ class _RoleFileRules:
         )
 
     def _mask_inside(self, folder_rule: _OwnRule, *, onto_folder: bool) -> int:
-        return folder_rule.mask if onto_folder else folder_rule.mask & self._file_actions
+        return self._mask_inside_from(folder_rule.mask, onto_folder=onto_folder)
+
+    def _mask_inside_from(self, folder_mask: int, *, onto_folder: bool) -> int:
+        holdable = self._folder_actions if onto_folder else self._file_actions
+        return folder_mask & holdable
 
     def _mask_of_the_listed_rules(self, default_mask: int) -> Expression:
         # The first branch that matches decides, so the longest path, which is the

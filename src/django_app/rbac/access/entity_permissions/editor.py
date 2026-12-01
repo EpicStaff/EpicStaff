@@ -124,7 +124,8 @@ class RolePermissionEditor:
             actor: The permissions, in the role's organization, of whoever asks. An
                 item the actor cannot view is refused as "not found".
             dry_run: Write nothing: everything runs and is rolled back. The summary
-                then also counts the items that would gain or lose each action.
+                then also counts the items that would gain or lose each action, the
+                items the actor cannot view apart and unnamed.
 
         Raises:
             FormValidationError: A change is refused (400); names every refused
@@ -189,7 +190,7 @@ class RolePermissionEditor:
             before=diff.access_before,
             after=diff.access_after,
         )
-        impact = _ImpactOnItems(role, diff.kinds_with_changed_access if with_impact else ())
+        impact = _ImpactOnItems(role, diff.kinds_with_changed_access if with_impact else (), actor)
         _AccessDiffWriter(role).write(diff)
         self.recompute_allowed(role)
         return RoleAccessChangeSummary(

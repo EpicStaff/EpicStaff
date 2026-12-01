@@ -16,6 +16,7 @@ from drf_spectacular.utils import (
 from tables.swagger_schemas.common_schemas import UNAUTHORIZED_401_RESPONSE
 
 from rbac.schemas.admin_surface import admin_read_forbidden_403, admin_write_forbidden_403
+from rbac.serializers.entity_permissions import RoleAccessChangeSummarySerializer
 from rbac.serializers.permissions import RoleResponseSerializer
 from rbac.serializers.roles import (
     RoleDeletePreviewSerializer,
@@ -185,11 +186,30 @@ ROLES_UPDATE_PATCH = {
         "missing, in the recycle bin, in another organization or hidden from "
         "the caller is refused as 'Not found.' (400). Built-in roles are "
         "immutable; the ceiling rule applies to added bits. Changes take "
-        "effect for assignees on their next request."
+        "effect for assignees on their next request. With ?dry_run=true the "
+        "save runs and is rolled back: nothing is stored, and the response says "
+        "what would change; a refused dry run answers exactly like the save."
     ),
+    "parameters": [
+        OpenApiParameter(
+            name="dry_run",
+            location=OpenApiParameter.QUERY,
+            type=OpenApiTypes.BOOL,
+            required=False,
+            description=(
+                "If true, store nothing and return `changed` and `summary`: one line "
+                "per change, then how many items gain or lose each action (items the "
+                "caller cannot view only counted)."
+            ),
+        ),
+    ],
     "request": RoleWriteSerializer,
     "responses": {
-        200: RoleResponseSerializer,
+        200: PolymorphicProxySerializer(
+            component_name="RoleUpdateOrPreview",
+            serializers=[RoleResponseSerializer, RoleAccessChangeSummarySerializer],
+            resource_type_field_name=None,
+        ),
         400: _NAME_CONFLICT_400,
         401: UNAUTHORIZED_401_RESPONSE,
         403: _WRITE_FORBIDDEN_403,
@@ -203,6 +223,18 @@ ROLES_UPDATE_PATCH = {
                 "permissions": [{"resource_type": "secrets", "actions": ["read"]}],
             },
             request_only=True,
+        ),
+        OpenApiExample(
+            "Dry-run preview",
+            value={
+                "changed": True,
+                "summary": [
+                    "Flows: Default Actions changed: removed Export.",
+                    "Export will be removed from 12 flows and 4 items you can't see.",
+                ],
+            },
+            response_only=True,
+            status_codes=["200"],
         ),
         OpenApiExample(
             "Own rules on two flows: set one, remove the other",

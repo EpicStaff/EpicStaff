@@ -16,11 +16,13 @@ from rbac.access.effective import EffectivePermissions
 from rbac.access.entity_permissions.editor import (
     EntityRuleChange,
     RoleAccessChanges,
+    RoleAccessChangeSummary,
     RolePermissionEditor,
 )
 from rbac.access.entity_permissions.registry import kind_for
 from rbac.exceptions import (
     BuiltInRoleImmutableError,
+    FormValidationError,
     OrganizationNotFoundError,
     OrgMembershipRequiredError,
     RoleNameConflictError,
@@ -133,29 +135,63 @@ class RoleManagementService(CrossOrgResourceService):
         403 from `assert_can`. Built-ins short-circuit before either check —
         they are visible to every caller, so their 403 leaks nothing."""
         with transaction.atomic():
-            role = self._get_locked_role(role_id=role_id)
-            self.assert_mutable(role)
-            effective = self.resolve_for_write(actor, role.org_id, action=Permission.UPDATE)
-            self.assert_can(effective=effective, action=Permission.UPDATE)
-            previous_name, previous_description = role.name, role.description
-            if "name" in changes:
-                self._assert_name_available(
-                    org_id=role.org_id, name=changes["name"], exclude_role_id=role.id
-                )
-                role.name = changes["name"]
-            if "description" in changes:
-                role.description = changes["description"]
-            try:
-                role.save(update_fields=["name", "description", "updated_at"])
-            except IntegrityError as exc:
-                raise RoleNameConflictError() from exc
-            access_changed = self._apply_access_changes(role, changes, actor=effective)
-            self._record_update(
-                role,
-                previous_name=previous_name,
-                other_change=access_changed or role.description != previous_description,
+            role, previous_name, summary = self._write_update(
+                actor, role_id, changes, dry_run=False
             )
+            self._record_update(role, previous_name=previous_name, other_change=summary.changed)
         return self._build_role_response(role_id=role.id)
+
+    def preview_update(self, actor, role_id, changes) -> RoleAccessChangeSummary:
+        """Run `update_role` and roll all of it back: say what the save would change.
+
+        Checks, validates and refuses exactly like `update_role`, with the same
+        errors. Stores nothing and records no user action. The summary also counts
+        the items that would gain or lose each action; items the actor cannot view
+        are only counted.
+
+        Returns:
+            The lines of `RolePermissionEditor.apply`; `changed` is also true for a
+            new name or description alone, which add no line.
+        """
+        with transaction.atomic():
+            role, previous_name, summary = self._write_update(actor, role_id, changes, dry_run=True)
+            transaction.set_rollback(True)
+        mark_request_handled()
+        return RoleAccessChangeSummary(
+            lines=summary.lines, changed=summary.changed or role.name != previous_name
+        )
+
+    def _write_update(
+        self, actor, role_id, changes, *, dry_run: bool
+    ) -> tuple[Role, str, RoleAccessChangeSummary]:
+        """Write a partial update inside the caller's transaction.
+
+        Returns the role, its name before, and what changed apart from the name:
+        the access lines, and whether the access or the description changed.
+        """
+        role = self._get_locked_role(role_id=role_id)
+        self.assert_mutable(role)
+        effective = self.resolve_for_write(actor, role.org_id, action=Permission.UPDATE)
+        self.assert_can(effective=effective, action=Permission.UPDATE)
+        previous_name, previous_description = role.name, role.description
+        if "name" in changes:
+            self._assert_name_available(
+                org_id=role.org_id, name=changes["name"], exclude_role_id=role.id
+            )
+            role.name = changes["name"]
+        if "description" in changes:
+            role.description = changes["description"]
+        try:
+            role.save(update_fields=["name", "description", "updated_at"])
+        except IntegrityError as exc:
+            raise RoleNameConflictError() from exc
+        access = self._apply_access_changes(role, changes, actor=effective, dry_run=dry_run)
+        other_change = access.changed or role.description != previous_description
+        return (
+            role,
+            previous_name,
+            RoleAccessChangeSummary(lines=access.lines, changed=other_change),
+        )
 
     @staticmethod
     def _record_update(role: Role, *, previous_name: str, other_change: bool) -> None:
@@ -252,6 +288,67 @@ class RoleManagementService(CrossOrgResourceService):
         )
         self.attach_role_display(roles=[role], scope_org_ids=scope_org_ids)
         return role
+
+    def get_role_for_read_in_org(
+        self, actor, role_id, org_id=None, limit_to_org_ids=None
+    ) -> tuple[Role, int, EffectivePermissions]:
+        """Fetch a role the actor may READ, with the organization its items are read in.
+
+        A custom role is read in its own organization and `org_id` is ignored. A
+        built-in role belongs to none, so it is read in `org_id`, where the actor must
+        hold ROLES READ too. Display data is not attached.
+
+        Args:
+            org_id: The organization to read a built-in role in.
+            limit_to_org_ids: Hide every custom role outside these orgs, as for a
+                request made with an API key.
+
+        Returns:
+            The role (`permissions_set` prefetched), the organization's id and the
+            actor's permissions there.
+
+        Raises:
+            RoleNotFoundError: No such role, or a custom role the actor cannot read.
+            FormValidationError: A built-in role without `org_id`.
+            OrganizationNotFoundError: A built-in role read in an organization that does
+                not exist or where the actor cannot read roles.
+        """
+        role, effective = self._get_role_with_read_access(actor=actor, role_id=role_id)
+        if not role.is_built_in:
+            if limit_to_org_ids is not None and role.org_id not in limit_to_org_ids:
+                raise RoleNotFoundError()
+            # A superadmin's read needed no resolve.
+            if effective is None:
+                effective = self._resolver.resolve(user=actor, org_id=role.org_id)
+            return role, role.org_id, effective
+        if org_id is None:
+            raise FormValidationError(
+                [
+                    {
+                        "field": "org_id",
+                        "value": None,
+                        "reason": "Required for a built-in role, which belongs to no organization.",
+                    }
+                ]
+            )
+        return role, org_id, self._roles_reader_in(actor, org_id)
+
+    def _roles_reader_in(self, actor, org_id: int) -> EffectivePermissions:
+        """Return the actor's permissions in an organization where they may read roles.
+
+        Raises:
+            OrganizationNotFoundError: The organization does not exist, or the actor
+                cannot read roles there; the two are answered alike.
+        """
+        if not Organization.objects.filter(pk=org_id).exists():
+            raise OrganizationNotFoundError()
+        try:
+            effective = self._resolver.resolve(user=actor, org_id=org_id)
+        except OrgMembershipRequiredError:
+            raise OrganizationNotFoundError() from None
+        if not effective.can(ResourceType.ROLES.value, Permission.READ):
+            raise OrganizationNotFoundError()
+        return effective
 
     def _get_role_with_read_access(self, actor, role_id):
         """Fetch a role the actor may READ; return (role, effective).
@@ -530,11 +627,13 @@ class RoleManagementService(CrossOrgResourceService):
         if clash.exists():
             raise RoleNameConflictError()
 
-    def _apply_access_changes(self, role, changes, actor) -> bool:
-        """Write the access a partial update names; return whether anything changed."""
+    def _apply_access_changes(
+        self, role, changes, actor, *, dry_run: bool
+    ) -> RoleAccessChangeSummary:
+        """Write the access a partial update names; return what changed."""
         if not _ACCESS_CHANGE_KEYS & changes.keys():
-            return False
-        summary = self._access_editor.apply(
+            return RoleAccessChangeSummary(lines=[], changed=False)
+        return self._access_editor.apply(
             role=role,
             changes=self._access_changes(
                 changes.get("permissions"),
@@ -542,8 +641,8 @@ class RoleManagementService(CrossOrgResourceService):
                 changes.get("entity_permission_changes"),
             ),
             actor=actor,
+            dry_run=dry_run,
         )
-        return summary.changed
 
     @staticmethod
     def _access_changes(

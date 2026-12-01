@@ -564,6 +564,82 @@ A custom role the caller cannot see answers `404 role_not_found`, not
 `400 role_name_conflict`, `403 permission_denied`,
 `403 permission_escalation_denied`, `404 role_not_found`.
 
+**`?dry_run=true`** — the whole save runs and is rolled back: nothing is
+stored, the name and description included, and no user action is
+recorded. A dry run is refused with exactly the errors of the save. It
+answers `200`:
+
+```json
+{
+  "changed": true,
+  "summary": [
+    "Flows: Default Actions changed: removed Export.",
+    "Export will be removed from 12 flows and 4 items you can't see."
+  ]
+}
+```
+
+`summary` has one line per change, then how many items gain or lose
+each action. Items the caller cannot view are only counted, never
+named. `changed` is also `true` for a new name or description alone,
+which add no line.
+
+---
+
+## `GET /api/admin/roles/{id}/entity-permissions/`
+
+The items of one kind with the role's actions on each, for the role
+editor. Query: `entity_kind` (required: `flow`, `agent`, `python_tool`,
+`mcp_tool`, `knowledge_source` or `secret`), `search` (part of the
+name), `page`, `page_size`, and for a built-in role `org_id`.
+
+```json
+{
+  "count": 2, "next": null, "previous": null,
+  "results": [
+    { "entity_id": 12, "name": "Billing bot", "actions": ["read", "export"],
+      "source": "default_actions", "editable_actions": ["read", "update"] },
+    { "entity_id": 15, "name": "Refund bot", "actions": ["read", "update"],
+      "source": "own", "editable_actions": ["read", "update", "delete"] }
+  ]
+}
+```
+
+- Which rows are listed is the caller's: only items the caller can
+  view; never items in the recycle bin or shared built-in items.
+- `actions` and `source` are the role's: its own rule (`own`) or its
+  Default Actions (`default_actions`). A built-in role has no rules.
+- `editable_actions` — the actions the caller may turn on in an own
+  rule of the item: their own actions on it, within what a rule there
+  may hold. Empty for a built-in role.
+- A custom role is listed in its own organization. A built-in role
+  belongs to none, so `org_id` is required and the caller needs ROLES
+  READ there. A USER API key always reads in its own organization.
+
+## `GET /api/admin/roles/{id}/entity-permissions/files/`
+
+One folder of the file tree: the files and folders directly in
+`parent_path` (as storage holds it: no leading `/`, a folder ends with
+`/`; empty or left out for the root), folders first. Not paginated.
+Each row has the fields above plus `path`, `item_type` (`file` /
+`folder`), `inherited_from` and `items_inside_differ`:
+
+- `source` `inherited` — the item has no own rule and takes the rule of
+  the nearest folder above it that has one; `inherited_from` is that
+  folder's path (else `null`).
+- `items_inside_differ` — a folder holds at least one item whose own
+  rule gives other actions than the folder has.
+- `create` appears on folder rows only.
+
+**Auth (both):** READ on ROLES in the role's organization (or in
+`org_id` for a built-in role). **Header:** none.
+
+**Errors (both):** `400` (field validation: unknown `entity_kind`,
+`file` on the first endpoint, `parent_path` starting with `/`, a
+built-in role without `org_id`), `403 permission_denied` (ROLES READ in
+no organization), `404 role_not_found`, `404 organization_not_found`
+(a built-in role read in an organization the caller cannot read).
+
 ---
 
 ## `DELETE /api/admin/roles/{id}/`

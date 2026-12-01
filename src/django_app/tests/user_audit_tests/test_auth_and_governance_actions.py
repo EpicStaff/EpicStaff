@@ -605,3 +605,27 @@ def test_organization_rename_records_renamed_with_previous_name(
         "Acme Renamed",
         previous_name,
     )
+
+
+def test_role_update_dry_run_records_nothing(
+    request_contexts, client_as, admin_acme, acme, sent_events, django_capture_on_commit_callbacks
+):
+    client = client_as(admin_acme)
+    created = client.post(
+        "/api/admin/roles/",
+        {"org_id": acme.id, "name": "Auditor", "description": "", "permissions": []},
+        format="json",
+    )
+    assert created.status_code == status.HTTP_201_CREATED, created.content
+    sent_events.clear()
+
+    with django_capture_on_commit_callbacks(execute=True):
+        response = client.patch(
+            f"/api/admin/roles/{created.json()['id']}/?dry_run=true",
+            {"name": "Reviewer", "description": "Reads"},
+            format="json",
+        )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert sent_events == []
+    assert request_contexts[-1].recorded is True

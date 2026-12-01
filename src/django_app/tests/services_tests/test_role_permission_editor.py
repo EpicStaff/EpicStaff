@@ -826,3 +826,57 @@ def test_dry_run_changes_nothing_and_returns_lines(editor, support, acme, refund
     row = default_row(support, "flows")
     assert (row.permissions, row.allowed_permissions) == (READ | EXPORT, READ | EXPORT)
     assert rule_masks(FLOW, support) == {billing_bot.pk: READ | EXPORT}
+
+
+@pytest.fixture
+def saver_who_cannot_see(acme):
+    """The permissions of a saver whose role views every flow except the ones they are handed."""
+    saver_role = Role.objects.create(name="Saver", org=acme, is_built_in=False)
+    RolePermission.objects.create(role=saver_role, resource_type="flows", permissions=READ | EXPORT)
+
+    def _make(*hidden_flows):
+        RoleFlowEntityPermission.objects.bulk_create(
+            [RoleFlowEntityPermission(role=saver_role, graph=flow, permissions=0) for flow in hidden_flows]
+        )
+        return EffectivePermissions.from_role(Role.objects.prefetch_related("permissions_set").get(pk=saver_role.pk))
+
+    return _make
+
+
+@pytest.mark.django_db
+def test_dry_run_counts_items_the_saver_cannot_see_apart(
+    editor, support, acme, refund_bot, any_actor, saver_who_cannot_see
+):
+    hidden_bot = Graph.objects.create(name="Hidden bot", org=acme)
+    Graph.objects.create(name="Billing bot", org=acme)
+    editor.apply(role=support, changes=access({"flows": READ | EXPORT}), actor=any_actor)
+
+    summary = editor.apply(
+        role=support,
+        changes=access({"flows": READ}),
+        actor=saver_who_cannot_see(hidden_bot),
+        dry_run=True,
+    )
+
+    assert summary.lines == [
+        "Flows: Default Actions changed: removed Export.",
+        "Export will be removed from 2 flows and 1 item you can't see.",
+    ]
+    assert "Hidden bot" not in " ".join(summary.lines)
+
+
+@pytest.mark.django_db
+def test_dry_run_reaching_only_hidden_items_counts_them_alone(
+    editor, support, acme, refund_bot, any_actor, saver_who_cannot_see
+):
+    other_hidden_bot = Graph.objects.create(name="Other hidden bot", org=acme)
+    editor.apply(role=support, changes=access({"flows": READ | EXPORT}), actor=any_actor)
+
+    summary = editor.apply(
+        role=support,
+        changes=access({"flows": READ}),
+        actor=saver_who_cannot_see(refund_bot, other_hidden_bot),
+        dry_run=True,
+    )
+
+    assert summary.lines[-1] == "Export will be removed from 2 items you can't see."

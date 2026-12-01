@@ -406,7 +406,7 @@ def test_removing_an_action_on_a_hidden_flow_is_allowed_and_names_nothing(
 
     assert default_actions_of(support) == {"flows": READ}
     assert rule_masks(FLOW, support) == {refund_bot.pk: READ}
-    assert "Edit will be removed from 2 flows." in summary.lines
+    assert "Edit will be removed from 1 flow and 1 item you can't see." in summary.lines
     assert "Payroll" not in " ".join(summary.lines)
 
 
