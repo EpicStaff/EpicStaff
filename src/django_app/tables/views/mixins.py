@@ -1,6 +1,7 @@
 from django.db import IntegrityError, transaction
 from drf_spectacular.utils import extend_schema
 from rbac.access.effective import EffectivePermissions
+from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.resolver import PermissionResolver
 from rbac.authorship import resolve_author
 from rbac.models import ApiKey
@@ -17,6 +18,7 @@ from tables.serializers.serializers import (
     BulkDeleteQuerySerializer,
     BulkDeleteRequestSerializer,
     BulkDeleteResultSerializer,
+    BulkIdsSerializer,
     InspectImportRequestSerializer,
     ToolUsageDetailSerializer,
     ToolUsageSerializer,
@@ -26,6 +28,8 @@ from tables.serializers.transfer_job_serializers import (
     ExportJobCreateSerializer,
 )
 from tables.services.delete_services import BaseDeleteService
+from tables.services.delete_services.base_delete_service import _ItemDeleteRule
+from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tables.services.tools_usage_service import ToolNotFoundError, get_tools_usage
 from tables.services.transfer_jobs.export_definitions import ExportJobDefinition
 from tables.services.transfer_jobs.job_service import TransferJobService
@@ -208,7 +212,44 @@ class BulkDeleteActionMixin:
             raise NotImplementedError(f"{self.__class__.__name__} must set delete_service_class.")
 
 
+class _ItemBulkDeleteToRecycleBinMixin:
+    """Moves the requested items of the view's kind to the recycle bin, under the per-item delete rule.
+
+    For a viewset of `EntityPermissionQuerysetMixin` and an org scoping mixin whose items
+    go to the recycle bin; its `bulk_delete` action answers with this. Only the
+    organization's own items are deleted: a shared built-in item, a missing or foreign id
+    and an item the caller cannot View are all left out alike, uncounted and unreported.
+    Every item found needs Delete, all or nothing (`_ItemDeleteRule`).
+    """
+
+    def _bulk_delete_to_recycle_bin(self, request) -> Response:
+        body = BulkIdsSerializer(data=request.data)
+        if not body.is_valid():
+            return Response({"detail": body.error_message}, status=status.HTTP_400_BAD_REQUEST)
+        ids = body.validated_data["ids"]
+        # Each binned item records itself; a request that binned none records nothing.
+        mark_request_handled()
+        kind = kind_for(self.entity_permission_kind)
+        delete_rule = _ItemDeleteRule(self.get_entity_permission_resolver(), kind)
+
+        with transaction.atomic():
+            # Deletability is ownership: a shared built-in row belongs to no organization.
+            owned = kind.model.objects.filter(id__in=ids, org_id=self.get_active_org_id())
+            items = list(delete_rule.viewable(owned))
+            delete_rule.assert_may_delete([item.pk for item in items])
+            for item in items:
+                move_to_recycle_bin(item, request.user)
+
+        return Response({"deleted": len(items), "ids": ids}, status=status.HTTP_200_OK)
+
+
 class ToolUsageActionsMixin:
+    """The `usage` and `usage_detail` answers of a tool viewset of `EntityPermissionQuerysetMixin`.
+
+    Only tools the caller may View are answered: a hidden tool is absent from `usage`
+    and a 404 in `usage_detail`, exactly like a missing one.
+    """
+
     MAX_USAGE_IDS = api_settings.PAGE_SIZE
 
     def _usage_response(self, request, tool_model):
@@ -231,7 +272,12 @@ class ToolUsageActionsMixin:
                 )
             ids = set(ids)
 
-        rows = get_tools_usage(self.get_active_org_id(), tool_model, ids=ids)
+        rows = get_tools_usage(
+            self.get_active_org_id(),
+            tool_model,
+            ids=ids,
+            entity_permissions=self.get_entity_permission_resolver(),
+        )
 
         if not ids and len(rows) > self.MAX_USAGE_IDS:
             return Response(
@@ -255,7 +301,7 @@ class ToolUsageActionsMixin:
         except (TypeError, ValueError) as e:
             raise NotFound(f"{not_found_name} {pk} not found.") from e
         try:
-            detail = service_fn(tool_id, org_id)
+            detail = service_fn(tool_id, org_id, self.get_entity_permission_resolver())
         except ToolNotFoundError as e:
             raise NotFound(f"{not_found_name} {pk} not found.") from e
         serializer = ToolUsageDetailSerializer(detail)

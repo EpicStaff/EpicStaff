@@ -17,6 +17,21 @@ _AGENT = kind_for("agent")
 _FLOW = kind_for("flow")
 
 
+# NOTE: private, and shared with the tool usage service, which names hidden flows and
+# agents the same way: an item the caller cannot view is shown by its name alone.
+def _viewable_ids(
+    entity_permissions: EntityPermissionResolver,
+    kind: EntityPermissionKind,
+    item_ids: Iterable[int | None],
+) -> set[int]:
+    """The ids among `item_ids` the caller may View, in one query."""
+    return set(
+        entity_permissions.accessible(kind)
+        .filter(pk__in={item_id for item_id in item_ids if item_id is not None})
+        .values_list("pk", flat=True)
+    )
+
+
 class SurfaceUsageService:
     """Answers "where is this surface used?" for one surface of one organization."""
 
@@ -28,8 +43,8 @@ class SurfaceUsageService:
         the node's own `surface_list`, never from the agent's default surfaces.
         The name of every agent and flow is shown. Of an agent or flow the caller
         cannot view, the name is all that is shown: no id, no place, no nodes, and an
-        agent the caller cannot view is listed once, whatever places it holds. Nothing
-        is only counted any more, so `hidden_agent_count` and `hidden_flow_count` are 0.
+        agent the caller cannot view is listed once, whatever places it holds. The
+        counters `hidden_agent_count` and `hidden_flow_count` are always 0.
         Soft-deleted agents, default-surface rows, nodes and graphs are skipped.
 
         Args:
@@ -38,12 +53,12 @@ class SurfaceUsageService:
         """
         agent_rows = cls._agent_rows(surface)
         nodes = cls._nodes(surface)
-        viewable_agent_ids = cls._viewable_ids(
+        viewable_agent_ids = _viewable_ids(
             entity_permissions,
             _AGENT,
             [row["id"] for row in agent_rows] + [node["agent_definition_id"] for node in nodes],
         )
-        viewable_flow_ids = cls._viewable_ids(
+        viewable_flow_ids = _viewable_ids(
             entity_permissions, _FLOW, [node["graph_id"] for node in nodes]
         )
         return {
@@ -52,19 +67,6 @@ class SurfaceUsageService:
             "hidden_agent_count": 0,
             "hidden_flow_count": 0,
         }
-
-    @staticmethod
-    def _viewable_ids(
-        entity_permissions: EntityPermissionResolver,
-        kind: EntityPermissionKind,
-        item_ids: Iterable[int | None],
-    ) -> set[int]:
-        """The ids among `item_ids` the caller may View, in one query."""
-        return set(
-            entity_permissions.accessible(kind)
-            .filter(pk__in={item_id for item_id in item_ids if item_id is not None})
-            .values_list("pk", flat=True)
-        )
 
     @staticmethod
     def _agent_rows(surface: Surface) -> list[dict]:

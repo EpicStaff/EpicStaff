@@ -239,7 +239,7 @@ def test_without_agents_read_agents_show_their_names_only(
     assert flow["nodes"][0]["node_name"] == "n"
 
 
-def test_without_agents_read_owner_agent_shows_its_name_only(client_as, custom_role_user, acme):
+def test_owned_surface_without_view_on_its_agent_is_404(client_as, custom_role_user, acme):
     owned = Surface.objects.create(name="owned", org=acme, owner_agent=_agent(acme, "Owner"))
     user = custom_role_user(
         acme,

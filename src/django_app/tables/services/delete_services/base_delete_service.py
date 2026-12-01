@@ -23,6 +23,36 @@ from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from user_audit.recorder import record_user_action
 
 
+class _ItemDeleteRule:
+    """Which requested items of one kind a caller may delete: the one rule of every bulk delete.
+
+    An item the caller cannot View is left out, like a missing or foreign id, so the
+    endpoint answers for it in its own words for "not found". Every item found needs
+    Delete, all or nothing.
+    """
+
+    def __init__(self, entity_permissions: EntityPermissionResolver, kind: EntityPermissionKind):
+        self._entity_permissions = entity_permissions
+        self._kind = kind
+
+    def viewable(self, queryset: models.QuerySet) -> models.QuerySet:
+        """Narrow `queryset`, rows of the kind, to the ones the caller may View."""
+        return self._entity_permissions.accessible(self._kind, queryset=queryset)
+
+    def assert_may_delete(self, found_ids: list[int]) -> None:
+        """Require Delete on every found item, all or nothing.
+
+        The ids come from `viewable`, so a refusal names only items the caller can see.
+
+        Raises:
+            EntityPermissionDeniedError: Some found item lacks Delete; nothing may be deleted.
+        """
+        if found_ids:
+            self._entity_permissions.assert_can(
+                self._kind, found_ids, Permission.DELETE, not_found=NotFound()
+            )
+
+
 class BaseDeleteService(ABC):
     """Base class for entity bulk-delete services.
 
@@ -181,33 +211,24 @@ class BaseDeleteService(ABC):
         return [entity_id for entity_id in ids if entity_id not in resolved]
 
     @cached_property
-    def _entity_permission_kind(self) -> EntityPermissionKind | None:
-        return kind_for_model(self.model)
-
-    @cached_property
     def _entity_permissions(self) -> EntityPermissionResolver:
         return EntityPermissionResolver(self.effective, self.org_id)
 
+    @cached_property
+    def _item_delete_rule(self) -> _ItemDeleteRule | None:
+        kind = kind_for_model(self.model)
+        return None if kind is None else _ItemDeleteRule(self._entity_permissions, kind)
+
     def _viewable(self, queryset: models.QuerySet) -> models.QuerySet:
         """Narrow `queryset` to the rows the caller may View, when the model takes per-item rules."""
-        if self._entity_permission_kind is None:
+        if self._item_delete_rule is None:
             return queryset
-        return self._entity_permissions.accessible(self._entity_permission_kind, queryset=queryset)
+        return self._item_delete_rule.viewable(queryset)
 
     def _assert_may_delete(self, found_ids: list[int]) -> None:
-        """Require Delete on every found row, all or nothing, when the model takes per-item rules.
-
-        The rows come from `_resolve`, so each is viewable: a refusal names only rows
-        the caller can see.
-
-        Raises:
-            EntityPermissionDeniedError: Some found row lacks Delete; nothing is deleted.
-        """
-        if self._entity_permission_kind is None or not found_ids:
-            return
-        self._entity_permissions.assert_can(
-            self._entity_permission_kind, found_ids, Permission.DELETE, not_found=NotFound()
-        )
+        """Require Delete on every found row, when the model takes per-item rules; see `_ItemDeleteRule`."""
+        if self._item_delete_rule is not None:
+            self._item_delete_rule.assert_may_delete(found_ids)
 
     def _partition(
         self, found: list[models.Model], usage: dict[int, UsageReport]

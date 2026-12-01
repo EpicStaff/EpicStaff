@@ -312,7 +312,11 @@ def test_owned_surface_write_needs_edit_on_the_agent(support_client, agents, sur
     assert view_only.status_code == 403, view_only.content
     assert view_only.json()["denied_entities"] == denied(agents.order_desk, "update")
     assert Surface.objects.filter(pk=surfaces.of_order_desk.pk, name="Order desk notes").exists()
-    assert with_edit.status_code in (200, 204), with_edit.content
+    assert with_edit.status_code == {"patch": 200, "delete": 204}[method], with_edit.content
+    names_left = list(
+        Surface.objects.filter(pk=surfaces.of_refund_agent.pk).values_list("name", flat=True)
+    )
+    assert names_left == {"patch": ["Changed"], "delete": []}[method]
 
 
 @pytest.mark.django_db

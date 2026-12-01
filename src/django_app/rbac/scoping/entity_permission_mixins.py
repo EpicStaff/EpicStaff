@@ -28,7 +28,10 @@ class EntityPermissionQuerysetMixin:
     that parent. The serializer must name that parent by primary key: the parent field
     then accepts only parents the caller may view, so a hidden parent is refused like a
     missing one, and the parent's Edit is required before saving. A child viewset
-    that breaks either rule raises `ImproperlyConfigured` where it is defined.
+    that breaks either rule raises `ImproperlyConfigured` where it is defined. A child
+    row with an organization of its own (no `org_filter_path`) is not checked on save
+    by the org scoping mixin: its view calls `_assert_entity_action_through_parent`
+    itself before saving.
 
     An action that reaches rows without `get_object()` asks for the action itself: with
     `check_object_permissions` on a row it has loaded, or with `assert_entity_action`
@@ -114,13 +117,12 @@ class EntityPermissionQuerysetMixin:
         """
         if self.entity_permission_root_path is None:
             return
-        parent_field = self.org_filter_path.partition("__")[0]
+        # The parent is the first step of the root path; the item is at the path's end.
+        parent_field, *further_steps = self.entity_permission_root_path.split("__")
         fields = getattr(serializer, "child", serializer).fields
         field = fields.get(parent_field)
         if field is None or field.read_only or getattr(field, "queryset", None) is None:
             return
-        # The parent is the first step of the root path; the item is at the path's end.
-        _, *further_steps = self.entity_permission_root_path.split("__")
         item_lookup = "__".join([*further_steps, "in"]) if further_steps else "pk__in"
         field.queryset = field.queryset.filter(**{item_lookup: self._viewable_items().values("pk")})
 

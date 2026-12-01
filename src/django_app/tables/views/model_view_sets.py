@@ -243,7 +243,6 @@ from tables.serializers.model_serializers.realtime_serializers import (
     TwilioAuthTokenSecretSerializer,
 )
 from tables.serializers.serializers import (
-    BulkIdsSerializer,
     GraphNodesPartialExportSerializer,
     ImportRequestSerializer,
 )
@@ -279,7 +278,6 @@ from tables.services.import_export_service import (
     read_sync_import_envelope,
 )
 from tables.services.key_value_table_service import KeyValueTableService
-from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tables.services.recycle_bin.sources import RecycleBinSource
 from tables.services.redis_service import RedisService
 from tables.services.run_admission import RunKind, RunSubject, assert_run_admitted
@@ -388,6 +386,7 @@ from tables.views.mixins import (
     InspectActionMixin,
     ToolUsageActionsMixin,
     TriggerNodeUsePermissionMixin,
+    _ItemBulkDeleteToRecycleBinMixin,
 )
 from tables.views.recycle_bin_mixins import RECYCLE_BIN_ACTION_MAP, RecycleBinActionsMixin
 from tables.views.secret_use import (
@@ -452,12 +451,14 @@ class _FlowContentViewSetMixin(EntityPermissionQuerysetMixin):
     export_jobs=extend_schema(request=ExportJobCreateSerializer),
 )
 class PythonCodeToolViewSet(
+    EntityPermissionQuerysetMixin,
     SecretUseCheckedViewSetMixin,
     OrgScopedHybridViewSetMixin,
     CopyActionMixin,
     ExportJobActionMixin,
     InspectActionMixin,
     ToolUsageActionsMixin,
+    _ItemBulkDeleteToRecycleBinMixin,
     RecycleBinActionsMixin,
     viewsets.ModelViewSet,
 ):
@@ -465,6 +466,10 @@ class PythonCodeToolViewSet(
     A viewset for viewing and editing PythonCodeTool instances.
     Built-in tools are global; custom tools are org-owned.
     Prevents modifications or deletions of built-in tools.
+
+    Each tool is checked per item. A built-in tool takes no rule of any role: it is
+    seen through the role's Default Actions for tools, and the protection above
+    keeps it unchanged whatever those hold.
     """
 
     # No StorageGrantCheckedViewSetMixin, by design: a tool's `use_storage` has no grant
@@ -472,6 +477,7 @@ class PythonCodeToolViewSet(
     # storage_credentials/services/storage_demand_collector.py.
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.TOOLS
+    entity_permission_kind = "python_tool"
     rbac_action_map = {
         **DEFAULT_ACTION_MAP,
         **RECYCLE_BIN_ACTION_MAP,
@@ -556,28 +562,8 @@ class PythonCodeToolViewSet(
     @extend_schema(**PYTHON_CODE_TOOL_BULK_DELETE_POST)
     @action(detail=False, methods=["post"], url_path="bulk-delete")
     def bulk_delete(self, request):
-        body = BulkIdsSerializer(data=request.data)
-        if not body.is_valid():
-            return Response({"detail": body.error_message}, status=status.HTTP_400_BAD_REQUEST)
-        ids = body.validated_data["ids"]
-        # Each binned tool records itself; a request that binned none records nothing.
-        mark_request_handled()
-
-        with transaction.atomic():
-            # Built-in tools are silently excluded, never rejected — they are
-            # simply not part of the deletable queryset (org_id also filters
-            # them out since built-ins have org_id=None, but built_in=False
-            # is kept explicit for clarity/defense-in-depth).
-            tool_list = PythonCodeTool.objects.filter(
-                id__in=ids,
-                org_id=self.get_active_org_id(),
-                built_in=False,
-            )
-            deleted_count = tool_list.count()
-            for tool in tool_list:
-                move_to_recycle_bin(tool, request.user)
-
-        return Response({"deleted": deleted_count, "ids": ids}, status=status.HTTP_200_OK)
+        # Built-in tools are silently excluded, never rejected: they belong to no organization.
+        return self._bulk_delete_to_recycle_bin(request)
 
     @extend_schema(**PYTHON_CODE_TOOL_USAGE_POST)
     @action(detail=False, methods=["post"], url_path="usage")
@@ -606,11 +592,25 @@ class PythonCodeToolViewSet(
 
 
 class PythonCodeToolConfigViewSet(
-    SecretUseCheckedViewSetMixin, OrgScopedViewSetMixin, viewsets.ModelViewSet
+    EntityPermissionQuerysetMixin,
+    SecretUseCheckedViewSetMixin,
+    OrgScopedViewSetMixin,
+    viewsets.ModelViewSet,
 ):
+    """A configuration of a python tool follows its tool: reading needs View on it, any write Edit.
+
+    A configuration belongs to an organization while its tool may be a shared built-in
+    one, so the rows are scoped by their own organization and only the permissions
+    follow the tool. A configuration created under a tool, or moved to one, needs Edit
+    on that tool.
+    """
+
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.TOOLS
-    rbac_action_map = {**DEFAULT_ACTION_MAP}
+    # Not about flows only: any write to a row that belongs to an item needs Edit on it.
+    rbac_action_map = FLOW_CONTENT_ACTION_MAP
+    entity_permission_kind = "python_tool"
+    entity_permission_root_path = "tool"
     queryset = PythonCodeToolConfig.objects.select_related("tool").prefetch_related(
         *authorship_prefetches(last_edit=False)
     )
@@ -618,6 +618,16 @@ class PythonCodeToolConfigViewSet(
     secret_use_check = check_python_code_tool_config_write
     filter_backends = [DjangoFilterBackend]
     filterset_fields = ["tool", "name"]
+
+    def perform_create(self, serializer):
+        self._assert_entity_action_through_parent(serializer, "tool")
+        super().perform_create(serializer)
+
+    def perform_update(self, serializer):
+        # The lookup already checked the current tool; a tool moved to is checked here.
+        if "tool" in serializer.validated_data:
+            self._assert_entity_action_through_parent(serializer, "tool")
+        super().perform_update(serializer)
 
 
 class PythonCodeResultReadViewSet(
@@ -2333,17 +2343,20 @@ class ClassificationDecisionTableNodeModelViewSet(
     export_jobs=extend_schema(request=ExportJobCreateSerializer),
 )
 class McpToolViewSet(
+    EntityPermissionQuerysetMixin,
     SecretUseCheckedViewSetMixin,
     OrgScopedViewSetMixin,
     CopyActionMixin,
     ExportJobActionMixin,
     InspectActionMixin,
     ToolUsageActionsMixin,
+    _ItemBulkDeleteToRecycleBinMixin,
     RecycleBinActionsMixin,
     viewsets.ModelViewSet,
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.TOOLS
+    entity_permission_kind = "mcp_tool"
     recycle_bin_resource_key = RecycleBinSource.MCP_TOOL
     rbac_action_map = {
         **DEFAULT_ACTION_MAP,
@@ -2437,21 +2450,7 @@ class McpToolViewSet(
     @extend_schema(**MCP_TOOL_BULK_DELETE_POST)
     @action(detail=False, methods=["post"], url_path="bulk-delete")
     def bulk_delete(self, request):
-        body = BulkIdsSerializer(data=request.data)
-        if not body.is_valid():
-            return Response({"detail": body.error_message}, status=status.HTTP_400_BAD_REQUEST)
-        ids = body.validated_data["ids"]
-        # Each binned tool records itself; a request that binned none records nothing.
-        mark_request_handled()
-
-        with transaction.atomic():
-            # McpTool has no built-in concept — every matching id is deletable.
-            tool_list = McpTool.objects.filter(id__in=ids, org_id=self.get_active_org_id())
-            deleted_count = tool_list.count()
-            for tool in tool_list:
-                move_to_recycle_bin(tool, request.user)
-
-        return Response({"deleted": deleted_count, "ids": ids}, status=status.HTTP_200_OK)
+        return self._bulk_delete_to_recycle_bin(request)
 
     @extend_schema(**MCP_TOOL_USAGE_POST)
     @action(detail=False, methods=["post"], url_path="usage")

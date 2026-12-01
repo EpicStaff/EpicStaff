@@ -4,6 +4,7 @@ from rbac.scoping.fields import (
     OrgScopedPrimaryKeyRelatedField,
     OrgScopedUniqueValidator,
 )
+from rbac.serializers.entity_permission_fields import EntityActionsAllowedSerializerMixin
 from rest_framework import serializers
 from tables.models.label_models import Label
 from tables.models.mcp_models import McpTool
@@ -19,6 +20,7 @@ from tables.serializers.utils.soft_delete_fields import (
 
 
 class McpToolSerializer(
+    EntityActionsAllowedSerializerMixin,
     ExcludeSoftDeleteFieldsMixin,
     AuthorStampingSerializerMixin,
     LastEditFieldsSerializerMixin,

@@ -12,6 +12,7 @@ from rbac.scoping.fields import (
     OrgVisiblePrimaryKeyRelatedField,
     resolve_active_org_id,
 )
+from rbac.serializers.entity_permission_fields import EntityActionsAllowedSerializerMixin
 from rest_framework import serializers
 from tables.exceptions import (
     BuiltInToolModificationError,
@@ -168,7 +169,10 @@ class PythonCodeSerializer(ContentHashWritableMixin, serializers.ModelSerializer
 
 
 class PythonCodeToolSerializer(
-    AuthorStampingSerializerMixin, LastEditFieldsSerializerMixin, serializers.ModelSerializer
+    EntityActionsAllowedSerializerMixin,
+    AuthorStampingSerializerMixin,
+    LastEditFieldsSerializerMixin,
+    serializers.ModelSerializer,
 ):
     python_code = PythonCodeSerializer()
     built_in = serializers.ReadOnlyField()

@@ -42,9 +42,12 @@ class ToolUsageSurfaceEntrySerializer(serializers.Serializer):
     same graph can share. `node_id` disambiguates that case — the id of the
     `TaskNode`/`AgentNode` the inline attachment lives on — and is always
     `null` for `agent_surface`/`shared_surface` entries, which have no node.
+
+    An entry of an agent or flow the caller cannot view carries only that agent's or
+    flow's name: `id` and `node_id` are `null`.
     """
 
-    id = serializers.IntegerField()
+    id = serializers.IntegerField(allow_null=True)
     name = serializers.CharField()
     node_id = serializers.IntegerField(required=False, allow_null=True, default=None)
 
