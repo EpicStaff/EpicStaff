@@ -31,6 +31,8 @@ export interface ClassificationDecisionTableData {
     default_next_node: string | null;
     next_error_node: string | null;
     default_llm_config?: number | null;
+    /** The LLM config an LLM prompt retries on, once, when its model call fails with a provider error. System One entries never use it. */
+    fallback_llm_config?: number | null;
     expression_errors_as_false?: boolean;
     prompts?: Record<string, PromptConfig>;
     output_variables?: OutputVariableMapping[];

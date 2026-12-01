@@ -1964,6 +1964,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                     data?: {
                         table?: {
                             default_llm_config?: number | null;
+                            fallback_llm_config?: number | null;
                             prompts?: Record<string, { llm_config: number | null; kind?: SystemOnePromptKind }>;
                         };
                     };
@@ -1977,8 +1978,12 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                     if (prompt.kind !== 'system_one' && prompt.llm_config == null) return true;
                 }
             }
-            // Deleted-config references also count as missing.
-            if (table.default_llm_config != null && !availableIds.has(table.default_llm_config)) {
+            // Deleted-config references also count as missing, the fallback included.
+            if (
+                [table.default_llm_config, table.fallback_llm_config].some(
+                    (configId) => configId != null && !availableIds.has(configId)
+                )
+            ) {
                 return true;
             }
             if (table.prompts) {
