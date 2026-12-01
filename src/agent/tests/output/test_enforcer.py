@@ -196,6 +196,36 @@ async def test_schema_enforce_debug_log_redacts_the_validation_error():
     assert "<redacted" in log_line
 
 
+@pytest.mark.parametrize(
+    ("schema", "args", "expected"),
+    [
+        (
+            {"type": "object", "properties": {"metadata": {"type": "object"}}, "required": ["metadata"]},
+            {"metadata": '{"secret": "METADATA_SECRET"}'},
+            {"metadata": {"secret": "METADATA_SECRET"}},
+        ),
+        (
+            {"type": "array", "items": {"type": "object"}},
+            {"result": '[{"secret": "METADATA_SECRET"}]'},
+            [{"secret": "METADATA_SECRET"}],
+        ),
+    ],
+    ids=["object-schema", "wrapped-array-schema"],
+)
+async def test_json_encoded_container_is_accepted_without_a_retry(schema, args, expected):
+    # The script holds a single attempt, so a retry would fail on an empty script.
+    loop = ScriptedLoop([(args, TokenUsage())])
+    enforcer = StructuredOutputEnforcer(loop, max_retries=2)
+
+    with capture_logs_at("DEBUG") as logs:
+        result = await enforcer.enforce(_make_context(), schema, FakeEmitter())
+
+    assert (result.parsed, result.iterations, result.tool_invocations) == (expected, 1, 1)
+    log_line = log_line_starting_with(logs, "schema_enforce attempt=0")
+    assert "ok=True repaired=True" in log_line
+    assert "METADATA_SECRET" not in log_line
+
+
 async def test_usage_is_summed_across_attempts():
     u = TokenUsage(prompt_tokens=3, completion_tokens=1, total_tokens=4)
     loop = ScriptedLoop(

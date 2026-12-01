@@ -103,13 +103,14 @@ class StructuredOutputEnforcer:
 
             if outcome.ok:
                 logger.debug(
-                    "schema_enforce attempt={} correlation_id={} ok=True",
+                    "schema_enforce attempt={} correlation_id={} ok=True repaired={}",
                     attempt,
                     context.correlation_id,
+                    outcome.repaired,
                 )
                 context.tool_choice = None
                 return EnforcementResult(
-                    parsed=candidate,
+                    parsed=outcome.parsed,
                     token_usage=usage,
                     iterations=iterations,
                     tool_invocations=tool_invocations,
