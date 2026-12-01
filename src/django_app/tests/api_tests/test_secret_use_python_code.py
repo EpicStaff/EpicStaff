@@ -104,6 +104,14 @@ def graph(acme):
     return Graph.objects.create(name="Secret code flow", org=acme)
 
 
+def assert_use_denied(response, secret):
+    """The write was refused because the caller may view `secret` and lacks Use on it."""
+    assert response.status_code == 403, response.json()
+    assert response.json()["denied_entities"] == [
+        {"entity_type": "secret", "id": secret.id, "name": secret.name, "action": "use"}
+    ]
+
+
 def _declaring_code(secret):
     python_code = PythonCode.objects.create(code=CODE, entrypoint="main")
     python_code.secrets.set([secret])
@@ -148,8 +156,8 @@ def _snapshot(python_code):
 @pytest.mark.django_db
 class TestEditingDeclaringCode:
     @pytest.mark.parametrize("change,field_name", CODE_CHANGES)
-    def test_a_node_edit_without_use_is_refused_under_the_changed_field(
-        self, no_use_client, declaring_node, venv, change, field_name
+    def test_a_node_edit_without_use_is_refused_naming_the_declared_secret(
+        self, no_use_client, declaring_node, secret, venv, change, field_name
     ):
         before = _snapshot(declaring_node.python_code)
 
@@ -159,9 +167,7 @@ class TestEditingDeclaringCode:
             format="json",
         )
 
-        assert response.status_code == 400, response.json()
-        assert response.json()["message"].startswith(f"python_code: {field_name}: ")
-        assert "Changing code that reads secrets" in response.json()["message"]
+        assert_use_denied(response, secret)
         assert _snapshot(declaring_node.python_code) == before
 
     @pytest.mark.parametrize("change,field_name", CODE_CHANGES)
@@ -179,15 +185,14 @@ class TestEditingDeclaringCode:
         stored = response.json()["python_code"][field_name]
         assert stored == (sent.strip() if isinstance(sent, str) else sent)
 
-    def test_a_tool_code_edit_without_use_is_refused(self, no_use_client, declaring_tool):
+    def test_a_tool_code_edit_without_use_is_refused(self, no_use_client, declaring_tool, secret):
         response = no_use_client.patch(
             f"/api/python-code-tool/{declaring_tool.id}/",
             {"python_code": {"code": OTHER_CODE}},
             format="json",
         )
 
-        assert response.status_code == 400, response.json()
-        assert response.json()["message"].startswith("python_code: code: ")
+        assert_use_denied(response, secret)
         declaring_tool.python_code.refresh_from_db()
         assert declaring_tool.python_code.code == CODE
 
@@ -253,18 +258,19 @@ class TestEditingDeclaringCode:
 
         assert response.status_code == 200, response.json()
 
-    def test_dropping_the_declaration_with_the_code_still_needs_use(
+    def test_dropping_the_declaration_with_the_code_needs_no_use(
         self, no_use_client, declaring_node
     ):
-        """Clearing the declared secrets is a change of the set, which needs USE on its own."""
+        """Code that declares nothing after the write reads no secret, so it changes freely."""
         response = no_use_client.patch(
             f"/api/pythonnodes/{declaring_node.id}/",
             {"python_code": {"code": "def main(**kwargs):\n    return 1\n", "secret_ids": []}},
             format="json",
         )
 
-        assert response.status_code == 400, response.json()
-        assert response.json()["message"].startswith("python_code: secret_ids: ")
+        assert response.status_code == 200, response.json()
+        declaring_node.python_code.refresh_from_db()
+        assert list(declaring_node.python_code.secrets(manager="all_objects").all()) == []
 
     def test_creating_code_that_declares_a_secret_without_use_is_refused(
         self, no_use_client, graph, secret
@@ -279,7 +285,7 @@ class TestEditingDeclaringCode:
             format="json",
         )
 
-        assert response.status_code == 400, response.json()
+        assert_use_denied(response, secret)
         assert not PythonNode.objects.filter(node_name="new declarer").exists()
 
 
@@ -319,8 +325,8 @@ class TestBulkSavingDeclaringCode:
         declaring_node.refresh_from_db()
         assert declaring_node.node_name == "moved and renamed"
 
-    def test_a_code_change_without_use_is_refused_on_that_node(
-        self, no_use_client, graph, declaring_node
+    def test_a_code_change_without_use_refuses_the_whole_save(
+        self, no_use_client, graph, declaring_node, secret
     ):
         response = no_use_client.post(
             f"/api/graphs/{graph.id}/save/",
@@ -328,11 +334,7 @@ class TestBulkSavingDeclaringCode:
             format="json",
         )
 
-        assert response.status_code == 400, response.json()
-        [item] = response.json()["errors"]["python_node_list"]
-        assert item["index"] == 0
-        [message] = item["errors"]["python_code"]["code"]
-        assert '"Use" permission on Secrets' in message
+        assert_use_denied(response, secret)
         declaring_node.refresh_from_db()
         assert (declaring_node.node_name, _snapshot(declaring_node.python_code)[0]) == (
             "declarer",

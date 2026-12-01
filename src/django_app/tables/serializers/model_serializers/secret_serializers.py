@@ -5,6 +5,7 @@ from rbac.scoping.fields import (
     OrgScopedUniqueTogetherValidator,
     resolve_active_org_id,
 )
+from rbac.serializers.entity_permission_fields import EntityActionsAllowedSerializerMixin
 from rest_framework import serializers
 from tables.models import Secret
 from tables.services.secrets import secret_service, secret_usage_service
@@ -30,7 +31,9 @@ class SecretUsageCountListSerializer(serializers.ListSerializer):
         return super().to_representation(data)
 
 
-class SecretSerializer(AuthorSummarySerializerMixin, serializers.ModelSerializer):
+class SecretSerializer(
+    EntityActionsAllowedSerializerMixin, AuthorSummarySerializerMixin, serializers.ModelSerializer
+):
     # Write-only and required: a Secret is created with its value and never
     # updated, so there is no "omit to keep the existing one" case.
     value = serializers.CharField(write_only=True)

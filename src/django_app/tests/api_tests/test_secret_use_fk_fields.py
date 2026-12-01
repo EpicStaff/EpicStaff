@@ -1,4 +1,7 @@
-"""Task 6a/6b: the eleven top-level FK serializers gate changes behind secrets:USE."""
+"""The eleven top-level FK serializers ask for Use on each secret a write starts to reference.
+
+The role without Use may view every secret, so a refusal names the secret (403).
+"""
 
 import pytest
 from rest_framework.test import APIClient
@@ -31,6 +34,14 @@ from rbac.models import OrganizationUser, Role, RolePermission
 from rbac.models.enums import Permission, ResourceType
 from tables.serializers.model_serializers import PythonCodeSerializer
 from tables.services.secrets import secret_service
+
+
+def assert_use_denied(response, secret):
+    """The write was refused because the caller may view `secret` and lacks Use on it."""
+    assert response.status_code == 403, response.json()
+    assert response.json()["denied_entities"] == [
+        {"entity_type": "secret", "id": secret.id, "name": secret.name, "action": "use"}
+    ]
 
 
 def _client_with(
@@ -199,13 +210,7 @@ class TestFkFieldsAreGated:
         response = no_use_client.patch(
             f"{endpoint}{instance.id}/", {field: secret_b.id}, format="json"
         )
-        assert response.status_code == 400, response.json()
-        # The project's global exception handler (`utils.exception_handler.
-        # custom_exception_handler`) renders the secret Use denial like any DRF
-        # ValidationError: a `{status_code, code, message}` envelope, folding the
-        # per-field detail dict into the "message" string rather than keeping it
-        # as a top-level key -- so the field name is asserted against "message".
-        assert field in response.json()["message"]
+        assert_use_denied(response, secret_b)
 
     def test_resending_the_same_value_is_accepted(
         self, request, no_use_client, endpoint, field, fixture_name
@@ -388,8 +393,7 @@ class TestFkFieldsAreGated6b:
         response = no_use_client_6b.patch(
             f"{endpoint}{instance.pk}/", {field: secret_b.id}, format="json"
         )
-        assert response.status_code == 400, response.json()
-        assert field in response.json()["message"]
+        assert_use_denied(response, secret_b)
 
     def test_resending_the_same_value_is_accepted(
         self, request, no_use_client_6b, endpoint, field, fixture_name
@@ -415,7 +419,7 @@ class TestFkFieldsAreGated6b:
 def test_changing_one_openai_field_names_only_that_field(
     no_use_client_6b, openai_realtime_config_pointing_at_secret_a, secret_a, secret_b
 ):
-    """Changing api_key_secret_id while resending transcription_api_key_secret_id unchanged must name only the former."""
+    """Changing api_key_secret_id to a new secret while the old one moves to the other field names only the new secret."""
     config = openai_realtime_config_pointing_at_secret_a
 
     response = no_use_client_6b.patch(
@@ -427,10 +431,7 @@ def test_changing_one_openai_field_names_only_that_field(
         format="json",
     )
 
-    assert response.status_code == 400, response.json()
-    body = response.json()["message"]
-    assert "api_key_secret_id" in body
-    assert "transcription_api_key_secret_id" not in body
+    assert_use_denied(response, secret_b)
 
 
 @pytest.fixture
@@ -459,8 +460,7 @@ def test_quickstart_with_an_existing_secret_requires_use(
         format="json",
     )
 
-    assert response.status_code == 400, response.json()
-    assert "api_key_secret_id" in response.json()["message"]
+    assert_use_denied(response, secret_a)
 
 
 @pytest.mark.django_db
@@ -507,10 +507,10 @@ def test_quickstart_with_a_raw_api_key_is_unaffected(
 
 
 @pytest.mark.django_db
-def test_removing_the_fk_secret_without_use_is_rejected(
+def test_removing_the_fk_secret_needs_no_use(
     no_use_client, llm_config_pointing_at_secret_a, secret_a
 ):
-    """PATCH {api_key_secret_id: null} without USE is rejected and the FK is unchanged."""
+    """PATCH {api_key_secret_id: null} without Use succeeds: only a new reference needs Use."""
     instance = llm_config_pointing_at_secret_a
     response = no_use_client.patch(
         f"/api/llm-configs/{instance.id}/",
@@ -518,10 +518,9 @@ def test_removing_the_fk_secret_without_use_is_rejected(
         format="json",
     )
 
-    assert response.status_code == 400, response.json()
-    assert "api_key_secret_id" in response.json()["message"]
+    assert response.status_code == 200, response.json()
     instance.refresh_from_db()
-    assert instance.api_key_secret_id == secret_a.id
+    assert instance.api_key_secret_id is None
 
 
 @pytest.mark.django_db
@@ -552,10 +551,10 @@ def _resend_python_code_payload(*, python_code: PythonCode, secret_ids: list[int
 
 
 @pytest.mark.django_db
-def test_removing_the_m2m_secret_without_use_is_rejected(
+def test_removing_the_m2m_secret_needs_no_use(
     no_use_client_6b, python_code_tool_pointing_at_secret_a, secret_a
 ):
-    """PATCH python_code.secret_ids=[] without USE is rejected and the M2M set is unchanged."""
+    """PATCH python_code.secret_ids=[] without Use succeeds: only a new reference needs Use."""
     tool = python_code_tool_pointing_at_secret_a
     response = no_use_client_6b.patch(
         f"/api/python-code-tool/{tool.pk}/",
@@ -567,10 +566,9 @@ def test_removing_the_m2m_secret_without_use_is_rejected(
         format="json",
     )
 
-    assert response.status_code == 400, response.json()
-    assert "secret_ids" in response.json()["message"]
+    assert response.status_code == 200, response.json()
     tool.python_code.refresh_from_db()
-    assert list(tool.python_code.secrets.values_list("id", flat=True)) == [secret_a.id]
+    assert list(tool.python_code.secrets.values_list("id", flat=True)) == []
 
 
 @pytest.mark.django_db
@@ -609,8 +607,7 @@ def test_creating_with_the_fk_secret_without_use_is_rejected(
         format="json",
     )
 
-    assert response.status_code == 400, response.json()
-    assert "api_key_secret_id" in response.json()["message"]
+    assert_use_denied(response, secret_a)
     assert not LLMConfig.objects.filter(custom_name="fkuse-create-denied").exists()
 
 
@@ -654,8 +651,7 @@ def test_creating_a_tool_with_the_m2m_secret_without_use_is_rejected(
         format="json",
     )
 
-    assert response.status_code == 400, response.json()
-    assert "secret_ids" in response.json()["message"]
+    assert_use_denied(response, secret_a)
     assert not PythonCodeTool.objects.filter(name="fkuse-create-tool-denied").exists()
 
 
@@ -782,10 +778,7 @@ class TestPythonCodeDeclarationIsGatedInEveryParent:
             format="json",
         )
 
-        assert response.status_code == 400, response.json()
-        message = response.json()["message"]
-        assert f"{attribute}: secret_ids:" in message
-        assert '"Use" permission on Secrets' in message
+        assert_use_denied(response, secret_b)
         parent.refresh_from_db()
         assert _declared_ids(parent, attribute) == [secret_a.id]
 
@@ -817,8 +810,7 @@ class TestPythonCodeDeclarationIsGatedInEveryParent:
             format="json",
         )
 
-        assert response.status_code == 400, response.json()
-        assert response.json()["message"].startswith(f"{attribute}: code: ")
+        assert_use_denied(response, secret_a)
         python_code = getattr(parent, attribute)
         python_code.refresh_from_db()
         assert python_code.code == code_before
@@ -864,7 +856,7 @@ PYTHON_CODE_BULK_NODES = [
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("list_key,attribute,fixture_name", PYTHON_CODE_BULK_NODES)
-def test_bulk_save_declaration_change_without_use_is_rejected_per_node(
+def test_bulk_save_declaration_change_without_use_refuses_the_whole_save(
     request,
     no_use_client_6b,
     python_code_parent_graph,
@@ -896,11 +888,7 @@ def test_bulk_save_declaration_change_without_use_is_rejected_per_node(
         format="json",
     )
 
-    assert response.status_code == 400, response.json()
-    [item] = response.json()["errors"][list_key]
-    assert item["index"] == 0
-    [message] = item["errors"][attribute]["secret_ids"]
-    assert '"Use" permission on Secrets' in message
+    assert_use_denied(response, secret_b)
     graph.refresh_from_db()
     node.refresh_from_db()
     assert graph.save_version == before

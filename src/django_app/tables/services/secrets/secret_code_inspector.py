@@ -2,8 +2,8 @@
 
 Copying a flow or a tool, restoring or creating a flow from a version, and restoring a
 recycle-bin item that brings secret-declaring code back or live all give the caller
-code that reads those secrets, which needs secrets:USE (`SecretCodeAccess`, shared as
-`secret_code_access`). `SecretCodeInspector` answers whether, and which, secrets a
+code that reads those secrets, which needs Use on each of them (`SecretCodeAccess`,
+shared as `secret_code_access`). `SecretCodeInspector` answers whether, and which, secrets a
 source's code declares. Asked before anything is written, so a refusal leaves nothing
 behind. A Telegram trigger's bot token is not a code declaration.
 """
@@ -105,10 +105,11 @@ _NOT_REFERENCEABLE = (
 
 
 class SecretCodeAccess:
-    """Who may copy or restore code that declares secrets: the secrets:USE gates around it.
+    """Who may copy or restore code that declares secrets: Use on each secret it declares.
 
     Every copy and restore path asks here, so they refuse alike. The resolver decides;
-    superadmin passes through it, never through a check here.
+    superadmin passes through it, never through a check here. A refusal names no
+    secret, so one the caller cannot view is refused like one it may only view.
     """
 
     def assert_may_recreate(self, actor: SecretActor | None, secrets=None) -> None:
@@ -117,17 +118,21 @@ class SecretCodeAccess:
         Call it only once the source is known to declare a secret, before writing.
 
         Args:
-            secrets: The declared secrets, in any form `linked_ids` takes. A pinned-org
-                principal (a plugin's service account) must be able to reference every
-                one. None when the caller limits them itself: a version restore drops
-                and warns about each secret the principal may not reference.
+            secrets: The declared secrets, in any form `linked_ids` takes; `actor`
+                needs Use on every one, binned ones included. A pinned-org principal
+                (a plugin's service account) must also be able to reference every
+                one. None when the caller cannot tell which they are (a version
+                snapshot declares by name): then only the resource-type gate is
+                asked, Use on some secret, and the caller limits them itself; a
+                version restore drops and warns about each secret the principal may
+                not reference.
 
         Raises:
-            CodeWithSecretsRequiresSecretsUsePermissionError (403): `actor` lacks USE on
-                secrets, or is a pinned-org principal that may not reference one of
-                `secrets` (with a message saying so).
+            CodeWithSecretsRequiresSecretsUsePermissionError (403): `actor` lacks Use on
+                one of `secrets`, or is a pinned-org principal that may not reference
+                one of them (with a message saying so).
         """
-        if not secret_use_service.may_use(actor):
+        if not secret_use_service.may_use(actor, secrets):
             raise CodeWithSecretsRequiresSecretsUsePermissionError()
         principal = principal_of(actor)
         if (

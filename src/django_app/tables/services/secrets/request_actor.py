@@ -11,7 +11,7 @@ _ACTOR_ATTRIBUTE = "_secret_use_actor"
 
 
 def actor_from_request(request) -> SecretActor | None:
-    """Return who is writing and in which org their secrets:USE is looked up.
+    """Return who is writing and in which org their actions on secrets are looked up.
 
     Returns None when there is no request or no authenticated user, which the
     secret Use service denies whenever a write needs Use.
@@ -22,8 +22,8 @@ def actor_from_request(request) -> SecretActor | None:
     unless the user is a superadmin. Writes that need an org still fail on their
     own org resolution with the usual 400/403/404.
 
-    The actor is kept on the request, so secrets:USE is resolved at most once per
-    request however many rows it writes (a graph bulk save).
+    The actor is kept on the request, so its actions on secrets are resolved at most
+    once per request however many rows it writes (a graph bulk save).
 
     Raises:
         IncompletePluginCredentialError: The request authenticated with a plugin credential whose
@@ -43,6 +43,6 @@ def actor_from_request(request) -> SecretActor | None:
         org_id = resolve_active_org_id(request)
     except (OrgContextRequiredError, OrgMembershipRequiredError, OrganizationNotFoundError):
         org_id = None
-    actor = SecretActor(user=user, org_id=org_id, use_memo=[])
+    actor = SecretActor(user=user, org_id=org_id)
     setattr(request, _ACTOR_ATTRIBUTE, actor)
     return actor

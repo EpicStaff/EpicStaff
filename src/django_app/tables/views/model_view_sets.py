@@ -2826,6 +2826,7 @@ class AgentLabelViewSet(BaseLabelViewSet):
 
 
 class SecretViewSet(
+    EntityPermissionQuerysetMixin,
     OrgScopedViewSetMixin,
     RecycleBinActionsMixin,
     mixins.ListModelMixin,
@@ -2838,10 +2839,14 @@ class SecretViewSet(
 
     Closed to USER and SYSTEM API keys; a plugin service account passes when its
     declared access grants the action. No caller ever reads a value back.
+
+    Each secret is checked per item: only the secrets the caller may View are listed,
+    read or reported in `usage`, and deleting one needs Delete on it.
     """
 
     permission_classes = [IsAuthenticated, DenyPersonalAndSystemApiKeys, HasOrgPermission]
     rbac_resource_type = ResourceType.SECRETS
+    entity_permission_kind = "secret"
     rbac_action_map = {**DEFAULT_ACTION_MAP, **RECYCLE_BIN_ACTION_MAP, "usage": Permission.READ}
     recycle_bin_resource_key = RecycleBinSource.SECRET
     # system=True rows (e.g. org-level MinIO credentials) are internal to

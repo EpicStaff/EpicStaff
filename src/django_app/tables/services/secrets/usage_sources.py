@@ -12,6 +12,9 @@ from django.db.models import (
     Value,
 )
 from django.db.models.functions import Cast, Concat
+from rbac.access.entity_permissions.kinds import EntityPermissionKind
+from rbac.access.entity_permissions.registry import PER_ENTITY_RESOURCE_TYPES, kind_for_model
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.scoping.fields import org_visible_queryset
 from tables.models import (
     ElevenLabsRealtimeConfig,
@@ -83,7 +86,12 @@ RBAC_VOICE = "voice"
 
 @dataclass(frozen=True)
 class ConditionalPath:
-    """A resource type that grants visibility only while a live in-org row references this source's trigger."""
+    """A resource type that grants visibility only while a live in-org row references this source's trigger.
+
+    When the referencing row belongs to an item that takes per-item rules (a trigger
+    node of a flow), only the rows of items the caller may view count, and the resource
+    type itself is not asked.
+    """
 
     resource_type: str
     model: type
@@ -96,18 +104,34 @@ class ConditionalPath:
     extra_filter: dict | None = None
     """Extra conditions, e.g. excluding soft-deleted rows."""
 
-    def exists(self, *, org_id: int) -> Exists:
-        """An EXISTS subquery true when a live in-org row references this row's trigger."""
+    def grants(self, *, readable_types: frozenset[str]) -> bool:
+        """Return whether a referencing row can make the trigger visible to the caller at all."""
+        return self._item_kind is not None or self.resource_type in readable_types
+
+    def exists(self, *, org_id: int, entity_permissions: EntityPermissionResolver) -> Exists:
+        """An EXISTS subquery true when a live in-org row the caller may see references this row's trigger."""
         manager = getattr(self.model, "all_objects", self.model.objects)
-        return Exists(
-            manager.filter(
-                **{
-                    self.trigger_field: OuterRef(self.outer_field),
-                    self.org_path: org_id,
-                    **(self.extra_filter or {}),
-                }
-            )
+        rows = manager.filter(
+            **{
+                self.trigger_field: OuterRef(self.outer_field),
+                self.org_path: org_id,
+                **(self.extra_filter or {}),
+            }
         )
+        if self._item_kind is not None:
+            viewable_items = entity_permissions.accessible(self._item_kind).values("pk")
+            rows = rows.filter(**{f"{self._item_path}__in": viewable_items})
+        return Exists(rows)
+
+    @property
+    def _item_path(self) -> str:
+        """ORM path from `model` to the row that owns it, the one `org_path` reads the org of."""
+        return self.org_path.removesuffix("__org_id")
+
+    @property
+    def _item_kind(self) -> EntityPermissionKind | None:
+        """The kind of that owning row, when it takes per-item rules."""
+        return kind_for_model(self.model._meta.get_field(self._item_path).related_model)
 
 
 # The two column shapes the sources fall into. Sources sharing a shape share
@@ -158,7 +182,9 @@ class UsageSource:
     name_field: str
     """ORM path to the display name."""
     rbac_resource_types: frozenset[str]
-    """RBAC resource types that grant READ visibility of this resource unconditionally."""
+    """RBAC resource types that grant READ visibility of this resource unconditionally.
+    A resource of a type that takes per-item rules (a flow, a tool) is always named:
+    how much of it is shown is decided per item, by whoever renders it."""
     node_type: str | None = None
     """A NODE_TYPE_* value for flow nodes; None for standalone resources."""
     code_field: str | None = None
@@ -248,16 +274,24 @@ class UsageSource:
             )
         )
 
-    def readability(self, *, readable_types: frozenset[str], org_id: int):
+    def readability(
+        self,
+        *,
+        readable_types: frozenset[str],
+        org_id: int,
+        entity_permissions: EntityPermissionResolver,
+    ):
         """READABLE_ALWAYS, READABLE_NEVER, or a Q deciding visibility row by row."""
-        if readable_types & self.rbac_resource_types:
+        if self.rbac_resource_types & (readable_types | PER_ENTITY_RESOURCE_TYPES):
             return READABLE_ALWAYS
-        granted = [path for path in self.conditional_paths if path.resource_type in readable_types]
+        granted = [
+            path for path in self.conditional_paths if path.grants(readable_types=readable_types)
+        ]
         if not granted:
             return READABLE_NEVER
-        condition = Q(granted[0].exists(org_id=org_id))
+        condition = Q(granted[0].exists(org_id=org_id, entity_permissions=entity_permissions))
         for path in granted[1:]:
-            condition |= Q(path.exists(org_id=org_id))
+            condition |= Q(path.exists(org_id=org_id, entity_permissions=entity_permissions))
         return condition
 
     def readable_scoped(self, *, org_id: int, secret_ids: set[int], readability):

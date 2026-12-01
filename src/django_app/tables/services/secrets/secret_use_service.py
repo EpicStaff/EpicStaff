@@ -1,8 +1,16 @@
+from collections.abc import Iterable
 from dataclasses import dataclass, field
+from functools import cached_property
 
+from rbac.access.effective import EffectivePermissions
+from rbac.access.entity_permissions.registry import kind_for_model
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.access.resolver import PermissionResolver
 from rbac.exceptions import OrgMembershipRequiredError
 from rbac.models.enums import Permission, ResourceType
+from rest_framework.exceptions import NotFound
+from rest_framework.relations import PrimaryKeyRelatedField
+from tables.models import Secret
 from tables.services.secrets.exceptions import SecretUseDeniedError
 from tables.services.secrets.linked_ids import linked_ids
 from tables.services.secrets.pinned_principal_rules import (
@@ -32,26 +40,120 @@ _CODE_DENIED = (
 )
 
 
+class _SecretPermissions:
+    """What one actor may do on each secret of its organization.
+
+    The secrets are read once, on first need, with the actor's actions on each: every
+    check of a request, or of a copy, is answered from that one read. A secret in the
+    recycle bin is among them, as the rows that link to it keep the link until it is
+    purged; a system secret never is.
+    """
+
+    def __init__(self, effective: EffectivePermissions, org_id: int):
+        self._effective = effective
+        self._entity_permissions = EntityPermissionResolver(effective, org_id)
+        self._kind = kind_for_model(Secret)
+
+    @cached_property
+    def _secrets(self) -> dict[int, Secret]:
+        # ponytail: reads every secret of the organization once per actor. Ask for the
+        # referenced ids and names only if an organization ever holds so many secrets
+        # that this read shows up.
+        rows = self._entity_permissions.with_actions(
+            self._kind, Secret.all_objects.only("name", "active")
+        )
+        return {secret.pk: secret for secret in rows}
+
+    @property
+    def holds_use_on_some_secret(self) -> bool:
+        """Whether the resource-type gate passes; it grants Use on no particular secret."""
+        return self._effective.can(ResourceType.SECRETS.value, Permission.USE)
+
+    @property
+    def may_name_absent_secrets(self) -> bool:
+        """Whether a header marker may carry a name that names no secret the actor may view.
+
+        Such a name is one no secret has, or one of a secret the actor cannot view; the
+        two are never told apart. A marker binds by name when a run starts, so it would
+        send a hidden secret, or one created later under that name. Only an actor that
+        holds Use on every secret by default, and whose role takes no rule on a single
+        secret, may write it, as before per-item rules existed.
+        """
+        return not self._effective.has_entity_rules and self._effective.can_by_default(
+            ResourceType.SECRETS.value, Permission.USE
+        )
+
+    def not_viewable(self, secret_ids: Iterable[int]) -> list[int]:
+        """Return the ids that are no secret the actor may view, in the order given."""
+        return [
+            secret_id for secret_id in secret_ids if not self._holds(secret_id, Permission.READ)
+        ]
+
+    def viewable_named(self, names: Iterable[str]) -> tuple[list[int], set[str]]:
+        """Split marker names into the secrets they name and the names that name none.
+
+        A name binds to the live secret of that name, so one in the recycle bin names
+        none; nor does a secret the actor cannot view.
+        """
+        ids_by_name = {
+            secret.name: secret_id
+            for secret_id, secret in self._secrets.items()
+            if secret.active and self._holds(secret_id, Permission.READ)
+        }
+        names = set(names)
+        return [ids_by_name[name] for name in sorted(names & set(ids_by_name))], names - set(
+            ids_by_name
+        )
+
+    def holds_use_on_each(self, secret_ids: Iterable[int]) -> bool:
+        return all(self._holds(secret_id, Permission.USE) for secret_id in secret_ids)
+
+    def assert_use(self, secret_ids: Iterable[int], *, unnamed: Exception) -> None:
+        """Require Use on every one of the secrets, which the actor may view.
+
+        Raises:
+            EntityPermissionDeniedError: Some lack Use; names them all.
+            unnamed: A secret lacking Use cannot be named to the actor: it is in the
+                recycle bin, or the actor's rules changed since they were read.
+        """
+        lacking = [
+            secret_id
+            for secret_id in dict.fromkeys(secret_ids)
+            if not self._holds(secret_id, Permission.USE)
+        ]
+        if not lacking:
+            return
+        try:
+            self._entity_permissions.assert_can(
+                self._kind, lacking, Permission.USE, not_found=NotFound()
+            )
+        except NotFound:
+            raise unnamed from None
+
+    def _holds(self, secret_id: int, action: Permission) -> bool:
+        secret = self._secrets.get(secret_id)
+        return secret is not None and self._entity_permissions.can(self._kind, secret, action)
+
+
 @dataclass(frozen=True)
 class SecretActor:
-    """Who is writing, and in which organization their secrets:USE is looked up."""
+    """Who is writing, and in which organization their actions on secrets are looked up."""
 
     user: object
     org_id: int | None
-    # Holds whether the actor has secrets:USE once it is resolved; None resolves it on
-    # every check. `actor_from_request` gives each request one actor with a memo, as
-    # rights do not change within a request, so a bulk save of many rows resolves once.
-    use_memo: list[bool] | None = field(default=None, compare=False, repr=False)
+    # Holds what the actor may do on the organization's secrets once it is resolved
+    # (None for an actor that may act on none). Rights do not change within a request,
+    # so a bulk save of many rows resolves once and reads the secrets once.
+    _permissions_memo: list = field(default_factory=list, init=False, compare=False, repr=False)
 
     @classmethod
     def for_user(cls, user, org_id: int | None) -> "SecretActor | None":
         """Return the actor for `user` writing in `org_id`, or None when there is no user.
 
         For writes made outside a request's own serializer checks (a copy, a version
-        restore). Memoizes secrets:USE, so the write resolves it once however many
-        rows it checks.
+        restore).
         """
-        return cls(user=user, org_id=org_id, use_memo=[]) if user is not None else None
+        return cls(user=user, org_id=org_id) if user is not None else None
 
     @property
     def principal(self):
@@ -70,49 +172,84 @@ def principal_of(actor: SecretActor | None):
 
 
 class SecretUseService:
-    """Decides whether a write needs secrets:USE, and denies it when the actor lacks it.
+    """Decides which secrets a write starts to use, and denies it when the actor lacks Use on one.
 
     Every check compares the persisted value with the value after the write, so a
-    resend of what is already stored needs no permission. A pinned-org principal is
-    held to more: every secret the row references after the write, changed or not,
-    must be one it may reference (`pinned_principal_rules`). Knows nothing about
-    requests or serializers: callers pass plain values and let SecretUseDeniedError
-    propagate to the exception handler, or render it in their own shape (bulk save).
+    resend of what is already stored needs nothing, even after the actor lost Use on,
+    or sight of, a secret the row references. Use is asked per secret: on each secret
+    the write starts to reference, and on each secret a row carries when the write
+    changes where it sends them or the code that reads them.
+
+    A secret the actor cannot view is never told apart from one that does not exist: a
+    new reference to it is refused in the words of the field for an id that does not
+    exist, any other use of it with the check's own message, which names no secret. A
+    secret the actor can view and lacks Use on is named in an
+    `EntityPermissionDeniedError`. An actor that may act on no secret of the
+    organization (no actor, no membership, no organization) is refused with the
+    check's own message.
+
+    A pinned-org principal is held to more: every secret the row references after the
+    write, changed or not, must be one it may reference (`pinned_principal_rules`).
+    Knows nothing about requests or serializers: callers pass plain values and let
+    SecretUseDeniedError propagate to the exception handler, or render it in their own
+    shape (bulk save).
     """
 
     def __init__(self, resolver=None):
         self._resolver = resolver or PermissionResolver()
 
-    def may_use(self, actor: SecretActor | None) -> bool:
-        """Return whether `actor` holds secrets:USE in its organization; no actor or no membership is False."""
-        if actor is None:
+    def may_use(self, actor: SecretActor | None, secrets=None) -> bool:
+        """Return whether `actor` holds Use on every one of `secrets`.
+
+        Without `secrets` it answers the resource-type gate alone: whether the actor
+        holds Use on some secret of its organization. No actor or no membership is False.
+
+        Args:
+            secrets: The secrets asked about, in any form `linked_ids` takes; binned
+                ones are judged by the rule they keep.
+        """
+        permissions = self._permissions_of(actor)
+        if permissions is None:
             return False
-        if actor.use_memo is None:
-            return self._resolve_use(actor)
-        if not actor.use_memo:
-            actor.use_memo.append(self._resolve_use(actor))
-        return actor.use_memo[0]
+        if secrets is None:
+            return permissions.holds_use_on_some_secret
+        return permissions.holds_use_on_each(linked_ids(secrets))
 
     def check_references(
         self, actor: SecretActor | None, *, field_path: tuple[str, ...], current, incoming
     ) -> None:
-        """Require USE when the set of linked secrets changes, including set to empty.
+        """Require Use on each secret `incoming` links to and `current` does not.
+
+        Keeping or removing a link needs nothing. Pass as `current` everything the row
+        links to now, in whichever of its fields: a secret moved from one field of the
+        row to another is not a new reference.
 
         Args:
             current: What the row links to now: None, a row, a pk, a related manager
                 (binned rows count) or an iterable of rows or pks.
-            incoming: What it will link to after the write, in any of the same forms.
+            incoming: What the field will link to after the write, in any of the same forms.
 
         Raises:
-            SecretUseDeniedError: The set changes and `actor` lacks secrets:USE, or
-                `actor` is a pinned-org principal and may not reference every secret
-                of `incoming`.
+            SecretUseDeniedError: A newly linked secret is not one `actor` may view
+                (worded like the field's own "does not exist"), or `actor` is a
+                pinned-org principal and may not reference every secret of `incoming`.
+            EntityPermissionDeniedError: `actor` may view every newly linked secret
+                and lacks Use on some.
         """
-        incoming_ids = linked_ids(incoming)
-        if linked_ids(current) != incoming_ids:
-            self._require_use(actor, field_path=field_path, message=_DENIED)
+        current_ids = linked_ids(current)
+        added_ids = [
+            secret_id for secret_id in _ids_in_order(incoming) if secret_id not in current_ids
+        ]
+        if added_ids:
+            self._require_use(
+                actor,
+                field_path=field_path,
+                message=_DENIED,
+                secret_ids=added_ids,
+                hidden_answers_as_missing=True,
+            )
         principal = principal_of(actor)
-        if principal is not None and not principal.may_reference_secrets(incoming_ids):
+        if principal is not None and not principal.may_reference_secrets(linked_ids(incoming)):
             raise SecretUseDeniedError(field_path=field_path, message=NOT_REFERENCEABLE)
 
     def check_markers(
@@ -123,24 +260,31 @@ class SecretUseService:
         current_headers,
         incoming_headers,
     ) -> None:
-        """Require USE when a header dict gains an `epicstaff_secret(<name>)` marker.
+        """Require Use on each secret a header dict starts to name in an `epicstaff_secret(<name>)` marker.
 
         A marker makes a run send that secret's sealed value, so adding one is a secret
-        reference. Keeping or removing markers is free, so a caller without USE can
-        still edit the rest of the resource.
+        reference. Keeping or removing markers is free, so a caller without Use can
+        still edit the rest of the resource. A new name that names no secret the actor
+        may view is refused, whether no secret has it or a hidden one does
+        (`_SecretPermissions.may_name_absent_secrets` says who may still write it).
 
         A pinned-org principal is also checked on every write, whatever it changes:
         every marker of `incoming_headers` must name a secret it may reference
         (`may_reference_marker_names`).
 
         Raises:
-            SecretUseDeniedError: A new marker name appears and `actor` lacks secrets:USE,
-                or `actor` is a pinned-org principal and a marker names a secret it may
+            SecretUseDeniedError: A new marker names no secret `actor` may view, or
+                `actor` is a pinned-org principal and a marker names a secret it may
                 not reference.
+            EntityPermissionDeniedError: `actor` may view every newly named secret and
+                lacks Use on some.
         """
         incoming_names = extract_secret_marker_names(incoming_headers)
-        if incoming_names - extract_secret_marker_names(current_headers):
-            self._require_use(actor, field_path=field_path, message=_DENIED)
+        added_names = incoming_names - extract_secret_marker_names(current_headers)
+        if added_names:
+            self._require_use(
+                actor, field_path=field_path, message=_DENIED, secret_marker_names=added_names
+            )
         principal = principal_of(actor)
         if principal is not None and not may_reference_marker_names(
             principal=principal, names=incoming_names
@@ -152,87 +296,146 @@ class SecretUseService:
         actor: SecretActor | None,
         *,
         field_path: tuple[str, ...],
-        carries_secret: bool,
+        secret_ids,
+        secret_marker_names=frozenset(),
         current,
         incoming,
     ) -> None:
-        """Require USE when a secret-bearing row changes where it sends requests.
+        """Require Use on each secret a row carries when it changes where it sends requests.
 
         Pointing a row that carries a secret at a host the caller picks sends that
         secret there, which is a use of it. A row that carries no secret may change
         its destination freely.
 
         Args:
-            carries_secret: Whether the row, after the write, carries a secret.
+            secret_ids: The secrets the row references after the write.
+            secret_marker_names: The names its header markers name after the write.
             current: The destination now: a value, or a tuple of values when the
                 destination is made of several fields. None and "" are the same.
             incoming: The destination after the write, in the same form.
 
         Raises:
-            SecretUseDeniedError: The destination changes, the row carries a secret
-                and `actor` lacks secrets:USE.
+            SecretUseDeniedError: The destination changes and the row carries a secret
+                `actor` may not view, or a marker of it names none `actor` may view.
+            EntityPermissionDeniedError: The destination changes, `actor` may view
+                every secret the row carries and lacks Use on some.
         """
-        if not carries_secret:
+        if not secret_ids and not secret_marker_names:
             return
         if _normalize_destination(current) == _normalize_destination(incoming):
             return
-        self._require_use(actor, field_path=field_path, message=_DESTINATION_DENIED)
+        self._require_use(
+            actor,
+            field_path=field_path,
+            message=_DESTINATION_DENIED,
+            secret_ids=sorted(secret_ids),
+            secret_marker_names=secret_marker_names,
+        )
 
     def check_code(
         self,
         actor: SecretActor | None,
         *,
         field_path: tuple[str, ...],
-        declares_secret: bool,
+        secret_ids,
         current,
         incoming,
-        secret_ids: frozenset | None = None,
     ) -> None:
-        """Require USE when code that reads secrets changes what it runs, or what it runs with.
+        """Require Use on each secret code declares when what it runs, or runs with, changes.
 
         The declared secrets are handed to the code at run time, so changing the code,
         its inputs or its environment is a use of them. Code that declares no secret
         after the write changes freely. A pinned-org principal must also be allowed to
-        reference every secret in `secret_ids`, when given.
+        reference every one of `secret_ids`.
 
         Args:
-            declares_secret: Whether the code declares a secret after the write.
+            secret_ids: The secrets the code declares after the write, binned ones included.
             current: The field's persisted value.
             incoming: Its value after the write.
 
         Raises:
-            SecretUseDeniedError: The value changes, the code declares a secret and
-                `actor` lacks secrets:USE, or is a pinned-org principal that may not
-                reference one of `secret_ids`.
+            SecretUseDeniedError: The value changes and the code declares a secret
+                `actor` may not view, or `actor` is a pinned-org principal that may
+                not reference one of `secret_ids`.
+            EntityPermissionDeniedError: The value changes, `actor` may view every
+                declared secret and lacks Use on some.
         """
-        if not declares_secret or current == incoming:
+        if not secret_ids or current == incoming:
             return
-        self._require_use(actor, field_path=field_path, message=_CODE_DENIED)
+        self._require_use(
+            actor, field_path=field_path, message=_CODE_DENIED, secret_ids=sorted(secret_ids)
+        )
         principal = principal_of(actor)
-        if (
-            secret_ids is not None
-            and principal is not None
-            and not principal.may_reference_secrets(secret_ids)
-        ):
+        if principal is not None and not principal.may_reference_secrets(frozenset(secret_ids)):
             raise SecretUseDeniedError(field_path=field_path, message=NOT_REFERENCEABLE)
 
-    def _resolve_use(self, actor: SecretActor) -> bool:
+    def _permissions_of(self, actor: SecretActor | None) -> _SecretPermissions | None:
+        """What `actor` may do on its organization's secrets; None when it may act on none."""
+        if actor is None:
+            return None
+        if not actor._permissions_memo:
+            actor._permissions_memo.append(self._resolve_permissions(actor))
+        return actor._permissions_memo[0]
+
+    def _resolve_permissions(self, actor: SecretActor) -> _SecretPermissions | None:
+        # Without an organization there is no secret to hold an action on.
+        if actor.org_id is None:
+            return None
         try:
             effective = self._resolver.resolve(user=actor.user, org_id=actor.org_id)
         except OrgMembershipRequiredError:
-            return False
-        return effective.can(ResourceType.SECRETS.value, Permission.USE)
+            return None
+        return _SecretPermissions(effective, actor.org_id)
 
     def _require_use(
-        self, actor: SecretActor | None, *, field_path: tuple[str, ...], message: str
+        self,
+        actor: SecretActor | None,
+        *,
+        field_path: tuple[str, ...],
+        message: str,
+        secret_ids: Iterable[int] = (),
+        secret_marker_names: Iterable[str] = (),
+        hidden_answers_as_missing: bool = False,
     ) -> None:
-        if actor is None:
-            logger.warning(
-                "SecretUseService denied '{}': no actor, so secrets:USE cannot be resolved.",
-                ".".join(field_path),
+        """Require Use on each of the secrets, given by id or named by a marker.
+
+        A secret the actor cannot view is decided first, so nothing is told about the
+        others then: it answers with `message`, or like an id that does not exist when
+        `hidden_answers_as_missing`.
+        """
+        refusal = SecretUseDeniedError(field_path=field_path, message=message)
+        permissions = self._permissions_of(actor)
+        if permissions is None:
+            if actor is None:
+                logger.warning(
+                    "SecretUseService denied '{}': no actor, so Use on secrets cannot be resolved.",
+                    ".".join(field_path),
+                )
+            raise refusal
+        secret_ids = list(secret_ids)
+        hidden_ids = permissions.not_viewable(secret_ids)
+        if hidden_ids and hidden_answers_as_missing:
+            raise SecretUseDeniedError(
+                field_path=field_path, message=_does_not_exist(hidden_ids[0])
             )
-        if not self.may_use(actor):
-            raise SecretUseDeniedError(field_path=field_path, message=message)
+        named_ids, absent_names = permissions.viewable_named(secret_marker_names)
+        if hidden_ids or (absent_names and not permissions.may_name_absent_secrets):
+            raise refusal
+        permissions.assert_use([*secret_ids, *named_ids], unnamed=refusal)
+
+
+def _ids_in_order(value) -> list:
+    """The pks `value` links to, each once: in the order a request listed them, else ascending."""
+    if isinstance(value, (list, tuple)):
+        return list(dict.fromkeys(getattr(item, "pk", item) for item in value))
+    return sorted(linked_ids(value))
+
+
+def _does_not_exist(secret_id: int) -> str:
+    """What a serializer's related field says of an id that does not exist."""
+    return PrimaryKeyRelatedField.default_error_messages["does_not_exist"].format(
+        pk_value=secret_id
+    )
 
 
 def _normalize_destination(value):
