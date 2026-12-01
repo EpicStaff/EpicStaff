@@ -1,12 +1,12 @@
-"""tables 0303 makes every existing trigger, live or binned, Online; it reverses."""
+"""tables 0306 makes every existing trigger, live or binned, Online; it reverses."""
 
 import pytest
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.utils import timezone
 
-BEFORE = [("tables", "0302_webhook_trigger_allowed_senders")]
-AFTER = [("tables", "0303_webhook_trigger_is_enabled")]
+BEFORE = [("tables", "0305_webhook_trigger_allowed_senders")]
+AFTER = [("tables", "0306_webhook_trigger_is_enabled")]
 
 
 def _migrate(targets):

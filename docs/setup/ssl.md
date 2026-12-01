@@ -100,14 +100,8 @@ and the assistant's answers never arrive.
   address can also change when the containers are recreated; a load balancer on the same Docker
   network as nginx connects from an address of its own instead.
 - **List nothing wider than the load balancer.** Any address you list can tell Django a
-  request came over HTTPS, and can name the sender of any webhook or voice call (next point).
-- **A listed proxy's `X-Forwarded-For` names the sender of webhooks and voice calls.** A webhook
-  trigger limited to a list of senders is checked against that address: nginx takes the rightmost
-  address in the header that is not itself in `NGINX_TRUSTED_PROXIES`. So the load balancer must
-  append the address it received each request from to `X-Forwarded-For`. One that passes a
-  client's `X-Forwarded-For` on unchanged lets that client name any sender, and so does a listed
-  Docker gateway address (see the first point): every client that reaches port 80 or 443 then
-  connects from it and can send the header itself.
+  request came over HTTPS, and, with `NGINX_REAL_IP_ENABLED=true`, choose the client address
+  nginx passes on, the sender of a webhook or voice call too ([next section](#real-client-addresses)).
 - **The load balancer must set `X-Forwarded-Proto` itself, to `http` or `https`, on every
   request and every listener it has.** Deleting the client's `X-Forwarded-Proto` is not enough.
   nginx accepts header names with underscores, and it reads `X_Forwarded_Proto` and
@@ -120,12 +114,45 @@ and the assistant's answers never arrive.
   on any other value, and its log (`docker logs epicstaff-nginx`) says why. It also refuses a
   `/0` range, which is every client, and a CIDR with host bits set, such as `192.0.2.5/24`.
   Write `192.0.2.5` for that one address, or `192.0.2.0/24` for the whole range.
-- **If you enable nginx's real-IP module** (`set_real_ip_from`, see
-  [plugins: behind another proxy](../plugins/operator/enable-plugins.md#behind-another-proxy-or-load-balancer)),
-  list the load balancer in `NGINX_TRUSTED_PROXIES` as well. nginx decides trust by the address
-  the connection comes from, not by the client address the module puts in its place.
 
-Recreate nginx after changing it (`restart` does not re-read `.env`):
+### Real client addresses
+
+Behind a load balancer, nginx sees the load balancer's address on every request. Django's
+throttles, the chat service's rate limits and the plugin hosts' public-path limits then count
+all visitors as one client, so one busy visitor can use up the limit for everyone. To fix it,
+set:
+
+```
+NGINX_REAL_IP_ENABLED=true
+```
+
+nginx then takes the client's address from `X-Forwarded-For` on requests that come from the
+addresses in `NGINX_TRUSTED_PROXIES`, and passes it on to every service. It uses the last
+address in the header.
+
+- **The load balancer must append the client's address to `X-Forwarded-For`** on every request.
+  A load balancer that passes the header on unchanged lets every client choose its own address.
+- **Set `DJANGO_NUM_PROXIES=1`.** nginx's own entry in `X-Forwarded-For` is then the client's
+  address.
+- **If you listed a Docker address** (such as the gateway `172.18.0.1`, see above), only the load
+  balancer may reach nginx's published ports: block everything else with a firewall. Otherwise
+  every client that reaches them directly comes from that Docker address too, and can choose
+  its own address in `X-Forwarded-For`. That gets it past Django's throttles, the chat limits,
+  the plugin hosts' public-path limits and a webhook trigger's list of senders.
+- nginx stops at startup if `NGINX_TRUSTED_PROXIES` is `none` (there is nothing to take
+  addresses from), and, with plugins on, if any entry overlaps `PLUGINS_NETWORK_SUBNET`.
+- Requests that nginx sees coming from any other address keep that address, whatever
+  `X-Forwarded-For` they send.
+- Trust for `X-Forwarded-Proto` still follows the address the connection comes from, not the
+  client address nginx takes from the header.
+- **Webhook triggers limited to a list of senders** are checked against the same address. With
+  the switch on and the load balancer listed, that is the real sender. With the switch off,
+  every webhook and voice call through the load balancer has the load balancer's address as its
+  sender, so such a trigger refuses them all (or, if its list holds that address, accepts them
+  all). Webhooks that come in through an ngrok tunnel are not affected: nginx always takes their
+  sender from the ngrok agent, whatever the switch.
+
+Recreate nginx after changing either variable (`restart` does not re-read `.env`):
 
 ```bash
 cd src
@@ -147,3 +174,14 @@ variable existed: it always sent its own scheme. An existing deployment therefor
 behaviour and needs no other change. If a load balancer that ends TLS sits in front of nginx,
 replace `none` with its addresses, as [described above](#behind-a-load-balancer), so Django is
 told the browser's `https`.
+
+`NGINX_REAL_IP_ENABLED` is new as well. `make env-update` adds it as `false`. Set it to `true`
+behind a load balancer, as [described above](#real-client-addresses). Two older pieces of advice
+change with it:
+
+- If you added your own file with `set_real_ip_from` under `/etc/nginx/conf.d/` (the earlier
+  plugin docs said to), delete it and use the switch. nginx does not check that file's entries
+  against `PLUGINS_NETWORK_SUBNET`, whether the switch is on or off.
+- If you set `DJANGO_NUM_PROXIES=2` (the earlier advice for a load balancer), set it back to `1`
+  when you turn the switch on. With `2`, a caller that reaches nginx directly can choose its own
+  throttle identity, also for the login throttles.

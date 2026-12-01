@@ -4,14 +4,17 @@
 # MediaStream WebSocket). Add a route here only when an outside service must call it through the
 # tunnel: everything in this file is published on every organization's tunnel URL.
 #
-# X-Real-IP is the sender (webhook-sender-address.snippet), never a header of the caller's: the
-# dash spelling is set here, the underscore ones are blanked.
+# X-Real-IP is the sender, $remote_addr, which the webhook service checks a trigger's allowed
+# senders against, and never a header of the caller's: the dash spelling is set here, the
+# underscore ones are blanked. On EpicStaff's server $remote_addr follows NGINX_REAL_IP_ENABLED like
+# every other route's (real-ip-true.snippet): the client's address behind a proxy in
+# NGINX_TRUSTED_PROXIES with it on, the proxy's with it off. On the tunnel listener it is the
+# address the ngrok agent puts in X-Forwarded-For, whatever the switch (default.conf.template).
 
 location ^~ /webhooks/ {
     proxy_pass http://webhook_server;
     include /etc/nginx/conf.d/strip-underscore-forwarding-headers.snippet;
     include /etc/nginx/conf.d/cookie-free-upstream.snippet;
-    include /etc/nginx/conf.d/webhook-sender-address.snippet;
     proxy_http_version 1.1;
     proxy_set_header Host $host;
     proxy_set_header X-Real-IP $remote_addr;
@@ -24,7 +27,6 @@ location ^~ /voice/ {
     proxy_pass http://realtime_server;
     include /etc/nginx/conf.d/strip-underscore-forwarding-headers.snippet;
     include /etc/nginx/conf.d/cookie-free-upstream.snippet;
-    include /etc/nginx/conf.d/webhook-sender-address.snippet;
     proxy_http_version 1.1;
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection $connection_upgrade;
@@ -41,7 +43,6 @@ location /voice/stream {
     proxy_pass http://realtime_server;
     include /etc/nginx/conf.d/strip-underscore-forwarding-headers.snippet;
     include /etc/nginx/conf.d/cookie-free-upstream.snippet;
-    include /etc/nginx/conf.d/webhook-sender-address.snippet;
     proxy_http_version 1.1;
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection $connection_upgrade;

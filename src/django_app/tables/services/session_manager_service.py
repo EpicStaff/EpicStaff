@@ -548,6 +548,7 @@ class SessionManagerService(metaclass=SingletonMeta):
                 "pre_python_code__venv",
                 "post_python_code__venv",
                 "default_llm_config__model__llm_provider",
+                "fallback_llm_config__model__llm_provider",
             )
             .prefetch_related(
                 "condition_groups",

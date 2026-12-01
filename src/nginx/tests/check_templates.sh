@@ -9,9 +9,11 @@
 #     each lab's nginx must set; and that the hooks refuse what they must: TLS on without a
 #     certificate, an NGINX_HSTS_ENABLED that is not a boolean, and an NGINX_TRUSTED_PROXIES that
 #     is not none or a list of IPv4 addresses and CIDRs, or that holds an empty entry, a /0 range
-#     or a CIDR with host bits set, a DJANGO_SGI_WORKERS or DJANGO_PORT that is not a whole
-#     number in range, and a DJANGO_MAX_KNOWLEDGE_ARCHIVE_SIZE that is not a byte size greater
-#     than 0, which the import-job routes' body cap is rendered from in bytes;
+#     or a CIDR with host bits set, an NGINX_REAL_IP_ENABLED that is not a boolean, or is true with
+#     nobody trusted or (plugins on) a trusted entry overlapping PLUGINS_NETWORK_SUBNET, a
+#     DJANGO_SGI_WORKERS or DJANGO_PORT that is not a whole number in range, and a
+#     DJANGO_MAX_KNOWLEDGE_ARCHIVE_SIZE that is not a byte size greater than 0, which the
+#     import-job routes' body cap is rendered from in bytes;
 #   - that Django's upstreams are least_conn (requests) and round-robin (websockets, the session
 #     event stream) over django_app's servers, DJANGO_SGI_WORKERS of them on their own ports
 #     from DJANGO_PORT + 1 up, none of which nginx ever marks failed (max_fails=0) or keeps an
@@ -19,7 +21,8 @@
 #   - that every X-Forwarded-Proto a template sets is $forwarded_proto, never the client's header,
 #     and never $scheme but on the plugin listeners, which no proxy is in front of; that every
 #     location that proxies and passes the client's headers on sends one, so none passes the
-#     client's own on; and that NGINX_TRUSTED_PROXIES renders the trusted entries, or none;
+#     client's own on; that NGINX_TRUSTED_PROXIES renders the trusted entries, or none; and that
+#     NGINX_REAL_IP_ENABLED renders one set_real_ip_from per trusted entry, or no real-IP directive;
 #   - every combination of CHAT_ENABLED, PLUGINS_ENABLED and NGINX_SSL_MODE, with throwaway
 #     self-signed certificates, and every pair of NGINX_SSL_MODE and NGINX_HSTS_ENABLED among
 #     them; with the plugins flag off nothing plugin-related may be rendered;
@@ -66,14 +69,18 @@
 #     on the plugins subnet (127.0.0.0/8 stands in for it) and which refuses it, the headers
 #     the internal API listener sends Django, and, with plugins off and on, the health server on
 #     127.0.0.1:8081 that the stack's healthcheck asks, next to the internal API listener on the
-#     container's other addresses; and the X-Forwarded-Proto every upstream is told: a trusted
-#     proxy's http or https (also with the real-IP module on), and otherwise nginx's own scheme,
-#     whatever the client claims;
-#   - a webhook's sender, the X-Real-IP of the tunnel routes: rendered, the real-IP lines sit in
-#     those routes and at the tunnel listener's server level only; live, the connection's address,
-#     or behind a proxy in NGINX_TRUSTED_PROXIES the rightmost untrusted X-Forwarded-For address,
-#     on the tunnel listener also behind webhook-network but never another network nginx is on nor
-#     the plugins network, and never a caller's own X-Real-IP;
+#     container's other addresses; the X-Forwarded-Proto every upstream is told: a trusted
+#     proxy's http or https (also with NGINX_REAL_IP_ENABLED on), and otherwise nginx's own scheme,
+#     whatever the client claims; and, with NGINX_REAL_IP_ENABLED on, that the client address is
+#     the last X-Forwarded-For entry from a trusted proxy only, and that an address in it never
+#     makes a caller one of the plugins network;
+#   - a webhook's sender, the X-Real-IP of the tunnel routes: rendered, the http level's real-IP
+#     lines follow NGINX_REAL_IP_ENABLED and the tunnel listener's server level has its own, which
+#     never inherit them; live, on EpicStaff's server the address every other route is told (the
+#     connection's, or with NGINX_REAL_IP_ENABLED on and from a proxy in NGINX_TRUSTED_PROXIES the
+#     last X-Forwarded-For entry), on the tunnel listener the rightmost X-Forwarded-For address
+#     outside webhook-network in both switch positions, never another network nginx is on nor the
+#     plugins network, and never a caller's own X-Real-IP;
 #   - webhook-network: in src/docker-compose.yaml, internal and joined by nginx and the webhook
 #     service only, nginx's name there (webhook-proxy) on no other network and the one the webhook
 #     service's NGROK_TARGET_HOST default, its WEBHOOK_TRUSTED_PROXY_HOST (src/docker-compose.yaml)
@@ -180,7 +187,7 @@ fail() {
 # (a check below fails when one is missing here), with this script's values.
 stack_environment=(
   NGINX_SERVER_NAME=epicstaff.test NGINX_SSL_MODE=off NGINX_HSTS_ENABLED=true NGINX_TRUSTED_PROXIES=none
-  DJANGO_HOST=django DJANGO_PORT=8000 DJANGO_SGI_WORKERS=1 FRONTEND_HOST=frontend FRONTEND_PORT=80
+  NGINX_REAL_IP_ENABLED=false DJANGO_HOST=django DJANGO_PORT=8000 DJANGO_SGI_WORKERS=1 FRONTEND_HOST=frontend FRONTEND_PORT=80
   REALTIME_HOST=realtime REALTIME_PORT=8050 WEBHOOK_HOST=webhook WEBHOOK_PORT=8009
   AUDITOR_HOST=auditor AUDITOR_PORT=8010 CHAT_ENABLED=false CHAT_UPSTREAM_URL=http://chat:8200
   PLUGINS_ENABLED=false PLUGINS_DEV_MODE=false "PLUGINS_HOST_TEMPLATE={id}.plugins.epicstaff.test"
@@ -1337,37 +1344,39 @@ trusted_proxy_geo_entries() {
     inside && /^\}/ { exit }
     inside && NF { sub(/^[[:space:]]+/, ""); print }'
 }
-# The real-IP module (webhook-sender-address.snippet, and the tunnel listener's server level) names
-# a webhook's sender: it may act in the tunnel routes' locations alone, so $remote_addr keeps its
-# meaning in the rest of EpicStaff's server and in every other server. Prints every real-IP
-# directive of the last rendered configuration, sorted: "<server> <location, or server> <directive>",
-# <server> being main (EpicStaff's), tunnel (the tunnel listener) or server-<n> for any other.
+# The real-IP module: the http level's lines follow NGINX_REAL_IP_ENABLED (real-ip-true.snippet)
+# and so reach every server, the tunnel routes of EpicStaff's own too, but the tunnel listener: its
+# server level declares lines of its own (webhook-network, for the ngrok agent), whatever the
+# switch, and so never inherits the http level's list. No location declares any. Prints every
+# real-IP directive of the last rendered configuration, sorted: "http <directive>" outside any
+# server, otherwise "<server> <location, or server> <directive>", <server> being main
+# (EpicStaff's), tunnel (the tunnel listener) or server-<n> for any other.
 real_ip_directives() {
   flatten_configuration "$work_dir/out" > "$work_dir/flat"
   awk -F '\t' -v listen="listen $tunnel_port" '
     NR == FNR { if ($3 == listen) tunnel = $1; next }
     $3 ~ /^(set_real_ip_from|real_ip_header|real_ip_recursive) / {
+      if ($1 == 0) { print "http " $3; next }
       server = ($1 == 1 ? "main" : ($1 == tunnel ? "tunnel" : "server-" $1))
       print server " " ($2 == "" ? "server" : $2) " " $3
     }' "$work_dir/flat" "$work_dir/flat" | LC_ALL=C sort
 }
-# $@ = the NGINX_TRUSTED_PROXIES entries; prints what real_ip_directives must print for them, with
-# no network to trust on the tunnel listener (the containers here have none).
+# $@ = the addresses NGINX_REAL_IP_ENABLED=true takes client addresses from (none: the switch is
+# off); prints what real_ip_directives must print for them. The tunnel listener has no network to
+# trust (the containers here have none), so it keeps only unix:, which no TCP connection matches.
 expected_real_ip_directives() {
-  local server location address
+  local address
   {
-    for server in main tunnel; do
-      for location in "^~ /webhooks/" "^~ /voice/" "/voice/stream"; do
-        for address in "$@"; do echo "$server $location set_real_ip_from $address"; done
-        echo "$server $location real_ip_header X-Forwarded-For"
-        echo "$server $location real_ip_recursive on"
-      done
-    done
+    if [ $# -gt 0 ]; then
+      for address in "$@"; do echo "http set_real_ip_from $address"; done
+      echo "http real_ip_header X-Forwarded-For"
+    fi
+    echo "tunnel server set_real_ip_from unix:"
     echo "tunnel server real_ip_header X-Forwarded-For"
     echo "tunnel server real_ip_recursive on"
   } | LC_ALL=C sort
 }
-# $1 = description; the rest = the NGINX_TRUSTED_PROXIES entries. Checks the last rendered
+# $1 = description; the rest = as for expected_real_ip_directives. Checks the last rendered
 # configuration.
 expect_real_ip_directives() {
   local description=$1 found expected
@@ -1388,8 +1397,7 @@ if expect_valid "NGINX_TRUSTED_PROXIES with a list is accepted" PLUGINS_ENABLED=
   else
     fail "NGINX_TRUSTED_PROXIES with a list renders the geo block [$geo_entries]"
   fi
-  expect_real_ip_directives "NGINX_TRUSTED_PROXIES with a list: X-Forwarded-For names the sender only in the tunnel routes, only from its entries (and on the tunnel listener from its networks)" \
-    192.0.2.10 198.51.100.0/24 10.235.1.0/24
+  expect_real_ip_directives "NGINX_TRUSTED_PROXIES with a list, NGINX_REAL_IP_ENABLED=false: no X-Forwarded-For is believed anywhere, the tunnel routes of EpicStaff's server included; the tunnel listener keeps its own lines"
 fi
 if expect_valid "NGINX_TRUSTED_PROXIES=None is accepted" "NGINX_TRUSTED_PROXIES= None "; then
   geo_entries=$(trusted_proxy_geo_entries | paste -sd '|' -)
@@ -1398,9 +1406,10 @@ if expect_valid "NGINX_TRUSTED_PROXIES=None is accepted" "NGINX_TRUSTED_PROXIES=
   else
     fail "NGINX_TRUSTED_PROXIES=None renders the geo block [$geo_entries]"
   fi
-  expect_real_ip_directives "NGINX_TRUSTED_PROXIES=None: no set_real_ip_from in EpicStaff's server, so X-Forwarded-For names no sender there"
+  expect_real_ip_directives "NGINX_TRUSTED_PROXIES=None: no X-Forwarded-For is believed in EpicStaff's server, so it names no sender there"
   # This container has no network, so $tunnel_alias does not resolve: the tunnel listener fails
-  # closed (no set_real_ip_from, checked just above), listens on every address, and says so.
+  # closed (no set_real_ip_from but unix:, checked just above), listens on every address, and says
+  # so.
   if grep -qF "WARNING: the webhook tunnel listener (8083) trusts no X-Forwarded-For: the name $tunnel_alias does not resolve." "$work_dir/err" \
     && has_directive "listen $tunnel_port;"; then
     pass "without webhook-network, the tunnel listener trusts no X-Forwarded-For, listens on every address, and a start-up warning says so"
@@ -1448,6 +1457,49 @@ if expect_valid "NGINX_TRUSTED_PROXIES with /32, /31, /30, /24 and /1 ranges fro
     fail "those ranges render the geo block [$geo_entries]"
   fi
 fi
+
+# NGINX_REAL_IP_ENABLED (18-check-trusted-proxies.envsh): on, one set_real_ip_from per entry of
+# NGINX_TRUSTED_PROXIES at http level and X-Forwarded-For as the header, not recursive; off, no
+# real-IP directive at http level, whatever is trusted. Either way the tunnel listener keeps its
+# own lines and no location declares any (expect_real_ip_directives).
+for trusted_proxies in none "192.0.2.10, 198.51.100.0/24"; do
+  if expect_valid "NGINX_REAL_IP_ENABLED=false NGINX_TRUSTED_PROXIES=$(printf '%q' "$trusted_proxies") is accepted" \
+    PLUGINS_ENABLED=true "NGINX_TRUSTED_PROXIES=$trusted_proxies"; then
+    expect_real_ip_directives "NGINX_REAL_IP_ENABLED=false NGINX_TRUSTED_PROXIES=$(printf '%q' "$trusted_proxies") renders no real-IP directive but the tunnel listener's"
+  fi
+done
+if expect_valid "NGINX_REAL_IP_ENABLED=Yes with a list is accepted" NGINX_REAL_IP_ENABLED=Yes PLUGINS_ENABLED=true \
+  "NGINX_TRUSTED_PROXIES= 192.0.2.10 ,198.51.100.0/24, 10.235.1.0/24"; then
+  expect_real_ip_directives "NGINX_REAL_IP_ENABLED=Yes takes client addresses from X-Forwarded-For of exactly the trusted entries, in every server but the tunnel listener, which keeps its own" \
+    192.0.2.10 198.51.100.0/24 10.235.1.0/24
+  geo_entries=$(trusted_proxy_geo_entries | paste -sd '|' -)
+  if [ "$geo_entries" = "default 0;|192.0.2.10 1;|198.51.100.0/24 1;|10.235.1.0/24 1;" ]; then
+    pass "NGINX_REAL_IP_ENABLED=Yes leaves the trusted proxies' geo block as it is"
+  else
+    fail "NGINX_REAL_IP_ENABLED=Yes renders the geo block [$geo_entries]"
+  fi
+fi
+expect_refused "NGINX_REAL_IP_ENABLED=maybe is refused" "NGINX_REAL_IP_ENABLED='maybe' is not a boolean" \
+  NGINX_REAL_IP_ENABLED=maybe "NGINX_TRUSTED_PROXIES=192.0.2.10"
+expect_refused "an unset NGINX_REAL_IP_ENABLED is refused" "environment variable NGINX_REAL_IP_ENABLED is not set" \
+  unset:NGINX_REAL_IP_ENABLED
+expect_refused "NGINX_REAL_IP_ENABLED=true with NGINX_TRUSTED_PROXIES=none is refused" \
+  "NGINX_REAL_IP_ENABLED is true, but NGINX_TRUSTED_PROXIES is none" \
+  NGINX_REAL_IP_ENABLED=true NGINX_TRUSTED_PROXIES=None
+# With plugins on, an entry that overlaps the plugins subnet (10.235.0.0/24 here) either way, as
+# the subnet itself, inside it or holding it, is refused, naming the entry; the ranges just outside
+# it are accepted. With plugins off nothing runs on that network, so it is not checked.
+for trusted_proxies in 10.235.0.0/24 10.235.0.5 10.235.0.255 10.235.0.128/25 10.235.0.0/16 10.0.0.0/8 \
+  "192.0.2.10, 10.235.0.7"; do
+  expect_refused "NGINX_REAL_IP_ENABLED=true NGINX_TRUSTED_PROXIES=$(printf '%q' "$trusted_proxies") is refused: it overlaps PLUGINS_NETWORK_SUBNET" \
+    "NGINX_TRUSTED_PROXIES holds '${trusted_proxies##* }', which overlaps PLUGINS_NETWORK_SUBNET (10.235.0.0/24)" \
+    NGINX_REAL_IP_ENABLED=true PLUGINS_ENABLED=true "NGINX_TRUSTED_PROXIES=$trusted_proxies"
+done
+expect_valid "NGINX_REAL_IP_ENABLED=true with the ranges next to PLUGINS_NETWORK_SUBNET is accepted" \
+  NGINX_REAL_IP_ENABLED=true PLUGINS_ENABLED=true \
+  "NGINX_TRUSTED_PROXIES=10.234.255.255, 10.235.1.0, 10.234.255.0/24, 10.235.1.0/24, 10.236.0.0/16" || true
+expect_valid "NGINX_REAL_IP_ENABLED=true with plugins off does not check PLUGINS_NETWORK_SUBNET" \
+  NGINX_REAL_IP_ENABLED=true PLUGINS_ENABLED=false "NGINX_TRUSTED_PROXIES=10.0.0.0/8" || true
 
 # DJANGO_SGI_WORKERS (19-render-django-upstream.envsh): django_app runs single-worker servers, each
 # on its own port from DJANGO_PORT + 1 up (DJANGO_PORT is the one they share for direct callers).
@@ -1636,7 +1688,7 @@ for chat_enabled in false true; do for ssl_mode in off on; do
       pass "PLUGINS_ENABLED=true $flags keeps no open_file_cache, so the maintenance flag counts at once"
     fi
     expect_directives "PLUGINS_ENABLED=true $flags refuses the plugins subnet on 80/443" \
-      'geo $plugin_network_caller {' \
+      'geo $realip_remote_addr $plugin_network_caller {' \
       '10.235.0.0/24  1;' \
       'if ($plugin_network_caller) {'
     if [ "$(directives | grep -cF 'if ($plugin_network_caller) {')" = 3 ]; then
@@ -2719,7 +2771,7 @@ for plugins_enabled in false true; do
   # "<path> <port of the upstream it must reach> <django: cookies both ways, or - for none>"
   for target in "/ 8001 -" "/plugins/weather 8001 -" "/chat 8001 -" "/chat/api/x 8200 -" \
     "/webhooks/x 8009 -" "/voice/x 8050 -" "/voice/stream 8050 -" "/realtime/x 8050 -" \
-    "/auditor/api/x 8010 -" "/api/x/ 8000 django" "/admin/ 8000 django" "/ws/x 8000 django" \
+    "/auditor/api/x 8010 -" "/api/x/ 8000 django" "/admin/ 8000 django" "/rapidoc/ 8000 django" "/ws/x 8000 django" \
     "/api/storage/upload/stream 8000 django" "/api/run-session/subscribe/1/ 8000 django" \
     "/api/graphs/import-jobs/ 8000 django" "/api/source-collections/import-jobs/ 8000 django" \
     "/api/agent-definitions/import-jobs/ 8000 django" \
@@ -2754,7 +2806,7 @@ for plugins_enabled in false true; do
   wrong=""
   for target in "/webhooks/x 8009" "/voice/x 8050" "/voice/token/stream 8050" "/voice/stream 8050" \
     "/webhooks 301 /webhooks/" "/voice 301 /voice/" \
-    "/ 404" "/api/x/ 404" "/admin/ 404" "/ht/ 404" "/swagger/ 404" \
+    "/ 404" "/api/x/ 404" "/admin/ 404" "/ht/ 404" "/swagger/ 404" "/rapidoc/ 404" \
     "/media/x 404" "/media/avatars/x 404" "/static/x 404" "/ws/x 404" "/realtime/x 404" \
     "/auditor/api/x 404" "/chat 404" "/chat/api/x 404" "/plugins/weather 404" \
     "/api/storage/upload/stream 404" "/api/run-session/subscribe/1/ 404" \
@@ -2795,18 +2847,21 @@ for plugins_enabled in false true; do
 done
 
 # X-Forwarded-Proto, live, with chat and plugins on: every upstream is a stub on 127.0.0.1 that
-# answers with the X-Forwarded-Proto and X-Real-IP it received, asked from inside the container,
-# so from 127.0.0.1:
-#   - NGINX_TRUSTED_PROXIES=127.0.0.0/8, as for a load balancer in front of nginx, with the real-IP
-#     module on for it as docs/plugins/operator/enable-plugins.md describes: every upstream is told
-#     the proxy's http or https, and nginx's own scheme when it says nothing or anything else. The
-#     real-IP module makes $remote_addr the client's (203.0.113.9); trust follows the connection.
+# answers with the X-Forwarded-Proto, X-Real-IP and X-Forwarded-For it received, asked from inside
+# the container, so from 127.0.0.1:
+#   - NGINX_TRUSTED_PROXIES=127.0.0.0/8 with NGINX_REAL_IP_ENABLED=true, as for a load balancer in
+#     front of nginx: every upstream is told the proxy's http or https, and nginx's own scheme when
+#     it says nothing or anything else. The real-IP module makes $remote_addr the client's
+#     (203.0.113.9, the last X-Forwarded-For entry); trust follows the connection.
 #   - NGINX_TRUSTED_PROXIES=192.0.2.10, a load balancer at another address: a client that reaches
-#     nginx directly is told http, whatever it claims.
+#     nginx directly is told http, whatever it claims, and keeps its own address with
+#     NGINX_REAL_IP_ENABLED=true, whatever X-Forwarded-For it sends.
 #   - NGINX_TRUSTED_PROXIES=none with TLS on in nginx, as on a direct install: https, whatever the
 #     client claims.
 cat > "$work_dir/stub-forwarded.conf" << 'STUB'
+log_format stub_forwarded '$request_uri real-ip=[$http_x_real_ip]';
 server {
+    access_log /tmp/stub-forwarded.log stub_forwarded;
     listen 127.0.0.1:8000;
     listen 127.0.0.1:8001;
     listen 127.0.0.1:8009;
@@ -2814,13 +2869,9 @@ server {
     listen 127.0.0.1:8050;
     listen 127.0.0.1:8200;
     default_type text/plain;
-    return 200 "proto=[$http_x_forwarded_proto] real-ip=[$http_x_real_ip]";
+    return 200 "proto=[$http_x_forwarded_proto] real-ip=[$http_x_real_ip] xff=[$http_x_forwarded_for]";
 }
 STUB
-cat > "$work_dir/real-ip.conf" << 'CONF'
-set_real_ip_from 127.0.0.0/8;
-real_ip_header X-Forwarded-For;
-CONF
 # "<host> <path>": a location of each upstream on EpicStaff's server, and the plugin hosts' platform
 # config (proxied to Django). The plugin hosts' /api/ and the internal listener are in the gateway lab.
 forwarded_proto_targets=("epicstaff.test /" "epicstaff.test /chat" "epicstaff.test /chat/api/x"
@@ -2861,8 +2912,8 @@ expect_forwarded_proto() {
     fail "$1:$wrong"
   fi
 }
-# $1 = how the container differs; the rest = set_docker_arguments overrides, then -- and extra
-# docker run arguments. Starts it as live_container and waits for its stub.
+# The arguments = set_docker_arguments overrides, then optionally -- and extra docker run arguments.
+# Starts the container as live_container and waits for its stub.
 start_forwarded_proto_container() {
   local overrides=() extra=()
   while [ $# -gt 0 ] && [ "$1" != -- ]; do overrides+=("$1"); shift; done
@@ -2884,13 +2935,54 @@ stop_forwarded_proto_container() {
   live_container=""
 }
 
-start_forwarded_proto_container NGINX_TRUSTED_PROXIES=127.0.0.0/8 -- \
-  -v "$work_dir/real-ip.conf:/etc/nginx/conf.d/zz-real-ip.conf:ro"
-real_ip=$(live curl -s -H "Host: epicstaff.test" -H "X-Forwarded-For: 203.0.113.9" http://127.0.0.1/api/x/ || true)
-if [ "$real_ip" = "proto=[http] real-ip=[203.0.113.9]" ]; then
-  pass "live, with the real-IP module on for the trusted proxy: \$remote_addr is the client's"
+# $1 = description, $2 = the X-Forwarded-For the caller sends, $3 = the X-Real-IP and
+# X-Forwarded-For Django and the chat service must be told. Uses the running container.
+expect_client_address() {
+  local path answer wrong=""
+  for path in /api/x/ /chat/api/x; do
+    answer=$(live curl -s -H "Host: epicstaff.test" -H "X-Forwarded-For: $2" "http://127.0.0.1$path" || true)
+    [ "${answer#* }" = "$3" ] || wrong="$wrong [$path: $answer]"
+  done
+  if [ -z "$wrong" ]; then
+    pass "$1"
+  else
+    fail "$1:$wrong"
+  fi
+}
+# $1 = description, $2 = the X-Real-IP the plugin gateway check must be told, for a request to a
+# plugin host's /api/ with X-Forwarded-For: 203.0.113.9. The check is an auth_request subrequest
+# whose answer the client never sees, so the stub's log shows what it received.
+expect_gateway_check_address() {
+  local logged
+  live sh -c ': > /tmp/stub-forwarded.log'
+  live curl -s -o /dev/null -H "Host: alpha.plugins.epicstaff.test" -H "X-Forwarded-For: 203.0.113.9" \
+    http://127.0.0.1/api/x || true
+  logged=$(live grep -F /api/plugin-gateway/check/ /tmp/stub-forwarded.log || true)
+  if [ "$logged" = "/api/plugin-gateway/check/ real-ip=[$2]" ]; then
+    pass "$1"
+  else
+    fail "$1: the stub logged [$logged]"
+  fi
+}
+
+start_forwarded_proto_container NGINX_TRUSTED_PROXIES=127.0.0.0/8 NGINX_REAL_IP_ENABLED=true
+expect_client_address "live, NGINX_REAL_IP_ENABLED=true, from a trusted proxy: \$remote_addr is the client's, the last entry of X-Forwarded-For" \
+  203.0.113.9 "real-ip=[203.0.113.9] xff=[203.0.113.9, 203.0.113.9]"
+expect_client_address "live, NGINX_REAL_IP_ENABLED=true, from a trusted proxy that appends to a client's X-Forwarded-For: the client's own entry is ignored" \
+  "198.51.100.7, 203.0.113.9" "real-ip=[203.0.113.9] xff=[198.51.100.7, 203.0.113.9, 203.0.113.9]"
+expect_gateway_check_address "live, NGINX_REAL_IP_ENABLED=true, from a trusted proxy: the plugin gateway check is told the client's address" \
+  203.0.113.9
+# Membership of the plugins network (10.235.0.0/24 here) follows the connection, not an address in
+# X-Forwarded-For: EpicStaff's server still serves the caller, and the internal API listener still
+# refuses it.
+main_status=$(live curl -s -o /dev/null -w '%{http_code}' -H "Host: epicstaff.test" \
+  -H "X-Forwarded-For: 10.235.0.5" http://127.0.0.1/api/x/ || true)
+internal_status=$(live curl -s -o /dev/null -w '%{http_code}' -H "X-Forwarded-For: 10.235.0.5" \
+  http://127.0.0.2:8081/api/x/ || true)
+if [ "$main_status" = 200 ] && [ "$internal_status" = 403 ]; then
+  pass "live, NGINX_REAL_IP_ENABLED=true: a trusted proxy's X-Forwarded-For with a plugins-network address does not make the caller a plugin"
 else
-  fail "live, the real-IP module is not in effect, so the next checks prove nothing: $real_ip"
+  fail "live, NGINX_REAL_IP_ENABLED=true: with a plugins-network address in X-Forwarded-For, EpicStaff's server answered $main_status (not 200) and the internal API listener $internal_status (not 403)"
 fi
 expect_forwarded_proto "live, from a trusted proxy that says https: every upstream is told https" http https https
 expect_forwarded_proto "live, from a trusted proxy that says http: every upstream is told http" http http http
@@ -2909,9 +3001,13 @@ expect_forwarded_proto "live, from a trusted proxy that says two values: every u
   http "https, http" http
 stop_forwarded_proto_container
 
-start_forwarded_proto_container NGINX_TRUSTED_PROXIES=192.0.2.10
+start_forwarded_proto_container NGINX_TRUSTED_PROXIES=192.0.2.10 NGINX_REAL_IP_ENABLED=true
 expect_forwarded_proto "live, a client that is not the trusted proxy and claims https: every upstream is told http" \
   http https http
+expect_client_address "live, NGINX_REAL_IP_ENABLED=true, a client that is not the trusted proxy: its X-Forwarded-For is ignored" \
+  203.0.113.9 "real-ip=[127.0.0.1] xff=[203.0.113.9, 127.0.0.1]"
+expect_gateway_check_address "live, NGINX_REAL_IP_ENABLED=true, a client that is not the trusted proxy: the plugin gateway check is told its own address" \
+  127.0.0.1
 stop_forwarded_proto_container
 
 start_forwarded_proto_container NGINX_TRUSTED_PROXIES=none NGINX_SSL_MODE=on
@@ -2944,11 +3040,12 @@ stop_forwarded_proto_container
 
 # A webhook's sender, live: the X-Real-IP that /webhooks/, /voice/ and /voice/stream send their
 # upstream (the stub answers with it), which the webhook service checks a trigger's allowed senders
-# against. The sender is the connection's own address, unless the connection comes from a trusted
-# proxy: then it is the rightmost address of X-Forwarded-For that is not itself trusted. On
-# EpicStaff's server the trusted proxies are NGINX_TRUSTED_PROXIES, and only in those routes; on
-# the tunnel listener they are also webhook-network (the ngrok agent's, in the webhook container),
-# but never another network nginx is on, nor the plugins network. A caller's own X-Real-IP, in any
+# against. On EpicStaff's server it is the address every other route is told: the connection's,
+# or, with NGINX_REAL_IP_ENABLED on and the connection from a proxy in NGINX_TRUSTED_PROXIES, the
+# last address of its X-Forwarded-For. On the tunnel listener it is the rightmost X-Forwarded-For
+# address outside webhook-network (the ngrok agent's, in the webhook container) when the connection
+# comes from there, and the connection's otherwise, in both switch positions: never another network
+# nginx is on, nor NGINX_TRUSTED_PROXIES, nor the plugins network. A caller's own X-Real-IP, in any
 # spelling, never reaches the upstream.
 # $1 = address, $2 = port, $3 = path, the rest = curl arguments. Prints the X-Real-IP the stub
 # received, or "status <code>" when the request did not reach it (000: no connection). Asks from
@@ -2962,7 +3059,7 @@ sender_seen() {
   case "$answer" in
     *"real-ip=["*"] status=200")
       answer=${answer#*real-ip=[}
-      echo "${answer%]*}"
+      echo "${answer%%]*}"
       ;;
     *) echo "status ${answer##*status=}" ;;
   esac
@@ -2998,20 +3095,59 @@ expect_senders "live, NGINX_TRUSTED_PROXIES=none: EpicStaff's server names the c
   "127.0.0.1|$tunnel_port|127.0.0.1|1.2.3.4|X-Real-IP: 203.0.113.66"
 stop_forwarded_proto_container
 
-start_forwarded_proto_container "NGINX_TRUSTED_PROXIES=127.0.0.0/8, 192.0.2.10"
-expect_senders "live, from a proxy in NGINX_TRUSTED_PROXIES: EpicStaff's server names the rightmost X-Forwarded-For address that is not a trusted proxy as a webhook's sender, never the caller's X-Real-IP" \
+# $1 = description, $2 = the X-Real-IP Django must be told for a request with X-Forwarded-For:
+# 203.0.113.7: the webhook routes' sender must follow the same rule. Uses the running container.
+expect_django_address() {
+  local answer
+  answer=$(live curl -s -H "Host: epicstaff.test" -H "X-Forwarded-For: 203.0.113.7" http://127.0.0.1/api/x/ || true)
+  answer=${answer#*real-ip=[}
+  answer=${answer%%]*}
+  if [ "$answer" = "$2" ]; then
+    pass "$1"
+  else
+    fail "$1: /api/x/ was told [$answer], not [$2]"
+  fi
+}
+
+# A proxy in NGINX_TRUSTED_PROXIES (127.0.0.0/8: the caller here), with the switch off: its
+# X-Forwarded-For is believed nowhere, so the sender is the proxy's own address. The tunnel
+# listener (on every address here: the container has no webhook-network) ignores it too.
+start_forwarded_proto_container "NGINX_TRUSTED_PROXIES=127.0.0.0/8, 192.0.2.10" NGINX_REAL_IP_ENABLED=false
+expect_senders "live, NGINX_REAL_IP_ENABLED=false, from a proxy in NGINX_TRUSTED_PROXIES: EpicStaff's server names the proxy as a webhook's sender, whatever X-Forwarded-For or X-Real-IP it sends" \
+  "127.0.0.1|80|127.0.0.1|203.0.113.7|" "127.0.0.1|80|127.0.0.1|198.51.100.1, 203.0.113.7|" \
+  "127.0.0.1|80|127.0.0.1|-|" "127.0.0.1|80|127.0.0.1|203.0.113.7|X-Real-IP: 203.0.113.66" \
+  "127.0.0.1|80|127.0.0.1|203.0.113.7|X_Real_IP: 203.0.113.66"
+expect_django_address "live, NGINX_REAL_IP_ENABLED=false, from a proxy in NGINX_TRUSTED_PROXIES: Django's routes are told the proxy's address, as the webhook routes are" \
+  127.0.0.1
+expect_senders "live, NGINX_REAL_IP_ENABLED=false: the tunnel listener does not believe NGINX_TRUSTED_PROXIES either" \
+  "127.0.0.1|$tunnel_port|127.0.0.1|203.0.113.7|X-Real-IP: 203.0.113.66"
+stop_forwarded_proto_container
+
+# The same proxy with the switch on: the sender is the last address of its X-Forwarded-For (not
+# recursive, so a listed address there is taken as it is), never the caller's X-Real-IP. The tunnel
+# listener still does not believe NGINX_TRUSTED_PROXIES: its own real-IP lines replace the http
+# level's.
+start_forwarded_proto_container "NGINX_TRUSTED_PROXIES=127.0.0.0/8, 192.0.2.10" NGINX_REAL_IP_ENABLED=true
+expect_senders "live, NGINX_REAL_IP_ENABLED=true, from a proxy in NGINX_TRUSTED_PROXIES: EpicStaff's server names the last X-Forwarded-For address as a webhook's sender, never the caller's X-Real-IP" \
   "127.0.0.1|80|203.0.113.7|203.0.113.7|" "127.0.0.1|80|203.0.113.7|198.51.100.1, 203.0.113.7|" \
-  "127.0.0.1|80|203.0.113.7|203.0.113.7, 192.0.2.10|" "127.0.0.1|80|127.0.0.1|-|" \
+  "127.0.0.1|80|192.0.2.10|203.0.113.7, 192.0.2.10|" "127.0.0.1|80|127.0.0.1|-|" \
   "127.0.0.1|80|203.0.113.7|203.0.113.7|X-Real-IP: 203.0.113.66" \
   "127.0.0.1|80|203.0.113.7|203.0.113.7|X_Real_IP: 203.0.113.66"
-# Every other route of EpicStaff's server still tells its upstream the connection's address.
-real_ip=$(live curl -s -H "Host: epicstaff.test" -H "X-Forwarded-For: 203.0.113.7" http://127.0.0.1/api/x/ || true)
-if [ "$real_ip" = "proto=[http] real-ip=[127.0.0.1]" ]; then
-  pass "live, from a proxy in NGINX_TRUSTED_PROXIES: Django's routes are still told the connection's address"
-else
-  fail "live, from a proxy in NGINX_TRUSTED_PROXIES: the real-IP lines reach beyond the tunnel routes, /api/x/ got: $real_ip"
-fi
+expect_django_address "live, NGINX_REAL_IP_ENABLED=true, from a proxy in NGINX_TRUSTED_PROXIES: Django's routes are told the client's address, as the webhook routes are" \
+  203.0.113.7
+expect_senders "live, NGINX_REAL_IP_ENABLED=true: the tunnel listener does not inherit NGINX_TRUSTED_PROXIES, so the proxy is its own sender there" \
+  "127.0.0.1|$tunnel_port|127.0.0.1|203.0.113.7|X-Real-IP: 203.0.113.66"
 stop_forwarded_proto_container
+
+# A caller that is not in NGINX_TRUSTED_PROXIES is its own sender in both switch positions,
+# whatever X-Forwarded-For or X-Real-IP it sends.
+for real_ip_enabled in false true; do
+  start_forwarded_proto_container NGINX_TRUSTED_PROXIES=192.0.2.10 NGINX_REAL_IP_ENABLED=$real_ip_enabled
+  expect_senders "live, NGINX_REAL_IP_ENABLED=$real_ip_enabled, a caller that is not in NGINX_TRUSTED_PROXIES: its X-Forwarded-For is ignored, it is its own sender" \
+    "127.0.0.1|80|127.0.0.1|203.0.113.7|" "127.0.0.1|80|127.0.0.1|203.0.113.7|X-Real-IP: 203.0.113.66" \
+    "127.0.0.1|$tunnel_port|127.0.0.1|203.0.113.7|"
+  stop_forwarded_proto_container
+done
 
 # The tunnel listener's trust needs networks: nginx joins two internal ones of its own (no way out),
 # one standing in for webhook-network, where it is named $tunnel_alias as in the stack, and one for
@@ -3069,10 +3205,11 @@ other_address=$(cat "$work_dir/other-address")
 expect_tunnel_start_up "live, nginx named $tunnel_alias on the tunnel network starts without a tunnel listener warning" -
 live nginx -T > "$work_dir/out" 2> /dev/null || true
 if has_directive "listen $tunnel_address:$tunnel_port;" && has_directive "set_real_ip_from $tunnel_network_subnet;" \
-  && [ "$(directives | grep -c 'set_real_ip_from')" -eq 1 ] && ! has_directive "listen $tunnel_port;"; then
-  pass "live, the tunnel listener listens on nginx's address on the tunnel network alone ($tunnel_address) and trusts that network alone ($tunnel_network_subnet)"
+  && [ "$(directives | grep -c 'set_real_ip_from')" -eq 2 ] && has_directive "set_real_ip_from unix:;" \
+  && ! has_directive "listen $tunnel_port;"; then
+  pass "live, the tunnel listener listens on nginx's address on the tunnel network alone ($tunnel_address) and trusts that network alone ($tunnel_network_subnet, and unix:, which no TCP connection matches)"
 else
-  fail "live, the tunnel listener's listen and set_real_ip_from lines: [$(directives | grep -E "listen [0-9.:]*$tunnel_port;|set_real_ip_from" | paste -sd ';' -)], not listen $tunnel_address:$tunnel_port and set_real_ip_from $tunnel_network_subnet alone"
+  fail "live, the tunnel listener's listen and set_real_ip_from lines: [$(directives | grep -E "listen [0-9.:]*$tunnel_port;|set_real_ip_from" | paste -sd ';' -)], not listen $tunnel_address:$tunnel_port and set_real_ip_from $tunnel_network_subnet and unix: alone"
 fi
 sender_client=$tunnel_client
 expect_senders "live, from the tunnel network (the ngrok agent's): the tunnel listener names the rightmost X-Forwarded-For address outside it as a webhook's sender, and the connection's own without one" \
@@ -3092,6 +3229,37 @@ expect_senders "live, from another network nginx is on: EpicStaff's server names
 sender_client=""
 expect_senders "live, the tunnel listener is out of reach on loopback too" \
   "127.0.0.1|$tunnel_port|status 000|203.0.113.7|"
+stop_forwarded_proto_container
+
+# NGINX_REAL_IP_ENABLED=true with the other network listed as the load balancer: EpicStaff's server
+# believes that network's X-Forwarded-For, the tunnel listener still the tunnel network's alone.
+other_network_subnet=$(docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' "$other_network")
+start_tunnel_network_container named "NGINX_TRUSTED_PROXIES=$other_network_subnet" NGINX_REAL_IP_ENABLED=true
+tunnel_address=$(cat "$work_dir/tunnel-address")
+other_address=$(cat "$work_dir/other-address")
+sender_client=$tunnel_client
+expect_senders "live, NGINX_REAL_IP_ENABLED=true: the tunnel listener still names the rightmost X-Forwarded-For address outside the tunnel network as a webhook's sender" \
+  "$tunnel_address|$tunnel_port|203.0.113.7|198.51.100.1, 203.0.113.7|" \
+  "$tunnel_address|$tunnel_port|$tunnel_client_address|-|X-Real-IP: 203.0.113.66"
+expect_senders "live, NGINX_REAL_IP_ENABLED=true: EpicStaff's server does not believe the tunnel network, which is not listed" \
+  "$tunnel_address|80|$tunnel_client_address|203.0.113.7|"
+sender_client=$other_client
+expect_senders "live, NGINX_REAL_IP_ENABLED=true, from the listed network: EpicStaff's server names the last X-Forwarded-For address, the tunnel listener stays out of reach" \
+  "$other_address|80|203.0.113.7|198.51.100.1, 203.0.113.7|" \
+  "$other_address|$tunnel_port|status 000|203.0.113.7|"
+sender_client=""
+stop_forwarded_proto_container
+
+# Without the name the listener listens on every address, the listed network's too: it must still
+# trust nobody there, not inherit NGINX_TRUSTED_PROXIES.
+start_tunnel_network_container unnamed "NGINX_TRUSTED_PROXIES=$other_network_subnet" NGINX_REAL_IP_ENABLED=true
+other_address=$(cat "$work_dir/other-address")
+sender_client=$other_client
+expect_senders "live, NGINX_REAL_IP_ENABLED=true, nginx not named $tunnel_alias: the tunnel listener does not inherit NGINX_TRUSTED_PROXIES, its caller from the listed network is its own sender" \
+  "$other_address|$tunnel_port|$other_client_address|203.0.113.7|"
+expect_senders "live, NGINX_REAL_IP_ENABLED=true, nginx not named $tunnel_alias: EpicStaff's server believes the listed network" \
+  "$other_address|80|203.0.113.7|203.0.113.7|"
+sender_client=""
 stop_forwarded_proto_container
 
 # Without the name, nothing tells nginx which network is the ngrok agent's: it fails closed.

@@ -36,9 +36,9 @@ Endpoints:
 
 Public route: `@router.post("/webhooks/{custom_path:path}")` (`webhook_routes.handle_webhook`). A trigger's URL is `<base>/webhooks/<public_id>/<path>`, so two organizations can use the same `path`.
 
-- **Public id** (`WebhookTrigger.public_id`): a random UUID per trigger, written in URLs as 32 hex characters with no dashes (`public_id.hex`; the webhook service accepts any case). Generated when the trigger is created (migration `tables/0301` gave every trigger that existed then, live or in the recycle bin, its own) and fixed for its life: a rename, a provider switch and a trip through the recycle bin keep it, and neither the API nor an import can set it -- every URL handed to a sender holds it. An imported trigger is a new trigger and gets a new id, so its URL differs from the source's. The id is public, not a secret: it names the trigger, and the trigger's auth (below) authenticates the sender. The API returns it read-only, in the same hex form.
+- **Public id** (`WebhookTrigger.public_id`): a random UUID per trigger, written in URLs as 32 hex characters with no dashes (`public_id.hex`; the webhook service accepts any case). Generated when the trigger is created (migration `tables/0304` gave every trigger that existed then, live or in the recycle bin, its own) and fixed for its life: a rename, a provider switch and a trip through the recycle bin keep it, and neither the API nor an import can set it -- every URL handed to a sender holds it. An imported trigger is a new trigger and gets a new id, so its URL differs from the source's. The id is public, not a secret: it names the trigger, and the trigger's auth (below) authenticates the sender. The API returns it read-only, in the same hex form.
 - **`path`** (`WebhookTrigger.path`): unique among the live triggers of its organization, and never contains `/` (`webhook_path_validator`), so the two URL forms below cannot be confused. It is a routing key chosen by the user, not a numeric trigger or node id.
-- **Legacy route** (`WebhookTrigger.legacy_path_route`): triggers that existed before URLs carried the trigger's id also answer on the old one-segment URL `<base>/webhooks/<path>`, so senders configured with it keep working. Migration `tables/0301` set the flag on every trigger that existed then, live or in the recycle bin; a new trigger never gets it, the API cannot set it, and once cleared it is never set again. At most one live trigger per path has it (constraint `unique_live_legacy_webhook_path`). It ends when:
+- **Legacy route** (`WebhookTrigger.legacy_path_route`): triggers that existed before URLs carried the trigger's id also answer on the old one-segment URL `<base>/webhooks/<path>`, so senders configured with it keep working. Migration `tables/0304` set the flag on every trigger that existed then, live or in the recycle bin; a new trigger never gets it, the API cannot set it, and once cleared it is never set again. At most one live trigger per path has it (constraint `unique_live_legacy_webhook_path`). It ends when:
   - the user calls `POST /api/webhook-triggers/{id}/stop-legacy-url/` (see the endpoint below);
   - the trigger's `path` is renamed (the old URL named the old path);
   - the trigger is restored from the recycle bin while another live trigger answers on the same old URL, or the restore had to rename its path (`restore_hooks.end_old_url_unless_still_its_own`).
@@ -233,7 +233,7 @@ Online / Offline (`is_enabled`)
 `WebhookTrigger.is_enabled` comes from `EnabledToggleFields`, the same mixin as
 `RealtimeChannel`'s switch: `objects` keeps offline triggers (so the trigger list and every
 CRUD endpoint still show them), `enabled_objects` leaves out offline and binned ones.
-Migration `tables/0303` added it with default `true`, so every existing trigger, live or in
+Migration `tables/0306` added it with default `true`, so every existing trigger, live or in
 the recycle bin, is Online.
 
 What Offline does:
@@ -410,9 +410,12 @@ the registry swaps the new values into the running entry and never restarts an n
 tunnel for them.
 
 **Where the sender address comes from.** Outside requests reach the service only through
-nginx, which sends the client's address in `X-Real-IP` (`webhook-sender-address.snippet.template`;
-on the tunnel listener the client is the address the ngrok agent puts in
-`X-Forwarded-For`, since the agent itself runs in the webhook container). For a `list`
+nginx, which sends its `$remote_addr` in `X-Real-IP` (`tunnel-routes.snippet.template`) and
+never passes a caller's own `X-Real-IP` on. On EpicStaff's server that address follows
+`NGINX_REAL_IP_ENABLED` like every other route's: the connection's address, or, with the switch
+on and the connection from a proxy in `NGINX_TRUSTED_PROXIES`, the last address of its
+`X-Forwarded-For`. On the tunnel listener it is the address the ngrok agent puts in
+`X-Forwarded-For` (the agent itself runs in the webhook container), whatever the switch. For a `list`
 trigger the service first requires that the request's TCP peer is nginx, i.e. one of the
 addresses `WEBHOOK_TRUSTED_PROXY_HOST` resolves to (`TrustedProxyResolver` in
 `app/services/sender_check.py`), and only then judges the sender named in `X-Real-IP`. A
@@ -434,9 +437,10 @@ own proxy's host name; the service does not start without it.
 **Limits -- what the check can and cannot tell.**
 
 - The check uses the address nginx reports. Behind a load balancer or reverse proxy it is
-  only correct when that proxy is listed in `NGINX_TRUSTED_PROXIES` and adds the client
-  address to `X-Forwarded-For`; otherwise every sender looks like that proxy, and a list
-  refuses everyone (or, if the proxy's address is listed, accepts everyone).
+  only correct with `NGINX_REAL_IP_ENABLED=true`, that proxy listed in `NGINX_TRUSTED_PROXIES`,
+  and the proxy appending the client address to `X-Forwarded-For`
+  (`docs/setup/ssl.md`, "Real client addresses"); otherwise every sender looks like that
+  proxy, and a list refuses everyone (or, if the proxy's address is listed, accepts everyone).
 - Where Docker relays a published port through its own proxy (Docker Desktop, rootless
   Docker or Podman, IPv6 clients on an IPv4 bridge), every outside client reaches nginx
   from the Docker gateway address, so a list cannot tell them apart: it refuses them all

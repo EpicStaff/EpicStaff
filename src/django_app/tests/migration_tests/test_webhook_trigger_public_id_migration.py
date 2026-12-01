@@ -1,4 +1,4 @@
-"""tables 0301 gives every existing trigger its own public id and keeps its old webhook URL.
+"""tables 0304 gives every existing trigger its own public id and keeps its old webhook URL.
 It reverses, unless two organizations hold a live trigger on one path."""
 
 import pytest
@@ -7,8 +7,8 @@ from django.db.migrations.exceptions import IrreversibleError
 from django.db.migrations.executor import MigrationExecutor
 from django.utils import timezone
 
-BEFORE = [("tables", "0300_direct_webhook_config")]
-AFTER = [("tables", "0301_webhook_trigger_public_id")]
+BEFORE = [("tables", "0303_direct_webhook_config")]
+AFTER = [("tables", "0304_webhook_trigger_public_id")]
 
 
 def _migrate(targets):

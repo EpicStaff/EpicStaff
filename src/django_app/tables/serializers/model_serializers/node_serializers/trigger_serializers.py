@@ -3,6 +3,7 @@ from datetime import UTC
 from rbac.authorship import AuthorStampingSerializerMixin, LastEditFieldsSerializerMixin
 from rbac.scoping.fields import OrgScopedPrimaryKeyRelatedField
 from rest_framework import serializers
+from src.shared.schedule.trigger_builder import max_every_for_unit
 from tables.constants.telegram_constants import TelegramRegistrationBlockerCode
 from tables.models.graph_models import (
     Graph,
@@ -250,8 +251,23 @@ class TelegramWebhookInfoSerializer(serializers.Serializer):
     )
 
 
+_MAX_EVERY_BY_UNIT = {
+    unit: max_every_for_unit(unit) for unit in ScheduleTriggerNode.TimeUnit.values
+}
+
+
 class _ScheduleIntervalInputSerializer(serializers.Serializer):
-    every = serializers.IntegerField(required=False, allow_null=True, min_value=1)
+    every = serializers.IntegerField(
+        required=False,
+        allow_null=True,
+        min_value=1,
+        # The per-unit limit is enforced by ScheduleTriggerValidator; this is the
+        # widest of them, so the OpenAPI schema is bounded too.
+        max_value=max(_MAX_EVERY_BY_UNIT.values()),
+        help_text="Largest value per unit: "
+        + ", ".join(f"{unit} {limit}" for unit, limit in _MAX_EVERY_BY_UNIT.items())
+        + ".",
+    )
     unit = serializers.ChoiceField(
         choices=ScheduleTriggerNode.TimeUnit.choices,
         required=False,
@@ -329,7 +345,7 @@ class ScheduleTriggerNodeSerializer(
 
     def validate(self, attrs):
         state = ScheduleTriggerValidator.compose_state(self.instance, attrs, self.initial_data)
-        ScheduleTriggerValidator().validate(state)
+        ScheduleTriggerValidator().validate(state, self.instance)
         return attrs
 
     def to_representation(self, instance):

@@ -160,9 +160,9 @@ What the list can and cannot do:
 
 - The sender is the address EpicStaff's web server (nginx) sees. If EpicStaff runs behind
   a load balancer or reverse proxy, the check is only correct when the administrator
-  lists that proxy in `NGINX_TRUSTED_PROXIES` and the proxy adds the client's address to
-  `X-Forwarded-For`. Otherwise every sender looks like the proxy, and a list refuses
-  everyone.
+  sets `NGINX_REAL_IP_ENABLED=true`, lists that proxy in `NGINX_TRUSTED_PROXIES`, and the
+  proxy adds the client's address to `X-Forwarded-For`. Otherwise every sender looks like
+  the proxy, and a list refuses everyone.
 - Where Docker passes outside requests on through its own proxy (Docker Desktop, rootless
   Docker or Podman, or IPv6 clients when Docker's network is IPv4 only), every outside
   sender arrives from the same Docker gateway address. A list then cannot tell them

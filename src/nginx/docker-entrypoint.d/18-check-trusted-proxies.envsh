@@ -1,12 +1,44 @@
 # Sourced by the nginx image's /docker-entrypoint.sh before 20-envsubst-on-templates.sh. Turns
 # NGINX_TRUSTED_PROXIES into NGINX_TRUSTED_PROXY_GEO_ENTRIES, the entries of default.conf.template's
 # geo block: the proxies whose X-Forwarded-Proto nginx passes on, such as a load balancer that ends
-# TLS in front of nginx, and into NGINX_TRUSTED_PROXY_REAL_IP_ENTRIES, the same proxies as the
-# set_real_ip_from lines of webhook-sender-address.snippet: whose X-Forwarded-For names a webhook's
-# sender. `none` (any case) trusts nobody. Otherwise it is a comma-separated list of
+# TLS in front of nginx. `none` (any case) trusts nobody. Otherwise it is a comma-separated list of
 # IPv4 addresses and CIDRs. The entries are rendered into the configuration, so anything else stops
 # the container (exit 64) instead of breaking or widening it, and so do a /0 range (every client)
 # and a CIDR with host bits set (192.0.2.5/24 trusts all of 192.0.2.0/24, likely not what was meant).
+#
+# Also normalizes NGINX_REAL_IP_ENABLED to `true` or `false`, which names the included
+# real-ip-${NGINX_REAL_IP_ENABLED}.snippet, and renders NGINX_REAL_IP_FROM_ENTRIES, one
+# set_real_ip_from per entry. With it on, nginx takes the client's address from X-Forwarded-For of
+# the same proxies, on every route; that includes the sender of a webhook, which a trigger's allowed
+# senders are checked against. With it off, a request through them has the proxy's address. It
+# stops the container when there is no proxy to trust, and, with plugins on, when an entry overlaps
+# PLUGINS_NETWORK_SUBNET: a plugin backend could then send any address. The webhook tunnel
+# listener's own trust (below) does not depend on it.
+# >>> env_bool
+# Strict boolean environment flag, accepting exactly the values Env.bool accepts
+# (src/shared/envtools.py). Copied verbatim into every script that needs it;
+# .github/scripts/check_env_conventions.py fails CI if the copies or the values drift.
+# Usage: if env_bool NAME [DEFAULT]; then ...; fi
+# Returns 0 for true and 1 for false. DEFAULT applies only when NAME is unset.
+# An unset NAME without DEFAULT, or any other value, exits the script with 64.
+env_bool() {
+  eval "env_bool_is_set=\${$1+set}"
+  if [ -n "$env_bool_is_set" ]; then
+    eval "env_bool_value=\${$1}"
+  elif [ $# -ge 2 ]; then
+    env_bool_value=$2
+  else
+    echo "ERROR: environment variable $1 is not set." >&2
+    exit 64
+  fi
+  case "$(printf '%s' "$env_bool_value" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | tr '[:upper:]' '[:lower:]')" in
+    1|on|t|true|y|yes) return 0 ;;
+    0|f|false|n|no|off) return 1 ;;
+  esac
+  echo "ERROR: environment variable $1='$env_bool_value' is not a boolean. Use one of 1, on, t, true, y, yes for true or 0, f, false, n, no, off for false (case-insensitive)." >&2
+  exit 64
+}
+# <<< env_bool
 
 if [ -z "${NGINX_TRUSTED_PROXIES+set}" ]; then
   echo "ERROR: environment variable NGINX_TRUSTED_PROXIES is not set." >&2
@@ -25,12 +57,25 @@ trusted_proxy_number() {
   echo "$trusted_proxy_value"
 }
 
+real_ip_enabled=
+if env_bool NGINX_REAL_IP_ENABLED; then
+  real_ip_enabled=1
+fi
+# Already checked by 16-normalize-plugins-enabled.envsh with plugins on, and not read with them off:
+# then nothing runs on the plugins network.
+real_ip_plugins_subnet=
+if [ -n "$real_ip_enabled" ] && env_bool PLUGINS_ENABLED; then
+  real_ip_plugins_subnet=$PLUGINS_NETWORK_SUBNET
+  real_ip_plugins_prefix=${real_ip_plugins_subnet#*/}
+  real_ip_plugins_number=$(trusted_proxy_number "${real_ip_plugins_subnet%/*}")
+fi
+
 trusted_proxy_octet='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
 trusted_proxy_address_pattern="^($trusted_proxy_octet\.){3}$trusted_proxy_octet(/(3[0-2]|[12]?[0-9]))?\$"
 trusted_proxy_usage="Set it to none, or to the addresses nginx sees your load balancer connect from, comma-separated IPv4 addresses or CIDRs such as 192.0.2.10 or 192.0.2.0/28 (see docs/setup/ssl.md)."
 trusted_proxies=$(printf '%s' "$NGINX_TRUSTED_PROXIES" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
 NGINX_TRUSTED_PROXY_GEO_ENTRIES=
-NGINX_TRUSTED_PROXY_REAL_IP_ENTRIES=
+NGINX_REAL_IP_FROM_ENTRIES=
 case "$trusted_proxies" in
   [Nn][Oo][Nn][Ee]) ;;
   *)
@@ -55,16 +100,17 @@ case "$trusted_proxies" in
         echo "ERROR: NGINX_TRUSTED_PROXIES='$NGINX_TRUSTED_PROXIES' holds '$trusted_proxy_entry', which is not an IPv4 address or CIDR. $trusted_proxy_usage" >&2
         exit 64
       fi
+      trusted_proxy_address=${trusted_proxy_entry%/*}
+      trusted_proxy_address_number=$(trusted_proxy_number "$trusted_proxy_address")
+      trusted_proxy_prefix=32
       case "$trusted_proxy_entry" in
         */*)
           trusted_proxy_prefix=${trusted_proxy_entry#*/}
           if [ "$trusted_proxy_prefix" -eq 0 ]; then
-            echo "ERROR: NGINX_TRUSTED_PROXIES holds '$trusted_proxy_entry', which is every address: any client could then claim https and name any webhook sender. List only your load balancer's own addresses, or set none." >&2
+            echo "ERROR: NGINX_TRUSTED_PROXIES holds '$trusted_proxy_entry', which is every address: any client could then claim https and, with NGINX_REAL_IP_ENABLED on, choose its own address, also as a webhook's sender. List only your load balancer's own addresses, or set none." >&2
             exit 64
           fi
           trusted_proxy_host_mask=$(((1 << (32 - trusted_proxy_prefix)) - 1))
-          trusted_proxy_address=${trusted_proxy_entry%/*}
-          trusted_proxy_address_number=$(trusted_proxy_number "$trusted_proxy_address")
           if [ $((trusted_proxy_address_number & trusted_proxy_host_mask)) -ne 0 ]; then
             trusted_proxy_network=$((trusted_proxy_address_number & ~trusted_proxy_host_mask))
             trusted_proxy_network=$((trusted_proxy_network >> 24 & 255)).$((trusted_proxy_network >> 16 & 255)).$((trusted_proxy_network >> 8 & 255)).$((trusted_proxy_network & 255))
@@ -73,14 +119,36 @@ case "$trusted_proxies" in
           fi
           ;;
       esac
+      # Two ranges overlap when they agree on the bits of the shorter prefix: either one then holds
+      # the other.
+      if [ -n "$real_ip_plugins_subnet" ]; then
+        real_ip_shared_prefix=$trusted_proxy_prefix
+        if [ "$real_ip_plugins_prefix" -lt "$real_ip_shared_prefix" ]; then
+          real_ip_shared_prefix=$real_ip_plugins_prefix
+        fi
+        if [ $((trusted_proxy_address_number >> (32 - real_ip_shared_prefix))) -eq $((real_ip_plugins_number >> (32 - real_ip_shared_prefix))) ]; then
+          echo "ERROR: NGINX_REAL_IP_ENABLED is true, but NGINX_TRUSTED_PROXIES holds '$trusted_proxy_entry', which overlaps PLUGINS_NETWORK_SUBNET ($real_ip_plugins_subnet): a plugin backend could then send nginx any client address in X-Forwarded-For. List only your load balancer's own addresses." >&2
+          exit 64
+        fi
+      fi
       NGINX_TRUSTED_PROXY_GEO_ENTRIES="$NGINX_TRUSTED_PROXY_GEO_ENTRIES    $trusted_proxy_entry 1;
 "
-      NGINX_TRUSTED_PROXY_REAL_IP_ENTRIES="${NGINX_TRUSTED_PROXY_REAL_IP_ENTRIES}set_real_ip_from $trusted_proxy_entry;
+      NGINX_REAL_IP_FROM_ENTRIES="${NGINX_REAL_IP_FROM_ENTRIES}set_real_ip_from $trusted_proxy_entry;
 "
     done
     ;;
 esac
-export NGINX_TRUSTED_PROXY_GEO_ENTRIES NGINX_TRUSTED_PROXY_REAL_IP_ENTRIES
+export NGINX_TRUSTED_PROXY_GEO_ENTRIES NGINX_REAL_IP_FROM_ENTRIES
+
+if [ -n "$real_ip_enabled" ]; then
+  if [ -z "$NGINX_REAL_IP_FROM_ENTRIES" ]; then
+    echo "ERROR: NGINX_REAL_IP_ENABLED is true, but NGINX_TRUSTED_PROXIES is none: there is no load balancer to take client addresses from. List its addresses in NGINX_TRUSTED_PROXIES, or set NGINX_REAL_IP_ENABLED=false (see docs/setup/ssl.md)." >&2
+    exit 64
+  fi
+  export NGINX_REAL_IP_ENABLED=true
+else
+  export NGINX_REAL_IP_ENABLED=false
+fi
 
 # NGINX_TUNNEL_LISTEN_ADDRESS and NGINX_TUNNEL_REAL_IP_ENTRIES: where the webhook tunnel listener
 # (8083) listens, and its set_real_ip_from line. The ngrok agent runs in the webhook container and
@@ -92,14 +160,15 @@ export NGINX_TRUSTED_PROXY_GEO_ENTRIES NGINX_TRUSTED_PROXY_REAL_IP_ENTRIES
 # (checked against the container's own addresses), and the kernel's route without a gateway that
 # holds that address gives the network (Destination and Mask are in the host's byte order,
 # little-endian on every Docker host). The listener then listens on that address alone, so no other
-# network reaches it, and trusts that network alone. Should any of this fail, it fails closed: the
+# network reaches it, and trusts that network alone, whatever NGINX_REAL_IP_ENABLED: the listener
+# declares real-IP directives of its own (default.conf.template), so it never inherits
+# NGINX_TRUSTED_PROXIES from real-ip-true.snippet. Should any of this fail, it fails closed: the
 # listener trusts nobody, listens on every address like EpicStaff's own server (which serves these
 # routes to every network anyway), and a warning says so; every tunnel request then has the webhook
 # container's address as its sender, which a trigger limited to a list of senders refuses. The
-# plugins network is never trusted: a plugin backend must neither name a sender nor pass the
-# listener's refusal of that network with a made-up address. With plugins off its subnet is never
-# checked (16-normalize-plugins-enabled.envsh) and nothing runs on it; a value that is not a CIDR
-# then rules nothing out.
+# plugins network is never trusted: a plugin backend must not name a sender. With plugins off its
+# subnet is never checked (16-normalize-plugins-enabled.envsh) and nothing runs on it; a value that
+# is not a CIDR then rules nothing out.
 trusted_proxy_tunnel_name=webhook-proxy
 trusted_proxy_tunnel_warning="WARNING: the webhook tunnel listener (8083) trusts no X-Forwarded-For"
 trusted_proxy_tunnel_consequence="Every request through an ngrok tunnel then has the webhook container's address as its sender, so a webhook trigger limited to a list of senders refuses it. nginx and the webhook service must share webhook-network, where nginx alone is named $trusted_proxy_tunnel_name (src/docker-compose.yaml)."
@@ -168,10 +237,12 @@ else
 fi
 export NGINX_TUNNEL_LISTEN_ADDRESS NGINX_TUNNEL_REAL_IP_ENTRIES
 
-# This file is sourced into the entrypoint's shell: leave nothing behind but the exports.
+# This file is sourced into the entrypoint's shell: leave nothing behind but the exports and
+# env_bool, which every hook that uses it defines again.
 unset -f trusted_proxy_number
 unset trusted_proxy_octets trusted_proxy_value trusted_proxy_octet trusted_proxy_address_pattern \
   trusted_proxy_usage trusted_proxies trusted_proxy_rest trusted_proxy_entry trusted_proxy_prefix \
   trusted_proxy_host_mask trusted_proxy_address trusted_proxy_address_number trusted_proxy_network \
   trusted_proxy_plugins_subnet trusted_proxy_tunnel_name trusted_proxy_tunnel_warning \
-  trusted_proxy_tunnel_consequence trusted_proxy_tunnel_subnet
+  trusted_proxy_tunnel_consequence trusted_proxy_tunnel_subnet real_ip_enabled \
+  real_ip_plugins_subnet real_ip_plugins_prefix real_ip_plugins_number real_ip_shared_prefix

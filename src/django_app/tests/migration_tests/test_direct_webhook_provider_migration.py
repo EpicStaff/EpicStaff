@@ -1,4 +1,4 @@
-"""tables 0300 turns the localhost webhook provider into the direct provider, and back."""
+"""tables 0303 turns the localhost webhook provider into the direct provider, and back."""
 
 import uuid
 
@@ -7,8 +7,8 @@ from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.utils import timezone
 
-BEFORE = [("tables", "0299_alter_secret_name")]
-AFTER = [("tables", "0300_direct_webhook_config")]
+BEFORE = [("tables", "0302_classificationdecisiontablenode_fallback_llm_config")]
+AFTER = [("tables", "0303_direct_webhook_config")]
 
 
 def _migrate(targets):

@@ -1,12 +1,12 @@
-"""tables 0302 gives every existing trigger, live or binned, `any` and no entries; it reverses."""
+"""tables 0305 gives every existing trigger, live or binned, `any` and no entries; it reverses."""
 
 import pytest
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.utils import timezone
 
-BEFORE = [("tables", "0301_webhook_trigger_public_id")]
-AFTER = [("tables", "0302_webhook_trigger_allowed_senders")]
+BEFORE = [("tables", "0304_webhook_trigger_public_id")]
+AFTER = [("tables", "0305_webhook_trigger_allowed_senders")]
 
 
 def _migrate(targets):

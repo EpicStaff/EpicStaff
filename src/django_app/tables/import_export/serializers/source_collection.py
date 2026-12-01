@@ -12,6 +12,9 @@ from tables.models.knowledge_models import (
     SourceCollection,
 )
 
+# The largest value a PositiveIntegerField column holds in PostgreSQL.
+_POSITIVE_INTEGER_COLUMN_MAX = 2_147_483_647
+
 
 def document_member(document_id: int) -> str:
     return f"knowledge/documents/{document_id}"
@@ -65,6 +68,34 @@ class NaiveRagDocumentConfigExportSerializer(serializers.ModelSerializer):
         if config.status == NaiveRagDocumentConfig.NaiveRagDocumentStatus.COMPLETED:
             return naive_chunks_member(config.naive_rag_id, config.naive_rag_document_id)
         return None
+
+
+class IndexedChunkingSettingsImportSerializer(serializers.Serializer):
+    """The `indexed_*` settings of an imported document config whose chunks travelled.
+
+    Checked for shape only: they record how the chunks were made, not a setting to apply.
+    A size names a past indexing run, so the strategy and overlap must come with it.
+    """
+
+    indexed_chunk_strategy = serializers.ChoiceField(
+        choices=NaiveRagDocumentConfig.ChunkStrategy.choices, allow_null=True
+    )
+    indexed_chunk_size = serializers.IntegerField(
+        min_value=1, max_value=_POSITIVE_INTEGER_COLUMN_MAX, allow_null=True
+    )
+    indexed_chunk_overlap = serializers.IntegerField(
+        min_value=0, max_value=_POSITIVE_INTEGER_COLUMN_MAX, allow_null=True
+    )
+    indexed_additional_params = serializers.DictField(allow_null=True)
+
+    def validate(self, attrs):
+        if attrs["indexed_chunk_size"] is not None and (
+            attrs["indexed_chunk_strategy"] is None or attrs["indexed_chunk_overlap"] is None
+        ):
+            raise serializers.ValidationError(
+                "indexed_chunk_size needs indexed_chunk_strategy and indexed_chunk_overlap."
+            )
+        return attrs
 
 
 class NaiveRagExportSerializer(serializers.ModelSerializer):

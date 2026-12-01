@@ -30,7 +30,13 @@ class ScheduleTriggerService(metaclass=SingletonMeta):
         self.session_manager_service = session_manager_service
         self.validator = validator or ScheduleTriggerValidator()
 
+    @transaction.atomic
     def create_node(self, validated_data: dict) -> ScheduleTriggerNode:
+        """Create a schedule node and store its first next_run_date_time.
+
+        Atomic, so a failure computing the next run leaves no row behind (and
+        post_save's on_commit publish to Manager never fires for it).
+        """
         node = ScheduleTriggerNode.objects.create(**validated_data)
         next_run = self._compute_next_run_date_time(node)
         if next_run is not None:

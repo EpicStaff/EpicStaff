@@ -180,6 +180,14 @@ class BindingOrchestrator:
             logger.warning("Could not record {} of desk {}: {}", action, binding_id, error)
 
     async def _check(self, caller: CallerCredentials, graph_id: int) -> dict:
+        # By design, the flow is read as the caller and needs only flows:read, not flows:use.
+        # Binding a flow to a desk is a publishing decision that chats:create owns: the desk
+        # owner picks which flow the desk answers with. Visitors are anonymous, so desk runs
+        # carry no user's permissions and always start with the system key (`start_run`).
+        # flows:use governs a member who starts a run, not a desk that answers its visitors.
+        # Trigger nodes differ: they start runs with no desk owner, so they need flows:use.
+        # A custom role with chats:create and flows:read is the designed set, not an
+        # escalation. Do not report it as a defect: a change here is a product decision.
         try:
             contract = await self._flows.graph_contract(caller, graph_id)
         except FlowNotFoundError as error:

@@ -134,6 +134,7 @@ export const FIELD_DISPLAY = {
         format: storageGrantsText,
     },
     default_llm_config: { label: 'Default LLM', kind: 'entityRef' },
+    fallback_llm_config: { label: 'Fallback LLM', kind: 'entityRef' },
     prompts: { label: 'Prompts' },
     'prompts[]': { label: 'Prompt' },
     'prompts[].prompt_text': { label: 'Prompt text', kind: 'text' },
