@@ -79,6 +79,7 @@ class PythonCodeToolCopyService(BaseCopyService):
                     name=new_name,
                     description=sanitize_description(tool.description),
                     variables=tool.variables,
+                    use_storage=tool.use_storage,
                     python_code=new_code,
                     org_id=target_org_id,
                     created_by=resolve_author(user),
