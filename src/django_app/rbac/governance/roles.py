@@ -140,7 +140,10 @@ class RoleManagementService(CrossOrgResourceService):
             PermissionEscalationError: The copy holds more than the actor does.
         """
         with transaction.atomic():
-            source, _ = self._get_role_with_read_access(actor=actor, role_id=role_id)
+            readable, _ = self._get_role_with_read_access(actor=actor, role_id=role_id)
+            # Locked like a save locks it: a save running meanwhile cannot give the copy
+            # a mix of its access before and after.
+            source = self._get_locked_role(role_id=readable.pk)
             target_org_id = org_id if org_id is not None else source.org_id
             if target_org_id is None:
                 raise _built_in_role_needs_org_id()
@@ -445,8 +448,9 @@ class RoleManagementService(CrossOrgResourceService):
         role = (
             Role.objects.select_related("org").prefetch_related("permissions_set").get(pk=role_id)
         )
-        # Only create/update reach here, and `assert_mutable` rejects a
-        # built-in before either write begins. Only built-in counting consults
+        # Only create, duplicate and update reach here, and each answers with a
+        # custom role: `assert_mutable` rejects a built-in before an update
+        # begins, and a duplicate is always custom. Only built-in counting consults
         # the scope. A custom role is counted in its own org,
         # which is exactly right for a write response even when the caller
         # holds CREATE/UPDATE without READ there.

@@ -47,7 +47,7 @@ class _RoleAccessCopy:
             ]
         )
         # A built-in source has no rule to read: the reads are skipped, not run empty.
-        if self._source.org_id == self._target.org_id:
+        if self.copies_own_rules and not self._source.is_built_in:
             for kind in ENTITY_PERMISSION_KINDS.values():
                 self._copy_rules(kind)
         return RoleAccessSnapshot(

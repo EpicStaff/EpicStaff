@@ -10,6 +10,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from rbac.identity.passwords.token_repository import PasswordResetTokenRepository
 from rbac.models import ApiKey, OrganizationConfig, OrganizationUser
+from rbac.models.enums import Permission, ResourceType
 
 from user_audit import background, middleware
 from user_audit.context import user_action_context
@@ -371,6 +372,34 @@ def test_refused_role_duplicate_records_nothing(
         )
 
     assert refused.json()["code"] == "role_name_conflict"
+    assert sent_events == []
+
+
+def test_role_duplicate_refused_by_the_ceiling_records_nothing(
+    client_as, admin_acme, custom_role_user, acme, sent_events, django_capture_on_commit_callbacks
+):
+    source = client_as(admin_acme).post(
+        "/api/admin/roles/",
+        {
+            "org_id": acme.id,
+            "name": "Flow cleaner",
+            "permissions": [{"resource_type": "flows", "actions": ["read", "delete"]}],
+        },
+        format="json",
+    )
+    copier = custom_role_user(
+        acme,
+        "role-copier@example.com",
+        {ResourceType.ROLES: Permission.READ | Permission.CREATE, ResourceType.FLOWS: Permission.READ},
+    )
+    sent_events.clear()
+
+    with django_capture_on_commit_callbacks(execute=True):
+        refused = client_as(copier).post(
+            f"/api/admin/roles/{source.json()['id']}/duplicate/", {"name": "Cleaner copy"}, format="json"
+        )
+
+    assert refused.json()["code"] == "permission_escalation_denied"
     assert sent_events == []
 
 

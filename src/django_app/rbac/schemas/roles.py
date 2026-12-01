@@ -196,7 +196,9 @@ ROLES_DUPLICATE_POST = {
         400: _NAME_CONFLICT_400,
         401: UNAUTHORIZED_401_RESPONSE,
         403: admin_write_forbidden_403(
-            "permission_denied (no ROLES create in the target organization) or "
+            "permission_denied (no ROLES create in the target organization), "
+            "org_membership_required (the caller is not a member of the target "
+            "organization) or "
             "permission_escalation_denied (the copy holds an action the caller does not; "
             "items the caller cannot see are only counted in `hidden_denied_count`)."
         ),

@@ -9,11 +9,13 @@ from rbac.models import (
     OrganizationUser,
     Role,
     RoleFlowEntityPermission,
+    RoleMcpToolEntityPermission,
     RolePermission,
+    RolePythonToolEntityPermission,
     RoleSecretEntityPermission,
 )
 from rbac.models.enums import Permission
-from tables.models import Graph, Secret
+from tables.models import Graph, McpTool, PythonCode, PythonCodeTool, Secret
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -75,9 +77,11 @@ def support(acme):
     return make_role(acme, "Support", auto_grant_off=("secrets",), flows=READ, secrets=READ | USE)
 
 
-def limited_client(client_as, django_user_model, role, email="limited-admin@example.com"):
+def limited_client(client_as, django_user_model, *roles, email="limited-admin@example.com"):
+    """A client of one user holding each of `roles` in that role's organization."""
     user = django_user_model.objects.create_user(email=email, password="StrongPass123!")
-    OrganizationUser.objects.create(user=user, org=role.org, role=role)
+    for role in roles:
+        OrganizationUser.objects.create(user=user, org=role.org, role=role)
     return client_as(user)
 
 
@@ -204,6 +208,40 @@ def test_copier_without_the_new_items_setting_cannot_copy_it_on(
 
 
 @pytest.mark.django_db
+def test_duplicate_keeps_a_new_items_setting_turned_off_on_a_type_without_actions(admin_client, acme):
+    source = make_role(acme, "Quiet agents", auto_grant_off=("agents",), agents=0, flows=READ)
+
+    response = admin_client.post(duplicate_url(source), {"name": "Quiet copy"}, format="json")
+
+    assert response.status_code == status.HTTP_201_CREATED, response.content
+    assert stored_access(role_named("Quiet copy")) == {"agents": (0, False), "flows": (READ, True)}
+
+
+@pytest.mark.django_db
+def test_duplicate_copies_rules_of_both_tool_kinds_once_each(admin_client, support, acme):
+    code = PythonCode.objects.create(code="def main(): return 1", entrypoint="main", global_kwargs={})
+    refund_lookup = PythonCodeTool.objects.create(
+        name="Refund lookup", description="", python_code=code, org=acme
+    )
+    weather = McpTool.objects.create(
+        name="Weather", org=acme, transport="https://example.com/mcp", tool_name="weather"
+    )
+    RolePythonToolEntityPermission.objects.create(role=support, python_code_tool=refund_lookup, permissions=READ)
+    RoleMcpToolEntityPermission.objects.create(role=support, mcp_tool=weather, permissions=READ | UPDATE)
+
+    response = admin_client.post(duplicate_url(support), {"name": "Tool copy"}, format="json")
+
+    assert response.status_code == status.HTTP_201_CREATED, response.content
+    copy = role_named("Tool copy")
+    assert list(
+        RolePythonToolEntityPermission.objects.filter(role=copy).values_list("python_code_tool_id", "permissions")
+    ) == [(refund_lookup.id, READ)]
+    assert list(
+        RoleMcpToolEntityPermission.objects.filter(role=copy).values_list("mcp_tool_id", "permissions")
+    ) == [(weather.id, READ | UPDATE)]
+
+
+@pytest.mark.django_db
 def test_duplicate_query_count_does_not_grow_with_the_number_of_rules(admin_client, support, acme):
     flows = [Graph.objects.create(name=f"Bot {index}", org=acme) for index in range(6)]
     RoleFlowEntityPermission.objects.create(role=support, graph=flows[0], permissions=READ)
@@ -273,6 +311,61 @@ def test_duplicate_to_another_org_copies_defaults_and_checkboxes_only(
     assert stored_access(copy) == {"flows": (READ, True), "secrets": (READ | USE, False)}
     assert flow_rules(copy) == {}
     assert RolePermission.objects.get(role=copy, resource_type="flows").allowed_permissions == READ
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "beta_flow_actions, expected_status",
+    [(READ, status.HTTP_403_FORBIDDEN), (READ | UPDATE, status.HTTP_201_CREATED)],
+    ids=["copier-views-flows-in-beta", "copier-edits-flows-in-beta"],
+)
+def test_duplicate_to_another_org_is_held_to_the_copiers_access_there(
+    client_as, django_user_model, acme, beta, beta_flow_actions, expected_status
+):
+    refund_bot = Graph.objects.create(name="Refund bot", org=acme)
+    source = make_role(acme, "Flow editor", flows=READ | UPDATE)
+    RoleFlowEntityPermission.objects.create(role=source, graph=refund_bot, permissions=READ | UPDATE)
+    copier = limited_client(
+        client_as,
+        django_user_model,
+        make_role(acme, "Acme admin", roles=READ | CREATE, flows=READ | UPDATE),
+        make_role(beta, "Beta admin", roles=READ | CREATE, flows=beta_flow_actions),
+    )
+
+    response = copier.post(duplicate_url(source), {"name": "Flow editor", "org_id": beta.id}, format="json")
+
+    assert response.status_code == expected_status, response.content
+    copies = Role.objects.filter(org=beta, name="Flow editor")
+    if expected_status == status.HTTP_403_FORBIDDEN:
+        assert response.json()["code"] == "permission_escalation_denied"
+        assert not copies.exists()
+    else:
+        assert flow_rules(copies.get()) == {}
+
+
+@pytest.mark.django_db
+def test_duplicate_into_an_org_the_caller_is_not_a_member_of_is_refused(admin_client, support, beta):
+    response = admin_client.post(duplicate_url(support), {"name": "Support", "org_id": beta.id}, format="json")
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    assert response.json()["code"] == "org_membership_required"
+    assert not Role.objects.filter(org=beta, name="Support").exists()
+
+
+@pytest.mark.django_db
+def test_duplicate_needs_roles_create_in_the_target_org(client_as, django_user_model, support, acme, beta):
+    copier = limited_client(
+        client_as,
+        django_user_model,
+        make_role(acme, "Acme admin", roles=READ | CREATE, flows=READ, secrets=READ | USE),
+        make_role(beta, "Beta reader", roles=READ, flows=READ, secrets=READ | USE),
+    )
+
+    response = copier.post(duplicate_url(support), {"name": "Support", "org_id": beta.id}, format="json")
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    assert response.json()["code"] == "permission_denied"
+    assert not Role.objects.filter(org=beta, name="Support").exists()
 
 
 # ---- who may duplicate ----
