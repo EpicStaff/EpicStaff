@@ -910,6 +910,14 @@ class ClassificationDecisionTableNode(
         blank=True,
         related_name="cdt_nodes_as_default",
     )
+    # Retried once when an LLM prompt's own config fails with a provider-side error.
+    fallback_llm_config = models.ForeignKey(
+        "ai_models.LLMConfig",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="cdt_nodes_as_fallback",
+    )
     default_next_node_id = models.BigIntegerField(null=True, default=None)
     next_error_node_id = models.BigIntegerField(null=True, default=None)
 

@@ -207,8 +207,11 @@ describe('LeftSidebarComponent', () => {
         return element.querySelector('.app-logo-name');
     }
 
-    function logoImageAlt(): string | null {
-        return element.querySelector('.app-logo img')!.getAttribute('alt');
+    /** The logo's accessible name: null when it is hidden from assistive technology as decorative. */
+    function logoAccessibleName(): string | null {
+        const logo = element.querySelector('.app-logo svg')!;
+        const isNamedImage = logo.getAttribute('role') === 'img' && logo.getAttribute('aria-hidden') !== 'true';
+        return isNamedImage ? logo.getAttribute('aria-label') : null;
     }
 
     function sidebarToggle(): HTMLButtonElement {
@@ -286,9 +289,9 @@ describe('LeftSidebarComponent', () => {
     describe('collapsed', () => {
         beforeEach(() => render(COLLAPSED_WIDTH));
 
-        it('shows only the logo, named by its image', () => {
+        it('shows only the logo, named by itself', () => {
             expect(logoName()).toBeNull();
-            expect(logoImageAlt()).toBe('EpicStaff');
+            expect(logoAccessibleName()).toBe('EpicStaff');
         });
 
         it('offers an "Open sidebar" control that asks the owner of the width to expand', () => {
@@ -313,7 +316,7 @@ describe('LeftSidebarComponent', () => {
 
         it('shows the product name next to the logo, read once', () => {
             expect(logoName()!.textContent!.trim()).toBe('EpicStaff');
-            expect(logoImageAlt()).toBe('');
+            expect(logoAccessibleName()).toBeNull();
         });
 
         it('offers an active "Close sidebar" control that asks the owner of the width to collapse', () => {

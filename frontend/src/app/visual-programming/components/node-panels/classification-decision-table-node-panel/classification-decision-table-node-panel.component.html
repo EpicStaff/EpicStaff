@@ -81,6 +81,22 @@
                             />
                         </app-diff-field-mark>
 
+                        <app-diff-field-mark
+                            [diffField]="'fallback_llm_config'"
+                            [diffFormat]="llmFormat"
+                        >
+                            <app-select
+                                label="Fallback LLM (all prompts)"
+                                tooltipText="Used when an LLM prompt's model call fails (rate limit, timeout, provider or auth error). Not used by System One entries, or by prompts whose own LLM is this one."
+                                placeholder="None"
+                                readonlyEmptyPlaceholder="None"
+                                formControlName="fallback_llm_config"
+                                [items]="fallbackLlmItems()"
+                                [readonly]="isReadOnly()"
+                                [transparent]="true"
+                            />
+                        </app-diff-field-mark>
+
                         <!-- Changes tab only, when a restore changes it: the panel has no control for it. -->
                         @if (defaultLlmChanged()) {
                             <app-diff-field-mark
