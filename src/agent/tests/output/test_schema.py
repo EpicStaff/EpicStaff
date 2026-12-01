@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import copy
+
 import jsonschema
 import pytest
 from app.exceptions import InvalidOutputSchemaError
@@ -107,6 +109,75 @@ def test_validate_output_reuses_validator_and_matches_jsonschema_message(obj):
 
     assert outcome.error == expected.value.message
     assert _validator.cache_info().hits == hits + 1
+
+
+# ---------------------------------------------------------------------------
+# validate_output: JSON-encoded objects and arrays
+# ---------------------------------------------------------------------------
+
+METADATA_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "metadata": {"type": "object", "properties": {"a": {"type": "integer"}}, "required": ["a"]},
+        "tags": {"type": "array", "items": {"type": "string"}},
+        "rows": {"type": "array", "items": {"type": "object"}},
+        "optional": {"type": ["object", "null"]},
+        "note": {"type": ["object", "string"]},
+    },
+    "required": ["metadata"],
+}
+
+
+@pytest.mark.parametrize(
+    ("obj", "expected"),
+    [
+        ({"metadata": '{"a": 1}'}, {"metadata": {"a": 1}}),
+        ({"metadata": {"a": 1}, "tags": '["x", "y"]'}, {"metadata": {"a": 1}, "tags": ["x", "y"]}),
+        ({"metadata": {"a": 1}, "rows": ['{"b": 2}']}, {"metadata": {"a": 1}, "rows": [{"b": 2}]}),
+        ({"metadata": {"a": 1}, "optional": '{"c": 3}'}, {"metadata": {"a": 1}, "optional": {"c": 3}}),
+        (
+            {"metadata": '{"a": 1}', "note": '{"d": 4}', "unknown": "[5]"},
+            {"metadata": {"a": 1}, "note": '{"d": 4}', "unknown": "[5]"},
+        ),
+    ],
+    ids=["nested-object", "array", "object-in-array", "nullable-object", "string-allowed-or-unknown-kept"],
+)
+def test_validate_output_decodes_json_encoded_containers(obj, expected):
+    original = copy.deepcopy(obj)
+
+    outcome = validate_output(obj, METADATA_SCHEMA)
+
+    assert (outcome.ok, outcome.repaired, outcome.parsed) == (True, True, expected)
+    assert obj == original
+
+
+def test_validate_output_decodes_a_json_encoded_top_level_array():
+    outcome = validate_output("[1, 2]", {"type": "array", "items": {"type": "integer"}})
+
+    assert (outcome.ok, outcome.repaired, outcome.parsed) == (True, True, [1, 2])
+
+
+def test_validate_output_leaves_json_in_a_string_field_as_a_string():
+    schema = {"type": "object", "properties": {"note": {"type": "string"}}}
+
+    outcome = validate_output({"note": '{"a": 1}'}, schema)
+
+    assert (outcome.ok, outcome.repaired, outcome.parsed) == (True, False, {"note": '{"a": 1}'})
+
+
+@pytest.mark.parametrize(
+    ("metadata", "expected_error"),
+    [
+        ("{not json", "'{not json' is not of type 'object'"),
+        ("[1]", "'[1]' is not of type 'object'"),
+        ('{"a": "one"}', '\'{"a": "one"}\' is not of type \'object\''),
+    ],
+    ids=["invalid-json", "wrong-container", "decoded-still-invalid"],
+)
+def test_validate_output_reports_the_original_error_when_decoding_does_not_help(metadata, expected_error):
+    outcome = validate_output({"metadata": metadata}, METADATA_SCHEMA)
+
+    assert (outcome.ok, outcome.repaired, outcome.parsed, outcome.error) == (False, False, None, expected_error)
 
 
 # ---------------------------------------------------------------------------
