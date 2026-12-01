@@ -32,7 +32,7 @@ shared_test_targets := $(addprefix shared-tests-,$(shared_suites))
         uv-sync \
         django-makemigrations django-migrate django-manage django-tests \
         django-model-catalog django-model-catalog-check \
-        env-update \
+        env-update e2e e2e-ui \
         $(test_targets) shared-tests $(shared_test_targets)
 
 # --- Help ---
@@ -188,3 +188,15 @@ endif
 # DEV=1 takes the development defaults instead of the production ones.
 env-update:
 	@$(PYTHON) scripts/envtool.py --update $(if $(filter 1,$(DEV)),--dev)
+
+# ==========================================
+# END-TO-END TESTS
+# ==========================================
+
+# A fresh, isolated stack (compose project epicstaff-e2e), the suite, then the stack is
+# removed. Options and pytest arguments go in ARGS; see tests/e2e/scripts/run_e2e.py --help.
+e2e:
+	@uv run --project tests/e2e python tests/e2e/scripts/run_e2e.py $(ARGS)
+
+e2e-ui:
+	@uv run --project tests/e2e python tests/e2e/scripts/run_e2e.py --ui-only $(ARGS)

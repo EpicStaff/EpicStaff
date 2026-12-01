@@ -83,4 +83,21 @@
  make env-update [DEV=1]
    Append the variables src/.env lacks (from src/env.yaml);
    existing lines are never changed. DEV=1: development defaults.
+
+ END-TO-END TESTS
+----------------------------------------------------------------
+ Need Docker (8 GB+ memory) and uv; stop the dev stack first.
+ Each run starts a fresh isolated stack (~10-15 min), runs the
+ suite and removes the stack.
+
+ make e2e ARGS="<options> [-- <pytest-args>]"
+   Whole suite: API tests and browser (Playwright) journeys.
+   Example: make e2e
+   Example: make e2e ARGS="--image-tag latest"
+   Example: make e2e ARGS="--build frontend -- -k flows"
+ make e2e-ui ARGS="<options> [-- <pytest-args>]"
+   Browser journeys only (same as make e2e ARGS="--ui-only ...").
+   Example: make e2e-ui ARGS="--build frontend -- -k flows"
+   Options: --image-tag <tag> (default developer), --build
+   <service...>, --no-pull, --keep (leave the stack running)
 ================================================================

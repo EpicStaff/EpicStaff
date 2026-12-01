@@ -48,13 +48,43 @@ host; nothing from the suite is shipped in a service image.
 | [uv](https://docs.astral.sh/uv/) | Creates the suite's own venv from `tests/e2e/uv.lock`. |
 | Python 3.12.10 | uv picks it up or downloads it. |
 | bash | On Windows, use Git Bash or WSL for the commands below. |
+| Chromium for Playwright | Once per machine: `uv run --project tests/e2e playwright install chromium`. Only the UI journeys need it. |
+
+Memory, measured with `docker stats` during a full UI run: the containers peak at about 3.7 GB,
+Docker's VM at about 5.3 GB; with Chromium and Windows a 16 GB machine dropped to 1.4 GB free.
+Use 16 GB RAM and close heavy apps for a run. On Windows, WSL keeps file cache it no longer
+needs (its VM held ~1.6 GB more than the containers used); `autoMemoryReclaim=gradual` under
+`[experimental]` in `%UserProfile%\.wslconfig` (then `wsl --shutdown`) makes it give memory back.
+Video is off by default; add `--video=retain-on-failure` to the pytest arguments to record it.
 
 Free ports: 80 (nginx), 18080 (mock-llm), plus the dev stack's published ports. The containers
 have fixed names, so stop the dev stack first.
 
 ## Running locally
 
-From the repository root:
+**One command**, from the repository root (any OS; needs Docker, uv and `make`):
+
+```bash
+make e2e                                        # whole suite on images tagged `developer`
+make e2e-ui                                     # browser journeys only
+make e2e ARGS="--image-tag latest"              # another image tag, e.g. a release
+make e2e ARGS="--build frontend -- -k flows"    # this branch's frontend, flow tests only
+```
+
+`tests/e2e/scripts/run_e2e.py` (what `make e2e` runs) removes any previous e2e stack, pulls
+the images, builds the services named with `--build`, starts the stack, waits for it, runs
+pytest, saves the container logs to `tests/e2e/.logs/` when a test failed and removes the
+stack (`--keep` leaves it running). It creates `src/.env` with dev values when missing and
+otherwise only appends missing variables. Pulled images do not contain your branch's
+changes: pass `--build <service>` for each service the branch changes.
+**The pulled images must match your checkout.** The `developer` images are rebuilt on every
+merge, while the stack's compose file and `src/.env` come from your checkout: an older checkout
+can lack a setting a newer image requires (the container then fails its health check with
+`Not found environment: <NAME>`). Update your branch from `developer` before `make e2e`, or pass
+`--image-tag` for the images your checkout was built for. Exit code: pytest's,
+or 10 when the stack could not be started.
+
+The same steps by hand, from the repository root:
 
 ```bash
 python scripts/envtool.py --dev        # writes src/.env (gitignored)
@@ -69,6 +99,10 @@ uv run --project tests/e2e python tests/e2e/scripts/wait_for_stack.py
 uv run --project tests/e2e pytest tests/e2e -v --junitxml=tests/e2e/.timings/junit.xml
 $DC down -v --remove-orphans           # fresh database for the next run
 ```
+
+- The UI journeys drive the frontend image the stack runs. With pulled images
+  (`IMAGE_TAG=...`), a frontend change on your branch is not in it: build that one image
+  first (`$DC build frontend`), then `up -d --no-build`.
 
 - `tests/e2e/e2e.env` is for the test stack only: never pass it to a real deployment. It
   lengthens the JWT lifetime, keeps first-setup open and turns SSL off.
@@ -97,10 +131,29 @@ $DC down -v --remove-orphans           # fresh database for the next run
 | `test_sse.py` | Runtime delivery of a flow B run: subscribed while the run is going, the knowledge and task nodes' `finish`, `graph_end` and the `end` status arrive live (after the replay's initial status), node finishes in run order and before the completion events; prompt first event; replay of an ended flow A run; ticket refusals; another org's session. |
 | `test_rbac_negative.py` | API keys refused on JWT-only endpoints, a key acts in its own org (no header needed, another org's header ignored), a JWT without an org header or with another org's header is refused, other-org access, Viewer cannot create. |
 | `test_concurrency.py` | Ten parallel flow A runs (marker `load`). |
+| `test_ui_login.py` | Browser (marker `ui`): log in through the login page as a Viewer of two organizations, see the own org's flow only, switch the organization from the account menu, see the other org's flow only. |
+| `test_ui_flows.py` | Browser (marker `ui`): create, rename and delete a flow from the flow list; rename a node in the editor, save, reload and find it stored; run a flow from the editor until its last message and the session ends; a Viewer sees the flow without Save or Run. |
+| `test_ui_knowledge.py` | Browser (marker `ui`): build a collection through the whole create dialog (upload, naive RAG on the quickstart embedder, select the document, confirm the estimate), wait for indexing and find the uploaded text in its chunks; delete a collection (gone from the list and the API). |
+| `test_ui_agents.py` | Browser (marker `ui`): create an agent, pick its LLM, edit "About", reload and find the stored values (fields save on blur, no Save button); duplicate and delete an agent from the tree. |
+| `test_ui_tools.py` | Browser (marker `ui`): create a custom Python tool in the dialog (template code), find it by search, delete it. Waits for the tool list to load first: a tool created during the load drops out of the list (open product bug). |
+| `test_ui_recycle_bin.py` | Browser (marker `ui`): restore a flow and an agent binned through the API; a non-superadmin sees no Delete permanently; a flow restored while its name is taken comes back as "<name> #2". Shared steps: `helpers/ui.py` `open_recycle_bin_row`, `restore_row`. |
+| `test_ui_settings.py` | Browser (marker `ui`): activate a quickstart and make it the default (the org's default LLM changes); add an LLM config (OpenAI, catalog model, Base URL to mock-llm), rename it, delete it; add a secret, check its value never reaches the page, delete it. |
+| `test_ui_workspace.py` | Browser (marker `ui`), as the superadmin (`superadmin_page`): deactivate and reactivate a user made through the API; create a role with Flows: View, add Agents: View, delete it; create an organization, deactivate it, delete it with the typed confirmation. Lists are searched down to one row first. |
+| `test_ui_sessions.py` | Browser (marker `ui`): a finished run (made through the API) is listed as Completed in `/sessions` and opens in its run view with its Python step; a run is deleted from the list and gone from the server. |
+| `test_ui_storage.py` | Browser (marker `ui`): upload a file into a new folder through the Add files dialog, download it (same bytes), rename it, delete it; restore a deleted file from `/recycle-bin/files`. Tree items are found by their name buttons; their menu opens on a right click. |
 
 Shared resources are session fixtures:
 - `conftest.py`: bootstrap chain, warm-up run, clients.
 - `fixtures/llm.py`, `fixtures/knowledge.py`, `fixtures/agents.py`, `fixtures/orgs.py`.
+- `fixtures/ui.py`: Playwright settings (base URL, viewport, `data-test` as the test id
+  attribute), the UI users and an editor-runnable flow. Every UI journey logs in a fresh user
+  of its own: login is throttled per email, and refresh tokens are single-use, so a saved
+  browser session cannot be shared between journeys. Flows a journey only opens are created
+  through the API, laid out on the canvas (`metadata.position`), so no node covers another.
+- Editing journeys use their own role, `UI_EDITOR_PERMISSIONS` (the API tests' runner role plus
+  tools, and delete on LLM configs and secrets), so the API tests keep their minimal role; API
+  cross-checks of tools use the superadmin.
+- The quickstart journey changes the org's default models and puts them back afterwards.
 
 Every file therefore runs on its own. Helpers live in `helpers/`:
 - `api.py`: client, logging, error envelope.
@@ -129,6 +182,33 @@ Every file therefore runs on its own. Helpers live in `helpers/`:
   holding them print as `<redacted>`. Under `--showlocals`, library frames are not scrubbed:
   httpx / httpcore / h11 request objects can show the raw `X-Api-Key` header or an SSE ticket
   in a URL. Do not share `--showlocals` output from a run against a stack with real data.
+
+## UI journeys (Playwright)
+
+Tests marked `ui` drive Chromium through `pytest-playwright` against the same stack, after the
+same bootstrap. Set up data through the API fixtures; spend browser steps only on what the
+journey checks.
+
+- **Locators.** Prefer what a user sees: `get_by_role`, `get_by_label`, `get_by_text`. When an
+  element has no stable role and name, add `data-test="..."` to its template and use
+  `get_by_test_id(...)`. Never select by CSS class.
+- **Assertions.** Use `expect(...)`, which waits; never `time.sleep` or `wait_for_timeout`.
+- **Let a page finish loading before the next `goto`.** Each load refreshes the login token,
+  and refresh tokens are single-use: a `goto` that aborts that refresh logs the user out (an
+  open product issue, see `docs/e2e-coverage.md`). Wait for something the page shows first.
+- **Search boxes and some fields put their placeholder on a wrapper too** (`app-search`,
+  `app-textarea`): `get_by_placeholder` then finds two elements. Use
+  `get_by_role("textbox", name="<placeholder>")`, which finds only the input.
+- **Never wait for a toast.** Toasts disappear after a few seconds and a slow step misses
+  them. Wait for what stays: the server state through the API (`helpers.polling.poll`), a
+  status on the page, a button that becomes enabled. Then check the page.
+- **On failure** a trace and a screenshot are kept under
+  `tests/e2e/.playwright-results/` (CI: `reports/playwright/` in the `e2e-reports`
+  artifact). Open a trace with `uv run --project tests/e2e playwright show-trace <trace.zip>`.
+  A trace records what was typed and the requests, the test users' passwords and tokens
+  included: share traces only from a throwaway stack.
+- **Watch a run:** add `--headed --slowmo 300`.
+- Only the UI journeys: `-m ui`; everything else: `-m "not ui"`.
 
 ## Running part of the suite
 
