@@ -1,6 +1,7 @@
 from dataclasses import asdict
 
 import pandas
+from application.chunking_limits import check_graph_chunking_limits
 from application.commands import RunIndex
 from application.orchestrators.indexing.base import AbstractIndexOrchestrator
 from application.sealed_secrets import open_sealed_secrets
@@ -53,6 +54,9 @@ class GraphIndexOrchestrator(AbstractIndexOrchestrator):
 
         secrets = open_sealed_secrets(command, self.cryptographer)
         config = await self._get_config_under_uow(rag.id, target_slot)
+        # graphrag chunks with these settings as stored; every chunk also costs an
+        # entity-extraction LLM call, so a small step must never reach build_index.
+        check_graph_chunking_limits(config.chunking.size, config.chunking.overlap)
         embedding_model = config.embedding_models["default_embedding_model"]
         completion_model = config.completion_models["default_completion_model"]
         embedding_arguments = embedding_call_arguments(command.embedding_parameters)

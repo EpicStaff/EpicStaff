@@ -279,16 +279,10 @@ class GraphRagIndexConfigUpdateSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         """Ensure at least one field is provided."""
+        # The overlap rule spans the stored config, so `GraphRagService.validate_chunk_params`
+        # checks it on the merged values.
         if not attrs:
             raise serializers.ValidationError("At least one field must be provided for update")
-
-        chunk_size = attrs.get("chunk_size")
-        chunk_overlap = attrs.get("chunk_overlap")
-        if chunk_size and chunk_overlap and chunk_overlap >= chunk_size:
-            raise serializers.ValidationError(
-                {"chunk_overlap": ['Must be less than "chunk_size".']}
-            )
-
         return attrs
 
 
