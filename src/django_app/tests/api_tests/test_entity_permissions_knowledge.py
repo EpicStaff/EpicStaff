@@ -250,6 +250,27 @@ def test_every_rag_api_view_answers_404_for_a_hidden_collection(support_client, 
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("view", list(RAG_API_VIEWS))
+def test_rag_api_view_answers_403_for_every_id_without_the_type_permission(
+    django_user_model, acme, knowledge, view
+):
+    role = make_role(acme, "Outsider", **{FILES: int(READ)})
+    user = django_user_model.objects.create_user(
+        email="outsider@example.com", password="StrongPass123!"
+    )
+    OrganizationUser.objects.create(user=user, org=acme, role=role)
+    client = client_of(user, acme)
+
+    answers = [
+        send(client, *RAG_API_VIEWS[view](ids))
+        for ids in (ids_of(knowledge.view_only), ids_of(knowledge.hidden), MISSING)
+    ]
+
+    assert {answer.status_code for answer in answers} == {403}, answers[0].content
+    assert answers[0].json() == answers[1].json() == answers[2].json()
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize(
     ("route", "action"),
     [
@@ -506,7 +527,7 @@ def storage_manager():
 
 
 @pytest.mark.django_db
-def test_import_from_storage_needs_export_on_each_file(
+def test_import_from_storage_needs_export_on_each_file_chosen_by_id(
     support_client, support_role, acme, knowledge, storage_manager
 ):
     def stored(path):
@@ -516,13 +537,9 @@ def test_import_from_storage_needs_export_on_each_file(
     view_only_file = stored("notes.txt")
     exportable_file = stored("prices.txt")
     hidden_file = stored("salaries.txt")
-    shared_file = stored("shared/handbook.txt")
-    stored("shared/bonuses.txt")
-    shared_folder = StorageFile.objects.get(org=acme, path="shared/")
+    unsupported_without_export = stored("sheet.xlsx")
     give_rule(support_role, exportable_file, READ | EXPORT)
     give_rule(support_role, hidden_file, 0)
-    give_rule(support_role, shared_folder, READ | EXPORT)
-    give_rule(support_role, StorageFile.objects.get(org=acme, path="shared/bonuses.txt"), 0)
     target = knowledge.editable.collection
 
     def import_into(collection_id, *files):
@@ -536,8 +553,8 @@ def test_import_from_storage_needs_export_on_each_file(
     missing = import_into(target.pk, exportable_file, SimpleNamespace(pk=MISSING_ID))
     without_export = import_into(target.pk, exportable_file, view_only_file)
     into_view_only = import_into(knowledge.view_only.collection.pk, exportable_file)
-    folder = import_into(target.pk, shared_folder)
-    exportable = import_into(target.pk, exportable_file)
+    # Skipped as an unsupported type before Export is asked: not a refusal.
+    exportable = import_into(target.pk, exportable_file, unsupported_without_export)
 
     assert hidden.status_code == 404, hidden.content
     assert hidden.json() == missing.json()
@@ -547,9 +564,38 @@ def test_import_from_storage_needs_export_on_each_file(
     ]
     assert into_view_only.status_code == 403, into_view_only.content
     assert into_view_only.json()["denied_entities"] == denied(knowledge.view_only.collection, "update")
-    # A file inside a chosen folder that the caller cannot view is left out like a missing one.
-    assert folder.status_code == 201, folder.content
     assert exportable.status_code == 201, exportable.content
+    assert [row["reason"] for row in exportable.json()["skipped"]] == ["unsupported_type"]
     assert set(DocumentMetadata.objects.filter(source_collection=target).values_list(
         "file_name", flat=True
-    )) == {"Refund policies.txt", shared_file.name, "prices.txt"}  # fmt: skip
+    )) == {"Refund policies.txt", "prices.txt"}  # fmt: skip
+
+
+@pytest.mark.django_db
+def test_import_from_storage_through_a_folder_takes_what_the_caller_may_export(
+    support_client, support_role, acme, knowledge, storage_manager
+):
+    for path in ("shared/handbook.txt", "shared/notes.txt", "shared/bonuses.txt"):
+        seed_file(storage_manager._backend, acme.id, path, f"{path} bytes".encode())
+    folder, handbook, notes, bonuses = (
+        StorageFile.objects.get(org=acme, path=path)
+        for path in ("shared/", "shared/handbook.txt", "shared/notes.txt", "shared/bonuses.txt")
+    )
+    give_rule(support_role, folder, READ | EXPORT)
+    give_rule(support_role, notes, READ)
+    give_rule(support_role, bonuses, 0)
+    target = knowledge.editable.collection
+
+    response = support_client.post(
+        f"/api/documents/source-collection/{target.pk}/from-storage/",
+        {"storage_file_ids": [folder.pk]},
+        format="json",
+    )
+
+    assert response.status_code == 201, response.content
+    assert [document["file_name"] for document in response.json()["documents"]] == ["handbook.txt"]
+    # The file without Export is reported; the hidden one appears nowhere.
+    assert response.json()["skipped"] == [
+        {"storage_file_id": notes.pk, "path": "shared/notes.txt", "reason": "export_not_allowed"}
+    ]
+    assert "bonuses" not in response.content.decode()

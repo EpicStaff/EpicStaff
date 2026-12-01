@@ -3,6 +3,7 @@ from django.db.models import F, Model, Q
 from rest_framework.exceptions import NotFound
 from rest_framework.permissions import IsAuthenticated
 
+from rbac.access.asserts import assert_org_permission
 from rbac.access.entity_permissions.kinds import EntityPermissionKind
 from rbac.access.entity_permissions.registry import kind_for_model
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
@@ -216,8 +217,9 @@ class OrgScopedServiceViewSetMixin(OrgScopedResolverMixin):
     knowledge child).
 
     Works on both ViewSets and plain APIViews (only needs request + kwargs).
-    Pair with HasOrgPermission (ViewSets) or assert_org_permission (APIViews)
-    for the verb gate.
+    A lookup with `entity_action` checks the verb itself, for the resource type and
+    then on the item. A lookup without one needs a verb gate beside it:
+    HasOrgPermission (ViewSets) or assert_org_permission (APIViews).
     """
 
     def get_in_active_org_or_404(
@@ -235,30 +237,36 @@ class OrgScopedServiceViewSetMixin(OrgScopedResolverMixin):
             org_path: ORM lookup from `model` to the org id. Its steps before the org
                 id lead to the item that decides access to the row ("org_id": the row
                 itself; "base_rag_type__source_collection__org_id": the collection).
-            entity_action: When given, that item must be one the caller may View and
-                holds this action on; the item must be of a kind with per-item rules.
+            entity_action: When given, the caller must first hold this action on the
+                item's resource type, before any row is read; then the item must be
+                one the caller may View and holds this action on. The item must be of
+                a kind with per-item rules.
 
         Raises:
+            PermissionDenied: The caller holds `entity_action` on no item of the
+                resource type; the same answer for every id.
             NotFound: The row is missing, of another org, or its item is one the
                 caller cannot View; one answer for all three.
             EntityPermissionDeniedError: The caller may View the item but lacks
                 `entity_action` on it.
         """
-        rows = model.objects.filter(pk=pk, **{org_path: self.get_active_org_id()}, **filters)
+        org_id = self.get_active_org_id()
+        rows = model.objects.filter(pk=pk, **{org_path: org_id}, **filters)
         if entity_action is None:
             obj = rows.first()
             if obj is None:
                 raise NotFound()
             return obj
         item_path = org_path.removesuffix("org_id").removesuffix("__")
+        kind = _kind_at(model, item_path)
+        # The type gate comes first, as HasOrgPermission's does for a viewset: a caller
+        # without the action anywhere is told so for every id, existing or not.
+        assert_org_permission(self.request.user, org_id, kind.resource_type, entity_action)
         obj = rows.annotate(**{_ITEM_ID_ANNOTATION: F(item_path or "pk")}).first()
         if obj is None:
             raise NotFound()
         EntityPermissionResolver.for_request(self.request).assert_can(
-            _kind_at(model, item_path),
-            [getattr(obj, _ITEM_ID_ANNOTATION)],
-            entity_action,
-            not_found=NotFound(),
+            kind, [getattr(obj, _ITEM_ID_ANNOTATION)], entity_action, not_found=NotFound()
         )
         return obj
 
