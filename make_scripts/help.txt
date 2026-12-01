@@ -100,4 +100,7 @@
    Example: make e2e-ui ARGS="--build frontend -- -k flows"
    Options: --image-tag <tag> (default developer), --build
    <service...>, --no-pull, --keep (leave the stack running)
+ make e2e ARGS="--with-audit -- -m audit"
+   Audit trail tests: also starts OpenSearch (at half its default
+   memory) and the auditor; the first start can take minutes.
 ================================================================

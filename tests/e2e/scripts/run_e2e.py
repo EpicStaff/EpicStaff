@@ -53,6 +53,16 @@ LOGS_DIRECTORY = Path(SUITE_DIRECTORY) / ".logs"
 RECOMMENDED_DOCKER_MEMORY_GIGABYTES = 8
 # Outside pytest's own exit codes (0-5).
 STACK_START_FAILED = 10
+# Turns the audit trail on for one run. OpenSearch gets half its default memory, which a
+# test run's few events fit in, and the stack wait covers its slow first start (up to 6 min).
+AUDIT_ENVIRONMENT = {
+    "COMPOSE_PROFILES": "auditor",
+    "SESSION_AUDIT_TRAIL_ENABLED": "true",
+    "USER_AUDIT_TRAIL_ENABLED": "true",
+    "OPENSEARCH_MEMORY": "1g",
+    "OPENSEARCH_JAVA_OPTS": "-Xms512m -Xmx512m",
+    "E2E_STACK_TIMEOUT": "900",
+}
 
 
 class RunnerError(Exception):
@@ -90,6 +100,11 @@ def parse_arguments() -> tuple[argparse.Namespace, list[str]]:
     parser.add_argument("--no-pull", action="store_true", help="use the images already on this machine")
     parser.add_argument("--keep", action="store_true", help="leave the stack running after the tests")
     parser.add_argument("--ui-only", action="store_true", help="run only the browser journeys (pytest -m ui)")
+    parser.add_argument(
+        "--with-audit",
+        action="store_true",
+        help="also start the audit trail (OpenSearch + auditor, about 1.5 GB more) so the audit tests run",
+    )
     arguments, pytest_arguments = parser.parse_known_args()
     if pytest_arguments[:1] == ["--"]:
         pytest_arguments = pytest_arguments[1:]
@@ -181,6 +196,9 @@ def save_logs(environment: dict[str, str]) -> None:
 def main() -> int:
     arguments, pytest_arguments = parse_arguments()
     environment = {**os.environ, "IMAGE_TAG": arguments.image_tag}
+    if arguments.with_audit:
+        # The shell environment wins over every --env-file, so these override e2e.env.
+        environment.update(AUDIT_ENVIRONMENT)
     try:
         return run_suite(arguments, pytest_arguments, environment)
     except RunnerError as error:

@@ -46,6 +46,10 @@ NODE_SPACING = 400
 # deleting the LLM configs and secrets the settings journeys create.
 UI_EDITOR_WIDER_PERMISSIONS = {
     "tools": FULL_CRUD,
+    # Exporting a flow from its card.
+    "flows": [*FULL_CRUD, "use", "export"],
+    # The webhook trigger node panel and the webhook settings page read triggers.
+    "webhooks": ["read"],
     "llm_configs": FULL_CRUD,
     # A secret is replaced, never updated: the API refuses `update` for secrets.
     "secrets": ["create", "read", "delete", "use"],

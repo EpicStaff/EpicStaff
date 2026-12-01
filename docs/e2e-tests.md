@@ -71,6 +71,8 @@ make e2e ARGS="--image-tag latest"              # another image tag, e.g. a rele
 make e2e ARGS="--build frontend -- -k flows"    # this branch's frontend, flow tests only
 ```
 
+**Audit trail (opt-in).** The e2e stack runs without it (OpenSearch is the heaviest service). `make e2e ARGS="--with-audit -- -m audit"` starts OpenSearch and the auditor for that run (OpenSearch at half its default memory; the stack wait grows to 15 min for its first start); tests marked `audit` skip themselves otherwise.
+
 `tests/e2e/scripts/run_e2e.py` (what `make e2e` runs) removes any previous e2e stack, pulls
 the images, builds the services named with `--build`, starts the stack, waits for it, runs
 pytest, saves the container logs to `tests/e2e/.logs/` when a test failed and removes the
@@ -138,6 +140,13 @@ $DC down -v --remove-orphans           # fresh database for the next run
 | `test_ui_tools.py` | Browser (marker `ui`): create a custom Python tool in the dialog (template code), find it by search, delete it. Waits for the tool list to load first: a tool created during the load drops out of the list (open product bug). |
 | `test_ui_recycle_bin.py` | Browser (marker `ui`): restore a flow and an agent binned through the API; a non-superadmin sees no Delete permanently; a flow restored while its name is taken comes back as "<name> #2". Shared steps: `helpers/ui.py` `open_recycle_bin_row`, `restore_row`. |
 | `test_ui_settings.py` | Browser (marker `ui`): activate a quickstart and make it the default (the org's default LLM changes); add an LLM config (OpenAI, catalog model, Base URL to mock-llm), rename it, delete it; add a secret, check its value never reaches the page, delete it. |
+| `test_webhook_trigger.py` | A webhook through nginx and the webhook service starts a run that receives the payload; a wrong or missing key gets 401, an unknown path 404. Resources in `fixtures/webhooks.py` (localhost provider, secret of 32+ characters). |
+| `test_ui_webhooks.py` | Browser (marker `ui`): the webhook node shows its URL and "Run with test payload" runs the flow; the trigger is listed in settings with its live URL. |
+| `test_import_export.py` | Export a flow (a job → zip with `export.json`), import it into another organization and run it; importing again creates "<name> #2". |
+| `test_ui_import_export.py` | Browser (marker `ui`): Export from the flow card downloads the zip; Import from the flow list (file picker, optional code review) adds "<name> #2". |
+| `test_ui_flow_editor.py` | Browser (marker `ui`): add a Python node from the canvas's right-click menu, drag Start → Python → End, save; the server and the reloaded canvas have both connections. Ports are found by the canvas library's `data-f-output-id` / `data-f-input-id`. |
+| `test_schedule_trigger.py` | A schedule node fires at its start time and starts a run on its own, then switches itself off after its one run. |
+| `test_audit_trail.py` | Marker `audit`, opt-in (`--with-audit`): a run's events are searchable through `/auditor/` with a Django-minted token, and export as JSON; search without a token is refused. Skipped when the stack has no audit trail. |
 | `test_ui_workspace.py` | Browser (marker `ui`), as the superadmin (`superadmin_page`): deactivate and reactivate a user made through the API; create a role with Flows: View, add Agents: View, delete it; create an organization, deactivate it, delete it with the typed confirmation. Lists are searched down to one row first. |
 | `test_ui_sessions.py` | Browser (marker `ui`): a finished run (made through the API) is listed as Completed in `/sessions` and opens in its run view with its Python step; a run is deleted from the list and gone from the server. |
 | `test_ui_storage.py` | Browser (marker `ui`): upload a file into a new folder through the Add files dialog, download it (same bytes), rename it, delete it; restore a deleted file from `/recycle-bin/files`. Tree items are found by their name buttons; their menu opens on a right click. |

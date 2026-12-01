@@ -32,4 +32,5 @@ log_level = "INFO"
 markers = [
     "load: concurrency / load tests; run by default, deselect with -m 'not load'",
     "ui: browser journeys (Playwright); run by default, deselect with -m 'not ui'",
+    "audit: audit trail tests; skipped unless the stack runs it (run_e2e.py --with-audit)",
 ]

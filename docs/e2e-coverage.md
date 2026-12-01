@@ -12,7 +12,7 @@ a row may describe what the code does rather than what the product should do. Co
 | **Target** | **API** = API e2e (pytest, httpx) · **UI** = Playwright journey · **API+UI** = both · **Manual** = keep manual, reason given · **Unit** = belongs in unit/integration tests, not e2e |
 | **P** | **P1** = breaks runs, data or tenant isolation; automate first · **P2** = core feature, automate next · **P3** = nice to have |
 
-Totals in this draft: 111 rows · ✅ 16 · ◐ 10 · — 85 · P1 41 · P2 40 · P3 28.
+Totals in this draft: 111 rows · ✅ 26 · ◐ 22 · — 63 · P1 41 · P2 40 · P3 28.
 
 ---
 
@@ -71,7 +71,7 @@ Totals in this draft: 111 rows · ✅ 16 · ◐ 10 · — 85 · P1 41 · P2 40 �
 | 4.2 | `save_version` lock: concurrent save → conflict, reload | — | API | P1 | Data loss path |
 | 4.3 | Node numbers issued by server (`node_number_seq`) | ◐ (runtime names) | API | P2 | |
 | 4.4 | Flow list: create, rename, delete; my / templates, labels, filter presets | ◐ test_ui_flows (create, rename, delete) | UI | P2 | Tabs, labels, filters not tested |
-| 4.5 | Open flow in editor, add node from menu, connect ports, save, reload shows same graph | ◐ test_ui_flows (edit a node, save, reload, server has it) | UI | P1 | Adding nodes and connecting ports not tested yet |
+| 4.5 | Open flow in editor, add node from menu, connect ports, save, reload shows same graph | ✅ test_ui_flows, test_ui_flow_editor | UI | P1 | Add a Python node from the right-click menu, drag both connections, save, reload |
 | 4.6 | Port rules refuse invalid connections | — | UI | P2 | |
 | 4.7 | Undo / redo, keyboard shortcuts | — | UI | P3 | |
 | 4.8 | Extract to subgraph / unpack | — | UI | P2 | |
@@ -138,12 +138,12 @@ Totals in this draft: 111 rows · ✅ 16 · ◐ 10 · — 85 · P1 41 · P2 40 �
 
 | # | Behaviour | Now | Target | P | Notes |
 |---|---|---|---|---|---|
-| 8.1 | Webhook trigger: config, POST → run starts | — | API | P1 | Through webhook service on localhost tunnel |
-| 8.2 | Webhook fail-closed 401/404/409, 503 when Django down | — | API | P2 | |
-| 8.3 | Schedule trigger fires | — | API | P2 | Needs short interval; slow |
+| 8.1 | Webhook trigger: config, POST → run starts | ✅ test_webhook_trigger | API | P1 | Through nginx and the webhook service (localhost provider); the run receives the payload |
+| 8.2 | Webhook fail-closed 401/404/409, 503 when Django down | ◐ test_webhook_trigger (401 wrong/missing key, 404 unknown path) | API | P2 | 409 and 503 not tested |
+| 8.3 | Schedule trigger fires | ✅ test_schedule_trigger | API | P2 | Fires at its start time; switches itself off after its last run. UI cannot set seconds, so API only |
 | 8.4 | Telegram trigger | — | Manual | P3 | External service |
-| 8.5 | Editor test run of a trigger (`test_payload`) | — | API+UI | P2 | |
-| 8.6 | Webhook triggers settings page | — | UI | P3 | |
+| 8.5 | Editor test run of a trigger (`test_payload`) | ✅ test_ui_webhooks | API+UI | P2 | "Run with test payload" on the webhook node; the run is a test run |
+| 8.6 | Webhook triggers settings page | ◐ test_ui_webhooks (trigger listed with its live URL) | UI | P3 | Create/edit from the page not tested |
 
 ## 9. Chat and voice
 
@@ -160,14 +160,14 @@ Totals in this draft: 111 rows · ✅ 16 · ◐ 10 · — 85 · P1 41 · P2 40 �
 
 | # | Behaviour | Now | Target | P | Notes |
 |---|---|---|---|---|---|
-| 10.1 | Export flow → import into another org: ids remapped, runs | — | API | P1 | Big cross-entity surface |
+| 10.1 | Export flow → import into another org: ids remapped, runs | ✅ test_import_export, test_ui_import_export | API+UI | P1 | Export is a job (zip with export.json); the imported flow runs in the other org |
 | 10.2 | Export excludes dependencies without permission (`X-Export-Excluded`) | — | API | P1 | |
-| 10.3 | Re-import reuses existing entities | — | API | P2 | |
+| 10.3 | Re-import reuses existing entities | ◐ test_import_export, test_ui_import_export (flows are never reused: a second import is "<name> #2") | API | P2 | Reuse of dependencies (tools, configs, venvs) not tested |
 | 10.4 | Partial (copy-paste) node bundles | — | UI | P2 | |
 | 10.5 | Tools / audit presets export-import | — | API | P3 | |
 | 10.6 | Delete → recycle bin → restore (with renaming) | ✅ test_ui_recycle_bin, test_ui_storage | API+UI | P1 | Flow, agent, file restore; a flow restored under a taken name becomes "X #2" |
 | 10.7 | Purge: superadmin only, API keys refused | ◐ test_ui_recycle_bin (no purge button for a non-superadmin) | API | P2 | Purge itself and API-key refusal not tested |
-| 10.8 | Audit trail: run → events searchable, export | — | API | P2 | `auditor` profile + flag |
+| 10.8 | Audit trail: run → events searchable, export | ✅ test_audit_trail (opt-in: `run_e2e.py --with-audit`) | API | P2 | Skipped on a normal run; the audit page in the UI not tested |
 | 10.9 | Audit presets own/shared, `audit:read/export` | — | API | P3 | |
 | 10.10 | Plugins: install, grant, Apps sidebar, gateway check | — | Manual→API | P3 | Needs signed plugin fixture |
 | 10.11 | Plugin activity page | — | UI | P3 | |
@@ -188,6 +188,8 @@ Totals in this draft: 111 rows · ✅ 16 · ◐ 10 · — 85 · P1 41 · P2 40 �
 
 ## Findings from the UI journeys
 
+Phase 1 additions: on /flows the Import button shows a download icon and Export an upload icon (swapped); the e2e stack had the audit trail flags on (dev defaults) without the auditor running, so crew sent events nowhere — now off in `tests/e2e/e2e.env`, on with `--with-audit`.
+
 Defects the browser journeys ran into. Fixed ones are in this branch; the rest need their own tickets.
 
 | Finding | State |
@@ -198,6 +200,7 @@ Defects the browser journeys ran into. Fixed ones are in this branch; the rest n
 | Auth: navigating while a page's startup token refresh is in flight logs the user out (the aborted refresh already rotated the single-use token server-side; the browser never got the new cookie; next refresh → 401). Seen in a trace: `POST /api/auth/refresh/` ERR_ABORTED, then 401 | **Open** — e.g. a short reuse grace for the previous refresh token, or one shared in-flight refresh |
 | Workspace admin dialogs: Create User's per-organization role pickers and its "Role for selected" picker have no accessible name; the Create Role "Organization" picker has none; the "Organization", "Role Name" and "Organization Name" labels have no `for` (the inputs are reached through `aria-label`). Admin tables have no row roles, so rows are found by searching down to one | **Open**, low — same root as the `app-tooltip` finding for the pickers |
 | Storage (RustFS) restarted with no error logged while ten flow runs started at once; 7 run starts got 500 `temporary_credential_issue_error` (Django: connection refused to storage:9000). Its peak memory sits at its 256 MiB cap even under light load | **Suspected** out-of-memory kill under the per-service caps — confirm with `docker inspect` (`OOMKilled`) on a repro of `test_concurrency.py` |
+| Quickstart page: "Update default models" is offered for the previous bundle while a new activation is still in flight; `POST /api/quickstart/apply/` takes no body and applies the last bundle the server knows, so confirming early makes the older bundle the default (seen in a trace) | **Open**, minor — disable the action until the activation answers, or send the bundle name |
 | Agent page: text typed into "About this Agent" right after picking an LLM was not saved once (the LLM save's answer may refresh the form) | **Suspected**, seen once — needs its own check |
 | `django_app` sits at its 1.5 GB memory cap during an e2e run (`docker stats`) | Not a defect: 1.5 GB is its documented budget for one worker (512 MiB × workers + 1 GiB), and the figure includes file cache |
 | Shared `app-tooltip` (`shared/components/tooltip/tooltip.component.html`) renders the visible label of every `app-select`, `app-textarea` and slider as a `<label>` with no `for`: across the app those controls have no accessible label (only callers passing `ariaLabelledby` are fine) | **Open**, app-wide — one shared fix: give `app-tooltip`'s label an id and have the controls pass it as `aria-labelledby` |

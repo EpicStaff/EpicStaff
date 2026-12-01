@@ -44,20 +44,25 @@ def test_quickstart_is_activated_and_made_the_default(
     page = editor_page
     defaults_before = superadmin_client.get("/api/default-models/").json()
     try:
-        quickstart_journey(page, superadmin_client, quickstart, defaults_before["agent_llm_config"])
+        # `quickstart` makes the org's previous bundle, so the page offers to replace it.
+        quickstart_journey(page, superadmin_client)
     finally:
         # The journey changes the org's default models; later journeys must not depend on order.
         superadmin_client.put("/api/default-models/", json=defaults_before)
 
 
-def quickstart_journey(
-    page: Page, superadmin_client: ApiClient, quickstart: Quickstart, default_llm_before: int | None
-) -> None:
+def quickstart_journey(page: Page, superadmin_client: ApiClient) -> None:
     page.goto("/settings/quickstart")
     page.get_by_role("button", name=re.compile(r"^Recommended Provider")).click()
     page.get_by_role("button", name=OPENAI_OPTION).click()
     page.get_by_label("API Key", exact=True).fill(register_secret(f"sk-e2e-ui-{unique_suffix()}"))
-    page.get_by_role("button", name="Activate").click()
+    # The page already offers "Update default models" for the previous bundle; confirming before
+    # the activation has answered would make that older bundle the default.
+    with page.expect_response(
+        lambda response: response.url.endswith("/api/quickstart/") and response.request.method == "POST"
+    ) as activation:
+        page.get_by_role("button", name="Activate").click()
+    new_llm_config_id = activation.value.json()["configs"]["llm_config"]["id"]
 
     expect(page.get_by_text("Update default models?")).to_be_visible(timeout=SAVE_TIMEOUT_SECONDS * 1000)
     page.get_by_role("button", name="Update default models").click()
@@ -67,7 +72,7 @@ def quickstart_journey(
     # The page's success message is short-lived; the org's default models are what changed.
     poll(
         lambda: superadmin_client.get("/api/default-models/").json()["agent_llm_config"],
-        lambda default_llm: default_llm not in (None, default_llm_before, quickstart.llm_config_id),
+        lambda default_llm: default_llm == new_llm_config_id,
         timeout=SAVE_TIMEOUT_SECONDS,
         describe="the default agent LLM to become the new quickstart config",
     )
