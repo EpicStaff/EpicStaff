@@ -3,7 +3,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@a
 import { AppTableCellDirective, AppTableColumnDef, AppTableComponent, TableRow } from '@shared/components';
 
 import { DashboardFlowStats } from '../../models/dashboard-stats.model';
-import { durationScale, formatDuration } from '../../utils/dashboard-duration.util';
+import { durationScale } from '../../utils/dashboard-duration.util';
 import { DashboardDialogComponent } from '../dashboard-dialog/dashboard-dialog.component';
 import { FlowDurationBarComponent } from '../flow-duration-bar/flow-duration-bar.component';
 
@@ -11,7 +11,7 @@ export interface FlowDurationDialogData {
     flows: DashboardFlowStats[];
 }
 
-type FlowSortKey = 'runs' | 'success_rate' | 'avg_seconds' | 'p95_seconds';
+type FlowSortKey = 'runs' | 'success_rate' | 'avg_seconds';
 
 @Component({
     selector: 'app-flow-duration-dialog',
@@ -26,7 +26,6 @@ export class FlowDurationDialogComponent {
         .sort()
         .map((name) => ({ name, value: name }));
 
-    protected readonly formatDuration = formatDuration;
     protected readonly scale = durationScale(this.flows);
     protected readonly sort = signal<{ key: FlowSortKey; descending: boolean }>({ key: 'runs', descending: true });
 
@@ -42,7 +41,6 @@ export class FlowDurationDialogComponent {
         this.sortableColumn('runs', 'Runs', '110px'),
         this.sortableColumn('success_rate', 'Success', '120px'),
         { ...this.sortableColumn('avg_seconds', 'Avg duration', 'minmax(240px, 2fr)'), align: 'start' },
-        this.sortableColumn('p95_seconds', 'p95', '110px'),
     ]);
 
     protected onSort({ key }: { key: string }): void {

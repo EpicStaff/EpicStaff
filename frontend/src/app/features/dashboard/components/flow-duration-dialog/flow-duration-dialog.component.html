@@ -1,6 +1,6 @@
 <app-dashboard-dialog
     title="Duration per flow"
-    description="Runs, success rate and duration of each flow in the selected period. Bar = average, tick = p95."
+    description="Runs, success rate and average duration of each flow in the selected period."
     [count]="rows().length"
 >
     <app-table
@@ -35,15 +35,8 @@
             <app-flow-duration-bar
                 class="flow-duration-dialog__bar"
                 [avgSeconds]="row['avg_seconds']"
-                [p95Seconds]="row['p95_seconds']"
                 [scale]="scale"
             />
-        </ng-template>
-        <ng-template
-            appTableCell="p95_seconds"
-            let-row
-        >
-            <span class="flow-duration-dialog__muted">≤ {{ formatDuration(row['p95_seconds']) }}</span>
         </ng-template>
     </app-table>
 </app-dashboard-dialog>

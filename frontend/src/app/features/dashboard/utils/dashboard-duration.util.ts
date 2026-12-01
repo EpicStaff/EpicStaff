@@ -21,5 +21,5 @@ export function formatDuration(totalSeconds: number): string {
 }
 
 export function durationScale(flows: DashboardFlowStats[]): number {
-    return Math.max(1, ...flows.map((flow) => Math.max(flow.avg_seconds, flow.p95_seconds)));
+    return Math.max(1, ...flows.map((flow) => flow.avg_seconds));
 }

@@ -2,7 +2,7 @@ import { Dialog } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 
 import { DashboardFlowStats } from '../../models/dashboard-stats.model';
-import { durationScale, formatDuration } from '../../utils/dashboard-duration.util';
+import { durationScale } from '../../utils/dashboard-duration.util';
 import { FlowDurationBarComponent } from '../flow-duration-bar/flow-duration-bar.component';
 import {
     FlowDurationDialogComponent,
@@ -25,7 +25,6 @@ export class FlowDurationCardComponent {
     protected readonly previewRows = PREVIEW_ROWS;
     protected readonly previewFlows = computed(() => this.flows().slice(0, PREVIEW_ROWS));
     protected readonly scale = computed(() => durationScale(this.flows()));
-    protected readonly formatDuration = formatDuration;
 
     protected openAll(): void {
         this.dialog.open<void, FlowDurationDialogData>(FlowDurationDialogComponent, {

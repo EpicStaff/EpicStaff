@@ -8,7 +8,6 @@
         <span class="flow-duration-card__count">{{ flows().length }}</span>
     </span>
     <div class="flow-duration-card__head-right">
-        <span class="flow-duration-card__hint">Bar = average · tick = p95</span>
         @if (flows().length > previewRows) {
             <button
                 type="button"
@@ -30,7 +29,6 @@
                     <th class="flow-duration-card__num">Runs</th>
                     <th class="flow-duration-card__num">Success</th>
                     <th>Avg duration</th>
-                    <th class="flow-duration-card__num">p95</th>
                 </tr>
             </thead>
             <tbody>
@@ -47,12 +45,8 @@
                         <td>
                             <app-flow-duration-bar
                                 [avgSeconds]="flow.avg_seconds"
-                                [p95Seconds]="flow.p95_seconds"
                                 [scale]="scale()"
                             />
-                        </td>
-                        <td class="flow-duration-card__num flow-duration-card__muted">
-                            ≤ {{ formatDuration(flow.p95_seconds) }}
                         </td>
                     </tr>
                 }

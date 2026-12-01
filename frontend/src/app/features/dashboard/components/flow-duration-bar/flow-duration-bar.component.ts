@@ -10,10 +10,6 @@ import { formatDuration } from '../../utils/dashboard-duration.util';
                 class="flow-duration-bar__avg"
                 [style.width.%]="(avgSeconds() / scale()) * 100"
             ></span>
-            <span
-                class="flow-duration-bar__p95"
-                [style.left.%]="(p95Seconds() / scale()) * 100"
-            ></span>
         </span>
         <span class="flow-duration-bar__value">{{ label() }}</span>
     `,
@@ -39,15 +35,6 @@ import { formatDuration } from '../../utils/dashboard-duration.util';
             border-radius: 4px;
             background: var(--accent-color);
         }
-        .flow-duration-bar__p95 {
-            position: absolute;
-            top: -3px;
-            width: 2px;
-            height: 14px;
-            margin-left: -1px;
-            border-radius: 1px;
-            background: var(--color-text-primary);
-        }
         .flow-duration-bar__value {
             width: 56px;
             text-align: right;
@@ -57,7 +44,6 @@ import { formatDuration } from '../../utils/dashboard-duration.util';
 })
 export class FlowDurationBarComponent {
     readonly avgSeconds = input.required<number>();
-    readonly p95Seconds = input.required<number>();
     readonly scale = input.required<number>();
 
     protected readonly label = computed(() => formatDuration(this.avgSeconds()));
