@@ -4,16 +4,22 @@ Which node types are triggers is declared once, by `starts_runs` in the bulk-sav
 NODE_TYPE_REGISTRY; everything here derives from it. A trigger node starts flow runs
 by itself, so writing one — directly, by copying, importing or restoring a flow
 that holds one, or by restoring a recycle-bin item that brings one back — requires
-USE on flows (`TriggerNodeAccess`, shared as `trigger_node_access`).
+Run (USE) on flows (`TriggerNodeAccess`, shared as `trigger_node_access`).
 `TriggerNodeInspector` answers whether a source holds a trigger node, and which
 flows hold one on a webhook trigger. The module-level functions answer whether
 running a piece of code needs USE because a trigger node owns it.
 """
 
 from collections.abc import Iterable
+from itertools import starmap
+from typing import NamedTuple
 
 from django.db.models import Model, Q, QuerySet
 from rbac.access.effective import EffectivePermissions
+from rbac.access.entity_permissions.errors import _denied_entities
+from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION
+from rbac.access.entity_permissions.registry import kind_for
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.access.resolver import PermissionResolver
 from rbac.models.enums import Permission, ResourceType
 from tables.exceptions import (
@@ -36,42 +42,68 @@ TRIGGER_NODE_TYPES: frozenset[str] = frozenset(
     if relation_name in TRIGGER_NODE_LIST_KEYS
 )
 
+_FLOW = kind_for("flow")
+
+
+class _FlowActions(NamedTuple):
+    id: int
+    name: str
+    mask: int
+
 
 class TriggerNodeAccess:
-    """Who may write trigger nodes: the flows:USE gates around them.
+    """Who may write trigger nodes: the Run (USE) gates around them.
 
-    The resolver decides; superadmin passes through it, never through a check here.
+    Writing into a flow that exists asks Run on that flow; a flow that a copy or an
+    import creates has no actions of its own yet, so it asks Run in the Default
+    Actions for flows. The resolver decides; superadmin passes through it, never
+    through a check here.
     """
 
     def __init__(self, resolver: PermissionResolver | None = None):
         self._resolver = resolver or PermissionResolver()
 
-    def assert_may_write(self, user, org_id: int) -> None:
-        """Assert `user` may create or edit trigger nodes in `org_id`.
+    def assert_may_write(self, user, flow: Graph) -> None:
+        """Assert `user` may create or edit trigger nodes in `flow`.
 
-        For the bulk flow save and the trigger node endpoints. Deleting a trigger node
-        needs no USE: it stops runs.
+        For the bulk flow save and the trigger node endpoints, after the flow's own
+        View and Edit checks. Deleting a trigger node needs no Run: it stops runs.
 
         Raises:
-            OrgMembershipRequiredError (403): `user` is not a member of `org_id`.
-            OrgDeactivatedError (403): `user` is a member of `org_id` and it is inactive.
-            TriggerNodesRequireUsePermissionError (403): the role lacks USE on flows.
+            OrgMembershipRequiredError (403): `user` is not a member of the flow's org.
+            OrgDeactivatedError (403): `user` is a member of that org and it is inactive.
+            TriggerNodesRequireUsePermissionError (403): the role lacks Run on `flow`.
         """
-        effective_permissions = self._resolver.resolve(user=user, org_id=org_id)
-        if not effective_permissions.can(ResourceType.FLOWS, Permission.USE):
-            raise TriggerNodesRequireUsePermissionError()
+        self._assert_run_on_every(user, flow.org_id, Graph.objects.filter(pk=flow.pk))
+
+    def assert_may_edit_shared_webhook(self, user, webhook_trigger: WebhookTrigger) -> None:
+        """Assert `user` may change a webhook trigger the trigger nodes of several flows may use.
+
+        Changing its auth, path or tunnel can bring those nodes live, so it is a
+        trigger-node write on every flow using it, all or nothing. A trigger no live
+        node uses passes.
+
+        Raises:
+            TriggerNodesRequireUsePermissionError (403): the role lacks Run on a flow
+                using the trigger; names the flows the caller can view, counts the others.
+        """
+        self._assert_run_on_every(
+            user,
+            webhook_trigger.org_id,
+            TriggerNodeInspector.graphs_attached_to_webhook_trigger(webhook_trigger),
+        )
 
     def assert_may_recreate(self, effective_permissions: EffectivePermissions) -> None:
-        """Assert the caller may copy, import or restore a flow that holds trigger nodes.
+        """Assert the caller may copy or import a flow that holds trigger nodes.
 
         Call it only once the source is known to hold a trigger node, before writing.
         For callers that already hold resolved permissions (the import services).
 
         Raises:
-            FlowWithTriggerNodesRequiresUsePermissionError (403): the role lacks USE on
-                flows.
+            FlowWithTriggerNodesRequiresUsePermissionError (403): Run is not in the
+                role's Default Actions for flows.
         """
-        if not effective_permissions.can(ResourceType.FLOWS, Permission.USE):
+        if not effective_permissions.can_by_default(ResourceType.FLOWS, Permission.USE):
             raise FlowWithTriggerNodesRequiresUsePermissionError()
 
     def assert_user_may_recreate(self, user, org_id: int) -> None:
@@ -83,14 +115,48 @@ class TriggerNodeAccess:
 
         Call it on the binned row, before restoring it. A restore that brings no
         trigger node back or live (`TriggerNodeInspector.restore_brings_back_any`)
-        resolves nothing and always passes.
+        resolves nothing and always passes. A flow asks Run on itself; any other root
+        asks `assert_user_may_recreate`.
 
         Raises:
             FlowWithTriggerNodesRequiresUsePermissionError (403): the restore brings
-                trigger nodes back and the role lacks USE on flows.
+                trigger nodes back and the role lacks Run on the flow, or by default.
         """
-        if TriggerNodeInspector.restore_brings_back_any(root):
+        if not TriggerNodeInspector.restore_brings_back_any(root):
+            return
+        if not isinstance(root, Graph):
             self.assert_user_may_recreate(user, org_id)
+            return
+        # The binned flow has no actions while in the bin; its own rule stays with it
+        # and is what it has again once restored, so it is read off the binned row.
+        if self._flows_without_run(user, org_id, Graph._base_manager.filter(pk=root.pk)):
+            raise FlowWithTriggerNodesRequiresUsePermissionError()
+
+    def _assert_run_on_every(self, user, org_id: int, flows: QuerySet[Graph]) -> None:
+        lacking = self._flows_without_run(user, org_id, flows)
+        if not lacking:
+            return
+        viewable = [flow for flow in lacking if flow.mask & Permission.READ]
+        raise TriggerNodesRequireUsePermissionError(
+            denied=[
+                entry
+                for flow in viewable
+                for entry in _denied_entities(_FLOW, flow.id, flow.name, int(Permission.USE))
+            ],
+            hidden_denied_count=len(lacking) - len(viewable),
+        )
+
+    def _flows_without_run(self, user, org_id: int, flows: QuerySet[Graph]) -> list[_FlowActions]:
+        """Return the flows among `flows` the user lacks Run on, each with its actions; one query."""
+        resolver = EntityPermissionResolver(
+            self._resolver.resolve(user=user, org_id=org_id), org_id
+        )
+        rows = (
+            resolver.with_actions(_FLOW, flows)
+            .order_by("name", "pk")
+            .values_list("pk", "name", _MASK_ANNOTATION)
+        )
+        return [flow for flow in starmap(_FlowActions, rows) if not flow.mask & Permission.USE]
 
 
 trigger_node_access = TriggerNodeAccess()

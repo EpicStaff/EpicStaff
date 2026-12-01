@@ -1,6 +1,7 @@
 import math
 from typing import TYPE_CHECKING
 
+from rbac.access.entity_permissions.errors import EntityPermissionDeniedError
 from rest_framework.exceptions import Throttled
 from utils.exceptions import CustomAPIExeption
 
@@ -67,19 +68,22 @@ class ParentSessionNotFoundError(CustomAPIExeption):
     default_code = "parent_session_not_found"
 
 
-class TriggerNodesRequireUsePermissionError(CustomAPIExeption):
-    """Raised when a caller without USE on flows would create or edit a trigger node.
+class TriggerNodesRequireUsePermissionError(EntityPermissionDeniedError):
+    """Raised when a caller would create or edit a trigger node without Run on its flow.
 
     Trigger nodes (webhook, Telegram, schedule) start flow runs by themselves, so
-    writing one is gated on the same permission as running the flow.
+    writing one is gated on the same action as running the flow. The body is every
+    item refusal's: the flows the caller can view are named, the others counted.
     """
 
-    status_code = 403
     default_detail = (
         "Trigger nodes (webhook, Telegram, schedule) start flow runs, so creating or "
-        "editing them requires the Use permission on flows."
+        "editing them requires the Run permission on their flows."
     )
     default_code = "trigger_nodes_require_use_permission"
+
+    def _wording(self, denied, hidden_denied_count: int) -> str:
+        return f"{self.default_detail} {super()._wording(denied, hidden_denied_count)}"
 
 
 class FlowWithTriggerNodesRequiresUsePermissionError(CustomAPIExeption):

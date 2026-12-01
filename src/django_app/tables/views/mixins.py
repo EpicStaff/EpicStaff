@@ -107,30 +107,33 @@ class CopyActionMixin:
 
 
 class TriggerNodeUsePermissionMixin:
-    """Require FLOWS.USE, besides the action's own bit, to create or edit a trigger node.
+    """Require Run (USE) on the node's flow, besides Edit on it, to create or edit a trigger node.
 
     For the webhook, Telegram and schedule trigger node viewsets: a trigger node
-    starts flow runs by itself. Place it after the org-scoping mixin. Reads and
-    deletes keep their usual gate.
+    starts flow runs by itself. Place it before the flow content mixin, whose check of
+    a flow named in the body it extends. Reads and deletes keep their usual gate.
 
-    `create` is checked with the other permission checks, as there is no node to
-    look up. The detail actions are checked right after the org-scoped lookup, so
-    another org's node or a missing id is a 404 before any USE 403, and the 403
-    still comes before the body is validated or anything is written or sent.
+    The detail actions are checked right after the lookup, so another org's node, a
+    node of a hidden flow or a missing id is a 404 before any Run 403, and the 403
+    still comes before the body is validated or anything is written or sent. A flow
+    named in the body (`create`, or a node moved to another flow) is checked after
+    validation, right after its Edit check: a hidden flow fails at the field like a
+    missing one.
     """
 
     use_gated_detail_actions = frozenset({"update", "partial_update", "register_webhook"})
 
-    def check_permissions(self, request):
-        super().check_permissions(request)
-        if self.action == "create":
-            trigger_node_access.assert_may_write(request.user, self.get_active_org_id())
-
     def get_object(self):
         instance = super().get_object()
         if self.action in self.use_gated_detail_actions:
-            trigger_node_access.assert_may_write(self.request.user, self.get_active_org_id())
+            trigger_node_access.assert_may_write(self.request.user, instance.graph)
         return instance
+
+    def _assert_entity_action_through_parent(self, serializer, parent_field: str) -> None:
+        super()._assert_entity_action_through_parent(serializer, parent_field)
+        trigger_node_access.assert_may_write(
+            self.request.user, serializer.validated_data[parent_field]
+        )
 
 
 class BulkDeleteActionMixin:

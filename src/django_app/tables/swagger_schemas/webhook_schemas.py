@@ -7,9 +7,10 @@ from tables.serializers.model_serializers import (
 from tables.swagger_schemas.common_schemas import UNAUTHORIZED_401_RESPONSE
 
 _TRIGGER_NODE_USE_PERMISSION_DESCRIPTION = (
-    "Requires USE on flows besides the action's own flows permission: a trigger node "
-    "starts flow runs by itself. Without it the response is 403 "
-    "`trigger_nodes_require_use_permission` and nothing is written."
+    "Requires Run (USE) on the node's flow besides Edit on it: a trigger node starts "
+    "flow runs by itself. Without it the response is 403 "
+    "`trigger_nodes_require_use_permission`, naming the flow in `denied_entities`, and "
+    "nothing is written."
 )
 
 WEBHOOK_TRIGGER_NODE_CREATE = {
@@ -57,10 +58,12 @@ WEBHOOK_TRIGGER_CREATE = {"description": _WEBHOOK_TRIGGER_AUTH_DESCRIPTION}
 
 _ATTACHED_TRIGGER_USE_DESCRIPTION = (
     " Updating a trigger that a live webhook or Telegram trigger node is attached to "
-    "also requires USE on flows, since its auth, path or tunnel decides whether those "
-    "nodes receive deliveries; without it the response is 403 "
-    "`trigger_nodes_require_use_permission` and nothing is written. A trigger with no "
-    "attached nodes needs only the webhooks permission."
+    "also requires Run (USE) on every flow holding such a node, since its auth, path "
+    "or tunnel decides whether those nodes receive deliveries; without it the response "
+    "is 403 `trigger_nodes_require_use_permission` and nothing is written. "
+    "`denied_entities` names the flows the caller can view, `hidden_denied_count` "
+    "counts the others. A trigger with no attached nodes needs only the webhooks "
+    "permission."
 )
 
 WEBHOOK_TRIGGER_UPDATE = {
@@ -76,10 +79,9 @@ WEBHOOK_TRIGGER_FLOWS_GET = {
     "description": (
         "The live flows of the active organization with at least one live webhook or "
         "Telegram trigger node attached to this trigger -- the trigger nodes that make "
-        "updating the trigger require USE on flows. `flow_count` is the number of such "
-        "flows, each counted once. `flows` lists them by name, then id, at most 50; it "
-        "is empty when the caller lacks READ on flows, while `flow_count` stays the "
-        "true total."
+        "updating the trigger require Run on those flows. `flow_count` is the number of "
+        "such flows, each counted once. `flows` lists them by name, then id, at most 50, "
+        "each by name; `id` is null for a flow the caller cannot view."
     ),
     "responses": {
         200: OpenApiResponse(
@@ -98,8 +100,14 @@ WEBHOOK_TRIGGER_FLOWS_GET = {
                     status_codes=["200"],
                 ),
                 OpenApiExample(
-                    "Caller cannot read flows",
-                    value={"flow_count": 2, "flows": []},
+                    "Caller cannot view one of the flows",
+                    value={
+                        "flow_count": 2,
+                        "flows": [
+                            {"id": 12, "name": "Inbound orders"},
+                            {"id": None, "name": "Support bot"},
+                        ],
+                    },
                     response_only=True,
                     status_codes=["200"],
                 ),
@@ -236,8 +244,8 @@ TELEGRAM_TRIGGER_NODE_REGISTER_WEBHOOK_POST = {
         401: UNAUTHORIZED_401_RESPONSE,
         403: OpenApiResponse(
             description=(
-                "The caller lacks UPDATE on flows (`permission_denied`) or USE on flows "
-                "(`trigger_nodes_require_use_permission`)."
+                "The caller lacks Edit, or Run (`trigger_nodes_require_use_permission`), "
+                "on the node's flow."
             )
         ),
         404: OpenApiResponse(description="No such node in the active organization."),

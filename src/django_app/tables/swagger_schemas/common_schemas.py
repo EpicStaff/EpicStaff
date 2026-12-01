@@ -47,8 +47,10 @@ TRIGGER_NODES_REQUIRE_USE_403_RESPONSE = OpenApiResponse(
     response=OpenApiTypes.OBJECT,
     description=(
         "The request would create or edit a trigger node (webhook, Telegram, schedule) "
-        "and the caller lacks USE on flows; nothing was written. Also returned as the "
-        "standard `permission_denied` 403 when the caller lacks the endpoint's own permission."
+        "and the caller lacks Run (USE) on its flow; nothing was written. "
+        "`denied_entities` names the flow, `hidden_denied_count` counts flows the caller "
+        "cannot view. Also returned as the standard `permission_denied` 403 when the "
+        "caller lacks the endpoint's own permission."
     ),
     examples=[
         OpenApiExample(
@@ -68,8 +70,9 @@ FLOW_WITH_TRIGGER_NODES_403_RESPONSE = OpenApiResponse(
     response=OpenApiTypes.OBJECT,
     description=(
         "The flow, file or snapshot holds a trigger node (webhook, Telegram, schedule) and "
-        "the caller lacks USE on flows; nothing was written. Also returned as the standard "
-        "`permission_denied` 403 when the caller lacks the endpoint's own permission."
+        "Run (USE) is not in the caller's Default Actions for flows; nothing was written. "
+        "Also returned as the standard `permission_denied` 403 when the caller lacks the "
+        "endpoint's own permission."
     ),
     examples=[
         OpenApiExample(

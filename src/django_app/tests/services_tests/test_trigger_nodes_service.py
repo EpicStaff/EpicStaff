@@ -266,7 +266,7 @@ class TestAssertMayWriteAndRecreateByUser:
         access = TriggerNodeAccess()
 
         with pytest.raises(TriggerNodesRequireUsePermissionError):
-            access.assert_may_write(user, acme.id)
+            access.assert_may_write(user, Graph.objects.create(name="f", org=acme))
         with pytest.raises(FlowWithTriggerNodesRequiresUsePermissionError):
             access.assert_user_may_recreate(user, acme.id)
 
@@ -276,13 +276,13 @@ class TestAssertMayWriteAndRecreateByUser:
         )
         access = TriggerNodeAccess()
 
-        access.assert_may_write(user, acme.id)
+        access.assert_may_write(user, Graph.objects.create(name="f", org=acme))
         access.assert_user_may_recreate(user, acme.id)
 
     def test_superadmin_passes_both(self, superadmin, acme):
         access = TriggerNodeAccess()
 
-        access.assert_may_write(superadmin, acme.id)
+        access.assert_may_write(superadmin, Graph.objects.create(name="f", org=acme))
         access.assert_user_may_recreate(superadmin, acme.id)
 
     def test_a_runner_of_another_org_is_not_a_member(self, custom_role_member, acme, beta):
@@ -291,4 +291,4 @@ class TestAssertMayWriteAndRecreateByUser:
         )
 
         with pytest.raises(OrgMembershipRequiredError):
-            TriggerNodeAccess().assert_may_write(user, acme.id)
+            TriggerNodeAccess().assert_may_write(user, Graph.objects.create(name="f", org=acme))

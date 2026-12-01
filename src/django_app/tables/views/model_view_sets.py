@@ -28,6 +28,7 @@ from rbac.access.action_map import DEFAULT_ACTION_MAP, FLOW_CONTENT_ACTION_MAP
 from rbac.access.asserts import assert_org_permission
 from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION
 from rbac.access.entity_permissions.registry import kind_for
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.access.gates import (
     DenyPersonalAndSystemApiKeys,
     DenyPluginCredential,
@@ -921,10 +922,11 @@ class GraphViewSet(
             return Response({"errors": input_serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
 
         graph = self.get_object()
-        # Creating or editing a trigger node, even only moving it, needs USE; deleting
-        # one does not. Checked after get_object so a foreign flow stays a 404.
+        # Creating or editing a trigger node, even only moving it, needs Run on this
+        # flow; deleting one does not. Checked after get_object so a foreign or hidden
+        # flow stays a 404.
         if any(input_serializer.validated_data[key] for key in TRIGGER_NODE_LIST_KEYS):
-            trigger_node_access.assert_may_write(request.user, graph.org_id)
+            trigger_node_access.assert_may_write(request.user, graph)
         try:
             GraphBulkSaveService().save(graph, input_serializer.validated_data, request=request)
         except BulkSaveValidationError as exc:
@@ -2515,9 +2517,9 @@ class GraphOrganizationUserViewSet(
 class WebhookTriggerNodeViewSet(
     SecretUseCheckedViewSetMixin,
     StorageGrantCheckedViewSetMixin,
+    TriggerNodeUsePermissionMixin,
     _FlowContentViewSetMixin,
     OrgScopedChildViewSetMixin,
-    TriggerNodeUsePermissionMixin,
     LastEditDestroyViewSetMixin,
     ContentHashPreconditionMixin,
     viewsets.ModelViewSet,
@@ -2591,13 +2593,12 @@ class WebhookTriggerViewSet(
     def update(self, request, *args, **kwargs):
         # Also serves partial_update. Re-keying, re-pathing or re-tunnelling a trigger
         # that nodes are attached to can bring them live (and Telegram `auth_kind`
-        # re-registers every attached node), so it needs flows:USE like editing the
-        # nodes. Checked after get_object (another org's trigger stays a 404) and
-        # before any body-dependent check, so a caller without USE always gets the
-        # same 403.
+        # re-registers every attached node), so it needs Run on every flow using it,
+        # like editing the nodes. Checked after get_object (another org's trigger
+        # stays a 404) and before any body-dependent check, so a caller without Run
+        # always gets the same 403.
         instance = self.get_object()
-        if TriggerNodeInspector.has_any_attached_to_webhook_trigger(instance):
-            trigger_node_access.assert_may_write(request.user, instance.org_id)
+        trigger_node_access.assert_may_edit_shared_webhook(request.user, instance)
         new_provider = request.data.get("provider_type", instance.provider_type)
         if new_provider in LOCAL_ONLY_PROVIDERS and instance.twilio_channels.exists():
             return Response(
@@ -2619,19 +2620,20 @@ class WebhookTriggerViewSet(
     @extend_schema(**WEBHOOK_TRIGGER_FLOWS_GET)
     @action(detail=True, methods=["get"], url_path="flows")
     def flows_using_trigger(self, request, pk=None):
-        """Return the flows whose trigger nodes make updating this trigger need flows:USE."""
+        """Return the flows whose trigger nodes make updating this trigger need Run on them."""
         graphs = TriggerNodeInspector.graphs_attached_to_webhook_trigger(self.get_object())
-        effective_permissions = PermissionResolver().resolve(
-            user=request.user, org_id=self.get_active_org_id()
+        # Names of related flows are always shown; the id only of a flow the caller
+        # may view.
+        rows = (
+            EntityPermissionResolver.for_request(request)
+            .with_actions(kind_for("flow"), graphs)
+            .order_by("name", "id")
+            .values_list("id", "name", _MASK_ANNOTATION)[: self.flows_using_trigger_limit]
         )
-        # Names only for callers who could list these flows anyway; the count is safe
-        # for anyone who may read the trigger.
-        if effective_permissions.can(ResourceType.FLOWS, Permission.READ):
-            flows = list(
-                graphs.order_by("name", "id").values("id", "name")[: self.flows_using_trigger_limit]
-            )
-        else:
-            flows = []
+        flows = [
+            {"id": flow_id if mask & Permission.READ else None, "name": name}
+            for flow_id, name, mask in rows
+        ]
         payload = {"flow_count": graphs.count(), "flows": flows}
         return Response(WebhookTriggerFlowsSerializer(payload).data)
 
@@ -2643,9 +2645,9 @@ class WebhookTriggerViewSet(
 )
 class TelegramTriggerNodeViewSet(
     SecretUseCheckedViewSetMixin,
+    TriggerNodeUsePermissionMixin,
     _FlowContentViewSetMixin,
     OrgScopedChildViewSetMixin,
-    TriggerNodeUsePermissionMixin,
     LastEditDestroyViewSetMixin,
     ContentHashPreconditionMixin,
     ModelViewSet,
@@ -2693,9 +2695,9 @@ class TelegramTriggerNodeViewSet(
     partial_update=extend_schema(**SCHEDULE_TRIGGER_NODE_WRITE),
 )
 class ScheduleTriggerNodeViewSet(
+    TriggerNodeUsePermissionMixin,
     _FlowContentViewSetMixin,
     OrgScopedChildViewSetMixin,
-    TriggerNodeUsePermissionMixin,
     LastEditDestroyViewSetMixin,
     ContentHashPreconditionMixin,
     ModelViewSet,

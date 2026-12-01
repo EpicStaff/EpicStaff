@@ -18,7 +18,9 @@ class WebhookTriggerSerializer(serializers.ModelSerializer):
 
 
 class WebhookTriggerFlowSerializer(serializers.Serializer):
-    id = serializers.IntegerField()
+    id = serializers.IntegerField(
+        allow_null=True, help_text="Null for a flow the caller cannot view."
+    )
     name = serializers.CharField()
 
 
@@ -30,7 +32,5 @@ class WebhookTriggerFlowsSerializer(serializers.Serializer):
     )
     flows = WebhookTriggerFlowSerializer(
         many=True,
-        help_text=(
-            "The first of those flows by name, then id; empty when the caller cannot read flows."
-        ),
+        help_text="The first of those flows by name, then id; each named, viewable or not.",
     )

@@ -1,18 +1,23 @@
-"""Creating or editing a trigger node (webhook, Telegram, schedule) needs flows:USE.
+"""Creating or editing a trigger node (webhook, Telegram, schedule) needs Run on its flow.
 
 A trigger node starts flow runs by itself, so the bulk flow save and the three
-trigger node viewsets require USE on top of the action's own flows bit. Deleting a
-trigger node, and saving a flow without touching one, keep working without USE.
+trigger node viewsets require Run (USE) on the node's flow on top of Edit. Deleting a
+trigger node, and saving a flow without touching one, keep working without Run.
 Another org's flow or node, and a missing id, are a 404 for every caller, before
-any USE 403.
+any Run 403. Editing a webhook trigger needs Run on every flow using it; copying a
+flow with trigger nodes needs Run in the Default Actions for flows; restoring one
+from the recycle bin needs Run on it.
 """
+
+from types import SimpleNamespace
 
 import pytest
 from django.urls import reverse
 from rest_framework import status
 
+from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
-from tables.models import Graph, PythonCode
+from tables.models import Graph, PythonCode, WebhookTrigger
 from tables.models.graph_models import (
     PythonNode,
     ScheduleTriggerNode,
@@ -20,10 +25,13 @@ from tables.models.graph_models import (
     WebhookTriggerNode,
 )
 from tables.services.telegram_trigger_service import TelegramTriggerService
+from tables.services.webhook_trigger_service import WebhookTriggerService
 from tests.custom_role_fixtures import *  # noqa: F401,F403
+from tests.entity_permission_fixtures import client_of, give_rule, make_role
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 TRIGGER_CODE = "trigger_nodes_require_use_permission"
+RECREATE_CODE = "flow_with_trigger_nodes_requires_use_permission"
 EDITOR = Permission.CREATE | Permission.READ | Permission.UPDATE | Permission.DELETE
 PYTHON_CODE_DATA = {
     "code": "def main(**kwargs):\n    return None\n",
@@ -497,3 +505,238 @@ class TestTriggerNodeViewSets:
         )
 
         assert response.status_code == status.HTTP_201_CREATED, response.content
+
+
+# ── per flow: Run on the trigger node's own flow ─────────────────────────────
+#
+# The custom role "Support" may View and Edit flows by default, without Run. An own
+# rule adds Run on the flow "Refund bot"; "Order status" has no rule, so it is
+# editable without Run; an own rule with no actions hides "Payroll".
+
+READ, UPDATE, USE = Permission.READ, Permission.UPDATE, Permission.USE
+CREATE, EXPORT = Permission.CREATE, Permission.EXPORT
+FLOWS = ResourceType.FLOWS.value
+WEBHOOKS = ResourceType.WEBHOOKS.value
+
+
+def _member_client(django_user_model, org, role):
+    user = django_user_model.objects.create_user(
+        email=f"{role.name.lower()}@example.com", password="StrongPass123!"
+    )
+    OrganizationUser.objects.create(user=user, org=org, role=role)
+    return client_of(user, org)
+
+
+@pytest.fixture
+def flows(acme):
+    return SimpleNamespace(
+        runnable=Graph.objects.create(name="Refund bot", org=acme),
+        editable=Graph.objects.create(name="Order status", org=acme),
+        hidden=Graph.objects.create(name="Payroll", org=acme),
+    )
+
+
+@pytest.fixture
+def support_client(django_user_model, acme, flows):
+    role = make_role(acme, "Support", **{FLOWS: int(READ | UPDATE), WEBHOOKS: int(READ | UPDATE)})
+    give_rule(role, flows.runnable, READ | UPDATE | USE)
+    give_rule(role, flows.hidden, 0)
+    return _member_client(django_user_model, acme, role)
+
+
+def _denied_run_on(flow):
+    return [{"entity_type": "flow", "id": flow.id, "name": flow.name, "action": "use"}]
+
+
+def _schedule_create(client, flow_id):
+    return client.post(
+        reverse("scheduletriggernode-list"),
+        {"graph": flow_id, "node_name": "Hourly"},
+        format="json",
+    )
+
+
+def _attach_to_webhook_trigger(trigger, flow):
+    return WebhookTriggerNode.objects.create(
+        graph=flow,
+        node_name="Incoming",
+        webhook_trigger=trigger,
+        python_code=PythonCode.objects.create(code="def main(**kwargs): ..."),
+    )
+
+
+@pytest.mark.django_db
+def test_trigger_node_write_needs_run_on_that_flow(support_client, flows):
+    created = _schedule_create(support_client, flows.runnable.id)
+    refused = _schedule_create(support_client, flows.editable.id)
+    hidden = _schedule_create(support_client, flows.hidden.id)
+    missing = _schedule_create(support_client, 999_999)
+
+    assert created.status_code == status.HTTP_201_CREATED, created.content
+    _assert_trigger_denied(refused)
+    assert refused.json()["denied_entities"] == _denied_run_on(flows.editable)
+    assert refused.json()["hidden_denied_count"] == 0
+    assert not ScheduleTriggerNode.objects.filter(graph=flows.editable).exists()
+    # A hidden flow is answered like a missing one, before any Run refusal.
+    assert hidden.status_code == missing.status_code == status.HTTP_400_BAD_REQUEST
+    assert hidden.content.decode().replace(str(flows.hidden.id), "<id>") == (
+        missing.content.decode().replace("999999", "<id>")
+    )
+
+
+@pytest.mark.django_db
+def test_run_on_another_flow_does_not_help(support_client, flows):
+    node = _schedule_node(flows.editable)
+
+    patched = support_client.patch(
+        reverse("scheduletriggernode-detail", args=[node.id]),
+        {"node_name": "Renamed"},
+        format="json",
+    )
+    saved = support_client.post(
+        _save_url(flows.editable),
+        {
+            "save_version": flows.editable.save_version,
+            "schedule_trigger_node_list": [_plain_node_payload(flows.editable)],
+        },
+        format="json",
+    )
+
+    _assert_trigger_denied(patched)
+    _assert_trigger_denied(saved)
+    assert patched.json()["denied_entities"] == _denied_run_on(flows.editable)
+    node.refresh_from_db()
+    assert node.node_name == "Hourly"
+    assert ScheduleTriggerNode.objects.filter(graph=flows.editable).count() == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("other_flow", "expected_status", "named", "hidden_denied_count"),
+    [
+        pytest.param(None, status.HTTP_200_OK, False, 0, id="run-on-every-flow"),
+        pytest.param(
+            "editable", status.HTTP_403_FORBIDDEN, True, 0, id="a-visible-flow-without-run"
+        ),
+        pytest.param("hidden", status.HTTP_403_FORBIDDEN, False, 1, id="a-hidden-flow"),
+    ],
+)
+def test_shared_webhook_edit_needs_run_on_every_flow_using_it(
+    support_client, acme, flows, mocker, other_flow, expected_status, named, hidden_denied_count
+):
+    mocker.patch.object(WebhookTriggerService, "register_webhooks", return_value=True)
+    trigger = WebhookTrigger.objects.create(path="shared", org=acme, provider_type=None)
+    _attach_to_webhook_trigger(trigger, flows.runnable)
+    if other_flow is not None:
+        _attach_to_webhook_trigger(trigger, getattr(flows, other_flow))
+
+    response = support_client.patch(
+        reverse("webhooktrigger-detail", args=[trigger.id]), {"path": "renamed"}, format="json"
+    )
+
+    assert response.status_code == expected_status, response.content
+    trigger.refresh_from_db()
+    if expected_status == status.HTTP_200_OK:
+        assert trigger.path == "renamed"
+        return
+    assert response.data["code"] == TRIGGER_CODE
+    assert response.json()["denied_entities"] == (_denied_run_on(flows.editable) if named else [])
+    assert response.json()["hidden_denied_count"] == hidden_denied_count
+    assert trigger.path == "shared"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("default_actions", "rule_on_source", "expected_status"),
+    [
+        pytest.param(CREATE | READ, READ | EXPORT | USE, 403, id="run-on-the-source-only"),
+        pytest.param(CREATE | READ | USE, READ | EXPORT, 201, id="run-by-default-only"),
+    ],
+)
+def test_copy_of_a_flow_with_triggers_needs_run_by_default(
+    django_user_model, acme, default_actions, rule_on_source, expected_status
+):
+    source = Graph.objects.create(name="Refund bot", org=acme)
+    _schedule_node(source)
+    role = make_role(acme, "Copier", **{FLOWS: int(default_actions)})
+    give_rule(role, source, rule_on_source)
+
+    response = _member_client(django_user_model, acme, role).post(
+        reverse("graphs-copy", args=[source.id]), {}, format="json"
+    )
+
+    assert response.status_code == expected_status, response.content
+    if expected_status == 403:
+        assert response.data["code"] == RECREATE_CODE
+        assert list(Graph.objects.filter(org=acme)) == [source]
+
+
+@pytest.mark.django_db
+def test_deleting_a_trigger_node_needs_only_edit(support_client, flows):
+    node = _schedule_node(flows.editable)
+
+    response = support_client.delete(reverse("scheduletriggernode-detail", args=[node.id]))
+
+    assert response.status_code == status.HTTP_204_NO_CONTENT, response.content
+    assert not ScheduleTriggerNode.objects.filter(pk=node.pk).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("default_actions", "rule_on_flow", "expected_status"),
+    [
+        pytest.param(CREATE | READ | USE, READ, 403, id="run-by-default-only"),
+        pytest.param(CREATE | READ, READ | USE, 200, id="run-on-the-flow"),
+    ],
+)
+def test_restore_from_bin_of_a_flow_with_triggers_needs_run_on_it(
+    django_user_model, acme, default_actions, rule_on_flow, expected_status
+):
+    flow = Graph.objects.create(name="Refund bot", org=acme)
+    _schedule_node(flow)
+    role = make_role(acme, "Restorer", **{FLOWS: int(default_actions)})
+    give_rule(role, flow, rule_on_flow)
+    flow.delete()
+
+    response = _member_client(django_user_model, acme, role).post(
+        reverse("graphs-restore", args=[flow.id]), format="json"
+    )
+
+    assert response.status_code == expected_status, response.content
+    assert Graph.objects.filter(pk=flow.pk).exists() == (expected_status == 200)
+    if expected_status == 403:
+        assert response.data["code"] == RECREATE_CODE
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("flows_default", "alpha_id_shown"),
+    [
+        pytest.param(0, False, id="no-flow-access"),
+        pytest.param(int(READ), True, id="views-one-of-two"),
+    ],
+)
+def test_flows_using_a_webhook_trigger_name_every_flow_and_hide_ids_not_viewable(
+    django_user_model, acme, mocker, flows_default, alpha_id_shown
+):
+    mocker.patch.object(WebhookTriggerService, "register_webhooks", return_value=True)
+    alpha = Graph.objects.create(name="Alpha", org=acme)
+    beta = Graph.objects.create(name="Beta", org=acme)
+    trigger = WebhookTrigger.objects.create(path="listed", org=acme, provider_type=None)
+    _attach_to_webhook_trigger(trigger, alpha)
+    _attach_to_webhook_trigger(trigger, beta)
+    role = make_role(acme, "Watcher", **{FLOWS: flows_default, WEBHOOKS: int(READ)})
+    give_rule(role, beta, 0)
+
+    response = _member_client(django_user_model, acme, role).get(
+        reverse("webhooktrigger-flows-using-trigger", args=[trigger.id])
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json() == {
+        "flow_count": 2,
+        "flows": [
+            {"id": alpha.id if alpha_id_shown else None, "name": "Alpha"},
+            {"id": None, "name": "Beta"},
+        ],
+    }
