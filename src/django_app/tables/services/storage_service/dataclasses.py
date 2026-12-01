@@ -18,6 +18,10 @@ class FileListItem:
     created_at: str | None = None
     last_edited_by: int | None = None
     last_edited_at: str | None = None
+    # A folder shown by name only, on the way to an item the caller can view.
+    limited: bool = False
+    # A folder the caller may upload into and sees nothing inside of.
+    upload_only: bool = False
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -100,6 +104,9 @@ class TreeNode:
     created_at: str | None = None
     last_edited_by: int | None = None
     last_edited_at: str | None = None
+    # As in FileListItem.
+    limited: bool = False
+    upload_only: bool = False
 
     def to_dict(self) -> dict:
         return {
@@ -113,6 +120,8 @@ class TreeNode:
             "created_at": self.created_at,
             "last_edited_by": self.last_edited_by,
             "last_edited_at": self.last_edited_at,
+            "limited": self.limited,
+            "upload_only": self.upload_only,
             "children": (
                 [child.to_dict() for child in self.children] if self.children is not None else None
             ),

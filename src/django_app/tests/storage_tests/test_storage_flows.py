@@ -188,7 +188,7 @@ class TestDownloadZipFlow:
         seed_file(manager._backend, org.id, "folder/tracked.txt", b"tracked")
         manager._backend.put_bytes(f"org_{org.id}/folder/stray.txt", b"untracked")
 
-        zip_filename, chunks = manager.download_zip(org.id, ["folder"])
+        zip_filename, chunks, _ = manager.download_zip(org.id, ["folder"])
         zip_bytes = b"".join(chunks)
 
         import zipfile
@@ -207,7 +207,7 @@ class TestDownloadZipFlow:
     ):
         seed_file(manager._backend, org.id, "report.txt", b"payload")
 
-        zip_filename, chunks = manager.download_zip(org.id, ["report.txt"])
+        zip_filename, chunks, _ = manager.download_zip(org.id, ["report.txt"])
         zip_bytes = b"".join(chunks)
 
         import zipfile
@@ -226,7 +226,7 @@ class TestDownloadZipFlow:
         seed_file(manager._backend, org.id, "folder/tracked.txt", b"tracked")
         seed_file(manager._backend, org.id, "report.txt", b"payload")
 
-        zip_filename, chunks = manager.download_zip(org.id, ["folder", "report.txt"])
+        zip_filename, chunks, _ = manager.download_zip(org.id, ["folder", "report.txt"])
         zip_bytes = b"".join(chunks)
 
         import zipfile

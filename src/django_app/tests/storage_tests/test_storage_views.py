@@ -616,7 +616,7 @@ class TestUsage:
         [({ResourceType.FLOWS: Permission.READ}, True), ({}, False)],
         ids=["with-flows-read", "without-flows-read"],
     )
-    def test_flow_names_need_flows_read_but_used_does_not(
+    def test_flow_ids_need_flows_read_but_names_and_used_do_not(
         self, make_files_reader_client, put, default_org, other_permissions, visible
     ):
         put("f.txt")
@@ -627,7 +627,8 @@ class TestUsage:
 
         assert data["flows"] == {
             "used": True,
-            "items": [{"id": graph.id, "name": "secret-flow"}] if visible else [],
+            # A flow is always named; its id only to a caller who can view it.
+            "items": [{"id": graph.id if visible else None, "name": "secret-flow"}],
         }
 
     @pytest.mark.parametrize(
@@ -675,7 +676,7 @@ class TestUsage:
         [({ResourceType.AGENTS: Permission.READ}, True), ({}, False)],
         ids=["with-agents-read", "without-agents-read"],
     )
-    def test_agent_names_need_agents_read_but_used_does_not(
+    def test_agent_ids_need_agents_read_but_names_and_used_do_not(
         self, make_files_reader_client, put, default_org, agent_nodes, node_kind, other_permissions, visible
     ):
         put("f.txt")
@@ -694,7 +695,7 @@ class TestUsage:
 
         assert data["agents"] == {
             "used": True,
-            "items": [{"id": agent.id, "name": agent.name}] if visible else [],
+            "items": [{"id": agent.id if visible else None, "name": agent.name}],
         }
         assert data["surfaces"] == self.NOTHING
 
@@ -745,7 +746,7 @@ class TestUsage:
 
         assert data["flows"] == {
             "used": True,
-            "items": [{"id": graph.id, "name": "inline-flow"}] if visible else [],
+            "items": [{"id": graph.id if visible else None, "name": "inline-flow"}],
         }
         assert data["agents"] == self.NOTHING
 

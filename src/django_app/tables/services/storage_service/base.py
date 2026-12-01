@@ -128,9 +128,13 @@ class AbstractStorageBackend(ABC):
         """
 
     @abstractmethod
-    def copy(self, source_path: str, destination_path: str) -> list[tuple[str, int]]:
+    def copy(
+        self, source_path: str, destination_path: str, *, only: frozenset[str] | None = None
+    ) -> list[tuple[str, int]]:
         """Copy a file or folder into the destination folder; return (key, size) per created object.
-        On failure nothing it created is left behind."""
+        On failure nothing it created is left behind.
+        `only` names, relative to a source folder, the keys to copy ("" is its own
+        marker); None copies everything in it. A file is copied whatever `only` holds."""
 
     @abstractmethod
     def delete_keys(self, keys: list[str]) -> None:

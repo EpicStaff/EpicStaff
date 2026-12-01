@@ -1,0 +1,266 @@
+"""What the caller may do at the storage paths of the active organization."""
+
+from collections.abc import Iterable
+from typing import NamedTuple
+
+from django.db.models import QuerySet
+from rbac.access.entity_permissions.errors import (
+    DeniedEntity,
+    EntityPermissionDeniedError,
+    _denied_entities,
+)
+from rbac.access.entity_permissions.registry import kind_for
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
+from rbac.models.enums import Permission
+from tables.models import StorageFile
+from tables.services.storage_service.naming import ensure_unique_file_name
+
+_FOLDER = "folder"
+
+
+def _folder_form(path: str) -> str:
+    """Return `path` as storage holds a folder: ending with "/", the root as ""."""
+    name = path.rstrip("/")
+    return f"{name}/" if name else ""
+
+
+def _folder_above(path: str) -> str:
+    """Return the folder `path` lies in, in folder form."""
+    return _folder_form(path.rstrip("/").rpartition("/")[0])
+
+
+class _Appearance(NamedTuple):
+    """How an item shows in a listing of the folder it lies in."""
+
+    viewable: bool
+    # A folder the caller cannot view, shown by name only on the way to a viewable item.
+    limited: bool
+    # A folder the caller may put things into and sees nothing inside of.
+    upload_only: bool
+
+    def shown(self, *, in_a_viewable_folder: bool) -> bool:
+        """Return whether a listing of a folder shows the item.
+
+        A drop box shows only where its folder is seen in full: a folder the caller only
+        passes through shows nothing but the way to viewable items.
+        """
+        return self.viewable or self.limited or (self.upload_only and in_a_viewable_folder)
+
+
+_SEEN_IN_FULL = _Appearance(viewable=True, limited=False, upload_only=False)
+
+
+class StorageAccess:
+    """What the caller may do at storage paths; the one place a storage operation asks the resolver.
+
+    The endpoints' one table of actions is `StorageAPIView.rbac_action_map`: the action the
+    resource-type gate asks of the caller is the action each operation asks here of the
+    item it works on (View to read, Export to download or copy out, Edit to rename or
+    move, Delete). An operation that puts something into a folder (a new folder, an
+    upload, the destination of a move or a copy) asks Create of that folder; replacing a
+    file by an upload asks Edit of the file.
+
+    Every path reaches the resolver in the form `StorageFile.path` holds it: a stored
+    item by its row's own path, a folder nothing is stored at ending with "/". A request
+    names a path without its final "/" and means the file there, else the folder, as the
+    storage manager reads it.
+
+    An item the caller cannot view is answered like a missing one; one they can view but
+    lack the action on is refused by name.
+
+    Args:
+        resolver: The caller's resolver of the request. It keeps the role's file rules
+            for the request, so an instance serves one request only.
+    """
+
+    def __init__(self, resolver: EntityPermissionResolver):
+        self._resolver = resolver
+        self._kind = kind_for("file")
+        self._appearance_by_path: dict[str, _Appearance] = {}
+        self._pass_through_by_folder: dict[str, set[str]] = {}
+
+    def items(
+        self, paths: Iterable[str], action: Permission, *, with_contents: bool = False
+    ) -> dict[str, StorageFile]:
+        """Return the stored item at each path the caller can view, requiring `action` on all of them.
+
+        All or nothing: one refusal names every viewable item that lacks the action. A
+        path with nothing stored at it, or with an item the caller cannot view, is left
+        out of the result and refused nowhere, so the endpoint answers it as it answers
+        a missing path.
+
+        Args:
+            paths: Paths as a request names them.
+            with_contents: Require `action` on everything inside each folder too.
+
+        Raises:
+            EntityPermissionDeniedError: An item, or something inside a folder, lacks
+                `action`. Names the items the caller can view and counts the others.
+        """
+        found = self._viewable_items_at(paths)
+        denied: list[DeniedEntity] = []
+        refused_count = hidden_count = 0
+        for row in {row.pk: row for row in found.values()}.values():
+            if not self._holds(self._resolver.mask_of(self._kind, row), action):
+                refused_count += 1
+                denied += self._denied(row, action)
+            if with_contents and row.item_type == _FOLDER:
+                named, refused_inside, hidden_inside = self._refused_inside(row, action)
+                denied += named
+                refused_count += refused_inside
+                hidden_count += hidden_inside
+        if refused_count:
+            raise EntityPermissionDeniedError(denied=denied, hidden_denied_count=hidden_count)
+        return found
+
+    def require_create_in(self, folder_path: str) -> None:
+        """Require Create in the folder at `folder_path`, stored or not; "" is the root.
+
+        Raises:
+            EntityPermissionDeniedError: The caller may not put anything into the
+                folder. It is named only when the caller can view it.
+        """
+        folder = _folder_form(folder_path)
+        if self.holds(folder, Permission.CREATE):
+            return
+        named = [
+            entry
+            for row in self._resolver.with_actions(
+                self._kind, StorageFile.objects.filter(path=folder)
+            )
+            if self._holds(self._resolver.mask_of(self._kind, row), Permission.READ)
+            for entry in self._denied(row, Permission.CREATE)
+        ]
+        raise EntityPermissionDeniedError(denied=named)
+
+    def clear_path(self, path: str, *, is_folder: bool) -> str:
+        """Return where an item written to `path` goes, around the items the caller does not know of.
+
+        A write into a folder the caller does not know of must answer as if nothing were
+        there. Walking down from the root, the first name taken by an item the caller
+        cannot view, pass through or upload into stays with that item, and the caller's
+        write goes to the first free "#N" name next to it, the rest of `path` below it
+        unchanged. The "#N" name is all the answer tells about that item. A name the
+        caller knows of is left as it is, for the operation to answer.
+
+        Args:
+            path: A path as a request names it, without a final "/".
+            is_folder: The item written at `path` is a folder: then a file of its name
+                takes the name too.
+        """
+        names = path.rstrip("/").split("/")
+        prefixes = ["/".join(names[:depth]) for depth in range(1, len(names) + 1)]
+        stored = self._stored_paths(
+            {form for prefix in prefixes for form in (prefix, f"{prefix}/")}
+        )
+        for depth, prefix in enumerate(prefixes, start=1):
+            # Every name above the item is a folder the write goes into.
+            as_folder = is_folder or depth < len(prefixes)
+            taking = [prefix, f"{prefix}/"] if as_folder else [prefix]
+            if any(
+                stored_path in stored
+                and not self.appearance(stored_path).shown(in_a_viewable_folder=True)
+                for stored_path in taking
+            ):
+                return "/".join([self._free_name(prefix, as_folder=as_folder), *names[depth:]])
+        return path
+
+    def holds(self, path: str, action: Permission) -> bool:
+        """Return whether the caller holds `action` at `path`, written as storage holds it."""
+        return self._holds(self._resolver.file_mask_for_path(path), action)
+
+    def appearance(self, path: str) -> _Appearance:
+        """Return how the item at `path`, written as storage holds it, shows in a listing."""
+        appearance = self._appearance_by_path.get(path)
+        if appearance is None:
+            appearance = self._appearance_by_path[path] = self._appearance_of(path)
+        return appearance
+
+    def viewable(self, rows: QuerySet) -> QuerySet:
+        """Narrow `rows` of `StorageFile` to the ones the caller can view, inside the database."""
+        return self._resolver.accessible(self._kind, Permission.READ, rows)
+
+    def _appearance_of(self, path: str) -> _Appearance:
+        mask = self._resolver.file_mask_for_path(path)
+        if self._holds(mask, Permission.READ):
+            return _SEEN_IN_FULL
+        # Only a folder passes the way on or takes uploads; a folder row stored without
+        # its final "/" is drift, and the resolver lets it decide for itself only.
+        is_folder = path.endswith("/")
+        return _Appearance(
+            viewable=False,
+            limited=is_folder and path in self._pass_through_folders_in(_folder_above(path)),
+            upload_only=is_folder and self._resolver.is_drop_box(mask),
+        )
+
+    def _pass_through_folders_in(self, folder: str) -> set[str]:
+        paths = self._pass_through_by_folder.get(folder)
+        if paths is None:
+            paths = self._pass_through_by_folder[folder] = self._resolver.pass_through_folder_paths(
+                folder
+            )
+        return paths
+
+    def _stored_paths(self, paths: set[str]) -> set[str]:
+        """Return which of `paths` hold an item of the organization, viewable or not."""
+        rows = self._resolver.with_actions(self._kind, StorageFile.objects.filter(path__in=paths))
+        return set(rows.values_list("path", flat=True))
+
+    def _free_name(self, path: str, *, as_folder: bool) -> str:
+        """Return the first free "#N" variant of `path` among the items next to it."""
+        siblings = self._stored_paths_in(_folder_above(path))
+        return ensure_unique_file_name(f"{path}/" if as_folder else path, siblings).rstrip("/")
+
+    def _stored_paths_in(self, folder: str) -> list[str]:
+        rows = self._resolver.with_actions(
+            self._kind, StorageFile.objects.filter(parent_path=folder)
+        )
+        return list(rows.values_list("path", flat=True))
+
+    def _viewable_items_at(self, paths: Iterable[str]) -> dict[str, StorageFile]:
+        """Return the stored item each path names, where the caller can view it, in one query."""
+        names = {path: path.rstrip("/") for path in paths}
+        candidates = {form for name in names.values() for form in (name, f"{name}/")}
+        stored = {
+            row.path: row
+            for row in self._resolver.with_actions(
+                self._kind, StorageFile.objects.filter(path__in=candidates)
+            )
+        }
+        found = {}
+        for path, name in names.items():
+            # The file at the path, else the folder: as the storage manager reads a path.
+            row = stored.get(name) or stored.get(f"{name}/")
+            if row is not None and self._holds(
+                self._resolver.mask_of(self._kind, row), Permission.READ
+            ):
+                found[path] = row
+        return found
+
+    def _refused_inside(
+        self, folder: StorageFile, action: Permission
+    ) -> tuple[list[DeniedEntity], int, int]:
+        """Return the refusals of the viewable items inside `folder` that lack `action`,
+        how many items inside lack it, and how many of those the caller cannot view."""
+        holds_everywhere, lacking_count = self._resolver.all_inside_have(folder.path, action)
+        if holds_everywhere:
+            return [], 0, 0
+        inside = StorageFile.objects.filter(path__startswith=_folder_form(folder.path)).exclude(
+            pk=folder.pk
+        )
+        holding = self._resolver.accessible(self._kind, action, inside).values("pk")
+        viewable_lacking = list(
+            self._resolver.accessible(self._kind, Permission.READ, inside)
+            .exclude(pk__in=holding)
+            .order_by("path")
+        )
+        denied = [entry for row in viewable_lacking for entry in self._denied(row, action)]
+        return denied, lacking_count, lacking_count - len(viewable_lacking)
+
+    def _denied(self, row: StorageFile, action: Permission) -> list[DeniedEntity]:
+        missing = int(action) & ~self._resolver.mask_of(self._kind, row)
+        return _denied_entities(self._kind, row.pk, row.name, missing, item=row)
+
+    @staticmethod
+    def _holds(mask: int, action: Permission) -> bool:
+        return mask & int(action) == int(action)

@@ -446,7 +446,7 @@ class InMemoryStorageBackend(AbstractStorageBackend):
     # --- Move / rename / copy ---
 
     def _copy_into(
-        self, source_path: str, destination_path: str
+        self, source_path: str, destination_path: str, only: frozenset[str] | None = None
     ) -> tuple[str, list[tuple[str, int]]]:
         """
         Copy source into the destination folder, deduping the destination name
@@ -477,6 +477,8 @@ class InMemoryStorageBackend(AbstractStorageBackend):
         created = []
         for key in [k for k in self._objects if k.startswith(source_prefix)]:
             relative = key[len(source_prefix) :]
+            if only is not None and relative not in only:
+                continue
             destination_key = (
                 dest_base + "/" + relative if relative else dest_base + "/"
             )
@@ -488,8 +490,10 @@ class InMemoryStorageBackend(AbstractStorageBackend):
 
         return dest_base + "/", created
 
-    def copy(self, source_path: str, destination_path: str) -> list[tuple[str, int]]:
-        return self._copy_into(source_path, destination_path)[1]
+    def copy(
+        self, source_path: str, destination_path: str, *, only: frozenset[str] | None = None
+    ) -> list[tuple[str, int]]:
+        return self._copy_into(source_path, destination_path, only)[1]
 
     def move(self, source_path: str, destination_path: str) -> str:
         actual_base, _ = self._copy_into(source_path, destination_path)

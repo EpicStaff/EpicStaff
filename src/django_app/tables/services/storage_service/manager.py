@@ -11,9 +11,11 @@ from django.db.models.functions import Lower
 from django.utils.dateparse import parse_datetime
 from rbac.authorship import org_member_ids, represent_authorship_time
 from rbac.models import Organization
+from rbac.models.enums import Permission
 from src.shared.epicstaff_storage.path_safety import sanitize_storage_path
 from src.shared.models import UserAction
 from tables.models import StorageFile
+from tables.services.storage_service.access import _SEEN_IN_FULL, StorageAccess, _Appearance
 from tables.services.storage_service.base import AbstractStorageBackend, SourceCleanupError
 from tables.services.storage_service.dataclasses import (
     BinPurgeGrant,
@@ -144,6 +146,33 @@ _NO_AUTHORSHIP = {
 }
 
 
+def _appearance(access: StorageAccess | None, path: str) -> _Appearance:
+    """How the item at `path` shows to the caller; everything shows in full without `access`."""
+    return _SEEN_IN_FULL if access is None else access.appearance(path)
+
+
+def _marks(appearance: _Appearance) -> dict:
+    return {"limited": appearance.limited, "upload_only": appearance.upload_only}
+
+
+def _folder_seen_by_name(name: str, appearance: _Appearance) -> FileListItem:
+    """A folder the caller cannot view: its name and how it shows, none of its details.
+
+    One the caller passes through leads to something they can view; a drop box shows them
+    nothing inside.
+    """
+    return FileListItem(
+        id=None,
+        name=name,
+        type="folder",
+        size=0,
+        modified=None,
+        is_empty=not appearance.limited,
+        limited=appearance.limited,
+        upload_only=appearance.upload_only,
+    )
+
+
 class StorageManager:
     """
     Org-aware wrapper around AbstractStorageBackend.
@@ -156,7 +185,8 @@ class StorageManager:
     Authorization is enforced at the API layer (StorageAPIView:
     IsAuthenticated + HasOrgPermission(FILES) + active-org membership, and
     superadmin-only for cross-org transfers). This manager only composes
-    org-scoped keys and delegates to the backend.
+    org-scoped keys and delegates to the backend; a method that takes a
+    `StorageAccess` shows, packs or copies only what that access allows.
 
     Mutating methods take the acting `user`, which authors the rows they create
     (see StorageFileSync); system callers omit it.
@@ -225,7 +255,15 @@ class StorageManager:
 
     # --- Single-org operations ---
 
-    def list_(self, org_id: int, prefix: str = "") -> list[FileListItem]:
+    def list_(
+        self, org_id: int, prefix: str = "", *, access: StorageAccess | None = None
+    ) -> list[FileListItem]:
+        """List the files and folders directly in `prefix`, folders first.
+
+        With `access`, only what the caller sees there (`StorageAccess.appearance`); a
+        folder they see by name only comes without its details, and `is_empty` counts
+        only what a listing of the folder would show them. Without it, everything.
+        """
         norm = (prefix.rstrip("/") + "/") if prefix else ""
         rows = list(
             _with_last_edit(StorageFile.objects.filter(org_id=org_id, parent_path=norm)).order_by(
@@ -237,20 +275,30 @@ class StorageManager:
                 Lower("name"),
             )
         )
-
-        folder_paths = [row.path for row in rows if row.item_type == "folder"]
-        non_empty: set[str] = set()
-
-        if folder_paths:
-            non_empty = set(
-                StorageFile.objects.filter(org_id=org_id, parent_path__in=folder_paths).values_list(
-                    "parent_path", flat=True
-                )
+        in_a_viewable_folder = access is None or not norm or access.appearance(norm).viewable
+        listed = [
+            (row, appearance)
+            for row in rows
+            if (appearance := _appearance(access, row.path)).shown(
+                in_a_viewable_folder=in_a_viewable_folder
             )
+        ]
+
+        non_empty = self._non_empty_folders(
+            org_id,
+            [
+                row.path
+                for row, appearance in listed
+                if row.item_type == "folder" and appearance.viewable
+            ],
+            access,
+        )
 
         items = []
-        for row in rows:
-            if row.item_type == "folder":
+        for row, appearance in listed:
+            if not appearance.viewable:
+                items.append(_folder_seen_by_name(row.name, appearance))
+            elif row.item_type == "folder":
                 items.append(
                     FileListItem(
                         id=row.id,
@@ -276,6 +324,25 @@ class StorageManager:
                 )
 
         return items
+
+    @staticmethod
+    def _non_empty_folders(
+        org_id: int, folder_paths: list[str], access: StorageAccess | None
+    ) -> set[str]:
+        """Return the folders among `folder_paths` a listing would show something in.
+
+        `access` is asked of folders the caller can view only.
+        """
+        if not folder_paths:
+            return set()
+        children = StorageFile.objects.filter(org_id=org_id, parent_path__in=folder_paths)
+        if access is None:
+            return set(children.values_list("parent_path", flat=True).distinct())
+        return {
+            parent_path
+            for parent_path, path in children.values_list("parent_path", "path")
+            if access.appearance(path).shown(in_a_viewable_folder=True)
+        }
 
     def download(self, org_id: int, path: str, range_header: str | None = None) -> FileDownload:
         clean_path = path.rstrip("/")
@@ -467,13 +534,21 @@ class StorageManager:
         *,
         user: object | None = None,
         bin_purge: BinPurgeGrant | None = None,
+        access: StorageAccess | None = None,
     ) -> list[PurgedBinEntry]:
         """Copy within the org's quota; returns the bin entries purged to make room.
         Only a `bin_purge` grant lets the copy purge the org's storage bin to fit.
         The new copy is recorded as a user action, the source's path as its previous name
-        (see `StorageFileSync.record_transfer`)."""
+        (see `StorageFileSync.record_transfer`).
+        With `access`, a folder is copied with only what the caller may Export inside it."""
         purged, entry_path = self._copy_within_quota(
-            org_id, source_path, org_id, destination_path, user=user, bin_purge=bin_purge
+            org_id,
+            source_path,
+            org_id,
+            destination_path,
+            user=user,
+            bin_purge=bin_purge,
+            only=self._exportable_inside(org_id, source_path, access),
         )
         StorageFileSync.record_transfer(
             UserAction.COPIED,
@@ -494,6 +569,7 @@ class StorageManager:
         user: object | None = None,
         authors_by_path_within: Mapping[str, int | None] | None = None,
         bin_purge: BinPurgeGrant | None = None,
+        only: frozenset[str] | None = None,
     ) -> tuple[list[PurgedBinEntry], str | None]:
         """Copy source into the destination folder and record the copies within its org's quota.
         Over quota the copies are deleted again; the org lock is never held across the S3 copy.
@@ -505,6 +581,9 @@ class StorageManager:
         each source row's path within the copied entry ("" for the entry itself, see
         `_path_within`) to the author its copy gets, and a copy it does not name gets no
         author. Ancestor folders the copy creates are still authored by `user`.
+
+        `only` names, relative to a source folder, the paths to copy; None copies it whole
+        (see `AbstractStorageBackend.copy`).
 
         Known limitation: only the copied entry's own path is length-checked at the
         destination; a deep descendant's composed path can still overflow StorageFile.path.
@@ -519,6 +598,7 @@ class StorageManager:
         copied = self._backend.copy(
             self._build_storage_key(src_org_id, source_path),
             self._build_storage_key(dst_org_id, destination_path),
+            only=only,
         )
 
         files, folders = [], []
@@ -579,6 +659,29 @@ class StorageManager:
             _path_within(source, path): (author_id if author_id in kept_author_ids else None)
             for path, author_id in rows
         }
+
+    @staticmethod
+    def _exportable_inside(
+        org_id: int, source_path: str, access: StorageAccess | None
+    ) -> frozenset[str] | None:
+        """Return, relative to the source folder, the paths of what the caller may Export in it.
+
+        None when everything may be copied: no `access`, a file, or a folder the caller
+        may Export whole. Only stored items count, so an object without a row in a
+        partly exportable folder stays behind.
+        """
+        if access is None:
+            return None
+        folder = source_path.rstrip("/") + "/"
+        paths = list(
+            StorageFile.objects.filter(org_id=org_id, path__startswith=folder).values_list(
+                "path", flat=True
+            )
+        )
+        exportable = [path for path in paths if access.holds(path, Permission.EXPORT)]
+        if len(exportable) == len(paths):
+            return None
+        return frozenset(path[len(folder) :] for path in exportable)
 
     @staticmethod
     def _recorded_size(org_id: int, source_path: str) -> int:
@@ -670,11 +773,13 @@ class StorageManager:
     def exists(self, org_id: int, path: str) -> bool:
         return self._backend.exists(self._build_storage_key(org_id, path))
 
-    def download_zip(self, org_id: int, paths: list[str]) -> tuple[str, Iterator[bytes]]:
+    def download_zip(
+        self, org_id: int, paths: list[str], *, access: StorageAccess | None = None
+    ) -> tuple[str, Iterator[bytes], list[StorageFile]]:
         """
         Resolve the zip filename and archive entries eagerly (DB-first), then
         return the resolved filename alongside a generator that streams the
-        archive bytes.
+        archive bytes, and the files left out.
 
         Naming rule:
           - Single folder: zip named "<folder name>.zip"; entries are
@@ -684,17 +789,32 @@ class StorageManager:
             name.
           - Multiple paths: zip named "download.zip"; entries keep their
             full org-relative path.
+
+        With `access`, a path the caller cannot view is missing, and only the files
+        they may Export are packed. The files left out are the ones they can view;
+        what they cannot view is neither packed nor named.
+
+        Raises:
+            FileNotFoundError: Nothing the caller can view is stored at a path.
         """
         single_path = len(paths) == 1
         entries: list[tuple[str, str]] = []  # (storage_path, arcname)
+        skipped: list[StorageFile] = []
         resolved_row = None
+
+        def pack(file_row: StorageFile, arcname: str) -> None:
+            if _appearance(access, file_row.path).viewable:
+                if access is None or access.holds(file_row.path, Permission.EXPORT):
+                    entries.append((file_row.path, arcname))
+                else:
+                    skipped.append(file_row)
 
         for path in paths:
             clean_path = path.rstrip("/")
             row = StorageFile.objects.filter(
                 org_id=org_id, path__in=[clean_path, clean_path + "/"]
             ).first()
-            if row is None:
+            if row is None or not _appearance(access, row.path).viewable:
                 raise FileNotFoundError(f"Path does not exist: {path}")
 
             resolved_row = row
@@ -702,18 +822,17 @@ class StorageManager:
             if row.item_type == "folder":
                 file_rows = StorageFile.objects.filter(
                     org_id=org_id, path__startswith=row.path, item_type="file"
-                )
+                ).order_by("path")
                 for file_row in file_rows:
                     arcname = (
                         file_row.path[len(row.path) :] if single_path else file_row.path.lstrip("/")
                     )
-                    entries.append((file_row.path, arcname))
+                    pack(file_row, arcname)
             else:
-                arcname = row.name if single_path else row.path.lstrip("/")
-                entries.append((row.path, arcname))
+                pack(row, row.name if single_path else row.path.lstrip("/"))
 
         zip_filename = f"{resolved_row.name}.zip" if single_path else "download.zip"
-        return zip_filename, self._stream_zip(org_id, entries)
+        return zip_filename, self._stream_zip(org_id, entries), skipped
 
     def _stream_zip(self, org_id: int, entries: list[tuple[str, str]]) -> Iterator[bytes]:
         """Build a zip archive in memory from resolved (storage_path, arcname) entries."""
@@ -731,7 +850,15 @@ class StorageManager:
         prefix: str = "",
         max_depth: int | None = None,
         max_entries: int = 50_000,
+        *,
+        access: StorageAccess | None = None,
     ) -> tuple[TreeNode, bool]:
+        """Return the tree of everything below `prefix`, and whether it was cut at `max_entries`.
+
+        With `access`, the tree holds only what the caller sees, as `list_` does for each
+        folder: folders they only pass through on the way to a viewable item are marked
+        limited and drop boxes upload only, both without their details.
+        """
         norm = (prefix.rstrip("/") + "/") if prefix else ""
         root_name = prefix.rstrip("/").split("/")[-1] if prefix else ""
 
@@ -743,6 +870,7 @@ class StorageManager:
             "size": 0,
             "modified": None,
             **_NO_AUTHORSHIP,
+            **_marks(_appearance(access, norm) if norm else _SEEN_IN_FULL),
             "children_map": {},
         }
         nodes_by_path: dict[str, dict] = {norm: root_dict}
@@ -755,6 +883,11 @@ class StorageManager:
 
         for row in rows:
             if row.path == norm:
+                continue
+            in_a_viewable_folder = (
+                not row.parent_path or _appearance(access, row.parent_path).viewable
+            )
+            if not _appearance(access, row.path).shown(in_a_viewable_folder=in_a_viewable_folder):
                 continue
 
             rel = row.path[len(norm) :]
@@ -787,6 +920,7 @@ class StorageManager:
                         "size": 0,
                         "modified": None,
                         **_NO_AUTHORSHIP,
+                        **_marks(_appearance(access, cur_path)),
                         "children_map": {},
                     }
                     nodes_by_path[cur_path] = node
@@ -809,7 +943,20 @@ class StorageManager:
                 truncated = True
                 break
 
-            if is_folder:
+            leaf_appearance = _appearance(access, leaf_path)
+            if not leaf_appearance.viewable:
+                node = {
+                    "id": None,
+                    "name": leaf_name,
+                    "path": leaf_path,
+                    "type": "folder",
+                    "size": 0,
+                    "modified": None,
+                    **_NO_AUTHORSHIP,
+                    **_marks(leaf_appearance),
+                    "children_map": {},
+                }
+            elif is_folder:
                 node = {
                     "id": row.id,
                     "name": leaf_name,
@@ -818,6 +965,7 @@ class StorageManager:
                     "size": 0,
                     "modified": row.s3_modified.isoformat() if row.s3_modified else None,
                     **_authorship_of(row),
+                    **_marks(_SEEN_IN_FULL),
                     "children_map": {},
                 }
             else:
@@ -829,6 +977,7 @@ class StorageManager:
                     "size": row.size or 0,
                     "modified": row.s3_modified.isoformat() if row.s3_modified else None,
                     **_authorship_of(row),
+                    **_marks(_SEEN_IN_FULL),
                     "children_map": None,
                 }
 
@@ -857,6 +1006,8 @@ class StorageManager:
                 created_at=node_dict["created_at"],
                 last_edited_by=node_dict["last_edited_by"],
                 last_edited_at=node_dict["last_edited_at"],
+                limited=node_dict["limited"],
+                upload_only=node_dict["upload_only"],
             )
 
         return build(root_dict), truncated
@@ -868,9 +1019,15 @@ class StorageManager:
         path: str = "",
         limit: int = 50,
         offset: int = 0,
+        *,
+        access: StorageAccess | None = None,
     ) -> tuple[list[dict], int]:
-        """Substring search on filename within an org, with each result's author and last edit."""
+        """Substring search on filename within an org, with each result's author and last edit.
+
+        With `access`, only files the caller can view are found and counted."""
         qs = StorageFile.objects.filter(org_id=org_id, name__icontains=q, item_type="file")
+        if access is not None:
+            qs = access.viewable(qs)
 
         if path:
             qs = qs.filter(path__startswith=path.rstrip("/") + "/")

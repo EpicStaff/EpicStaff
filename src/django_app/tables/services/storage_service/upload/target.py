@@ -1,9 +1,10 @@
-from collections.abc import Callable
-
+from rbac.access.entity_permissions.errors import EntityPermissionDeniedError
+from rbac.models.enums import Permission
 from rest_framework.exceptions import ValidationError
 from src.shared.epicstaff_storage.path_safety import sanitize_storage_path
 from tables.exceptions import StoragePathIsFile
 from tables.models import StorageFile
+from tables.services.storage_service.access import StorageAccess
 from tables.services.storage_service.path_utils import (
     check_new_name,
     check_path_length,
@@ -44,8 +45,16 @@ def target_path(org_id: int, path: str, filename: str, validator: FileValidator)
     return target
 
 
-def check_target(org_id: int, target: str, authorize_overwrite: Callable[[], None] | None) -> None:
-    """Early reject from StorageFile rows: 409 if a parent is a file; authorize an overwrite."""
+def check_target(org_id: int, target: str, access: StorageAccess | None) -> str:
+    """Early reject from StorageFile rows: 409 if a parent is a file; return where the upload goes.
+
+    With `access` the upload goes around the items the caller does not know of
+    (`StorageAccess.clear_path`) and needs Create in its folder, and replacing a file
+    they can view needs Edit on it (`authorize_overwrite`). Without it, `target` as it is.
+    """
+    if access is not None:
+        target = access.clear_path(target, is_folder=False)
+        access.require_create_in(target.rpartition("/")[0])
     segments = target.split("/")
     parents = ["/".join(segments[:depth]) for depth in range(1, len(segments))]
     existing_files = set(
@@ -55,5 +64,18 @@ def check_target(org_id: int, target: str, authorize_overwrite: Callable[[], Non
     )
     if existing_files.intersection(parents):
         raise StoragePathIsFile(target.rpartition("/")[0])
-    if authorize_overwrite is not None and target in existing_files:
-        authorize_overwrite()
+    if access is not None and target in existing_files:
+        authorize_overwrite(access, target)
+    return target
+
+
+def authorize_overwrite(access: StorageAccess, target: str) -> None:
+    """Require Edit on the file an upload replaces at `target`.
+
+    Raises:
+        EntityPermissionDeniedError: The caller lacks Edit on the file, or cannot view
+            it: a file the caller cannot view is never replaced, and nothing is said
+            about it.
+    """
+    if target not in access.items([target], Permission.UPDATE):
+        raise EntityPermissionDeniedError(denied=[])

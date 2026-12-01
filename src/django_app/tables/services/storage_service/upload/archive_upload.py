@@ -4,7 +4,6 @@ import tarfile
 import tempfile
 import zipfile
 import zlib
-from collections.abc import Callable
 
 from asgiref.sync import sync_to_async
 from django.conf import settings
@@ -14,6 +13,7 @@ from src.shared.epicstaff_storage.path_safety import sanitize_storage_path
 from src.shared.models import UserAction
 from tables.exceptions import StoragePathIsFile, StorageUnavailable, UploadTooLarge
 from tables.services.storage_service import get_storage_backend
+from tables.services.storage_service.access import StorageAccess
 from tables.services.storage_service.archive_unpacking.extraction_guard import (
     ArchiveExtractionGuard,
 )
@@ -72,11 +72,13 @@ async def upload_archive(
     *,
     backend=None,
     validator: FileValidator | None = None,
-    authorize_overwrite: Callable[[], None] | None = None,
+    access: StorageAccess | None = None,
     user: object | None = None,
     bin_purge: BinPurgeGrant | None = None,
 ) -> dict:
     """Unpack an uploaded archive into a new storage folder, or store it as is if not an archive.
+    With `access` the target folder goes around the items the caller does not know of
+    (`StorageAccess.clear_path`) and needs Create; a file stored as is follows `check_target`.
     `user` authors the rows the upload creates and last edits them. Only a `bin_purge`
     grant lets an upload that doesn't fit purge the org's storage bin; `recycle_bin_purged`
     in the result lists the entries purged, as PurgedBinEntry."""
@@ -88,6 +90,11 @@ async def upload_archive(
     # Early rejects before waiting for a slot; Content-Length may lie, the count below is the limit.
     if declared_size is not None and declared_size > cap:
         raise UploadTooLarge()
+    if access is not None:
+        # The archive becomes a new folder in the target folder, under a name no item takes.
+        path = await sync_to_async(access.clear_path)(clean_folder(path), is_folder=True)
+        await sync_to_async(access.require_create_in)(path)
+        target = join_storage_path(path, target.rpartition("/")[2])
     await sync_to_async(check_target)(org_id, target, None)
     # No connection may be held through the wait for a slot.
     await sync_to_async(close_old_connections)()
@@ -128,6 +135,7 @@ async def upload_archive(
 
             if result is _NOT_AN_ARCHIVE:
                 buffered.seek(0)
+                target = await sync_to_async(check_target)(org_id, target, access)
                 # Not an archive: store the buffer as a plain file, read back in 1 MB chunks.
                 return await save_stream(
                     org_id,
@@ -135,7 +143,7 @@ async def upload_archive(
                     _read_in_chunks(buffered),
                     total,
                     backend,
-                    authorize_overwrite,
+                    access,
                     user=user,
                     bin_purge=bin_purge,
                 )

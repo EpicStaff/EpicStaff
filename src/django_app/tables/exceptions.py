@@ -1047,14 +1047,6 @@ class StoragePathIsFile(CustomAPIExeption):
         )
 
 
-class OverwriteNotPermitted(CustomAPIExeption):
-    """Replacing an existing file needs FILES:UPDATE on top of FILES:CREATE."""
-
-    status_code = 403
-    default_detail = "Replacing an existing file requires permission to edit files."
-    default_code = "overwrite_not_permitted"
-
-
 class RangeNotSatisfiable(CustomAPIExeption):
     status_code = 416
     default_detail = "Requested range starts past the end of the file."

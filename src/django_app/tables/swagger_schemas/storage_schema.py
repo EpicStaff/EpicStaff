@@ -105,7 +105,12 @@ STORAGE_PREVIEW_SWAGGER = {
 STORAGE_DOWNLOAD_ZIP_SWAGGER = {
     "summary": "Download multiple files as zip",
     "description": (
-        "Accepts a list of file paths and returns them bundled in a single .zip archive."
+        "Accepts a list of file paths and returns them bundled in a single .zip archive. "
+        "Only files the caller may Export are packed; a path they cannot view is a 400, as "
+        "a missing one. The `X-Download-Manifest` header holds JSON "
+        '`{"skipped": {"count": n, "names": [...]}}`: how many files the caller can view '
+        "were left out for lacking Export, and the paths of the first 20 of them. Files the "
+        "caller cannot view are never packed, named or counted."
     ),
     "request": StorageDownloadZipSerializer,
     "responses": {200: OpenApiResponse(description="Zip file as binary stream")},
@@ -141,9 +146,10 @@ STORAGE_USAGE_SWAGGER = {
         "running such a node. "
         "For each kind, `used` is always true when a link exists, whatever the caller may "
         "read, so nobody destroys links unwarned. `items` lists the distinct entries "
-        "ordered by name, then id, only when the caller holds READ on that resource type "
-        "(flows, surfaces or agents) in the active organization; otherwise it is empty. "
-        "Needs FILES:READ."
+        "ordered by name, then id. Flows and agents are always named; the `id` of one the "
+        "caller cannot view is null. Surfaces are listed only when the caller holds READ on "
+        "surfaces in the active organization; otherwise the list is empty. A path the "
+        "caller cannot view counts as a path with nothing at it. Needs View on each path."
     ),
     "request": StorageUsageRequestSerializer,
     "responses": {200: StorageUsageResponseSerializer},
@@ -181,7 +187,9 @@ STORAGE_MOVE_SWAGGER = {
 STORAGE_COPY_SWAGGER = {
     "summary": "Copy a file or folder",
     "description": (
-        "Creates a copy of a file or folder at the destination path. "
+        "Creates a copy of a file or folder at the destination path. Needs Export on "
+        "the source and Create in the destination folder; a folder is copied with only "
+        "what the caller may Export inside it. "
         "To copy across organizations, provide both `source_org_id` and "
         "`destination_org_id`, two different organizations; this requires a superadmin. "
         "Within the active organization, omit both. Giving only one of them, or the same "

@@ -79,7 +79,9 @@ class StorageUsageRequestSerializer(StorageBulkDeleteSerializer):
 
 
 class StorageUsageEntrySerializer(serializers.Serializer):
-    id = serializers.IntegerField()
+    id = serializers.IntegerField(
+        allow_null=True, help_text="Null for a flow or agent the caller cannot view"
+    )
     name = serializers.CharField()
 
 
@@ -242,7 +244,21 @@ class FileItemSerializer(AuthorshipResponseFieldsSerializer):
         help_text="Last modified timestamp",
     )
     is_empty = serializers.BooleanField(
-        help_text="True if the folder has no children. Always False for files.",
+        help_text=(
+            "True if a listing of the folder would show the caller nothing. Always False for files."
+        ),
+    )
+    limited = serializers.BooleanField(
+        help_text=(
+            "A folder the caller cannot view, shown by name only because it lies on the "
+            "way to an item they can view. Its other details are empty and it offers no actions."
+        ),
+    )
+    upload_only = serializers.BooleanField(
+        help_text=(
+            "A folder the caller may upload into and make folders in, and sees nothing "
+            "inside of, their own uploads included."
+        ),
     )
 
 
@@ -377,6 +393,18 @@ class TreeNodeSerializer(AuthorshipResponseFieldsSerializer):
     type = serializers.ChoiceField(choices=["file", "folder"])
     size = serializers.IntegerField()
     modified = serializers.CharField(allow_null=True)
+    limited = serializers.BooleanField(
+        help_text=(
+            "A folder the caller cannot view, shown by name only because it lies on the "
+            "way to an item they can view. Its other details are empty and it offers no actions."
+        ),
+    )
+    upload_only = serializers.BooleanField(
+        help_text=(
+            "A folder the caller may upload into and make folders in, and sees nothing "
+            "inside of, their own uploads included."
+        ),
+    )
     children = serializers.ListField(
         child=serializers.DictField(),
         allow_null=True,

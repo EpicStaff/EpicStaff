@@ -559,7 +559,7 @@ class S3StorageBackend(AbstractStorageBackend):
                 return candidate
 
     def _copy_into(
-        self, source_path: str, destination_path: str
+        self, source_path: str, destination_path: str, only: frozenset[str] | None = None
     ) -> tuple[str, list[tuple[str, int]]]:
         """
         Copy source into the destination folder, deduping the destination name
@@ -598,6 +598,8 @@ class S3StorageBackend(AbstractStorageBackend):
             for page in paginator.paginate(Bucket=self.bucket_name, Prefix=source_prefix):
                 for obj in page.get("Contents", []):
                     relative = obj["Key"][len(source_prefix) :]
+                    if only is not None and relative not in only:
+                        continue
                     destination_key = dest_base + "/" + relative
                     self.client.copy_object(
                         CopySource={"Bucket": self.bucket_name, "Key": obj["Key"]},
@@ -614,8 +616,10 @@ class S3StorageBackend(AbstractStorageBackend):
 
         return dest_base + "/", created
 
-    def copy(self, source_path: str, destination_path: str) -> list[tuple[str, int]]:
-        return self._copy_into(source_path, destination_path)[1]
+    def copy(
+        self, source_path: str, destination_path: str, *, only: frozenset[str] | None = None
+    ) -> list[tuple[str, int]]:
+        return self._copy_into(source_path, destination_path, only)[1]
 
     def info(self, path: str) -> FileInfo | FolderInfo:
         clean_path = path.rstrip("/")

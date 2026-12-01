@@ -3,6 +3,7 @@
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 
+from django.db.models import Model
 from rest_framework.exceptions import PermissionDenied
 
 from rbac.access.bitmask import bitmask_to_actions
@@ -75,20 +76,29 @@ class _DenialWording:
 
 
 def _denied_entities(
-    kind: EntityPermissionKind, entity_id: int, name: str | None, missing: int
+    kind: EntityPermissionKind,
+    entity_id: int,
+    name: str | None,
+    missing: int,
+    *,
+    item: Model | None = None,
 ) -> list[DeniedEntity]:
     """Return one entry per action refused on one item, in catalog order.
 
     The one place that says which refused actions are named, for every refusal about
-    items: the actions in `missing` that an own rule of the kind may hold. Any other
-    bit is refused all the same and named nowhere: Create on a flow is held for the
-    whole type, and a bit that is no action of the kind's resource type has no code.
+    items: the actions in `missing` that an own rule may hold, on `item` when it is
+    given and else on some item of the kind. Any other bit is refused all the same and
+    named nowhere: Create on a flow is held for the whole type, Create on a file is
+    asked of its folder, and a bit that is no action of the kind's resource type has
+    no code.
 
     Args:
         name: The item's name; None only for an item that is never named to anybody.
         missing: The refused actions, as a bit mask.
+        item: The refused item, with the kind's `_rule_item_fields` loaded.
     """
-    named = missing & int(kind._actions_a_rule_may_hold)
+    holdable = kind._actions_a_rule_may_hold if item is None else kind._rule_actions_on(item)
+    named = missing & int(holdable)
     action_codes = bitmask_to_actions(named, applicable=applicable_actions_for(kind.resource_type))
     return [
         DeniedEntity(entity_type=kind.code, id=entity_id, name=name, action=action_code)
