@@ -4,7 +4,7 @@
     [appEnterSubmitDisabled]="isEnterSubmitDisabled()"
 >
     <div class="header">
-        <span class="title">{{ step() === 'pending' ? 'Create API Key' : 'Key Created' }}</span>
+        <span class="title">{{ step() === 'pending' ? 'Create API key' : 'API key created' }}</span>
         <button
             class="close"
             type="button"
@@ -48,7 +48,7 @@
                 @if (showStepper()) {
                     <app-input-number
                         formControlName="expires_in_days"
-                        label="Number of day"
+                        label="Number of days"
                         placeholder="Enter value..."
                         [stepSize]="10"
                         [min]="1"
@@ -58,7 +58,7 @@
                 }
             </form>
         } @else {
-            <!-- Not a Tab stop: it takes the focus from the Create Key button, which this step removes. -->
+            <!-- Not a Tab stop: it takes the focus from the Create API key button, which this step removes. -->
             <div
                 #createdStep
                 class="created-step"
@@ -68,7 +68,7 @@
                     label="Your new API key"
                     [value]="apiKey"
                     infoType="warning"
-                    info="This is the only time the key is shown. Store it securely — you won't be able to see it again."
+                    info="This is the only time the API key is shown. Store it securely — you won't be able to see it again."
                 />
             </div>
         }
@@ -86,7 +86,7 @@
                 [disabled]="form.invalid || orgId() === null"
                 [ariaDisabled]="loading()"
                 (click)="onCreate()"
-                >Create Key
+                >Create API key
             </app-button>
         } @else {
             <app-button

@@ -413,6 +413,66 @@ class TestBorrowedOwnedSurfaces:
             prepare_import_data(bundle)
 
 
+_PREPARATION_MODULE = "tables.import_export.preparation"
+
+
+class TestBorrowedSurfaceCopyLimits:
+    def test_copies_over_the_count_limit_are_rejected(self, monkeypatch):
+        # The bundle needs two copies: agent 9 borrows surfaces 2 and 3.
+        monkeypatch.setattr(f"{_PREPARATION_MODULE}.MAX_BORROWED_SURFACE_COPIES", 1)
+
+        with pytest.raises(ValidationError, match=r"needs 2 surface copies.*limit is 1\b"):
+            prepare_import_data(_borrowing_bundle())
+
+    def test_copies_at_the_count_limit_pass(self, monkeypatch):
+        monkeypatch.setattr(f"{_PREPARATION_MODULE}.MAX_BORROWED_SURFACE_COPIES", 2)
+
+        prepared = prepare_import_data(_borrowing_bundle())
+
+        assert set(_copy_ids(prepared)) == {"Philosopher", "banana"}
+
+    @staticmethod
+    def _bundle_copying_a_large_surface_three_times():
+        """Agents 9, 11 and 12 borrow surface 2, whose entry is 1172 bytes of UTF-8
+        JSON; agent 9 also borrows surface 3, 171 bytes. The copies total 3687 bytes."""
+        bundle = _borrowing_bundle()
+        # Two bytes each in UTF-8, six in an ASCII-escaped dump.
+        bundle[EntityType.SURFACE][0]["instructions"] = "é" * 500
+        bundle[EntityType.AGENT_DEFINITION].extend(
+            _agent(
+                id=agent_id,
+                name=f"Philosopher #{agent_id}",
+                owned_surfaces=[],
+                default_surfaces=[{"surface_id": 2, "place": "flow"}],
+            )
+            for agent_id in (11, 12)
+        )
+        return bundle
+
+    def test_copies_at_the_size_limit_pass(self, monkeypatch):
+        monkeypatch.setattr(f"{_PREPARATION_MODULE}.MAX_BORROWED_SURFACE_COPY_BYTES", 3687)
+
+        prepared = prepare_import_data(self._bundle_copying_a_large_surface_three_times())
+
+        for agent_id in (9, 11, 12):
+            assert "Philosopher" in _copy_ids(prepared, agent_id)
+
+    def test_copies_one_byte_over_the_size_limit_are_rejected(self, monkeypatch):
+        monkeypatch.setattr(f"{_PREPARATION_MODULE}.MAX_BORROWED_SURFACE_COPY_BYTES", 3686)
+
+        with pytest.raises(ValidationError, match=r"take 3687 bytes; the limit is 3686 bytes"):
+            prepare_import_data(self._bundle_copying_a_large_surface_three_times())
+
+    def test_lone_surrogate_in_a_borrowed_surface_is_measured(self):
+        # json.loads accepts "\ud800"; strict UTF-8 encoding would raise on it.
+        bundle = _borrowing_bundle()
+        bundle[EntityType.SURFACE][0]["note"] = "\ud800"
+
+        prepared = prepare_import_data(bundle)
+
+        assert "Philosopher" in _copy_ids(prepared, 9)
+
+
 class TestToolEntries:
     def test_well_formed_and_legacy_entries_pass(self):
         legacy_python_tool = _python_tool(
@@ -431,7 +491,7 @@ class TestToolEntries:
                     _python_tool(),
                     legacy_python_tool,
                     _python_tool(id=70, name=5, description=5, use_storage="yes"),
-                    _python_code(code=5, entrypoint=5),
+                    _python_code(code=5),
                 ],
                 EntityType.MCP_TOOL: [
                     _mcp_tool(),
@@ -455,6 +515,8 @@ class TestToolEntries:
             _python_code(code=None),
             _python_code(venv="not-an-int"),
             _python_code(global_kwargs=None),
+            _python_code(entrypoint=5),
+            _python_code(entrypoint="obj.method"),
             "not an object",
         ],
     )

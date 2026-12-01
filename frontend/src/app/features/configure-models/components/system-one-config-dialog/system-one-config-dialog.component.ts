@@ -43,10 +43,10 @@ export class SystemOneConfigDialogComponent implements OnInit {
 
     private readonly data = inject<SystemOneConfigDialogData>(DIALOG_DATA);
     protected readonly isCreate = 'config' in this.data && this.data.config === null;
-    protected readonly title = `${this.isCreate ? 'Add' : 'Edit'} System One Configuration`;
+    protected readonly title = `${this.isCreate ? 'Create' : 'Edit'} System One Configuration`;
     protected readonly saveLabel = computed(() => {
         if (this.isSaving()) return 'Saving…';
-        return this.isCreate ? 'Add System One' : 'Save Changes';
+        return this.isCreate ? 'Create configuration' : 'Save changes';
     });
     private readonly storage = inject(SystemOneConfigStorageService);
     private readonly dialogRef = inject(DialogRef);

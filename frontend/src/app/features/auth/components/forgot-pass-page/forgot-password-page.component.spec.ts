@@ -99,7 +99,7 @@ describe('ForgotPasswordPageComponent result state', () => {
         );
         expect(fixture.nativeElement.textContent).not.toContain(SUBMITTED_EMAIL);
         expect(fixture.nativeElement.textContent).not.toContain('We have sent');
-        expect(normalizedText('.back-link')).toBe('Back to Login');
+        expect(normalizedText('.back-link')).toBe('Back to Log In');
         expect(fixture.nativeElement.querySelector('.back-link').getAttribute('href')).toBe('/login');
     });
 

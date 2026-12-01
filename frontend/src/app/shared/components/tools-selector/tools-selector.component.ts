@@ -200,7 +200,7 @@ import { TOOLS_SOURCE } from './tools-source.token';
                             class="save-btn"
                             (click)="saveToolSelection()"
                         >
-                            Save Selection
+                            Save selection
                         </button>
                     </div>
                 </div>

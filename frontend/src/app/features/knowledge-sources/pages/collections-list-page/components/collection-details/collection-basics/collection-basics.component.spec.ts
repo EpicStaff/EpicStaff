@@ -167,22 +167,22 @@ const EDITOR = [ActionCode.Read, ActionCode.Update, ActionCode.Delete];
 const VIEWER = [ActionCode.Read];
 
 describe('CollectionBasicsComponent ⋮ menu', () => {
-    it('offers "View Details" and "Delete" to a user who may delete, with the trigger marked active', () => {
+    it('offers "View details" and "Delete" to a user who may delete, with the trigger marked active', () => {
         const rendered = render(EDITOR);
 
         const items = openMenu(rendered);
 
-        expect(items.map((item) => item.textContent?.trim())).toEqual(['View Details', 'Delete']);
+        expect(items.map((item) => item.textContent?.trim())).toEqual(['View details', 'Delete']);
         expect(moreButton(rendered.host).classList).toContain('basics__menu-trigger--active');
     });
 
-    it('offers only "View Details" to a user who may not delete', () => {
+    it('offers only "View details" to a user who may not delete', () => {
         const items = openMenu(render(VIEWER));
 
-        expect(items.map((item) => item.textContent?.trim())).toEqual(['View Details']);
+        expect(items.map((item) => item.textContent?.trim())).toEqual(['View details']);
     });
 
-    it('emits the ⋮ button with "View Details", for the dialog to restore focus to, and closes the menu', () => {
+    it('emits the ⋮ button with "View details", for the dialog to restore focus to, and closes the menu', () => {
         const rendered = render(VIEWER);
         const [viewDetails] = openMenu(rendered);
 

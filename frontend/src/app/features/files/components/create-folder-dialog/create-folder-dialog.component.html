@@ -245,7 +245,7 @@
                             [attr.aria-describedby]="uploadLimitsHint() ? uploadLimitsHintId : null"
                             (click)="addMoreFilesInput.click()"
                         >
-                            + Add More Files
+                            + Add more files
                         </button>
                         <input
                             #addMoreFilesInput
@@ -339,7 +339,7 @@
                 [attr.aria-expanded]="viewAllOpen()"
                 (click)="toggleViewAll()"
             >
-                View All
+                View all
                 <app-svg-icon
                     [icon]="viewAllOpen() ? 'chevron-up' : 'chevron-down'"
                     size="0.75rem"
@@ -369,7 +369,7 @@
             (backdropClick)="closeViewAll()"
             (detach)="closeViewAll()"
         >
-            <!-- Takes the focus on opening and hands it back to View All when it closes (Escape closes the overlay). -->
+            <!-- Takes the focus on opening and hands it back to View all when it closes (Escape closes the overlay). -->
             <div
                 class="create-folder-dialog__formats-popover"
                 cdkTrapFocus

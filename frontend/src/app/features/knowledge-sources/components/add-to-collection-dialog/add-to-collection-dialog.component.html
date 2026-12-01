@@ -44,7 +44,7 @@
         @if (loadFailed()) {
             <p class="hint hint--error">Failed to load collections</p>
         } @else if (!isLoading() && collectionItems().length === 0) {
-            <p class="hint">No collections yet. Create one on the Knowledge Sources tab.</p>
+            <p class="hint">No collections yet. Create one on the Knowledge tab.</p>
         }
         @if (likelySkippedCount() > 0) {
             <p class="hint hint--warning">

@@ -51,7 +51,7 @@ import { RecycleBinSettingsService } from '../../../../services/recycle-bin';
 import { AddSecretDialogComponent } from '../add-secret-dialog/add-secret-dialog.component';
 import { SecretUsageDialogComponent } from '../secret-usage-dialog/secret-usage-dialog.component';
 
-type UsedByFilter = 'unused' | 'deactivated' | null;
+type UsedByFilter = 'unused' | null;
 
 /** How one delete of a bulk delete ended: a 404 means another tab or user deleted the secret first. */
 type BulkDeleteOutcome =
@@ -63,7 +63,6 @@ const USED_BY_PANEL_WIDTH = 216;
 
 const USED_BY_FILTER_ITEMS: SelectItem[] = [
     { name: 'All', value: null },
-    { name: 'Deactivate', value: 'deactivated' },
     { name: 'Unused', value: 'unused' },
 ];
 
@@ -143,10 +142,7 @@ export class SecretsSectionComponent implements OnInit {
         if (term) {
             secrets = secrets.filter((secret) => secret.name.toLowerCase().includes(term));
         }
-        if (usedByFilter === 'deactivated') {
-            // No "deactivated" concept exists on the Secret model yet — always empty until it does.
-            secrets = [];
-        } else if (usedByFilter === 'unused') {
+        if (usedByFilter === 'unused') {
             secrets = secrets.filter((secret) => secret.usage_count.readable === 0 && secret.usage_count.hidden === 0);
         }
 

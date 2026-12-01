@@ -14,7 +14,7 @@ from tables.models import (
     Session,
 )
 from tables.models.graph_models import PythonNode, ScheduleTriggerNode, WebhookTriggerNode
-from tables.models.webhook_models import WebhookTrigger
+from tables.models.webhook_models import ProviderType, WebhookTrigger
 from tables.services.schedule_trigger_service import ScheduleTriggerService
 from tables.services.webhook_trigger_service import WebhookTriggerService
 
@@ -195,7 +195,9 @@ def test_a_webhook_into_the_plugin_s_flow_starts_nothing(grant, acme, redis_clie
     forecast = flow(acme, "Weather forecast")
     own(forecast, grant)
     plain = flow(acme, "Plain")
-    trigger = WebhookTrigger.objects.create(path="weather-hook", org=acme)
+    trigger = WebhookTrigger.objects.create(
+        path="weather-hook", org=acme, provider_type=ProviderType.DIRECT
+    )
     for graph in (forecast, plain):
         WebhookTriggerNode.objects.create(
             graph=graph,
@@ -204,6 +206,8 @@ def test_a_webhook_into_the_plugin_s_flow_starts_nothing(grant, acme, redis_clie
             python_code=PythonCode.objects.create(code="def main(**kwargs):\n    return 1\n", entrypoint="main"),
         )
 
-    WebhookTriggerService().handle_webhook_trigger(path="weather-hook", payload={})
+    WebhookTriggerService().handle_webhook_trigger(
+        path="weather-hook", payload={}, config_id=f"direct:{acme.id}:weather-hook"
+    )
 
     assert list(Session.objects.values_list("graph_id", flat=True)) == [plain.pk]

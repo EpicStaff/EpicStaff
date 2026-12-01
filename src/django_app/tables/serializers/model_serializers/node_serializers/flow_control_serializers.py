@@ -267,6 +267,9 @@ class ClassificationDecisionTableNodeSerializer(
     default_llm_config = OrgScopedPrimaryKeyRelatedField(
         queryset=LLMConfig.objects.all(), required=False, allow_null=True
     )
+    fallback_llm_config = OrgScopedPrimaryKeyRelatedField(
+        queryset=LLMConfig.objects.all(), required=False, allow_null=True
+    )
 
     class Meta:
         model = ClassificationDecisionTableNode
@@ -289,6 +292,7 @@ class ClassificationDecisionTableNodeSerializer(
             "post_storage_grant_write",
             "post_storage_grant_delete",
             "default_llm_config",
+            "fallback_llm_config",
             "default_next_node_id",
             "next_error_node_id",
             "created_by",
@@ -308,6 +312,7 @@ class ClassificationDecisionTableNodeSerializer(
             assert_node_ref_in_graph(node_id=node_id, graph=graph, field=field)
         return attrs
 
+    @transaction.atomic
     def create(self, validated_data):
         condition_groups_data = validated_data.pop("condition_groups", None)
         sections_data = validated_data.pop("sections", None)

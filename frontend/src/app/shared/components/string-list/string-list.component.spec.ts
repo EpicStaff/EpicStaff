@@ -23,6 +23,7 @@ const NOT_HTTPS = 'Use an https address';
             [itemError]="itemError"
             [maxItems]="maxItems"
             [maxItemsText]="maxItemsText"
+            [itemKey]="itemKey"
         />
     </div>`,
 })
@@ -33,6 +34,7 @@ class HostComponent {
     itemError: ((value: string) => string | null) | null = null;
     maxItems: number | null = null;
     maxItemsText = '';
+    itemKey: ((value: string) => string) | null = null;
     submits = 0;
 }
 
@@ -41,6 +43,8 @@ interface Options {
     split?: boolean;
     httpsOnly?: boolean;
     maxItems?: number;
+    /** Counts values that differ only in case once against the cap. */
+    countIgnoringCase?: boolean;
 }
 
 describe('StringListComponent', () => {
@@ -63,6 +67,7 @@ describe('StringListComponent', () => {
         host.itemError = options.httpsOnly ? (text) => (text.startsWith('https://') ? null : NOT_HTTPS) : null;
         host.maxItems = options.maxItems ?? null;
         host.maxItemsText = options.maxItems ? `Up to ${options.maxItems} origins` : '';
+        host.itemKey = options.countIgnoringCase ? (text) => text.toLowerCase() : null;
         control = host.control;
         control.setValue(value as string[]);
         fixture.detectChanges();
@@ -542,5 +547,127 @@ describe('StringListComponent', () => {
             expect(control.valid).toBe(true);
             expect(errorTexts()).toEqual([]);
         });
+
+        it.each<[string, boolean, boolean, string[]]>([
+            ['counts every filled row without a key', false, false, ['Up to 2 origins']],
+            ['counts values with the same key once', true, true, []],
+        ])('%s', (_case, countIgnoringCase, isValid, errors) => {
+            setup(['https://a.example', 'HTTPS://A.example', 'https://b.example'], { maxItems: 2, countIgnoringCase });
+
+            expect(control.valid).toBe(isValid);
+            expect(errorTexts()).toEqual(errors);
+            expect(addButton()?.disabled).toBe(true);
+        });
+    });
+});
+
+@Component({
+    imports: [StringListComponent, ReactiveFormsModule],
+    template: `<app-string-list
+        [formControl]="control"
+        addButtonText="+ Add origin"
+        rowLabel="Origin"
+        [itemError]="itemError"
+        [itemNote]="itemNote"
+    >
+        <p
+            stringListExtraRows
+            class="extra-row"
+        >
+            Fixed row
+        </p>
+        <button
+            stringListExtraActions
+            type="button"
+        >
+            + Add preset
+        </button>
+    </app-string-list>`,
+})
+class SlotsHostComponent {
+    readonly control = new FormControl<string[]>([], { nonNullable: true });
+    readonly itemError = (value: string): string | null => (value.startsWith('https://') ? null : NOT_HTTPS);
+    readonly itemNote = (value: string, valuesAbove: readonly string[]): string | null =>
+        valuesAbove.includes(value) ? 'Already listed above.' : null;
+}
+
+describe('StringListComponent notes and slots', () => {
+    let fixture: ComponentFixture<SlotsHostComponent>;
+
+    function setup(value: string[]): void {
+        fixture = TestBed.createComponent(SlotsHostComponent);
+        fixture.componentInstance.control.setValue(value);
+        fixture.detectChanges();
+    }
+
+    function host(): HTMLElement {
+        return fixture.nativeElement as HTMLElement;
+    }
+
+    function rows(): HTMLInputElement[] {
+        return Array.from(host().querySelectorAll('input'));
+    }
+
+    /** The message each row's input points at, null for a row without one. */
+    function rowMessages(): (string | null)[] {
+        return rows().map((row) => {
+            const id = row.getAttribute('aria-describedby');
+            return id ? (document.getElementById(id)?.textContent?.trim() ?? null) : null;
+        });
+    }
+
+    function type(row: number, text: string): void {
+        const input = rows()[row];
+        input.focus();
+        input.value = text;
+        input.dispatchEvent(new Event('input'));
+        input.blur();
+        fixture.detectChanges();
+    }
+
+    it('notes a row on what the rows above hold, leaving the control valid and the row not invalid', () => {
+        setup(['https://a.example', 'https://b.example', '']);
+
+        type(2, 'https://a.example');
+
+        expect(rowMessages()).toEqual([null, null, 'Already listed above.']);
+        expect(rows()[2].getAttribute('aria-invalid')).toBeNull();
+        expect(fixture.componentInstance.control.valid).toBe(true);
+        expect(fixture.componentInstance.control.value).toEqual([
+            'https://a.example',
+            'https://b.example',
+            'https://a.example',
+        ]);
+    });
+
+    it('shows the error, not the note, on a row that has both', () => {
+        setup(['http://a.example', '']);
+
+        type(1, 'http://a.example');
+
+        // Leaving the row touched the control, so the first row's error shows too.
+        expect(rowMessages()).toEqual([NOT_HTTPS, NOT_HTTPS]);
+    });
+
+    it('shows a note only once the row is left, as it does an error', () => {
+        setup(['https://a.example', '']);
+        const input = rows()[1];
+        input.focus();
+        input.value = 'https://a.example';
+        input.dispatchEvent(new Event('input'));
+        fixture.detectChanges();
+
+        expect(rowMessages()).toEqual([null, null]);
+    });
+
+    it('puts the extra rows after the rows and the extra actions after the add button, inside the frame', () => {
+        setup(['https://a.example']);
+        const frame = host().querySelector('.string-list')!;
+        // The rows' inputs, then every labelled element: the icon-only remove buttons have no text.
+        const order = Array.from(frame.querySelectorAll('input, .extra-row, button'), (element) =>
+            element.tagName === 'INPUT' ? 'row' : (element.textContent?.trim() ?? '')
+        ).filter((label) => label !== '');
+
+        expect(order).toEqual(['row', 'Fixed row', '+ Add origin', '+ Add preset']);
     });
 });

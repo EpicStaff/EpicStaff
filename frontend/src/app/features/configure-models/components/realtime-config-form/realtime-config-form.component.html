@@ -45,10 +45,10 @@
             <app-select
                 [autofocus]="true"
                 formControlName="api_key_secret_id"
-                label="API Key"
+                label="Provider key"
                 variant="boxed"
                 placeholder="Select a secret"
-                tooltipText="The stored secret holding this provider's API key"
+                tooltipText="The stored secret that holds the provider key: the API key from your AI provider"
                 [items]="apiKeyItems()"
                 [showSearch]="true"
                 searchPlaceholder="Search a secret..."
@@ -94,10 +94,10 @@
                 <div>
                     <app-select
                         formControlName="transcription_api_key_secret_id"
-                        label="Transcription API Key"
+                        label="Transcription provider key"
                         variant="boxed"
                         placeholder="Select a secret"
-                        tooltipText="Separate API key for transcription (optional)"
+                        tooltipText="Separate provider key for transcription (optional)"
                         [items]="transcriptionKeyItems()"
                         [showSearch]="true"
                         searchPlaceholder="Search a secret..."

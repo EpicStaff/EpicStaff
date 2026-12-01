@@ -104,7 +104,8 @@ class World:
         )
 
     def python_code(self):
-        code = self.make("tables.PythonCode", code="def main(): return 1", entrypoint="main")
+        venv = self.make("proxies.SandboxVenvBinding", org=self.org, resource_id=self.name("venv"))
+        code = self.make("tables.PythonCode", code="def main(): return 1", entrypoint="main", venv=venv)
         code.secrets.set([self.secret()])
         return code
 
@@ -228,11 +229,7 @@ class World:
                 auth_token_secret=self.secret(),
             )
         else:
-            self.make(
-                "tables.LocalhostWebhookConfig",
-                name=self.name("localhost"),
-                trigger=trigger,
-            )
+            self.make("tables.DirectWebhookConfig", trigger=trigger)
         return trigger
 
     def flow(self, *, subflow=None, copies: int = 1):
@@ -271,7 +268,7 @@ class World:
             "tables.TelegramTriggerNode",
             graph=graph,
             node_name=self.name("bot"),
-            webhook_trigger=self.webhook_trigger(tunnel="localhost", auth_kind="telegram"),
+            webhook_trigger=self.webhook_trigger(tunnel="direct", auth_kind="telegram"),
             telegram_bot_api_key_secret=self.secret(),
         )
         self.make(
@@ -286,6 +283,7 @@ class World:
             graph=graph,
             node_name=self.name("classify"),
             default_llm_config=self.llm_config(),
+            fallback_llm_config=self.llm_config(),
             pre_python_code=self.python_code(),
             post_python_code=self.python_code(),
         )
@@ -489,6 +487,19 @@ def test_a_flow_run_follows_the_fallback_llm_of_its_agent(world):
 
 
 @pytest.mark.django_db
+def test_a_flow_run_follows_the_fallback_llm_of_its_classification_table(world):
+    flow = world.make("tables.Graph", name="fallback-table", org=world.org)
+    fallback = world.llm_config()
+    world.make(
+        "tables.ClassificationDecisionTableNode", graph=flow, fallback_llm_config=fallback
+    )
+
+    reached = _collect(RunKind.FLOW, flow).refs
+
+    assert {ref(fallback), ref(fallback.api_key_secret)} <= reached
+
+
+@pytest.mark.django_db
 def test_a_binned_forward_target_is_still_followed(world):
     flow = world.make("tables.Graph", name="binned-agent", org=world.org)
     agent = world.agent_definition()
@@ -622,12 +633,14 @@ def test_a_code_start_walks_the_code_and_adds_what_holds_it_without_walking_it(w
     assert node_run.refs == {
         ref(node_code),
         *(ref(secret) for secret in node_code.secrets.all()),
+        ref(node_code.venv),
         ref(flow),
     }
     assert ref(other_agent) not in node_run.refs
     assert tool_run.refs == {
         ref(tool.python_code),
         *(ref(secret) for secret in tool.python_code.secrets.all()),
+        ref(tool.python_code.venv),
         ref(tool),
     }
 

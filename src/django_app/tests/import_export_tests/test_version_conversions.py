@@ -1,11 +1,12 @@
 """
-Tests for v1→v2, v2→v3, v3→v4, v4→v5 and v5→v6 import/export version conversion,
+Tests for v1→v2, v2→v3, v3→v4, v4→v5, v5→v6 and v6→v7 import/export version conversion,
 and the shared variable_conversion helper.
 
 These tests are pure dict-transform tests — no DB access required.
 """
 
 import copy
+import time
 
 import pytest
 
@@ -25,6 +26,7 @@ from tables.import_export.version_conversions.convertions import (
     v3_to_v4,
     v4_to_v5,
     v5_to_v6,
+    v6_to_v7,
 )
 from tables.utils.legacy_node_number import split_legacy_node_name
 
@@ -768,10 +770,40 @@ class TestV2ToV3:
         ("Order #20240101123456", None, ("Order #20240101123456", None)),
         ("Order #20240101123456", 3, ("Order #20240101123456", 3)),
         ("", None, ("", None)),
+        (None, None, (None, None)),
+        (None, 4, (None, 4)),
+        ("  Agent  #  4  ", None, ("  Agent", 4)),
+        ("Agent\n#4\n", None, ("Agent", 4)),
+        ("Agent\u00a0#\u30004", None, ("Agent", 4)),
+        ("Agent #\u0663", None, ("Agent", 3)),
+        ("Agent #\u00b2", None, ("Agent #\u00b2", None)),
+        ("A #1 #2", None, ("A #1", 2)),
+        ("A #2 x", None, ("A #2 x", None)),
+        ("Agent #", None, ("Agent #", None)),
+        ("Agent 4", None, ("Agent 4", None)),
+        ("42", None, ("42", None)),
+        ("   #4", None, ("   #4", 4)),
     ],
 )
 def test_split_legacy_node_name(node_name, metadata_number, expected):
     assert split_legacy_node_name(node_name, metadata_number) == expected
+
+
+@pytest.mark.parametrize(
+    "node_name",
+    [
+        pytest.param("a" + " " * 20_000 + "b", id="no-hash"),
+        pytest.param("a" + " " * 20_000 + "#x", id="hash-no-digits"),
+    ],
+)
+def test_split_legacy_node_name_runs_in_linear_time_on_long_inner_whitespace(node_name):
+    # Sized so the former quadratic regex search took about a second per case.
+    started = time.perf_counter()
+
+    result = split_legacy_node_name(node_name, None)
+
+    assert time.perf_counter() - started < 0.1
+    assert result == (node_name, None)
 
 
 def _v3_bundle(*nodes):
@@ -1103,7 +1135,7 @@ class TestV5ToV6:
 
         converted = VersionConverter.convert(bundle)
 
-        assert converted["version"] == IMPORT_VERSION == 6
+        assert converted["version"] == IMPORT_VERSION == 7
         [config] = converted[EntityType.LLM_CONFIG]
         assert config["parameters"] == {"temperature": 0.2}
         assert config["connection"] == {"base_url": GATEWAY}
@@ -1116,6 +1148,46 @@ class TestV5ToV6:
 # ──────────────────────────────────────────
 # Node files (partial exports) and entries already in a newer shape
 # ──────────────────────────────────────────
+
+
+class TestV6ToV7:
+    """The webhook provider `localhost` is called `direct` from v7 on."""
+
+    def test_a_localhost_trigger_becomes_a_direct_trigger_and_others_are_left_alone(self):
+        data = v6_to_v7(
+            {
+                EntityType.WEBHOOK_TRIGGER: [
+                    {"id": 1, "path": "local", "provider_type": "localhost"},
+                    {"id": 2, "path": "tunnel", "provider_type": "ngrok"},
+                    {"id": 3, "path": "unconfigured", "provider_type": None},
+                    # A hand-made file may leave the key out.
+                    {"id": 4, "path": "no-provider-key"},
+                ]
+            }
+        )
+
+        assert data[EntityType.WEBHOOK_TRIGGER] == [
+            {"id": 1, "path": "local", "provider_type": "direct"},
+            {"id": 2, "path": "tunnel", "provider_type": "ngrok"},
+            {"id": 3, "path": "unconfigured", "provider_type": None},
+            {"id": 4, "path": "no-provider-key"},
+        ]
+
+    def test_a_file_without_webhook_triggers_is_left_as_it_is(self):
+        assert v6_to_v7({EntityType.GRAPH: [{"id": 1}]}) == {EntityType.GRAPH: [{"id": 1}]}
+
+    def test_a_version_6_file_is_brought_to_the_current_version(self):
+        converted = VersionConverter.convert(
+            {
+                "version": 6,
+                EntityType.WEBHOOK_TRIGGER: [
+                    {"id": 1, "path": "local", "provider_type": "localhost"}
+                ],
+            }
+        )
+
+        assert converted["version"] == IMPORT_VERSION
+        assert converted[EntityType.WEBHOOK_TRIGGER][0]["provider_type"] == "direct"
 
 
 class TestNodeFileConversion:

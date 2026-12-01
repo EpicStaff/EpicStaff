@@ -194,31 +194,12 @@
     @include mixins.editor-pane-corner;
 }
 
-.webhook-url-display {
-    font-size: 0.8125rem;
-    color: var(--white-alpha-65);
-    word-break: break-all;
-    display: flex;
-    align-items: center;
-    gap: 12px;
-}
-
-.webhook-url-text {
-    flex: 1;
-}
-
 .webhook-url-placeholder {
     color: var(--white-alpha-50);
 }
 
 .webhook-url-error {
     color: var(--crimson-500);
-}
-
-.webhook-warning {
-    font-size: 0.8125rem;
-    color: var(--crimson-500);
-    word-break: break-word;
 }
 
 .icon-btn {
@@ -263,59 +244,4 @@
     line-height: 1.5;
     color: var(--color-warning);
     background: var(--color-warning-background);
-}
-
-.copy-button {
-    border: 1px solid var(--white-alpha-15);
-    background: transparent;
-    color: var(--white-alpha-80);
-    padding: 4px 8px;
-    border-radius: 4px;
-    font-size: 0.75rem;
-    cursor: pointer;
-    transition:
-        border-color 0.2s ease,
-        color 0.2s ease;
-    display: flex;
-    align-items: center;
-}
-
-.copy-button:hover:not(:disabled) {
-    border-color: var(--active-color);
-    color: var(--white);
-}
-
-.copy-button:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
-}
-
-.copy-icon {
-    position: relative;
-    width: 14px;
-    height: 10px;
-    display: inline-block;
-    margin-right: 6px;
-}
-
-.copy-icon::before,
-.copy-icon::after {
-    content: '';
-    position: absolute;
-    width: 12px;
-    height: 12px;
-    border: 1px solid currentColor;
-    border-radius: 2px;
-    background: transparent;
-}
-
-.copy-icon::before {
-    top: 0;
-    left: 0;
-}
-
-.copy-icon::after {
-    top: -3px;
-    left: 3px;
-    opacity: 0.7;
 }

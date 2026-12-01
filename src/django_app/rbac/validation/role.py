@@ -15,6 +15,8 @@ _RESERVED_NAMES = frozenset(
         BuiltInRole.ORG_ADMIN,
         BuiltInRole.MEMBER,
         BuiltInRole.VIEWER,
+        # The UI shows the built-in Member role as "Editor"; a custom "Editor" would look identical.
+        "Editor",
     )
 )
 _MAX_NAME = 255

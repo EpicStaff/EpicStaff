@@ -13,9 +13,8 @@ function quoteForPosixShell(value: string): string {
  *
  * The URL is resolved against `origin`, because the app's API URL is usually a
  * relative path, which works in the browser but gives curl no host to call.
- * Both credential headers are placeholders for the user to fill in: the server
- * checks a Bearer token before an API key and rejects an invalid one outright,
- * so the command must be run with only one of them (the copy toast says so).
+ * It authenticates with an API key only: another system runs it, and an API key is
+ * what such a system holds. The user replaces the placeholder with their own key.
  */
 export function buildCurlCommand(
     flowUuid: string,
@@ -29,7 +28,6 @@ export function buildCurlCommand(
     return `curl \\
   -H "Content-Type: application/json" \\
   -H "Accept: application/json" \\
-  -H "Authorization: Bearer <YOUR_ACCESS_TOKEN>" \\
   -H "X-Api-Key: <YOUR_API_KEY>" \\
   -X POST \\
   -d ${quoteForPosixShell(payload)} \\

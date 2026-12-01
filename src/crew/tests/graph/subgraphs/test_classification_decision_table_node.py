@@ -16,6 +16,7 @@ import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
+import litellm
 import pytest
 from dotdict import DotDict
 from langgraph.graph import END, StateGraph
@@ -1871,3 +1872,200 @@ async def test_undecryptable_system_one_key_routes_to_the_error_node_without_a_p
         "api_key could not be decrypted."
     )
     assert BROKEN_TOKEN not in json.dumps(published_messages(redis_service))
+
+
+# ---------------------------------------------------------------------------
+# Node-level fallback LLM: retried once when a prompt's own config hits a
+# provider-side error.
+# ---------------------------------------------------------------------------
+
+PRIMARY_RECORD = {"id": 1, "config_name": "Primary", "model": "gpt-primary"}
+FALLBACK_RECORD = {"id": 2, "config_name": "Backup", "model": "gpt-fallback"}
+DROPPED_FALLBACK_WARNING = (
+    'Fallback LLM config "Backup" is unavailable (SecretResolutionError) and was skipped.'
+)
+
+
+def provider_error(error_class: type[Exception]) -> Exception:
+    return error_class(message=_SENSITIVE_EXCEPTION_TEXT, llm_provider="openai", model="gpt")
+
+
+def llm_reply(content: dict, prompt_tokens: int, completion_tokens: int) -> ModelResponse:
+    return ModelResponse(
+        choices=[{"message": {"role": "assistant", "content": json.dumps(content)}}],
+        usage=Usage(
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            total_tokens=prompt_tokens + completion_tokens,
+        ),
+    )
+
+
+def fake_provider(errors_by_model: dict[str, Exception]):
+    """A litellm.acompletion that fails for the models in `errors_by_model` and records each call."""
+    calls: list[dict] = []
+
+    async def acompletion(**kwargs):
+        calls.append(kwargs)
+        for model, error in errors_by_model.items():
+            if kwargs["model"].endswith(model):
+                raise error
+        return llm_reply({"label": "positive"}, prompt_tokens=7, completion_tokens=3)
+
+    return acompletion, calls
+
+
+def fallback_node(
+    *,
+    prompt_llm_id: int = 1,
+    fallback_llm: LLMData | None = None,
+    fallback_llm_config_id: int | None = 2,
+    fallback_llm_warning: str | None = None,
+) -> ClassificationDecisionTableNodeData:
+    prompt_config = PromptConfigData(
+        prompt_text="Classify {text}",
+        llm_id=prompt_llm_id,
+        llm_data=LLMData(
+            provider="openai",
+            config=LLMConfigData(
+                model="gpt-primary", custom_name="Primary", api_key=sealed("primary-key")
+            ),
+        ),
+        result_variable="classification_result",
+    )
+    node_data = make_node_data(
+        condition_groups=[row(0, "True", "after_prompt", prompt_id="classify")],
+        prompts={"classify": prompt_config},
+        next_error_node="error_node",
+    )
+    node_data.fallback_llm_config_id = fallback_llm_config_id
+    node_data.fallback_llm = fallback_llm
+    node_data.fallback_llm_warning = fallback_llm_warning
+    return node_data
+
+
+def backup_llm(api_key: str | None = None) -> LLMData:
+    return LLMData(
+        provider="openai",
+        config=LLMConfigData(
+            model="gpt-fallback",
+            custom_name="Backup",
+            api_key=api_key or sealed("fallback-key"),
+            input_cost_per_token=0.001,
+            output_cost_per_token=0.002,
+        ),
+    )
+
+
+def prompt_message(redis_service: MagicMock) -> dict:
+    return next(
+        message
+        for message in published_messages(redis_service)
+        if message["message_type"] == "classification_prompt"
+    )
+
+
+@pytest.mark.asyncio
+async def test_provider_error_on_the_primary_is_answered_by_the_fallback(monkeypatch, sandbox):
+    acompletion, calls = fake_provider({"gpt-primary": provider_error(litellm.RateLimitError)})
+    subgraph, redis_service = build_subgraph_with_redis(fallback_node(fallback_llm=backup_llm()))
+
+    with patch("litellm.acompletion", side_effect=acompletion):
+        result = await subgraph.ainvoke(make_state({"text": "hello"}))
+
+    assert result_node(result) == "after_prompt"
+    assert result["variables"]["classification_result"] == {"label": "positive"}
+    assert [call["api_key"] for call in calls] == ["primary-key", "fallback-key"]
+    message = prompt_message(redis_service)
+    assert message["llm_config"] == FALLBACK_RECORD
+    assert message["fallback"] == {"primary": PRIMARY_RECORD, "error_type": "RateLimitError"}
+    assert message["fallback_warning"] is None
+    assert message["provider"] is None
+    assert message["usage"]["total_tokens"] == 10
+    assert message["usage"]["successful_requests"] == 1
+    assert message["usage"]["total_cost_usd"] == pytest.approx(7 * 0.001 + 3 * 0.002)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("node_kwargs", "primary_error", "expected_details"),
+    [
+        pytest.param(
+            {"fallback_llm": backup_llm()},
+            provider_error(litellm.BadRequestError),
+            "Error in condition 'row0': LLM call failed for prompt 'classify'",
+            id="request-error-does-not-switch",
+        ),
+        pytest.param(
+            {"fallback_llm": backup_llm(), "fallback_llm_config_id": 1},
+            provider_error(litellm.RateLimitError),
+            "Error in condition 'row0': LLM call failed for prompt 'classify'",
+            id="fallback-is-the-prompt-config",
+        ),
+        pytest.param(
+            {"fallback_llm": None, "fallback_llm_config_id": None},
+            provider_error(litellm.RateLimitError),
+            "Error in condition 'row0': LLM call failed for prompt 'classify'",
+            id="no-fallback-configured",
+        ),
+        pytest.param(
+            {"fallback_llm": None, "fallback_llm_warning": DROPPED_FALLBACK_WARNING},
+            provider_error(litellm.RateLimitError),
+            "Error in condition 'row0': LLM call failed for prompt 'classify'. "
+            + DROPPED_FALLBACK_WARNING,
+            id="fallback-dropped-at-session-build",
+        ),
+    ],
+)
+async def test_primary_failure_without_a_usable_fallback_takes_the_error_branch_after_one_call(
+    monkeypatch, sandbox, node_kwargs, primary_error, expected_details
+):
+    acompletion, calls = fake_provider({"gpt-primary": primary_error})
+    subgraph, redis_service = build_subgraph_with_redis(fallback_node(**node_kwargs))
+
+    with patch("litellm.acompletion", side_effect=acompletion):
+        result = await subgraph.ainvoke(make_state({"text": "hello"}))
+
+    assert result_node(result) == "error_node"
+    assert len(calls) == 1
+    assert first_error_message(redis_service)["details"] == expected_details
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("fallback_llm", "errors_by_model", "expected_fallback_error"),
+    [
+        pytest.param(
+            backup_llm(),
+            {
+                "gpt-primary": provider_error(litellm.RateLimitError),
+                "gpt-fallback": provider_error(litellm.APIConnectionError),
+            },
+            "APIConnectionError",
+            id="fallback-call-fails",
+        ),
+        pytest.param(
+            backup_llm(api_key=BROKEN_TOKEN),
+            {"gpt-primary": provider_error(litellm.RateLimitError)},
+            "SecretDecryptionError",
+            id="fallback-key-does-not-decrypt",
+        ),
+    ],
+)
+async def test_both_configs_failing_names_both_without_provider_text(
+    monkeypatch, sandbox, fallback_llm, errors_by_model, expected_fallback_error
+):
+    acompletion, _ = fake_provider(errors_by_model)
+    subgraph, redis_service = build_subgraph_with_redis(fallback_node(fallback_llm=fallback_llm))
+
+    with patch("litellm.acompletion", side_effect=acompletion):
+        result = await subgraph.ainvoke(make_state({"text": "hello"}))
+
+    assert result_node(result) == "error_node"
+    assert first_error_message(redis_service)["details"] == (
+        "Error in condition 'row0': LLM call failed for prompt 'classify': "
+        f'primary "Primary" (RateLimitError), fallback "Backup" ({expected_fallback_error}).'
+    )
+    published = json.dumps(published_messages(redis_service))
+    assert _SENSITIVE_EXCEPTION_TEXT not in published
+    assert BROKEN_TOKEN not in published

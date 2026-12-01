@@ -9,24 +9,38 @@ import {
     ButtonComponent,
     CustomInputComponent,
     ErrorBannerComponent,
+    HintMessageComponent,
     SelectComponent,
     SelectItem,
     ToggleSwitchComponent,
     WebhookTriggerFieldComponent,
 } from '@shared/components';
 import { EnterSubmitDirective } from '@shared/directives';
-import { RealtimeChannel, TwilioChannel, WebhookTriggerModel, WebhookTriggerWrite } from '@shared/models';
+import {
+    isWebhookTriggerOffline,
+    RealtimeChannel,
+    TwilioChannel,
+    WebhookTriggerModel,
+    WebhookTriggerWrite,
+} from '@shared/models';
 import {
     RealtimeChannelService,
     SecretsStorageService,
     TwilioPhoneNumber,
     WebhookTriggerService,
 } from '@shared/services';
-import { extractHttpErrorMessage, isClientError, trackPickedSecrets } from '@shared/utils';
+import {
+    extractHttpErrorMessage,
+    isClientError,
+    showTelegramRegistrationWarning,
+    trackPickedSecrets,
+} from '@shared/utils';
 import { map, Observable, of, switchMap, tap } from 'rxjs';
 
+import { ToastService } from '../../../../../services/notifications';
 import { AgentDefinition } from '../../../../agent-definitions/models/agent-definition.model';
 import { AgentDefinitionsApiService } from '../../../../agent-definitions/services/agent-definitions-api.service';
+import { TWILIO_OFFLINE_TRIGGER_NOTE } from '../../../constants/twilio-offline-trigger-note.constant';
 
 export interface AddEditChannelDialogData {
     channel: RealtimeChannel | null;
@@ -47,6 +61,7 @@ export interface AddEditChannelDialogData {
         WebhookTriggerFieldComponent,
         ToggleSwitchComponent,
         EnterSubmitDirective,
+        HintMessageComponent,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -57,6 +72,7 @@ export class AddEditChannelDialogComponent implements OnInit {
     private agentDefinitionsApi = inject(AgentDefinitionsApiService);
     private webhookTriggerService = inject(WebhookTriggerService);
     private secretsStorageService = inject(SecretsStorageService);
+    private toastService = inject(ToastService);
     private destroyRef = inject(DestroyRef);
 
     data: AddEditChannelDialogData = inject(DIALOG_DATA);
@@ -67,6 +83,14 @@ export class AddEditChannelDialogComponent implements OnInit {
     private savedChannel = signal<RealtimeChannel | null>(this.data.channel);
     /** The trigger model resolved by the field (picked existing, or inline draft). */
     private resolvedTrigger = signal<WebhookTriggerModel | null>(this.data.channel?.twilio?.webhook_trigger ?? null);
+    /**
+     * While the trigger the field shows is switched off (the field marks it), what that does to the channel's calls;
+     * `null` otherwise. Never for a new trigger drafted here: it starts online.
+     */
+    protected readonly offlineTriggerNote = computed<string | null>(() => {
+        const trigger = this.resolvedTrigger();
+        return trigger && isWebhookTriggerOffline(trigger) ? TWILIO_OFFLINE_TRIGGER_NOTE : null;
+    });
     /** Id of a trigger we created during this dialog session, so retries update instead of duplicating. */
     private createdTriggerId = signal<number | null>(null);
 
@@ -297,7 +321,7 @@ export class AddEditChannelDialogComponent implements OnInit {
 
     /**
      * Resolve the chosen webhook trigger to a persisted model:
-     * - `null` → no tunnel.
+     * - `null` → no webhook trigger.
      * - `number` → existing trigger referenced by id (already loaded by the field, else fetch).
      * - object → inline create/update.
      */
@@ -310,7 +334,9 @@ export class AddEditChannelDialogComponent implements OnInit {
         }
         const existingId = value.id ?? this.createdTriggerId();
         return existingId
-            ? this.webhookTriggerService.update(existingId, { ...value, id: existingId })
+            ? this.webhookTriggerService
+                  .update(existingId, { ...value, id: existingId })
+                  .pipe(tap((saved) => showTelegramRegistrationWarning(this.toastService, saved)))
             : this.webhookTriggerService.create(value);
     }
 
@@ -381,7 +407,7 @@ export class AddEditChannelDialogComponent implements OnInit {
                     this.showSaveError(
                         this.saveErrorMessage(
                             err,
-                            'Channel saved but webhook configuration on Twilio failed. Check your tunnel.'
+                            'Channel saved but webhook configuration on Twilio failed. Check that its webhook URL is reachable.'
                         )
                     ),
             });

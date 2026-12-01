@@ -89,7 +89,7 @@ export class BulkSelectDropdownComponent {
     protected readonly showsSelection = computed(
         () => this.selectMode() && !this.isPressedFromDefault() && (!this.toggleWhenEmpty() || this.selectedCount() > 0)
     );
-    protected readonly menuItemLabel = computed(() => (this.allSelected() ? 'Deselect All' : 'Select All'));
+    protected readonly menuItemLabel = computed(() => (this.allSelected() ? 'Deselect all' : 'Select all'));
     protected readonly isSmall = computed(() => this.mod() === 'small');
     protected readonly isOutline = computed(() => this.appearance() === 'outline');
     protected readonly isToolbar = computed(() => this.appearance() === 'toolbar');

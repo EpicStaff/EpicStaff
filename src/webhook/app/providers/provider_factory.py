@@ -1,10 +1,10 @@
 from foundation.cryptographer import AbstractCryptographer
-from src.shared.models import BaseTunnelConfigData, LocalhostConfigData, NgrokConfigData
+from src.shared.models import BaseTunnelConfigData, DirectConfigData, NgrokConfigData
 
 from app.core.settings import settings
 
 from .tunnels.base import AbstractTunnelProvider
-from .tunnels.localhost_tunnel import LocalhostTunnel
+from .tunnels.direct_tunnel import DirectTunnel
 from .tunnels.ngrok_tunnel import NgrokTunnel
 
 
@@ -25,14 +25,9 @@ def get_provider(
             auth_token=config.auth_token,
             domain=config.domain,
             region=config.region,
-            reconnect_timeout=settings.WEBHOOK_TUNNEL_RECONNECT_TIMEOUT,
             cryptographer=cryptographer,
         )
-    elif isinstance(config, LocalhostConfigData):
-        return LocalhostTunnel(
-            port=settings.LOCALHOST_TARGET_PORT,
-            host=settings.LOCALHOST_TARGET_HOST,
-            domain=config.domain,
-        )
+    elif isinstance(config, DirectConfigData):
+        return DirectTunnel()
     else:
         raise ProviderNotFoundError(f"No tunnel provider for type {type(config)}")

@@ -37,9 +37,9 @@ from rbac.authorship import (
     LastEditDestroyViewSetMixin,
     LastEditTracker,
     authorship_prefetches,
+    record_last_edit,
     resolve_author,
 )
-from rbac.models import ApiKey
 from rbac.models.enums import Permission, ResourceType
 from rbac.scoping.fields import resolve_active_org_id
 from rbac.scoping.mixins import (
@@ -163,7 +163,6 @@ from tables.models.realtime_models import (
 )
 from tables.models.tool_filter_preset_models import ToolFilterPreset
 from tables.models.webhook_models import (
-    LOCAL_ONLY_PROVIDERS,
     ProviderType,
     RealtimeChannel,
     TwilioChannel,
@@ -375,6 +374,7 @@ from tables.swagger_schemas.webhook_schemas import (
     WEBHOOK_TRIGGER_NODE_PARTIAL_UPDATE,
     WEBHOOK_TRIGGER_NODE_UPDATE,
     WEBHOOK_TRIGGER_PARTIAL_UPDATE,
+    WEBHOOK_TRIGGER_STOP_LEGACY_URL_POST,
     WEBHOOK_TRIGGER_UPDATE,
 )
 from tables.utils.helpers import natural_sort_key
@@ -454,6 +454,9 @@ class PythonCodeToolViewSet(
     Prevents modifications or deletions of built-in tools.
     """
 
+    # No StorageGrantCheckedViewSetMixin, by design: a tool's `use_storage` has no grant
+    # boxes to check. This is an accepted risk. See `_visit_tools` in
+    # storage_credentials/services/storage_demand_collector.py.
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.TOOLS
     rbac_action_map = {
@@ -1759,7 +1762,7 @@ class RealtimeChannelViewSet(OrgScopedViewSetMixin, RecycleBinActionsMixin, view
 
     queryset = RealtimeChannel.objects.select_related(
         "twilio__webhook_trigger__ngrok",
-        "twilio__webhook_trigger__localhost",
+        "twilio__webhook_trigger__direct",
     ).prefetch_related(
         *authorship_prefetches(),
         # The nested webhook trigger renders its author and last edit.
@@ -1812,7 +1815,7 @@ class RealtimeChannelViewSet(OrgScopedViewSetMixin, RecycleBinActionsMixin, view
         channel = (
             RealtimeChannel.enabled_objects.select_related(
                 "twilio__webhook_trigger__ngrok",
-                "twilio__webhook_trigger__localhost",
+                "twilio__webhook_trigger__direct",
             )
             .filter(token=token)
             .first()
@@ -1830,7 +1833,7 @@ class TwilioChannelViewSet(
     org_filter_path = "channel__org_id"
     secret_use_check = check_twilio_channel_write
     queryset = TwilioChannel.objects.select_related(
-        "webhook_trigger__ngrok", "webhook_trigger__localhost"
+        "webhook_trigger__ngrok", "webhook_trigger__direct"
     )
     rbac_resource_type = ResourceType.VOICE
     rbac_action_map = {**DEFAULT_ACTION_MAP, "phone_numbers": Permission.READ}
@@ -1916,19 +1919,13 @@ class ConversationRecordingViewSet(
     (mirrors RealtimeAgentChatViewSet's scoping). Recordings whose chat has no
     rt_agent (orphaned) are not visible — same accepted trade-off as chat history.
 
-    `create` is reachable two ways:
-    - An authenticated org member (JWT) or a self-issued USER API key, sending
-      `X-Organization-Id` as usual — org-scoping is enforced via
-      `_assert_parent_in_active_org` exactly like any other child resource.
-    - The `realtime` service (`voice_call_service._post_recording`),
-      authenticated with a `key_type=SYSTEM` API key, once a call ends. That
-      caller has no logged-in user/org context and can never supply
-      `X-Organization-Id`, and identifies its target purely by the opaque
-      `connection_key` — same trust model as `RealtimeAgentChatViewSet.end`.
-      For that caller only, `_assert_parent_in_active_org` is skipped (the
-      SYSTEM key itself is the authorization check); a self-issued USER key
-      still goes through the normal org check, so it cannot attach a
-      recording to another org's chat by guessing a `connection_key`.
+    `create` is reserved for the `realtime` service
+    (`voice_call_service._post_recording`), authenticated with a `key_type=SYSTEM`
+    API key, once a call ends; any other caller gets 403. That caller has no
+    `X-Organization-Id` and identifies its target purely by the opaque
+    `connection_key`, so the SYSTEM key itself is the authorization check — same
+    trust model as `RealtimeAgentChatViewSet.end`. The serializer resolves the
+    chat and checks the file.
     """
 
     queryset = ConversationRecording.objects.all()
@@ -1941,46 +1938,17 @@ class ConversationRecordingViewSet(
 
     permission_classes = [IsAuthenticated, HasOrgPermission]
 
-    def _is_system_api_key_request(self) -> bool:
-        return (
-            isinstance(self.request.auth, ApiKey)
-            and self.request.auth.key_type == ApiKey.KeyType.SYSTEM
-        )
+    def get_permissions(self):
+        # Alone, as IsSystemApiKeyAuthenticated requires: HasOrgPermission needs an
+        # active org the realtime service never sends.
+        if self.action == "create":
+            return [IsSystemApiKeyAuthenticated()]
+        return super().get_permissions()
 
     def perform_create(self, serializer):
-        file = self.request.FILES.get("file")
-        file_size = file.size if file else None
-        audio_format = "wav"
-
-        # Allow creating by connection_key (used by the realtime service)
-        connection_key = self.request.data.get("connection_key")
-        rt_agent_chat = None
-        if connection_key:
-            try:
-                rt_agent_chat = RealtimeAgentChat.objects.get(connection_key=connection_key)
-            except RealtimeAgentChat.DoesNotExist as e:
-                from rest_framework.exceptions import (
-                    ValidationError as DRFValidationError,
-                )
-
-                raise DRFValidationError(
-                    {"connection_key": "No matching RealtimeAgentChat found"}
-                ) from e
-            serializer.validated_data["rt_agent_chat"] = rt_agent_chat
-
-        # A trusted SYSTEM API key (the realtime service) has no
-        # X-Organization-Id to check against — skip the org assertion for it,
-        # same trust boundary as RealtimeAgentChatViewSet.end. Any other
-        # caller (JWT session or a self-issued USER key) still goes through
-        # the normal parent-org check.
-        if not self._is_system_api_key_request():
-            self._assert_parent_in_active_org(serializer)
-
-        serializer.save(
-            file_size=file_size,
-            audio_format=audio_format,
-            **({"rt_agent_chat": rt_agent_chat} if rt_agent_chat is not None else {}),
-        )
+        # Skips the mixin's parent-org check: the SYSTEM key has no active org.
+        file = serializer.validated_data["file"]
+        serializer.save(file_size=file.size, audio_format="wav")
 
 
 def _load_realtime_voices() -> dict:
@@ -2231,6 +2199,8 @@ class ClassificationDecisionTableNodeModelViewSet(
             "body, not the database, so unsaved panel edits are explained as shown."
         ),
     )
+    # Flows READ and no throttle, by design: the LLM spend of this action waits for the
+    # org-wide LLM budget. See `FlowAssistantSendMessageView` in flow_assistant_views.py.
     @action(detail=True, methods=["post"], url_path="explain")
     @reads_only
     def explain(self, request, pk=None):
@@ -2467,7 +2437,7 @@ class WebhookTriggerNodeViewSet(
     rbac_action_map = FLOW_CONTENT_ACTION_MAP
     org_filter_path = "graph__org_id"
     queryset = WebhookTriggerNode.objects.select_related(
-        "webhook_trigger__ngrok", "webhook_trigger__localhost"
+        "webhook_trigger__ngrok", "webhook_trigger__direct"
     ).prefetch_related(
         *authorship_prefetches(),
         # The read serializer nests the trigger with its author and last edit.
@@ -2500,12 +2470,18 @@ class WebhookTriggerViewSet(
     rbac_action_map = {
         **DEFAULT_ACTION_MAP,
         "flows_using_trigger": Permission.READ,
+        # Changes which URLs reach the trigger, so it is permitted like an update.
+        "stop_legacy_url": Permission.UPDATE,
         **RECYCLE_BIN_ACTION_MAP,
     }
     recycle_bin_resource_key = RecycleBinSource.WEBHOOK_TRIGGER
-    queryset = WebhookTrigger.objects.select_related(
-        "ngrok", "localhost", "auth", "auth__secret"
-    ).prefetch_related(*authorship_prefetches())
+    # Ordered: without it Postgres lists an edited row last, so a trigger would change
+    # places in the list each time it is switched or saved.
+    queryset = (
+        WebhookTrigger.objects.select_related("ngrok", "direct", "auth", "auth__secret")
+        .prefetch_related(*authorship_prefetches())
+        .order_by("id")
+    )
     serializer_class = WebhookTriggerNestedSerializer
     secret_use_check = check_webhook_trigger_write
     filter_backends = [DjangoFilterBackend]
@@ -2514,11 +2490,10 @@ class WebhookTriggerViewSet(
     flows_using_trigger_limit = 50
 
     def _wait_for_tunnel_url(self, trigger):
-        service = WebhookTriggerService()
-        if trigger.provider_type == ProviderType.NGROK:
-            service.wait_for_tunnel_url(trigger)
-        elif trigger.provider_type == ProviderType.LOCALHOST:
-            service.wait_for_localhost_tunnel_url(trigger)
+        # Only an ngrok tunnel has a URL to wait for: a direct trigger's address is a setting,
+        # and an offline trigger's tunnel is closed.
+        if trigger.provider_type == ProviderType.NGROK and trigger.is_enabled:
+            WebhookTriggerService().wait_for_tunnel_url(trigger)
 
     # Both overrides save without calling super(): the serializer stamps the org and
     # author itself, so the secret Use check is run here rather than by the mixin's
@@ -2536,25 +2511,43 @@ class WebhookTriggerViewSet(
         # before any body-dependent check, so a caller without USE always gets the
         # same 403.
         instance = self.get_object()
-        if TriggerNodeInspector.has_any_attached_to_webhook_trigger(instance):
-            trigger_node_access.assert_may_write(request.user, instance.org_id)
-        new_provider = request.data.get("provider_type", instance.provider_type)
-        if new_provider in LOCAL_ONLY_PROVIDERS and instance.twilio_channels.exists():
-            return Response(
-                {
-                    "provider_type": (
-                        "Cannot switch to a local-only provider while this trigger "
-                        "is linked to a Twilio channel."
-                    )
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        self._assert_may_write_attached_trigger_nodes(request, instance)
+
         return super().update(request, *args, **kwargs)
+
+    @staticmethod
+    def _assert_may_write_attached_trigger_nodes(request, trigger: WebhookTrigger) -> None:
+        if TriggerNodeInspector.has_any_attached_to_webhook_trigger(trigger):
+            trigger_node_access.assert_may_write(request.user, trigger.org_id)
 
     def perform_update(self, serializer):
         self.run_secret_use_check(serializer.instance, serializer.validated_data)
         trigger = serializer.save()
         self._wait_for_tunnel_url(trigger)
+
+    @extend_schema(**WEBHOOK_TRIGGER_STOP_LEGACY_URL_POST)
+    @action(detail=True, methods=["post"], url_path="stop-legacy-url")
+    def stop_legacy_url(self, request, pk=None):
+        """Stop the trigger answering on its old one-segment URL; a no-op once stopped."""
+        trigger = self.get_object()
+        # Like update(): ending a URL decides whether the attached nodes receive deliveries.
+        self._assert_may_write_attached_trigger_nodes(request, trigger)
+        if WebhookTriggerService().stop_legacy_url(trigger):
+            record_last_edit(trigger, request.user)
+            record_user_action(action=UserAction.UPDATED, org_id=trigger.org_id, target=trigger)
+            # The prefetched last edit predates this one; as DRF's update() does, drop it.
+            trigger._prefetched_objects_cache = {}
+            # Bots registered before the upgrade still call the old URL, and nothing else
+            # moves them: point them at the new one, which the webhook service always serves.
+            warning = TelegramTriggerService().reregister_trigger_nodes(
+                trigger, saved_change="Stopping the old URL"
+            )
+            if warning:
+                # Read by the serializer's to_representation, as after a rename.
+                trigger._telegram_registration_warning = warning
+        else:
+            mark_request_handled()
+        return Response(self.get_serializer(trigger).data)
 
     @extend_schema(**WEBHOOK_TRIGGER_FLOWS_GET)
     @action(detail=True, methods=["get"], url_path="flows")
@@ -2598,7 +2591,7 @@ class TelegramTriggerNodeViewSet(
     }
     org_filter_path = "graph__org_id"
     queryset = TelegramTriggerNode.objects.select_related(
-        "webhook_trigger__ngrok", "webhook_trigger__localhost"
+        "webhook_trigger__ngrok", "webhook_trigger__direct"
     ).prefetch_related(
         "fields",
         *authorship_prefetches(),
