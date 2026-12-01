@@ -11,6 +11,7 @@ from rbac.authorship import record_last_edit
 from tables.graph_versioning.manager import GraphVersioningManager
 from tables.import_export.constants import IMPORT_VERSION
 from tables.import_export.enums import EntityType
+from tables.import_export.id_mapper import IDMapper
 from tables.models import (
     Graph,
     GraphVersion,
@@ -80,6 +81,9 @@ _DEPENDENCY_KINDS = {
     EntityType.AGENT_DEFINITION.value: "agent",
     EntityType.PYTHON_CODE_TOOL.value: "python_tool",
     EntityType.MCP_TOOL.value: "mcp_tool",
+    # Not in the version's checked manifest (no model there): a collection is relinked
+    # by id while the nodes are written, through `_id_mapper`.
+    EntityType.SOURCE_COLLECTION.value: "knowledge_source",
 }
 
 
@@ -118,6 +122,21 @@ class _VersionReferences:
             hidden = new_ids - viewable
             available[type_value] = [i for i in available[type_value] if i not in hidden]
             missing[type_value] = [*(missing.get(type_value) or ()), *sorted(hidden)]
+
+    def _id_mapper(self) -> IDMapper:
+        """A mapper for writing the version's nodes: it relinks only what the user may reference.
+
+        A collection a node names by id comes back when the user may view it or the
+        flow holds it now; otherwise the link is dropped, as for a deleted collection.
+        The node strategies then require each kept reference's action, except on what
+        the flow holds now.
+        """
+        return IDMapper._for_importer(
+            self._resolver,
+            already_referenced={
+                kind: self._already[type_value] for type_value, kind in _DEPENDENCY_KINDS.items()
+            },
+        )
 
     def assert_may_reference(self, available: Mapping[str, Iterable[int]]) -> None:
         """Refuse the write when a new dependency in view lacks its kind's reference action.
@@ -195,6 +214,7 @@ class GraphVersioningService:
             version_name=version.name,
             org_id=source_graph.org_id,
             user=user,
+            _id_mapper=None if references is None else references._id_mapper(),
         )
 
         # Copy labels from source graph
@@ -367,7 +387,11 @@ class GraphVersioningService:
             auto_backup_id = backup_version.id
 
         node_mapper = self._manager.apply_snapshot_to_graph(
-            graph, prepared.filtered_snapshot, prepared.available_dependencies, user=user
+            graph,
+            prepared.filtered_snapshot,
+            prepared.available_dependencies,
+            user=user,
+            _id_mapper=None if references is None else references._id_mapper(),
         )
         self._manager.restore_node_authorship(
             graph=graph,

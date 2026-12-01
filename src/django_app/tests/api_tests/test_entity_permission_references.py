@@ -1,7 +1,7 @@
 """References from one item to another, checked on the item they point at.
 
-The custom role "Support" may View, Create and Edit flows, and View agents, tools, knowledge
-sources, files and secrets by default. An own rule gives it Run on the flow "Refund bot";
+The custom role "Support" may View, Create and Edit flows, View and Create agents, and View
+tools, knowledge sources, files and secrets by default. An own rule gives it Run on the flow "Refund bot";
 "Order status" has no rule, so it can be viewed and not run; an own rule with no actions
 hides the flow "Payroll", the agent "Payroll agent", the MCP tool "Payroll API", the
 knowledge source "Payroll docs", the secret "Payroll key" and the file
@@ -12,22 +12,31 @@ import re
 from types import SimpleNamespace
 
 import pytest
-from agents.models import AgentDefinition, Surface, SurfaceMcpTool
+from agents.models import (
+    AgentDefinition,
+    InlineSurface,
+    InlineSurfaceMcpTool,
+    Surface,
+    SurfaceMcpTool,
+)
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from ai_models.models import LLMConfig
+from rbac.access.resolver import PermissionResolver
 from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
 from tables.models import Graph, Session, SessionStorageFile
 from tables.import_export.enums import EntityType
 from tables.import_export.registry import entity_registry
+from tables.import_export.services.export_service import ExportService
+from tables.import_export.services.import_service import ImportService
 from tables.import_export.services.partial_export_service import (
     GraphPartialExportService,
     NodeRef,
 )
 from tables.graph_versioning.services import GraphVersioningService
-from tables.models.graph_models import KnowledgeNode, SubGraphNode, TaskNode
+from tables.models.graph_models import AgentNode, KnowledgeNode, SubGraphNode, TaskNode
 from tests.entity_permission_fixtures import (
     ITEM_FACTORIES,
     client_of,
@@ -55,7 +64,7 @@ def support_role(acme):
         "Support",
         **{
             ResourceType.FLOWS.value: int(READ | CREATE | UPDATE),
-            ResourceType.AGENTS.value: int(READ),
+            ResourceType.AGENTS.value: int(READ | CREATE),
             ResourceType.TOOLS.value: int(READ),
             ResourceType.KNOWLEDGE_SOURCES.value: int(READ),
             ResourceType.FILES.value: int(READ),
@@ -457,24 +466,102 @@ def test_restore_refuses_a_subflow_the_restorer_cannot_run(support_client, items
     assert not SubGraphNode.objects.filter(subgraph=items.view_only_subflow).exists()
 
 
+def _tool_node(flow, tool):
+    node = TaskNode.objects.create(graph=flow, node_name="tools")
+    inline_surface = InlineSurface.objects.create(task_node=node)
+    InlineSurfaceMcpTool.objects.create(inline_surface=inline_surface, mcp_tool=tool, mode="allow")
+    return node
+
+
+# A hidden item a flow's node can reference: the item, a node referencing it, and what the
+# flow references of its kind.
+HIDDEN_REFERENCES = {
+    "subflow": (
+        "hidden_subflow",
+        lambda flow, item: SubGraphNode.objects.create(graph=flow, node_name="sub", subgraph=item),
+        lambda flow: set(
+            SubGraphNode.objects.filter(graph=flow).values_list("subgraph", flat=True)
+        ),
+    ),
+    "agent": (
+        "hidden_agent",
+        lambda flow, item: TaskNode.objects.create(
+            graph=flow, node_name="task", agent_definition=item
+        ),
+        lambda flow: set(
+            TaskNode.objects.filter(graph=flow).values_list("agent_definition", flat=True)
+        ),
+    ),
+    "MCP tool": (
+        "hidden_mcp_tool",
+        _tool_node,
+        lambda flow: set(
+            InlineSurfaceMcpTool.objects.filter(inline_surface__task_node__graph=flow).values_list(
+                "mcp_tool", flat=True
+            )
+        ),
+    ),
+    "knowledge source": (
+        "hidden_knowledge_source",
+        lambda flow, item: KnowledgeNode.objects.create(
+            graph=flow, node_name="docs", source_collection=item
+        ),
+        lambda flow: set(
+            KnowledgeNode.objects.filter(graph=flow).values_list("source_collection", flat=True)
+        ),
+    ),
+}
+
+
 @pytest.mark.django_db
-def test_restore_keeps_a_subflow_the_flow_already_holds_and_drops_a_hidden_new_one(
-    support_client, items
+@pytest.mark.parametrize("reference", HIDDEN_REFERENCES)
+@pytest.mark.parametrize("held_now", [False, True], ids=["new", "held"])
+def test_restore_brings_back_a_hidden_item_only_where_the_flow_holds_it(
+    support_client, items, reference, held_now
 ):
-    # The version holds two subflows: "Order status", which the live flow still holds and
-    # the caller cannot run, and "Payroll", hidden and no longer in the live flow.
-    SubGraphNode.objects.create(graph=items.flow, node_name="kept", subgraph=items.view_only_subflow)
-    version = _version_using(items.flow, items.hidden_subflow)
+    """A hidden item the live flow no longer references comes back as a deleted one does;
+    one the flow still references is kept: keeping a reference needs nothing."""
+    attribute, add_node, referenced = HIDDEN_REFERENCES[reference]
+    item = getattr(items, attribute)
+    node = add_node(items.flow, item)
+    version = GraphVersioningService().save_version(graph=items.flow, name="with the item")
+    if not held_now:
+        node.delete()
 
     response = _bring_back(support_client, version, "restore")
 
     assert response.status_code == 200, response.content
-    # The hidden subflow comes back as a missing one does: its node without the subflow.
-    assert sorted(
-        SubGraphNode.objects.filter(graph=items.flow).values_list("subgraph", flat=True),
-        key=str,
-    ) == sorted([items.view_only_subflow.id, None], key=str)
-    assert "Payroll" not in response.content.decode()
+    assert referenced(items.flow) - {None} == ({item.pk} if held_now else set())
+
+
+@pytest.mark.django_db
+def test_import_never_reuses_a_hidden_agent_it_matches(support_user, acme, items):
+    """The file's agent matches the hidden "Payroll agent" by content; a new agent is created."""
+    exported_flow = Graph.objects.create(name="Payroll run", org=acme)
+    AgentNode.objects.create(
+        graph=exported_flow, node_name="pay", agent_definition=items.hidden_agent
+    )
+    export_data = (
+        ExportService(entity_registry)
+        .export_entities(EntityType.GRAPH, [exported_flow.id], policy=UNRESTRICTED_EXPORT_POLICY)
+        .data
+    )
+
+    id_mapper, _ = ImportService(entity_registry).import_data(
+        export_data,
+        EntityType.GRAPH,
+        org_id=acme.id,
+        user=support_user,
+        effective_permissions=PermissionResolver().resolve(user=support_user, org_id=acme.id),
+    )
+
+    imported_flow = Graph.objects.get(pk=id_mapper.get_new_ids(EntityType.GRAPH)[0])
+    imported_agent_id = imported_flow.agent_node_list.get().agent_definition_id
+    assert imported_agent_id not in (None, items.hidden_agent.pk)
+    assert id_mapper.was_created(EntityType.AGENT_DEFINITION, items.hidden_agent.pk)
+    assert not AgentNode.objects.filter(
+        graph=imported_flow, agent_definition=items.hidden_agent
+    ).exists()
 
 
 @pytest.mark.django_db

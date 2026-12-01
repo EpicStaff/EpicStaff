@@ -1,7 +1,9 @@
 from collections import defaultdict
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 
-from django.db.models import Model, QuerySet
+from django.db.models import Model, Q, QuerySet
 from rbac.access.entity_permissions.registry import kind_for_model
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models.enums import Permission
@@ -25,22 +27,39 @@ class IDMapper:
         # What the importer may do on the organization's items; None for a trusted
         # internal import, which may map the file onto any item of the organization.
         self._entity_permissions: EntityPermissionResolver | None = None
+        # Items the flow being written references already, by kind code.
+        self._already_referenced: Mapping[str, frozenset] = MappingProxyType({})
 
     @classmethod
-    def _for_importer(cls, entity_permissions: EntityPermissionResolver | None) -> "IDMapper":
+    def _for_importer(
+        cls,
+        entity_permissions: EntityPermissionResolver | None,
+        *,
+        already_referenced: Mapping[str, Iterable[int]] = MappingProxyType({}),
+    ) -> "IDMapper":
         """Return a mapper that maps the file only onto existing items the importer may view.
 
         An item the importer cannot view is never reused or relinked: the file's entry
         lands as it would if the item did not exist, so an import tells nothing about it.
+        An item the written flow references already is the exception (a version
+        restore): keeping a reference needs nothing, as everywhere else.
+
+        Args:
+            already_referenced: Ids the flow being written references now, by kind code.
         """
         id_mapper = cls()
         id_mapper._entity_permissions = entity_permissions
+        id_mapper._already_referenced = MappingProxyType(
+            {kind_code: frozenset(ids) for kind_code, ids in already_referenced.items()}
+        )
         return id_mapper
 
     def _may_reuse(self, item: Model) -> bool:
         """Whether the file may be mapped onto this existing row."""
         kind = kind_for_model(type(item))
         if self._entity_permissions is None or kind is None:
+            return True
+        if item.pk in self._already_referenced.get(kind.code, ()):
             return True
         return self._entity_permissions.can(kind, item, Permission.READ)
 
@@ -49,7 +68,9 @@ class IDMapper:
         kind = kind_for_model(queryset.model)
         if self._entity_permissions is None or kind is None:
             return queryset
-        return queryset.filter(pk__in=self._entity_permissions.accessible(kind).values("pk"))
+        viewable = self._entity_permissions.accessible(kind).values("pk")
+        held = self._already_referenced.get(kind.code, frozenset())
+        return queryset.filter(Q(pk__in=viewable) | Q(pk__in=held))
 
     def map(
         self,

@@ -1,4 +1,9 @@
-"""The refusal of an action on items the caller can view but may not act on."""
+"""The refusal of an action on items, naming the ones the caller may be told about.
+
+Most refusals name only items the caller can view and count the others. A refusal of a
+reference (`EntityReferenceGuard`) also names an item the caller cannot view, without its
+id: a reference to it shows its name anyway.
+"""
 
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
@@ -15,12 +20,12 @@ from rbac.models.enums import Permission
 
 @dataclass(frozen=True)
 class DeniedEntity:
-    """One item the caller can view and was refused an action on.
+    """One item the caller was refused an action on, as the refusal names it.
 
     Attributes:
         entity_type: Code of the item's kind (`EntityPermissionKind.code`).
-        id: Primary key of the item; None for an item the caller cannot view, which is
-            named only (a reference to it shows its name).
+        id: Primary key of the item; None for an item the caller cannot view (only a
+            refused reference names one; it shows its name, as the reference does).
         name: The item's name as shown to people.
         action: Code of the refused action.
     """
@@ -119,15 +124,17 @@ def _denial_body(denied: Sequence[DeniedEntity], hidden_denied_count: int) -> di
 
 
 class EntityPermissionDeniedError(PermissionDenied):
-    """The caller can view the items but their role lacks the action on them (403).
+    """The caller's role lacks an action on the items (403).
 
     The response carries the envelope's `message` (one readable sentence per action
     and kind), `denied_entities` and `hidden_denied_count`. An item the caller cannot
-    view is never named here: the caller answers it as a missing one, or counts it in
-    `hidden_denied_count`.
+    view is usually not named: the caller answers it as a missing one, or counts it in
+    `hidden_denied_count` (role ceiling, storage). The one exception is a refused
+    reference (`EntityReferenceGuard`): it names such an item by name with a null id,
+    as the referring item shows that name anyway.
 
     Args:
-        denied: The refused items the caller can view.
+        denied: The refused items the refusal names.
         hidden_denied_count: How many more items were refused that the caller cannot
             view; only their number is told.
     """

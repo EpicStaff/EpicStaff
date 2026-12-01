@@ -157,7 +157,8 @@ class EntityImportExportStrategy(ABC):
                 _REFERENCED_KINDS[entity_type]: set(entity_ids)
                 - set(id_mapper.get_created_ids(entity_type))
                 for entity_type, entity_ids in targets.items()
-            }
+            },
+            already_referenced=id_mapper._already_referenced,
         )
 
     def get_preview_data(self, instance: Any) -> dict:

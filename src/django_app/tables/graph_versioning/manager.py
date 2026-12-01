@@ -1261,12 +1261,23 @@ class GraphVersioningManager:
         return filtered_snapshot, warnings
 
     def apply_snapshot_to_graph(
-        self, graph: Graph, filtered_snapshot: dict, available_deps: dict, user=None
+        self,
+        graph: Graph,
+        filtered_snapshot: dict,
+        available_deps: dict,
+        user=None,
+        *,
+        _id_mapper: IDMapper | None = None,
     ) -> IDMapper:
+        """Replace the graph's content with the snapshot's.
+
+        `_id_mapper` decides which existing items the nodes may relink to by id (a
+        knowledge node's collection); without it, any item of the organization.
+        """
         self._graph_strategy.wipe_graph_children(graph)
         self._update_graph_scalars(graph, filtered_snapshot)
 
-        id_mapper = self._build_identity_id_mapper(available_deps)
+        id_mapper = self._build_identity_id_mapper(available_deps, _id_mapper or IDMapper())
 
         # The restored nodes keep the numbers the version stored, and the counter is not
         # lowered: numbers issued since the version was saved are never issued again.
@@ -1299,8 +1310,7 @@ class GraphVersioningManager:
         if update_fields:
             graph.save(update_fields=update_fields)
 
-    def _build_identity_id_mapper(self, available_deps: dict) -> IDMapper:
-        id_mapper = IDMapper()
+    def _build_identity_id_mapper(self, available_deps: dict, id_mapper: IDMapper) -> IDMapper:
         for entity_type_value, ids in available_deps.items():
             entity_type = _DEPENDENCY_ENTITY_TYPES.get(entity_type_value)
             if entity_type is None:
@@ -1327,6 +1337,7 @@ class GraphVersioningManager:
         version_name: str,
         org_id: int,
         user=None,
+        _id_mapper: IDMapper | None = None,
     ) -> tuple[Graph, IDMapper]:
         """
         Create a brand-new Graph from a filtered snapshot.
@@ -1346,7 +1357,7 @@ class GraphVersioningManager:
         snapshot_copy.pop("id", None)
         snapshot_copy.pop("uuid", None)
 
-        id_mapper = self._build_identity_id_mapper(available_deps)
+        id_mapper = self._build_identity_id_mapper(available_deps, _id_mapper or IDMapper())
 
         snapshot_copy["metadata"] = self._graph_strategy.update_metadata(
             snapshot_copy.get("metadata") or {}, id_mapper
