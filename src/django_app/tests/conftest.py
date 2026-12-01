@@ -11,6 +11,7 @@ from rbac.access.builtin_roles import BuiltInRoleSeeder
 from rbac.models import ApiKey, Organization, OrganizationUser, Role
 from rbac.identity.api_keys.generator import ApiKeyGenerator
 from rbac.identity.passwords import reset_dispatcher
+from utils.throttling import FixedWindowRateThrottle
 
 from .helpers import InlineExecutor
 
@@ -78,6 +79,23 @@ def run_password_reset_jobs_inline(monkeypatch):
         reset_dispatcher.PasswordResetDispatcher(executor=InlineExecutor(), max_in_flight=1),
     )
     yield
+
+
+# Half an hour and half a minute past a whole hour: the middle of every minute and hour window.
+THROTTLE_CLOCK = 1_800_001_830.0
+
+
+@pytest.fixture
+def pin_throttle_clock(monkeypatch):
+    """Hold the rate throttles' clock still for the whole test.
+
+    Throttle windows are aligned to the wall clock, so a test that runs a throttle up to its
+    limit would now and then straddle a window boundary, see its count reset, and get no
+    429. A module whose tests reach a limit or read `Retry-After` applies this through
+    `pytestmark`; a test that needs another moment patches `timer` on its own throttle class.
+    `PluginServiceAccountRateThrottle` reads `time.time()` itself, so this does not hold it.
+    """
+    monkeypatch.setattr(FixedWindowRateThrottle, "timer", staticmethod(lambda: THROTTLE_CLOCK))
 
 
 @pytest.fixture(autouse=True)
