@@ -77,6 +77,12 @@ export interface WebhookTriggerModel extends Partial<AuthorshipFields> {
      * `/128` (IPv6), a range as its network, a preset as `preset:<name>` (`TELEGRAM_SOURCE_PRESET`).
      */
     allowed_source_cidrs?: string[];
+    /**
+     * Online (`true`) or offline. While offline its URLs answer 404, no flow starts, and the calls of a Twilio
+     * channel on it are refused. An ngrok trigger's tunnel is closed (`live_url` and `legacy_url` are then null). A
+     * direct trigger keeps its `live_url`, so only this field tells it is offline.
+     */
+    is_enabled: boolean;
     /** Read-only ISO 8601 creation time; null for triggers created before it was recorded. */
     created_at?: string | null;
     /**
@@ -91,6 +97,11 @@ export interface WebhookTriggerModel extends Partial<AuthorshipFields> {
 export function webhookTriggerName(trigger: WebhookTriggerModel): string {
     const ngrokName = trigger.provider_type === 'ngrok' ? trigger.ngrok_config?.name : null;
     return ngrokName || trigger.path || '';
+}
+
+/** Whether the trigger is switched off. */
+export function isWebhookTriggerOffline(trigger: Pick<WebhookTriggerModel, 'is_enabled'>): boolean {
+    return !trigger.is_enabled;
 }
 
 export interface WebhookTriggerFlowReference {
@@ -111,11 +122,12 @@ export interface WebhookTriggerFlowsResponse {
 // `ngrok_config` is sent only for an ngrok trigger: the backend refuses it on a direct one.
 // `source_mode` and `allowed_source_cidrs` go together: on an update the backend keeps omitted entries only while the
 // mode stays the same, and refuses entries with `any`, which sends an empty list.
+// `is_enabled` is sent only when the draft carries it (`WebhookTriggerDraft`); left out, the stored state is kept.
 export type WebhookTriggerPayload = Pick<
     WebhookTriggerModel,
     'path' | 'provider_type' | 'auth_kind' | 'auth_secret_id'
 > &
-    Partial<Pick<WebhookTriggerModel, 'ngrok_config'>> &
+    Partial<Pick<WebhookTriggerModel, 'ngrok_config' | 'is_enabled'>> &
     Partial<WebhookTriggerSourcePayload>;
 
 export interface WebhookTriggerSourcePayload {
@@ -123,9 +135,16 @@ export interface WebhookTriggerSourcePayload {
     allowed_source_cidrs: string[];
 }
 
-// Form value of webhook-trigger-field: an existing trigger's PK or a trigger being edited.
+/**
+ * A trigger as the app builds it to create or update one. `is_enabled` is set only where the user chose a state (the
+ * Online switch): a draft without it leaves the stored state as it is, and a new trigger then starts online.
+ */
+export type WebhookTriggerDraft = Omit<WebhookTriggerModel, 'is_enabled'> &
+    Partial<Pick<WebhookTriggerModel, 'is_enabled'>>;
+
+// Form value of webhook-trigger-field: an existing trigger's PK or a trigger being written.
 // Node serializers accept only the PK; new triggers are created via WebhookTriggerService.
-export type WebhookTriggerWrite = number | WebhookTriggerModel;
+export type WebhookTriggerWrite = number | WebhookTriggerDraft;
 
 /** A webhook trigger in the recycle bin, as its bin list names it (`name` is the trigger's path). */
 export interface BinnedWebhookTrigger {

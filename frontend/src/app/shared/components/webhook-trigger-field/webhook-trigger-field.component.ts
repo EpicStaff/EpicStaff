@@ -30,11 +30,13 @@ import {
     ALLOWED_SOURCE_ENTRIES_MAX,
     ALLOWED_SOURCE_ROWS_MAX,
     isWebhookSourceMode,
+    isWebhookTriggerOffline,
     TELEGRAM_SOURCE_PRESET,
     WebhookProviderType,
     WebhookSourceMode,
     WebhookTriggerAuth,
     WebhookTriggerAuthKind,
+    WebhookTriggerDraft,
     WebhookTriggerModel,
     webhookTriggerName,
     WebhookTriggerWrite,
@@ -43,12 +45,14 @@ import {
 import { SecretsStorageService } from '../../services/secrets/secrets-storage.service';
 import { WebhookTriggerService } from '../../services/webhook-trigger/webhook-trigger.service';
 import { BinnedSecretNoteComponent } from '../binned-secret-note/binned-secret-note.component';
+import { ToggleSwitchComponent } from '../form-controls/toggle-switch/toggle-switch.component';
 import { CustomInputComponent } from '../form-input/form-input.component';
 import { RadioButtonComponent } from '../radio-button/radio-button.component';
 import { SelectComponent, SelectItem } from '../select/select.component';
 import { StringListComponent } from '../string-list/string-list.component';
 import { TooltipComponent } from '../tooltip/tooltip.component';
 import { WebhookLegacyUrlComponent } from '../webhook-legacy-url/webhook-legacy-url.component';
+import { WebhookTriggerOfflineTagComponent } from '../webhook-trigger-offline-tag/webhook-trigger-offline-tag.component';
 import {
     allowedSenderEntryError,
     displayedSenderEntry,
@@ -109,8 +113,10 @@ let nextFieldId = 0;
         SelectComponent,
         StringListComponent,
         TooltipComponent,
+        ToggleSwitchComponent,
         MatTooltipModule,
         WebhookLegacyUrlComponent,
+        WebhookTriggerOfflineTagComponent,
     ],
     templateUrl: './webhook-trigger-field.component.html',
     styleUrls: ['./webhook-trigger-field.component.scss'],
@@ -136,6 +142,11 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
     existingAuthKindFilter = input<WebhookTriggerAuthKind | null>(null);
     /** Show every field as plain text, with no hints inviting a change. */
     readonly = input<boolean>(false);
+    /**
+     * Shows the Online / Offline switch of a new or edited trigger, and sends the state chosen with it. Off where a
+     * trigger is only set up in passing (a channel): the state is then never sent, so a stored one is kept.
+     */
+    readonly showOnlineSwitch = input<boolean>(false);
 
     /** Emits the resolved trigger model (the picked existing one, or the inline draft). */
     triggerResolved = output<WebhookTriggerModel | null>();
@@ -155,6 +166,8 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
     private triggersLoaded = signal(false);
     selectedExistingId = signal<number | null>(null);
     private editingId: number | undefined;
+    /** The Online state of the edited trigger as loaded; `null` for a new trigger. */
+    private loadedIsEnabled: boolean | null = null;
     protected readonly disabled = signal(false);
     existingAuth = signal<WebhookTriggerAuth | null>(null);
     protected readonly sourceModeValue = signal<WebhookSourceMode>('any');
@@ -165,6 +178,7 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
      * Any sender, but sends no sender fields, so the stored setting stays as it is.
      */
     private readonly keepsStoredSenders = signal(false);
+    protected readonly isEnabledValue = signal(true);
 
     protected readonly sourceModeHint = computed<string>(() => this.sourceModeOption().hint);
     /** The typed entries as the backend counts them: repeats merged (`senderEntryKey`). */
@@ -283,6 +297,8 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
         /** The typed entries of a `list` trigger, without the Telegram preset (`has_telegram_preset`). */
         allowed_source_addresses: [[] as string[]],
         has_telegram_preset: [false],
+        /** Online; a new trigger starts online. Sent only with `showOnlineSwitch`. */
+        is_enabled: [true],
     });
 
     existingItems = computed<SelectItem[]>(() => {
@@ -310,6 +326,11 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
     selectedExistingTrigger = computed<WebhookTriggerModel | null>(
         () => this.triggers().find((t) => t.id === this.selectedExistingId()) ?? null
     );
+    /** The picked existing trigger is switched off, so its URL answers 404. */
+    protected readonly isSelectedExistingOffline = computed<boolean>(() => {
+        const trigger = this.selectedExistingTrigger();
+        return trigger != null && isWebhookTriggerOffline(trigger);
+    });
 
     private readonly injector = inject(Injector);
     private onChange: (v: WebhookTriggerWrite | null) => void = () => {};
@@ -335,6 +356,7 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
             this.authSecretIdValue.set(this.form.value.auth_secret_id ?? null);
             this.ngrokTokenSecretIdValue.set(this.form.value.ngrok_auth_token_secret_id ?? null);
             this.syncSenderSignals();
+            this.isEnabledValue.set(this.form.getRawValue().is_enabled ?? true);
             if (this.mode() === 'new') this.emit();
         });
         this.service.changed$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
@@ -380,6 +402,17 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
         this.emit();
     }
 
+    /**
+     * What saving the field writes now: the picked trigger's id, or the draft built from the form, which carries a
+     * setting only as the field decides to send it (`is_enabled` only when switched). Read this rather than the form
+     * control's value to save: until the user changes something, the control still holds the stored trigger written
+     * into the field, read-only fields and the loaded `is_enabled` included.
+     */
+    currentValue(): WebhookTriggerWrite | null {
+        if (this.mode() === 'existing') return this.selectedExistingId();
+        return this.buildNew();
+    }
+
     /** Adds the preset and, once it is drawn, puts the focus on its remove button, which takes the button's place. */
     protected addTelegramPreset(): void {
         this.form.controls.has_telegram_preset.setValue(true);
@@ -422,12 +455,7 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
         this.onValidatorChange();
     }
 
-    private currentValue(): WebhookTriggerWrite | null {
-        if (this.mode() === 'existing') return this.selectedExistingId();
-        return this.buildNew();
-    }
-
-    private buildNew(): WebhookTriggerModel | null {
+    private buildNew(): WebhookTriggerDraft | null {
         const v = this.form.getRawValue();
         const path = (v.path ?? '').trim();
         if (!path) return null;
@@ -447,7 +475,20 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
                     : null,
             ...this.buildAuthPayload(v.auth_kind as WebhookTriggerAuthKind | null, v.auth_secret_id ?? null),
             ...this.buildSourcePayload(),
+            ...this.buildEnabledPayload(),
         };
+    }
+
+    /**
+     * The switch's state, only where it is shown (`showOnlineSwitch`). A new trigger always sends it; an edited one
+     * only while it differs from the loaded state: the trigger may have been switched since it was loaded, and sending
+     * the loaded state back would undo that.
+     */
+    private buildEnabledPayload(): Pick<WebhookTriggerDraft, 'is_enabled'> {
+        if (!this.showOnlineSwitch()) return {};
+        const isEnabled = this.form.getRawValue().is_enabled ?? true;
+        if (isEnabled === this.loadedIsEnabled) return {};
+        return { is_enabled: isEnabled };
     }
 
     /**
@@ -498,23 +539,28 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
         return {};
     }
 
+    /** A draft comes out with the state the form holds: the loaded one, or the one switched to; a new one is online. */
     private resolvedModel(value: WebhookTriggerWrite | null): WebhookTriggerModel | null {
         if (typeof value === 'number') return this.triggers().find((t) => t.id === value) ?? null;
-        return value ?? null;
+        if (value == null) return null;
+        return { ...value, is_enabled: this.form.getRawValue().is_enabled ?? true };
     }
 
     // --- ControlValueAccessor ---
-    writeValue(value: WebhookTriggerWrite | null): void {
+    /** Loads an existing trigger's PK, a stored trigger to edit, or nothing (a new trigger). */
+    writeValue(value: number | WebhookTriggerModel | null): void {
         if (typeof value === 'number') {
             this.mode.set('existing');
             this.selectedExistingId.set(value);
             this.editingId = undefined;
+            this.loadedIsEnabled = null;
             if (!this.triggersLoaded()) this.loadTriggers();
             return;
         }
         if (value && typeof value === 'object') {
             this.mode.set('new');
             this.editingId = value.id;
+            this.loadedIsEnabled = value.id != null ? value.is_enabled : null;
             const existingAuth = value.auth ?? null;
             this.existingAuth.set(existingAuth);
             const existingKind = existingAuth?.kind ?? null;
@@ -533,11 +579,13 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
                     auth_kind: existingKind,
                     auth_secret_id: existingSecretId,
                     ...this.senderFormValue(value),
+                    is_enabled: value.is_enabled,
                 },
                 { emitEvent: false }
             );
             this.syncSenderSignals();
             this.keepsStoredSenders.set(!isWebhookSourceMode(value.source_mode));
+            this.isEnabledValue.set(value.is_enabled);
             this.providerType.set(value.provider_type ?? null);
             this.authKindValue.set(existingKind);
             this.authSecretIdValue.set(existingSecretId);
@@ -548,6 +596,7 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
         }
         this.mode.set('new');
         this.editingId = undefined;
+        this.loadedIsEnabled = null;
         this.existingAuth.set(null);
         this.form.reset(
             {
@@ -556,11 +605,13 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
                 source_mode: 'any',
                 allowed_source_addresses: [],
                 has_telegram_preset: false,
+                is_enabled: true,
             },
             { emitEvent: false }
         );
         this.syncSenderSignals();
         this.keepsStoredSenders.set(false);
+        this.isEnabledValue.set(true);
         this.providerType.set(null);
         this.authKindValue.set(null);
         this.authSecretIdValue.set(null);

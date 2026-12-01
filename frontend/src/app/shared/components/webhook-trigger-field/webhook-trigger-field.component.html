@@ -20,7 +20,21 @@
         (changed)="onExistingChanged($event)"
     />
     @if (selectedExistingTrigger()?.live_url) {
-        <p class="wt-hint">Live URL: {{ selectedExistingTrigger()!.live_url }}</p>
+        @if (isSelectedExistingOffline()) {
+            <!-- A direct trigger keeps its address while offline; it answers 404 until the trigger is back on. -->
+            <p class="wt-hint wt-hint--with-tag">
+                <span>URL: {{ selectedExistingTrigger()!.live_url }}</span>
+                <app-webhook-trigger-offline-tag />
+            </p>
+        } @else {
+            <p class="wt-hint">Live URL: {{ selectedExistingTrigger()!.live_url }}</p>
+        }
+    } @else if (isSelectedExistingOffline()) {
+        <!-- An offline ngrok trigger has no URL: its tunnel is closed. -->
+        <p class="wt-hint wt-hint--with-tag">
+            <span>URL:</span>
+            <app-webhook-trigger-offline-tag />
+        </p>
     }
     <!-- Shown only: the trigger is managed under Settings > Webhook Triggers, where its old URL can be stopped. -->
     @if (selectedExistingTrigger(); as trigger) {
@@ -148,6 +162,24 @@
                     automatically when a Twilio channel is linked to it.
                 </p>
             }
+        }
+
+        @if (showOnlineSwitch()) {
+            <div class="wt-online">
+                @if (readonly()) {
+                    <app-tooltip label="Status" />
+                    <p class="wt-online__readonly">{{ isEnabledValue() ? 'Online' : 'Offline' }}</p>
+                } @else {
+                    <app-toggle-switch
+                        label="Online"
+                        tooltipText="While offline, the trigger's URL answers 404 and no flow starts; an ngrok trigger's tunnel is closed."
+                        formControlName="is_enabled"
+                    />
+                    @if (!isEnabledValue()) {
+                        <p class="wt-online__hint">Offline: senders get 404 until the trigger is turned back on.</p>
+                    }
+                }
+            </div>
         }
 
         @if (readonly()) {

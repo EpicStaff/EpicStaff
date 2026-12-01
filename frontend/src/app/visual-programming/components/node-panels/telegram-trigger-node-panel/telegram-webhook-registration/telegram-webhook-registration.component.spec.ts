@@ -820,6 +820,10 @@ describe('TelegramWebhookRegistrationComponent', () => {
                 "This node's webhook trigger is in the recycle bin, so its webhook cannot be registered. Restore it from the Recycle Bin, or pick another webhook trigger above and save the flow.",
             ],
             [
+                'webhook_trigger_offline',
+                "This node's webhook trigger is offline, so Telegram messages are not received. Turn it back on with the Online switch in this panel.",
+            ],
+            [
                 'no_tunnel_provider',
                 'This webhook trigger has no provider, so Telegram has no public URL to deliver to. In Settings > Webhook Triggers, edit this trigger and choose a provider, then press Check.',
             ],
@@ -856,6 +860,7 @@ describe('TelegramWebhookRegistrationComponent', () => {
             'bot_key_in_recycle_bin',
             'no_webhook_trigger',
             'webhook_trigger_in_recycle_bin',
+            'webhook_trigger_offline',
             'no_tunnel_provider',
             'public_url_not_https',
             'auth_kind_conflict',
@@ -880,6 +885,17 @@ describe('TelegramWebhookRegistrationComponent', () => {
 
             expect(query(fixture, BLOCKER)?.textContent?.trim()).toBe(
                 'This webhook trigger has no Telegram secret, so its webhook cannot be registered.'
+            );
+            fixture.destroy();
+        });
+
+        it('shows the read-only copy for webhook_trigger_offline', () => {
+            const { fixture } = setup({ backendId: 12, botKeySecretId: 5, readonly: true }, () =>
+                of(webhookInfo({ registration_blocker: blocker('webhook_trigger_offline') }))
+            );
+
+            expect(query(fixture, BLOCKER)?.textContent?.trim()).toBe(
+                "This node's webhook trigger is offline, so Telegram messages are not received."
             );
             fixture.destroy();
         });

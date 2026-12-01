@@ -117,6 +117,7 @@ describe('VoiceSettingsSectionComponent Twilio channel card URLs', () => {
         provider_type: 'direct',
         ngrok_config: null,
         live_url: LIVE_URL,
+        is_enabled: true,
     };
 
     it('shows the old URL the channel trigger still answers on, with no Stop button', () => {
@@ -141,6 +142,61 @@ describe('VoiceSettingsSectionComponent Twilio channel card URLs', () => {
         const streamUrl = (fixture.nativeElement as HTMLElement).querySelector('.channel-card__stream-url code')!;
 
         expect(streamUrl.textContent?.trim()).toBe(`wss://epicstaff.example.com/voice/${twilio.token}/stream`);
+    });
+
+    describe('of an offline trigger', () => {
+        const CALLS_REFUSED_NOTE = 'This trigger is offline. Calls to the channel are refused until it is back online.';
+
+        function webhookUrlItem(host: HTMLElement): HTMLElement | null {
+            return (
+                Array.from(host.querySelectorAll<HTMLElement>('.channel-card__meta-item')).find(
+                    (item) => item.querySelector('.channel-card__meta-label')?.textContent?.trim() === 'Webhook URL'
+                ) ?? null
+            );
+        }
+
+        function textOf(element: Element | null | undefined): string | undefined {
+            return element?.textContent?.replace(/\s+/g, ' ').trim();
+        }
+
+        it('shows "Offline" beside the URL a direct trigger keeps, and that calls go on', () => {
+            const { fixture } = render(true, [twilioChannel({ ...TRIGGER, is_enabled: false })]);
+            const host = fixture.nativeElement as HTMLElement;
+
+            const item = webhookUrlItem(host);
+            expect(textOf(item?.querySelector('.channel-card__meta-value'))).toContain(LIVE_URL);
+            expect(textOf(item?.querySelector('app-webhook-trigger-offline-tag'))).toBe('Offline');
+            expect(textOf(host.querySelector('.channel-card__note'))).toBe(CALLS_REFUSED_NOTE);
+        });
+
+        it('shows "Offline" in place of the URL of an ngrok trigger, and that calls stop with its tunnel', () => {
+            const { fixture } = render(true, [
+                twilioChannel({ ...TRIGGER, provider_type: 'ngrok', live_url: null, is_enabled: false }),
+            ]);
+            const host = fixture.nativeElement as HTMLElement;
+
+            expect(textOf(webhookUrlItem(host)?.querySelector('.channel-card__meta-value'))).toBe('Offline');
+            expect(textOf(host.querySelector('.channel-card__note'))).toBe(CALLS_REFUSED_NOTE);
+        });
+
+        it.each<[string, WebhookTriggerModel]>([
+            ['a direct', TRIGGER],
+            [
+                'an ngrok',
+                {
+                    ...TRIGGER,
+                    provider_type: 'ngrok',
+                    ngrok_config: { name: 'Voice tunnel', auth_token_secret_id: 9, domain: null, region: 'eu' },
+                },
+            ],
+        ])('marks nothing for %s trigger that is online', (_case, trigger) => {
+            const { fixture } = render(true, [twilioChannel(trigger)]);
+            const host = fixture.nativeElement as HTMLElement;
+
+            expect(textOf(webhookUrlItem(host)?.querySelector('.channel-card__meta-value'))).toBe(LIVE_URL);
+            expect(host.querySelector('app-webhook-trigger-offline-tag')).toBeNull();
+            expect(host.querySelector('.channel-card__note')).toBeNull();
+        });
     });
 });
 

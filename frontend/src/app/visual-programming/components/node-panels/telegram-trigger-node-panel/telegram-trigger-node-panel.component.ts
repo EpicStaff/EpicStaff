@@ -13,7 +13,6 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import {
-    AppSvgIconComponent,
     BinnedSecretNoteComponent,
     ButtonComponent,
     ColumnResizeDividerComponent,
@@ -26,7 +25,6 @@ import {
     SelectItem,
     ValidationErrorsComponent,
     WebhookLegacyUrlComponent,
-    WebhookTriggerSelectComponent,
 } from '@shared/components';
 import { ActionCode, NodeType, ResourceCode, WebhookTriggerModel, WebhookTriggerWrite } from '@shared/models';
 import { SecretsStorageService } from '@shared/services';
@@ -52,12 +50,11 @@ import {
 import { DiffFieldMarkChange, DiffFieldMarkComponent } from '../../diff-field-mark/diff-field-mark.component';
 import { MissingReferenceNoteComponent } from '../../missing-reference-note/missing-reference-note.component';
 import { TelegramTriggerEditingDialogComponent } from '../../telegram-trigger-editing-dialog/telegram-trigger-editing-dialog.component';
-import { webhookTriggerNameFormat } from '../shared/diff/webhook-trigger-name-format';
 import { RunTestPayloadButtonComponent } from '../shared/run-test-payload-button/run-test-payload-button.component';
 import { TestPayloadSectionComponent } from '../shared/test-payload-section/test-payload-section.component';
 import { TriggerTestPayloadState, withTestPayload } from '../shared/test-payload-section/trigger-test-payload.state';
+import { WebhookTriggerCardComponent } from '../shared/webhook-trigger-card/webhook-trigger-card.component';
 import { TelegramWebhookRegistrationComponent } from './telegram-webhook-registration/telegram-webhook-registration.component';
-import { WebhookStatus } from './webhook-status.model';
 
 /** aria-label and tooltip of the icon-only action in the payload editor header. */
 export const INSERT_EXAMPLE_PAYLOAD_LABEL = 'Insert example from selected fields';
@@ -73,12 +70,10 @@ export const INSERT_EXAMPLE_NO_FIELDS_REASON = 'Select fields first';
         ReactiveFormsModule,
         ButtonComponent,
         HelpTooltipComponent,
-        AppSvgIconComponent,
         SelectComponent,
         ValidationErrorsComponent,
         BinnedSecretNoteComponent,
         HintMessageComponent,
-        WebhookTriggerSelectComponent,
         ColumnResizeDividerComponent,
         TelegramWebhookRegistrationComponent,
         TestPayloadSectionComponent,
@@ -86,6 +81,7 @@ export const INSERT_EXAMPLE_NO_FIELDS_REASON = 'Select fields first';
         MissingReferenceNoteComponent,
         DiffFieldMarkComponent,
         WebhookLegacyUrlComponent,
+        WebhookTriggerCardComponent,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -94,7 +90,7 @@ export class TelegramTriggerNodePanelComponent extends BaseSidePanel<TelegramTri
 
     /** Rendered by the panel shell in its header. */
     public readonly headerActionsTemplate = viewChild<TemplateRef<unknown>>('headerActionsTpl');
-    private readonly triggerSelect = viewChild(WebhookTriggerSelectComponent);
+    private readonly webhookRegistration = viewChild(TelegramWebhookRegistrationComponent);
 
     private dialog = inject(Dialog);
     private secretsStorageService = inject(SecretsStorageService);
@@ -108,8 +104,8 @@ export class TelegramTriggerNodePanelComponent extends BaseSidePanel<TelegramTri
     protected readonly leftColumnWidth = createColumnWidthState('telegram-trigger-node', 550);
 
     selectedFields = signal<DisplayedTelegramField[]>([]);
-    /** The picked trigger as the select resolved it: null with none, or with one in the recycle bin. */
-    private readonly resolvedTrigger = signal<WebhookTriggerModel | null>(null);
+    /** The picked trigger as the trigger card resolves it: null with none, or with one in the recycle bin. */
+    protected readonly resolvedTrigger = signal<WebhookTriggerModel | null>(null);
     /**
      * The picked trigger while its old URL still answers (Telegram may still deliver there), else null; also while
      * the address is unknown (no base URL), which the old URL line says.
@@ -118,19 +114,6 @@ export class TelegramTriggerNodePanelComponent extends BaseSidePanel<TelegramTri
         const trigger = this.resolvedTrigger();
         return trigger?.legacy_path_route ? trigger : null;
     });
-
-    /** No status without a live trigger: "not connected" would blame the tunnel for a missing or binned one. */
-    webhookStatusDisplay = computed<WebhookStatus | null>(() => {
-        const trigger = this.resolvedTrigger();
-        if (trigger == null) return null;
-        // Only an ngrok trigger has a tunnel; a direct one is reached on the server's own address.
-        if (trigger.provider_type === 'ngrok') {
-            return trigger.live_url ? WebhookStatus.TUNNEL_CONNECTED : WebhookStatus.TUNNEL_NOT_CONNECTED;
-        }
-        return trigger.live_url ? WebhookStatus.URL_READY : WebhookStatus.URL_UNAVAILABLE;
-    });
-    /** The trigger's webhook URL, shown under the status of a trigger without a tunnel. */
-    protected readonly webhookUrl = computed<string | null>(() => this.resolvedTrigger()?.live_url ?? null);
 
     canCreateSecrets = computed<boolean>(() => this.permissionService.can(ResourceCode.Secrets, ActionCode.Create));
 
@@ -219,9 +202,6 @@ export class TelegramTriggerNodePanelComponent extends BaseSidePanel<TelegramTri
         'secret',
         (id) => this.secretItems().find((item) => item.value === id)?.name
     );
-    /** The triggers the select listed name a changed trigger in the mark's tooltip; one not listed: `trigger #id`. */
-    // Reads `triggerSelect` while the fields are set up, so that query must stay declared above this field.
-    protected readonly triggerNameFormat = webhookTriggerNameFormat(this.triggerSelect);
     /**
      * Changes tab of a version preview: the picked fields a restore changes, each side as the field labels, so the
      * tooltip strikes the fields a restore removes; `null` when they are unchanged.
@@ -378,8 +358,12 @@ export class TelegramTriggerNodePanelComponent extends BaseSidePanel<TelegramTri
             .subscribe();
     }
 
-    onTriggerResolved(trigger: WebhookTriggerModel | null): void {
-        this.resolvedTrigger.set(trigger);
+    /**
+     * A trigger was switched online or offline (the card shows it): the registration is checked again, since the
+     * switch changed what blocks it.
+     */
+    protected onTriggerSwitched(): void {
+        this.webhookRegistration()?.recheck();
     }
 
     /** The saved payload, or a sample of the picked fields while none is saved. */
@@ -417,8 +401,6 @@ export class TelegramTriggerNodePanelComponent extends BaseSidePanel<TelegramTri
     get activeColor(): string {
         return 'var(--accent-color)';
     }
-
-    protected readonly WebhookStatus = WebhookStatus;
 }
 
 /** A picked field as the mark's tooltip names it: where it comes from and the variable it fills. */

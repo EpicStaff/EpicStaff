@@ -1,6 +1,6 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { HttpErrorResponse } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, DestroyRef, inject, OnInit, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, inject, OnInit, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormBuilder, FormGroup, ReactiveFormsModule } from '@angular/forms';
 import { EnterSubmitDirective } from '@shared/directives';
@@ -33,6 +33,8 @@ export interface WebhookTriggerDialogData {
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class WebhookTriggerDialogComponent implements OnInit {
+    private readonly triggerField = viewChild.required(WebhookTriggerFieldComponent);
+
     private fb = inject(FormBuilder);
     private dialogRef = inject(DialogRef<WebhookTriggerModel | null>);
     private service = inject(WebhookTriggerService);
@@ -63,8 +65,10 @@ export class WebhookTriggerDialogComponent implements OnInit {
             this.form.markAllAsTouched();
             return;
         }
-        const trigger = this.form.value.webhook_trigger as WebhookTriggerModel | null;
-        if (!trigger) {
+        // Built by the field, not taken from the form control: an untouched control still holds the trigger as loaded,
+        // and saving that would send its loaded state back, undoing a switch made since it was loaded.
+        const trigger = this.triggerField().currentValue();
+        if (trigger == null || typeof trigger === 'number') {
             return;
         }
 

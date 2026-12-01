@@ -33,10 +33,23 @@
                 <div class="trigger-card">
                     <div class="trigger-card__header">
                         <div class="trigger-card__name-row">
-                            <span class="trigger-card__name">{{ trigger.name }}</span>
-                            @if (trigger.provider_type) {
-                                <span class="trigger-card__badge">{{ trigger.provider_type }}</span>
-                            }
+                            <!-- Dot and name in one unit, so a wrapping row never parts them. -->
+                            <span class="trigger-card__title">
+                                <!-- The tooltip repeats the aria-label, so it adds no second description. -->
+                                <span
+                                    class="trigger-card__status-dot"
+                                    role="img"
+                                    [class.trigger-card__status-dot--offline]="trigger.isOffline"
+                                    [attr.aria-label]="trigger.statusLabel"
+                                    [matTooltip]="trigger.statusLabel"
+                                ></span>
+                                <span
+                                    class="trigger-card__name"
+                                    appTooltipOnOverflow
+                                    [matTooltip]="trigger.name"
+                                    >{{ trigger.name }}</span
+                                >
+                            </span>
                             @if (trigger.auth) {
                                 <span class="trigger-card__badge">
                                     {{
@@ -51,6 +64,15 @@
                             }
                         </div>
                         <div class="trigger-card__actions">
+                            <!-- Not behind a permission: a read-only user sees the state, with why it is disabled. -->
+                            <app-webhook-trigger-enabled-switch
+                                #enabledSwitch
+                                class="trigger-card__switch"
+                                [trigger]="trigger"
+                                [canSwitch]="canUpdateTriggers()"
+                                [switchCheck]="enabledSwitchCheck"
+                                (switched)="onTriggerChanged($event)"
+                            />
                             <button
                                 #menuTriggerButton
                                 #menuTrigger="cdkMenuTriggerFor"
@@ -114,11 +136,31 @@
                         </div>
                     </div>
 
-                    @if (trigger.live_url) {
+                    <!-- Under the header, not in the button row the switch sits in. -->
+                    @if (enabledSwitch.errorMessage(); as message) {
+                        <p
+                            class="trigger-card__error"
+                            role="alert"
+                        >
+                            {{ message }}
+                        </p>
+                    }
+                    @if (trigger.live_url; as liveUrl) {
                         <div class="trigger-card__meta">
                             <div class="trigger-card__meta-item">
+                                <!-- Also for an offline direct trigger, whose kept address answers 404 until it is back
+                                     on: the status dot says which. -->
                                 <span class="trigger-card__meta-label">Live URL</span>
-                                <span class="trigger-card__meta-value">{{ trigger.live_url }}</span>
+                                <div class="trigger-card__meta-value-row">
+                                    <span class="trigger-card__meta-value">{{ liveUrl }}</span>
+                                    <!-- Copying is not an edit: offered to read-only users too. -->
+                                    <app-copy-button
+                                        class="trigger-card__copy"
+                                        iconSize="0.75rem"
+                                        [text]="liveUrl"
+                                        [ariaLabel]="'Copy URL of ' + trigger.name"
+                                    />
+                                </div>
                             </div>
                         </div>
                     }
@@ -127,7 +169,7 @@
                         [canStop]="canUpdateTriggers()"
                         [stopCheck]="legacyUrlStopCheck"
                         [focusAfterStop]="menuTriggerButton"
-                        (stopped)="onLegacyUrlStopped($event)"
+                        (stopped)="onTriggerChanged($event)"
                     />
                 </div>
             }

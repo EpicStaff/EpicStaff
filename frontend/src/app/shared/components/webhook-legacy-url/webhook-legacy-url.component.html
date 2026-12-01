@@ -1,7 +1,7 @@
 @if (isOldRouteActive()) {
     <div class="legacy-url">
         <div class="legacy-url__header">
-            <span class="legacy-url__label">Old URL still active</span>
+            <span class="legacy-url__label">{{ label() }}</span>
             @if (canStop()) {
                 <!-- ariaDisabled, not disabled: the focused button keeps the focus while the stop is answered. -->
                 <app-button
@@ -15,10 +15,28 @@
             }
         </div>
         @if (legacyUrl(); as url) {
-            <div class="legacy-url__value-row">
-                <span class="legacy-url__value">{{ url }}</span>
+            <div
+                class="legacy-url__value-row"
+                [class.legacy-url__value-row--single-line]="singleLine()"
+            >
+                @if (singleLine()) {
+                    <!-- One line that scrolls sideways; its slot keeps the scrollbar out of the layout. -->
+                    <span class="legacy-url__value-slot">
+                        <span
+                            class="legacy-url__value"
+                            role="group"
+                            aria-label="Old webhook URL"
+                            tabindex="0"
+                            >{{ url }}</span
+                        >
+                    </span>
+                } @else {
+                    <span class="legacy-url__value">{{ url }}</span>
+                }
                 @if (copyable()) {
                     <app-copy-button
+                        class="legacy-url__copy"
+                        iconSize="0.75rem"
                         [text]="url"
                         ariaLabel="Copy old URL"
                     />

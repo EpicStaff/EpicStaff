@@ -1,6 +1,7 @@
 import { Dialog } from '@angular/cdk/dialog';
+import { OverlayContainer } from '@angular/cdk/overlay';
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import {
     Component,
     CUSTOM_ELEMENTS_SCHEMA,
@@ -11,11 +12,14 @@ import {
     WritableSignal,
 } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { ReactiveFormsModule } from '@angular/forms';
 import { By } from '@angular/platform-browser';
 import {
     ConfirmationDialogService,
     ConfirmationResult,
+    CustomInputComponent,
     JsonEditorComponent,
+    SelectComponent,
     WebhookLegacyUrlComponent,
 } from '@shared/components';
 import { ActionCode, NodeType, WebhookTriggerModel } from '@shared/models';
@@ -24,9 +28,14 @@ import { of } from 'rxjs';
 
 import { FlowsApiService } from '../../../../features/flows/services/flows-api.service';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
+import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
 import { TelegramTriggerNodeModel } from '../../../core/models/node.model';
-import { GetTelegramTriggerNodeRequest, TelegramTriggerNodeField } from '../../../core/models/telegram-trigger.model';
+import {
+    GetTelegramTriggerNodeRequest,
+    TelegramTriggerNodeField,
+    TelegramWebhookInfo,
+} from '../../../core/models/telegram-trigger.model';
 import { FLOW_EDITOR_PREVIEW } from '../../../core/providers/flow-editor-preview.token';
 import { FlowTestRunService } from '../../../services/flow-test-run.service';
 import { SavedFlowStateService } from '../../../services/saved-flow-state.service';
@@ -42,12 +51,14 @@ import {
     TEST_PAYLOAD_SAVED_OTHER_CHANGES_NOT_SAVED_MESSAGE,
     TriggerTestPayloadState,
 } from '../shared/test-payload-section/trigger-test-payload.state';
+import { WebhookTriggerCardComponent } from '../shared/webhook-trigger-card/webhook-trigger-card.component';
 import {
     INSERT_EXAMPLE_NO_FIELDS_REASON,
     INSERT_EXAMPLE_PAYLOAD_ICON,
     INSERT_EXAMPLE_PAYLOAD_LABEL,
     TelegramTriggerNodePanelComponent,
 } from './telegram-trigger-node-panel.component';
+import { TelegramWebhookRegistrationComponent } from './telegram-webhook-registration/telegram-webhook-registration.component';
 
 function registrationNode(
     overrides: Partial<TelegramTriggerNodeModel['data']> = {},
@@ -370,72 +381,36 @@ describe('TelegramTriggerNodePanelComponent template', () => {
         fixture.destroy();
     });
 
-    describe('webhook status of the picked trigger', () => {
+    // The URL, its states and the switch are the trigger card's (webhook-trigger-card.component.spec.ts).
+    describe('old URL of the picked trigger', () => {
         const DIRECT_URL = 'https://epicstaff.example.com/webhooks/bot';
 
         function trigger(overrides: Partial<WebhookTriggerModel>): WebhookTriggerModel {
-            return { id: 3, path: 'bot', provider_type: 'ngrok', ngrok_config: null, live_url: null, ...overrides };
+            return {
+                id: 3,
+                path: 'bot',
+                provider_type: 'ngrok',
+                ngrok_config: null,
+                live_url: null,
+                is_enabled: true,
+                ...overrides,
+            };
         }
 
-        /** The trigger select reports the trigger it resolved, as it does once its list loads or a trigger is picked. */
+        /** The trigger card reports the trigger it resolved, as it does once its list loads or a trigger is picked. */
         function resolveTrigger(
             fixture: ComponentFixture<TelegramTriggerNodePanelComponent>,
             resolved: WebhookTriggerModel | null
         ): void {
             fixture.debugElement
-                .query(By.css('app-webhook-trigger-select'))
-                .triggerEventHandler('triggerResolved', resolved);
+                .query(By.css('app-webhook-trigger-card'))
+                .triggerEventHandler('triggerChange', resolved);
             fixture.detectChanges();
         }
 
-        function statusText(fixture: ComponentFixture<TelegramTriggerNodePanelComponent>): string | null {
-            const status = (fixture.nativeElement as HTMLElement).querySelector('.webhook-status__container');
-            if (!status) return null;
-            // One part per line the status shows; Angular drops the whitespace between them.
-            return Array.from(status.children, (line) => (line.textContent ?? '').replace(/\s+/g, ' ').trim()).join(
-                ' '
-            );
+        function panelText(fixture: ComponentFixture<TelegramTriggerNodePanelComponent>): string {
+            return ((fixture.nativeElement as HTMLElement).textContent ?? '').replace(/\s+/g, ' ');
         }
-
-        it.each<[string, WebhookTriggerModel | null, string | null]>([
-            ['no status for a missing or binned trigger', null, null],
-            [
-                'the tunnel as connected for an ngrok trigger with a URL',
-                trigger({ live_url: 'https://bot.ngrok.app/webhooks/bot' }),
-                'Tunnel connected',
-            ],
-            [
-                'the tunnel as not connected for an ngrok trigger without a URL',
-                trigger({ live_url: null }),
-                'Tunnel not connected Webhook service is not running',
-            ],
-            [
-                'the URL, as ready, for a direct trigger',
-                trigger({ provider_type: 'direct', live_url: DIRECT_URL }),
-                `Webhook URL ready ${DIRECT_URL}`,
-            ],
-            [
-                'the URL as not available for a direct trigger without one',
-                trigger({ provider_type: 'direct', live_url: null }),
-                'Webhook URL not available',
-            ],
-        ])('shows %s', (_, resolved, expected) => {
-            const fixture = render(signal(true));
-
-            resolveTrigger(fixture, resolved);
-
-            expect(statusText(fixture)).toBe(expected);
-            fixture.destroy();
-        });
-
-        it('never speaks of a tunnel for a direct trigger', () => {
-            const fixture = render(signal(true));
-
-            resolveTrigger(fixture, trigger({ provider_type: 'direct', live_url: DIRECT_URL }));
-
-            expect(statusText(fixture)?.toLowerCase()).not.toContain('tunnel');
-            fixture.destroy();
-        });
 
         it.each<[string, Partial<WebhookTriggerModel>]>([
             ['an ngrok', {}],
@@ -443,47 +418,63 @@ describe('TelegramTriggerNodePanelComponent template', () => {
         ])(
             'shows the old URL that %s trigger still answers on, with no Stop button: it is managed in Settings',
             (_, overrides) => {
-                const oldUrl = 'https://epicstaff.example.com/webhooks/bot';
                 const fixture = render(signal(true));
 
                 resolveTrigger(
                     fixture,
                     trigger({
                         live_url: 'https://epicstaff.example.com/webhooks/0123456789abcdef0123456789abcdef/bot',
-                        legacy_url: oldUrl,
+                        legacy_url: DIRECT_URL,
                         legacy_path_route: true,
                         ...overrides,
                     })
                 );
 
-                const status = statusText(fixture);
-                expect(status).toContain('Old URL still active');
-                expect(status).toContain(oldUrl);
-                expect(status).not.toContain('Stop old URL');
+                expect(panelText(fixture)).toContain('Old URL still active');
+                expect(panelText(fixture)).toContain(DIRECT_URL);
+                expect(panelText(fixture)).not.toContain('Stop old URL');
                 fixture.destroy();
             }
         );
+
+        it('lets the keyboard reach the old URL, which scrolls sideways when long', () => {
+            const fixture = render(signal(true));
+            document.body.appendChild(fixture.nativeElement);
+
+            resolveTrigger(fixture, trigger({ legacy_url: DIRECT_URL, legacy_path_route: true }));
+
+            const line = (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>(
+                '[role="group"][aria-label="Old webhook URL"]'
+            )!;
+            line.focus();
+            expect(line.textContent?.trim()).toBe(DIRECT_URL);
+            expect(document.activeElement).toBe(line);
+            (fixture.nativeElement as HTMLElement).remove();
+            fixture.destroy();
+        });
 
         it('says the old URL is still active while the tunnel is down and its address is unknown', () => {
             const fixture = render(signal(true));
 
             resolveTrigger(fixture, trigger({ live_url: null, legacy_url: null, legacy_path_route: true }));
 
-            const status = statusText(fixture);
-            expect(status).toContain('Old URL still active');
-            expect(status).toContain('The address is not available right now.');
+            expect(panelText(fixture)).toContain('Old URL still active');
+            expect(panelText(fixture)).toContain('The address is not available right now.');
             fixture.destroy();
         });
 
-        it('shows no old URL line for a trigger without an old URL', () => {
+        it.each<[string, WebhookTriggerModel | null]>([
+            [
+                'a trigger without an old URL',
+                trigger({ provider_type: 'direct', live_url: DIRECT_URL, legacy_url: null, legacy_path_route: false }),
+            ],
+            ['no trigger', null],
+        ])('shows no old URL line for %s', (_, resolved) => {
             const fixture = render(signal(true));
 
-            resolveTrigger(
-                fixture,
-                trigger({ provider_type: 'direct', live_url: DIRECT_URL, legacy_url: null, legacy_path_route: false })
-            );
+            resolveTrigger(fixture, resolved);
 
-            expect(statusText(fixture)).toBe(`Webhook URL ready ${DIRECT_URL}`);
+            expect(panelText(fixture)).not.toContain('Old URL');
             fixture.destroy();
         });
     });
@@ -1036,5 +1027,185 @@ describe('TelegramTriggerNodePanelComponent field models info', () => {
         const root = open(false);
 
         expect(root.querySelector('.output-fields__info')).not.toBeNull();
+    });
+});
+
+// jsdom has no ResizeObserver; the overflow directive behind <app-button> only needs it to exist.
+class ResizeObserverStub {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+}
+
+// What the switch does and when it is refused is the trigger card's (webhook-trigger-card.component.spec.ts); the panel
+// adds the registration check, which a switch changes.
+describe('TelegramTriggerNodePanelComponent Online switch of the picked trigger and the registration check', () => {
+    const LIST_URL = '/api/webhook-triggers/';
+    const TRIGGER_URL = '/api/webhook-triggers/3/';
+    const WEBHOOK_INFO_URL = '/api/telegram-trigger-nodes/12/webhook-info/';
+    const LIVE_URL = 'https://epicstaff.example.com/webhooks/0123456789abcdef0123456789abcdef/tgew';
+    const ONLINE: WebhookTriggerModel = {
+        id: 3,
+        path: 'tgew',
+        provider_type: 'direct',
+        ngrok_config: null,
+        live_url: LIVE_URL,
+        auth: { kind: 'telegram', secret_tail: 'a1b2', secret_id: 4 },
+        is_enabled: true,
+    };
+    const OFFLINE: WebhookTriggerModel = { ...ONLINE, is_enabled: false };
+    const REGISTERED: TelegramWebhookInfo = {
+        registered_url: `${LIVE_URL}/`,
+        expected_url: `${LIVE_URL}/`,
+        is_match: true,
+        pending_update_count: 0,
+        last_error_message: null,
+        last_error_date: null,
+        registration_blocker: null,
+    };
+    const BLOCKED_OFFLINE: TelegramWebhookInfo = {
+        ...REGISTERED,
+        registration_blocker: { code: 'webhook_trigger_offline', message: 'The webhook trigger is offline.' },
+    };
+
+    let fixture: ComponentFixture<TelegramTriggerNodePanelComponent>;
+    let httpMock: HttpTestingController;
+    let overlay: HTMLElement;
+
+    /** Opens the saved node with the trigger it links and the registration Telegram reports for it. */
+    function open(trigger: WebhookTriggerModel, info: TelegramWebhookInfo): void {
+        vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+        TestBed.configureTestingModule({
+            providers: [
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                { provide: ConfigService, useValue: { apiUrl: '/api/' } as unknown as ConfigService },
+                { provide: FLOW_EDITOR_PREVIEW, useValue: false },
+                {
+                    provide: ToastService,
+                    useValue: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
+                },
+                {
+                    provide: PermissionsService,
+                    useValue: { can: () => true, canAny: () => true, isActivePermissionsLoaded: () => true },
+                },
+                {
+                    provide: SecretsStorageService,
+                    useValue: {
+                        getSecrets: () => of([]),
+                        selectItems: () => [],
+                        isBinned: () => false,
+                        secrets: () => [],
+                        maskTail: (tail: string) => tail,
+                    },
+                },
+            ],
+        });
+        // The trigger card and the registration check are real; the rest stays unrendered.
+        TestBed.overrideComponent(TelegramTriggerNodePanelComponent, {
+            set: {
+                imports: [
+                    ReactiveFormsModule,
+                    CustomInputComponent,
+                    SelectComponent,
+                    WebhookTriggerCardComponent,
+                    TelegramWebhookRegistrationComponent,
+                    WebhookLegacyUrlComponent,
+                ],
+                schemas: [NO_ERRORS_SCHEMA],
+            },
+        });
+        httpMock = TestBed.inject(HttpTestingController);
+        overlay = TestBed.inject(OverlayContainer).getContainerElement();
+        const node = registrationNode();
+        TestBed.inject(SavedFlowStateService).setSavedFlow({ nodes: [node], connections: [] });
+        fixture = TestBed.createComponent(TelegramTriggerNodePanelComponent);
+        fixture.componentRef.setInput('node', node);
+        fixture.detectChanges();
+        httpMock.expectOne(LIST_URL).flush({ results: [trigger] });
+        httpMock.expectOne(WEBHOOK_INFO_URL).flush(info);
+        fixture.detectChanges();
+    }
+
+    afterEach(() => {
+        fixture.destroy();
+        vi.unstubAllGlobals();
+        httpMock.verify();
+    });
+
+    function host(): HTMLElement {
+        return fixture.nativeElement as HTMLElement;
+    }
+
+    function onlineSwitch(): HTMLInputElement {
+        return host().querySelector<HTMLInputElement>('input[aria-label="tgew online"]')!;
+    }
+
+    function press(): void {
+        onlineSwitch().click();
+        fixture.detectChanges();
+    }
+
+    function blockerText(): string | null {
+        const blocker = host().querySelector('.telegram-registration__blocker');
+        return blocker ? (blocker.textContent ?? '').replace(/\s+/g, ' ').trim() : null;
+    }
+
+    it('shows the trigger card above the registration check', () => {
+        open(ONLINE, REGISTERED);
+
+        const parts = Array.from(
+            host().querySelectorAll('app-webhook-trigger-card, app-telegram-webhook-registration'),
+            (part) => part.tagName.toLowerCase()
+        );
+        expect(parts).toEqual(['app-webhook-trigger-card', 'app-telegram-webhook-registration']);
+        expect(host().querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Online');
+        expect(host().querySelector('.telegram-registration__registered-url')?.textContent).toContain(LIVE_URL);
+    });
+
+    it('checks the registration again once the trigger is taken offline, which then blocks it', () => {
+        open(ONLINE, REGISTERED);
+
+        press();
+        overlay.querySelector<HTMLButtonElement>('.confirm-button')!.click();
+        fixture.detectChanges();
+        httpMock.expectOne(TRIGGER_URL).flush(OFFLINE);
+        fixture.detectChanges();
+        httpMock.expectOne(LIST_URL).flush({ results: [OFFLINE] });
+        httpMock.expectOne(WEBHOOK_INFO_URL).flush(BLOCKED_OFFLINE);
+        fixture.detectChanges();
+
+        expect(onlineSwitch().checked).toBe(false);
+        expect(blockerText()).toContain("This node's webhook trigger is offline");
+    });
+
+    it('checks the registration again once the trigger is back online, which clears the block', () => {
+        open(OFFLINE, BLOCKED_OFFLINE);
+        expect(blockerText()).toContain("This node's webhook trigger is offline");
+
+        press();
+        httpMock.expectOne(TRIGGER_URL).flush(ONLINE);
+        fixture.detectChanges();
+        httpMock.expectOne(LIST_URL).flush({ results: [ONLINE] });
+        httpMock.expectOne(WEBHOOK_INFO_URL).flush(REGISTERED);
+        fixture.detectChanges();
+
+        expect(onlineSwitch().checked).toBe(true);
+        expect(blockerText()).toBeNull();
+        expect(host().querySelector('.telegram-registration__registered-url')?.textContent).toContain(LIVE_URL);
+    });
+
+    it('does not mark the flow as changed', () => {
+        open(OFFLINE, BLOCKED_OFFLINE);
+
+        press();
+        httpMock.expectOne(TRIGGER_URL).flush(ONLINE);
+        fixture.detectChanges();
+        httpMock.expectOne(LIST_URL).flush({ results: [ONLINE] });
+        httpMock.expectOne(WEBHOOK_INFO_URL).flush(REGISTERED);
+        fixture.detectChanges();
+
+        expect(fixture.componentInstance.isDirty()).toBe(false);
+        expect(fixture.componentInstance.form.value.webhook_trigger).toBe(3);
     });
 });

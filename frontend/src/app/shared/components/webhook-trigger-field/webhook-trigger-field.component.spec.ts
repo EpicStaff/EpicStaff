@@ -20,6 +20,7 @@ const TELEGRAM_TRIGGER: WebhookTriggerModel = {
     provider_type: 'ngrok',
     ngrok_config: { name: 'bot-tunnel', auth_token_secret_id: 5, domain: null, region: 'eu' },
     auth: { kind: 'telegram', secret_tail: 'eqwe', secret_id: BOT_SECRET.id },
+    is_enabled: true,
 };
 
 const NEW_TRIGGER: WebhookTriggerModel = { ...TELEGRAM_TRIGGER, id: undefined, auth: undefined };
@@ -32,6 +33,7 @@ const DIRECT_TRIGGER: WebhookTriggerModel = {
     ngrok_config: null,
     live_url: 'https://epicstaff.example.com/webhooks/invoices',
     auth: { kind: 'webhook', secret_tail: 'zzzz', secret_id: OTHER_SECRET.id },
+    is_enabled: true,
 };
 
 @Component({

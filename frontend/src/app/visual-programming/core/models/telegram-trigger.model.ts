@@ -70,6 +70,7 @@ export type TelegramRegistrationBlockerCode =
     | 'bot_key_in_recycle_bin'
     | 'no_webhook_trigger'
     | 'webhook_trigger_in_recycle_bin'
+    | 'webhook_trigger_offline'
     | 'no_tunnel_provider'
     | 'public_url_not_https'
     | 'auth_kind_conflict'

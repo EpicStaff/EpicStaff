@@ -41,6 +41,10 @@ const BLOCKER_DESCRIPTIONS: Readonly<Record<TelegramRegistrationBlockerCode, { p
         problem: "This node's webhook trigger is in the recycle bin, so its webhook cannot be registered.",
         fix: 'Restore it from the Recycle Bin, or pick another webhook trigger above and save the flow.',
     },
+    webhook_trigger_offline: {
+        problem: "This node's webhook trigger is offline, so Telegram messages are not received.",
+        fix: 'Turn it back on with the Online switch in this panel.',
+    },
     no_tunnel_provider: {
         problem: 'This webhook trigger has no provider, so Telegram has no public URL to deliver to.',
         fix: 'In Settings > Webhook Triggers, edit this trigger and choose a provider, then press Check.',
@@ -262,6 +266,8 @@ export class TelegramWebhookRegistrationComponent {
     private readonly destroyRef = inject(DestroyRef);
     private readonly manualCheckRequests = new Subject<void>();
     private readonly registerRequests = new Subject<void>();
+    /** A change the inputs do not show, as the webhook trigger switched online or offline. */
+    private readonly outsideChanges = new Subject<void>();
     /** A save or input change arrived while Register was in flight; fetch once it has finished. */
     private refetchAfterRegister = false;
 
@@ -280,7 +286,8 @@ export class TelegramWebhookRegistrationComponent {
         const automaticFetch$ = merge(
             toObservable(this.savedConnection),
             this.sidePanelService.graphSaved$,
-            thisNodeSaveFinished$
+            thisNodeSaveFinished$,
+            this.outsideChanges
         ).pipe(map(() => false));
         const fetch$ = merge(automaticFetch$, this.manualCheckRequests.pipe(map(() => true))).pipe(
             // switchMap below would cancel the POST, and its result would never be shown.
@@ -300,6 +307,14 @@ export class TelegramWebhookRegistrationComponent {
                 takeUntilDestroyed(this.destroyRef)
             )
             .subscribe((check) => this.fetchedCheck.set(check));
+    }
+
+    /**
+     * Checks again, as after a save, for a change on the backend the inputs do not show: the webhook trigger was
+     * switched online or offline, which changes its registration blocker and what Telegram is registered at.
+     */
+    recheck(): void {
+        this.outsideChanges.next();
     }
 
     protected refresh(): void {

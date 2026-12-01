@@ -13,7 +13,7 @@ import {
     signal,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { WebhookTriggerModel } from '@shared/models';
+import { isWebhookTriggerOffline, WebhookTriggerModel } from '@shared/models';
 import { EMPTY, filter, finalize, Observable, of, switchMap } from 'rxjs';
 
 import { wasHandledByForbiddenInterceptor } from '../../../core/interceptors/forbidden-interceptor-handled.util';
@@ -36,6 +36,9 @@ const STOP_CONSEQUENCE = 'Senders still using the old URL will get 404.';
  */
 const STOP_TELEGRAM_CONSEQUENCE = 'Telegram bots on this trigger, if any, are registered again at the new URL.';
 const STOP_IRREVERSIBLE = 'This cannot be undone.';
+const ACTIVE_LABEL = 'Old URL still active';
+/** An offline trigger answers 404 on every URL, the old one included, until it is back online. */
+const PAUSED_LABEL = 'Old URL paused while the trigger is offline';
 
 /** Whether a pressed "Stop old URL" may go on to the confirmation; if not, why (null: already explained elsewhere). */
 export type WebhookLegacyUrlStopDecision = { allowed: true } | { allowed: false; reason: string | null };
@@ -68,6 +71,11 @@ export class WebhookLegacyUrlComponent {
     /** Offers a copy button, for places where the trigger's own URL can be copied too. */
     readonly copyable = input<boolean>(false);
     /**
+     * Keeps the address on one line that scrolls sideways (and takes the keyboard focus to do so), for narrow places
+     * such as a node panel. Off: the address wraps.
+     */
+    readonly singleLine = input<boolean>(false);
+    /**
      * Asked before the confirmation, for a refusal the backend would give that `canStop` cannot know up front (e.g.
      * it depends on the flows using the trigger). Null: every press goes to the confirmation.
      */
@@ -78,6 +86,11 @@ export class WebhookLegacyUrlComponent {
     readonly stopped = output<WebhookTriggerModel>();
 
     protected readonly isOldRouteActive = computed(() => this.trigger().legacy_path_route === true);
+    /**
+     * Stop stays offered while the trigger is offline: the old URL is only paused then, and comes back with the
+     * trigger unless it is stopped.
+     */
+    protected readonly label = computed(() => (isWebhookTriggerOffline(this.trigger()) ? PAUSED_LABEL : ACTIVE_LABEL));
     /** Null while the backend knows no base URL (e.g. the trigger's tunnel is down), although the old route is on. */
     protected readonly legacyUrl = computed(() => this.trigger().legacy_url ?? null);
     /** From the press until the stop is answered, refused or cancelled: a second press starts nothing. */

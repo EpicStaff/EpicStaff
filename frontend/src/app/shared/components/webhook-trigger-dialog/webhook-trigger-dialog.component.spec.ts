@@ -19,6 +19,7 @@ const TRIGGER: WebhookTriggerModel = {
     provider_type: 'ngrok',
     ngrok_config: { name: 'orders-tunnel', auth_token_secret_id: 5, domain: null, region: 'eu' },
     auth: { kind: 'telegram', secret_tail: 'eqwe', secret_id: 7 },
+    is_enabled: true,
 };
 
 /** The 400 the backend sends when a write would change a secret reference and the caller lacks Secrets "Use". */
@@ -202,6 +203,7 @@ describe('WebhookTriggerDialogComponent', () => {
                 ngrok_config: null,
                 live_url: 'https://epicstaff.example.com/webhooks/invoices',
                 auth: { kind: 'webhook', secret_tail: null, secret_id: null },
+                is_enabled: true,
             };
 
             typeInto(setup, 'path', 'invoices');
@@ -217,6 +219,7 @@ describe('WebhookTriggerDialogComponent', () => {
                 auth_kind: 'webhook',
                 source_mode: 'any',
                 allowed_source_cidrs: [],
+                is_enabled: true,
             });
             request.flush(saved);
             expect(setup.close).toHaveBeenCalledExactlyOnceWith(saved);
@@ -232,6 +235,7 @@ describe('WebhookTriggerDialogComponent', () => {
             auth: { kind: 'webhook', secret_tail: 'eqwe', secret_id: 7 },
             source_mode: 'list',
             allowed_source_cidrs: ['203.0.113.7/32', '10.0.0.0/8', 'preset:telegram'],
+            is_enabled: true,
         };
 
         function pickSenders(setup: Setup, name: string): void {
@@ -246,7 +250,7 @@ describe('WebhookTriggerDialogComponent', () => {
             return banner && !banner.hidden ? (banner.textContent ?? '').trim() : '';
         }
 
-        it('sends the same senders when an edited list trigger is saved unchanged', () => {
+        it('sends the same senders, as the form shows them, when an edited list trigger is saved unchanged', () => {
             const setup = render({ trigger: LIST_TRIGGER });
 
             clickButton(setup.host, 'Save');
@@ -254,7 +258,7 @@ describe('WebhookTriggerDialogComponent', () => {
             const request = setup.httpMock.expectOne(TRIGGER_URL);
             expect(request.request.body).toMatchObject({
                 source_mode: 'list',
-                allowed_source_cidrs: ['203.0.113.7/32', '10.0.0.0/8', 'preset:telegram'],
+                allowed_source_cidrs: ['203.0.113.7', '10.0.0.0/8', 'preset:telegram'],
             });
             request.flush(LIST_TRIGGER);
         });
@@ -349,6 +353,114 @@ describe('WebhookTriggerDialogComponent', () => {
 
             expect(bannerText(setup.host)).toBe(shown);
             expect(setup.close).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('online / offline', () => {
+        function onlineSwitch(host: HTMLElement): HTMLInputElement | null {
+            return host.querySelector<HTMLInputElement>('.wt-online input[type="checkbox"]');
+        }
+
+        function pressOnlineSwitch(setup: Setup): void {
+            onlineSwitch(setup.host)!.click();
+            setup.fixture.detectChanges();
+        }
+
+        function saveAndTakeBody(setup: Setup): Record<string, unknown> {
+            clickButton(setup.host, 'Save');
+            const request = setup.httpMock.expectOne(TRIGGER_URL);
+            const body = request.request.body as Record<string, unknown>;
+            request.flush(TRIGGER);
+            return body;
+        }
+
+        it('starts a new trigger online', () => {
+            const { host } = render({ trigger: null });
+
+            expect(onlineSwitch(host)?.checked).toBe(true);
+            expect(onlineSwitch(host)?.getAttribute('aria-label')).toBe('Online');
+            expect(host.querySelector('.wt-online__hint')).toBeNull();
+        });
+
+        it('creates a new trigger in the state it was switched to', () => {
+            const setup = render({ trigger: null });
+            typeInto(setup, 'path', 'invoices');
+            pick(setup, 'provider_type', 'Direct');
+            pick(setup, 'auth_kind', 'Webhook Node');
+
+            pressOnlineSwitch(setup);
+            clickButton(setup.host, 'Create');
+
+            const request = setup.httpMock.expectOne('/api/webhook-triggers/');
+            expect(request.request.body).toHaveProperty('is_enabled', false);
+            request.flush({ ...TRIGGER, id: 9, path: 'invoices', is_enabled: false });
+        });
+
+        it('shows an offline trigger as offline', () => {
+            const { host } = render({ trigger: { ...TRIGGER, is_enabled: false } });
+
+            expect(onlineSwitch(host)?.checked).toBe(false);
+            expect(text(host, '.wt-online__hint')).toBe(
+                'Offline: senders get 404 until the trigger is turned back on.'
+            );
+        });
+
+        // The dialog may have been opened from a list read before someone else switched the trigger: sending the
+        // state it was loaded with would undo that switch.
+        it.each([false, true])(
+            'sends no state when another field of a trigger with is_enabled: %s is edited',
+            (isEnabled) => {
+                const setup = render({ trigger: { ...TRIGGER, is_enabled: isEnabled } });
+
+                typeInto(setup, 'path', 'orders-v2');
+                const body = saveAndTakeBody(setup);
+
+                expect(body).toHaveProperty('path', 'orders-v2');
+                expect(body).not.toHaveProperty('is_enabled');
+            }
+        );
+
+        // Someone may have switched the trigger since the dialog was opened: an untouched Save must not switch it back.
+        it.each([true, false])('sends no state when a trigger with is_enabled: %s is saved untouched', (isEnabled) => {
+            const setup = render({ trigger: { ...TRIGGER, is_enabled: isEnabled } });
+
+            const body = saveAndTakeBody(setup);
+
+            expect(body).toHaveProperty('path', 'orders');
+            expect(body).not.toHaveProperty('is_enabled');
+        });
+
+        it.each<[string, boolean, boolean]>([
+            ['takes an online trigger offline', true, false],
+            ['brings an offline trigger back online', false, true],
+        ])('%s when switched and saved', (_case, storedState, sentState) => {
+            const setup = render({ trigger: { ...TRIGGER, is_enabled: storedState } });
+
+            pressOnlineSwitch(setup);
+
+            expect(onlineSwitch(setup.host)?.checked).toBe(sentState);
+            expect(saveAndTakeBody(setup)).toHaveProperty('is_enabled', sentState);
+        });
+
+        it('sends no state when the switch is pressed and pressed back before saving', () => {
+            const setup = render({ trigger: { ...TRIGGER, is_enabled: false } });
+
+            pressOnlineSwitch(setup);
+            pressOnlineSwitch(setup);
+
+            expect(onlineSwitch(setup.host)?.checked).toBe(false);
+            expect(saveAndTakeBody(setup)).not.toHaveProperty('is_enabled');
+        });
+
+        it.each<[boolean, string]>([
+            [false, 'Offline'],
+            [true, 'Online'],
+        ])('shows is_enabled: %s as Status "%s" when read-only', (isEnabled, shown) => {
+            const { host } = render({ trigger: { ...TRIGGER, is_enabled: isEnabled }, readonly: true });
+
+            expect(onlineSwitch(host)).toBeNull();
+            expect(text(host, '.wt-online app-tooltip')).toBe('Status');
+            expect(text(host, '.wt-online__readonly')).toBe(shown);
         });
     });
 

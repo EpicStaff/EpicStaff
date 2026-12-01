@@ -23,9 +23,10 @@ import {
     FetchErrorStateComponent,
     LoadingSpinnerComponent,
     WebhookLegacyUrlComponent,
+    WebhookTriggerOfflineTagComponent,
 } from '@shared/components';
 import { HasPermissionDirective } from '@shared/directives';
-import { ActionCode, RealtimeChannel, ResourceCode } from '@shared/models';
+import { ActionCode, isWebhookTriggerOffline, RealtimeChannel, ResourceCode } from '@shared/models';
 import { RealtimeChannelService } from '@shared/services';
 import { movedToRecycleBinMessage, takeQueryParams } from '@shared/utils';
 
@@ -35,6 +36,7 @@ import { ToastService } from '../../../../services/notifications';
 import { RecycleBinSettingsService } from '../../../../services/recycle-bin';
 import { AgentDefinition } from '../../../agent-definitions/models/agent-definition.model';
 import { AgentDefinitionsApiService } from '../../../agent-definitions/services/agent-definitions-api.service';
+import { TWILIO_OFFLINE_TRIGGER_NOTE } from '../../constants/twilio-offline-trigger-note.constant';
 import {
     AddEditChannelDialogComponent,
     AddEditChannelDialogData,
@@ -54,6 +56,7 @@ import {
         CdkMenuItem,
         MatTooltip,
         WebhookLegacyUrlComponent,
+        WebhookTriggerOfflineTagComponent,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -133,6 +136,19 @@ export class VoiceSettingsSectionComponent implements OnInit {
         this.linkedChannelId = undefined;
         const channel = this.channels().find((candidate) => candidate.id === Number(channelId));
         if (channel && this.permissions.can(ResourceCode.Voice, ActionCode.Update)) this.onEditChannel(channel);
+    }
+
+    /**
+     * The channel's webhook trigger is switched off: its URL answers 404 and the channel's calls are refused.
+     */
+    protected isTriggerOffline(channel: RealtimeChannel): boolean {
+        const trigger = channel.twilio?.webhook_trigger;
+        return trigger != null && isWebhookTriggerOffline(trigger);
+    }
+
+    /** What the offline trigger does to the channel's calls; `null` while it is online. */
+    protected offlineTriggerNote(channel: RealtimeChannel): string | null {
+        return this.isTriggerOffline(channel) ? TWILIO_OFFLINE_TRIGGER_NOTE : null;
     }
 
     getStreamUrl(channel: RealtimeChannel): string | null {

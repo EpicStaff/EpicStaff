@@ -95,6 +95,9 @@
             [existingAuthKindFilter]="'twilio'"
             (triggerResolved)="onTriggerResolved($event)"
         ></app-webhook-trigger-field>
+        @if (offlineTriggerNote(); as note) {
+            <app-hint-message>{{ note }}</app-hint-message>
+        }
     </form>
 
     <div class="dialog__actions">

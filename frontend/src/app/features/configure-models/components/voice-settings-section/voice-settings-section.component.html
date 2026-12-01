@@ -125,12 +125,26 @@
                         @if (channel.twilio?.webhook_trigger?.live_url) {
                             <div class="channel-card__meta-item">
                                 <span class="channel-card__meta-label">Webhook URL</span>
-                                <span class="channel-card__meta-value">{{
-                                    channel.twilio!.webhook_trigger!.live_url
-                                }}</span>
+                                <span class="channel-card__meta-value channel-card__meta-value--with-tag">
+                                    {{ channel.twilio!.webhook_trigger!.live_url }}
+                                    @if (isTriggerOffline(channel)) {
+                                        <app-webhook-trigger-offline-tag />
+                                    }
+                                </span>
+                            </div>
+                        } @else if (isTriggerOffline(channel)) {
+                            <!-- An offline ngrok trigger has no URL: its tunnel is closed. -->
+                            <div class="channel-card__meta-item">
+                                <span class="channel-card__meta-label">Webhook URL</span>
+                                <span class="channel-card__meta-value">
+                                    <app-webhook-trigger-offline-tag />
+                                </span>
                             </div>
                         }
                     </div>
+                    @if (offlineTriggerNote(channel); as note) {
+                        <p class="channel-card__note">{{ note }}</p>
+                    }
                     <!-- Shown only: the trigger is managed under Webhook Triggers, where its old URL can be stopped. -->
                     @if (channel.twilio?.webhook_trigger; as trigger) {
                         <app-webhook-legacy-url [trigger]="trigger" />

@@ -19,6 +19,7 @@ const UPGRADED_TRIGGER: WebhookTriggerModel = {
     legacy_url: OLD_URL,
     legacy_path_route: true,
     auth: { kind: 'webhook', secret_tail: 'a1b2', secret_id: 3 },
+    is_enabled: true,
 };
 const OTHER_TRIGGER: WebhookTriggerModel = {
     ...UPGRADED_TRIGGER,
@@ -154,6 +155,24 @@ describe('WebhookLegacyUrlComponent', () => {
             expect(lineText()).toContain('Old URL still active');
             expect(lineText()).toContain(OLD_URL);
             expect(stopButton()).not.toBeNull();
+        });
+
+        it.each<[string, Partial<WebhookTriggerModel>]>([
+            ['a direct trigger, which keeps its addresses', { provider_type: 'direct' }],
+            ['an ngrok trigger, whose tunnel is closed', { provider_type: 'ngrok', live_url: null, legacy_url: null }],
+        ])('says the old URL is paused, not active, for an offline %s, and still offers Stop', (_case, overrides) => {
+            render({ ...UPGRADED_TRIGGER, ...overrides, is_enabled: false });
+
+            expect(lineText()).toContain('Old URL paused while the trigger is offline');
+            expect(lineText()).not.toContain('still active');
+            expect(stopButton()).not.toBeNull();
+        });
+
+        it('says the old URL is still active for an online trigger', () => {
+            render({ ...UPGRADED_TRIGGER, is_enabled: true });
+
+            expect(lineText()).toContain('Old URL still active');
+            expect(lineText()).not.toContain('paused');
         });
 
         it.each([true, false])(
