@@ -3,6 +3,7 @@ import {
     Component,
     computed,
     DestroyRef,
+    ElementRef,
     forwardRef,
     inject,
     input,
@@ -12,6 +13,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
+    AbstractControl,
     ControlValueAccessor,
     FormBuilder,
     NG_VALIDATORS,
@@ -33,6 +35,7 @@ import { SecretsStorageService } from '../../services/secrets/secrets-storage.se
 import { WebhookTriggerService } from '../../services/webhook-trigger/webhook-trigger.service';
 import { BinnedSecretNoteComponent } from '../binned-secret-note/binned-secret-note.component';
 import { CustomInputComponent } from '../form-input/form-input.component';
+import { Issue, scrollAndFocusControl } from '../issues-panel';
 import { SelectComponent, SelectItem } from '../select/select.component';
 
 export const WEBHOOK_NAME_PATTERN = /^[A-Za-z0-9\-._~/]*$/;
@@ -72,6 +75,7 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
     private service = inject(WebhookTriggerService);
     private secretsStorageService = inject(SecretsStorageService);
     private destroyRef = inject(DestroyRef);
+    private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
 
     /** Allow choosing an existing trigger (reference by id). Off for the management create/edit dialog. */
     allowPickExisting = input<boolean>(true);
@@ -102,6 +106,8 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
     private editingId: number | undefined;
     private disabled = signal(false);
     existingAuth = signal<WebhookTriggerAuth | null>(null);
+    /** Re-runs the `issues` computation on every form event (value, status, touched). */
+    private readonly formTick = signal(0);
 
     providerItems = computed<SelectItem[]>(() => {
         const allowed = new Set(this.allowedProviders());
@@ -234,6 +240,11 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
             this.authSecretIdValue.set(this.form.value.auth_secret_id ?? null);
             this.ngrokTokenSecretIdValue.set(this.form.value.ngrok_auth_token_secret_id ?? null);
             if (this.mode() === 'new') this.emit();
+        });
+        // `form.events` fires on value, status AND touched changes — the reviewer flagged that
+        // `merge(valueChanges, statusChanges)` misses `markAllAsTouched`, so we subscribe to events.
+        this.form.events.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
+            this.formTick.update((tick) => tick + 1);
         });
         this.service.changed$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
             if (this.triggersLoaded()) this.loadTriggers();
@@ -451,6 +462,73 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
         isDisabled ? this.form.disable({ emitEvent: false }) : this.form.enable({ emitEvent: false });
     }
 
+    readonly issues = computed<Issue[]>(() => {
+        this.formTick();
+        if (this.mode() === 'existing') return [];
+
+        const out: Issue[] = [];
+        const push = (name: keyof typeof this.form.controls, errorKey: string): void => {
+            out.push({
+                id: `error:${name}:${errorKey}`,
+                type: 'error',
+                label: CONTROL_LABELS[name],
+                title: ERROR_MESSAGES[errorKey] ?? `${errorKey} is invalid.`,
+                path: name,
+            });
+        };
+        const addFirst = (name: keyof typeof this.form.controls): void => {
+            const control: AbstractControl | null = this.form.controls[name] ?? null;
+            if (!control || !control.invalid || !control.errors) return;
+            const key = Object.keys(control.errors)[0];
+            if (!key) return;
+            push(name, key);
+        };
+
+        // Always visible in "new" mode.
+        if (this.pathRequired()) addFirst('path');
+        addFirst('provider_type');
+
+        const provider = this.providerType();
+        if (provider === 'ngrok') {
+            addFirst('ngrok_name');
+            addFirst('ngrok_auth_token_secret_id');
+        } else if (provider === 'localhost') {
+            addFirst('localhost_name');
+        }
+
+        if (this.showAuth()) {
+            if (!this.authKindLocked() && !this.authKindProviderConflict()) {
+                addFirst('auth_kind');
+            }
+        }
+
+        // Cross-field errors from `validate()`, attached to the most informative control.
+        if (this.form.controls.path.value && !WEBHOOK_NAME_PATTERN.test((this.form.value.path ?? '').trim())) {
+            // Replace a plain `required` already queued against `path` with the pattern message.
+            const existing = out.findIndex((issue) => issue.path === 'path');
+            if (existing >= 0) out.splice(existing, 1);
+            push('path', 'pattern');
+        }
+        if ((this.pathRequired() || (this.form.value.path ?? '').trim()) && !provider) {
+            if (!out.some((issue) => issue.path === 'provider_type')) {
+                push('provider_type', 'providerRequired');
+            }
+        }
+        if (this.authKindProviderConflict()) {
+            push('auth_kind', 'authKindIncompatibleWithProvider');
+        }
+
+        return out;
+    });
+
+    scrollToIssue(issue: Issue): void {
+        if (!issue.path) return;
+        const element = this.host.nativeElement;
+        const target = element.querySelector<HTMLElement>(`[formcontrolname="${CSS.escape(issue.path)}"]`);
+        if (!target) return;
+        scrollAndFocusControl(target);
+    }
+
     // --- Validator ---
     validate(): ValidationErrors | null {
         if (this.disabled()) return null;
@@ -487,3 +565,27 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
         this.onValidatorChange = fn;
     }
 }
+
+/** The label the issues panel shows for each form control, matching each field's own visible label. */
+const CONTROL_LABELS: Record<string, string> = {
+    path: 'Path',
+    provider_type: 'Provider',
+    ngrok_name: 'Ngrok Name',
+    ngrok_auth_token_secret_id: 'Ngrok Auth Token',
+    localhost_name: 'Localhost Name',
+    auth_kind: 'Auth Strategy',
+    auth_secret_id: 'Auth Secret',
+};
+
+/**
+ * Validation-error messages surfaced in the issues panel. The field's `validate()` also returns
+ * `ngrokNameRequired` / `ngrokAuthTokenRequired` / `localhostNameRequired` / `authKindRequired`, but those
+ * sit on the parent composite control; the panel reads the per-leaf `required` from each inner control instead.
+ */
+const ERROR_MESSAGES: Record<string, string> = {
+    required: 'This field is required.',
+    pattern: 'Only letters, digits, and `-._~/` are allowed.',
+    providerRequired: 'Provider is required.',
+    authKindIncompatibleWithProvider:
+        'This auth kind cannot be used with Localhost. Pick Webhook Node or change provider.',
+};

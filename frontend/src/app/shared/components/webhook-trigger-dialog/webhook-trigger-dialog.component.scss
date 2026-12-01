@@ -1,3 +1,16 @@
+// Holds the dialog alone; the issues panel hangs off the dialog's right edge via absolute positioning so opening
+// it does not grow this wrapper and the CDK overlay does not re-center the dialog. The wrapper fills the overlay
+// pane (the CDK sets its width/height), so `.dialog { height: 100% }` still spans the whole pane.
+.dialog-wrapper {
+    position: relative;
+    display: block;
+    width: 100%;
+    height: 100%;
+    max-width: 100%;
+    // The panel sits outside the dialog's box; the overlay pane must not clip it.
+    overflow: visible;
+}
+
 .dialog {
     background-color: var(--color-modals-background);
     border-radius: 8px;
@@ -10,11 +23,25 @@
     color: var(--color-text-primary);
 
     &__header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem;
         padding: 1.25rem;
         border-bottom: 1px solid var(--color-divider-subtle);
         font-size: var(--text-h3-size);
         font-weight: var(--text-h3-weight);
         flex-shrink: 0;
+    }
+
+    &__header-title {
+        min-width: 0;
+    }
+
+    &__header-actions {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
     }
 
     // The confirmation dialog's warning caution block, filled with the warning colour.
@@ -53,5 +80,26 @@
         padding: 1.25rem;
         border-top: 1px solid var(--color-divider-subtle);
         flex-shrink: 0;
+    }
+}
+
+// The issues panel hangs off the dialog's right edge. Absolute positioning against `.dialog-wrapper` (whose box
+// tracks the overlay pane) means opening the panel does not grow the wrapper, so the CDK overlay has nothing to
+// re-center against and the dialog stays put. `height: 100%` still tracks the dialog's height.
+.dialog-wrapper__panel {
+    position: absolute;
+    top: 0;
+    left: calc(100% + 12px);
+    height: 100%;
+}
+
+// On narrow viewports there's no room off the right edge; stack the panel under the dialog instead.
+@media (max-width: 920px) {
+    .dialog-wrapper__panel {
+        position: static;
+        margin-top: 12px;
+        height: auto;
+        width: 100%;
+        max-width: 100%;
     }
 }
