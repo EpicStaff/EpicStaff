@@ -121,9 +121,8 @@ class EntityPermissionResolver:
         rows = self._rows_in_scope(kind, queryset)
         default_mask = self._default_mask(kind)
         if not self._effective.has_entity_rules:
-            return rows.annotate(
-                **{_MASK_ANNOTATION: Value(default_mask, output_field=IntegerField())}
-            )
+            default = Value(default_mask, output_field=IntegerField())
+            return rows.annotate(**{_MASK_ANNOTATION: kind._on_shared_items(default)})
         return kind.with_actions(rows, role=self._effective.role, default_mask=default_mask)
 
     def accessible(

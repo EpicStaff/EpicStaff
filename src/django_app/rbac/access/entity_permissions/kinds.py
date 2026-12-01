@@ -4,7 +4,18 @@ from dataclasses import dataclass
 from typing import ClassVar
 
 from django.apps import apps
-from django.db.models import IntegerField, Model, OuterRef, Q, QuerySet, Subquery, Value
+from django.db.models import (
+    Case,
+    Expression,
+    IntegerField,
+    Model,
+    OuterRef,
+    Q,
+    QuerySet,
+    Subquery,
+    Value,
+    When,
+)
 from django.db.models.functions import Coalesce
 
 from rbac.access.entity_permissions._file_rules import _FOLDER, _RoleFileRules
@@ -73,6 +84,21 @@ class EntityPermissionKind(ABC):
         visible_rows = org_visible_q(self.model, org_id)
         internal_rows = self.model.internal_rows
         return visible_rows if internal_rows is None else visible_rows & ~internal_rows
+
+    def _on_shared_items(self, mask: Expression) -> Expression:
+        """Return `mask` with Delete taken off a shared built-in item, one that belongs to no organization.
+
+        The one place that says what a role holds on a shared item: no organization may
+        delete what every organization shares. Every other action is the role's, as on
+        any item without an own rule; a shared item never has one. Asked wherever a
+        mask is computed for rows of a kind whose model has shared rows; files and
+        folders always belong to an organization.
+        """
+        return Case(
+            When(org__isnull=True, then=mask.bitand(int(~Permission.DELETE))),
+            default=mask,
+            output_field=IntegerField(),
+        )
 
     # NOTE: the members below say what an own rule on one given item may hold and
     # what a set of rules gives. They serve the role permission editor and the
@@ -146,9 +172,8 @@ class FlatEntityPermissionKind(EntityPermissionKind):
         own_rule_else_default = Coalesce(
             Subquery(own_rule_mask), Value(default_mask), output_field=IntegerField()
         )
-        return queryset.annotate(
-            **{_MASK_ANNOTATION: own_rule_else_default.bitand(self._holdable(default_mask))}
-        )
+        mask = own_rule_else_default.bitand(self._holdable(default_mask))
+        return queryset.annotate(**{_MASK_ANNOTATION: self._on_shared_items(mask)})
 
     def _holdable(self, default_mask: int) -> int:
         """Return the bits an item's actions can hold for a role with these default actions."""

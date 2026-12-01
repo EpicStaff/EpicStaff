@@ -591,6 +591,21 @@ class PythonCodeToolViewSet(
         return Response(data, status=status.HTTP_200_OK)
 
 
+class _PythonCodeToolConfigFilter(filters.FilterSet):
+    """Filters configurations by the id of their tool, read as a plain number.
+
+    A choice of tools would answer a tool that does not exist with a 400 and any other
+    with a list: then a tool the caller cannot view, or one of another organization,
+    would tell that it exists. As a number every id answers the same way.
+    """
+
+    tool = filters.NumberFilter(field_name="tool_id")
+
+    class Meta:
+        model = PythonCodeToolConfig
+        fields = ["tool", "name"]
+
+
 class PythonCodeToolConfigViewSet(
     EntityPermissionQuerysetMixin,
     SecretUseCheckedViewSetMixin,
@@ -617,7 +632,7 @@ class PythonCodeToolConfigViewSet(
     serializer_class = PythonCodeToolConfigSerializer
     secret_use_check = check_python_code_tool_config_write
     filter_backends = [DjangoFilterBackend]
-    filterset_fields = ["tool", "name"]
+    filterset_class = _PythonCodeToolConfigFilter
 
     def perform_create(self, serializer):
         self._assert_entity_action_through_parent(serializer, "tool")

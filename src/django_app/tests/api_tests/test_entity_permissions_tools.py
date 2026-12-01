@@ -289,7 +289,7 @@ def test_usage_names_hidden_flows_and_agents_and_nothing_else(
 
 
 @pytest.mark.django_db
-def test_built_in_tool_stays_visible_and_read_only_for_a_role_with_rules(
+def test_built_in_tool_stays_visible_and_is_never_deleted_for_a_role_with_rules(
     django_user_model, acme
 ):
     role = make_role(acme, "Builder", **{TOOLS: int(READ | UPDATE | DELETE | EXPORT)})
@@ -310,9 +310,12 @@ def test_built_in_tool_stays_visible_and_read_only_for_a_role_with_rules(
         row["name"]: row["entity_actions_allowed"]
         for row in rows_of(listed)
         if row["name"] in TOOL_NAMES
-    } == {"Web search": ["read", "export"]}
+    } == {"Web search": ["read", "update", "export"]}
+    # The existing protection refuses changing the tool itself; Edit stays for its
+    # labels and configurations.
     assert renamed.status_code == 400, renamed.content
-    assert deleted.status_code == 400, deleted.content
+    assert deleted.status_code == 403, deleted.content
+    assert deleted.json()["denied_entities"] == denied("python_tool", built_in, "delete")
     assert bulk_deleted.json()["deleted"] == 0
     assert PythonCodeTool.objects.filter(pk=built_in.pk, name="Web search").exists()
 
@@ -350,8 +353,13 @@ def test_tool_config_follows_its_tool(support_client, acme, support_role):
         {"name": "editable config", "tool": tools.view_only.id},
         format="json",
     )
+    delete_view_only = support_client.delete(f"{CONFIGS_URL}{configs.view_only.id}/")
+    filtered_hidden = support_client.get(CONFIGS_URL, {"tool": tools.hidden.id})
+    filtered_missing = support_client.get(CONFIGS_URL, {"tool": MISSING_ID})
     create_editable = create_under(tools.editable.id)
 
+    assert filtered_hidden.status_code == 200, filtered_hidden.content
+    assert filtered_hidden.json() == filtered_missing.json()
     assert {row["name"] for row in rows_of(listed)} == {
         "view_only config",
         "editable config",
@@ -360,7 +368,7 @@ def test_tool_config_follows_its_tool(support_client, acme, support_role):
     assert read_hidden.json() == read_missing.json()
     assert create_hidden.status_code == 400, create_hidden.content
     assert without_digits(create_hidden) == without_digits(create_missing)
-    for refused in (create_view_only, change_view_only, move_to_view_only):
+    for refused in (create_view_only, change_view_only, move_to_view_only, delete_view_only):
         assert refused.status_code == 403, refused.content
         assert refused.json()["denied_entities"] == denied("python_tool", tools.view_only, "update")
     assert create_editable.status_code == 201, create_editable.content

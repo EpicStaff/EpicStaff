@@ -6,10 +6,6 @@ from rest_framework.fields import SkipField
 from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION
 from rbac.access.entity_permissions.registry import kind_for_model
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
-from rbac.models.enums import Permission
-
-# What a shared built-in item offers at most: it can be seen and exported, nothing else.
-_SHARED_ITEM_ACTIONS = int(Permission.READ | Permission.EXPORT)
 
 
 class _EntityActionsAllowedField(serializers.ListField):
@@ -25,10 +21,6 @@ class _EntityActionsAllowedField(serializers.ListField):
         if mask is None:
             # Not a row of the access query: left out, never asked of the database per row.
             raise SkipField()
-        if instance.org_id is None:
-            # A shared built-in item belongs to no organization: it is never changed or
-            # deleted through one, whatever the role's Default Actions hold.
-            mask &= _SHARED_ITEM_ACTIONS
         resolver = EntityPermissionResolver.for_request(self.context["request"])
         return resolver.actions_allowed(kind_for_model(type(instance)), mask)
 
