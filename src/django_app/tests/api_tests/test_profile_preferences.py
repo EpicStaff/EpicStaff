@@ -58,6 +58,13 @@ KNOWLEDGE_DEFAULTS = {
     "embedder_id": {},
 }
 
+VOICE_DEFAULTS = {
+    "provider": None,
+    "voice_by_provider": {},
+    "language": None,
+    "stop_prompt": None,
+}
+
 
 def section_url(section: str) -> str:
     return f"/api/profile/preferences/{section}/"
@@ -96,6 +103,7 @@ def test_profile_returns_default_preferences(member_client):
     assert preferences["ai"] == AI_DEFAULTS
     assert preferences["agents"] == AGENTS_DEFAULTS
     assert preferences["knowledge"] == KNOWLEDGE_DEFAULTS
+    assert preferences["voice"] == VOICE_DEFAULTS
 
 
 @pytest.mark.django_db
@@ -742,3 +750,117 @@ def test_knowledge_chunk_overlap_stays_below_the_chunk_size(
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert response.json()["message"].startswith(f"{refused_key}: ")
         assert member_only.preferences == stored_before
+
+
+# ---- The voice section ----
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("key", "value", "accepted"),
+    [
+        ("provider", "openai", True),
+        ("provider", "elevenlabs", True),
+        ("provider", "gemini", True),
+        ("provider", "azure", False),
+        ("provider", "OpenAI", False),
+        ("provider", None, True),
+        (
+            "voice_by_provider",
+            {"openai": "alloy", "elevenlabs": "21m00Tcm4TlvDq8ikWAM", "gemini": "Puck"},
+            True,
+        ),
+        ("voice_by_provider", {"openai": "v" * 100}, True),
+        # A valid voice next to the refused one is not saved either.
+        ("voice_by_provider", {"gemini": "Puck", "openai": "v" * 101}, False),
+        ("voice_by_provider", {"openai": "   "}, False),
+        ("voice_by_provider", {"openai": None}, False),
+        ("voice_by_provider", ["alloy"], False),
+        ("voice_by_provider", None, False),
+        ("language", "uk", True),
+        ("language", "ukr", False),
+        ("language", "u", False),
+        ("language", "UK", False),
+        ("language", "", False),
+        ("language", None, True),
+        ("stop_prompt", "s" * 255, True),
+        ("stop_prompt", "s" * 256, False),
+        ("stop_prompt", "   ", False),
+        ("stop_prompt", None, True),
+    ],
+    ids=[
+        "provider-openai",
+        "provider-elevenlabs",
+        "provider-gemini",
+        "provider-unknown",
+        "provider-wrong-case",
+        "provider-null",
+        "voices-of-every-provider",
+        "voice-at-max-length",
+        "voice-over-max-length",
+        "voice-whitespace",
+        "voice-null",
+        "voices-not-an-object",
+        "voices-null",
+        "language-two-letters",
+        "language-three-letters",
+        "language-one-letter",
+        "language-upper-case",
+        "language-empty",
+        "language-null",
+        "stop-prompt-at-max-length",
+        "stop-prompt-over-max-length",
+        "stop-prompt-whitespace",
+        "stop-prompt-null",
+    ],
+)
+def test_voice_preference_values(member_client, member_only, key, value, accepted):
+    response = member_client.patch(section_url("voice"), {key: value}, format="json")
+
+    member_only.refresh_from_db()
+    if accepted:
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()[key] == value
+        assert member_only.preferences == {"voice": {key: value}}
+    else:
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json()["message"].startswith(f"{key}: ")
+        assert member_only.preferences == {}
+
+
+@pytest.mark.django_db
+def test_voice_of_an_unknown_provider_is_refused_by_name(member_client, member_only):
+    response = member_client.patch(
+        section_url("voice"),
+        {"voice_by_provider": {"openai": "   ", "azure": "alloy"}},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    message = response.json()["message"]
+    assert message.startswith("voice_by_provider: azure: Unknown provider.")
+    assert message.endswith("; openai: This field may not be blank.")
+    member_only.refresh_from_db()
+    assert member_only.preferences == {}
+
+
+# A write replaces the whole dict: a provider the body leaves out loses its voice.
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "body",
+    [{"openai": "echo"}, {}],
+    ids=["changes-one-and-drops-the-other", "empty-object-clears-every-provider"],
+)
+def test_voice_by_provider_is_replaced_as_a_whole(member_client, member_only, body):
+    member_only.preferences = {
+        "voice": {"voice_by_provider": {"openai": "alloy", "gemini": "Puck"}, "language": "uk"}
+    }
+    member_only.save(update_fields=["preferences"])
+
+    response = member_client.patch(section_url("voice"), {"voice_by_provider": body}, format="json")
+
+    assert response.status_code == status.HTTP_200_OK
+    assert response.json() == {**VOICE_DEFAULTS, "voice_by_provider": body, "language": "uk"}
+    member_only.refresh_from_db()
+    assert member_only.preferences == {"voice": {"voice_by_provider": body, "language": "uk"}}
+

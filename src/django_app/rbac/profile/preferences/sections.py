@@ -33,7 +33,9 @@ from tables.constants.knowledge_constants import (
     SIMILARITY_THRESHOLD_MIN,
     UNIVERSAL_STRATEGIES,
 )
+from tables.models.realtime_models import RealtimeAgentDefinition, RealtimeProvider
 from tables.validators.finite_number_validator import validate_finite_number
+from tables.validators.language_code_validator import validate_iso_639_1_language
 
 from rbac.models.org_scoped import OrgScopedModel
 from rbac.scoping.fields import org_visible_queryset
@@ -302,10 +304,90 @@ class KnowledgePreferencesSerializer(PreferenceSectionSerializer):
         return app_default if value is None else value
 
 
+_VOICE_MAX_LENGTH = RealtimeAgentDefinition._meta.get_field("voice").max_length
+_STOP_PROMPT_MAX_LENGTH = RealtimeAgentDefinition._meta.get_field("stop_prompt").max_length
+
+
+@extend_schema_field(
+    {
+        "type": "object",
+        "properties": {
+            provider: {"type": "string", "minLength": 1, "maxLength": _VOICE_MAX_LENGTH}
+            for provider in RealtimeProvider.values
+        },
+        "additionalProperties": False,
+    }
+)
+class VoiceByProviderField(serializers.DictField):
+    """A voice per realtime provider: `{"<provider>": "<voice>"}`.
+
+    A write replaces the whole stored dict, so a provider left out of it loses its voice.
+    """
+
+    default_error_messages = {
+        "unknown_provider": "Unknown provider. Use one of: {providers}.",
+    }
+
+    def __init__(self, **kwargs):
+        kwargs.setdefault("default", dict)
+        kwargs["child"] = serializers.CharField(max_length=_VOICE_MAX_LENGTH)
+        super().__init__(**kwargs)
+
+    def run_child_validation(self, data):
+        # Runs after DictField's dict-type check. Unknown providers are reported together
+        # with the known providers' voice errors, so one response lists every problem.
+        message = self.error_messages["unknown_provider"].format(
+            providers=", ".join(RealtimeProvider.values)
+        )
+        errors = {key: [message] for key in sorted(data) if key not in RealtimeProvider.values}
+        known_voices = {key: value for key, value in data.items() if key in RealtimeProvider.values}
+        try:
+            voices = super().run_child_validation(known_voices)
+        except serializers.ValidationError as error:
+            errors.update(error.detail)
+        if errors:
+            raise serializers.ValidationError(errors)
+        return voices
+
+
+class VoicePreferencesSerializer(PreferenceSectionSerializer):
+    """Values a new realtime agent opens with. Null uses the app default.
+
+    The limits are those of the same `RealtimeAgentDefinition` fields, so a value saved
+    here is one the realtime agent accepts.
+    """
+
+    provider = serializers.ChoiceField(
+        choices=RealtimeProvider.choices,
+        allow_null=True,
+        default=None,
+        help_text="Realtime provider of a new agent. Null uses the app default.",
+    )
+    voice_by_provider = VoiceByProviderField(
+        help_text=(
+            "Voice of a new agent for each provider. A PATCH replaces the whole object; "
+            "a provider left out has no voice."
+        )
+    )
+    language = serializers.CharField(
+        allow_null=True,
+        default=None,
+        validators=[validate_iso_639_1_language],
+        help_text="ISO-639-1 code, lowercase. Null uses the app default.",
+    )
+    stop_prompt = serializers.CharField(
+        allow_null=True,
+        default=None,
+        max_length=_STOP_PROMPT_MAX_LENGTH,
+        help_text="Phrase that stops the agent. Null uses the app default.",
+    )
+
+
 PREFERENCE_SECTIONS: dict[str, type[PreferenceSectionSerializer]] = {
     "general": GeneralPreferencesSerializer,
     "flow_editor": FlowEditorPreferencesSerializer,
     "ai": AiPreferencesSerializer,
     "agents": AgentsPreferencesSerializer,
     "knowledge": KnowledgePreferencesSerializer,
+    "voice": VoicePreferencesSerializer,
 }

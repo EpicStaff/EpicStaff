@@ -18,6 +18,14 @@ class AudioFormatChoices(models.TextChoices):
     g711_alaw = "g711_alaw", "G.711 a-law"
 
 
+class RealtimeProvider(models.TextChoices):
+    """The providers a realtime agent can speak through, one per provider config FK."""
+
+    OPENAI = "openai", "OpenAI"
+    ELEVENLABS = "elevenlabs", "ElevenLabs"
+    GEMINI = "gemini", "Gemini"
+
+
 # ---------------------------------------------------------------------------
 # Provider-specific realtime configuration models
 # ---------------------------------------------------------------------------
@@ -183,13 +191,13 @@ class RealtimeAgent(AbstractDefaultFillableModel):
 
     @property
     def provider_name(self) -> str | None:
-        """Return 'openai', 'elevenlabs', 'gemini', or None."""
+        """Return the provider of whichever provider config FK is set, or None."""
         if self.openai_config_id is not None:
-            return "openai"
+            return RealtimeProvider.OPENAI
         if self.elevenlabs_config_id is not None:
-            return "elevenlabs"
+            return RealtimeProvider.ELEVENLABS
         if self.gemini_config_id is not None:
-            return "gemini"
+            return RealtimeProvider.GEMINI
         return None
 
     def save(self, *args, **kwargs):
@@ -282,13 +290,13 @@ class RealtimeAgentDefinition(AbstractDefaultFillableModel, SoftDeleteFields):
 
     @property
     def provider_name(self) -> str | None:
-        """Return 'openai', 'elevenlabs', 'gemini', or None."""
+        """Return the provider of whichever provider config FK is set, or None."""
         if self.openai_config_id is not None:
-            return "openai"
+            return RealtimeProvider.OPENAI
         if self.elevenlabs_config_id is not None:
-            return "elevenlabs"
+            return RealtimeProvider.ELEVENLABS
         if self.gemini_config_id is not None:
-            return "gemini"
+            return RealtimeProvider.GEMINI
         return None
 
     def save(self, *args, **kwargs):
