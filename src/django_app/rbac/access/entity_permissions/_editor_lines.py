@@ -46,8 +46,13 @@ def _listed(mask: int) -> str:
 
 
 def _added_and_removed(before: int, after: int) -> str:
-    changes = {"added": after & ~before, "removed": before & ~after}
-    return "; ".join(f"{change} {_listed(mask)}" for change, mask in changes.items() if mask)
+    """Return the actions added, each after "+ ", then those removed, after a minus sign.
+
+    The minus is U+2212, not a hyphen: "+ Edit, \N{MINUS SIGN} Export".
+    """
+    added = (f"+ {label}" for label in _action_labels(after & ~before))
+    removed = (f"\N{MINUS SIGN} {label}" for label in _action_labels(before & ~after))
+    return ", ".join([*added, *removed])
 
 
 def _item_noun(kind: EntityPermissionKind) -> str:
@@ -55,11 +60,18 @@ def _item_noun(kind: EntityPermissionKind) -> str:
     return kind.code.replace("_", " ")
 
 
+def _resource_type_noun(resource_type: str) -> str:
+    """Return the resource type as named inside a sentence: "flows", "LLM configs"."""
+    label = _RESOURCE_TYPE_LABELS.get(resource_type, resource_type)
+    # Lower case, except words written in capitals, which are abbreviations.
+    return " ".join(word if word.isupper() else word.lower() for word in label.split())
+
+
 class _ChangeLines:
     """Says what one save changed in a role: one line per thing the person changed.
 
-    Written for the audit and for the save dialog alike, so every line names the
-    resource type or the item it is about.
+    The one wording of these lines, for the role's audit record and for the save
+    dialog alike, so every line names the resource type or the item it is about.
     """
 
     def __init__(self, diff: "_AccessDiff"):
@@ -72,28 +84,26 @@ class _ChangeLines:
             *map(self._own_rule_line, self._diff.rules),
         ]
 
-    def _default_actions_line(self, change: "_DefaultActionsChange") -> str:
-        resource_type = self._resource_type_label(change.resource_type)
-        changes = _added_and_removed(change.before, change.after)
-        return f"{resource_type}: Default Actions changed: {changes}."
+    @staticmethod
+    def _default_actions_line(change: "_DefaultActionsChange") -> str:
+        resource_type = _resource_type_noun(change.resource_type)
+        actions = _added_and_removed(change.before, change.after)
+        return f"Default Actions for {resource_type}: {actions}"
 
-    def _auto_grant_line(self, change: "_AutoGrantChange") -> str:
-        resource_type = self._resource_type_label(change.resource_type)
-        turned = "on" if change.enabled else "off"
-        return f'{resource_type}: "Apply Default Actions to new items" turned {turned}.'
+    @staticmethod
+    def _auto_grant_line(change: "_AutoGrantChange") -> str:
+        resource_type = _resource_type_noun(change.resource_type)
+        setting = "on" if change.enabled else "off"
+        return f"Apply Default Actions to new {resource_type}: {setting}"
 
     @staticmethod
     def _own_rule_line(change: "_OwnRuleChange") -> str:
         item = f'{_item_noun(change.kind).capitalize()} "{change.name}"'
         if change.after is None:
-            return f"{item}: own rule removed."
+            return f"{item}: reset to default"
         if change.before is None:
-            return f"{item}: own rule added: {_listed(change.after) or 'no actions'}."
-        return f"{item}: own rule changed: {_added_and_removed(change.before, change.after)}."
-
-    @staticmethod
-    def _resource_type_label(resource_type: str) -> str:
-        return _RESOURCE_TYPE_LABELS.get(resource_type, resource_type)
+            return f"{item}: set to {_listed(change.after) or 'no actions'}"
+        return f"{item}: {_added_and_removed(change.before, change.after)}"
 
 
 class _ImpactOnItems:

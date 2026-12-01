@@ -106,14 +106,16 @@ class RoleManagementService(CrossOrgResourceService):
         """
         with transaction.atomic():
             role, effective = self._insert_custom_role(actor, org_id, name, description)
-            self._access_editor.apply(
+            access = self._access_editor.apply(
                 role=role,
                 changes=self._access_changes(
                     permissions, auto_grant_new_entities, entity_permission_changes
                 ),
                 actor=effective,
             )
-            record_user_action(action=UserAction.CREATED, org_id=org_id, target=role)
+            record_user_action(
+                action=UserAction.CREATED, org_id=org_id, target=role, details=access.lines
+            )
         return self._build_role_response(role_id=role.id)
 
     def duplicate_role(self, actor, role_id, org_id, name, description) -> Role:
@@ -205,7 +207,7 @@ class RoleManagementService(CrossOrgResourceService):
             role, previous_name, summary = self._write_update(
                 actor, role_id, changes, dry_run=False
             )
-            self._record_update(role, previous_name=previous_name, other_change=summary.changed)
+            self._record_update(role, previous_name=previous_name, other_changes=summary)
         return self._build_role_response(role_id=role.id)
 
     def preview_update(self, actor, role_id, changes) -> RoleAccessChangeSummary:
@@ -261,9 +263,12 @@ class RoleManagementService(CrossOrgResourceService):
         )
 
     @staticmethod
-    def _record_update(role: Role, *, previous_name: str, other_change: bool) -> None:
+    def _record_update(
+        role: Role, *, previous_name: str, other_changes: RoleAccessChangeSummary
+    ) -> None:
         """Record a rename as renamed with the old name and any other change as updated, both
-        when both changed, and nothing for an update that changed nothing."""
+        when both changed, and nothing for an update that changed nothing. The updated
+        record carries the access lines, one per change."""
         if role.name != previous_name:
             record_user_action(
                 action=UserAction.RENAMED,
@@ -271,9 +276,14 @@ class RoleManagementService(CrossOrgResourceService):
                 target=role,
                 previous_name=previous_name,
             )
-        if other_change:
-            record_user_action(action=UserAction.UPDATED, org_id=role.org_id, target=role)
-        if role.name == previous_name and not other_change:
+        if other_changes.changed:
+            record_user_action(
+                action=UserAction.UPDATED,
+                org_id=role.org_id,
+                target=role,
+                details=other_changes.lines,
+            )
+        if role.name == previous_name and not other_changes.changed:
             mark_request_handled()
 
     def preview_delete(self, actor, role_id) -> dict:

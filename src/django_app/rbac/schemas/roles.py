@@ -271,7 +271,7 @@ ROLES_UPDATE_PATCH = {
             value={
                 "changed": True,
                 "summary": [
-                    "Flows: Default Actions changed: removed Export.",
+                    "Default Actions for flows: \N{MINUS SIGN} Export",
                     "Export will be removed from 12 flows and 4 items you can't see.",
                 ],
             },

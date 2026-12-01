@@ -115,7 +115,7 @@ def test_dry_run_returns_summary_and_changes_nothing(admin_client, support, acme
     assert response.json() == {
         "changed": True,
         "summary": [
-            "Flows: Default Actions changed: removed Export.",
+            "Default Actions for flows: − Export",
             "Export will be removed from 2 flows.",
         ],
     }

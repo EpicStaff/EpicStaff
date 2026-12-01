@@ -775,11 +775,11 @@ def test_summary_says_what_changed(editor, support, acme, refund_bot, any_actor)
 
     assert summary.changed is True
     assert summary.lines == [
-        "Flows: Default Actions changed: added Edit; removed Export.",
-        'Flows: "Apply Default Actions to new items" turned off.',
-        'Flow "Refund bot": own rule added: no actions.',
-        'Flow "Billing bot": own rule changed: added Delete; removed Export.',
-        'Flow "Old bot": own rule removed.',
+        "Default Actions for flows: + Edit, − Export",
+        "Apply Default Actions to new flows: off",
+        'Flow "Refund bot": set to no actions',
+        'Flow "Billing bot": + Delete, − Export',
+        'Flow "Old bot": reset to default',
     ]
 
 
@@ -818,8 +818,8 @@ def test_dry_run_changes_nothing_and_returns_lines(editor, support, acme, refund
 
     assert summary.changed is True
     assert summary.lines == [
-        "Flows: Default Actions changed: removed Export.",
-        'Flow "Billing bot": own rule changed: added Delete; removed Export.',
+        "Default Actions for flows: − Export",
+        'Flow "Billing bot": + Delete, − Export',
         "Delete will be added to 1 flow.",
         "Export will be removed from 3 flows.",
     ]
@@ -859,7 +859,7 @@ def test_dry_run_counts_items_the_saver_cannot_see_apart(
     )
 
     assert summary.lines == [
-        "Flows: Default Actions changed: removed Export.",
+        "Default Actions for flows: − Export",
         "Export will be removed from 2 flows and 1 item you can't see.",
     ]
     assert "Hidden bot" not in " ".join(summary.lines)
