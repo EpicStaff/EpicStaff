@@ -328,8 +328,8 @@ class TourLimitExceededError(CustomAPIExeption):
 
 
 class PreferenceSectionNotFoundError(CustomAPIExeption):
-    """Raised by UserPreferencesService.patch_section for a section name no
-    serializer is registered under in PREFERENCE_SECTIONS."""
+    """Raised by UserPreferencesService.patch_section for a name no
+    preference section is registered under."""
 
     status_code = 404
     default_detail = "Preference section not found."

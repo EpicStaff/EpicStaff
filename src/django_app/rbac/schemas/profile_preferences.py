@@ -5,7 +5,7 @@ from drf_spectacular.utils import OpenApiParameter, OpenApiResponse
 from tables.swagger_schemas.common_schemas import UNAUTHORIZED_401_RESPONSE
 
 from rbac.access.gates import DenyApiKeyAuth
-from rbac.profile.preferences.sections import PREFERENCE_SECTIONS
+from rbac.profile.preferences.sections import PREFERENCE_SECTION_ORDER
 from rbac.schemas.admin_surface import permission_denied_example
 
 PROFILE_PREFERENCES_SECTION_PATCH = {
@@ -24,7 +24,7 @@ PROFILE_PREFERENCES_SECTION_PATCH = {
             "section",
             OpenApiTypes.STR,
             OpenApiParameter.PATH,
-            enum=list(PREFERENCE_SECTIONS),
+            enum=list(PREFERENCE_SECTION_ORDER),
         )
     ],
     "request": OpenApiTypes.OBJECT,

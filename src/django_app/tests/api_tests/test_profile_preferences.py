@@ -9,13 +9,22 @@ import pytest
 from ai_models.domain.registry import ParameterRegistry
 from ai_models.models import EmbeddingConfig, LLMConfig
 from django.db import connection, transaction
+from drf_spectacular.generators import SchemaGenerator
 from rest_framework import status
 from rest_framework.test import APIClient
 
 from rbac.models import OrganizationUser
-from rbac.profile.preferences.sections import AiPreferencesSerializer
+from rbac.profile.preferences.sections import (
+    FlowEditorPreferencesSerializer,
+    preference_sections,
+    register_preference_section,
+)
 from rbac.profile.preferences.service import UserPreferencesService
 from src.shared.models import UserAction
+from tables.serializers.profile_preference_serializers import (
+    AiPreferencesSerializer,
+    VoicePreferencesSerializer,
+)
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 PROFILE_URL = "/api/profile/"
@@ -104,6 +113,15 @@ def test_profile_returns_default_preferences(member_client):
 
     assert response.status_code == status.HTTP_200_OK
     preferences = response.json()["preferences"]
+    assert list(preferences) == [
+        "general",
+        "flow_editor",
+        "ai",
+        "agents",
+        "knowledge",
+        "voice",
+        "code",
+    ]
     assert preferences["general"] == {"display_timezone": None, "default_timezone": None}
     assert preferences["flow_editor"] == FLOW_EDITOR_DEFAULTS
     assert preferences["ai"] == AI_DEFAULTS
@@ -177,6 +195,62 @@ def test_patch_unknown_section_is_404(member_client, member_only):
     assert response.json()["code"] == "preference_section_not_found"
     member_only.refresh_from_db()
     assert member_only.preferences == {}
+
+
+# ---- Section registry ----
+
+
+def test_register_preference_section_keeps_the_section_already_registered():
+    with pytest.raises(ValueError, match="voice is already registered"):
+        register_preference_section("voice", FlowEditorPreferencesSerializer)
+
+    assert preference_sections()["voice"] is VoicePreferencesSerializer
+
+
+def test_register_preference_section_rejects_a_name_outside_the_order():
+    with pytest.raises(ValueError, match="theme is not in PREFERENCE_SECTION_ORDER"):
+        register_preference_section("theme", FlowEditorPreferencesSerializer)
+
+    assert "theme" not in preference_sections()
+
+
+@pytest.mark.django_db
+def test_openapi_schema_documents_every_section_in_order():
+    schema = SchemaGenerator().get_schema(request=None, public=True)
+
+    section_order = [
+        "general",
+        "flow_editor",
+        "ai",
+        "agents",
+        "knowledge",
+        "voice",
+        "code",
+    ]
+    preferences_component = schema["components"]["schemas"]["ProfilePreferences"]
+    assert list(preferences_component["properties"]) == section_order
+    section_parameter = next(
+        parameter
+        for parameter in schema["paths"]["/api/profile/preferences/{section}/"]["patch"]["parameters"]
+        if parameter["name"] == "section"
+    )
+    # drf-spectacular sorts a parameter's enum by name.
+    assert section_parameter["schema"]["enum"] == [
+        "agents",
+        "ai",
+        "code",
+        "flow_editor",
+        "general",
+        "knowledge",
+        "voice",
+    ]
+    # The moved section serializers keep their component and enum names.
+    components = schema["components"]["schemas"]
+    voice_property = preferences_component["properties"]["voice"]
+    assert voice_property["$ref"] == "#/components/schemas/VoicePreferences"
+    provider_options = components["VoicePreferences"]["properties"]["provider"]["oneOf"]
+    provider_refs = [option.get("$ref") for option in provider_options]
+    assert "#/components/schemas/RealtimeProviderEnum" in provider_refs
 
 
 @pytest.mark.django_db
