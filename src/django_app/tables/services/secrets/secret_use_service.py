@@ -98,13 +98,6 @@ class _SecretPermissions:
         return self._effective is not None
 
     @property
-    def holds_use_on_some_secret(self) -> bool:
-        """Whether the resource-type gate passes; it grants Use on no particular secret."""
-        return self.acts_in_the_organization and self._effective.can(
-            ResourceType.SECRETS.value, Permission.USE
-        )
-
-    @property
     def may_name_absent_secrets(self) -> bool:
         """Whether a header marker may carry a name that names no secret the actor may view.
 
@@ -293,11 +286,10 @@ class SecretUseService:
         """
         return actor.permissions.one_write() if actor is not None else nullcontext()
 
-    def may_use(self, actor: SecretActor | None, secrets=None) -> bool:
+    def may_use(self, actor: SecretActor | None, secrets) -> bool:
         """Return whether `actor` holds Use on every one of `secrets`.
 
-        Without `secrets` it answers the resource-type gate alone: whether the actor
-        holds Use on some secret of its organization. No actor or no membership is False.
+        No actor or no membership is False.
 
         Args:
             secrets: The secrets asked about, in any form `linked_ids` takes; binned
@@ -306,8 +298,6 @@ class SecretUseService:
         permissions = self._permissions_of(actor)
         if permissions is None:
             return False
-        if secrets is None:
-            return permissions.holds_use_on_some_secret
         return not permissions.lacking_use(linked_ids(secrets))
 
     def viewable_marker_names(self, actor: SecretActor | None, names: Iterable[str]) -> set[str]:

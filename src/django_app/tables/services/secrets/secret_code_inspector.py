@@ -96,7 +96,7 @@ class SecretCodeAccess:
     secret, so one the caller cannot view is refused like one it may only view.
     """
 
-    def assert_may_recreate(self, actor: SecretActor | None, secrets=None) -> None:
+    def assert_may_recreate(self, actor: SecretActor | None, secrets) -> None:
         """Assert `actor` may copy or restore code that declares secrets.
 
         Call it only once the source is known to declare a secret, before writing.
@@ -105,10 +105,7 @@ class SecretCodeAccess:
             secrets: The declared secrets, in any form `linked_ids` takes; `actor`
                 needs Use on every one, binned ones included. A pinned-org principal
                 (a plugin's service account) must also be able to reference every
-                one. None when the caller cannot tell which they are: then only the
-                resource-type gate is asked, Use on some secret, and the caller limits
-                them itself. No caller passes None any more; a version restore asks
-                per secret (`_VersionReferences._assert_may_use_declared_secrets`).
+                one.
 
         Raises:
             CodeWithSecretsRequiresSecretsUsePermissionError (403): `actor` lacks Use on
@@ -118,14 +115,10 @@ class SecretCodeAccess:
         if not secret_use_service.may_use(actor, secrets):
             raise CodeWithSecretsRequiresSecretsUsePermissionError()
         principal = principal_of(actor)
-        if (
-            secrets is not None
-            and principal is not None
-            and not principal.may_reference_secrets(linked_ids(secrets))
-        ):
+        if principal is not None and not principal.may_reference_secrets(linked_ids(secrets)):
             raise CodeWithSecretsRequiresSecretsUsePermissionError(detail=_NOT_REFERENCEABLE)
 
-    def assert_user_may_recreate(self, user, org_id: int, secrets=None) -> None:
+    def assert_user_may_recreate(self, user, org_id: int, secrets) -> None:
         """Resolve `user` in `org_id`, then apply `assert_may_recreate`."""
         self.assert_may_recreate(SecretActor.for_user(user, org_id), secrets)
 

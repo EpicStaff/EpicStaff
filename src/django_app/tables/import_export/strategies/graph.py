@@ -48,6 +48,7 @@ from tables.models.graph_models import ClassificationDecisionTablePrompt
 from tables.models.label_models import Label
 from tables.services.node_number_service import NodeNumberService, source_order_key
 from tables.services.secrets.pinned_principal_rules import pinned_principal_of_user
+from tables.services.secrets.secret_code_inspector import SecretCodeInspector
 from tables.services.storage_grants.actor import grant_actor_for
 from tables.services.storage_grants.capping import cap_grant_data
 from tables.services.storage_grants.slots import FILE_NODE_MODELS
@@ -177,16 +178,15 @@ class GraphStrategy(EntityImportExportStrategy):
         """Return the items with own rules the flow's nodes reference, by kind code.
 
         What a copy of the flow references anew: its subflows, agents, tools, knowledge
-        sources, the files of its nodes' tool sets and the secrets of its Telegram
-        triggers. The secrets its code declares are asked of when that code is copied
-        (`copy_python_code`).
+        sources, the files of its nodes' tool sets, and the secrets its code declares
+        and its Telegram triggers hold.
         """
         dependencies = self.extract_dependencies_from_instance(instance)
         references = {
             kind_code: set(dependencies.get(entity_type, ()))
             for entity_type, kind_code in _ENTITY_PERMISSION_KINDS.items()
         }
-        references["secret"] = set(
+        references["secret"] = set(SecretCodeInspector.declared_in_graph(instance)) | set(
             instance.telegram_trigger_node_list.exclude(
                 telegram_bot_api_key_secret=None
             ).values_list("telegram_bot_api_key_secret_id", flat=True)

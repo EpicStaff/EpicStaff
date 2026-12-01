@@ -35,7 +35,7 @@ from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models.enums import Permission, ResourceType
 from tables.import_export.archive import ExportArchiveWriter
 from tables.import_export.enums import EntityType
-from tables.import_export.export_exclusions import ExcludedEntity
+from tables.import_export.export_exclusions import ExcludedEntity, ExcludedEntityRecorder
 from tables.import_export.export_format_strategies import (
     ArchiveExportFormatStrategy,
     CsvExportFormatStrategy,
@@ -148,7 +148,8 @@ class ExportJobDefinition(ABC):
         """Require `permission` on every item the selected rows export, by `user`'s own rules.
 
         A query for the items' ids, the role's and the check's: none per item. An item
-        `user` cannot view answers like a missing one, before anything else.
+        `user` cannot view answers like a missing one, before anything else. A shared
+        built-in item takes no rule: the resource-type gate the job passed decides for it.
 
         Raises:
             not_found: An item is one `user` cannot view.
@@ -156,8 +157,13 @@ class ExportJobDefinition(ABC):
         """
         if self._entity_permission_kind is None:
             return
+        path = self._entity_permission_path
+        owner = "org" if path == "pk" else f"{path}__org"
         item_ids = (
-            selected.order_by().values_list(self._entity_permission_path, flat=True).distinct()
+            selected.filter(**{f"{owner}__isnull": False})
+            .order_by()
+            .values_list(path, flat=True)
+            .distinct()
         )
         EntityPermissionResolver.for_user(user, org_id).assert_can(
             kind_for(self._entity_permission_kind),
@@ -343,9 +349,17 @@ class SessionExportDefinition(ExportJobDefinition):
         self, job: TransferJob, selected: QuerySet, *, user: User, org_id: int
     ) -> ExportArtifact:
         # Written one session at a time: a job of thousands of sessions with all their
-        # messages must not be held in the memory the web workers share. Nothing is
-        # ever excluded: a session's only dependencies are its own sub-sessions.
-        sessions = ExportedSessions.collect(selected, job.request["ids"])
+        # messages must not be held in the memory the web workers share. A session's
+        # only dependencies are its own sub-sessions, each of which follows its own
+        # flow: one of a flow the creator may not export is left out, named by its flow.
+        exclusions = ExcludedEntityRecorder(
+            entity_registry, ExportAccessPolicy.for_user(user, org_id), org_id
+        )
+        sessions = ExportedSessions.collect(
+            selected,
+            job.request["ids"],
+            _admits_flow=lambda flow_id: exclusions.admits(EntityType.GRAPH, flow_id),
+        )
         with ExportArchiveWriter() as writer:
             if job.request["export_format"] == "csv":
                 projection = SessionTabularProjection()
@@ -367,7 +381,11 @@ class SessionExportDefinition(ExportJobDefinition):
                         iter_session_entries(sessions.depth_first_ids),
                         stream,
                     )
-        return ExportArtifact(path=writer.path, base_name=self.base_name(selected, job.request))
+        return ExportArtifact(
+            path=writer.path,
+            base_name=self.base_name(selected, job.request),
+            excluded=exclusions.excluded,
+        )
 
 
 class ClassificationDecisionTableExportDefinition(ExportJobDefinition):

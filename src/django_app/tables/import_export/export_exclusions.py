@@ -17,7 +17,8 @@ MAX_EXCLUDED_NAMES_PER_TYPE = 5
 @dataclass(frozen=True)
 class ExcludedEntity:
     entity_type: EntityType
-    entity_id: int
+    # None for an item the caller cannot view: its id is not told.
+    entity_id: int | None
     # Shown even for an item the caller cannot view, as a reference to it shows its name.
     # None when the name was not looked up, or the row is not of the organization.
     name: str | None = None
@@ -56,7 +57,9 @@ class ExcludedEntityRecorder:
         key = (entity_type, entity_id)
         if key not in self._excluded:
             self._excluded[key] = ExcludedEntity(
-                entity_type, entity_id, self._lookup_name(entity_type, entity_id)
+                entity_type,
+                entity_id if self._policy._may_view(entity_type, entity_id) else None,
+                self._lookup_name(entity_type, entity_id),
             )
         return False
 

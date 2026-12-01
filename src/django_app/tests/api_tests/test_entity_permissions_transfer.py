@@ -1,16 +1,23 @@
 """Export jobs, import replace and copy, checked on each item.
 
-The custom role "Support" may View, Create and Edit flows and View and Create agents,
-tools and knowledge sources by default, never Export. Of every exportable kind it sees
+The custom role "Support" may View, Create, Edit and Run flows and View and Create
+agents, tools and knowledge sources by default, never Export. Of every exportable kind it sees
 an item "A" without an own rule, an item "B" whose own rule adds Export, and an item
 "C" hidden by an own rule with no actions. It may View secrets and files.
 """
 
+import json
 import re
 from types import SimpleNamespace
 
 import pytest
-from agents.models import AgentDefinition, Surface, SurfacePythonTool
+from agents.models import (
+    AgentDefinition,
+    InlineSurface,
+    InlineSurfaceStorageItem,
+    Surface,
+    SurfacePythonTool,
+)
 
 from rbac.access.entity_permissions.registry import kind_for_model
 from rbac.models import OrganizationUser
@@ -27,9 +34,22 @@ from tables.models import (
     Session,
     TransferJob,
 )
-from tables.models.graph_models import PythonNode, TaskNode
+from tables.models.graph_models import (
+    KnowledgeNode,
+    PythonNode,
+    SubGraphNode,
+    TaskNode,
+    TelegramTriggerNode,
+)
 from tables.services.transfer_jobs import job_service
-from tests.entity_permission_fixtures import ITEM_FACTORIES, client_of, give_rule, make_python_tool, make_role
+from tests.entity_permission_fixtures import (
+    ITEM_FACTORIES,
+    client_of,
+    give_rule,
+    make_python_tool,
+    make_role,
+    store,
+)
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.transfer_job_helpers import run_job
@@ -64,7 +84,7 @@ def support_role(acme):
         acme,
         "Support",
         **{
-            ResourceType.FLOWS.value: int(READ | CREATE | UPDATE),
+            ResourceType.FLOWS.value: int(READ | CREATE | UPDATE | USE),
             ResourceType.AGENTS.value: int(READ | CREATE),
             ResourceType.TOOLS.value: int(READ | CREATE),
             ResourceType.KNOWLEDGE_SOURCES.value: int(READ | CREATE),
@@ -279,27 +299,34 @@ def test_import_replace_needs_edit_on_the_replaced_flow(support_client, support_
     assert flows.B.name == "Imported #2"
 
 
-def test_copy_needs_export_on_the_source(support_client, items):
-    flows = items["flow"]
+# Each copy endpoint: its URL, by the kind of item it copies.
+COPY_URLS = {
+    "flow": "/api/graphs/{id}/copy/",
+    "knowledge_source": "/api/source-collections/{id}/copy/",
+}
 
-    def copy(flow_id):
-        return support_client.post(f"/api/graphs/{flow_id}/copy/", {}, format="json")
 
-    view_only, hidden, missing, exportable = (
-        copy(flows.A.pk),
-        copy(flows.C.pk),
-        copy(MISSING_ID),
-        copy(flows.B.pk),
-    )
+@pytest.mark.parametrize("kind_code", COPY_URLS)
+def test_copy_needs_export_on_the_source(support_client, items, kind_code):
+    sources = items[kind_code]
+    model = type(sources.A)
+
+    def copy(item_id):
+        return support_client.post(COPY_URLS[kind_code].format(id=item_id), {}, format="json")
+
+    before = model.objects.count()
+    view_only, hidden, missing = copy(sources.A.pk), copy(sources.C.pk), copy(MISSING_ID)
+    assert model.objects.count() == before
+    exportable = copy(sources.B.pk)
 
     assert view_only.status_code == 403, view_only.content
     assert view_only.json()["denied_entities"] == [
-        {"entity_type": "flow", "id": flows.A.pk, "name": "flow A", "action": "export"}
+        {"entity_type": kind_code, "id": sources.A.pk, "name": f"{kind_code} A", "action": "export"}
     ]
     assert hidden.status_code == 404, hidden.content
     assert without_digits(hidden) == without_digits(missing)
     assert exportable.status_code == 201, exportable.content
-    assert Graph.objects.filter(name__startswith="flow B").count() == 2
+    assert model.objects.count() == before + 1
 
 
 def _flow_using_hidden_agent(items):
@@ -363,11 +390,12 @@ def test_copy_is_refused_naming_an_agent_the_copier_cannot_access(
     assert model.objects.count() == before
 
 
-def test_built_in_tool_is_exportable_by_a_role_with_rules(acme, items, support_role, django_user_model):
-    """A built-in tool takes no rule; a role exporting tools by default exports it."""
+def test_built_in_tool_is_exportable_by_a_role_with_rules(acme, items, django_user_model):
+    """A built-in tool takes no rule: whoever passes the tools export gate exports it,
+    here a role whose only Export on tools comes from a rule on another tool."""
     built_in = make_python_tool("Built-in search", built_in=True)
-    role = make_role(acme, "Tool exporter", **{ResourceType.TOOLS.value: int(READ | EXPORT)})
-    give_rule(role, items["python_tool"].C, 0)
+    role = make_role(acme, "Tool exporter", **{ResourceType.TOOLS.value: int(READ)})
+    give_rule(role, items["python_tool"].B, READ | EXPORT)
     user = django_user_model.objects.create_user(email="tools@example.com", password="x-Pass123!")
     OrganizationUser.objects.create(user=user, org=acme, role=role)
 
@@ -378,15 +406,20 @@ def test_built_in_tool_is_exportable_by_a_role_with_rules(acme, items, support_r
     assert finished.job.status == TransferJob.Status.COMPLETED, finished.job.error
 
 
-# ---- a version's code declaring secrets ----
+# ---- a version's secrets ----
 
-# The rule on the secret the version's code declares, whether the live flow's code
-# declares it too, and what the restore does: its status and whether the secret is linked.
+PAYROLL_CODE = 'def main():\n    return get_secret("Payroll key")\n'
+
+# The rule on the secret the version's code declares; whether the live flow's code still
+# declares it, and with the version's code or changed since; what the restore answers;
+# and whether the secret is linked afterwards.
 DECLARED_SECRETS = {
-    "usable": (READ | USE, False, 200, True),
-    "view only": (READ, False, 403, False),
-    "hidden": (0, False, 200, False),
-    "hidden, still declared by the flow": (0, True, 200, True),
+    "new, usable": (READ | USE, "no", 200, True),
+    "new, view only": (READ, "no", 403, False),
+    "new, hidden": (0, "no", 200, False),
+    "held under the same code, view only": (READ, "same code", 200, True),
+    "held under the same code, hidden": (0, "same code", 200, True),
+    "held under changed code, view only": (READ, "changed code", 403, True),
 }
 
 
@@ -394,20 +427,21 @@ DECLARED_SECRETS = {
 def test_restore_needs_use_on_each_secret_the_version_newly_declares(
     support_client, support_role, acme, items, case
 ):
+    """No Use on any secret: each newly declared secret, and each held one whose code the
+    restore changes, needs Use itself; held ones under unchanged code need nothing."""
     rule, held_now, status, linked = DECLARED_SECRETS[case]
     flow = items["flow"].B
-    # Use on some secret: code declaring any name needs it, the restore checks each one after.
-    give_rule(support_role, ITEM_FACTORIES["secret"](acme, "Orders key"), READ | USE)
     secret = ITEM_FACTORIES["secret"](acme, "Payroll key")
     give_rule(support_role, secret, rule)
-    code = PythonCode.objects.create(
-        code='def main():\n    return get_secret("Payroll key")\n', entrypoint="main"
-    )
+    code = PythonCode.objects.create(code=PAYROLL_CODE, entrypoint="main")
     code.secrets.set([secret])
-    PythonNode.objects.create(graph=flow, node_name="pay", python_code=code)
+    node = PythonNode.objects.create(graph=flow, node_name="pay", python_code=code)
     version = GraphVersioningService().save_version(graph=flow, name="declares the key")
-    if not held_now:
+    if held_now == "no":
         code.secrets.clear()
+    if held_now == "changed code":
+        code.code = PAYROLL_CODE + "# edited since\n"
+        code.save(update_fields=["code"])
     flow.refresh_from_db()
 
     response = support_client.post(
@@ -419,7 +453,12 @@ def test_restore_needs_use_on_each_secret_the_version_newly_declares(
     assert response.status_code == status, response.content
     restored_code = PythonNode.objects.get(graph=flow).python_code
     assert (secret.pk in restored_code.secrets.values_list("pk", flat=True)) is linked
-    if status == 200 and not linked:
+    if status == 403:
+        assert response.json()["denied_entities"] == [
+            {"entity_type": "secret", "id": secret.pk, "name": "Payroll key", "action": "use"}
+        ]
+        assert PythonNode.objects.get(graph=flow).pk == node.pk
+    elif not linked:
         # Out of sight, the secret comes back as a deleted one does.
         assert [warning["reason"] for warning in response.json()["warnings"]] == [
             'Secret "Payroll key" was declared when this version was saved, but it no '
@@ -427,6 +466,177 @@ def test_restore_needs_use_on_each_secret_the_version_newly_declares(
         ]
 
 
+# The rule on a Telegram trigger's bot token, whether the live flow still holds the
+# trigger, and what the restore answers.
+BOT_TOKENS = {
+    "new, usable": (READ | USE, False, 200),
+    "new, view only": (READ, False, 403),
+    "held, view only": (READ, True, 200),
+}
+
+
+@pytest.mark.parametrize("case", BOT_TOKENS)
+def test_restore_needs_use_on_a_bot_token_the_flow_does_not_hold(
+    support_client, support_role, acme, items, case
+):
+    rule, held_now, status = BOT_TOKENS[case]
+    flow = items["flow"].B
+    token = ITEM_FACTORIES["secret"](acme, "Bot key")
+    give_rule(support_role, token, rule)
+    trigger = TelegramTriggerNode.objects.create(
+        graph=flow, node_name="bot", telegram_bot_api_key_secret=token
+    )
+    version = GraphVersioningService().save_version(graph=flow, name="with the bot")
+    if not held_now:
+        trigger.delete()
+    flow.refresh_from_db()
+
+    response = support_client.post(
+        f"/api/graph-versions/{version.id}/restore/",
+        {"save_version": flow.save_version},
+        format="json",
+    )
+
+    assert response.status_code == status, response.content
+    held = TelegramTriggerNode.objects.filter(graph=flow, telegram_bot_api_key_secret=token)
+    if status == 403:
+        assert response.json()["denied_entities"] == [
+            {"entity_type": "secret", "id": token.pk, "name": "Bot key", "action": "use"}
+        ]
+        assert not held.exists()
+    else:
+        assert held.count() == 1
+
+
+# ---- what a flow copy references ----
+
+
+def _referencing(flow, acme, support_role, reference, rule=0):
+    """Make `flow` reference one item of the kind `reference` names, with `rule` on it; return it."""
+    if reference == "subflow":
+        target = Graph.objects.create(name="Payroll run", org=acme)
+        SubGraphNode.objects.create(graph=flow, node_name="sub", subgraph=target)
+    elif reference == "knowledge source":
+        target = ITEM_FACTORIES["knowledge_source"](acme, "Payroll docs")
+        KnowledgeNode.objects.create(graph=flow, node_name="docs", source_collection=target)
+    elif reference == "bot token":
+        target = ITEM_FACTORIES["secret"](acme, "Bot key")
+        TelegramTriggerNode.objects.create(
+            graph=flow, node_name="bot", telegram_bot_api_key_secret=target
+        )
+    elif reference == "file of a tool set":
+        [target] = store(acme, "payroll/salaries.csv")
+        node = TaskNode.objects.create(graph=flow, node_name="files")
+        InlineSurfaceStorageItem.objects.create(
+            inline_surface=InlineSurface.objects.create(task_node=node), storage_file=target
+        )
+    else:  # a secret the code declares
+        target = ITEM_FACTORIES["secret"](acme, "Payroll key")
+        code = PythonCode.objects.create(code=PAYROLL_CODE, entrypoint="main")
+        code.secrets.set([target])
+        PythonNode.objects.create(graph=flow, node_name="pay", python_code=code)
+    give_rule(support_role, target, rule)
+    return target
+
+
+@pytest.mark.parametrize(
+    ("reference", "noun"),
+    [
+        ("subflow", "flow"),
+        ("knowledge source", "knowledge source"),
+        ("bot token", "secret"),
+        ("file of a tool set", "file"),
+        ("secret the code declares", "secret"),
+    ],
+)
+def test_flow_copy_is_refused_for_each_reference_it_would_carry(
+    support_client, support_role, acme, items, reference, noun
+):
+    flow = items["flow"].B
+    target = _referencing(flow, acme, support_role, reference)
+    name = getattr(target, "collection_name", None) or target.name
+    flows_before = Graph.objects.count()
+
+    response = support_client.post(f"/api/graphs/{flow.pk}/copy/", {}, format="json")
+
+    assert response.status_code == 403, response.content
+    assert response.json()["message"] == (
+        f'Can\'t copy: this flow uses the {noun} "{name}", which you can\'t access.'
+    )
+    assert {(entry["id"], entry["name"]) for entry in response.json()["denied_entities"]} == {
+        (None, name)
+    }
+    assert Graph.objects.count() == flows_before
+
+
+def test_flow_copy_names_a_declared_secret_in_view_without_use(
+    support_client, support_role, acme, items
+):
+    flow = items["flow"].B
+    secret = _referencing(flow, acme, support_role, "secret the code declares", rule=READ)
+
+    response = support_client.post(f"/api/graphs/{flow.pk}/copy/", {}, format="json")
+
+    assert response.status_code == 403, response.content
+    assert response.json()["denied_entities"] == [
+        {"entity_type": "secret", "id": secret.pk, "name": "Payroll key", "action": "use"}
+    ]
+
+
+# ---- sessions ----
+
+
+def test_session_export_leaves_out_sub_sessions_of_flows_not_exportable(support_client, items):
+    """A sub-session follows its own flow: one of a flow the creator may not export is
+    left out, named by its flow; a hidden flow's id is not told."""
+    flows = items["flow"]
+    parent = Session.objects.create(graph=flows.B, status=Session.SessionStatus.END)
+    exported_child = Session.objects.create(
+        graph=flows.B, status=Session.SessionStatus.END, parent_session=parent
+    )
+    for flow in (flows.A, flows.C):
+        Session.objects.create(graph=flow, status=Session.SessionStatus.END, parent_session=parent)
+
+    finished = run_job(start_export(support_client, "sessions", parent.pk).json()["job_id"])
+
+    assert finished.job.status == TransferJob.Status.COMPLETED, finished.job.error
+    exported = json.loads(finished.members["sessions.json"])[EntityType.SESSION]
+    assert sorted(entry["session"]["id"] for entry in exported) == sorted(
+        [parent.pk, exported_child.pk]
+    )
+    excluded = finished.job.result["excluded"]
+    assert len(excluded) == 2
+    assert {(entry["entity_id"], entry["name"]) for entry in excluded} == {
+        (flows.A.pk, "flow A"),
+        (None, "flow C"),
+    }
+
+
+def test_exporting_all_sessions_takes_only_flows_the_caller_may_export(support_client, items):
+    flows = items["flow"]
+    sessions = {
+        letter: Session.objects.create(
+            graph=getattr(flows, letter), status=Session.SessionStatus.END
+        )
+        for letter in "ABC"
+    }
+
+    def export_all(**filters):
+        return support_client.post("/api/sessions/export-jobs/", filters, format="json")
+
+    every_session = export_all()
+    of_a_view_only_flow = export_all(graph_id=flows.A.pk)
+    of_a_hidden_flow = export_all(graph_id=flows.C.pk)
+    of_a_missing_flow = export_all(graph_id=MISSING_ID)
+
+    assert every_session.status_code == 202, every_session.content
+    assert TransferJob.objects.get().request["ids"] == [sessions["B"].pk]
+    assert of_a_view_only_flow.status_code == 403, of_a_view_only_flow.content
+    assert of_a_view_only_flow.json()["denied_entities"] == [
+        {"entity_type": "flow", "id": flows.A.pk, "name": "flow A", "action": "export"}
+    ]
+    assert of_a_hidden_flow.status_code == 404, of_a_hidden_flow.content
+    assert without_digits(of_a_hidden_flow) == without_digits(of_a_missing_flow)
 def test_node_export_reaches_only_nodes_of_its_own_flow(support_client, items):
     """Nodes follow their flow: one of a hidden flow, named under an exportable one, is not found."""
     flows = items["flow"]

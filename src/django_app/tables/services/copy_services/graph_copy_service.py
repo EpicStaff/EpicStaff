@@ -1,4 +1,6 @@
 from django.db import transaction
+from rbac.access.entity_permissions.reference_guard import EntityReferenceGuard
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.authorship import record_last_edits, resolve_author
 from tables.models import Graph, Label
 from tables.models.base_models import NumberedNode
@@ -18,9 +20,12 @@ class GraphCopyService(BaseCopyService):
     nodes are numbered 1..K in the source's number order. The acting user is recorded as
     the last editor of the new graph and of every new node.
 
-    Runs in one transaction: a node whose code declares a secret the user may not use
-    (`copy_python_code`) refuses the whole copy, and nothing of it is left. The copy
-    endpoint refuses such a flow before writing anything (`GraphViewSet.check_copy_allowed`).
+    The copy references what the source does, each reference anew: its subflows,
+    agents, tools, knowledge sources, files and secrets (`GraphStrategy._entity_references`).
+    One the acting user may not reference refuses the whole copy before anything is
+    written, naming it; a reference is never carried over unchecked, nor dropped. Runs in
+    one transaction: a node whose code declares a secret a plugin's service account may
+    not reference (`copy_python_code`) refuses the copy too, and nothing of it is left.
     """
 
     @transaction.atomic
@@ -33,6 +38,11 @@ class GraphCopyService(BaseCopyService):
     ) -> Graph:
         target_org_id = org_id if org_id is not None else graph.org_id
         base_name = name if name else graph.name
+        # A copy without an acting user is internal and checks nothing.
+        if user is not None:
+            EntityReferenceGuard(
+                EntityPermissionResolver.for_user(user, target_org_id)
+            )._assert_may_copy("flow", _references_of(graph))
         # One actor for every node, so secrets:USE is resolved once per copy.
         actor = SecretActor.for_user(user, target_org_id)
 
@@ -133,3 +143,12 @@ class GraphCopyService(BaseCopyService):
                 if group.next_node_id and group.next_node_id in node_id_map:
                     group.next_node_id = node_id_map[group.next_node_id]
                     group.save(update_fields=["next_node_id"])
+
+
+def _references_of(graph: Graph) -> dict[str, set[int]]:
+    """The items with own rules `graph` references, by kind code (`GraphStrategy._entity_references`)."""
+    # NOTE: imported here: the import/export strategies reach this module through the
+    # copy services package, so importing them at the top would be circular.
+    from tables.import_export.strategies.graph import GraphStrategy
+
+    return GraphStrategy()._entity_references(graph)

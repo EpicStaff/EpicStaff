@@ -40,8 +40,9 @@ class EntityReferenceGuard:
     ) -> None:
         """Require the reference actions on every newly referenced item, all or nothing.
 
-        One query per kind that has a new reference. An id that names no item of the
-        organization is left to the write, which cannot link to it.
+        One query per kind that has a new reference. An item in the recycle bin is asked
+        like any other. An id that names no item of the organization is left to the
+        write, which cannot link to it.
 
         Args:
             references: Ids the write will reference, by kind code.
@@ -86,8 +87,10 @@ class EntityReferenceGuard:
             if not new_ids:
                 continue
             needed = int(Permission.READ | kind.reference_action)
+            # Items in the recycle bin too: a reference to one stays until it is purged,
+            # and works again once it is restored.
             rows = (
-                self._resolver.with_actions(kind)
+                self._resolver.with_actions(kind, kind.model._base_manager.all())
                 .filter(pk__in=new_ids)
                 .order_by("pk")
                 .values_list("pk", kind.name_field, _MASK_ANNOTATION)

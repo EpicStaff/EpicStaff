@@ -27,7 +27,6 @@ from drf_spectacular.utils import (
 from rbac.access.action_map import DEFAULT_ACTION_MAP, FLOW_CONTENT_ACTION_MAP
 from rbac.access.asserts import assert_org_permission
 from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION
-from rbac.access.entity_permissions.reference_guard import EntityReferenceGuard
 from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.gates import (
     DenyPersonalAndSystemApiKeys,
@@ -284,7 +283,6 @@ from tables.services.redis_service import RedisService
 from tables.services.run_admission import RunKind, RunSubject, assert_run_admitted
 from tables.services.secrets import secret_resolver, secret_usage_service
 from tables.services.secrets.secret_code_inspector import (
-    SecretCodeInspector,
     secret_code_access,
 )
 from tables.services.secrets.secret_use_checks import (
@@ -815,16 +813,8 @@ class GraphViewSet(
         # Copied trigger nodes are live at once (they share the source's webhook trigger).
         if TriggerNodeInspector.has_any_in_graph(instance):
             trigger_node_access.assert_user_may_recreate(request.user, instance.org_id)
-        # Copied code is the caller's own, and reads the secrets it declares.
-        declared = SecretCodeInspector.declared_in_graph(instance)
-        if declared:
-            secret_code_access.assert_user_may_recreate(request.user, instance.org_id, declared)
-        # The copy references what the source does, each reference anew: one to an item
-        # the caller may not reference is never carried over, and never silently dropped.
-        EntityReferenceGuard(self.get_entity_permission_resolver())._assert_may_copy(
-            self.entity_permission_kind,
-            entity_registry.get_strategy(EntityType.GRAPH)._entity_references(instance),
-        )
+        # What the copy references, its code's secrets among them, is checked by
+        # `GraphCopyService.copy` before it writes anything.
 
     @extend_schema(
         request=GraphNodesPartialExportSerializer,

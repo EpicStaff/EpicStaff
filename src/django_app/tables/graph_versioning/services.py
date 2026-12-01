@@ -1,5 +1,6 @@
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import TypedDict
 
 from django.db import transaction
@@ -8,7 +9,6 @@ from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.authorship import record_last_edit
 
-from tables.exceptions import CodeWithSecretsRequiresSecretsUsePermissionError
 from tables.graph_versioning.manager import GraphVersioningManager
 from tables.import_export.constants import IMPORT_VERSION
 from tables.import_export.id_mapper import IDMapper
@@ -17,9 +17,12 @@ from tables.models import (
     Graph,
     GraphVersion,
     Label,
+    PythonCode,
 )
+from tables.services.secrets.python_code_sites import GRAPH_PYTHON_CODE_SITES
 from tables.services.secrets.secret_code_inspector import SecretCodeInspector
-from tables.services.secrets.secret_use_service import SecretActor, secret_use_service
+from tables.services.secrets.secret_use_checks import _changed_code_field
+from tables.services.secrets.secret_use_service import SecretActor
 from tables.services.storage_grants.actor import GrantActor
 from tables.services.storage_grants.flow_checks import (
     actions_granted_in_flows,
@@ -94,15 +97,21 @@ class _VersionReferences:
     same warning. One in view still needs the kind's reference action (a subflow: Run).
 
     The secrets the version's code declares, and the bot tokens of its Telegram
-    triggers, are linked again by name. One the flow holds now comes back as it is; one
-    out of the user's sight comes back as a gone one does: not linked, with the same
-    warning. A secret in view that the code newly declares needs Use.
+    triggers, are linked again by name, each asked on its own as an edit of the flow
+    would ask it:
+
+    - one the flow holds now needs nothing, unless the restore changes the code that
+      declares it: then it needs Use, as changing that code by an edit would;
+    - one the flow does not hold is a new reference: it needs Use when the user can
+      view it, and is linked to nothing, with a deleted one's warning, when not.
 
     Args:
         already_referenced: The live flow's dependencies, by `EntityType` value; empty
             for a new flow.
         already_linked_secret_ids: The secrets the live flow's code declares and its
             Telegram triggers hold; empty for a new flow.
+        live_code: The live flow's code, by the node's uuid and the code field holding
+            it; empty for a new flow.
     """
 
     def __init__(
@@ -111,6 +120,7 @@ class _VersionReferences:
         org_id: int,
         already_referenced: Mapping[str, Iterable[int]],
         already_linked_secret_ids: Iterable[int] = (),
+        live_code: Mapping[tuple[str, str], PythonCode] = MappingProxyType({}),
     ):
         self._resolver = EntityPermissionResolver.for_user(user, org_id)
         self._org_id = org_id
@@ -119,6 +129,7 @@ class _VersionReferences:
             for type_value in _DEPENDENCY_KINDS
         }
         self._already_linked_secret_ids = frozenset(already_linked_secret_ids)
+        self._live_code = live_code
         # One read of the organization's secrets serves every secret check of the write.
         self._secret_actor = SecretActor.for_user(user, org_id)
 
@@ -159,43 +170,72 @@ class _VersionReferences:
             return True
         return not self._secret_actor.permissions.not_viewable([secret.pk])
 
-    def _assert_may_use_declared_secrets(self, declarations: dict | None) -> None:
-        """Require Use for the secrets the version's code declares.
+    def _assert_may_reference_secrets(
+        self, declarations: dict | None, restored_nodes: list[dict]
+    ) -> None:
+        """Require Use on each secret the restored nodes reference anew, or under new code.
 
-        Code that declares any name needs Use on some secret, whether the name resolves
-        today or not: a secret purged since can be recreated under its name, and the
-        restored code reads it again. A secret out of the user's sight is answered the
-        same way, and is then linked to nothing (`_may_link_secret`). On top of that,
-        each secret in view the code newly declares needs Use itself; one the flow's code
-        declares now needs nothing more.
+        Only declarations of nodes that are restored count. One query for the secrets
+        the names resolve to, one for the user's actions on those to check.
+
+        Args:
+            declarations: The version's `secret_declarations`.
+            restored_nodes: The snapshot's nodes the restore writes.
 
         Raises:
-            CodeWithSecretsRequiresSecretsUsePermissionError: The user lacks Use on every
-                secret, or on one the code newly declares.
+            EntityPermissionDeniedError: Names every secret refused; one out of the
+                user's sight (held by the flow, under code the restore changes)
+                without its id.
         """
-        recorded = (declarations or {}).get("nodes") or {}
-        names = sorted(
-            {
-                name
-                for names_by_code_field in recorded.values()
-                for names in names_by_code_field.values()
-                for name in names
-            }
-        )
+        declarations = declarations or {}
+        nodes_by_id = {node["id"]: node for node in restored_nodes}
+        declared_by_code = [
+            (nodes_by_id[int(node_id)], code_field, names)
+            for node_id, names_by_code_field in (declarations.get("nodes") or {}).items()
+            if int(node_id) in nodes_by_id
+            for code_field, names in names_by_code_field.items()
+        ]
+        bot_token_names = [
+            name
+            for node_id, name in (declarations.get("telegram") or {}).items()
+            if int(node_id) in nodes_by_id
+        ]
+        names = {name for _, _, names in declared_by_code for name in names}
+        names |= set(bot_token_names)
         if not names:
             return
-        if not secret_use_service.may_use(self._secret_actor):
-            raise CodeWithSecretsRequiresSecretsUsePermissionError()
-        resolved, _ = GraphVersioningManager._resolve_names(names=names, org_id=self._org_id)
-        newly_declared = [
-            secret.pk
-            for secret in resolved
-            if secret.pk not in self._already_linked_secret_ids and self._may_link_secret(secret)
-        ]
-        # Use alone: a secret a plugin's service account may not reference is dropped by
-        # the restore with a warning (`restore_secret_declarations`), not refused here.
-        if newly_declared and not secret_use_service.may_use(self._secret_actor, newly_declared):
-            raise CodeWithSecretsRequiresSecretsUsePermissionError()
+        resolved, _ = GraphVersioningManager._resolve_names(
+            names=sorted(names), org_id=self._org_id
+        )
+        secrets_by_name = {secret.name: secret for secret in resolved}
+        uses = [
+            (secrets_by_name[name], self._code_changes(node, code_field))
+            for node, code_field, names in declared_by_code
+            for name in names
+            if name in secrets_by_name
+        ] + [(secrets_by_name[name], False) for name in bot_token_names if name in secrets_by_name]
+        EntityReferenceGuard(self._resolver).assert_may_reference(
+            {
+                "secret": {
+                    secret.pk
+                    for secret, code_changes in uses
+                    if self._needs_use(secret, code_changes=code_changes)
+                }
+            }
+        )
+
+    def _needs_use(self, secret, *, code_changes: bool) -> bool:
+        """Whether linking `secret` again asks Use: anew in sight, or held under changed code."""
+        if secret.pk in self._already_linked_secret_ids:
+            return code_changes
+        return self._may_link_secret(secret)
+
+    def _code_changes(self, node: dict, code_field: str) -> bool:
+        """Whether restoring `node` puts other code into `code_field` than the live flow runs there."""
+        live = self._live_code.get((str(node.get("uuid")), code_field))
+        if live is None:
+            return True
+        return _changed_code_field(live, node.get(code_field) or {}) is not None
 
     def assert_may_reference(self, available: Mapping[str, Iterable[int]]) -> None:
         """Refuse the write when a new dependency in view lacks its kind's reference action.
@@ -257,8 +297,9 @@ class GraphVersioningService:
         prepared = self._prepare(version, references)
         if references is not None:
             references.assert_may_reference(prepared.available_dependencies)
-            references._assert_may_use_declared_secrets(
-                prepared.converted_snapshot.get("secret_declarations")
+            references._assert_may_reference_secrets(
+                prepared.converted_snapshot.get("secret_declarations"),
+                prepared.filtered_snapshot["nodes"],
             )
         warnings = list(prepared.filter_warnings)
         warnings.extend(
@@ -421,8 +462,9 @@ class GraphVersioningService:
         prepared = self._prepare(version, references)
         if references is not None:
             references.assert_may_reference(prepared.available_dependencies)
-            references._assert_may_use_declared_secrets(
-                prepared.converted_snapshot.get("secret_declarations")
+            references._assert_may_reference_secrets(
+                prepared.converted_snapshot.get("secret_declarations"),
+                prepared.filtered_snapshot["nodes"],
             )
         # Restoring replaces every node, and the grants of the version are capped to what the
         # user may hand out (`apply_snapshot_to_graph`), so a version from before grants, whose
@@ -502,12 +544,19 @@ class GraphVersioningService:
         held_bot_tokens = into.telegram_trigger_node_list.exclude(
             telegram_bot_api_key_secret=None
         ).values_list("telegram_bot_api_key_secret_id", flat=True)
+        live_code = {
+            (str(row.uuid), site.code_field): getattr(row, site.code_field)
+            for site in GRAPH_PYTHON_CODE_SITES
+            for row in site.model.objects.filter(graph=into).select_related(site.code_field)
+            if getattr(row, site.code_field) is not None
+        }
         return _VersionReferences(
             user,
             source_graph.org_id,
             self._manager.collect_dependencies(into),
             already_linked_secret_ids=SecretCodeInspector.declared_in_graph(into)
             | set(held_bot_tokens),
+            live_code=live_code,
         )
 
     def _prepare(

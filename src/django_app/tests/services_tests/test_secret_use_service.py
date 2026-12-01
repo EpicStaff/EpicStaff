@@ -291,8 +291,6 @@ def test_an_actor_reads_its_secrets_once_however_many_writes_it_checks(
         assert service.may_use(actor, [secrets.usable]) is True
         assert service.may_use(actor, [secrets.usable, secrets.view_only]) is False
         assert service.may_use(actor, [secrets.hidden]) is False
-        # Without secrets it is the resource-type gate: Use on some secret.
-        assert service.may_use(actor) is True
 
 
 @pytest.mark.django_db
@@ -303,7 +301,7 @@ def test_no_actor_is_denied_when_a_write_uses_a_secret(secrets):
         )
 
     assert refusal.value.field_errors() == {"api_key_secret_id": [_DENIED]}
-    assert service.may_use(None) is False
+    assert service.may_use(None, [secrets.usable]) is False
 
 
 @pytest.mark.django_db
@@ -316,7 +314,6 @@ def test_an_actor_without_permissions_in_the_organization_cannot_use(
     )
     outsider = SecretActor(user=user, org_id=default_org.id if in_the_organization else None)
 
-    assert service.may_use(outsider) is False
     assert service.may_use(outsider, [secrets.usable]) is False
     with pytest.raises(SecretUseDeniedError) as refusal:
         service.check_references(

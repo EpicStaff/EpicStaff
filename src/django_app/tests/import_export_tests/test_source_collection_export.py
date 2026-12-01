@@ -319,7 +319,8 @@ def test_collection_travels_only_with_knowledge_export_permission(bits, allowed)
     policy = ExportAccessPolicy(
         EffectivePermissions(
             is_superadmin=False, role=None, by_resource={ResourceType.KNOWLEDGE_SOURCES: bits}
-        )
+        ),
+        org_id=None,
     )
 
-    assert policy.allows(EntityType.SOURCE_COLLECTION) is allowed
+    assert policy.allows(EntityType.SOURCE_COLLECTION, 1) is allowed

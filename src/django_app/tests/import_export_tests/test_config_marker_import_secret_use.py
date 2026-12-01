@@ -3,6 +3,7 @@
 back everything it had already created; a config reused as-is needs no USE."""
 
 import pytest
+from agents.models import AgentDefinition
 from django.urls import reverse
 from rest_framework.test import APIClient
 
@@ -34,7 +35,8 @@ CRUD = Permission.CREATE | Permission.READ | Permission.UPDATE | Permission.DELE
 
 @pytest.fixture
 def importer_without_use(custom_role_user, default_org):
-    """Can create flows and LLM configs and read secrets, but not use them."""
+    """Can create flows and LLM configs and read secrets, but not use them. Views the
+    agents, tools and surfaces a file reuses, without creating any."""
     user = custom_role_user(
         default_org,
         "marker-importer@example.com",
@@ -42,6 +44,9 @@ def importer_without_use(custom_role_user, default_org):
             ResourceType.FLOWS: CRUD,
             ResourceType.LLM_CONFIGS: CRUD,
             ResourceType.SECRETS: Permission.READ,
+            ResourceType.AGENTS: Permission.READ,
+            ResourceType.TOOLS: Permission.READ,
+            ResourceType.SURFACES: Permission.READ,
         },
     )
     client = APIClient()
@@ -122,6 +127,7 @@ class TestGraphImportEndpoint:
         )
         graphs_before = Graph.objects.count()
         configs_before = LLMConfig.objects.count()
+        agents_before = AgentDefinition.objects.count()
 
         response = importer_without_use.post(
             reverse("graphs-import-entity"),
@@ -132,6 +138,7 @@ class TestGraphImportEndpoint:
         assert response.status_code == 200, response.json()
         assert Graph.objects.count() == graphs_before + 1
         assert LLMConfig.objects.count() == configs_before
+        assert AgentDefinition.objects.count() == agents_before
 
 
 @pytest.mark.django_db

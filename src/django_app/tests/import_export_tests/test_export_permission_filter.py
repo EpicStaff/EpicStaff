@@ -374,7 +374,8 @@ class TestExportAccessPolicy:
     @staticmethod
     def _policy(**bits_by_resource: int) -> ExportAccessPolicy:
         return ExportAccessPolicy(
-            EffectivePermissions(is_superadmin=False, role=None, by_resource=bits_by_resource)
+            EffectivePermissions(is_superadmin=False, role=None, by_resource=bits_by_resource),
+            org_id=None,
         )
 
     @pytest.mark.parametrize(
@@ -607,7 +608,8 @@ class TestRoundTrip:
         # Flow endpoints already require flows EXPORT, so a missing flows EXPORT bit
         # is only reachable at the service level.
         policy = ExportAccessPolicy(
-            EffectivePermissions(is_superadmin=False, role=None, by_resource={})
+            EffectivePermissions(is_superadmin=False, role=None, by_resource={}),
+            org_id=acme.id,
         )
         result = ExportService(entity_registry).export_entities(
             EntityType.GRAPH, [graph.id], org_id=acme.id, policy=policy
