@@ -102,7 +102,7 @@ function guidance(host: HTMLElement): HTMLTextAreaElement | null {
 }
 
 function nameInput(host: HTMLElement): HTMLInputElement {
-    return host.querySelector<HTMLInputElement>('input#collection-name')!;
+    return host.querySelector<HTMLInputElement>('input#col-name')!;
 }
 
 function type(
@@ -429,7 +429,7 @@ describe('CollectionBasicsComponent guidance for agents autosave', () => {
         const { host } = render(VIEWER);
 
         expect(guidance(host)).toBeNull();
-        expect(host.querySelector('input#collection-name')).toBeNull();
+        expect(host.querySelector('input#col-name')).toBeNull();
         expect(host.querySelector('.basics__readonly--guidance')?.textContent?.trim()).toBe('Release notes');
     });
 
