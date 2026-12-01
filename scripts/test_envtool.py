@@ -411,6 +411,7 @@ class ProductionValuesTest(unittest.TestCase):
         for name in (
             "DJANGO_FRONTEND_BASE_URL",
             "CHAT_PUBLIC_BASE_URL",
+            "WEBHOOK_PUBLIC_BASE_URL",
             "DJANGO_CORS_ALLOWED_ORIGINS",
         ):
             self.assertEqual(values[name], "https://host.example.com:8443", name)

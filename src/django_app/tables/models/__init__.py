@@ -138,8 +138,7 @@ from .tool_filter_preset_models import ToolFilterPreset
 from .transfer_job_models import TransferJob
 from .user import User, UserTourProgress
 from .webhook_models import (
-    LOCAL_ONLY_PROVIDERS,
-    LocalhostWebhookConfig,
+    DirectWebhookConfig,
     NgrokWebhookConfig,
     ProviderType,
     RealtimeChannel,
@@ -151,7 +150,6 @@ from .webhook_models import (
 )
 
 __all__ = [
-    "LOCAL_ONLY_PROVIDERS",
     "AbstractDefaultFillableModel",
     "ActiveManager",
     "Agent",
@@ -187,6 +185,7 @@ __all__ = [
     "DefaultBaseModel",
     "DefaultCrewConfig",
     "DefaultRealtimeAgentConfig",
+    "DirectWebhookConfig",
     "DocumentContent",
     "DocumentMetadata",
     "Edge",
@@ -215,7 +214,6 @@ __all__ = [
     "KeyValueTableEntry",
     "KnowledgeNode",
     "Label",
-    "LocalhostWebhookConfig",
     "McpTool",
     "McpToolFavorite",
     "MessageType",

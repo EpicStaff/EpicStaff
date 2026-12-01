@@ -2,7 +2,7 @@ import re
 
 from tables.import_export.enums import EntityType, NodeType
 
-IMPORT_VERSION = 6
+IMPORT_VERSION = 7
 # The first version an export can be a zip archive; an import job takes nothing older.
 ARCHIVE_IMPORT_VERSION = 6
 

@@ -85,17 +85,19 @@
         />
 
         <div class="dialog__section-divider">
-            <span class="dialog__section-label">Webhook Tunnel</span>
+            <span class="dialog__section-label">Incoming Webhook</span>
         </div>
 
         <app-webhook-trigger-field
             formControlName="webhook_trigger"
             [pathRequired]="false"
-            [allowedProviders]="['ngrok']"
             [showAuth]="false"
             [existingAuthKindFilter]="'twilio'"
             (triggerResolved)="onTriggerResolved($event)"
         ></app-webhook-trigger-field>
+        @if (offlineTriggerNote(); as note) {
+            <app-hint-message>{{ note }}</app-hint-message>
+        }
     </form>
 
     <div class="dialog__actions">
