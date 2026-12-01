@@ -725,9 +725,10 @@ services:
 
       WEBHOOK_LOG_LEVEL: ${WEBHOOK_LOG_LEVEL:?}
       WEBHOOK_EMPTY_JSON_PATHS: ${WEBHOOK_EMPTY_JSON_PATHS:?}
-      # The only peer whose X-Real-IP names a webhook's sender: nginx, by its name on
-      # webhook-network (webhook-proxy), where nginx's requests to the service come from.
-      WEBHOOK_TRUSTED_PROXY_HOST: ${WEBHOOK_TRUSTED_PROXY_HOST:?}
+      # Not from .env: the only peer whose X-Real-IP names a webhook's sender is nginx, by
+      # webhook-proxy, its alias on webhook-network alone (defined in epicstaff-nginx below),
+      # where nginx's requests to the service come from.
+      WEBHOOK_TRUSTED_PROXY_HOST: webhook-proxy
       DJANGO_CORS_ALLOWED_ORIGINS: ${DJANGO_CORS_ALLOWED_ORIGINS:?}
     depends_on:
       redis:
@@ -775,8 +776,9 @@ services:
       REALTIME_HOST: ${REALTIME_HOST:?}
       REALTIME_PORT: ${REALTIME_PORT:?}
       # Not ${WEBHOOK_HOST}: the webhook service's name on webhook-network alone, so nginx always
-      # reaches it from its own address there, the one WEBHOOK_TRUSTED_PROXY_HOST (webhook-proxy)
-      # names. Its service name is on backend-network too, and Docker may answer with either.
+      # reaches it from its own address there, the one the webhook service's
+      # WEBHOOK_TRUSTED_PROXY_HOST (webhook-proxy) names. Its service name is on backend-network
+      # too, and Docker may answer with either.
       WEBHOOK_HOST: webhook-upstream
       WEBHOOK_PORT: ${WEBHOOK_PORT:?}
       AUDITOR_HOST: ${AUDITOR_HOST:?}

@@ -297,6 +297,11 @@ stops resolving), `list` triggers refuse every request; `any` triggers are unaff
 lookup that takes longer than 2 seconds counts as failed, so slow DNS cannot hold `list`
 requests waiting on it longer than that.
 
+`WEBHOOK_TRUSTED_PROXY_HOST` is not a `.env` setting: `src/docker-compose.yaml` passes the
+webhook service `webhook-proxy`, nginx's alias on `webhook-network` defined in the same file.
+A deployment that does not use this compose file must set it for the webhook service to its
+own proxy's host name; the service does not start without it.
+
 **Limits -- what the check can and cannot tell.**
 
 - The check uses the address nginx reports. Behind a load balancer or reverse proxy it is

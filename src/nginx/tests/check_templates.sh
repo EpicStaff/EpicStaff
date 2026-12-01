@@ -76,8 +76,8 @@
 #     the plugins network, and never a caller's own X-Real-IP;
 #   - webhook-network: in src/docker-compose.yaml, internal and joined by nginx and the webhook
 #     service only, nginx's name there (webhook-proxy) on no other network and the one the webhook
-#     service's NGROK_TARGET_HOST default, WEBHOOK_TRUSTED_PROXY_HOST default (src/env.yaml) and
-#     18-check-trusted-proxies.envsh use, the webhook service's name there the one nginx proxies
+#     service's NGROK_TARGET_HOST default, its WEBHOOK_TRUSTED_PROXY_HOST (src/docker-compose.yaml)
+#     and 18-check-trusted-proxies.envsh use, the webhook service's name there the one nginx proxies
 #     to; live, the tunnel listener listens on nginx's address there alone, so a caller on another
 #     network cannot reach it, and without the name it trusts nobody and says so at start-up; and
 #     nginx's requests to the webhook service come from that address, the one the name resolves to.
@@ -103,7 +103,7 @@ if [ -z "$tunnel_port" ]; then
   exit 2
 fi
 # nginx's name on webhook-network, the host of that default target (NGROK_TARGET_HOST). The checks
-# below hold src/docker-compose.yaml, src/env.yaml and 18-check-trusted-proxies.envsh to it.
+# below hold src/docker-compose.yaml and 18-check-trusted-proxies.envsh to it.
 tunnel_alias=$(sed -n 's/^.*env\.str("NGROK_TARGET_HOST", "\([^"]*\)").*$/\1/p' "$webhook_settings")
 if [ -z "$tunnel_alias" ]; then
   echo "ERROR: no NGROK_TARGET_HOST default found in $webhook_settings" >&2
@@ -1043,8 +1043,9 @@ fi
 
 # webhook-network, as `docker compose config` prints it: "internal <network>" for an internal
 # network, "member <network> <service>" for each network of each service, "alias <network>
-# <service> <name>" for each of its names there, and "webhook-host <service> <value>" for a
-# service's WEBHOOK_HOST. The tunnel listener trusts the X-Forwarded-For of this network alone, so
+# <service> <name>" for each of its names there, "webhook-host <service> <value>" for a service's
+# WEBHOOK_HOST and "trusted-proxy-host <service> <value>" for its WEBHOOK_TRUSTED_PROXY_HOST.
+# The tunnel listener trusts the X-Forwarded-For of this network alone, so
 # anything on it can name any webhook sender: nginx and the webhook service (the ngrok agent) only,
 # and no way out. nginx's name there must be on no other network, or Docker may answer it with
 # another of nginx's addresses: the ngrok agent would reach a listener that is not there, and the
@@ -1065,6 +1066,7 @@ part == "services" && section == "networks:" && /^      [^ ]/ {
 }
 part == "services" && section == "networks:" && /^          - / { print "alias " network " " service " " $2 }
 part == "services" && section == "environment:" && $1 == "WEBHOOK_HOST:" { print "webhook-host " service " " $2 }
+part == "services" && section == "environment:" && $1 == "WEBHOOK_TRUSTED_PROXY_HOST:" { print "trusted-proxy-host " service " " $2 }
 AWK
 docker compose -f "$compose_file" --env-file /dev/null --profile '*' config --no-interpolate 2> "$work_dir/compose-err" \
   | awk "$compose_networks_program" > "$work_dir/compose-networks"
@@ -1092,14 +1094,12 @@ if [ -n "$webhook_upstream_alias" ] && [ "$webhook_upstream_holders" = "webhook-
 else
   fail "src/docker-compose.yaml: epicstaff-nginx's WEBHOOK_HOST [$nginx_webhook_host] must be the webhook service's one name on webhook-network [$webhook_upstream_alias], held by [$webhook_upstream_holders]"
 fi
-trusted_proxy_host_default=$(awk '/^      WEBHOOK_TRUSTED_PROXY_HOST:$/ { inside = 1; next }
-  inside && /^      [A-Z]/ { exit }
-  inside && $1 == "default:" { print $2; exit }' "$nginx_dir/../env.yaml")
+webhook_trusted_proxy_host=$(sed -n 's/^trusted-proxy-host webhook //p' "$work_dir/compose-networks")
 hook_tunnel_alias=$(sed -n 's/^trusted_proxy_tunnel_name=//p' "$hooks_dir/18-check-trusted-proxies.envsh")
-if [ "$trusted_proxy_host_default" = "$tunnel_alias" ] && [ "$hook_tunnel_alias" = "$tunnel_alias" ]; then
-  pass "src/env.yaml's WEBHOOK_TRUSTED_PROXY_HOST default and the name 18-check-trusted-proxies.envsh resolves are $tunnel_alias, nginx's name on webhook-network"
+if [ "$webhook_trusted_proxy_host" = "$tunnel_alias" ] && [ "$hook_tunnel_alias" = "$tunnel_alias" ]; then
+  pass "src/docker-compose.yaml's WEBHOOK_TRUSTED_PROXY_HOST for the webhook service and the name 18-check-trusted-proxies.envsh resolves are $tunnel_alias, nginx's name on webhook-network"
 else
-  fail "WEBHOOK_TRUSTED_PROXY_HOST's default in src/env.yaml [$trusted_proxy_host_default] and the name 18-check-trusted-proxies.envsh resolves [$hook_tunnel_alias] must both be $tunnel_alias"
+  fail "the webhook service's WEBHOOK_TRUSTED_PROXY_HOST in src/docker-compose.yaml [$webhook_trusted_proxy_host] and the name 18-check-trusted-proxies.envsh resolves [$hook_tunnel_alias] must both be $tunnel_alias"
 fi
 expect_stack_wiring "this script" "$(printf 'hook %s\n' "${hooks[@]}"; printf 'environment %s\n' "${stack_environment[@]%%=*}")"
 for lab_service in "tests/gateway's nginx|$gateway_lab_compose_file|nginx" \
