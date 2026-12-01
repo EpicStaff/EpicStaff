@@ -9,6 +9,7 @@ import pytest
 from django.core.management import call_command
 from django.utils import timezone
 
+from tables.services.storage_service.access import StorageAccess
 from tables.models import StorageFile
 from tables.services.storage_service.db_sync import StorageFileSync
 from tables.services.storage_service.manager import StorageManager
@@ -52,13 +53,13 @@ class TestManagerReads:
         _binned_file(org, "gone.txt")
         seed_file(manager._backend, org.id, "kept.txt", b"abc")
 
-        assert [item.name for item in manager.list_(org.id, "")] == ["kept.txt"]
+        assert [item.name for item in manager.list_(org.id, "", access=StorageAccess._unrestricted(org.id))] == ["kept.txt"]
 
     def test_a_folder_whose_only_child_is_binned_is_empty(self, manager, org):
         manager.mkdir(org.id, "docs")
         _binned_file(org, "docs/gone.txt")
 
-        folder = next(item for item in manager.list_(org.id, "") if item.name == "docs")
+        folder = next(item for item in manager.list_(org.id, "", access=StorageAccess._unrestricted(org.id)) if item.name == "docs")
         assert folder.is_empty is True
 
     def test_download_and_info_refuse_a_binned_file(self, manager, org):
@@ -72,9 +73,9 @@ class TestManagerReads:
     def test_tree_and_search_skip_a_binned_file(self, manager, org):
         _binned_file(org, "gone.txt")
 
-        tree, _ = manager.list_tree(org.id)
+        tree, _ = manager.list_tree(org.id, access=StorageAccess._unrestricted(org.id))
         assert "gone.txt" not in _tree_paths(tree)
-        assert manager.search(org.id, "gone")[1] == 0
+        assert manager.search(org.id, "gone", access=StorageAccess._unrestricted(org.id))[1] == 0
 
 
 class TestSyncWrites:

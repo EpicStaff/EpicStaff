@@ -4,6 +4,7 @@ from collections.abc import Iterable
 from typing import NamedTuple
 
 from django.db.models import QuerySet
+from rbac.access.effective import EffectivePermissions
 from rbac.access.entity_permissions.errors import (
     DeniedEntity,
     EntityPermissionDeniedError,
@@ -12,6 +13,7 @@ from rbac.access.entity_permissions.errors import (
 from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models.enums import Permission
+from tables.import_export.utils import clean_base_name
 from tables.models import StorageFile
 from tables.services.storage_service.naming import ensure_unique_file_name
 
@@ -37,17 +39,11 @@ class _Appearance(NamedTuple):
     limited: bool
     # A folder the caller may put things into and sees nothing inside of.
     upload_only: bool
-
-    def shown(self, *, in_a_viewable_folder: bool) -> bool:
-        """Return whether a listing of a folder shows the item.
-
-        A drop box shows only where its folder is seen in full: a folder the caller only
-        passes through shows nothing but the way to viewable items.
-        """
-        return self.viewable or self.limited or (self.upload_only and in_a_viewable_folder)
+    # A listing of its folder shows it: the caller knows the item is there.
+    shown: bool
 
 
-_SEEN_IN_FULL = _Appearance(viewable=True, limited=False, upload_only=False)
+_SEEN_IN_FULL = _Appearance(viewable=True, limited=False, upload_only=False, shown=True)
 
 
 class StorageAccess:
@@ -78,6 +74,15 @@ class StorageAccess:
         self._kind = kind_for("file")
         self._appearance_by_path: dict[str, _Appearance] = {}
         self._pass_through_by_folder: dict[str, set[str]] = {}
+
+    # NOTE: private until its name is approved. There is no default: code that writes
+    # storage for nobody in particular (an agent run, a reconciler, a test) says so here.
+    @classmethod
+    def _unrestricted(cls, org_id: int) -> "StorageAccess":
+        """Return the access of code acting for the organization itself: every action, everywhere."""
+        return cls(
+            EntityPermissionResolver(EffectivePermissions(is_superadmin=True, role=None), org_id)
+        )
 
     def items(
         self, paths: Iterable[str], action: Permission, *, with_contents: bool = False
@@ -133,7 +138,7 @@ class StorageAccess:
         ]
         raise EntityPermissionDeniedError(denied=named)
 
-    def clear_path(self, path: str, *, is_folder: bool) -> str:
+    def clear_path(self, path: str, *, is_folder: bool, exact_name: bool = False) -> str:
         """Return where an item written to `path` goes, around the items the caller does not know of.
 
         A write into a folder the caller does not know of must answer as if nothing were
@@ -143,10 +148,16 @@ class StorageAccess:
         unchanged. The "#N" name is all the answer tells about that item. A name the
         caller knows of is left as it is, for the operation to answer.
 
+        A write into a folder the caller does not know of goes to the first "#N" folder
+        next to it they can view and create in, if there is one, so that writes aimed at
+        one folder land together, as they would in a missing one.
+
         Args:
             path: A path as a request names it, without a final "/".
             is_folder: The item written at `path` is a folder: then a file of its name
                 takes the name too.
+            exact_name: The write needs the name free of a file and a folder alike, as a
+                rename does; otherwise a file is kept from its name only by a file.
         """
         names = path.rstrip("/").split("/")
         prefixes = ["/".join(names[:depth]) for depth in range(1, len(names) + 1)]
@@ -156,10 +167,10 @@ class StorageAccess:
         for depth, prefix in enumerate(prefixes, start=1):
             # Every name above the item is a folder the write goes into.
             as_folder = is_folder or depth < len(prefixes)
-            taking = [prefix, f"{prefix}/"] if as_folder else [prefix]
+            either_form = as_folder or (exact_name and depth == len(prefixes))
+            taking = [prefix, f"{prefix}/"] if either_form else [prefix]
             if any(
-                stored_path in stored
-                and not self.appearance(stored_path).shown(in_a_viewable_folder=True)
+                stored_path in stored and not self.appearance(stored_path).shown
                 for stored_path in taking
             ):
                 return "/".join([self._free_name(prefix, as_folder=as_folder), *names[depth:]])
@@ -187,10 +198,18 @@ class StorageAccess:
         # Only a folder passes the way on or takes uploads; a folder row stored without
         # its final "/" is drift, and the resolver lets it decide for itself only.
         is_folder = path.endswith("/")
+        folder = _folder_above(path)
+        limited = is_folder and path in self._pass_through_folders_in(folder)
+        upload_only = is_folder and self._resolver.is_drop_box(mask)
+        # A drop box shows only where its folder is seen in full (the root always is):
+        # inside a drop box, or a folder the caller only passes through, nothing shows
+        # but the way to viewable items.
+        in_a_viewable_folder = not folder or self.appearance(folder).viewable
         return _Appearance(
             viewable=False,
-            limited=is_folder and path in self._pass_through_folders_in(_folder_above(path)),
-            upload_only=is_folder and self._resolver.is_drop_box(mask),
+            limited=limited,
+            upload_only=upload_only,
+            shown=limited or (upload_only and in_a_viewable_folder),
         )
 
     def _pass_through_folders_in(self, folder: str) -> set[str]:
@@ -207,9 +226,34 @@ class StorageAccess:
         return set(rows.values_list("path", flat=True))
 
     def _free_name(self, path: str, *, as_folder: bool) -> str:
-        """Return the first free "#N" variant of `path` among the items next to it."""
+        """Return the "#N" variant of `path` a write goes to instead.
+
+        A folder reuses the first "#N" folder the caller can view and create in; any
+        other write takes the first free number.
+        """
         siblings = self._stored_paths_in(_folder_above(path))
+        if as_folder:
+            reusable = self._first_numbered_folder_to_write_into(path, siblings)
+            if reusable is not None:
+                return reusable
         return ensure_unique_file_name(f"{path}/" if as_folder else path, siblings).rstrip("/")
+
+    def _first_numbered_folder_to_write_into(self, path: str, siblings: list[str]) -> str | None:
+        base = clean_base_name(path.rpartition("/")[2])
+        numbered = []
+        for sibling in siblings:
+            sibling_name = sibling.rstrip("/").rpartition("/")[2]
+            head, separator, number = sibling_name.rpartition(" #")
+            if sibling.endswith("/") and separator and head == base and number.isdigit():
+                numbered.append((int(number), sibling))
+        return next(
+            (
+                sibling.rstrip("/")
+                for _, sibling in sorted(numbered)
+                if self.appearance(sibling).viewable and self.holds(sibling, Permission.CREATE)
+            ),
+            None,
+        )
 
     def _stored_paths_in(self, folder: str) -> list[str]:
         rows = self._resolver.with_actions(

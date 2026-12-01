@@ -6,6 +6,7 @@ from unittest.mock import patch
 import pytest
 
 from agents.models import Surface, SurfaceStorageItem
+from tables.services.storage_service.access import StorageAccess
 from tables.models import Graph, GraphStorageFile, Session, SessionStorageFile, StorageFile
 from tables.services.soft_delete import is_kept_link
 from tables.services.storage_service.base import SourceCleanupError
@@ -86,10 +87,10 @@ class TestSoftDelete:
         seed_file(manager._backend, org.id, "a.txt", b"a")
         manager.delete(org.id, "a.txt", user=None)
 
-        assert manager.list_(org.id, "") == []
+        assert manager.list_(org.id, "", access=StorageAccess._unrestricted(org.id)) == []
         with pytest.raises(FileNotFoundError):
             manager.download(org.id, "a.txt")
-        assert manager.search(org.id, "a")[1] == 0
+        assert manager.search(org.id, "a", access=StorageAccess._unrestricted(org.id))[1] == 0
 
     @pytest.mark.parametrize("path", [".recycle-bin", ".recycle-bin/x.txt", "/.recycle-bin/b/x.txt"])
     def test_the_trash_folder_is_reserved(self, manager, org, path):

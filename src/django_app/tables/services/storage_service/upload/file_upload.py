@@ -40,13 +40,12 @@ async def upload_file(
     *,
     backend=None,
     validator: FileValidator | None = None,
-    access: StorageAccess | None = None,
+    access: StorageAccess,
     user: object | None = None,
     bin_purge: BinPurgeGrant | None = None,
 ) -> dict:
     """Stream a plain file from the request body into object storage and record it.
-    `access` decides what the caller may do at the target (`check_target`); without it
-    the file goes to the target and replaces whatever file is there.
+    `access` decides what the caller may do at the target (`check_target`).
     `user` authors the new rows and last edits the file; a replaced file keeps its author.
     Only a `bin_purge` grant lets a file that doesn't fit purge the org's storage bin."""
     backend = backend or get_storage_backend(organization_prefix="")
@@ -78,7 +77,7 @@ async def save_stream(
     chunks,
     declared_size: int | None,
     backend,
-    access: StorageAccess | None,
+    access: StorageAccess,
     *,
     user: object | None = None,
     bin_purge: BinPurgeGrant | None = None,
@@ -154,7 +153,7 @@ def _write_file_row(
     org_id: int,
     target: str,
     size: int,
-    access: StorageAccess | None,
+    access: StorageAccess,
     user: object | None,
     recycle_bin: StorageRecycleBinService,
     bin_purge: BinPurgeGrant | None,
@@ -170,7 +169,7 @@ def _write_file_row(
         )
         # A file may have taken the target since `check_target`; the object is on its
         # way there already, so one the caller may not replace refuses the upload.
-        if replaced_row is not None and access is not None:
+        if replaced_row is not None:
             authorize_overwrite(access, target)
         purged = record_files_within_quota(
             org_id, [(target, size)], recycle_bin=recycle_bin, bin_purge=bin_purge, user=user

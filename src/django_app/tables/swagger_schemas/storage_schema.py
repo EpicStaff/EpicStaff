@@ -109,7 +109,8 @@ STORAGE_DOWNLOAD_ZIP_SWAGGER = {
         "Only files the caller may Export are packed; a path they cannot view is a 400, as "
         "a missing one. The `X-Download-Manifest` header holds JSON "
         '`{"skipped": {"count": n, "names": [...]}}`: how many files the caller can view '
-        "were left out for lacking Export, and the paths of the first 20 of them. Files the "
+        "were left out for lacking Export, and as many of their paths as fit the header's "
+        "2 KB. A zip of one file without Export is a 403, as its download is. Files the "
         "caller cannot view are never packed, named or counted."
     ),
     "request": StorageDownloadZipSerializer,

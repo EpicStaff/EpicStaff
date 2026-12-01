@@ -37,6 +37,7 @@ from tables.services.storage_service.upload.guards import (
     within_time_limits,
 )
 from tables.services.storage_service.upload.target import (
+    check_no_file_above,
     check_target,
     clean_folder,
     join_storage_path,
@@ -72,12 +73,12 @@ async def upload_archive(
     *,
     backend=None,
     validator: FileValidator | None = None,
-    access: StorageAccess | None = None,
+    access: StorageAccess,
     user: object | None = None,
     bin_purge: BinPurgeGrant | None = None,
 ) -> dict:
     """Unpack an uploaded archive into a new storage folder, or store it as is if not an archive.
-    With `access` the target folder goes around the items the caller does not know of
+    The target folder goes around the items the caller does not know of
     (`StorageAccess.clear_path`) and needs Create; a file stored as is follows `check_target`.
     `user` authors the rows the upload creates and last edits them. Only a `bin_purge`
     grant lets an upload that doesn't fit purge the org's storage bin; `recycle_bin_purged`
@@ -90,12 +91,12 @@ async def upload_archive(
     # Early rejects before waiting for a slot; Content-Length may lie, the count below is the limit.
     if declared_size is not None and declared_size > cap:
         raise UploadTooLarge()
-    if access is not None:
-        # The archive becomes a new folder in the target folder, under a name no item takes.
-        path = await sync_to_async(access.clear_path)(clean_folder(path), is_folder=True)
-        await sync_to_async(access.require_create_in)(path)
-        target = join_storage_path(path, target.rpartition("/")[2])
-    await sync_to_async(check_target)(org_id, target, None)
+    # The archive becomes a new folder in the target folder, under a name no item takes.
+    path = await sync_to_async(access.clear_path)(clean_folder(path), is_folder=True)
+    await sync_to_async(access.require_create_in)(path)
+    target = join_storage_path(path, target.rpartition("/")[2])
+    # Whether it replaces a file is known once it turns out not to be an archive.
+    await sync_to_async(check_no_file_above)(org_id, target)
     # No connection may be held through the wait for a slot.
     await sync_to_async(close_old_connections)()
     async with get_upload_admission().admit(org_id):

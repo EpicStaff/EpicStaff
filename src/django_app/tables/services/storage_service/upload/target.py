@@ -45,16 +45,29 @@ def target_path(org_id: int, path: str, filename: str, validator: FileValidator)
     return target
 
 
-def check_target(org_id: int, target: str, access: StorageAccess | None) -> str:
-    """Early reject from StorageFile rows: 409 if a parent is a file; return where the upload goes.
+def check_target(org_id: int, target: str, access: StorageAccess) -> str:
+    """Early reject from StorageFile rows; return where the upload of a file goes.
 
-    With `access` the upload goes around the items the caller does not know of
-    (`StorageAccess.clear_path`) and needs Create in its folder, and replacing a file
-    they can view needs Edit on it (`authorize_overwrite`). Without it, `target` as it is.
+    The upload goes around the items the caller does not know of
+    (`StorageAccess.clear_path`) and needs Create in its folder; replacing a file they
+    can view needs Edit on it (`authorize_overwrite`).
+
+    Raises:
+        StoragePathIsFile: A folder on the way is a file (409).
     """
-    if access is not None:
-        target = access.clear_path(target, is_folder=False)
-        access.require_create_in(target.rpartition("/")[0])
+    target = access.clear_path(target, is_folder=False)
+    access.require_create_in(target.rpartition("/")[0])
+    if target in check_no_file_above(org_id, target):
+        authorize_overwrite(access, target)
+    return target
+
+
+def check_no_file_above(org_id: int, target: str) -> set[str]:
+    """Refuse a target whose folder on the way is a file; return the files at the target.
+
+    Raises:
+        StoragePathIsFile: A folder on the way is a file (409).
+    """
     segments = target.split("/")
     parents = ["/".join(segments[:depth]) for depth in range(1, len(segments))]
     existing_files = set(
@@ -64,9 +77,7 @@ def check_target(org_id: int, target: str, access: StorageAccess | None) -> str:
     )
     if existing_files.intersection(parents):
         raise StoragePathIsFile(target.rpartition("/")[0])
-    if access is not None and target in existing_files:
-        authorize_overwrite(access, target)
-    return target
+    return existing_files & {target}
 
 
 def authorize_overwrite(access: StorageAccess, target: str) -> None:

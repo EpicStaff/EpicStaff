@@ -34,9 +34,16 @@ _NO_PERMISSIONS = EffectivePermissions(is_superadmin=False, role=None, by_resour
 class GrantActor:
     """Whoever writes, and which grant actions their FILES permissions let them hand out.
 
+    Only the role's Default Actions on files count. The computed mask also holds every
+    own rule's actions, so Edit on one file and Create in one drop box would hand out a
+    write grant over the whole storage of the flow.
+
     Permissions are resolved on first use and then kept, so a bulk save of many nodes
     resolves once.
     """
+
+    # NOTE: machine file access (per-node file lists checked per item) replaces this
+    # type-wide check; until then the Default Actions are the ceiling of a grant.
 
     def __init__(self, resolve: Callable[[], EffectivePermissions]):
         self._resolve = resolve
@@ -75,7 +82,7 @@ class GrantActor:
         return [
             permission
             for permission in wanted
-            if not self._effective.can(ResourceType.FILES, permission)
+            if not self._effective.can_by_default(ResourceType.FILES, permission)
         ]
 
     def missing(self, actions: Iterable[StorageAction]) -> frozenset[StorageAction]:
@@ -89,7 +96,7 @@ class GrantActor:
             action
             for action in wanted
             if not all(
-                self._effective.can(ResourceType.FILES, permission)
+                self._effective.can_by_default(ResourceType.FILES, permission)
                 for permission in FILES_PERMISSIONS_BY_ACTION[action]
             )
         )

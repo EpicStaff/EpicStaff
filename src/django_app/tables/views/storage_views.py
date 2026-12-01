@@ -95,10 +95,23 @@ from user_audit.recorder import record_user_action
 
 _USER_ID_KEYS = ("created_by", "last_edited_by")
 
-# NOTE: a header cannot carry every name of a large folder through the proxy's header
-# buffer, so the zip manifest names the first ones and counts them all. Should the
-# client need every name, move the manifest into the response body.
-_ZIP_MANIFEST_NAMED_LIMIT = 20
+# NOTE: nginx's default proxy buffer holds every response header in 4 KB, so the zip
+# manifest stays under half of it: it counts every skipped file and names as many as
+# fit. Should the client need every name, move the manifest into the response body.
+_ZIP_MANIFEST_MAX_BYTES = 2048
+
+
+def _zip_manifest(skipped: list[StorageFile]) -> str:
+    """The `X-Download-Manifest` header: how many files were left out, and the paths that fit."""
+    names: list[str] = []
+    manifest = json.dumps({"skipped": {"count": len(skipped), "names": names}})
+    for row in skipped:
+        longer = json.dumps({"skipped": {"count": len(skipped), "names": [*names, row.path]}})
+        if len(longer) > _ZIP_MANIFEST_MAX_BYTES:
+            break
+        names.append(row.path)
+        manifest = longer
+    return manifest
 
 
 def _replace_user_ids_with_summaries(entries: list[dict], request) -> None:
@@ -203,7 +216,7 @@ class StorageAPIView(OrgScopedResolverMixin, ViewSet):
             info = self.manager.info(org_id, path)
         except FileNotFoundError as e:
             raise not_found from e
-        if not self._access.appearance(info.path).shown(in_a_viewable_folder=True):
+        if not self._access.appearance(info.path).shown:
             raise not_found
         return info
 
@@ -332,14 +345,7 @@ class StorageAPIView(OrgScopedResolverMixin, ViewSet):
         response["Content-Disposition"] = f'attachment; filename="{zip_filename}"'
         # Only files the caller can view are ever left out by name; nothing they cannot
         # view is packed, named or counted.
-        response["X-Download-Manifest"] = json.dumps(
-            {
-                "skipped": {
-                    "count": len(skipped),
-                    "names": [row.path for row in skipped[:_ZIP_MANIFEST_NAMED_LIMIT]],
-                }
-            }
-        )
+        response["X-Download-Manifest"] = _zip_manifest(skipped)
         return response
 
     @extend_schema(**STORAGE_MKDIR_SWAGGER)
@@ -454,8 +460,11 @@ class StorageAPIView(OrgScopedResolverMixin, ViewSet):
             not_found=ValidationError({"from": f"Source path does not exist: {from_path}"}),
             with_contents=changes_folder,
         )
+        # The exact name is needed: a file and a folder of it alike keep it taken.
         to_path = self._access.clear_path(
-            serializer.validated_data["to"], is_folder=source.item_type == "folder"
+            serializer.validated_data["to"],
+            is_folder=source.item_type == "folder",
+            exact_name=True,
         )
         if changes_folder:
             self._access.require_create_in(to_path.rpartition("/")[0])

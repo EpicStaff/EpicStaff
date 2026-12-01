@@ -165,3 +165,19 @@ def test_the_switch_of_a_model_without_grants_is_left_alone():
     data = {"use_storage": False}
 
     assert _cap(data, EVERYTHING, model=FileExtractorNode) == data
+
+
+def test_create_and_edit_from_own_rules_alone_give_no_write_grant():
+    """Edit on one file and Create in one drop box are not a write grant over all storage."""
+    files = ResourceType.FILES.value
+    permissions = EffectivePermissions(
+        is_superadmin=False,
+        role=None,
+        by_resource={files: int(Permission.READ)},
+        # The computed mask: the Default Actions plus what the role's own rules hold.
+        allowed_by_resource={files: int(Permission.READ | Permission.CREATE | Permission.UPDATE)},
+    )
+
+    capped = _cap(dict.fromkeys(FLAGS, True), GrantActor(lambda: permissions))
+
+    assert {key: capped[key] for key in FLAGS} == dict(zip(FLAGS, (True, False, False), strict=True))

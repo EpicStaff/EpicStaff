@@ -332,41 +332,51 @@ def test_files_by_ids_omits_hidden_ids(member, acme):
 # ---- hidden equals missing ----
 
 HIDDEN_FILE = "payroll/salaries.csv"
+# Inside a drop box nothing shows, a folder someone else made there included.
+IN_A_DROP_BOX = "inbox/sub"
+
+
+@pytest.fixture
+def hidden_items(member, backend, acme):
+    """A client whose role holds every action by default, a hidden folder and a drop box."""
+    support, client = member(EVERY_FILE_ACTION)
+    put(backend, acme, HIDDEN_FILE, f"{IN_A_DROP_BOX}/x.csv", "open/o.csv")
+    give_rule(support, row(acme, "payroll/"), 0)
+    give_rule(support, row(acme, "inbox/"), CREATE)
+    return client
+
+
+def ask(client, method, endpoint, payload):
+    payload_format = {} if method == "get" else {"format": "json"}
+    return getattr(client, method)(f"{STORAGE}/{endpoint}/", payload, **payload_format)
 
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("method", "endpoint", "payload"),
+    ("method", "endpoint", "payload", "hidden_path"),
     [
-        ("get", "info", {"path": HIDDEN_FILE}),
-        ("get", "preview", {"path": HIDDEN_FILE}),
-        ("get", "download", {"path": HIDDEN_FILE}),
-        ("get", "list", {"path": "payroll"}),
-        ("get", "tree", {"path": "payroll"}),
-        ("post", "download-zip", {"paths": [HIDDEN_FILE]}),
-        ("post", "rename", {"from_path": HIDDEN_FILE, "to_path": "payroll/x.csv"}),
-        ("post", "move", {"from_path": HIDDEN_FILE, "to_path": "open"}),
-        ("post", "copy", {"from_path": HIDDEN_FILE, "to_path": "open"}),
-        ("post", "usage", {"paths": [HIDDEN_FILE]}),
-        ("delete", "delete", {"paths": [HIDDEN_FILE]}),
+        ("get", "info", {"path": HIDDEN_FILE}, "payroll"),
+        ("get", "preview", {"path": HIDDEN_FILE}, "payroll"),
+        ("get", "download", {"path": HIDDEN_FILE}, "payroll"),
+        ("get", "list", {"path": "payroll"}, "payroll"),
+        ("get", "tree", {"path": "payroll"}, "payroll"),
+        ("get", "list", {"path": IN_A_DROP_BOX}, IN_A_DROP_BOX),
+        ("get", "tree", {"path": IN_A_DROP_BOX}, IN_A_DROP_BOX),
+        ("post", "download-zip", {"paths": [HIDDEN_FILE]}, "payroll"),
+        ("post", "rename", {"from_path": HIDDEN_FILE, "to_path": "payroll/x.csv"}, "payroll"),
+        ("post", "move", {"from_path": HIDDEN_FILE, "to_path": "open"}, "payroll"),
+        ("post", "copy", {"from_path": HIDDEN_FILE, "to_path": "open"}, "payroll"),
+        ("post", "usage", {"paths": [HIDDEN_FILE]}, "payroll"),
+        ("delete", "delete", {"paths": [HIDDEN_FILE]}, "payroll"),
     ],
 )
-def test_info_of_a_hidden_path_equals_info_of_a_missing_path(
-    member, backend, acme, method, endpoint, payload
+def test_a_hidden_path_answers_like_a_missing_one_on_every_endpoint(
+    hidden_items, acme, method, endpoint, payload, hidden_path
 ):
-    """Named for `info`; every endpoint that takes a path answers a hidden one the same way."""
-    support, client = member(EVERY_FILE_ACTION)
-    put(backend, acme, HIDDEN_FILE, "open/o.csv")
-    give_rule(support, row(acme, "payroll/"), 0)
-
-    def ask():
-        payload_format = {} if method == "get" else {"format": "json"}
-        return getattr(client, method)(f"{STORAGE}/{endpoint}/", payload, **payload_format)
-
-    hidden = ask()
-    still_there = is_live(acme, HIDDEN_FILE)
-    StorageFile.objects.filter(org=acme, path__startswith="payroll").delete()
-    missing = ask()
+    hidden = ask(hidden_items, method, endpoint, payload)
+    still_there = is_live(acme, HIDDEN_FILE) and is_live(acme, f"{IN_A_DROP_BOX}/x.csv")
+    StorageFile.objects.filter(org=acme, path__startswith=hidden_path).delete()
+    missing = ask(hidden_items, method, endpoint, payload)
 
     assert still_there
     assert hidden.status_code == missing.status_code, hidden.content
@@ -374,16 +384,161 @@ def test_info_of_a_hidden_path_equals_info_of_a_missing_path(
 
 
 @pytest.mark.django_db
-def test_mkdir_in_a_hidden_folder_answers_as_in_a_missing_one(member, backend, acme):
-    support, client = member(EVERY_FILE_ACTION)
-    put(backend, acme, "payroll/salaries.csv")
-    give_rule(support, row(acme, "payroll/"), 0)
+@pytest.mark.parametrize(
+    ("endpoint", "payload", "status", "landed_at"),
+    [
+        ("mkdir", {"path": "payroll/2025"}, 201, "payroll #2/2025/"),
+        # A rename needs the exact name: a hidden folder of it takes it as a file would.
+        ("rename", {"from_path": "open/o.csv", "to_path": "payroll"}, 200, "payroll #2"),
+        ("move", {"from_path": "open/o.csv", "to_path": "payroll"}, 200, "payroll #2/o.csv"),
+        ("copy", {"from_path": "open/o.csv", "to_path": "payroll"}, 200, "payroll #2/o.csv"),
+        ("mkdir", {"path": f"{IN_A_DROP_BOX}/2025"}, 201, "inbox/sub #2/2025/"),
+    ],
+)
+def test_a_write_into_a_hidden_name_lands_next_to_it_under_a_numbered_name(
+    hidden_items, acme, endpoint, payload, status, landed_at
+):
+    """As into a missing name it succeeds; the "#N" name is all it tells."""
+    response = hidden_items.post(f"{STORAGE}/{endpoint}/", payload, format="json")
 
-    response = client.post(f"{STORAGE}/mkdir/", {"path": "payroll/2025"}, format="json")
+    assert response.status_code == status, response.content
+    assert is_live(acme, landed_at)
+    assert set(
+        StorageFile.objects.filter(org=acme, path__startswith="payroll/").values_list(
+            "path", flat=True
+        )
+    ) == {"payroll/", HIDDEN_FILE}
 
-    assert response.status_code == 201, response.content
-    assert response.json() == {"path": "payroll #2/2025", "created": True}
-    assert not is_live(acme, "payroll/2025/")
+
+@pytest.mark.django_db
+def test_writes_into_one_hidden_folder_land_in_one_numbered_folder(hidden_items, acme):
+    for folder in ("payroll/a", "payroll/b"):
+        response = hidden_items.post(f"{STORAGE}/mkdir/", {"path": folder}, format="json")
+        assert response.status_code == 201, response.content
+
+    assert is_live(acme, "payroll #2/a/") and is_live(acme, "payroll #2/b/")
+    assert not StorageFile.objects.filter(org=acme, path__startswith="payroll #3").exists()
+
+
+@pytest.mark.django_db
+def test_zip_manifest_header_stays_within_2_kb_and_counts_every_skipped_file(
+    member, backend, acme
+):
+    support, client = member(READ | EXPORT)
+    long_name = "n" * 180
+    paths = [f"docs/{number:02d}-{long_name}.csv" for number in range(30)]
+    StorageFileSync.on_bulk_upload(acme.id, files=[(path, 1) for path in paths], folders=[])
+    give_rule(support, row(acme, "docs/"), READ)
+
+    response = client.post(f"{STORAGE}/download-zip/", {"paths": ["docs"]}, format="json")
+
+    header = response["X-Download-Manifest"]
+    manifest = json.loads(header)["skipped"]
+    assert response.status_code == 200, response.content
+    assert len(header.encode()) <= 2048
+    assert manifest["count"] == 30
+    assert 0 < len(manifest["names"]) < 30
+    assert manifest["names"] == paths[: len(manifest["names"])]
+
+
+@pytest.mark.django_db
+def test_zip_of_one_file_without_export_is_refused_like_its_download(member, backend, acme):
+    support, client = member(READ)
+    report, exportable = put(backend, acme, "report.csv", "other.csv")
+    # Export on another file opens the resource-type gate; the item decides.
+    give_rule(support, exportable, READ | EXPORT)
+
+    response = client.post(f"{STORAGE}/download-zip/", {"paths": ["report.csv"]}, format="json")
+
+    assert response.status_code == 403, response.content
+    assert response.json()["denied_entities"] == refused((report, "export"))
+
+
+@pytest.mark.django_db
+def test_copy_of_a_partly_exportable_folder_leaves_out_what_cannot_be_exported(
+    member, backend, acme
+):
+    support, client = member(READ | CREATE | EXPORT)
+    _, view_only, hidden = put(backend, acme, "docs/a.csv", "docs/b.csv", "docs/c.csv")
+    give_rule(support, view_only, READ)
+    give_rule(support, hidden, 0)
+
+    response = client.post(
+        f"{STORAGE}/copy/", {"from_path": "docs", "to_path": "backup"}, format="json"
+    )
+
+    assert response.status_code == 200, response.content
+    assert set(
+        StorageFile.objects.filter(org=acme, path__startswith="backup/").values_list(
+            "path", flat=True
+        )
+    ) == {"backup/", "backup/docs/", "backup/docs/a.csv"}
+    assert not backend.exists(f"org_{acme.id}/backup/docs/b.csv")
+    assert not backend.exists(f"org_{acme.id}/backup/docs/c.csv")
+
+
+@pytest.mark.django_db
+def test_rename_into_another_folder_is_all_or_nothing_and_needs_create_there(
+    member, backend, acme
+):
+    support, client = member(READ | CREATE | UPDATE)
+    _, view_only, moving, _ = put(
+        backend, acme, "drafts/a.csv", "drafts/b.csv", "c.csv", "locked/l.csv"
+    )
+    give_rule(support, view_only, READ)
+    locked = row(acme, "locked/")
+    give_rule(support, locked, READ)
+
+    folder = client.post(
+        f"{STORAGE}/rename/", {"from_path": "drafts", "to_path": "open/drafts"}, format="json"
+    )
+    into_locked = client.post(
+        f"{STORAGE}/rename/", {"from_path": "c.csv", "to_path": "locked/c.csv"}, format="json"
+    )
+
+    assert folder.status_code == 403, folder.content
+    assert folder.json()["denied_entities"] == refused((view_only, "update"))
+    assert is_live(acme, "drafts/a.csv") and not is_live(acme, "open/drafts/")
+    assert into_locked.status_code == 403, into_locked.content
+    assert into_locked.json()["denied_entities"] == refused((locked, "create"))
+    assert is_live(acme, moving.path)
+
+
+@pytest.mark.asyncio
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("stream_backend")
+async def test_replacing_a_visible_file_by_upload_needs_edit_on_it(
+    django_user_model, acme, backend
+):
+    def member_who_cannot_edit():
+        role = make_role(acme, "Support", **{FILES: int(READ | CREATE)})
+        [report] = put(backend, acme, "report.csv")
+        return member_of(django_user_model, acme, role), report
+
+    user, report = await sync_to_async(member_who_cannot_edit)()
+
+    response = await stream_upload(user, acme, "", "report.csv", b"replaced")
+
+    assert response.status_code == 403, response.text
+    assert response.json()["denied_entities"] == refused((report, "update"))
+    assert backend.download(f"org_{acme.id}/report.csv") == b"content of report.csv"
+
+
+@pytest.mark.django_db
+def test_moved_folder_keeps_its_own_rule(member, backend, acme):
+    support, client = member(READ | CREATE | UPDATE)
+    put(backend, acme, "team/x.csv", "archive/keep.csv")
+    team = row(acme, "team/")
+    give_rule(support, team, EVERY_FILE_ACTION)
+
+    moved = client.post(f"{STORAGE}/move/", {"from_path": "team", "to_path": "archive"}, format="json")
+    # Delete comes only from the folder's own rule; the default and `archive/` give none.
+    deleted = client.delete(f"{STORAGE}/delete/", {"paths": ["archive/team/x.csv"]}, format="json")
+
+    assert moved.status_code == 200, moved.content
+    assert row(acme, "archive/team/").id == team.id
+    assert deleted.status_code == 204, deleted.content
+    assert not is_live(acme, "archive/team/x.csv")
 
 
 # ---- one set for the actions the cases above leave out ----

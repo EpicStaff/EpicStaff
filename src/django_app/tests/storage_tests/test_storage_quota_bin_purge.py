@@ -16,6 +16,7 @@ from rest_framework.test import APIClient
 
 from rbac.models import OrganizationUser, Role, RolePermission
 from rbac.models.enums import Permission, ResourceType
+from tables.services.storage_service.access import StorageAccess
 from tables.exceptions import StorageQuotaExceeded
 from tables.models import StorageFile
 from tables.services.storage_service.dataclasses import BinPurgeGrant, PurgedBinEntry
@@ -365,7 +366,7 @@ class TestServiceWrites:
         _bin_file(manager, org, "new.txt", 10, days_ago=1)
         quota(35)
 
-        purged = manager.copy(org.id, "a.txt", "", bin_purge=GRANT)
+        purged = manager.copy(org.id, "a.txt", "", bin_purge=GRANT, access=StorageAccess._unrestricted(org.id))
 
         assert purged == [PurgedBinEntry("old.txt", 10)]
         assert _live_paths(org) == {"a.txt", "a (1).txt"}
@@ -377,7 +378,7 @@ class TestServiceWrites:
         quota(25)
 
         with pytest.raises(StorageQuotaExceeded):
-            manager.copy(org.id, "a.txt", "")
+            manager.copy(org.id, "a.txt", "", access=StorageAccess._unrestricted(org.id))
 
         assert _live_paths(org) == {"a.txt"}
         assert _binned_paths(org) == {"old.txt"}

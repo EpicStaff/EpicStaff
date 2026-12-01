@@ -1,5 +1,6 @@
 import pytest
 
+from tables.services.storage_service.access import StorageAccess
 from tables.models import StorageFile
 from tables.services.storage_service.dataclasses import (
     FileInfo,
@@ -78,7 +79,7 @@ class TestWrites:
         store_object(fake_backend, org.id, "src/b.txt", b"bb")
         manager.mkdir(org.id, "dest")
 
-        manager.copy(org.id, "src", "dest", user=org_user.user)
+        manager.copy(org.id, "src", "dest", user=org_user.user, access=StorageAccess._unrestricted(org.id))
 
         assert fake_backend.download(f"org_{org.id}/dest/src/b.txt") == b"bb"
         copied = StorageFile.objects.filter(org=org, path__startswith="dest/src/")
@@ -134,7 +135,7 @@ class TestDestinationNameValidation:
         store_object(fake_backend, org.id, "a.txt", b"x")
 
         with pytest.raises(ValueError, match="control character"):
-            manager.copy(org.id, "a.txt", "dest\x07", user=org_user.user)
+            manager.copy(org.id, "a.txt", "dest\x07", user=org_user.user, access=StorageAccess._unrestricted(org.id))
 
         assert _keys(fake_backend, org) == ["a.txt"]
         assert set(_rows(org)) == {"a.txt"}
@@ -234,7 +235,7 @@ class TestDestinationNameValidation:
         store_object(fake_backend, org.id, "a.txt", b"x")
 
         with pytest.raises(ValueError, match="longer than 1000 characters"):
-            manager.copy(org.id, "a.txt", folder, user=org_user.user)
+            manager.copy(org.id, "a.txt", folder, user=org_user.user, access=StorageAccess._unrestricted(org.id))
 
         assert f"{folder}/a.txt" not in _rows(org)
 
@@ -299,7 +300,7 @@ class TestListTreeManager:
         return StorageManager(fake_backend)
 
     def test_list_tree_builds_tree_from_db_rows(self, db_manager, org, org_user):
-        root, truncated = db_manager.list_tree(org.id, "reports")
+        root, truncated = db_manager.list_tree(org.id, "reports", access=StorageAccess._unrestricted(org.id))
         assert root.path == "reports/"
         assert root.children[0].path == "reports/q1.pdf"
         assert truncated is False
@@ -349,7 +350,7 @@ class TestListTreeManager:
             ]
         )
         manager = StorageManager(fake_backend)
-        root, _ = manager.list_tree(org.id, "root")
+        root, _ = manager.list_tree(org.id, "root", access=StorageAccess._unrestricted(org.id))
         assert [child.name for child in root.children] == [
             "alpha",
             "Beta",
@@ -407,18 +408,18 @@ class TestListManager:
         return StorageManager(fake_backend)
 
     def test_list_root_returns_folder_and_file(self, db_manager, org, org_user):
-        items = db_manager.list_(org.id, "")
+        items = db_manager.list_(org.id, "", access=StorageAccess._unrestricted(org.id))
         names = {i.name for i in items}
         assert "docs" in names
         assert "root.txt" in names
 
     def test_folder_is_not_empty_when_it_has_children(self, db_manager, org, org_user):
-        items = db_manager.list_(org.id, "")
+        items = db_manager.list_(org.id, "", access=StorageAccess._unrestricted(org.id))
         docs = next(i for i in items if i.name == "docs")
         assert docs.is_empty is False
 
     def test_file_is_empty_false(self, db_manager, org, org_user):
-        items = db_manager.list_(org.id, "")
+        items = db_manager.list_(org.id, "", access=StorageAccess._unrestricted(org.id))
         txt = next(i for i in items if i.name == "root.txt")
         assert txt.is_empty is False
         assert txt.size == 42
@@ -426,14 +427,14 @@ class TestListManager:
     def test_folder_modified_is_none_when_s3_modified_null(
         self, db_manager, org, org_user
     ):
-        items = db_manager.list_(org.id, "")
+        items = db_manager.list_(org.id, "", access=StorageAccess._unrestricted(org.id))
         docs = next(i for i in items if i.name == "docs")
         assert docs.modified is None
 
     def test_list_with_prefix_returns_only_direct_children(
         self, db_manager, org, org_user
     ):
-        items = db_manager.list_(org.id, "docs")
+        items = db_manager.list_(org.id, "docs", access=StorageAccess._unrestricted(org.id))
         assert len(items) == 1
         assert items[0].name == "inner.txt"
 
@@ -475,7 +476,7 @@ class TestListManager:
             ]
         )
         manager = StorageManager(fake_backend)
-        items = manager.list_(org.id, "")
+        items = manager.list_(org.id, "", access=StorageAccess._unrestricted(org.id))
         assert [i.name for i in items] == ["alpha", "Beta", "b.txt", "Zeta.txt"]
         assert [i.type for i in items] == ["folder", "folder", "file", "file"]
 
@@ -577,41 +578,41 @@ class TestSearchManager:
     def test_search_finds_filename_substring(
         self, storage_manager, org, org_user, seeded
     ):
-        results, total = storage_manager.search(org.id, q="report")
+        results, total = storage_manager.search(org.id, q="report", access=StorageAccess._unrestricted(org.id))
         assert total == 3
         names = [r["name"] for r in results]
         assert "q1_report.pdf" in names
         assert "note.txt" not in names
 
     def test_search_is_case_insensitive(self, storage_manager, org, org_user, seeded):
-        _, total = storage_manager.search(org.id, q="REPORT")
+        _, total = storage_manager.search(org.id, q="REPORT", access=StorageAccess._unrestricted(org.id))
         assert total == 3
 
     def test_search_scoped_to_path(self, storage_manager, org, org_user, seeded):
-        _, total = storage_manager.search(org.id, q="report", path="reports/")
+        _, total = storage_manager.search(org.id, q="report", path="reports/", access=StorageAccess._unrestricted(org.id))
         assert total == 2
 
     def test_search_excludes_other_orgs(
         self, storage_manager, org, second_org, org_user, seeded
     ):
-        _, total = storage_manager.search(org.id, q="q1_report")
+        _, total = storage_manager.search(org.id, q="q1_report", access=StorageAccess._unrestricted(org.id))
         assert total == 1
 
     def test_search_excludes_folder_rows(self, storage_manager, org, org_user, seeded):
-        results, total = storage_manager.search(org.id, q="reports")
+        results, total = storage_manager.search(org.id, q="reports", access=StorageAccess._unrestricted(org.id))
         names = [r["name"] for r in results]
         assert "reports" not in names
 
     def test_search_pagination(self, storage_manager, org, org_user, seeded):
-        page1, total = storage_manager.search(org.id, q="report", limit=2, offset=0)
-        page2, _ = storage_manager.search(org.id, q="report", limit=2, offset=2)
+        page1, total = storage_manager.search(org.id, q="report", limit=2, offset=0, access=StorageAccess._unrestricted(org.id))
+        page2, _ = storage_manager.search(org.id, q="report", limit=2, offset=2, access=StorageAccess._unrestricted(org.id))
         assert len(page1) == 2
         assert len(page2) == 1
         assert total == 3
         assert page1[0]["path"] != page2[0]["path"]
 
     def test_search_results_include_id(self, storage_manager, org, org_user, seeded):
-        results, _ = storage_manager.search(org.id, q="q1_report")
+        results, _ = storage_manager.search(org.id, q="q1_report", access=StorageAccess._unrestricted(org.id))
         assert len(results) == 1
         row = StorageFile.objects.get(org=org, path="reports/q1_report.pdf")
         assert results[0]["id"] == row.id
@@ -653,13 +654,13 @@ class TestStorageIdExposure:
         return StorageManager(fake_backend)
 
     def test_list_file_item_carries_row_id(self, db_manager, org, org_user):
-        items = db_manager.list_(org.id, "docs")
+        items = db_manager.list_(org.id, "docs", access=StorageAccess._unrestricted(org.id))
         file_item = next(i for i in items if i.name == "note.txt")
         expected_id = StorageFile.objects.get(org=org, path="docs/note.txt").id
         assert file_item.id == expected_id
 
     def test_list_folder_item_carries_row_id(self, db_manager, org, org_user):
-        items = db_manager.list_(org.id, "")
+        items = db_manager.list_(org.id, "", access=StorageAccess._unrestricted(org.id))
         folder_item = next(i for i in items if i.name == "docs")
         expected_id = StorageFile.objects.get(org=org, path="docs/").id
         assert folder_item.id == expected_id
@@ -675,19 +676,19 @@ class TestStorageIdExposure:
         assert result.id == expected_id
 
     def test_list_tree_leaf_file_carries_row_id(self, db_manager, org, org_user):
-        root, _ = db_manager.list_tree(org.id, "docs")
+        root, _ = db_manager.list_tree(org.id, "docs", access=StorageAccess._unrestricted(org.id))
         leaf = next(child for child in root.children if child.name == "note.txt")
         expected_id = StorageFile.objects.get(org=org, path="docs/note.txt").id
         assert leaf.id == expected_id
 
     def test_list_tree_leaf_folder_carries_row_id(self, db_manager, org, org_user):
-        root, _ = db_manager.list_tree(org.id, "")
+        root, _ = db_manager.list_tree(org.id, "", access=StorageAccess._unrestricted(org.id))
         folder_node = next(child for child in root.children if child.name == "docs")
         expected_id = StorageFile.objects.get(org=org, path="docs/").id
         assert folder_node.id == expected_id
 
     def test_list_tree_root_node_id_is_none(self, db_manager, org, org_user):
-        root, _ = db_manager.list_tree(org.id, "docs")
+        root, _ = db_manager.list_tree(org.id, "docs", access=StorageAccess._unrestricted(org.id))
         assert root.id is None
 
 

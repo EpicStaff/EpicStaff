@@ -14,6 +14,7 @@ from rest_framework import serializers, status
 
 from rbac.authorship import record_last_edit
 from rbac.models import ResourceLastEdit
+from tables.services.storage_service.access import StorageAccess
 from tables.exceptions import StorageUnavailable
 from tables.models import Graph, StorageFile
 from tables.services import redis_pubsub
@@ -159,7 +160,7 @@ class TestUpload:
                 async_chunks(b"new!"),
                 4,
                 backend=backend,
-                user=member_only,
+                user=member_only, access=StorageAccess._unrestricted(acme.id),
             )
 
         assert (await StorageFile.objects.aget(org=acme, path="report.txt")).size == 3
@@ -179,7 +180,7 @@ class TestUpload:
                 async_chunks(b"new!"),
                 4,
                 backend=backend,
-                user=member_only,
+                user=member_only, access=StorageAccess._unrestricted(acme.id),
             )
 
         assert (await StorageFile.objects.aget(org=acme, path="report.txt")).size == 3
@@ -453,7 +454,7 @@ class TestSystemWritesRecordNothing:
     def test_manager_calls_without_user_record_nothing(self, backend, manager, acme):
         manager.mkdir(acme.id, "docs")
         store_object(backend, acme.id, "docs/a.txt", b"a")
-        manager.copy(acme.id, "docs", "copy")
+        manager.copy(acme.id, "docs", "copy", access=StorageAccess._unrestricted(acme.id))
         manager.rename(acme.id, "docs/a.txt", "docs/b.txt")
 
         assert StorageFile.objects.filter(org=acme).exists()
