@@ -53,10 +53,10 @@ describe('buildCurlCommand', () => {
         expect(command.endsWith(' http://api.internal:8000/api/run-session/')).toBe(true);
     });
 
-    it('offers a Bearer token and an API key placeholder', () => {
+    it('authenticates with an API key placeholder only', () => {
         const command = buildCurlCommand('flow-uuid', {}, apiUrl, origin);
 
-        expect(command).toContain('-H "Authorization: Bearer <YOUR_ACCESS_TOKEN>"');
         expect(command).toContain('-H "X-Api-Key: <YOUR_API_KEY>"');
+        expect(command).not.toContain('Authorization');
     });
 });

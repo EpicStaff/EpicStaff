@@ -1249,7 +1249,7 @@ describe('FlowVisualProgrammingComponent', () => {
             expect(command).toContain('"topic": "pricing"');
             expect(command).toContain('/api/run-session/');
             expect(toast['success']).toHaveBeenCalledWith(
-                'cURL command copied! Keep only one auth header: access token or API key.'
+                'cURL command copied! Replace <YOUR_API_KEY> with your API key.'
             );
         });
 
