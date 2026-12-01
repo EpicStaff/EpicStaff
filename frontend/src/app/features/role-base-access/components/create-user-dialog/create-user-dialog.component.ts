@@ -81,9 +81,11 @@ export class CreateUserDialogComponent implements OnInit {
         () => !this.superadminActive() && (this.assignToOrgStep()?.hasInvalidRow() ?? false)
     );
     hasInvalidInput = computed(() => !(this.userDetailsStep()?.isFormValid() ?? false) || this.hasRoleLessOrg());
-    // Without the full organization list the membership diff cannot be trusted.
-    private organizationsLoaded = computed(() => this.organizationsLoadState() === 'loaded');
-    saveBlocked = computed(() => this.hasInvalidInput() || !this.organizationsLoaded());
+    // The membership diff needs the full organization list; a superadmin save changes no memberships.
+    private organizationsMissing = computed(
+        () => !this.superadminActive() && this.organizationsLoadState() !== 'loaded'
+    );
+    saveBlocked = computed(() => this.hasInvalidInput() || this.organizationsMissing());
     submitDisabled = computed(() => this.isSubmitting() || this.saveBlocked());
 
     ngOnInit(): void {
@@ -105,9 +107,15 @@ export class CreateUserDialogComponent implements OnInit {
         this.dialogRef.close();
     }
 
+    protected retryLoadOrganizations(): void {
+        if (this.organizationsLoadState() === 'loading') return;
+        this.organizationsLoadState.set('loading');
+        this.loadOrganizations();
+    }
+
     onSubmit(): void {
         const detailsStep = this.userDetailsStep();
-        if (!detailsStep || !detailsStep.isFormValid() || !this.organizationsLoaded()) return;
+        if (!detailsStep || !detailsStep.isFormValid() || this.organizationsMissing()) return;
 
         this.isSubmitting.set(true);
 

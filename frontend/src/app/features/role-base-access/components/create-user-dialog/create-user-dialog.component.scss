@@ -32,7 +32,14 @@
         flex-direction: column;
 
         .organizations-error {
+            display: flex;
+            align-items: center;
+            gap: 12px;
             margin: 20px 40px;
+
+            .organizations-error-message {
+                flex: 1;
+            }
         }
     }
 }

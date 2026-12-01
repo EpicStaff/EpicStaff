@@ -38,10 +38,18 @@
                 />
             }
             @case ('failed') {
-                <app-error-banner
-                    class="organizations-error"
-                    message="Couldn't load the organizations, so this user can't be saved. Close the dialog and open it again."
-                />
+                <div class="organizations-error">
+                    <app-error-banner
+                        class="organizations-error-message"
+                        message="Couldn't load the organizations. You can still make this user a superadmin, or retry."
+                    />
+                    <app-button
+                        type="outline-primary"
+                        (click)="retryLoadOrganizations()"
+                    >
+                        Retry
+                    </app-button>
+                </div>
             }
             @case ('loaded') {
                 <app-step-assign-to-org

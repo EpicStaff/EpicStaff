@@ -74,7 +74,7 @@ describe('CreateUserDialogComponent', () => {
     let fixture: ComponentFixture<CreateUserDialogComponent>;
     let dialogKeys: Subject<KeyboardEvent>;
 
-    function render(user: AggregatedUser): void {
+    function render(user?: AggregatedUser): void {
         dialogKeys = new Subject<KeyboardEvent>();
         TestBed.configureTestingModule({
             providers: [
@@ -139,11 +139,13 @@ describe('CreateUserDialogComponent', () => {
         return [...host().querySelectorAll('.table-row .org-name')].map((name) => name.textContent?.trim() ?? '');
     }
 
-    function saveButton(): HTMLButtonElement {
-        return [...host().querySelectorAll<HTMLButtonElement>('.header .actions button')].find(
-            (button) => button.textContent?.trim() === 'Save'
+    function buttonLabelled(label: string): HTMLButtonElement {
+        return [...host().querySelectorAll<HTMLButtonElement>('button')].find(
+            (button) => button.textContent?.trim() === label
         )!;
     }
+
+    const saveButton = (): HTMLButtonElement => buttonLabelled('Save');
 
     function pressEnter(): void {
         const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
@@ -236,5 +238,59 @@ describe('CreateUserDialogComponent', () => {
         expect(saveButton().disabled).toBe(true);
         expect(TestBed.inject(DialogRef).close).not.toHaveBeenCalled();
         http.expectNone(() => true);
+    });
+
+    it('shows the table after a retry of a failed organization load', () => {
+        render(EDITED_USER);
+        failOrganizations();
+
+        buttonLabelled('Retry').click();
+        fixture.detectChanges();
+        expect(host().querySelector('app-loading-spinner')).not.toBeNull();
+        expect(buttonLabelled('Retry')).toBeUndefined();
+
+        answerOrganizations([ALPHA, BETA]);
+
+        expect(host().querySelector('app-error-banner')).toBeNull();
+        expect(shownOrganizations()).toEqual(['Alpha', 'Beta']);
+        expect(saveButton().disabled).toBe(false);
+    });
+
+    it('lets a superadmin be granted, but not a regular save, when the organizations fail to load', () => {
+        render({ ...EDITED_USER, memberships: [] });
+        failOrganizations();
+
+        details().form.controls.superadmin.setValue(true);
+        fixture.detectChanges();
+        expect(saveButton().disabled).toBe(false);
+
+        details().form.controls.superadmin.setValue(false);
+        fixture.detectChanges();
+        expect(saveButton().disabled).toBe(true);
+
+        details().form.controls.superadmin.setValue(true);
+        fixture.detectChanges();
+        saveButton().click();
+
+        http.expectOne('/api/admin/users/5/grant-superadmin/').flush(null);
+        expect(TestBed.inject(DialogRef).close).toHaveBeenCalledWith(true);
+    });
+
+    it('creates a superadmin, but not a regular user, when the organizations fail to load', () => {
+        render();
+        failOrganizations();
+        details().form.patchValue({ email: 'new@example.com', password: 'secret-password' });
+        fixture.detectChanges();
+        expect(buttonLabelled('Create').disabled).toBe(true);
+
+        details().form.controls.superadmin.setValue(true);
+        fixture.detectChanges();
+        buttonLabelled('Create').click();
+
+        const creation = http.expectOne('/api/admin/users/');
+        expect(creation.request.method).toBe('POST');
+        creation.flush({ id: 7, email: 'new@example.com' });
+        http.expectOne('/api/admin/users/7/grant-superadmin/').flush(null);
+        expect(TestBed.inject(DialogRef).close).toHaveBeenCalledWith(true);
     });
 });
