@@ -12,7 +12,6 @@ from src.shared.models import UserAction
 from user_audit.context import mark_request_handled
 from user_audit.recorder import record_user_action
 
-from rbac.access.asserts import assert_within_ceiling
 from rbac.access.effective import EffectivePermissions
 from rbac.access.entity_permissions.editor import (
     EntityRuleChange,
@@ -82,16 +81,18 @@ class RoleManagementService(CrossOrgResourceService):
         """Create an org-scoped custom role. `permissions` is a list of
         {resource_type, bitmask}; `auto_grant_new_entities` and
         `entity_permission_changes` are as `RoleValidationService` cleans
-        them. Enforces the ceiling rule and per-org CREATE. Atomic.
+        them. Enforces per-org CREATE; the escalation ceiling is held by the
+        editor, after its validation. Atomic.
 
         Raises:
             FormValidationError: The role may not hold the access asked for
                 (see `RolePermissionEditor.apply`); nothing is created.
+            PermissionEscalationError: The access is valid but beyond the
+                actor's own; nothing is created.
         """
         with transaction.atomic():
             effective = self._resolver.resolve(user=actor, org_id=org_id)
             self.assert_can(effective=effective, action=Permission.CREATE)
-            self._assert_within_ceiling(effective=effective, permissions=permissions)
             self._assert_name_available(org_id=org_id, name=name, exclude_role_id=None)
             # For non-superadmin callers the resolve() above already proved
             # membership (hence the org exists). Superadmin skips that check, so
@@ -122,8 +123,9 @@ class RoleManagementService(CrossOrgResourceService):
         whole of the Default Actions: a resource type it leaves out keeps its row
         with no actions. Own rules change only where `entity_permission_changes`
         names an item. Atomic + row-locked: a refused access change
-        (FormValidationError, see `RolePermissionEditor.apply`) leaves the name
-        and description as they were too.
+        (FormValidationError, or PermissionEscalationError for access beyond the
+        actor's own; see `RolePermissionEditor.apply`) leaves the name and
+        description as they were too.
 
         A role the caller cannot see raises RoleNotFoundError (404) from
         `resolve_for_write`, so this endpoint never confirms an id that the
@@ -135,8 +137,6 @@ class RoleManagementService(CrossOrgResourceService):
             self.assert_mutable(role)
             effective = self.resolve_for_write(actor, role.org_id, action=Permission.UPDATE)
             self.assert_can(effective=effective, action=Permission.UPDATE)
-            if "permissions" in changes:
-                self._assert_within_ceiling(effective=effective, permissions=changes["permissions"])
             previous_name, previous_description = role.name, role.description
             if "name" in changes:
                 self._assert_name_available(
@@ -510,15 +510,6 @@ class RoleManagementService(CrossOrgResourceService):
             raise PermissionDenied(
                 "You do not have permission to manage roles in this organization."
             )
-
-    def _assert_within_ceiling(self, effective, permissions) -> None:
-        """Ceiling rule for authoring: every requested bit must be within the
-        caller's own effective permissions. Adapts the validator's
-        `[{resource_type, bitmask}]` shape onto the shared assertion, which
-        role assignment uses too. Collapsing the list into a mapping cannot
-        lose an entry -- RoleValidationService rejects a duplicate
-        resource_type. Superadmin bypasses."""
-        assert_within_ceiling(effective, {e["resource_type"]: e["bitmask"] for e in permissions})
 
     @staticmethod
     def _assert_not_own_role(actor, role) -> None:

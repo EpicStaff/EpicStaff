@@ -7,12 +7,12 @@ from functools import reduce
 from operator import or_
 
 from django.db import transaction
-from django.db.models import Model
 
 from rbac.access.effective import EffectivePermissions
 from rbac.access.entity_permissions._editor_diff import _AccessDiffWriter, _StoredAccess
 from rbac.access.entity_permissions._editor_lines import _ChangeLines, _ImpactOnItems
 from rbac.access.entity_permissions._editor_validation import _AccessChangeValidator
+from rbac.access.entity_permissions.ceiling import EntityPermissionCeiling
 from rbac.access.entity_permissions.kinds import EntityPermissionKind
 from rbac.access.entity_permissions.registry import ENTITY_PERMISSION_KINDS
 from rbac.models import Role, RolePermission
@@ -70,28 +70,6 @@ class RoleAccessChangeSummary:
     changed: bool
 
 
-class _AccessCeiling:
-    """Holds what an actor hands out through a role against the actor's own access.
-
-    Allows everything for now. Until it checks, `RoleManagementService` holds the
-    Default Actions of a save against the actor's own before it calls the editor.
-    """
-
-    def __init__(self, actor: EffectivePermissions):
-        self._actor = actor
-
-    def assert_within(
-        self, changes: RoleAccessChanges, targets: Mapping[tuple[str, int], Model]
-    ) -> None:
-        """Refuse changes that give more than the actor holds.
-
-        Args:
-            targets: The items the rule changes are about, by kind code and id, each
-                with the actor's own actions on it in `entity_permissions_mask`.
-        """
-        # TODO: refuse Default Actions and own rules beyond the actor's own access.
-
-
 class _OwnRuleMasks:
     """Reads what a role's own rules give on each resource type, all items taken together.
 
@@ -126,6 +104,8 @@ class RolePermissionEditor:
     role and its rules alone; who created an item plays no part.
     """
 
+    _ceiling = EntityPermissionCeiling()
+
     def apply(
         self,
         *,
@@ -151,6 +131,8 @@ class RolePermissionEditor:
                 resource type and item with its reason. An item of another
                 organization, in the recycle bin, missing or hidden from the actor is
                 "Not found." alike.
+            PermissionEscalationError: The changes are valid, but give the role an
+                action the actor does not hold (403); see `EntityPermissionCeiling`.
         """
         with transaction.atomic():
             summary = self._apply(role, changes, actor, with_impact=dry_run)
@@ -199,8 +181,14 @@ class RolePermissionEditor:
         with_impact: bool,
     ) -> RoleAccessChangeSummary:
         targets = _AccessChangeValidator(role, actor).validate(changes)
-        _AccessCeiling(actor).assert_within(changes, targets)
         diff = _StoredAccess(role).diff_to(changes, targets)
+        self._ceiling.assert_save_within(
+            actor=actor,
+            org_id=role.org_id,
+            role=role,
+            before=diff.access_before,
+            after=diff.access_after,
+        )
         impact = _ImpactOnItems(role, diff.kinds_with_changed_access if with_impact else ())
         _AccessDiffWriter(role).write(diff)
         self.recompute_allowed(role)

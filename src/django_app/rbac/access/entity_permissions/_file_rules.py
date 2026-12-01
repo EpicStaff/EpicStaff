@@ -1,6 +1,6 @@
 """A role's own rules on files and folders, resolved through the folder tree."""
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from functools import cached_property
 from typing import TYPE_CHECKING, NamedTuple
@@ -107,11 +107,21 @@ class _RoleFileRules:
         kind: The kind of files and folders.
         role: The role whose rules apply. None for a principal that cannot have rules:
             nothing is read and everything gets the default.
+        rule_rows: The rules to apply in place of the role's stored ones, each as the
+            organization id, path and item type of a stored item and the rule's mask.
+            Nothing is read then.
     """
 
-    def __init__(self, kind: "EntityPermissionKind", role: Role | None):
+    def __init__(
+        self,
+        kind: "EntityPermissionKind",
+        role: Role | None,
+        *,
+        rule_rows: Iterable[tuple[int, str, str, int]] | None = None,
+    ):
         self._kind = kind
         self._role = role
+        self._given_rule_rows = rule_rows
         self._file_actions = int(kind.entity_actions)
         self._folder_actions = int(kind.entity_actions | Permission.CREATE)
 
@@ -168,14 +178,9 @@ class _RoleFileRules:
 
     @cached_property
     def _rules(self) -> dict[tuple[int, str], _OwnRule]:
-        """The role's rules by organization and path; a path holds one live item at most."""
-        if self._role is None:
-            return {}
-        item = self._kind.link_field
+        """The rules by organization and path; a path holds one live item at most."""
         rules = {}
-        for org_id, path, item_type, permissions in self._rules_of_stored_items().values_list(
-            f"{item}__org_id", f"{item}__path", f"{item}__item_type", "permissions"
-        ):
+        for org_id, path, item_type, permissions in self._rule_rows():
             is_folder = item_type == _FOLDER
             holdable = self._folder_actions if is_folder else self._file_actions
             rules[org_id, path] = _OwnRule(
@@ -186,6 +191,16 @@ class _RoleFileRules:
                 reaches_inside=is_folder and path.endswith("/"),
             )
         return rules
+
+    def _rule_rows(self) -> Iterable[tuple[int, str, str, int]]:
+        if self._given_rule_rows is not None:
+            return self._given_rule_rows
+        if self._role is None:
+            return ()
+        item = self._kind.link_field
+        return self._rules_of_stored_items().values_list(
+            f"{item}__org_id", f"{item}__path", f"{item}__item_type", "permissions"
+        )
 
     def _rules_of_stored_items(self) -> QuerySet:
         # A rule stays with its item in the recycle bin, to apply again after a restore.

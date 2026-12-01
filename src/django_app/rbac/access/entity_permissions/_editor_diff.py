@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from django.db.models import Model
 
+from rbac.access.entity_permissions.ceiling import RoleAccessSnapshot
 from rbac.access.entity_permissions.kinds import EntityPermissionKind
 from rbac.access.entity_permissions.registry import kinds_of
 from rbac.models import Role, RolePermission
@@ -49,11 +50,18 @@ class _AccessDiff:
     """The differences between a role's stored access and what a save asks for.
 
     Holds only what really differs: saving what is already stored gives an empty diff.
+
+    Attributes:
+        stored_default_actions: The Default Actions before the save, by resource type;
+            the changes are read against them.
+        stored_auto_grant: The new-items setting before the save, by resource type.
     """
 
     default_actions: tuple[_DefaultActionsChange, ...]
     auto_grant: tuple[_AutoGrantChange, ...]
     rules: tuple[_OwnRuleChange, ...]
+    stored_default_actions: Mapping[str, int]
+    stored_auto_grant: Mapping[str, bool]
 
     @property
     def changed(self) -> bool:
@@ -67,6 +75,34 @@ class _AccessDiff:
         )
         by_rule = (change.kind for change in self.rules)
         return tuple(dict.fromkeys([*by_default, *by_rule]))
+
+    @property
+    def access_before(self) -> RoleAccessSnapshot:
+        """The role's access as stored, at what the save changes."""
+        return RoleAccessSnapshot(
+            default_actions=self.stored_default_actions,
+            auto_grant_new_entities=self.stored_auto_grant,
+            entity_rules={(change.kind, change.entity_id): change.before for change in self.rules},
+        )
+
+    @property
+    def access_after(self) -> RoleAccessSnapshot:
+        """The role's access once the diff is written, at what the save changes."""
+        default_actions = {
+            **self.stored_default_actions,
+            **{change.resource_type: change.after for change in self.default_actions},
+        }
+        # A type that gets its row by this save starts with the setting's default.
+        auto_grant = {
+            **dict.fromkeys(default_actions, _AUTO_GRANT_BY_DEFAULT),
+            **self.stored_auto_grant,
+            **{change.resource_type: change.enabled for change in self.auto_grant},
+        }
+        return RoleAccessSnapshot(
+            default_actions=default_actions,
+            auto_grant_new_entities=auto_grant,
+            entity_rules={(change.kind, change.entity_id): change.after for change in self.rules},
+        )
 
 
 class _StoredAccess:
@@ -88,6 +124,13 @@ class _StoredAccess:
             default_actions=tuple(self._default_action_changes(rows, changes.default_actions)),
             auto_grant=tuple(self._auto_grant_changes(rows, changes.auto_grant_new_entities)),
             rules=tuple(self._rule_changes(changes.entity_rules, targets)),
+            stored_default_actions={
+                resource_type: default_actions
+                for resource_type, (default_actions, _) in rows.items()
+            },
+            stored_auto_grant={
+                resource_type: auto_grant for resource_type, (_, auto_grant) in rows.items()
+            },
         )
 
     def _rows(self) -> dict[str, tuple[int, bool]]:

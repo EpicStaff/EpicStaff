@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import ClassVar
 
@@ -70,11 +71,11 @@ class EntityPermissionKind(ABC):
         internal_rows = self.model.internal_rows
         return visible_rows if internal_rows is None else visible_rows & ~internal_rows
 
-    # NOTE: the three members below say what an own rule on one given item may hold.
-    # They serve the role permission editor and stay private until their public names
-    # are approved.
+    # NOTE: the members below say what an own rule on one given item may hold and
+    # what a set of rules gives. They serve the role permission editor and the
+    # escalation ceiling, and stay private until their public names are approved.
 
-    # Fields of an item the two methods below read; the editor loads them with the item.
+    # Fields of an item the methods below read; the editor loads them with the item.
     _rule_item_fields: ClassVar[tuple[str, ...]] = ()
 
     def _is_folder(self, item: Model) -> bool:
@@ -84,6 +85,28 @@ class EntityPermissionKind(ABC):
     def _rule_actions_on(self, item: Model) -> Permission:
         """Return the actions an own rule on `item` may hold."""
         return self.entity_actions
+
+    def _rule_point_rows(self) -> QuerySet:
+        """Return the rows whose own rules the escalation ceiling compares, of every organization.
+
+        The rows in the recycle bin are among them: a rule stays with its item there
+        and applies again once the item is restored.
+        """
+        return self.model._base_manager.all()
+
+    @abstractmethod
+    def _actions_by_rules(
+        self, rules: Mapping[Model, int], *, default_mask: int
+    ) -> Callable[[Model], int]:
+        """Return the function giving an item the actions of a role that has these own rules.
+
+        What `with_actions` answers, for rules that are already read: nothing is
+        queried. An item is asked for with its `_rule_item_fields` loaded.
+
+        Args:
+            rules: The role's own rules, by the item each is on.
+            default_mask: The role's default actions for `resource_type`.
+        """
 
     @abstractmethod
     def with_actions(self, queryset: QuerySet, *, role: Role, default_mask: int) -> QuerySet:
@@ -99,6 +122,13 @@ class EntityPermissionKind(ABC):
 
 class FlatEntityPermissionKind(EntityPermissionKind):
     """A kind without a hierarchy: an item's own rule, else the role's default actions."""
+
+    def _actions_by_rules(
+        self, rules: Mapping[Model, int], *, default_mask: int
+    ) -> Callable[[Model], int]:
+        # The formula of `with_actions` below.
+        holdable = int(self.entity_actions) | (default_mask & Permission.CREATE)
+        return lambda item: rules.get(item, default_mask) & holdable
 
     def with_actions(self, queryset: QuerySet, *, role: Role, default_mask: int) -> QuerySet:
         # An own rule replaces the default even when it holds no actions (0). A role has
@@ -120,7 +150,7 @@ class StorageEntityPermissionKind(EntityPermissionKind):
     """Files and folders: an item's own rule, else the rule of the nearest ancestor folder
     that has one, else the role's default actions."""
 
-    _rule_item_fields: ClassVar[tuple[str, ...]] = ("item_type",)
+    _rule_item_fields: ClassVar[tuple[str, ...]] = ("item_type", "path")
 
     def _is_folder(self, item: Model) -> bool:
         return item.item_type == _FOLDER
@@ -130,6 +160,27 @@ class StorageEntityPermissionKind(EntityPermissionKind):
         # created is asked of its folder, so a rule on a file never holds it.
         folder_only = Permission.CREATE if self._is_folder(item) else Permission(0)
         return self.entity_actions | folder_only
+
+    def _rule_point_rows(self) -> QuerySet:
+        # TODO: count the rules of files and folders in the recycle bin too. A binned
+        # folder's rule reaches what is restored with it, and a new item may have taken
+        # its path, so that needs a second folder tree, "everything restored", next to
+        # the stored one. Until then only stored items are compared.
+        return self.model._default_manager.all()
+
+    def _actions_by_rules(
+        self, rules: Mapping[Model, int], *, default_mask: int
+    ) -> Callable[[Model], int]:
+        file_rules = _RoleFileRules(
+            self,
+            None,
+            rule_rows=[
+                (item.org_id, item.path, item.item_type, mask) for item, mask in rules.items()
+            ],
+        )
+        return lambda item: file_rules.mask_for_path(
+            item.org_id, item.path, default_mask=default_mask
+        )
 
     def with_actions(self, queryset: QuerySet, *, role: Role, default_mask: int) -> QuerySet:
         # What a rule gives depends on the item: a folder rule may hold Create, a file
