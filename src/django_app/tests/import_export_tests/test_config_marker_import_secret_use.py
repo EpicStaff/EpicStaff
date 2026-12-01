@@ -18,6 +18,7 @@ from tables.import_export.strategies.nodes.node_maps import NODE_TYPE_TO_ENTITY_
 from tables.models import Graph
 from ai_models.models import LLMConfig, LLMModel, Provider
 from tables.services.secrets import secret_service
+from tests.entity_permission_fixtures import assert_use_denied
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -96,8 +97,7 @@ class TestGraphImportEndpoint:
             format="multipart",
         )
 
-        assert response.status_code == 400, response.json()
-        assert marked_field in response.json()["message"]
+        assert_use_denied(response, gateway_token)
         # The LLM model was created earlier in this import; it must be rolled back too.
         assert not LLMModel.objects.filter(name="marker-import-model").exists()
         assert LLMConfig.objects.count() == configs_before
@@ -164,8 +164,7 @@ def test_partial_import_of_a_new_marker_without_use_is_rejected_and_rolled_back(
         format="multipart",
     )
 
-    assert response.status_code == 400, response.json()
-    assert marked_field in response.json()["message"]
+    assert_use_denied(response, gateway_token)
     assert not LLMModel.objects.filter(name="marker-import-model").exists()
     assert LLMConfig.objects.count() == configs_before
     assert target.agent_node_list.count() == nodes_before

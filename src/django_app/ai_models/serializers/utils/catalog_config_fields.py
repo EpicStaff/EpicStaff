@@ -11,6 +11,7 @@ from rbac.authorship.policy import resolve_author
 from rbac.models.enums import Permission, ResourceType
 from rbac.scoping.fields import resolve_active_org_id
 from rest_framework import serializers
+from tables.services.secrets.request_actor import actor_from_request
 
 from ai_models.domain.specs import ModelKind
 from ai_models.services.catalog_model_resolver import (
@@ -171,6 +172,7 @@ class CatalogConfigFieldsMixin(serializers.Serializer):
             attrs.get("connection", self.instance.connection if self.instance else {}),
             self._org_id(),
             stored_connection=self.instance.connection if keeps_provider else None,
+            actor=actor_from_request(self.context.get("request")),
         )
 
     def _reject_pair_naming_another_model(self, model, sent_pair: dict) -> None:

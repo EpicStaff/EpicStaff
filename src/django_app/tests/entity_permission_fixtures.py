@@ -26,6 +26,7 @@ from tables.services.storage_service.db_sync import StorageFileSync
 __all__ = [
     "ITEM_FACTORIES",
     "admin_client",
+    "assert_use_denied",
     "client_of",
     "give_rule",
     "make_python_tool",
@@ -58,6 +59,15 @@ def give_rule(role, item, actions):
     RolePermission.objects.filter(role=role, resource_type=kind.resource_type.value).update(
         allowed_permissions=F("allowed_permissions").bitor(int(actions))
     )
+
+
+def assert_use_denied(response, *secrets):
+    """The write was refused once, naming exactly these secrets: ones the caller may view and lacks Use on."""
+    assert response.status_code == 403, response.content
+    assert response.json()["denied_entities"] == [
+        {"entity_type": "secret", "id": secret.id, "name": secret.name, "action": "use"}
+        for secret in secrets
+    ]
 
 
 def client_of(user, org):

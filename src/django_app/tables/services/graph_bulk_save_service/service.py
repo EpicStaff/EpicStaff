@@ -34,6 +34,7 @@ from tables.services.node_number_service import NodeNumberService
 from tables.services.secrets import SecretUseDeniedError
 from tables.services.secrets.python_code_sites import GRAPH_PYTHON_CODE_SITES
 from tables.services.secrets.request_actor import actor_from_request
+from tables.services.secrets.secret_use_service import secret_use_service
 from tables.services.storage_grants.actor import GrantActor
 from tables.validators.run_refusal_validator import node_run_refusals
 
@@ -112,96 +113,103 @@ class GraphBulkSaveService:
         if graph.save_version != expected_save_version:
             raise GraphSaveVersionConflictError(current_version=graph.save_version)
 
-        # Pass 1: validate deletions
-        deletion_errors = self._validate_deletions(graph, deleted_data)
-        if deletion_errors:
-            all_errors["deleted"] = deletion_errors
+        # Every node is checked before the save is refused for lacking Use on a secret:
+        # the refusal then names the secrets of all nodes, and any other error of the
+        # save, a secret out of the caller's sight included, answers first. The block
+        # ends before anything is written.
+        with secret_use_service.one_write(actor_from_request(request)):
+            # Pass 1: validate deletions
+            deletion_errors = self._validate_deletions(graph, deleted_data)
+            if deletion_errors:
+                all_errors["deleted"] = deletion_errors
 
-        # Pass 1: validate nodes (driven by registry — no hardcoded lists)
-        # {list_key: {item index: real routing target ids}}, so a bad routing ref is
-        # reported on the decision table item that holds it.
-        routing_refs_by_item: dict[str, dict[int, set[int]]] = {}
-        created_uuids: dict[str, list[tuple[int, UUID]]] = {}
-        for config in NODE_TYPE_REGISTRY:
-            incoming = validated_input.get(config.list_key, [])
-            if not incoming:
-                continue
-            db_map = {
-                obj.id: obj
-                for obj in config.model_class.objects.filter(graph=graph).prefetch_related(
-                    *_stored_secret_prefetches(config.model_class)
-                )
-            }
-            result = self._validate_node_list(graph, incoming, config, db_map, payload_temp_ids)
-            if result.created_uuids:
-                created_uuids[config.list_key] = result.created_uuids
-            if result.errors:
-                all_errors[config.list_key] = result.errors
+            # Pass 1: validate nodes (driven by registry — no hardcoded lists)
+            # {list_key: {item index: real routing target ids}}, so a bad routing ref is
+            # reported on the decision table item that holds it.
+            routing_refs_by_item: dict[str, dict[int, set[int]]] = {}
+            created_uuids: dict[str, list[tuple[int, UUID]]] = {}
+            for config in NODE_TYPE_REGISTRY:
+                incoming = validated_input.get(config.list_key, [])
+                if not incoming:
+                    continue
+                db_map = {
+                    obj.id: obj
+                    for obj in config.model_class.objects.filter(graph=graph).prefetch_related(
+                        *_stored_secret_prefetches(config.model_class)
+                    )
+                }
+                result = self._validate_node_list(graph, incoming, config, db_map, payload_temp_ids)
+                if result.created_uuids:
+                    created_uuids[config.list_key] = result.created_uuids
+                if result.errors:
+                    all_errors[config.list_key] = result.errors
+                else:
+                    node_saveables.extend(result.node_saveables)
+                    edge_saveables.extend(result.deferred_saveables)
+                    if result.real_routing_node_ids_by_index:
+                        routing_refs_by_item[config.list_key] = (
+                            result.real_routing_node_ids_by_index
+                        )
+
+            # Pass 1: validate client-sent node uuids across all node lists and tables
+            uuid_errors = NodeUuidValidator().find_errors(graph, created_uuids, deleted_data)
+            for list_key, errors in uuid_errors.items():
+                all_errors.setdefault(list_key, []).extend(errors)
+
+            # Pass 1: validate edges
+            existing_node_ref_errors = []
+            edge_refs_to_validate: set[int] = set()
+
+            edge_result = self._validate_edge_list(
+                graph,
+                validated_input.get("edge_list", []),
+                EdgeBulkSerializer,
+                Edge,
+                payload_temp_ids,
+            )
+            if edge_result.errors:
+                all_errors["edge_list"] = edge_result.errors
             else:
-                node_saveables.extend(result.node_saveables)
-                edge_saveables.extend(result.deferred_saveables)
-                if result.real_routing_node_ids_by_index:
-                    routing_refs_by_item[config.list_key] = result.real_routing_node_ids_by_index
+                edge_saveables.extend(edge_result.saveables)
+                edge_refs_to_validate |= edge_result.real_node_ids
 
-        # Pass 1: validate client-sent node uuids across all node lists and tables
-        uuid_errors = NodeUuidValidator().find_errors(graph, created_uuids, deleted_data)
-        for list_key, errors in uuid_errors.items():
-            all_errors.setdefault(list_key, []).extend(errors)
-
-        # Pass 1: validate edges
-        existing_node_ref_errors = []
-        edge_refs_to_validate: set[int] = set()
-
-        edge_result = self._validate_edge_list(
-            graph,
-            validated_input.get("edge_list", []),
-            EdgeBulkSerializer,
-            Edge,
-            payload_temp_ids,
-        )
-        if edge_result.errors:
-            all_errors["edge_list"] = edge_result.errors
-        else:
-            edge_saveables.extend(edge_result.saveables)
-            edge_refs_to_validate |= edge_result.real_node_ids
-
-        # Batch-validate that every real (non-temp) edge endpoint and decision table
-        # routing ref belongs to this graph. The message is the
-        # same for a nonexistent and a foreign id, so existence never leaks.
-        # A node deleted by this request still exists now but not after Pass 2,
-        # so a reference to it counts as outside the graph too.
-        all_real_refs = edge_refs_to_validate.union(
-            *(
-                refs
-                for refs_by_index in routing_refs_by_item.values()
-                for refs in refs_by_index.values()
-            )
-        )
-        if all_real_refs:
-            invalid_ids = self._find_node_ids_outside_graph(all_real_refs, graph.id) | (
-                all_real_refs & self._collect_deleted_node_ids(deleted_data)
-            )
-            invalid_edge_refs = invalid_ids & edge_refs_to_validate
-            if invalid_edge_refs:
-                existing_node_ref_errors.append(
-                    f"Edge references node IDs not found in this graph: {sorted(invalid_edge_refs)}"
+            # Batch-validate that every real (non-temp) edge endpoint and decision table
+            # routing ref belongs to this graph. The message is the
+            # same for a nonexistent and a foreign id, so existence never leaks.
+            # A node deleted by this request still exists now but not after Pass 2,
+            # so a reference to it counts as outside the graph too.
+            all_real_refs = edge_refs_to_validate.union(
+                *(
+                    refs
+                    for refs_by_index in routing_refs_by_item.values()
+                    for refs in refs_by_index.values()
                 )
-            for list_key, refs_by_index in routing_refs_by_item.items():
-                for index, refs in refs_by_index.items():
-                    invalid_routing_refs = invalid_ids & refs
-                    if invalid_routing_refs:
-                        message = (
-                            "Decision table routing references node IDs not found in this graph: "
-                            f"{sorted(invalid_routing_refs)}"
-                        )
-                        all_errors.setdefault(list_key, []).append(
-                            {"index": index, "errors": [message]}
-                        )
-        if existing_node_ref_errors:
-            all_errors.setdefault("edge_list", []).extend(existing_node_ref_errors)
+            )
+            if all_real_refs:
+                invalid_ids = self._find_node_ids_outside_graph(all_real_refs, graph.id) | (
+                    all_real_refs & self._collect_deleted_node_ids(deleted_data)
+                )
+                invalid_edge_refs = invalid_ids & edge_refs_to_validate
+                if invalid_edge_refs:
+                    existing_node_ref_errors.append(
+                        f"Edge references node IDs not found in this graph: {sorted(invalid_edge_refs)}"
+                    )
+                for list_key, refs_by_index in routing_refs_by_item.items():
+                    for index, refs in refs_by_index.items():
+                        invalid_routing_refs = invalid_ids & refs
+                        if invalid_routing_refs:
+                            message = (
+                                "Decision table routing references node IDs not found in this graph: "
+                                f"{sorted(invalid_routing_refs)}"
+                            )
+                            all_errors.setdefault(list_key, []).append(
+                                {"index": index, "errors": [message]}
+                            )
+            if existing_node_ref_errors:
+                all_errors.setdefault("edge_list", []).extend(existing_node_ref_errors)
 
-        if all_errors:
-            raise BulkSaveValidationError(all_errors)
+            if all_errors:
+                raise BulkSaveValidationError(all_errors)
 
         # Pass 2: atomic write
         try:

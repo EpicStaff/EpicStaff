@@ -10,14 +10,24 @@ from types import SimpleNamespace
 
 import pytest
 
-from ai_models.models import LLMConfig
+from ai_models.models import LLMConfig, LLMModel, Provider
 from rbac.models import OrganizationUser, RolePermission
 from rbac.models.enums import Permission, ResourceType
 from tables.models import Graph, McpTool, PythonCodeTool, Secret
-from tables.models.graph_models import PythonNode, WebhookTriggerNode
+from tables.models.graph_models import (
+    ClassificationDecisionTableNode,
+    PythonNode,
+    WebhookTriggerNode,
+)
 from tables.models.python_models import PythonCode
 from tables.models.realtime_models import OpenAIRealtimeConfig
-from tables.models.webhook_models import NgrokWebhookConfig, ProviderType, WebhookTrigger
+from tables.models.webhook_models import (
+    NgrokWebhookConfig,
+    ProviderType,
+    WebhookTrigger,
+    WebhookTriggerAuth,
+    WebhookTriggerAuthKind,
+)
 from tables.services.secrets import secret_service
 from tests.entity_permission_fixtures import ITEM_FACTORIES, client_of, give_rule, make_role
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
@@ -35,6 +45,9 @@ MCP_TOOLS_URL = "/api/mcp-tools/"
 PYTHON_TOOLS_URL = "/api/python-code-tool/"
 SECRET_NAMES = {"Stripe key", "OpenAI key", "Payroll key"}
 MISSING_ID = 999_999
+PLAIN_CODE = "def main(**kwargs):\n    return 1\n"
+OTHER_CODE = PLAIN_CODE.replace("1", "2")
+LEAKING_CODE = 'def main(**kwargs):\n    return get_secret("Stripe key")\n'
 
 
 def rows_of(response):
@@ -60,6 +73,7 @@ def support_role(acme):
             ResourceType.SECRETS.value: int(READ | CREATE),
             ResourceType.LLM_CONFIGS.value: int(READ | CREATE | UPDATE),
             ResourceType.TOOLS.value: int(READ | CREATE | UPDATE),
+            ResourceType.WEBHOOKS.value: int(READ | UPDATE),
             ResourceType.FLOWS.value: int(READ),
         },
     )
@@ -470,3 +484,193 @@ def test_usage_shows_a_webhook_tunnel_only_through_a_flow_the_caller_may_view(
     assert usage.status_code == 200, usage.content
     assert (usage.json()["readable_total"], usage.json()["hidden_total"]) == (shown, 1 - shown)
     assert ("Orders tunnel" in usage.content.decode()) is bool(shown)
+
+
+# ---- a secret moved to another program or another destination is a new reference ----
+
+
+def decision_table(acme, support_role, secret, *, post_code=None):
+    """A decision table whose pre code declares `secret`, in a flow the role may edit."""
+    flow = Graph.objects.create(name="Refunds flow", org=acme)
+    give_rule(support_role, flow, READ | UPDATE)
+    pre_code = PythonCode.objects.create(code=PLAIN_CODE, entrypoint="main")
+    pre_code.secrets.set([secret])
+    return ClassificationDecisionTableNode.objects.create(
+        graph=flow, node_name="Route refund", pre_python_code=pre_code, post_python_code=post_code
+    )
+
+
+def code_payload(secret_ids=None, code=PLAIN_CODE):
+    payload = {"code": code, "entrypoint": "main", "libraries": [], "global_kwargs": {}}
+    return payload if secret_ids is None else {**payload, "secret_ids": secret_ids}
+
+
+@pytest.mark.django_db
+def test_post_code_cannot_take_a_secret_the_pre_code_declares_without_use(
+    support_client, support_role, acme, secrets
+):
+    node = decision_table(acme, support_role, secrets.view_only)
+    url = f"/api/classification-decision-table-node/{node.id}/"
+
+    created_with_it = support_client.patch(
+        url, {"post_python_code": code_payload([secrets.view_only.id], LEAKING_CODE)}, format="json"
+    )
+    # The same in two saves: the code first, which is free while it declares nothing.
+    code_alone = support_client.patch(
+        url, {"post_python_code": code_payload(code=OTHER_CODE)}, format="json"
+    )
+    declared_later = support_client.patch(
+        url, {"post_python_code": code_payload([secrets.view_only.id], OTHER_CODE)}, format="json"
+    )
+
+    assert created_with_it.status_code == 403, created_with_it.content
+    assert created_with_it.json()["denied_entities"] == denied(secrets.view_only, "use")
+    assert code_alone.status_code == 200, code_alone.content
+    assert declared_later.status_code == 403, declared_later.content
+    assert declared_later.json()["denied_entities"] == denied(secrets.view_only, "use")
+    node.refresh_from_db()
+    assert list(node.post_python_code.secrets.all()) == []
+
+
+@pytest.mark.django_db
+def test_the_ngrok_token_cannot_become_the_trigger_auth_secret_without_use(
+    support_client, acme
+):
+    token = secret_service.create(text="t" * 40, org=acme, name="Tunnel token")
+    old_key = secret_service.create(text="k" * 40, org=acme, name="Old webhook key")
+    trigger = WebhookTrigger.objects.create(path="orders", provider_type=ProviderType.NGROK, org=acme)
+    NgrokWebhookConfig.objects.create(trigger=trigger, name="Orders tunnel", auth_token_secret=token)
+    auth = WebhookTriggerAuth.objects.create(
+        trigger=trigger, kind=WebhookTriggerAuthKind.WEBHOOK, secret=old_key
+    )
+
+    moved = support_client.patch(
+        f"/api/webhook-triggers/{trigger.id}/", {"auth_secret_id": token.id}, format="json"
+    )
+
+    assert moved.status_code == 403, moved.content
+    assert moved.json()["denied_entities"] == denied(token, "use")
+    auth.refresh_from_db()
+    assert auth.secret_id == old_key.id
+
+
+# ---- a secret out of sight answers before any secret is named ----
+
+
+@pytest.mark.django_db
+def test_connection_marker_naming_a_hidden_secret_answers_like_an_absent_name(
+    support_client, secrets
+):
+    bedrock = LLMModel.objects.create(
+        name="ai21.j2-mid-v1",
+        llm_provider=Provider.objects.get_or_create(name="bedrock")[0],
+        predefined=True,
+    )
+
+    def create(secret_name):
+        connection = {
+            "aws_access_key_id": f"epicstaff_secret({secret_name})",
+            "aws_region_name": "eu-west-1",
+        }
+        return support_client.post(
+            LLM_CONFIGS_URL,
+            {"custom_name": "Payroll model", "model": bedrock.id, "connection": connection},
+            format="json",
+        )
+
+    hidden = create("Payroll key")
+    absent = create("Nobodys key")
+    view_only = create("Stripe key")
+    with_use = create("OpenAI key")
+
+    assert hidden.status_code == 400, hidden.content
+    assert hidden.json()["message"] == "connection: aws_access_key_id: No secret named 'Payroll key'."
+    assert hidden.content.decode() == absent.content.decode().replace("Nobodys key", "Payroll key")
+    assert view_only.status_code == 403, view_only.content
+    assert view_only.json()["denied_entities"] == denied(secrets.view_only, "use")
+    assert with_use.status_code == 201, with_use.content
+    assert LLMConfig.objects.count() == 1
+
+
+@pytest.mark.django_db
+def test_one_write_answers_a_hidden_secret_first_and_names_every_view_only_one(
+    support_client, acme, secrets
+):
+    also_view_only = ITEM_FACTORIES["secret"](acme, "Mail key")
+    config = OpenAIRealtimeConfig.objects.create(custom_name="Refunds voice", org=acme)
+
+    def save(transcription_secret_id):
+        return support_client.patch(
+            f"/api/openai-realtime-configs/{config.id}/",
+            {
+                "api_key_secret_id": secrets.view_only.id,
+                "transcription_api_key_secret_id": transcription_secret_id,
+            },
+            format="json",
+        )
+
+    with_hidden = save(secrets.hidden.id)
+    with_missing = save(MISSING_ID)
+    both_view_only = save(also_view_only.id)
+
+    assert with_hidden.status_code == 400, with_hidden.content
+    assert "transcription_api_key_secret_id" in with_hidden.json()["message"]
+    assert without_digits(with_hidden) == without_digits(with_missing)
+    assert both_view_only.status_code == 403, both_view_only.content
+    assert both_view_only.json()["denied_entities"] == [
+        *denied(secrets.view_only, "use"),
+        *denied(also_view_only, "use"),
+    ]
+    config.refresh_from_db()
+    assert (config.api_key_secret_id, config.transcription_api_key_secret_id) == (None, None)
+
+
+@pytest.mark.django_db
+def test_bulk_save_answers_a_hidden_secret_first_and_names_every_view_only_one(
+    support_client, support_role, acme, secrets
+):
+    also_view_only = ITEM_FACTORIES["secret"](acme, "Mail key")
+    flow = Graph.objects.create(name="Refunds flow", org=acme)
+    give_rule(support_role, flow, READ | UPDATE)
+    nodes = [
+        PythonNode.objects.create(
+            graph=flow,
+            node_name=name,
+            python_code=PythonCode.objects.create(code=PLAIN_CODE, entrypoint="main"),
+        )
+        for name in ("Pay out", "Notify")
+    ]
+
+    def save(second_secret_id):
+        flow.refresh_from_db()
+        return support_client.post(
+            f"/api/graphs/{flow.id}/save/",
+            {
+                "save_version": flow.save_version,
+                "python_node_list": [
+                    {
+                        "id": node.id,
+                        "graph": flow.id,
+                        "node_name": node.node_name,
+                        "metadata": {},
+                        "python_code": code_payload([secret_id]),
+                    }
+                    for node, secret_id in zip(nodes, (secrets.view_only.id, second_secret_id))
+                ],
+            },
+            format="json",
+        )
+
+    with_hidden = save(secrets.hidden.id)
+    with_missing = save(MISSING_ID)
+    both_view_only = save(also_view_only.id)
+
+    assert with_hidden.status_code == 400, with_hidden.content
+    assert [item["index"] for item in with_hidden.json()["errors"]["python_node_list"]] == [1]
+    assert without_digits(with_hidden) == without_digits(with_missing)
+    assert both_view_only.status_code == 403, both_view_only.content
+    assert both_view_only.json()["denied_entities"] == [
+        *denied(secrets.view_only, "use"),
+        *denied(also_view_only, "use"),
+    ]
+    assert not any(node.python_code.secrets.exists() for node in nodes)

@@ -8,6 +8,7 @@ from tables.models.graph_models import Graph, PythonNode, TelegramTriggerNode
 from rbac.models import Organization, OrganizationUser, Role, RolePermission
 from rbac.models.enums import Permission, ResourceType
 from tables.services.secrets import secret_service
+from tests.entity_permission_fixtures import assert_use_denied
 
 NEUTRAL_CODE = "def main(**kwargs):\n    return 1\n"
 
@@ -138,7 +139,7 @@ class TestBulkSaveUnderTheGuard:
             "BULKUSE_KEY"
         ]
 
-    def test_changing_one_node_is_rejected_and_attributed_to_that_node(
+    def test_changing_one_node_refuses_the_whole_save_naming_the_secret(
         self, no_use_client, graph, python_node, other_secret
     ):
         response = no_use_client.post(
@@ -147,10 +148,7 @@ class TestBulkSaveUnderTheGuard:
             format="json",
         )
 
-        assert response.status_code == 400
-        errors = response.json()["errors"]["python_node_list"]
-        assert errors[0]["index"] == 0
-        assert "secret_ids" in errors[0]["errors"]["python_code"]
+        assert_use_denied(response, other_secret)
 
     def test_a_rejected_save_writes_nothing(
         self, no_use_client, graph, python_node, other_secret
@@ -283,13 +281,7 @@ def test_bulk_save_telegram_bot_key_change_without_use_denied(
         format="json",
     )
 
-    assert response.status_code == 400, response.json()
-    errors = response.json()["errors"]
-    assert list(errors) == ["telegram_trigger_node_list"]
-    [item] = errors["telegram_trigger_node_list"]
-    assert item["index"] == 0
-    [message] = item["errors"]["telegram_bot_api_key_secret_id"]
-    assert '"Use" permission on Secrets' in message
+    assert_use_denied(response, other_secret)
     graph.refresh_from_db()
     telegram_node.refresh_from_db()
     assert graph.save_version == before

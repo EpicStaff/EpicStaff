@@ -1,4 +1,5 @@
 from collections.abc import Iterable
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from functools import cached_property
 
@@ -41,22 +42,49 @@ _CODE_DENIED = (
 
 
 class _SecretPermissions:
-    """What one actor may do on each secret of its organization.
+    """What one actor may do on each secret of its organization, and the write it is checking.
 
-    The secrets are read once, on first need, with the actor's actions on each: every
-    check of a request, or of a copy, is answered from that one read. A secret in the
-    recycle bin is among them, as the rows that link to it keep the link until it is
-    purged; a system secret never is.
+    Nothing is read until a check needs it. Then the actor's role is resolved once and
+    the secrets are read once, with the actor's actions on each: every check of a
+    request, or of a copy, is answered from that one read. A secret in the recycle bin
+    is among them, as the rows that link to it keep the link until it is purged; a
+    system secret never is.
+
+    A write is checked as a whole inside `one_write`: every check of it runs before a
+    refusal for lacking Use is raised, so that refusal names the secrets of all its
+    fields and rows, and never comes before the answer for a secret out of sight.
     """
 
-    def __init__(self, effective: EffectivePermissions, org_id: int):
-        self._effective = effective
-        self._entity_permissions = EntityPermissionResolver(effective, org_id)
+    def __init__(self, user, org_id: int | None):
+        self._user = user
+        self._org_id = org_id
         self._kind = kind_for_model(Secret)
+        self._open_writes = 0
+        # Per check that lacked Use: the secrets, and the refusal to fall back on.
+        self._deferred: list[tuple[list[int], Exception]] = []
+
+    @cached_property
+    def _effective(self) -> EffectivePermissions | None:
+        # Without an organization there is no secret to hold an action on.
+        if self._org_id is None:
+            return None
+        try:
+            return PermissionResolver().resolve(user=self._user, org_id=self._org_id)
+        except OrgMembershipRequiredError:
+            return None
+
+    @cached_property
+    def _entity_permissions(self) -> EntityPermissionResolver:
+        return EntityPermissionResolver(self._effective, self._org_id)
 
     @cached_property
     def _secrets(self) -> dict[int, Secret]:
-        # ponytail: reads every secret of the organization once per actor. Ask for the
+        if self._effective is None:
+            return {}
+        # NOTE: rows in the recycle bin are read on purpose, against the resolver's own
+        # rule that a binned item has no actions: code keeps its link to a binned
+        # secret, and changing that code is judged by the rule the secret keeps.
+        # NOTE: reads every secret of the organization once per actor. Ask for the
         # referenced ids and names only if an organization ever holds so many secrets
         # that this read shows up.
         rows = self._entity_permissions.with_actions(
@@ -65,22 +93,36 @@ class _SecretPermissions:
         return {secret.pk: secret for secret in rows}
 
     @property
+    def acts_in_the_organization(self) -> bool:
+        """Whether the actor may act in the organization at all; without it nothing below holds."""
+        return self._effective is not None
+
+    @property
     def holds_use_on_some_secret(self) -> bool:
         """Whether the resource-type gate passes; it grants Use on no particular secret."""
-        return self._effective.can(ResourceType.SECRETS.value, Permission.USE)
+        return self.acts_in_the_organization and self._effective.can(
+            ResourceType.SECRETS.value, Permission.USE
+        )
 
     @property
     def may_name_absent_secrets(self) -> bool:
         """Whether a header marker may carry a name that names no secret the actor may view.
 
-        Such a name is one no secret has, or one of a secret the actor cannot view; the
-        two are never told apart. A marker binds by name when a run starts, so it would
-        send a hidden secret, or one created later under that name. Only an actor that
-        holds Use on every secret by default, and whose role takes no rule on a single
-        secret, may write it, as before per-item rules existed.
+        Such a name is one no secret has, or one of a secret the actor cannot view. The
+        two are never told apart, so both are refused when the marker is written. Only
+        an actor that holds Use on every secret by default, and whose role takes no
+        rule on a single secret, may write one, as before per-item rules existed.
+
+        NOTE: this is decided when the marker is written, and only then. A marker binds
+        by name when a run starts, so a marker written for a secret the actor may use
+        binds to whichever secret has that name later: once the first is binned or
+        purged, a secret another role creates under the name is sent instead, hidden
+        from the writer or not. Nothing here prevents that.
         """
-        return not self._effective.has_entity_rules and self._effective.can_by_default(
-            ResourceType.SECRETS.value, Permission.USE
+        return (
+            self.acts_in_the_organization
+            and not self._effective.has_entity_rules
+            and self._effective.can_by_default(ResourceType.SECRETS.value, Permission.USE)
         )
 
     def not_viewable(self, secret_ids: Iterable[int]) -> list[int]:
@@ -105,27 +147,60 @@ class _SecretPermissions:
             ids_by_name
         )
 
-    def holds_use_on_each(self, secret_ids: Iterable[int]) -> bool:
-        return all(self._holds(secret_id, Permission.USE) for secret_id in secret_ids)
-
-    def assert_use(self, secret_ids: Iterable[int], *, unnamed: Exception) -> None:
-        """Require Use on every one of the secrets, which the actor may view.
-
-        Raises:
-            EntityPermissionDeniedError: Some lack Use; names them all.
-            unnamed: A secret lacking Use cannot be named to the actor: it is in the
-                recycle bin, or the actor's rules changed since they were read.
-        """
-        lacking = [
+    def lacking_use(self, secret_ids: Iterable[int]) -> list[int]:
+        """Return the secrets the actor lacks Use on, each once, in the order given."""
+        return [
             secret_id
             for secret_id in dict.fromkeys(secret_ids)
             if not self._holds(secret_id, Permission.USE)
         ]
-        if not lacking:
-            return
+
+    def are_live(self, secret_ids: Iterable[int]) -> bool:
+        """Return whether none of these secrets, all read here, is in the recycle bin."""
+        return all(self._secrets[secret_id].active for secret_id in secret_ids)
+
+    def refuse_use(self, secret_ids: list[int], *, unnamed: Exception) -> None:
+        """Refuse Use on live secrets the actor may view: now, or when the write being checked ends.
+
+        Raises:
+            EntityPermissionDeniedError: No write is being checked as a whole; names
+                the secrets.
+            unnamed: Likewise, when the actor's rules changed since they were read, so
+                that a secret can no longer be named to it.
+        """
+        if self._open_writes:
+            self._deferred.append((secret_ids, unnamed))
+        else:
+            self._refuse(secret_ids, unnamed=unnamed)
+
+    @contextmanager
+    def one_write(self):
+        """Check one write as a whole: refuse it for lacking Use once, when the block ends.
+
+        Every check made inside runs first. Any of them may still raise, and what it
+        raises wins: nothing is refused here when the block ends with an exception. A
+        block inside another is part of the outer write.
+        """
+        self._open_writes += 1
+        try:
+            yield
+        except BaseException:
+            if self._open_writes == 1:
+                self._deferred.clear()
+            raise
+        finally:
+            self._open_writes -= 1
+        if not self._open_writes and self._deferred:
+            deferred, self._deferred = self._deferred, []
+            self._refuse(
+                [secret_id for secret_ids, _ in deferred for secret_id in secret_ids],
+                unnamed=deferred[0][1],
+            )
+
+    def _refuse(self, secret_ids: list[int], *, unnamed: Exception) -> None:
         try:
             self._entity_permissions.assert_can(
-                self._kind, lacking, Permission.USE, not_found=NotFound()
+                self._kind, secret_ids, Permission.USE, not_found=NotFound()
             )
         except NotFound:
             raise unnamed from None
@@ -137,14 +212,21 @@ class _SecretPermissions:
 
 @dataclass(frozen=True)
 class SecretActor:
-    """Who is writing, and in which organization their actions on secrets are looked up."""
+    """Who is writing, and in which organization their actions on secrets are looked up.
+
+    Attributes:
+        permissions: What the actor may do on the organization's secrets. Resolved and
+            read on first need and kept for the actor's life, as rights do not change
+            within a request: a bulk save of many rows resolves once and reads the
+            secrets once.
+    """
 
     user: object
     org_id: int | None
-    # Holds what the actor may do on the organization's secrets once it is resolved
-    # (None for an actor that may act on none). Rights do not change within a request,
-    # so a bulk save of many rows resolves once and reads the secrets once.
-    _permissions_memo: list = field(default_factory=list, init=False, compare=False, repr=False)
+    permissions: _SecretPermissions = field(init=False, compare=False, repr=False)
+
+    def __post_init__(self):
+        object.__setattr__(self, "permissions", _SecretPermissions(self.user, self.org_id))
 
     @classmethod
     def for_user(cls, user, org_id: int | None) -> "SecretActor | None":
@@ -182,11 +264,12 @@ class SecretUseService:
 
     A secret the actor cannot view is never told apart from one that does not exist: a
     new reference to it is refused in the words of the field for an id that does not
-    exist, any other use of it with the check's own message, which names no secret. A
-    secret the actor can view and lacks Use on is named in an
-    `EntityPermissionDeniedError`. An actor that may act on no secret of the
-    organization (no actor, no membership, no organization) is refused with the
-    check's own message.
+    exist, any other use of it with the check's own message, which names no secret.
+    Either is raised at once. A secret the actor can view and lacks Use on is named in
+    an `EntityPermissionDeniedError`; inside `one_write` that refusal waits until every
+    check of the write ran, so it names them all and never comes before the answer for
+    a secret out of sight. An actor that may act on no secret of the organization (no
+    actor, no membership, no organization) is refused with the check's own message.
 
     A pinned-org principal is held to more: every secret the row references after the
     write, changed or not, must be one it may reference (`pinned_principal_rules`).
@@ -195,8 +278,20 @@ class SecretUseService:
     shape (bulk save).
     """
 
-    def __init__(self, resolver=None):
-        self._resolver = resolver or PermissionResolver()
+    def one_write(self, actor: SecretActor | None):
+        """Return a context manager that checks one write of `actor` as a whole.
+
+        Inside it a refusal for lacking Use is not raised by the check that finds it
+        but once, when the block ends without another exception; see
+        `_SecretPermissions.one_write`. Every `check_<entity>_write` is one write by
+        itself; a caller that checks several rows for one save (the flow bulk save)
+        opens it around them all, and must leave it before it writes anything.
+
+        Raises:
+            EntityPermissionDeniedError: On leaving the block, when checks inside it
+                found secrets `actor` may view and lacks Use on; names them all.
+        """
+        return actor.permissions.one_write() if actor is not None else nullcontext()
 
     def may_use(self, actor: SecretActor | None, secrets=None) -> bool:
         """Return whether `actor` holds Use on every one of `secrets`.
@@ -213,19 +308,33 @@ class SecretUseService:
             return False
         if secrets is None:
             return permissions.holds_use_on_some_secret
-        return permissions.holds_use_on_each(linked_ids(secrets))
+        return not permissions.lacking_use(linked_ids(secrets))
+
+    def viewable_marker_names(self, actor: SecretActor | None, names: Iterable[str]) -> set[str]:
+        """Return those of `names` that name a live secret `actor` may view.
+
+        What a marker `actor` writes may name. Any other name is one no secret has or
+        one of a secret out of the actor's sight, and the two must be answered alike.
+        """
+        permissions = self._permissions_of(actor)
+        if permissions is None:
+            return set()
+        names = set(names)
+        return names - permissions.viewable_named(names)[1]
 
     def check_references(
         self, actor: SecretActor | None, *, field_path: tuple[str, ...], current, incoming
     ) -> None:
         """Require Use on each secret `incoming` links to and `current` does not.
 
-        Keeping or removing a link needs nothing. Pass as `current` everything the row
-        links to now, in whichever of its fields: a secret moved from one field of the
-        row to another is not a new reference.
+        Keeping or removing a link needs nothing. `current` is what this field links
+        to now. Pass more than the field's own links only for fields that hand their
+        secrets to the same place: a secret moved between two such fields reaches
+        nothing new, while one moved to a field with another destination, or to other
+        code, is a new reference there.
 
         Args:
-            current: What the row links to now: None, a row, a pk, a related manager
+            current: What the field links to now: None, a row, a pk, a related manager
                 (binned rows count) or an iterable of rows or pks.
             incoming: What the field will link to after the write, in any of the same forms.
 
@@ -369,23 +478,12 @@ class SecretUseService:
         if principal is not None and not principal.may_reference_secrets(frozenset(secret_ids)):
             raise SecretUseDeniedError(field_path=field_path, message=NOT_REFERENCEABLE)
 
-    def _permissions_of(self, actor: SecretActor | None) -> _SecretPermissions | None:
+    @staticmethod
+    def _permissions_of(actor: SecretActor | None) -> _SecretPermissions | None:
         """What `actor` may do on its organization's secrets; None when it may act on none."""
-        if actor is None:
+        if actor is None or not actor.permissions.acts_in_the_organization:
             return None
-        if not actor._permissions_memo:
-            actor._permissions_memo.append(self._resolve_permissions(actor))
-        return actor._permissions_memo[0]
-
-    def _resolve_permissions(self, actor: SecretActor) -> _SecretPermissions | None:
-        # Without an organization there is no secret to hold an action on.
-        if actor.org_id is None:
-            return None
-        try:
-            effective = self._resolver.resolve(user=actor.user, org_id=actor.org_id)
-        except OrgMembershipRequiredError:
-            return None
-        return _SecretPermissions(effective, actor.org_id)
+        return actor.permissions
 
     def _require_use(
         self,
@@ -399,9 +497,10 @@ class SecretUseService:
     ) -> None:
         """Require Use on each of the secrets, given by id or named by a marker.
 
-        A secret the actor cannot view is decided first, so nothing is told about the
+        A secret the actor cannot view is raised at once, so nothing is told about the
         others then: it answers with `message`, or like an id that does not exist when
-        `hidden_answers_as_missing`.
+        `hidden_answers_as_missing`. Lacking Use on a secret in view is refused through
+        `_SecretPermissions.refuse_use`, which may wait for the end of the write.
         """
         refusal = SecretUseDeniedError(field_path=field_path, message=message)
         permissions = self._permissions_of(actor)
@@ -421,7 +520,13 @@ class SecretUseService:
         named_ids, absent_names = permissions.viewable_named(secret_marker_names)
         if hidden_ids or (absent_names and not permissions.may_name_absent_secrets):
             raise refusal
-        permissions.assert_use([*secret_ids, *named_ids], unnamed=refusal)
+        lacking = permissions.lacking_use([*secret_ids, *named_ids])
+        if not lacking:
+            return
+        # A secret in the recycle bin is named to nobody, so it is refused like one out of sight.
+        if not permissions.are_live(lacking):
+            raise refusal
+        permissions.refuse_use(lacking, unnamed=refusal)
 
 
 def _ids_in_order(value) -> list:

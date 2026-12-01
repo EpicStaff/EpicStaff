@@ -28,6 +28,7 @@ from tables.models.graph_models import (
 from tables.services.copy_services import GraphCopyService
 from tables.services.copy_services.helpers import copy_python_code
 from tables.services.secrets import secret_service
+from tests.entity_permission_fixtures import assert_use_denied
 from tables.services.secrets.secret_use_service import SecretActor
 from tests.rbac_cross_org_fixtures import acme  # noqa: F401  -- fixture
 
@@ -102,14 +103,6 @@ def venv(acme):
 @pytest.fixture
 def graph(acme):
     return Graph.objects.create(name="Secret code flow", org=acme)
-
-
-def assert_use_denied(response, secret):
-    """The write was refused because the caller may view `secret` and lacks Use on it."""
-    assert response.status_code == 403, response.json()
-    assert response.json()["denied_entities"] == [
-        {"entity_type": "secret", "id": secret.id, "name": secret.name, "action": "use"}
-    ]
 
 
 def _declaring_code(secret):

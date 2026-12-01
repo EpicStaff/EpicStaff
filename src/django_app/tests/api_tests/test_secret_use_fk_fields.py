@@ -34,14 +34,7 @@ from rbac.models import OrganizationUser, Role, RolePermission
 from rbac.models.enums import Permission, ResourceType
 from tables.serializers.model_serializers import PythonCodeSerializer
 from tables.services.secrets import secret_service
-
-
-def assert_use_denied(response, secret):
-    """The write was refused because the caller may view `secret` and lacks Use on it."""
-    assert response.status_code == 403, response.json()
-    assert response.json()["denied_entities"] == [
-        {"entity_type": "secret", "id": secret.id, "name": secret.name, "action": "use"}
-    ]
+from tests.entity_permission_fixtures import assert_use_denied
 
 
 def _client_with(
@@ -416,7 +409,7 @@ class TestFkFieldsAreGated6b:
 
 
 @pytest.mark.django_db
-def test_changing_one_openai_field_names_only_that_field(
+def test_a_key_moved_to_the_other_openai_field_is_not_named_with_the_new_one(
     no_use_client_6b, openai_realtime_config_pointing_at_secret_a, secret_a, secret_b
 ):
     """Changing api_key_secret_id to a new secret while the old one moves to the other field names only the new secret."""

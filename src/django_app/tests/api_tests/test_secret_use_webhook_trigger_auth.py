@@ -23,6 +23,7 @@ from tables.models.webhook_models import (
     WebhookTriggerAuthKind,
 )
 from tables.services.secrets import secret_service
+from tests.entity_permission_fixtures import assert_use_denied
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 #: WebhookTriggerService.AUTH_SECRET_MIN_LENGTH -- the plaintext must clear this.
@@ -126,8 +127,7 @@ class TestWebhookTriggerAuthSecretIsGated:
             format="json",
         )
 
-        assert response.status_code == 400, response.json()
-        assert "auth_secret_id" in response.json()["message"]
+        assert_use_denied(response, other_secret)
 
     def test_use_holder_can_change_the_value(self, use_client, trigger, other_secret):
         response = use_client.patch(
@@ -205,7 +205,7 @@ class TestAuthKindOmittedSecretIdPreservesExistingSecret:
         trigger.refresh_from_db()
         assert trigger.auth.secret_id == secret.id
 
-    def test_explicit_null_secret_id_without_use_is_still_rejected(
+    def test_explicit_null_secret_id_without_use_removes_the_secret(
         self, no_use_client, trigger, secret
     ):
         response = no_use_client.patch(
@@ -214,10 +214,9 @@ class TestAuthKindOmittedSecretIdPreservesExistingSecret:
             format="json",
         )
 
-        assert response.status_code == 400, response.json()
-        assert "auth_secret_id" in response.json()["message"]
+        assert response.status_code == 200, response.json()
         trigger.refresh_from_db()
-        assert trigger.auth.secret_id == secret.id
+        assert trigger.auth.secret_id is None
 
     def test_explicit_null_secret_id_with_use_still_removes_the_secret(
         self, use_client, trigger
@@ -287,8 +286,7 @@ class TestEditFormRoundTripOfTheReturnedSecretId:
             format="json",
         )
 
-        assert response.status_code == 400, response.json()
-        assert "auth_secret_id" in response.json()["message"]
+        assert_use_denied(response, other_secret)
         trigger.refresh_from_db()
         assert trigger.auth.secret_id == secret.id
 
