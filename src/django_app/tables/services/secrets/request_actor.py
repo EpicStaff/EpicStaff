@@ -18,9 +18,10 @@ def actor_from_request(request) -> SecretActor | None:
 
     The org is resolved here, before anyone knows whether the write needs Use, so
     a request without a usable active org must not fail a write that needs none:
-    the actor then carries `org_id=None`, which the service treats as "no Use"
-    unless the user is a superadmin. Writes that need an org still fail on their
-    own org resolution with the usual 400/403/404.
+    the actor then carries `org_id=None`, and the service refuses it whenever a
+    write needs Use, a superadmin included: without an organization there is no
+    secret to hold an action on. Writes that need an org still fail on their own
+    org resolution with the usual 400/403/404.
 
     The actor is kept on the request, so its actions on secrets are resolved at most
     once per request however many rows it writes (a graph bulk save).

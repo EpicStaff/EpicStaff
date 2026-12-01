@@ -64,7 +64,7 @@ class ConfigValidationService:
         org_id: int,
         *,
         stored_connection: dict | None = None,
-        actor: SecretActor | None = None,
+        actor: SecretActor | None,
     ) -> None:
         """Reject unknown keys, values the catalog does not allow and unknown secret markers.
 
@@ -74,8 +74,9 @@ class ConfigValidationService:
         `stored_connection` already names it: a marker that is kept is no new reference.
 
         Args:
-            actor: Who writes the config. None looks the names up among all the
-                organization's secrets, whoever asks.
+            actor: Who writes the config. Required, so no caller leaves it out by
+                mistake: None looks the names up among all the organization's secrets,
+                whoever asks, and is for a write that has no connection to check.
             stored_connection: The connection an update keeping the provider replaces;
                 None for a create or a provider change. A required connection field it
                 lacks and `connection` still lacks is not asked for, and a field the
@@ -129,7 +130,11 @@ class ConfigValidationService:
             ConfigValidationError: Shaped as in `validate`.
         """
         parameter_errors = {} if isinstance(parameters, dict) else [_NOT_AN_OBJECT]
-        connection_errors = self._connection_errors(provider, connection, org_id)
+        # NOTE: an import looks marker names up among all the organization's secrets,
+        # whoever imports; which of them the importer may reference is not decided here.
+        connection_errors = self._connection_errors(
+            provider, connection, org_id, actor=None, stored_connection=None
+        )
         if isinstance(connection_errors, dict):
             connection_errors = {
                 name: messages for name, messages in connection_errors.items() if name in connection
@@ -256,8 +261,8 @@ class ConfigValidationService:
         connection: object,
         org_id: int,
         *,
-        actor: SecretActor | None = None,
-        stored_connection: dict | None = None,
+        actor: SecretActor | None,
+        stored_connection: dict | None,
     ) -> dict[str, list[str]] | list[str]:
         schema = self._schemas.connection_schema(provider)
         errors = _errors(schema, connection)

@@ -12,6 +12,7 @@ from tables.models.webhook_models import (
     WebhookTrigger,
 )
 from tables.services.secrets import secret_service
+from tests.entity_permission_fixtures import assert_use_denied
 
 
 def _client_with(
@@ -93,7 +94,7 @@ class TestNgrokInlineIsGated:
         response = no_use_client.patch(
             f"/api/webhook-triggers/{trigger.id}/",
             {
-                "path": "/moved",
+                "path": "moved",
                 "provider_type": "ngrok",
                 "ngrok_config": {
                     "name": "tunnel",
@@ -107,12 +108,12 @@ class TestNgrokInlineIsGated:
         assert response.status_code == 200, response.json()
 
     def test_changing_the_token_without_use_is_rejected(
-        self, no_use_client, trigger, other_secret
+        self, no_use_client, trigger, secret, other_secret
     ):
         response = no_use_client.patch(
             f"/api/webhook-triggers/{trigger.id}/",
             {
-                "path": "/hook",
+                "path": "hook",
                 "provider_type": "ngrok",
                 "ngrok_config": {
                     "name": "tunnel",
@@ -123,14 +124,15 @@ class TestNgrokInlineIsGated:
             format="json",
         )
 
-        assert response.status_code == 400
-        assert "auth_token_secret_id" in str(response.json())
+        assert_use_denied(response, other_secret)
+        config = NgrokWebhookConfig.objects.get(trigger=trigger)
+        assert config.auth_token_secret_id == secret.id
 
     def test_use_holder_can_change_the_token(self, use_client, trigger, other_secret):
         response = use_client.patch(
             f"/api/webhook-triggers/{trigger.id}/",
             {
-                "path": "/hook",
+                "path": "hook",
                 "provider_type": "ngrok",
                 "ngrok_config": {
                     "name": "tunnel",

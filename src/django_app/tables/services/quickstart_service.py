@@ -383,7 +383,8 @@ class QuickstartService(metaclass=SingletonMeta):
             **service.defaults(kind, provider, model_name),
             **service.allowed_parameters(kind, provider, model_name, overrides),
         }
-        service.validate(kind, provider, model_name, parameters, {}, org_id)
+        # No actor: the connection is empty, so there is no secret marker to look up.
+        service.validate(kind, provider, model_name, parameters, {}, org_id, actor=None)
         return parameters
 
     def _create_openai_realtime_config(

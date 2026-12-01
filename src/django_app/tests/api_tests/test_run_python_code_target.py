@@ -480,7 +480,20 @@ class TestTriggerNodeCodeNeedsRun:
 
         assert response.status_code == expected_status, response.data
         if expected_status == 403:
-            assert response.data["code"] == "permission_denied"
+            if named_by == "python_code_id" and flows_permissions == EDITOR:
+                # Named by its code, the flow that holds it is asked: the role may
+                # edit that flow and lacks Run on it.
+                assert response.data["code"] == "entity_permission_denied"
+                assert response.data["denied_entities"] == [
+                    {
+                        "entity_type": "flow",
+                        "id": acme_graph.id,
+                        "name": acme_graph.name,
+                        "action": "use",
+                    }
+                ]
+            else:
+                assert response.data["code"] == "permission_denied"
             assert not sandbox_intake.bodies
             assert not PythonCodeResult.objects.exists()
         else:

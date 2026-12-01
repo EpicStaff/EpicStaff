@@ -557,15 +557,42 @@ def test_the_ngrok_token_cannot_become_the_trigger_auth_secret_without_use(
 # ---- a secret out of sight answers before any secret is named ----
 
 
-@pytest.mark.django_db
-def test_connection_marker_naming_a_hidden_secret_answers_like_an_absent_name(
-    support_client, secrets
-):
-    bedrock = LLMModel.objects.create(
+def bedrock_model():
+    """A model whose provider takes secret markers in its connection."""
+    return LLMModel.objects.create(
         name="ai21.j2-mid-v1",
         llm_provider=Provider.objects.get_or_create(name="bedrock")[0],
         predefined=True,
     )
+
+
+@pytest.mark.django_db
+def test_a_kept_connection_marker_for_a_hidden_secret_keeps_saving(support_client, acme, secrets):
+    kept = {"aws_access_key_id": "epicstaff_secret(Payroll key)", "aws_region_name": "eu-west-1"}
+    config = LLMConfig.objects.create(
+        custom_name="Payroll model", model=bedrock_model(), connection=kept, org=acme
+    )
+    # A rename alone skips the catalog check, so the connection changes too: the whole
+    # connection is checked again, the kept marker included. Neither the kept marker
+    # nor an endpoint field changes.
+    extended = {**kept, "aws_secret_access_key": "epicstaff_secret(OpenAI key)"}
+
+    response = support_client.patch(
+        f"{LLM_CONFIGS_URL}{config.id}/",
+        {"custom_name": "Payroll", "connection": extended},
+        format="json",
+    )
+
+    assert response.status_code == 200, response.content
+    config.refresh_from_db()
+    assert (config.custom_name, config.connection) == ("Payroll", extended)
+
+
+@pytest.mark.django_db
+def test_connection_marker_naming_a_hidden_secret_answers_like_an_absent_name(
+    support_client, secrets
+):
+    bedrock = bedrock_model()
 
     def create(secret_name):
         connection = {
