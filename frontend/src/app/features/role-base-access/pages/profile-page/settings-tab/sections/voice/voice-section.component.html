@@ -1,0 +1,93 @@
+<app-settings-section
+    heading="Voice"
+    description="What an agent's voice settings start with when you turn voice on for it. Each agent can still change them."
+>
+    <ng-container ngProjectAs="[settingsSectionActions]">
+        <!-- Hidden, not removed, while nothing differs from the defaults: the header keeps its height. -->
+        <app-button
+            type="outline-secondary"
+            [style.visibility]="hasOverrides() ? null : 'hidden'"
+            (click)="confirmReset()"
+            >Reset to defaults</app-button
+        >
+    </ng-container>
+
+    <app-settings-row
+        label="Voice provider"
+        hint="Preselected when you turn voice on for an agent"
+    >
+        <app-radio-button
+            #providerPicker
+            mod="segmented"
+            [options]="providerOptions"
+            [value]="voice().provider ?? defaultProvider"
+            (valueChange)="saveProvider($event)"
+        />
+    </app-settings-row>
+
+    @for (row of voiceRows; track row.provider) {
+        @if (row.kind === 'typed') {
+            <app-settings-row
+                [label]="row.preference.label"
+                [hint]="row.preference.hint"
+            >
+                <app-settings-text-input
+                    [preference]="row.preference"
+                    [value]="ownVoices()[row.provider] ?? null"
+                    (valueChange)="saveVoice(row.provider, $event)"
+                />
+            </app-settings-row>
+        } @else {
+            <app-settings-row
+                [label]="row.label"
+                [hint]="row.hint"
+            >
+                <app-settings-resettable-field
+                    #resettable
+                    [label]="row.label"
+                    [followsDefault]="!ownVoices()[row.provider]"
+                    (reset)="resetVoice(row.provider, voicePicker)"
+                >
+                    <!-- Until the voices load, or if they fail to, the voice in effect shows by its ID. -->
+                    <app-select
+                        #voicePicker
+                        [items]="voiceItems()[row.provider]"
+                        [selectedValue]="shownVoices()[row.provider]"
+                        [placeholder]="shownVoices()[row.provider]"
+                        [showSearch]="true"
+                        variant="boxed"
+                        panelClass="settings-select-panel"
+                        [ariaDescribedby]="ownVoices()[row.provider] ? null : resettable.defaultNoteId"
+                        (changed)="pickVoice(row.provider, $event)"
+                    />
+                </app-settings-resettable-field>
+            </app-settings-row>
+        }
+    }
+
+    <app-settings-row
+        label="Language"
+        hint="The language a new voice agent listens and speaks in; Auto works it out"
+    >
+        <app-select
+            [items]="languageItems"
+            [selectedValue]="voice().language"
+            [placeholder]="autoLanguageLabel"
+            [showSearch]="true"
+            variant="boxed"
+            panelClass="settings-select-panel"
+            (changed)="saveLanguage($event)"
+        />
+    </app-settings-row>
+
+    <app-settings-row
+        [label]="stopPrompt.label"
+        [hint]="stopPrompt.hint"
+    >
+        <app-settings-text-input
+            [preference]="stopPrompt"
+            [value]="voice().stop_prompt"
+            (valueChange)="saveStopPrompt($event)"
+        />
+    </app-settings-row>
+</app-settings-section>

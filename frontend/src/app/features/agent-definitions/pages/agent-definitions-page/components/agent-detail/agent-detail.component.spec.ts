@@ -1,3 +1,4 @@
+import { Dialog } from '@angular/cdk/dialog';
 import { OverlayContainer } from '@angular/cdk/overlay';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
@@ -8,6 +9,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
 import { AppSvgIconComponent, HelpTooltipComponent, LlmModelSelectorComponent } from '@shared/components';
 import { EnterBlurDirective, HasPermissionDirective } from '@shared/directives';
+import { VoiceDefaults } from '@shared/models';
 import { FullLLMConfig, FullLLMConfigService, FullRealtimeConfigService } from '@shared/services';
 import { of } from 'rxjs';
 
@@ -18,7 +20,12 @@ import { ProfileService } from '../../../../../../services/auth/profile.service'
 import { ToastService } from '../../../../../../services/notifications';
 import { CREATE_AGENT_TOUR_ANCHORS } from '../../../../../create-agent-tour/create-agent-tour-anchors';
 import { AgentDefinition } from '../../../../models/agent-definition.model';
+import { RealtimeAgentDefinition } from '../../../../models/realtime-agent-definition.model';
 import { RealtimeAgentDefinitionsApiService } from '../../../../services/realtime-agent-definitions-api.service';
+import {
+    AgentAdditionalSettingsData,
+    AgentAdditionalSettingsResult,
+} from './agent-additional-settings-dialog/agent-additional-settings-dialog.component';
 import { AgentDetailComponent, AgentSavePayload } from './agent-detail.component';
 
 function llmConfig(id: number, modelName: string): FullLLMConfig {
@@ -615,5 +622,132 @@ describe('AgentDetailComponent existing agent with new-agent defaults set', () =
 
         expect(saved).toHaveLength(1);
         expect(saved[0]).toMatchObject({ llm_config: 1, fallback_llm_config: 3, max_iter: 20, tool_timeout: 300 });
+    });
+});
+
+describe('AgentDetailComponent voice settings with voice defaults set', () => {
+    const REALTIME_URL = `realtime-agent-definitions/${AGENT.id}/`;
+
+    beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+    afterEach(() => vi.unstubAllGlobals());
+
+    /**
+     * `AGENT` in org 1 with my voice defaults set (`myVoice` overrides some); its realtime settings load as `existing`,
+     * and its Additional Settings dialog is saved with an OpenAI config and the voice "echo". Returns what the dialog
+     * opened with.
+     */
+    function saveVoiceSettings(
+        existing: RealtimeAgentDefinition | null | 'load fails',
+        myVoice: Partial<VoiceDefaults> = {}
+    ): {
+        http: HttpTestingController;
+        openedWith: AgentAdditionalSettingsData[];
+    } {
+        const openedWith: AgentAdditionalSettingsData[] = [];
+        const result: AgentAdditionalSettingsResult = {
+            fcm_llm_config: null,
+            openai_config: 5,
+            elevenlabs_config: null,
+            gemini_config: null,
+            voice: 'echo',
+            max_iter: AGENT.max_iter,
+            max_rpm: AGENT.max_rpm,
+            max_execution_time: AGENT.max_execution_time,
+            max_retry_limit: AGENT.max_retry_limit,
+            cache: AGENT.cache,
+            max_tool_calls: AGENT.max_tool_calls,
+            tool_timeout: AGENT.tool_timeout,
+            max_consecutive_failures: AGENT.max_consecutive_failures,
+            schema_max_retries: AGENT.schema_max_retries,
+        };
+        TestBed.overrideProvider(ActiveOrgService, { useValue: { activeOrgId: signal(1) } });
+        TestBed.overrideProvider(ProfileService, {
+            useValue: {
+                currentUserSignal: signal({
+                    id: 7,
+                    preferences: {
+                        voice: {
+                            provider: 'gemini',
+                            voice_by_provider: { gemini: 'Kore' },
+                            language: 'uk',
+                            stop_prompt: 'halt',
+                            ...myVoice,
+                        },
+                    },
+                }),
+            },
+        });
+        TestBed.overrideProvider(RealtimeAgentDefinitionsApiService, {
+            useFactory: () => new RealtimeAgentDefinitionsApiService(),
+        });
+        TestBed.overrideProvider(Dialog, {
+            useValue: {
+                open: (_component: unknown, config: { data: AgentAdditionalSettingsData }) => {
+                    openedWith.push(config.data);
+                    return { closed: of(result) };
+                },
+            },
+        });
+        const { fixture } = render(AGENT);
+        const http = TestBed.inject(HttpTestingController);
+        http.expectOne((request) => request.url.endsWith('/default-models/')).flush({ agent_llm_config: 3 });
+
+        fixture.nativeElement.querySelector('button[aria-label="Additional Settings"]').click();
+        const read = http.expectOne((request) => request.method === 'GET' && request.url.endsWith(REALTIME_URL));
+        if (existing === null) read.flush(null, { status: 404, statusText: 'Not Found' });
+        else if (existing === 'load fails') read.flush(null, { status: 500, statusText: 'Server Error' });
+        else read.flush(existing);
+        return { http, openedWith };
+    }
+
+    it('new realtime settings are created with my language and stop word', () => {
+        const { http, openedWith } = saveVoiceSettings(null);
+
+        expect(openedWith[0].newVoiceSettings).toBe(true);
+        const create = http.expectOne((request) => request.method === 'POST');
+        expect(create.request.body).toMatchObject({
+            agent_definition: AGENT.id,
+            language: 'uk',
+            stop_prompt: 'halt',
+            openai_config: 5,
+            voice: 'echo',
+        });
+    });
+
+    it('new realtime settings leave out a language and stop word I set no default for', () => {
+        const { http } = saveVoiceSettings(null, { language: null, stop_prompt: null });
+
+        const create = http.expectOne((request) => request.method === 'POST');
+        expect(create.request.body).not.toHaveProperty('language');
+        expect(create.request.body).not.toHaveProperty('stop_prompt');
+    });
+
+    it('a failed load of the realtime settings opens the dialog without my voice settings', () => {
+        const { http, openedWith } = saveVoiceSettings('load fails');
+
+        expect(openedWith[0].newVoiceSettings).toBe(false);
+        const create = http.expectOne((request) => request.method === 'POST');
+        expect(create.request.body).not.toHaveProperty('language');
+        expect(create.request.body).not.toHaveProperty('stop_prompt');
+    });
+
+    it('existing realtime settings keep their language and stop word', () => {
+        const { http, openedWith } = saveVoiceSettings({
+            agent_definition: AGENT.id,
+            openai_config: 5,
+            elevenlabs_config: null,
+            gemini_config: null,
+            voice: 'alloy',
+            wake_word: null,
+            stop_prompt: 'stop',
+            language: null,
+            voice_recognition_prompt: null,
+        });
+
+        expect(openedWith[0].newVoiceSettings).toBe(false);
+        const update = http.expectOne((request) => request.method === 'PATCH');
+        expect(update.request.body).toMatchObject({ voice: 'echo' });
+        expect(update.request.body).not.toHaveProperty('language');
+        expect(update.request.body).not.toHaveProperty('stop_prompt');
     });
 });

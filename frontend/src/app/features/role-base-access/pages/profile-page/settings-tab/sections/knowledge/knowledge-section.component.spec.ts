@@ -134,7 +134,7 @@ describe('KnowledgeSectionComponent', () => {
 
     /** The field's reset button: always there, so the row keeps its width, but hidden while the default applies. */
     function resetButton(label: string): HTMLButtonElement {
-        return numberField(label).querySelector<HTMLButtonElement>('.settings-number-input__reset')!;
+        return numberField(label).querySelector<HTMLButtonElement>(`button[aria-label="Reset ${label} to default"]`)!;
     }
 
     /** The header's "Reset to defaults": always there, so the header keeps its height, but hidden at times. */

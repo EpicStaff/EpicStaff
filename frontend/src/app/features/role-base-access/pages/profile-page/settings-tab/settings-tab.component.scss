@@ -24,3 +24,22 @@
     padding: 0 0 16px 24px;
     overflow-y: auto;
 }
+
+// The panel of a section's `app-select` (`variant="boxed"`, `panelClass="settings-select-panel"`), framed like the
+// LLM picker's panel beside it, so every dropdown of the page looks the same. The panel renders in an overlay outside
+// this component, so the rules are global, keyed on a class only this page sets.
+::ng-deep .cdk-overlay-pane.settings-select-panel {
+    .selector__dropdown {
+        max-height: 400px;
+        overflow: hidden;
+        border-color: var(--color-divider-subtle);
+        border-radius: var(--radius-lg);
+    }
+
+    // The app's thin scrollbar (colours from html, `styles/_scrollbar.scss`), with no arrow buttons. Both reserve the
+    // same gutter, so the search box and the option rows keep one right edge.
+    .selector__search-wrapper,
+    .selector__list {
+        scrollbar-width: thin;
+    }
+}

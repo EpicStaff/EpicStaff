@@ -76,6 +76,23 @@ export interface NewChunkSettings {
     chunk_overlap?: number;
 }
 
+/** The providers an agent can speak through. */
+export type VoiceProvider = 'openai' | 'elevenlabs' | 'gemini';
+
+/** What an agent's new voice (realtime) settings start with. `null` means "use the app default". */
+export interface VoiceDefaults {
+    readonly provider: VoiceProvider | null;
+    /**
+     * A voice per provider; a provider left out takes the app default. A save replaces the whole object, so a change
+     * sends every voice the user keeps.
+     */
+    readonly voice_by_provider: Readonly<Partial<Record<VoiceProvider, string>>>;
+    /** A lowercase ISO-639-1 code. */
+    readonly language: string | null;
+    /** The phrase that stops the agent speaking. */
+    readonly stop_prompt: string | null;
+}
+
 /** The effective preferences: the server's defaults merged with what the user stored. */
 export interface UserPreferences {
     readonly general: GeneralPreferences;
@@ -83,6 +100,7 @@ export interface UserPreferences {
     readonly ai: AiDefaults;
     readonly agents: AgentDefaults;
     readonly knowledge: KnowledgeDefaults;
+    readonly voice: VoiceDefaults;
 }
 
 export type PreferenceSection = keyof UserPreferences;
@@ -124,6 +142,12 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
         search_limit: null,
         similarity_threshold: null,
         embedder_id: {},
+    },
+    voice: {
+        provider: null,
+        voice_by_provider: {},
+        language: null,
+        stop_prompt: null,
     },
 };
 

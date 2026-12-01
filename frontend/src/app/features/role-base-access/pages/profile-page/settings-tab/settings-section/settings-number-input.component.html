@@ -1,35 +1,20 @@
-<app-input-number
-    #field
-    class="settings-number-input__field"
-    [formControl]="control"
-    [ariaLabel]="preference().label"
-    [ariaDescribedby]="followsDefault() ? defaultNoteId : null"
-    [placeholder]="placeholder()"
-    [min]="shown().min"
-    [max]="shown().max"
-    [allowDecimal]="preference().allowDecimal ?? false"
-    [stepSize]="preference().stepSize ?? 1"
-    [errorMessage]="rangeError()"
-    (focusout)="onFocusOut($event)"
-/>
-@if (followsDefault()) {
-    <span
-        class="visually-hidden"
-        [id]="defaultNoteId"
-        >Default</span
-    >
-}
-<!-- Hidden, not removed, while the default applies: the fields of every row keep one width. -->
-<button
-    type="button"
-    class="settings-number-input__reset"
-    [class.settings-number-input__reset--hidden]="followsDefault()"
-    matTooltip="Reset to default"
-    [attr.aria-label]="'Reset ' + preference().label + ' to default'"
-    (click)="resetToDefault()"
+<app-settings-resettable-field
+    #resettable
+    [label]="preference().label"
+    [followsDefault]="followsDefault()"
+    (reset)="resetToDefault()"
 >
-    <app-svg-icon
-        icon="arrow-back-up"
-        size="18px"
+    <app-input-number
+        #field
+        [formControl]="control"
+        [ariaLabel]="preference().label"
+        [ariaDescribedby]="followsDefault() ? resettable.defaultNoteId : null"
+        [placeholder]="placeholder()"
+        [min]="shown().min"
+        [max]="shown().max"
+        [allowDecimal]="preference().allowDecimal ?? false"
+        [stepSize]="preference().stepSize ?? 1"
+        [errorMessage]="rangeError()"
+        (focusout)="onFocusOut($event)"
     />
-</button>
+</app-settings-resettable-field>

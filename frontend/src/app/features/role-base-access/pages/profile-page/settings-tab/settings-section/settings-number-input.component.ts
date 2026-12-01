@@ -1,9 +1,9 @@
 import { Component, computed, effect, input, output, untracked, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { AbstractControl, FormControl, ReactiveFormsModule, ValidationErrors } from '@angular/forms';
-import { MatTooltipModule } from '@angular/material/tooltip';
-import { AppSvgIconComponent, InputNumberComponent } from '@shared/components';
-import { generateUuid } from '@shared/utils';
+import { InputNumberComponent } from '@shared/components';
+
+import { SettingsResettableFieldComponent } from './settings-resettable-field.component';
 
 /** One number preference: its row text, the range the server accepts, and the app default a `null` value means. */
 export interface NumberPreference<K extends string = string> {
@@ -44,7 +44,7 @@ const PERCENT_SCALE = 100;
     selector: 'app-settings-number-input',
     templateUrl: './settings-number-input.component.html',
     styleUrls: ['./settings-number-input.component.scss'],
-    imports: [ReactiveFormsModule, InputNumberComponent, AppSvgIconComponent, MatTooltipModule],
+    imports: [ReactiveFormsModule, InputNumberComponent, SettingsResettableFieldComponent],
 })
 export class SettingsNumberInputComponent {
     readonly preference = input.required<NumberPreference>();
@@ -102,8 +102,6 @@ export class SettingsNumberInputComponent {
     });
 
     protected readonly control = new FormControl<number | null>(null, (control) => this.outOfRange(control));
-    /** The input points at it while the default applies, so a screen reader says so. */
-    protected readonly defaultNoteId = `settings-number-input-default-${generateUuid()}`;
 
     constructor() {
         this.control.valueChanges.pipe(takeUntilDestroyed()).subscribe((shown) => {

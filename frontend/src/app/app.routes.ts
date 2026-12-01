@@ -587,6 +587,13 @@ export const routes: Routes = [
                                                 (m) => m.KnowledgeSectionComponent
                                             ),
                                     },
+                                    {
+                                        path: 'voice',
+                                        loadComponent: () =>
+                                            import('./features/role-base-access/pages/profile-page/settings-tab/sections/voice/voice-section.component').then(
+                                                (m) => m.VoiceSectionComponent
+                                            ),
+                                    },
                                 ],
                             },
                         ],

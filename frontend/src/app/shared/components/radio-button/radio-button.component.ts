@@ -1,4 +1,14 @@
-import { ChangeDetectionStrategy, Component, computed, forwardRef, input, model, signal } from '@angular/core';
+import {
+    ChangeDetectionStrategy,
+    Component,
+    computed,
+    ElementRef,
+    forwardRef,
+    input,
+    model,
+    signal,
+    viewChildren,
+} from '@angular/core';
 import { ControlValueAccessor, NG_VALUE_ACCESSOR } from '@angular/forms';
 import { MatTooltipModule } from '@angular/material/tooltip';
 
@@ -40,6 +50,8 @@ export class RadioButtonComponent implements ControlValueAccessor {
 
     value = model<unknown | null>(null);
 
+    private readonly optionButtons = viewChildren<ElementRef<HTMLButtonElement>>('optionButton');
+
     private _disabled = signal(false);
     isDisabled = computed(() => this.disabled() || this._disabled());
 
@@ -67,6 +79,18 @@ export class RadioButtonComponent implements ControlValueAccessor {
 
     setDisabledState(isDisabled: boolean): void {
         this._disabled.set(isDisabled);
+    }
+
+    /**
+     * Puts the focus on the option of `value`: by default the picked one, or the first while none is picked. Pass the
+     * value a caller just set when the binding has not reached the buttons yet.
+     */
+    focus(value: unknown = this.value()): void {
+        const index = Math.max(
+            0,
+            this.options().findIndex((option) => option.value === value)
+        );
+        this.optionButtons()[index]?.nativeElement.focus();
     }
 
     select(option: RadioOption): void {

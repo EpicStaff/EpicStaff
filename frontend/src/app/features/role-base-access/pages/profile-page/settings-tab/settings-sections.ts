@@ -8,4 +8,5 @@ export const SETTINGS_SECTIONS: SideSectionNavItem[] = [
     { route: 'llm', label: 'LLM', icon: 'ti-brain' },
     { route: 'agents', label: 'Agents', icon: 'ti-robot' },
     { route: 'knowledge', label: 'Knowledge', icon: 'ti-books' },
+    { route: 'voice', label: 'Voice', icon: 'ti-microphone' },
 ];

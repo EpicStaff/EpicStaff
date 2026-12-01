@@ -27,6 +27,7 @@ import {
     allowedFallbackLlmConfig,
     NewAgentDefaultsService,
 } from '../../../../../../services/new-agent-defaults.service';
+import { NewVoiceDefaultsService } from '../../../../../../services/new-voice-defaults.service';
 import { ToastService } from '../../../../../../services/notifications';
 import { CREATE_AGENT_TOUR_ANCHORS } from '../../../../../create-agent-tour/create-agent-tour-anchors';
 import { StorageDragService } from '../../../../../files/services/storage-drag.service';
@@ -126,6 +127,7 @@ export class AgentDetailComponent implements OnInit {
     private readonly permissionService = inject(PermissionsService);
     private readonly realtimeApi = inject(RealtimeAgentDefinitionsApiService);
     private readonly newAgentDefaults = inject(NewAgentDefaultsService);
+    private readonly newVoiceDefaults = inject(NewVoiceDefaultsService);
 
     agent = input<AgentDefinition | null>(null);
     isCreating = input<boolean>(false);
@@ -515,18 +517,25 @@ export class AgentDetailComponent implements OnInit {
             .getByAgentId(a.id)
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
-                next: (realtime) => this.openSettingsDialog(a, realtime),
-                error: () => this.openSettingsDialog(a, null),
+                next: (realtime) => this.openSettingsDialog(a, realtime, realtime === null),
+                // A failed load is not "no voice settings": the agent may have some, so nothing is prefilled.
+                error: () => this.openSettingsDialog(a, null, false),
             });
     }
 
-    private openSettingsDialog(a: AgentDefinition, realtime: RealtimeAgentDefinition | null): void {
+    /** `newVoiceSettings`: the agent is known to have no voice settings, so the dialog starts with the user's. */
+    private openSettingsDialog(
+        a: AgentDefinition,
+        realtime: RealtimeAgentDefinition | null,
+        newVoiceSettings: boolean
+    ): void {
         const data: AgentAdditionalSettingsData = {
             fcm_llm_config: a.fcm_llm_config,
             openai_config: realtime?.openai_config ?? null,
             elevenlabs_config: realtime?.elevenlabs_config ?? null,
             gemini_config: realtime?.gemini_config ?? null,
             voice: realtime?.voice ?? null,
+            newVoiceSettings,
             max_iter: a.max_iter,
             max_rpm: a.max_rpm,
             max_execution_time: a.max_execution_time,
@@ -551,6 +560,7 @@ export class AgentDetailComponent implements OnInit {
                         gemini_config: result.gemini_config,
                         voice: result.voice,
                     },
+                    newVoiceSettings,
                     () => this.emitAgentSave(a, result)
                 );
             });
@@ -583,6 +593,7 @@ export class AgentDetailComponent implements OnInit {
         a: AgentDefinition,
         existing: RealtimeAgentDefinition | null,
         next: RealtimeProviderConfig,
+        newVoiceSettings: boolean,
         onDone: () => void
     ): void {
         const unchanged =
@@ -600,13 +611,20 @@ export class AgentDetailComponent implements OnInit {
         if (existing != null || noneSelected) {
             this.patchRealtimeConfig(a.id, next, onDone);
         } else {
-            this.createRealtimeConfig(a.id, next, onDone);
+            this.createRealtimeConfig(a.id, next, newVoiceSettings, onDone);
         }
     }
 
-    private createRealtimeConfig(agentId: number, next: RealtimeProviderConfig, onDone: () => void): void {
+    /** New voice settings also take the user's language and stop word, which the dialog does not show. */
+    private createRealtimeConfig(
+        agentId: number,
+        next: RealtimeProviderConfig,
+        newVoiceSettings: boolean,
+        onDone: () => void
+    ): void {
+        const speechSettings = newVoiceSettings ? this.newVoiceDefaults.speechSettings() : {};
         this.realtimeApi
-            .create({ agent_definition: agentId, ...next })
+            .create({ agent_definition: agentId, ...speechSettings, ...next })
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
                 next: () => onDone(),
