@@ -10,6 +10,7 @@ from rbac.scoping.fields import (
     OrgScopedPrimaryKeyRelatedField,
     OrgScopedUniqueValidator,
 )
+from rbac.serializers.entity_permission_fields import EntityActionsAllowedSerializerMixin
 from rest_framework import serializers
 from tables.models.graph_models import (
     Graph,
@@ -164,7 +165,9 @@ class GraphLightBaseSerializer(serializers.ModelSerializer):
         ]
 
 
-class GraphLightSerializer(LastEditFieldsSerializerMixin, GraphLightBaseSerializer):
+class GraphLightSerializer(
+    EntityActionsAllowedSerializerMixin, LastEditFieldsSerializerMixin, GraphLightBaseSerializer
+):
     subflows = serializers.SerializerMethodField()
 
     class Meta(GraphLightBaseSerializer.Meta):
@@ -200,7 +203,10 @@ class GraphLastEditStateSerializer(serializers.ModelSerializer):
 
 
 class GraphSerializer(
-    AuthorStampingSerializerMixin, LastEditFieldsSerializerMixin, serializers.ModelSerializer
+    EntityActionsAllowedSerializerMixin,
+    AuthorStampingSerializerMixin,
+    LastEditFieldsSerializerMixin,
+    serializers.ModelSerializer,
 ):
     last_edit_state_serializer_class = GraphLastEditStateSerializer
 

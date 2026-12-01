@@ -1,14 +1,24 @@
+from functools import reduce
+
 from django.core.exceptions import ImproperlyConfigured
+from django.db.models import Model
+from rest_framework.exceptions import NotFound
 from rest_framework.permissions import SAFE_METHODS, BasePermission
 
 from rbac.access.action_map import DEFAULT_ACTION_MAP
 from rbac.access.cross_org_resolver import (
     CrossOrgPermissionResolver,
 )
+from rbac.access.effective import EffectivePermissions
+from rbac.access.entity_permissions.errors import DeniedEntity, EntityPermissionDeniedError
+from rbac.access.entity_permissions.kinds import EntityPermissionKind
+from rbac.access.entity_permissions.registry import kind_for
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.access.org_context import OrgContextService, cache_active_org_id
 from rbac.access.principals import is_plugin_credential
 from rbac.access.resolver import PermissionResolver
 from rbac.models import ApiKey
+from rbac.models.enums import Permission
 
 
 class IsSuperadmin(BasePermission):
@@ -58,16 +68,21 @@ class BaseRbacPermission(BasePermission):
         if getattr(request.user, "is_superadmin", False):
             return True
 
-        # Required action: per-view map > default map > deny.
-        action_map = getattr(view, "rbac_action_map", None) or DEFAULT_ACTION_MAP
-        action_name = getattr(view, "action", None)
-        required = action_map.get(action_name) if action_name else None
+        # An action neither map names is denied.
+        required = self._required_action(view)
         if required is None:
             return False
 
         return self._authorize(
             request=request, view=view, resource_type=resource_type, required=required
         )
+
+    @staticmethod
+    def _required_action(view) -> Permission | None:
+        """The action the view's current DRF action needs: per-view map > default map > None."""
+        action_map = getattr(view, "rbac_action_map", None) or DEFAULT_ACTION_MAP
+        action_name = getattr(view, "action", None)
+        return action_map.get(action_name) if action_name else None
 
     def _authorize(self, request, view, resource_type, required) -> bool:
         """Return True iff the caller is authorized for `required` on
@@ -81,6 +96,10 @@ class HasOrgPermission(BaseRbacPermission):
     Authorizes `required` against the caller's permissions in the
     request's **active org**, resolved from the URL kwarg `org_id` or the
     `X-Organization-Id` header (via OrgContextService).
+
+    A view that names an `entity_permission_kind` (see `EntityPermissionQuerysetMixin`)
+    is authorized twice: here for the resource type, then per item in
+    `has_object_permission`, for every object the view looks up.
     """
 
     _org_context = OrgContextService()
@@ -98,7 +117,7 @@ class HasOrgPermission(BaseRbacPermission):
         # Same key `resolve_request_permissions` reads, for serializers behind this gate.
         request._rbac_effective_permissions = effective
 
-        if not effective.can(resource_type, required):
+        if not self._holds_on_type(effective, view, resource_type, required):
             resource_str = resource_type if isinstance(resource_type, str) else resource_type.value
             # Name the missing permission, not the DRF action (`usage`, `partial_update`).
             # `can` passes on any bit of `required`, so a combined requirement reads as alternatives.
@@ -106,6 +125,81 @@ class HasOrgPermission(BaseRbacPermission):
             self.message = f"You do not have permission to {verbs} {resource_str}."
             return False
         return True
+
+    def _holds_on_type(
+        self, effective: EffectivePermissions, view, resource_type, required: Permission
+    ) -> bool:
+        """Whether the resource-type gate passes; like `can`, on any bit of `required`."""
+        kind = self._entity_permission_kind_of(view)
+        if kind is None:
+            return effective.can(resource_type, required)
+        # An action that is not the kind's own (Create) is held for the whole type. No
+        # rule on an item gives it, so the computed mask is not trusted to hold it.
+        held_per_item = required & kind.entity_actions
+        held_for_the_type = required & ~kind.entity_actions
+        return bool(
+            (held_per_item and effective.can(resource_type, held_per_item))
+            or (held_for_the_type and effective.can_by_default(resource_type, held_for_the_type))
+        )
+
+    def has_object_permission(self, request, view, obj) -> bool:
+        """Require the request's action on the item `obj` is, or belongs to.
+
+        Only for a view that names an `entity_permission_kind`; any other view passes,
+        as it always did. A row served by `EntityPermissionQuerysetMixin` carries the
+        caller's actions, so checking it costs no query; any other object costs one.
+
+        Raises:
+            NotFound: The caller cannot view the item.
+            EntityPermissionDeniedError: The caller can view the item and lacks the action.
+        """
+        kind = self._entity_permission_kind_of(view)
+        required = self._required_action(view)
+        # No required action: only a superadmin gets here, on an action the map leaves out.
+        if kind is None or required is None:
+            return True
+        resolver = EntityPermissionResolver.for_request(request)
+        item = self._item_of(kind, view, obj, resolver)
+        held = resolver.mask_of(kind, item) if item is not None else 0
+        if not held & Permission.READ:
+            raise NotFound()
+        # An action that is not the kind's own (Create) is not asked of a single item.
+        missing = int(required & kind.entity_actions) & ~held
+        # Decided by the masks alone: an action without a code is refused all the same.
+        if missing:
+            raise EntityPermissionDeniedError(
+                denied=[
+                    DeniedEntity(
+                        entity_type=kind.code,
+                        id=item.pk,
+                        name=getattr(item, kind.name_field),
+                        action=action,
+                    )
+                    for action in resolver.actions_allowed(kind, missing)
+                ]
+            )
+        return True
+
+    @staticmethod
+    def _entity_permission_kind_of(view) -> EntityPermissionKind | None:
+        kind_code = getattr(view, "entity_permission_kind", None)
+        return None if kind_code is None else kind_for(kind_code)
+
+    @staticmethod
+    def _item_of(
+        kind: EntityPermissionKind, view, obj: Model, resolver: EntityPermissionResolver
+    ) -> Model | None:
+        """The item of the kind that decides access to `obj`; None when it is out of reach.
+
+        `obj` itself, or the item at the end of the view's `entity_permission_root_path`,
+        read once with the caller's actions on it.
+        """
+        if isinstance(obj, kind.model):
+            return obj
+        *steps_to_holder, item_field = view.entity_permission_root_path.split("__")
+        holder = reduce(getattr, steps_to_holder, obj)
+        item_id = getattr(holder, holder._meta.get_field(item_field).attname)
+        return resolver.with_actions(kind).filter(pk=item_id).first()
 
 
 class IsSystemApiKeyAuthenticated(BasePermission):

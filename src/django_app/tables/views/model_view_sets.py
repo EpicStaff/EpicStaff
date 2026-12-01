@@ -40,6 +40,7 @@ from rbac.authorship import (
     resolve_author,
 )
 from rbac.models.enums import Permission, ResourceType
+from rbac.scoping.entity_permission_mixins import EntityPermissionQuerysetMixin
 from rbac.scoping.fields import resolve_active_org_id
 from rbac.scoping.mixins import (
     BuiltInWriteProtectedMixin,
@@ -621,6 +622,7 @@ class PythonCodeResultReadViewSet(
     export_jobs=extend_schema(request=KnowledgeExportJobCreateSerializer),
 )
 class GraphViewSet(
+    EntityPermissionQuerysetMixin,
     OrgScopedViewSetMixin,
     BulkDeleteActionMixin,
     CopyActionMixin,
@@ -631,6 +633,7 @@ class GraphViewSet(
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
+    entity_permission_kind = "flow"
     rbac_action_map = {
         **DEFAULT_ACTION_MAP,
         **RECYCLE_BIN_ACTION_MAP,
@@ -652,6 +655,8 @@ class GraphViewSet(
     export_job_definition = export_definition(TransferJob.MainEntity.FLOW)
     export_job_request_serializer_class = KnowledgeExportJobCreateSerializer
 
+    # The rows before the organization and the caller's permissions narrow them.
+    queryset = Graph.objects.defer("metadata", "tags").order_by("-id")
     serializer_class = GraphSerializer
     filter_backends = [DjangoFilterBackend, LabelFilterBackend]
 
@@ -660,8 +665,9 @@ class GraphViewSet(
         self.import_export_service = ViewSetImportExportService(EntityType.GRAPH)
 
     def get_queryset(self):
-        qs = (
-            Graph.objects.defer("metadata", "tags")
+        return (
+            super()
+            .get_queryset()
             .prefetch_related(
                 Prefetch(
                     "python_node_list",
@@ -752,9 +758,7 @@ class GraphViewSet(
                 ),
                 *GraphSerializer.authorship_prefetch_lookups(),
             )
-            .all()
         )
-        return qs.filter(org_id=self.get_active_org_id()).order_by("-id")
 
     def perform_create(self, serializer):
         org_id = self.get_active_org_id()
@@ -941,13 +945,22 @@ class GraphViewSet(
                 status=status.HTTP_404_NOT_FOUND,
             )
 
+        self.check_object_permissions(request, graph)
         self.perform_destroy(graph)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
-class GraphLightViewSet(OrgScopedViewSetMixin, viewsets.ReadOnlyModelViewSet):
+class GraphLightViewSet(
+    EntityPermissionQuerysetMixin, OrgScopedViewSetMixin, viewsets.ReadOnlyModelViewSet
+):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
+    entity_permission_kind = "flow"
+    queryset = (
+        Graph.objects.only("id", "name", "description", "created_by")
+        .prefetch_related("tags", "labels", *authorship_prefetches())
+        .order_by("-id")
+    )
     serializer_class = GraphLightSerializer
     filter_backends = [
         DjangoFilterBackend,
@@ -956,14 +969,6 @@ class GraphLightViewSet(OrgScopedViewSetMixin, viewsets.ReadOnlyModelViewSet):
     ]
     filterset_fields = ["epicchat_enabled"]
     search_fields = ["name", "description"]
-
-    def get_queryset(self):
-        return (
-            Graph.objects.only("id", "name", "description", "created_by")
-            .prefetch_related("tags", "labels", *authorship_prefetches())
-            .filter(org_id=self.get_active_org_id())
-            .order_by("-id")
-        )
 
 
 @extend_schema_view(

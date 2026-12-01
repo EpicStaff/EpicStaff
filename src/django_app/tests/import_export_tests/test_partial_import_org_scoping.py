@@ -117,10 +117,13 @@ class TestPartialImportOrgScoping:
     def test_denied_without_llm_configs_create_permission(
         self, cdt_node, default_org, django_user_model
     ):
-        # FLOWS.UPDATE passes the view-level gate, but the default_llm_config
-        # dependency needs LLM_CONFIGS.CREATE — which this role lacks — so the
-        # import is rejected and rolled back (nothing persisted).
-        role = _custom_role(default_org, {ResourceType.FLOWS: Permission.UPDATE})
+        # View and Edit on flows pass the view-level gate (a flow the role cannot
+        # View answers 404), but the default_llm_config dependency needs
+        # LLM_CONFIGS.CREATE — which this role lacks — so the import is rejected
+        # and rolled back (nothing persisted).
+        role = _custom_role(
+            default_org, {ResourceType.FLOWS: Permission.READ | Permission.UPDATE}
+        )
         user = _member(django_user_model, default_org, role, "flows-only@example.com")
 
         graph = cdt_node.graph
