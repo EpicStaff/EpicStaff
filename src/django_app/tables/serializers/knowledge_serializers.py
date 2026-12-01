@@ -3,6 +3,7 @@ import itertools
 from django.db.models import Count, F
 from loguru import logger
 from rbac.authorship import AuthorSummarySerializerMixin, LastEditFieldsSerializerMixin
+from rbac.serializers.entity_permission_fields import EntityActionsAllowedSerializerMixin
 from rest_framework import serializers
 from tables.models.knowledge_models import (
     BaseRagType,
@@ -289,7 +290,9 @@ class DocumentDetailSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-class SourceCollectionListSerializer(LastEditFieldsSerializerMixin, serializers.ModelSerializer):
+class SourceCollectionListSerializer(
+    EntityActionsAllowedSerializerMixin, LastEditFieldsSerializerMixin, serializers.ModelSerializer
+):
     """
     Serializer for listing collections.
     Shows basic collection info plus a compact view of available RAG
@@ -354,7 +357,9 @@ class SourceCollectionListSerializer(LastEditFieldsSerializerMixin, serializers.
             return []
 
 
-class SourceCollectionDetailSerializer(LastEditFieldsSerializerMixin, serializers.ModelSerializer):
+class SourceCollectionDetailSerializer(
+    EntityActionsAllowedSerializerMixin, LastEditFieldsSerializerMixin, serializers.ModelSerializer
+):
     """
     Serializer for retrieving a single collection with all details.
     Includes RAG configurations to show what RAG types are available.

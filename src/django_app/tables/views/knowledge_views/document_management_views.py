@@ -1,9 +1,13 @@
+from collections.abc import Iterable
+
 from drf_spectacular.utils import extend_schema
-from rbac.access.action_map import DEFAULT_ACTION_MAP
-from rbac.access.asserts import assert_org_permission
+from rbac.access.action_map import DEFAULT_ACTION_MAP, FLOW_CONTENT_ACTION_MAP
+from rbac.access.entity_permissions.registry import kind_for
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.access.gates import HasOrgPermission
 from rbac.models.api_key import ApiKey
 from rbac.models.enums import Permission, ResourceType
+from rbac.scoping.entity_permission_mixins import EntityPermissionQuerysetMixin
 from rbac.scoping.mixins import (
     OrgScopedChildViewSetMixin,
     OrgScopedServiceViewSetMixin,
@@ -60,6 +64,61 @@ from tables.utils.document_serving import (
 )
 
 _DOCUMENT_ORG_PATH = "source_collection__org_id"
+_KNOWLEDGE_SOURCE = "knowledge_source"
+
+
+class _DocumentsByCollection:
+    """Documents asked for by id, each checked through the collection it belongs to.
+
+    A document whose collection the caller may not View is out of reach, exactly like
+    a missing document or one of another organization: the resolver answers only for
+    the collections of its organization.
+    """
+
+    def __init__(self, entity_permissions: EntityPermissionResolver):
+        self._entity_permissions = entity_permissions
+        self._kind = kind_for(_KNOWLEDGE_SOURCE)
+
+    def collections_of_viewable(self, document_ids: Iterable[int]) -> dict[int, int]:
+        """Return the collection id of each requested document in reach, by document id."""
+        viewable_collections = self._entity_permissions.accessible(self._kind).values("pk")
+        return dict(
+            DocumentMetadata.objects.filter(
+                document_id__in=document_ids,
+                source_collection__in=viewable_collections,
+            ).values_list("document_id", "source_collection_id")
+        )
+
+    def assert_reachable(self, document_ids: list[int], action: Permission) -> None:
+        """Require every document in reach and `action` on each of their collections.
+
+        Raises:
+            DocumentsNotFoundException: Names every document out of reach, in request order.
+            EntityPermissionDeniedError: All are in reach and some collection lacks `action`.
+        """
+        collections = self.collections_of_viewable(document_ids)
+        out_of_reach = [
+            document_id for document_id in document_ids if document_id not in collections
+        ]
+        if out_of_reach:
+            raise DocumentsNotFoundException(out_of_reach)
+        self.assert_can_on_collections(collections.values(), action)
+
+    def assert_can_on_collections(
+        self,
+        collection_ids: Iterable[int],
+        action: Permission,
+        *,
+        not_found: Exception | None = None,
+    ) -> None:
+        """Require `action` on every collection, all or nothing (`EntityPermissionResolver.assert_can`).
+
+        Args:
+            not_found: Raised for a collection out of reach; a bare 404 by default.
+        """
+        self._entity_permissions.assert_can(
+            self._kind, collection_ids, action, not_found=not_found or NotFound()
+        )
 
 
 def _audit_actor(request) -> str:
@@ -88,11 +147,12 @@ class DocumentManagementViewSet(OrgScopedServiceViewSetMixin, viewsets.GenericVi
 
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.KNOWLEDGE_SOURCES
+    # Adding documents to a collection, or removing them, edits the collection.
     rbac_action_map = {
         **DEFAULT_ACTION_MAP,
-        "upload_documents": Permission.CREATE,
-        "import_from_storage": Permission.CREATE,
-        "bulk_delete": Permission.DELETE,
+        "upload_documents": Permission.UPDATE,
+        "import_from_storage": Permission.UPDATE,
+        "bulk_delete": Permission.UPDATE,
     }
 
     def get_serializer_class(self):
@@ -117,8 +177,10 @@ class DocumentManagementViewSet(OrgScopedServiceViewSetMixin, viewsets.GenericVi
         except (ValueError, TypeError) as e:
             raise InvalidFieldType("collection_id", collection_id) from e
 
-        # The collection must live in the active org (404 otherwise).
-        self.get_in_active_org_or_404(SourceCollection, collection_id)
+        # The collection must live in the active org and be editable by the caller.
+        self.get_in_active_org_or_404(
+            SourceCollection, collection_id, entity_action=Permission.UPDATE
+        )
 
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -166,21 +228,23 @@ class DocumentManagementViewSet(OrgScopedServiceViewSetMixin, viewsets.GenericVi
             raise InvalidFieldType("collection_id", collection_id) from e
 
         org_id = self.get_active_org_id()
-        # HasOrgPermission gates Knowledge Sources CREATE; reading the storage
-        # side is a second resource type. READ is enough: the copy stays inside
-        # the platform, nothing is taken out of it.
-        assert_org_permission(request.user, org_id, ResourceType.FILES, Permission.READ)
-        self.get_in_active_org_or_404(SourceCollection, collection_id)
+        self.get_in_active_org_or_404(
+            SourceCollection, collection_id, entity_action=Permission.UPDATE
+        )
 
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
         # Every other error propagates to the exception handler:
         # StorageFilesNotFoundException as the same generic 404 as the
-        # collection, the DocumentUploadException family (nothing importable,
-        # a limit exceeded, files rejected by validation) as a 400.
+        # collection, EntityPermissionDeniedError for a file without Export,
+        # the DocumentUploadException family (nothing importable, a limit
+        # exceeded, files rejected by validation) as a 400.
+        import_service = StorageDocumentImportService(
+            get_storage_manager(), entity_permissions=EntityPermissionResolver.for_request(request)
+        )
         try:
-            result = StorageDocumentImportService(get_storage_manager()).import_files(
+            result = import_service.import_files(
                 actor=_audit_actor(request),
                 user=request.user,
                 org_id=org_id,
@@ -215,14 +279,12 @@ class DocumentManagementViewSet(OrgScopedServiceViewSetMixin, viewsets.GenericVi
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        document_ids = serializer.validated_data["document_ids"]
-        # Narrow to documents the active org owns — other-org ids are ignored.
-        document_ids = list(
-            DocumentMetadata.objects.filter(
-                document_id__in=document_ids,
-                **{_DOCUMENT_ORG_PATH: self.get_active_org_id()},
-            ).values_list("document_id", flat=True)
-        )
+        # Ids out of reach (missing, of another org, or of a collection the caller cannot
+        # View) are ignored; every collection touched needs Edit, all or nothing.
+        documents = _DocumentsByCollection(EntityPermissionResolver.for_request(request))
+        collections = documents.collections_of_viewable(serializer.validated_data["document_ids"])
+        documents.assert_can_on_collections(collections.values(), Permission.UPDATE)
+        document_ids = list(collections)
 
         try:
             # Use service to handle deletion
@@ -245,6 +307,7 @@ class DocumentManagementViewSet(OrgScopedServiceViewSetMixin, viewsets.GenericVi
 
 
 class DocumentViewSet(
+    EntityPermissionQuerysetMixin,
     OrgScopedChildViewSetMixin,
     mixins.RetrieveModelMixin,
     mixins.DestroyModelMixin,
@@ -259,17 +322,24 @@ class DocumentViewSet(
     - GET /documents/{id}/ - Retrieve single document
     - DELETE /documents/{id}/ - Delete single document
     - GET /source-collections/{collection_id}/documents/ - List collection documents
+
+    A document follows its collection: reading needs View on it, removing one Edit,
+    downloading Export. Copying needs Export on every source collection and Edit on
+    the target.
     """
 
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.KNOWLEDGE_SOURCES
+    entity_permission_kind = _KNOWLEDGE_SOURCE
+    entity_permission_root_path = "source_collection"
     org_filter_path = _DOCUMENT_ORG_PATH
     queryset = DocumentMetadata.objects.select_related("source_collection")
+    # Not about flows only: any write to a row that belongs to an item needs Edit on it.
     rbac_action_map = {
-        **DEFAULT_ACTION_MAP,
+        **FLOW_CONTENT_ACTION_MAP,
         "preview": Permission.READ,
         "download": Permission.EXPORT,
-        "copy": Permission.CREATE,
+        "copy": Permission.UPDATE,
     }
 
     def get_serializer_class(self):
@@ -345,9 +415,13 @@ class DocumentViewSet(
         if not document_ids:
             raise ValidationError("document_ids query parameter is required")
 
+        org_id = self.get_active_org_id()
         try:
+            _DocumentsByCollection(self.get_entity_permission_resolver()).assert_reachable(
+                document_ids, Permission.EXPORT
+            )
             documents = DocumentManagementService.get_documents_with_content(
-                document_ids, org_id=self.get_active_org_id()
+                document_ids, org_id=org_id
             )
         except DocumentsNotFoundException as e:
             raise NotFound(str(e)) from e
@@ -364,13 +438,24 @@ class DocumentViewSet(
         """
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        collection_id = serializer.validated_data["collection_id"]
+        document_ids = serializer.validated_data["document_ids"]
+        org_id = self.get_active_org_id()
+        documents = _DocumentsByCollection(self.get_entity_permission_resolver())
 
         try:
+            # In the service's order: the target collection first, then the documents.
+            documents.assert_can_on_collections(
+                [collection_id],
+                Permission.UPDATE,
+                not_found=CollectionNotFoundException(collection_id),
+            )
+            documents.assert_reachable(document_ids, Permission.EXPORT)
             copied_documents, skipped_documents = (
                 DocumentManagementService.copy_documents_to_collection(
-                    collection_id=serializer.validated_data["collection_id"],
-                    document_ids=serializer.validated_data["document_ids"],
-                    org_id=self.get_active_org_id(),
+                    collection_id=collection_id,
+                    document_ids=document_ids,
+                    org_id=org_id,
                     user=request.user,
                 )
             )
@@ -435,8 +520,10 @@ class CollectionDocumentsViewSet(OrgScopedServiceViewSetMixin, viewsets.GenericV
         except (ValueError, TypeError) as e:
             raise InvalidFieldType("collection_id", collection_id) from e
 
-        # Collection must be in the active org (404 otherwise).
-        collection = self.get_in_active_org_or_404(SourceCollection, collection_id)
+        # Collection must be in the active org and viewable by the caller (404 otherwise).
+        collection = self.get_in_active_org_or_404(
+            SourceCollection, collection_id, entity_action=Permission.READ
+        )
 
         queryset = self.get_queryset()
         serializer = self.get_serializer(queryset, many=True)

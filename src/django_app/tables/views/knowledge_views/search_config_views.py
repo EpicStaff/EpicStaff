@@ -1,8 +1,7 @@
 from ai_models.utils.litellm_model_info import resolve_context_window
 from drf_spectacular.utils import extend_schema
 from pydantic import ValidationError
-from rbac.access.asserts import assert_org_permission
-from rbac.models.enums import Permission, ResourceType
+from rbac.models.enums import Permission
 from rbac.scoping.mixins import OrgScopedServiceViewSetMixin
 from rest_framework import status
 from rest_framework.response import Response
@@ -133,12 +132,8 @@ class NaiveRagSuggestParamsView(OrgScopedServiceViewSetMixin, APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        self.get_in_active_org_or_404(SourceCollection, req.knowledge_collection_id)
-        assert_org_permission(
-            request.user,
-            self.get_active_org_id(),
-            ResourceType.KNOWLEDGE_SOURCES,
-            Permission.READ,
+        self.get_in_active_org_or_404(
+            SourceCollection, req.knowledge_collection_id, entity_action=Permission.READ
         )
 
         metrics = CollectionManagementService.get_collection_metrics(
@@ -166,12 +161,8 @@ class GraphRagSuggestParamsView(OrgScopedServiceViewSetMixin, APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        self.get_in_active_org_or_404(SourceCollection, req.knowledge_collection_id)
-        assert_org_permission(
-            request.user,
-            self.get_active_org_id(),
-            ResourceType.KNOWLEDGE_SOURCES,
-            Permission.READ,
+        self.get_in_active_org_or_404(
+            SourceCollection, req.knowledge_collection_id, entity_action=Permission.READ
         )
 
         try:

@@ -1,4 +1,7 @@
-"""RBAC: NaiveRag.create_or_update requires UPDATE when it upserts an existing RAG."""
+"""RBAC: NaiveRag.create_or_update edits the collection, so it requires UPDATE.
+
+Creating the collection's first RAG and replacing an existing one alike; CREATE
+is not needed."""
 
 import pytest
 from django.urls import reverse
@@ -174,19 +177,18 @@ def test_create_or_update_existing_rag_with_create_read_denied(
     assert naive_rag_for_collection.embedder_id == original_embedder_id
 
 
-def test_create_or_update_no_existing_rag_with_create_read_succeeds(
+def test_create_or_update_no_existing_rag_with_create_read_denied(
     client_create_read_only, empty_collection, embedder_config_1
 ):
-    """CREATE+READ, no existing RAG → 200, row created (create path unaffected)."""
+    """CREATE+READ, no existing RAG → 403: adding a RAG edits the collection too."""
     url = reverse("naive-rag-collection", args=[empty_collection.collection_id])
 
     response = client_create_read_only.post(
         url, {"embedder_id": embedder_config_1.pk}, format="json"
     )
 
-    assert response.status_code == status.HTTP_200_OK  # create also returns 200, not 201
-    naive_rag = NaiveRag.objects.get(base_rag_type__source_collection=empty_collection)
-    assert naive_rag.embedder_id == embedder_config_1.pk
+    assert response.status_code == status.HTTP_403_FORBIDDEN
+    assert not NaiveRag.objects.filter(base_rag_type__source_collection=empty_collection).exists()
 
 
 def test_create_or_update_existing_rag_with_full_crud_succeeds(
@@ -203,7 +205,7 @@ def test_create_or_update_existing_rag_with_full_crud_succeeds(
 
 
 def test_create_or_update_foreign_org_collection_returns_404(
-    client_create_read_only, beta_collection, embedder_config_1
+    client_full_crud, beta_collection, embedder_config_1
 ):
     """Foreign org's collection → 404, not 403; foreign RAG unchanged."""
     foreign_rag = NaiveRag.objects.get(base_rag_type__source_collection=beta_collection)
@@ -211,26 +213,26 @@ def test_create_or_update_foreign_org_collection_returns_404(
 
     url = reverse("naive-rag-collection", args=[beta_collection.collection_id])
 
-    response = client_create_read_only.post(
-        url, {"embedder_id": embedder_config_1.pk}, format="json"
-    )
+    response = client_full_crud.post(url, {"embedder_id": embedder_config_1.pk}, format="json")
 
     assert response.status_code == status.HTTP_404_NOT_FOUND
     foreign_rag.refresh_from_db()
     assert foreign_rag.embedder_id == original_embedder_id
 
 
-def test_create_or_update_existing_rag_with_update_read_no_create_denied(
+def test_create_or_update_existing_rag_with_update_read_no_create_succeeds(
     client_update_read_only, naive_rag_for_collection, test_collection, embedder_config_2
 ):
-    """UPDATE+READ without CREATE → 403 (control: CREATE is still the base gate)."""
+    """UPDATE+READ without CREATE → 200: Edit on the collection is all it takes."""
     url = reverse("naive-rag-collection", args=[test_collection.collection_id])
 
     response = client_update_read_only.post(
         url, {"embedder_id": embedder_config_2.pk}, format="json"
     )
 
-    assert response.status_code == status.HTTP_403_FORBIDDEN
+    assert response.status_code == status.HTTP_200_OK
+    naive_rag_for_collection.refresh_from_db()
+    assert naive_rag_for_collection.embedder_id == embedder_config_2.pk
 
 
 def test_create_or_update_existing_rag_invalid_body_denies_before_validation(

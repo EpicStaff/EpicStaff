@@ -1,11 +1,35 @@
-from django.db.models import Q
+from django.core.exceptions import ImproperlyConfigured
+from django.db.models import F, Model, Q
 from rest_framework.exceptions import NotFound
 from rest_framework.permissions import IsAuthenticated
 
+from rbac.access.entity_permissions.kinds import EntityPermissionKind
+from rbac.access.entity_permissions.registry import kind_for_model
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.access.gates import DenyApiKeyAuth, IsSuperadmin
 from rbac.access.org_context import OrgContextService, cache_active_org_id
 from rbac.authorship import resolve_author
 from rbac.exceptions import BuiltInModelImmutableError
+from rbac.models.enums import Permission
+
+# The id of the item that decides access to a row, read with the row in one query.
+_ITEM_ID_ANNOTATION = "entity_permission_item_id"
+
+
+def _kind_at(model: type[Model], path: str) -> EntityPermissionKind:
+    """Return the kind of the item `path` leads to from `model`; "" is a row of `model` itself.
+
+    Raises:
+        ImproperlyConfigured: The item is not of a kind with per-item rules.
+    """
+    for step in filter(None, path.split("__")):
+        model = model._meta.get_field(step).related_model
+    kind = kind_for_model(model)
+    if kind is None:
+        raise ImproperlyConfigured(
+            f"{model.__name__} takes no per-item rules, so no entity_action can be asked of it."
+        )
+    return kind
 
 
 class OrgScopedResolverMixin:
@@ -196,10 +220,46 @@ class OrgScopedServiceViewSetMixin(OrgScopedResolverMixin):
     for the verb gate.
     """
 
-    def get_in_active_org_or_404(self, model, pk, org_path: str = "org_id", **filters):
-        obj = model.objects.filter(pk=pk, **{org_path: self.get_active_org_id()}, **filters).first()
+    def get_in_active_org_or_404(
+        self,
+        model,
+        pk,
+        org_path: str = "org_id",
+        *,
+        entity_action: Permission | None = None,
+        **filters,
+    ):
+        """Return the row of the active org, or raise 404.
+
+        Args:
+            org_path: ORM lookup from `model` to the org id. Its steps before the org
+                id lead to the item that decides access to the row ("org_id": the row
+                itself; "base_rag_type__source_collection__org_id": the collection).
+            entity_action: When given, that item must be one the caller may View and
+                holds this action on; the item must be of a kind with per-item rules.
+
+        Raises:
+            NotFound: The row is missing, of another org, or its item is one the
+                caller cannot View; one answer for all three.
+            EntityPermissionDeniedError: The caller may View the item but lacks
+                `entity_action` on it.
+        """
+        rows = model.objects.filter(pk=pk, **{org_path: self.get_active_org_id()}, **filters)
+        if entity_action is None:
+            obj = rows.first()
+            if obj is None:
+                raise NotFound()
+            return obj
+        item_path = org_path.removesuffix("org_id").removesuffix("__")
+        obj = rows.annotate(**{_ITEM_ID_ANNOTATION: F(item_path or "pk")}).first()
         if obj is None:
             raise NotFound()
+        EntityPermissionResolver.for_request(self.request).assert_can(
+            _kind_at(model, item_path),
+            [getattr(obj, _ITEM_ID_ANNOTATION)],
+            entity_action,
+            not_found=NotFound(),
+        )
         return obj
 
 

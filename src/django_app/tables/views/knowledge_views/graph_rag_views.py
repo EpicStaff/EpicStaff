@@ -1,7 +1,6 @@
 from ai_models.models import EmbeddingConfig, LLMConfig
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rbac.access.action_map import DEFAULT_ACTION_MAP
-from rbac.access.asserts import assert_org_permission
 from rbac.access.gates import HasOrgPermission
 from rbac.models.enums import Permission, ResourceType
 from rbac.scoping.mixins import OrgScopedServiceViewSetMixin
@@ -56,6 +55,8 @@ class GraphRagViewSet(OrgScopedServiceViewSetMixin, viewsets.GenericViewSet):
     - POST /graph-rag/{id}/documents/bulk-delete/ - Remove documents (batch)
     - GET /graph-rag/{id}/documents/list/ - List documents
     - POST /graph-rag/{id}/documents/initialize/ - Re-add all docs from collection
+
+    A graph RAG follows its collection: reading needs View on it, every change Edit.
     """
 
     # Read only by `utils.request_target.org_row`, which names the RAG in user-action and
@@ -63,9 +64,11 @@ class GraphRagViewSet(OrgScopedServiceViewSetMixin, viewsets.GenericViewSet):
     org_filter_path = _GRAPH_RAG_ORG_PATH
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.KNOWLEDGE_SOURCES
+    # Also the action each request needs on the collection (`_on_collection`).
     rbac_action_map = {
         **DEFAULT_ACTION_MAP,
-        "create_or_update": Permission.CREATE,
+        "destroy": Permission.UPDATE,
+        "create_or_update": Permission.UPDATE,
         "get_by_collection": Permission.READ,
         "update_index_config": Permission.UPDATE,
         "remove_documents": Permission.UPDATE,
@@ -88,8 +91,14 @@ class GraphRagViewSet(OrgScopedServiceViewSetMixin, viewsets.GenericViewSet):
             return GraphRag.objects.none()
         return super().get_queryset()
 
+    def _on_collection(self) -> Permission:
+        """The action this request needs on the collection: the one the gate asked for."""
+        return self.rbac_action_map[self.action]
+
     def _assert_graph_rag_in_active_org(self, pk):
-        self.get_in_active_org_or_404(GraphRag, int(pk), _GRAPH_RAG_ORG_PATH)
+        self.get_in_active_org_or_404(
+            GraphRag, int(pk), _GRAPH_RAG_ORG_PATH, entity_action=self._on_collection()
+        )
 
     def get_serializer_class(self):
         if self.action == "create_or_update":
@@ -124,14 +133,10 @@ class GraphRagViewSet(OrgScopedServiceViewSetMixin, viewsets.GenericViewSet):
         except (ValueError, TypeError) as e:
             raise InvalidFieldType("collection_id", collection_id) from e
 
-        # The collection must live in the active org (404 otherwise).
-        self.get_in_active_org_or_404(SourceCollection, collection_id)
-
-        # If updating an existing GraphRag, require UPDATE permission
-        if GraphRagService.get_or_none_graph_rag_by_collection(collection_id) is not None:
-            assert_org_permission(
-                request.user, self.get_active_org_id(), self.rbac_resource_type, Permission.UPDATE
-            )
+        # The collection must live in the active org and be editable by the caller.
+        self.get_in_active_org_or_404(
+            SourceCollection, collection_id, entity_action=self._on_collection()
+        )
 
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -185,7 +190,9 @@ class GraphRagViewSet(OrgScopedServiceViewSetMixin, viewsets.GenericViewSet):
         except (ValueError, TypeError) as e:
             raise InvalidFieldType("collection_id", collection_id) from e
 
-        self.get_in_active_org_or_404(SourceCollection, collection_id)
+        self.get_in_active_org_or_404(
+            SourceCollection, collection_id, entity_action=self._on_collection()
+        )
 
         graph_rag = GraphRagService.get_or_none_graph_rag_by_collection(collection_id)
 
@@ -427,8 +434,8 @@ class GraphRagViewSet(OrgScopedServiceViewSetMixin, viewsets.GenericViewSet):
 
         The upstream body is a static per-service matrix with no per-rag variance,
         so this endpoint carries no rag id. RBAC still gates it by READ on
-        KNOWLEDGE_SOURCES in the active org; there is no per-rag org check because
-        no rag is identified.
+        KNOWLEDGE_SOURCES in the active org; there is no per-rag org check, and no
+        check on a collection, because none is identified.
         """
         with KnowledgeClient() as client:
             data = client.get_table_link_pairs()

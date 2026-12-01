@@ -4,8 +4,11 @@ from enum import StrEnum
 from functools import reduce
 
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 from loguru import logger
+from rbac.access.entity_permissions.registry import kind_for
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
+from rbac.models.enums import Permission
 from tables.constants.upload_limits import UploadLimits, default_upload_limits
 from tables.exceptions import (
     FileSizeExceededException,
@@ -88,10 +91,22 @@ class StorageDocumentImportService:
     Coordinates only: the storage manager owns the bytes and
     ``DocumentManagementService`` owns creating documents, so an import goes
     through exactly the same validation and transaction as a browser upload.
+
+    Reading a file into a collection exports its content, so every file imported
+    needs Export. A chosen file or folder the caller cannot View answers like a
+    missing one; a file inside a chosen folder that the caller cannot View is left
+    out, as it is from the caller's view of the folder.
+
+    Args:
+        entity_permissions: What the caller may do on the files of the organization.
     """
 
-    def __init__(self, storage_manager: StorageManager):
+    def __init__(
+        self, storage_manager: StorageManager, *, entity_permissions: EntityPermissionResolver
+    ):
         self._storage_manager = storage_manager
+        self._entity_permissions = entity_permissions
+        self._file_kind = kind_for("file")
 
     def import_files(
         self,
@@ -129,8 +144,11 @@ class StorageDocumentImportService:
                 default so a caller cannot omit it unnoticed; None records no edit.
 
         Raises:
-            StorageFilesNotFoundException: An id is missing, in another org, or a
-                system file — or a file's bytes are gone from the object store.
+            StorageFilesNotFoundException: An id is missing, in another org, a
+                system file or not viewable by the caller — or a file's bytes are
+                gone from the object store.
+            EntityPermissionDeniedError: Some file to import lacks Export; nothing
+                is imported.
             NothingToImportException: Every selected file was skipped.
             StorageImportLimitExceededException: Too many files or bytes selected.
             CollectionNotFoundException: The collection does not exist, belongs to
@@ -148,6 +166,12 @@ class StorageDocumentImportService:
 
         requested_rows = self._load_requested_rows(org_id, storage_file_ids, max_candidates)
         file_rows = self._expand_folders(org_id, requested_rows, max_candidates)
+        self._entity_permissions.assert_can(
+            self._file_kind,
+            [row.id for row in file_rows],
+            Permission.EXPORT,
+            not_found=StorageFilesNotFoundException(),
+        )
         supported_rows, skipped = self._drop_unsupported_types(file_rows)
         self._check_file_count(supported_rows, limits)
 
@@ -218,9 +242,8 @@ class StorageDocumentImportService:
             logged_files,
         )
 
-    @staticmethod
     def _load_requested_rows(
-        org_id: int, storage_file_ids: list[int], max_candidates: int
+        self, org_id: int, storage_file_ids: list[int], max_candidates: int
     ) -> list[StorageFile]:
         unique_ids = set(storage_file_ids)
         if len(unique_ids) > max_candidates:
@@ -228,20 +251,16 @@ class StorageDocumentImportService:
                 f"Cannot select more than {max_candidates} storage items at once"
             )
 
-        rows = list(
-            StorageFile.objects.filter(org_id=org_id, id__in=unique_ids, is_system=False).only(
-                *_STORAGE_ROW_FIELDS
-            )
-        )
+        requested = StorageFile.objects.filter(org_id=org_id, id__in=unique_ids, is_system=False)
+        rows = list(self._viewable(requested).only(*_STORAGE_ROW_FIELDS))
         # One generic 404 for the whole request, so the response never tells
         # which of the ids exists in another organization.
         if len(rows) != len(unique_ids):
             raise StorageFilesNotFoundException()
         return rows
 
-    @staticmethod
     def _expand_folders(
-        org_id: int, requested_rows: list[StorageFile], max_candidates: int
+        self, org_id: int, requested_rows: list[StorageFile], max_candidates: int
     ) -> list[StorageFile]:
         rows_by_id = {row.id: row for row in requested_rows if row.item_type == "file"}
         folder_paths = [row.path for row in requested_rows if row.item_type == "folder"]
@@ -250,10 +269,11 @@ class StorageDocumentImportService:
             under_any_folder = reduce(
                 operator.or_, (Q(path__startswith=path) for path in folder_paths)
             )
+            nested = StorageFile.objects.filter(
+                under_any_folder, org_id=org_id, item_type="file", is_system=False
+            )
             nested_files = (
-                StorageFile.objects.filter(
-                    under_any_folder, org_id=org_id, item_type="file", is_system=False
-                )
+                self._viewable(nested)
                 .only(*_STORAGE_ROW_FIELDS)
                 .order_by("path")[: max_candidates + 1]
             )
@@ -266,6 +286,10 @@ class StorageDocumentImportService:
             )
 
         return sorted(rows_by_id.values(), key=lambda row: row.path)
+
+    def _viewable(self, storage_files: QuerySet) -> QuerySet:
+        """Narrow `storage_files` to the ones the caller may View."""
+        return self._entity_permissions.accessible(self._file_kind, queryset=storage_files)
 
     @staticmethod
     def _drop_unsupported_types(

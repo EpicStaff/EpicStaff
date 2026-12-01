@@ -996,12 +996,8 @@ class ProcessRagIndexingView(RagOrgLookupMixin, OrgScopedServiceViewSetMixin, AP
                 {"error": f"Unknown rag_type '{rag_type}'."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        rag = self.get_in_active_org_or_404(model, rag_id, self._RAG_ORG_PATH)
-        assert_org_permission(
-            request.user,
-            org_id,
-            ResourceType.KNOWLEDGE_SOURCES,
-            Permission.UPDATE,
+        rag = self.get_in_active_org_or_404(
+            model, rag_id, self._RAG_ORG_PATH, entity_action=Permission.UPDATE
         )
 
         indexing_data = IndexingService.validate_and_prepare_indexing(rag_id, rag_type, org_id)
@@ -1112,12 +1108,8 @@ class ProcessRagIndexingEstimateView(RagOrgLookupMixin, OrgScopedServiceViewSetM
 
         model = self._RAG_MODELS[rag_type]
         # Enforces org scoping before the GraphRAG 400, so another org's RAG returns 404.
-        self.get_in_active_org_or_404(model, rag_id, self._RAG_ORG_PATH)
-        assert_org_permission(
-            request.user,
-            self.get_active_org_id(),
-            ResourceType.KNOWLEDGE_SOURCES,
-            Permission.UPDATE,
+        self.get_in_active_org_or_404(
+            model, rag_id, self._RAG_ORG_PATH, entity_action=Permission.UPDATE
         )
 
         if rag_type == "graph":
@@ -1161,12 +1153,8 @@ class CancelRagIndexingView(OrgScopedServiceViewSetMixin, APIView):
                 {"error": f"Unknown rag_type '{rag_type}'."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        rag = self.get_in_active_org_or_404(model, rag_id, self._RAG_ORG_PATH)
-        assert_org_permission(
-            request.user,
-            self.get_active_org_id(),
-            ResourceType.KNOWLEDGE_SOURCES,
-            Permission.UPDATE,
+        rag = self.get_in_active_org_or_404(
+            model, rag_id, self._RAG_ORG_PATH, entity_action=Permission.UPDATE
         )
         cancelled = True
         try:
