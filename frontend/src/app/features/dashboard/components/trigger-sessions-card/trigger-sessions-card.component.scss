@@ -1,0 +1,71 @@
+@use '../../styles/dashboard-card';
+
+:host {
+    @include dashboard-card.card;
+}
+
+.trigger-sessions-card__head {
+    display: flex;
+    align-items: center;
+    min-height: 20px;
+}
+
+.trigger-sessions-card__title {
+    @include dashboard-card.card-label;
+}
+
+.trigger-sessions-card__empty {
+    margin: 0;
+    font-size: 14px;
+    color: var(--color-text-secondary);
+}
+
+.trigger-sessions-card__table-wrap {
+    @include dashboard-card.table-wrap;
+}
+
+.trigger-sessions-card__table {
+    @include dashboard-card.table;
+
+    .trigger-sessions-card__num {
+        text-align: right;
+    }
+}
+
+.trigger-sessions-card__trigger {
+    .ti {
+        color: var(--color-text-secondary);
+    }
+
+    @include dashboard-card.trigger-label;
+}
+
+.trigger-sessions-card__share {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 140px;
+}
+
+.trigger-sessions-card__track {
+    position: relative;
+    flex: 1;
+    height: 6px;
+    border-radius: 3px;
+    background: var(--color-table-border);
+}
+
+.trigger-sessions-card__fill {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    border-radius: 3px;
+    background: var(--accent-color);
+}
+
+.trigger-sessions-card__percent {
+    width: 36px;
+    text-align: right;
+    color: var(--color-text-secondary);
+}

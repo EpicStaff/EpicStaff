@@ -1,0 +1,85 @@
+@if (reportResource.error() || stats.error()) {
+    <app-fetch-error-state
+        title="Could not load the dashboard"
+        (retry)="reload()"
+    />
+} @else if (!reportResource.hasValue() || !stats.hasValue()) {
+    <app-loading-spinner />
+} @else if (report()) {
+    @if (kpis(); as kpis) {
+        <div class="sessions-tab__kpis">
+            <app-kpi-card
+                icon="ti-activity"
+                label="Total"
+                [value]="kpis.total"
+            >
+                {{ runTypeLabel() }} sessions
+            </app-kpi-card>
+            <app-kpi-card
+                icon="ti-circle-check"
+                label="Completed"
+                [value]="kpis.completed"
+            >
+                {{ kpis.completedShare }}% of all
+            </app-kpi-card>
+            <app-kpi-card
+                icon="ti-alert-circle"
+                label="Error"
+                [value]="kpis.errors"
+            >
+                {{ kpis.errorShare }}% of all
+            </app-kpi-card>
+            <app-kpi-card
+                icon="ti-loader-2"
+                label="Live now"
+                [value]="live().now"
+            >
+                {{ live().pending }} pending
+            </app-kpi-card>
+            <app-kpi-card
+                icon="ti-hourglass"
+                label="Waiting for user"
+                [value]="live().waiting"
+            >
+                As of last update
+            </app-kpi-card>
+            <app-kpi-card
+                icon="ti-clock"
+                label="Avg duration"
+                [value]="kpis.avgDuration"
+            >
+                Across {{ kpis.flowCount }} {{ kpis.flowCount === 1 ? 'flow' : 'flows' }}
+            </app-kpi-card>
+        </div>
+    }
+
+    <app-sessions-by-status-card
+        title="Sessions over time"
+        [stats]="stats.value()"
+        [unit]="filters().unit"
+        [liveNow]="live().now"
+    >
+        <div
+            cardControls
+            class="sessions-tab__run-types"
+            role="group"
+            aria-label="Run type"
+        >
+            @for (item of runTypes; track item.type) {
+                <app-tab-button
+                    mod="sm"
+                    [active]="item.type === runType()"
+                    (action)="runType.set(item.type)"
+                >
+                    {{ item.label }}
+                </app-tab-button>
+            }
+        </div>
+    </app-sessions-by-status-card>
+    <div class="sessions-tab__row">
+        <app-flow-duration-card [flows]="stats.value().flows" />
+        <app-trigger-sessions-card [triggers]="stats.value().triggers" />
+    </div>
+} @else {
+    <app-first-report-state />
+}

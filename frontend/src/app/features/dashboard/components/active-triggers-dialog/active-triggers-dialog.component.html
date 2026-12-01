@@ -1,0 +1,47 @@
+<app-dashboard-dialog
+    title="Active triggers"
+    description="Triggers waiting for an event or a schedule, and sessions waiting for a user."
+    [count]="rows.length"
+>
+    <app-table
+        compact
+        [columns]="columns"
+        [data]="rows"
+    >
+        <ng-template
+            appTableCell="type"
+            let-row
+        >
+            <span [class]="'triggers-dialog__trigger triggers-dialog__trigger--' + row['type']">
+                <i
+                    [class]="'ti ' + row['icon']"
+                    aria-hidden="true"
+                ></i>
+                {{ row['label'] }}
+            </span>
+        </ng-template>
+        <ng-template
+            appTableCell="flow"
+            let-row
+        >
+            {{ row['flow'] }}
+        </ng-template>
+        <ng-template
+            appTableCell="when"
+            let-row
+        >
+            <span class="triggers-dialog__muted">{{ row['when'] }}</span>
+        </ng-template>
+        <ng-template
+            appTableCell="status"
+            let-row
+        >
+            <span
+                class="triggers-dialog__status"
+                [class.triggers-dialog__status--waiting]="row['type'] === 'waiting'"
+            >
+                {{ row['status'] }}
+            </span>
+        </ng-template>
+    </app-table>
+</app-dashboard-dialog>
