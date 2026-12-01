@@ -145,7 +145,7 @@ describe('DeskRailComponent', () => {
             'Billing',
             'Sales',
             'Support',
-            'New desk',
+            'Create desk',
         ]);
     });
 
@@ -189,16 +189,16 @@ describe('DeskRailComponent', () => {
         expect(selected()).toEqual(['/chat-bindings/all']);
     });
 
-    it('offers New desk only with the chats create permission', () => {
+    it('offers Create desk only with the chats create permission', () => {
         render();
-        expect(newDesk()?.getAttribute('aria-label')).toBe('New desk');
+        expect(newDesk()?.getAttribute('aria-label')).toBe('Create desk');
 
         canCreate = false;
         render();
         expect(newDesk()).toBeNull();
     });
 
-    it('shows a loading state, and no New desk, until the first list lands', () => {
+    it('shows a loading state, and no Create desk, until the first list lands', () => {
         desksStorage.desks.set([]);
         desksStorage.landedRequest.set(0);
         render();
@@ -259,7 +259,7 @@ describe('DeskRailComponent', () => {
         expect(onlyPlainItems()).toBe(true);
     });
 
-    it('says the list failed, offers Retry instead of New desk, and retries', () => {
+    it('says the list failed, offers Retry instead of Create desk, and retries', () => {
         desksStorage.desks.set([]);
         desksStorage.landedRequest.set(0);
         desksStorage.loadFailed.set(true);
@@ -352,7 +352,7 @@ describe('DeskRailComponent', () => {
         expect(toggle()).toBeNull();
         expect(host().querySelector('.desk-rail__title')?.textContent?.trim()).toBe('Desks');
         expect(Array.from(host().querySelectorAll('.desk-rail__name')).map((name) => name.textContent?.trim())).toEqual(
-            ['All desks', 'Billing', 'Sales', 'Support', 'New desk']
+            ['All desks', 'Billing', 'Sales', 'Support', 'Create desk']
         );
         // Listed, the counts sit beside the names, not on the avatars.
         expect(host().querySelector('.desk-avatar__badge')).toBeNull();

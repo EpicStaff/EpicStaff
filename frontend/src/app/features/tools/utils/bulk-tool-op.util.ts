@@ -204,7 +204,7 @@ export function buildUnusedDeleteDialog(
         title: count === 1 ? 'Delete Unused Tool?' : 'Delete Unused Tools?',
         message:
             `You are about to delete <strong>${pluralize(count, entityLabel, entityLabelPlural)}</strong> ` +
-            `that aren't connected to any agents or projects. ${recycleBinNotice(retentionDays, count)}`,
+            `that aren't connected to any agents. ${recycleBinNotice(retentionDays, count)}`,
         confirmText: 'Delete',
         cancelText: 'Cancel',
         type: 'danger',

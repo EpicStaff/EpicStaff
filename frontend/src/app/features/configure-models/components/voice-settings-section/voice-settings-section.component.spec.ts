@@ -93,7 +93,7 @@ class ResizeObserverStub {
 beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
 afterEach(() => vi.unstubAllGlobals());
 
-describe('VoiceSettingsSectionComponent "View Details"', () => {
+describe('VoiceSettingsSectionComponent "View details"', () => {
     it('puts the ⋮ button before Edit and Delete', () => {
         const { fixture } = render(true);
         const actions = (fixture.nativeElement as HTMLElement).querySelectorAll('.channel-card__action');
@@ -105,7 +105,7 @@ describe('VoiceSettingsSectionComponent "View Details"', () => {
         ]);
     });
 
-    it('offers "View Details" to a user who can only read voice channels', () => {
+    it('offers "View details" to a user who can only read voice channels', () => {
         const { fixture, overlay } = render(false);
         const host = fixture.nativeElement as HTMLElement;
 
@@ -113,7 +113,7 @@ describe('VoiceSettingsSectionComponent "View Details"', () => {
         moreButtons(host)[0].click();
         fixture.detectChanges();
 
-        expect(viewDetailsItem(overlay)?.textContent?.trim()).toBe('View Details');
+        expect(viewDetailsItem(overlay)?.textContent?.trim()).toBe('View details');
     });
 
     it('marks the ⋮ button active while its menu is open', () => {
@@ -180,7 +180,7 @@ describe('VoiceSettingsSectionComponent ?channelId= deep link', () => {
     });
 });
 
-describe('VoiceSettingsSectionComponent "View Details" inside the Configure Models dialog', () => {
+describe('VoiceSettingsSectionComponent "View details" inside the Configure Models dialog', () => {
     function openHostDialog(): { dialog: Dialog; overlay: HTMLElement; tick: () => void } {
         configure(true, [CHANNEL]);
         const dialog = TestBed.inject(Dialog);

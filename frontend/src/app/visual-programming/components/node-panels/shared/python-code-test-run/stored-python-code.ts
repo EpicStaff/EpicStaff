@@ -15,8 +15,8 @@ export const SAVE_NODE_BEFORE_CODE_RUN_MESSAGE = 'Click Save to save the node be
 export const SAVE_TO_RUN_LATEST_CODE_MESSAGE = 'Click Save to run your latest code changes';
 /** A node with a backend id the stored graph no longer has (deleted, then restored by undo): only a graph save recreates it. */
 export const SAVE_GRAPH_BEFORE_CODE_RUN_MESSAGE =
-    'Click Save in the top panel to save the graph before running the code';
-export const STORED_GRAPH_OUTDATED_MESSAGE = 'Another user saved this graph: refresh it to run the code';
+    'Click Save in the top panel to save the flow before running the code';
+export const STORED_GRAPH_OUTDATED_MESSAGE = 'Another user saved this flow: refresh it to run the code';
 export const NODE_SAVING_MESSAGE = 'The node is being saved...';
 
 /**

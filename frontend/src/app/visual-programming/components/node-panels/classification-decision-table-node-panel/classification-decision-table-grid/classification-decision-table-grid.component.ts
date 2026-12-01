@@ -3353,7 +3353,7 @@ export class ClassificationDecisionTableGridComponent implements OnDestroy {
                 .confirm({
                     title: 'Move row between groups?',
                     message: confirmMessage,
-                    confirmText: 'Move Row',
+                    confirmText: 'Move row',
                     cancelText: 'Cancel',
                     type: 'warning',
                     isShownBorder: true,

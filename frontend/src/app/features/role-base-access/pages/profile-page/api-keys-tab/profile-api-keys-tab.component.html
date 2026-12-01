@@ -28,7 +28,7 @@
             (focusout)="createTooltipRef.hide()"
             (click)="onCreateKey()"
         >
-            Create API Key
+            Create API key
         </app-button>
         <span
             id="create-api-key-disabled-reason"
@@ -136,12 +136,12 @@
             @if (canRevokeRow(row)) {
                 <app-stop-button
                     variant="pause"
-                    tooltip="Revoke key"
+                    tooltip="Revoke API key"
                     (triggered)="onRevokeKey(row)"
                 />
             }
             <app-delete-button
-                tooltip="Delete key"
+                tooltip="Delete API key"
                 [variant]="row['status'] === ApiKeyStatus.ACTIVE ? 'danger' : 'default'"
                 (triggered)="onDeleteKey(row)"
             />
