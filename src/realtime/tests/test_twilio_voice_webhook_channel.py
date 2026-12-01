@@ -54,12 +54,13 @@ def _fake_request(
 
 
 def _channel_with_nested_webhook_trigger(
-    live_url: str | None, ngrok_domain: str | None
+    live_url: str | None, ngrok_domain: str | None, is_enabled: bool = True
 ):
     """Mimics `RealtimeChannelInternalSerializer`/`_TwilioChannelInternalSerializer` output:
     `ngrok_config` and `live_url` live under `twilio.webhook_trigger`, not directly on
     `twilio` (see regression — they were previously read one level too shallow,
-    always resolving to an empty string and forcing a 503).
+    always resolving to an empty string and forcing a 503). `is_enabled` is the
+    trigger's Online / Offline switch.
     """
     return {
         "realtime_agent_definition": 42,
@@ -73,6 +74,7 @@ def _channel_with_nested_webhook_trigger(
                 "provider_type": "ngrok",
                 "ngrok_config": {"name": "n1", "domain": ngrok_domain, "region": "eu"},
                 "live_url": live_url,
+                "is_enabled": is_enabled,
             },
         },
     }
@@ -231,6 +233,21 @@ def _channel_with_undecryptable_auth_token():
     return channel
 
 
+def _channel_on_an_offline_trigger():
+    return _channel_with_nested_webhook_trigger(
+        live_url="https://staff.example.com/webhooks/abc123", ngrok_domain=None, is_enabled=False
+    )
+
+
+def _channel_without_webhook_trigger():
+    channel = _channel_with_nested_webhook_trigger(live_url=None, ngrok_domain=None)
+    channel["twilio"]["webhook_trigger"] = None
+    return channel
+
+
+OFFLINE_TRIGGER_DETAIL = "Channel not accepting calls: its webhook trigger is offline"
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("channel", "request_kwargs", "status", "detail"),
@@ -255,8 +272,30 @@ def _channel_with_undecryptable_auth_token():
         ),
         # Django no longer accepts the removed legacy staff agent as a destination.
         (_legacy_only_channel, {}, 404, re.compile(r"(?i)legacy.*42|42.*legacy")),
+        # A trigger switched Offline stops the channel's calls on every provider, a direct
+        # one included (its address still reaches this service).
+        (
+            _channel_on_an_offline_trigger,
+            {"base_url": "https://staff.example.com"},
+            404, OFFLINE_TRIGGER_DETAIL,
+        ),
+        # Refused before the signature check, like a disabled channel Django no longer
+        # resolves: both are answered from the channel config alone.
+        (
+            _channel_on_an_offline_trigger,
+            {"auth_token": "someone-elses-token", "base_url": "https://staff.example.com"},
+            404, OFFLINE_TRIGGER_DETAIL,
+        ),
+        # No trigger is not an offline one: it has no address and is refused for that.
+        (
+            _channel_without_webhook_trigger,
+            {}, 503, "No tunnel domain configured for this channel's webhook_trigger.",
+        ),
     ],
-    ids=["bad-signature", "no-auth-token", "undecryptable-auth-token", "no-tunnel", "legacy-agent-only"],
+    ids=[
+        "bad-signature", "no-auth-token", "undecryptable-auth-token", "no-tunnel",
+        "legacy-agent-only", "offline-trigger", "offline-trigger-unsigned", "no-webhook-trigger",
+    ],
 )
 async def test_call_is_refused_without_twiml(
     resolve_channel, isolated_stream_token_repository, channel, request_kwargs, status, detail

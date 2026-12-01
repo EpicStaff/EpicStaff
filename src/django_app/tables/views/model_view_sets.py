@@ -2506,9 +2506,13 @@ class WebhookTriggerViewSet(
         **RECYCLE_BIN_ACTION_MAP,
     }
     recycle_bin_resource_key = RecycleBinSource.WEBHOOK_TRIGGER
-    queryset = WebhookTrigger.objects.select_related(
-        "ngrok", "direct", "auth", "auth__secret"
-    ).prefetch_related(*authorship_prefetches())
+    # Ordered: without it Postgres lists an edited row last, so a trigger would change
+    # places in the list each time it is switched or saved.
+    queryset = (
+        WebhookTrigger.objects.select_related("ngrok", "direct", "auth", "auth__secret")
+        .prefetch_related(*authorship_prefetches())
+        .order_by("id")
+    )
     serializer_class = WebhookTriggerNestedSerializer
     secret_use_check = check_webhook_trigger_write
     filter_backends = [DjangoFilterBackend]
@@ -2517,8 +2521,9 @@ class WebhookTriggerViewSet(
     flows_using_trigger_limit = 50
 
     def _wait_for_tunnel_url(self, trigger):
-        # Only an ngrok tunnel has a URL to wait for: a direct trigger's address is a setting.
-        if trigger.provider_type == ProviderType.NGROK:
+        # Only an ngrok tunnel has a URL to wait for: a direct trigger's address is a setting,
+        # and an offline trigger's tunnel is closed.
+        if trigger.provider_type == ProviderType.NGROK and trigger.is_enabled:
             WebhookTriggerService().wait_for_tunnel_url(trigger)
 
     # Both overrides save without calling super(): the serializer stamps the org and

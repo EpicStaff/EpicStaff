@@ -90,6 +90,50 @@ By default, requests to your webhook URL must be authenticated:
   nothing for you to configure -- the secret-token exchange happens entirely
   between this platform and Telegram when the bot's webhook is registered.
 
+Online / Offline
+----------------
+
+Every webhook trigger has an Online / Offline switch. Triggers are Online when created,
+and every trigger that existed before the switch is Online.
+
+While a trigger is Offline:
+
+- its URL answers `404 Not Found`, on the old one-segment URL too, and no flow starts,
+  not even for a request that arrived just before you switched it off;
+- an Ngrok trigger's tunnel is closed, so it shows no URL;
+- everything else about it is kept: path, trigger id, tunnel settings, secret and allowed
+  senders.
+
+Switching it back Online makes it receive requests again at the same URL. One exception:
+an Ngrok tunnel without a fixed domain gets a new random address when it opens again
+(this is how the free Ngrok plan works), so give your senders the new URL.
+
+Telegram: the bot is not unregistered. While the trigger is Offline, Telegram gets `404`
+for each message, and the node's webhook panel says the trigger is offline. Telegram keeps
+trying to deliver a message for a limited time, so messages sent while the trigger is
+Offline may arrive, and start flows, once it is Online again, or may be lost. Switching it
+back Online registers the bot again with Telegram, so changes made while it was Offline (a
+new secret or path, a new Ngrok address) take effect. If that registration fails, the
+trigger is still switched Online and you see a warning; register the bot again from the
+node's webhook panel.
+
+Twilio: while the trigger is Offline, phone calls to every Twilio channel that uses it are
+refused, on a direct trigger and on an Ngrok one. The caller hears Twilio's "an application
+error has occurred" message and the call ends. Calls are refused from the moment you switch
+the trigger Offline; at worst, if the platform misses the change, it takes up to 60 seconds.
+A call already in progress is not cut off. Switching the trigger back Online lets calls
+through again, at worst within the same 60 seconds. You can still set up a phone number's webhook while the trigger is Offline,
+as long as the trigger has a fixed address (a direct trigger, or an Ngrok trigger with a
+domain); calls to it start working once the trigger is Online.
+
+A Twilio channel also has its own "Is enabled" switch. It still works and stops calls to
+that one channel only; the trigger's switch stops every channel that uses the trigger.
+
+Who may switch it: anyone who may edit the trigger. When a flow's trigger node uses the
+trigger, that also needs permission to use flows, as for any other change to the trigger.
+Moving a trigger to the recycle bin and restoring it keeps its switch. Flow export and
+import keep it too; a file exported before the switch existed imports the trigger Online.
+
 Allowed Senders
 ---------------
 

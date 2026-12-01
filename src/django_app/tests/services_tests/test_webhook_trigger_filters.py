@@ -134,6 +134,7 @@ class TestGetTriggerFilters:
         assert filters == {
             "webhook_trigger__path": "valid_path",
             "webhook_trigger__active": True,
+            "webhook_trigger__is_enabled": True,
             "webhook_trigger__provider_type": "ngrok",
             "webhook_trigger__org_id": default_org.id,
         }
@@ -173,6 +174,7 @@ class TestGetTriggerFilters:
         assert filters == {
             "webhook_trigger__path": "n1",
             "webhook_trigger__active": True,
+            "webhook_trigger__is_enabled": True,
             "webhook_trigger__provider_type": "direct",
             "webhook_trigger__org_id": default_org.id,
         }

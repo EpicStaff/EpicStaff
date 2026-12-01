@@ -16,7 +16,7 @@ class WebhookTriggerImportSerializer(serializers.ModelSerializer):
 
     A file without the allowed-sender fields imports as `any` with no entries. The
     entries are judged by the same rules as the API, so an edited file cannot store
-    what the API refuses.
+    what the API refuses. A file without `is_enabled` imports the trigger Online.
     """
 
     source_mode = serializers.ChoiceField(
@@ -27,10 +27,18 @@ class WebhookTriggerImportSerializer(serializers.ModelSerializer):
         max_length=MAX_RAW_ALLOWED_SENDER_ENTRIES,
         default=list,
     )
+    is_enabled = serializers.BooleanField(default=True)
 
     class Meta:
         model = WebhookTrigger
-        fields = ["id", "path", "provider_type", "source_mode", "allowed_source_cidrs"]
+        fields = [
+            "id",
+            "path",
+            "provider_type",
+            "source_mode",
+            "allowed_source_cidrs",
+            "is_enabled",
+        ]
         # Replaces the generated validators: DRF builds a server-wide unique-path check
         # from the partial legacy-URL constraint without its condition, which would
         # refuse a path another organization holds. `validate` checks within the org.

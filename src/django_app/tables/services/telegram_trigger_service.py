@@ -70,13 +70,15 @@ def _is_same_callback_url(registered_url: str, expected_url: str) -> bool:
 
 
 # Registration logs these and returns quietly instead of raising: a node saved
-# half-configured in the editor is normal, not an error.
+# half-configured in the editor is normal, not an error, and so is a node on a trigger
+# switched offline on purpose.
 _SILENT_REGISTRATION_BLOCKERS = frozenset(
     {
         TelegramRegistrationBlockerCode.NO_BOT_KEY,
         TelegramRegistrationBlockerCode.BOT_KEY_IN_RECYCLE_BIN,
         TelegramRegistrationBlockerCode.NO_WEBHOOK_TRIGGER,
         TelegramRegistrationBlockerCode.WEBHOOK_TRIGGER_IN_RECYCLE_BIN,
+        TelegramRegistrationBlockerCode.WEBHOOK_TRIGGER_OFFLINE,
         TelegramRegistrationBlockerCode.NO_TUNNEL_PROVIDER,
     }
 )
@@ -151,6 +153,13 @@ def _resolve_registration_secret_or_blocker(
         return TelegramRegistrationBlocker(
             TelegramRegistrationBlockerCode.WEBHOOK_TRIGGER_IN_RECYCLE_BIN,
             "This node's webhook trigger is in the recycle bin.",
+        ), None
+    # The webhook service does not serve an offline trigger, so Telegram would get 404.
+    # Checked after the recycle bin: a restore must come before switching it back on.
+    if not webhook_trigger.is_enabled:
+        return TelegramRegistrationBlocker(
+            TelegramRegistrationBlockerCode.WEBHOOK_TRIGGER_OFFLINE,
+            "This node's webhook trigger is offline.",
         ), None
     if webhook_trigger.provider_type is None:
         return TelegramRegistrationBlocker(
@@ -380,9 +389,9 @@ class TelegramTriggerService(metaclass=SingletonMeta):
 
         Raises:
             TelegramRegistrationPreconditionError: A configuration blocker
-                other than a missing bot key, a missing or binned webhook
-                trigger, or a missing tunnel provider (400). Its message is
-                safe to log.
+                other than a missing bot key, a missing, binned or offline
+                webhook trigger, or a missing tunnel provider (400). Its message
+                is safe to log.
             SecretResolutionError: The bot key secret cannot be read.
             RegisterTelegramTriggerError: The tunnel URL is unavailable (503),
                 or `setWebhook` failed. A failed `setWebhook`'s detail can

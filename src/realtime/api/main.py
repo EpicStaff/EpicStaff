@@ -181,7 +181,8 @@ def _handle_channel_invalidation_message(raw_data: str) -> None:
     """Evict a single stale `_channel_cache` entry (see `get_channel_config()`).
 
     Published by Django whenever a `RealtimeChannel` is saved/deleted -- e.g.
-    `is_active` toggled off -- so the 60s TTL isn't the only way a stale
+    `is_enabled` toggled off -- and for every channel on a webhook trigger
+    switched Online or Offline, so the 60s TTL isn't the only way a stale
     entry clears. Pops only the affected token, never the whole cache.
     """
     try:
@@ -218,8 +219,9 @@ async def redis_listener():
     - `REALTIME_AGENTS_SCHEMA_CHANNEL`: session snapshots -> ConnectionRepository.
     - `REALTIME_CHANNELS_INVALIDATE_CHANNEL`: cross-process cache invalidation
       for `_channel_cache` (see `get_channel_config()`), published by Django
-      whenever a `RealtimeChannel` is saved/deleted -- e.g. `is_active`
-      toggled off -- so the 60s TTL isn't the only way a stale entry clears.
+      whenever a `RealtimeChannel` is saved/deleted -- e.g. `is_enabled`
+      toggled off -- or its webhook trigger is switched Online or Offline, so
+      the 60s TTL isn't the only way a stale entry clears.
     """
 
     redis_service = RedisService(
@@ -441,6 +443,22 @@ def _describe_missing_agent(channel: dict) -> str:
             "definition (realtime_agent_definition)"
         )
     return "channel has no agent assigned (realtime_agent_definition is not set)"
+
+
+_OFFLINE_TRIGGER_DETAIL = "Channel not accepting calls: its webhook trigger is offline"
+
+
+def _webhook_trigger_is_offline(channel: dict) -> bool:
+    """Whether the channel's Twilio config names a webhook trigger switched Offline.
+
+    An Offline trigger stops the channel's calls on every provider: a direct trigger's
+    address still reaches this service, so the call is refused here. Django's lookup
+    always sends `is_enabled` with the trigger, so a trigger without it counts as
+    offline (fail closed). A channel with no trigger is not offline; it has no address
+    to be called on and is refused for that instead.
+    """
+    webhook_trigger = (channel.get("twilio") or {}).get("webhook_trigger")
+    return bool(webhook_trigger) and webhook_trigger.get("is_enabled") is not True
 
 
 def _append_stream_token(voice_stream_url: str, stream_token: str) -> str:
@@ -720,6 +738,12 @@ async def twilio_voice_webhook_channel(channel_token: str, request: Request):
             detail=f"Channel not found or no agent assigned: {reason}",
         )
 
+    # Checked before the Twilio signature, like a disabled channel (which Django's lookup
+    # no longer returns): both are answered from the channel config alone.
+    if _webhook_trigger_is_offline(channel):
+        logger.warning("[voice] the channel's webhook trigger is offline — returning 404")
+        raise HTTPException(status_code=404, detail=_OFFLINE_TRIGGER_DETAIL)
+
     twilio_cfg = channel.get("twilio") or {}
     try:
         auth_token = decrypt_transport_secret(
@@ -769,6 +793,12 @@ async def voice_stream_channel(
     agent_definition_id, channel = await _resolve_channel_agent(channel_token)
     if not agent_definition_id:
         logger.error(f"No agent for channel: {_describe_missing_agent(channel)}")
+        await twilio_ws.close(code=1008)
+        return
+    # A stream URL handed out while the trigger was Online must not open a session once
+    # it is Offline.
+    if _webhook_trigger_is_offline(channel):
+        logger.warning("Voice stream refused: the channel's webhook trigger is offline")
         await twilio_ws.close(code=1008)
         return
     await _voice_stream_handler(

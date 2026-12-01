@@ -733,6 +733,7 @@ class TestDirectTriggerUrl:
         assert service.get_trigger_filters(path="orders", config_id=wire_config.unique_id) == {
             "webhook_trigger__path": "orders",
             "webhook_trigger__active": True,
+            "webhook_trigger__is_enabled": True,
             "webhook_trigger__provider_type": "direct",
             "webhook_trigger__org_id": default_org.id,
         }

@@ -1,6 +1,5 @@
 from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import transaction
 from rbac.authorship import AuthorStampingSerializerMixin, LastEditFieldsSerializerMixin
 from rbac.scoping.fields import (
     resolve_active_org_id,
@@ -27,7 +26,14 @@ from tables.services.webhook_reachability import (
     TWILIO_NEEDS_PUBLIC_HTTPS,
     is_public_https_url,
 )
-from tables.services.webhook_trigger_service import validate_path_uniqueness
+from tables.services.webhook_trigger_service import (
+    SavedWebhookTrigger,
+    WebhookTriggerAuthRefusedError,
+    WebhookTriggerService,
+    build_legacy_webhook_url,
+    build_webhook_url,
+    validate_path_uniqueness,
+)
 from utils.logger import logger
 
 
@@ -96,11 +102,19 @@ class WebhookTriggerNestedSerializer(
             "CIDR ranges or `preset:telegram`, stored normalised. Empty with `any`."
         ),
     )
+    # No serializer default: a PUT that leaves it out keeps the stored value rather than
+    # switching an offline trigger back on.
+    is_enabled = serializers.BooleanField(
+        required=False,
+        help_text=(
+            "Online (true, the default on create) or Offline. An offline trigger's URLs "
+            "answer 404, it starts no flow, its ngrok tunnel is closed and calls to a Twilio "
+            "channel that uses it are refused; switching it back on serves the same URL "
+            "again. Omitted on update: unchanged."
+        ),
+    )
 
-    @transaction.atomic
     def create(self, validated_data):
-        from tables.services.webhook_trigger_service import WebhookTriggerService
-
         # A true create — always inserts a new row. `validate()` already
         # rejects a `path` the organization holds before we get here (path is
         # unique per organization regardless of provider_type), so this always
@@ -114,22 +128,22 @@ class WebhookTriggerNestedSerializer(
                 "Organization context is required to create a webhook trigger."
             )
 
-        provider_type = validated_data.get("provider_type")
-        trigger = WebhookTrigger.objects.create(
-            path=validated_data.get("path"),
-            provider_type=provider_type,
-            source_mode=validated_data["source_mode"],
-            allowed_source_cidrs=validated_data["allowed_source_cidrs"],
-            org_id=org_id,
-            created_by=validated_data.get("created_by"),
-        )
-
-        ngrok_data = validated_data.get("ngrok_config")
-        WebhookTriggerService().sync_provider_config(trigger, ngrok_data)
-
-        self._sync_auth(trigger, validated_data)
-
-        return trigger
+        try:
+            saved = WebhookTriggerService().create_trigger(
+                org_id=org_id,
+                created_by=validated_data.get("created_by"),
+                path=validated_data.get("path"),
+                provider_type=validated_data.get("provider_type"),
+                source_mode=validated_data["source_mode"],
+                allowed_source_cidrs=validated_data["allowed_source_cidrs"],
+                is_enabled=validated_data.get("is_enabled", True),
+                ngrok_config=validated_data.get("ngrok_config"),
+                # A new trigger has no auth yet, so nothing to compare the request with.
+                auth=self._requested_auth(None, validated_data),
+            )
+        except WebhookTriggerAuthRefusedError as error:
+            raise serializers.ValidationError({"auth_secret_id": str(error)}) from error
+        return self._with_telegram_registration_warning(saved)
 
     @staticmethod
     def _requested_auth(
@@ -158,98 +172,40 @@ class WebhookTriggerNestedSerializer(
             return None
         return kind, secret
 
-    def _sync_auth(self, trigger: WebhookTrigger, validated_data: dict) -> bool:
-        """Apply `auth_secret_id`/`auth_kind` onto this trigger's user-settable auth row.
-
-        A no-op when the request sets no auth or repeats the current one. When the
-        resulting kind is `telegram`, also re-registers the Telegram trigger nodes
-        attached to this trigger: a secret change must reach Telegram's `setWebhook` at
-        once, not on the next unrelated node save.
-
-        Returns:
-            Whether the attached Telegram trigger nodes were re-registered.
-        """
-        requested_auth = self._requested_auth(trigger, validated_data)
-        if requested_auth is None:
-            return False
-        kind, secret = requested_auth
-
-        from tables.services.webhook_trigger_service import WebhookTriggerService
-
-        try:
-            WebhookTriggerService().set_trigger_auth_secret(trigger, secret=secret, kind=kind)
-        except ValueError as e:
-            raise serializers.ValidationError({"auth_secret_id": str(e)}) from e
-
-        if kind != WebhookTriggerAuthKind.TELEGRAM:
-            return False
-        self._resync_telegram_nodes(trigger, saved_change="The secret")
-        return True
-
     @staticmethod
-    def _resync_telegram_nodes(trigger: WebhookTrigger, saved_change: str) -> None:
-        from tables.services.telegram_trigger_service import TelegramTriggerService
-
-        warning = TelegramTriggerService().reregister_trigger_nodes(
-            trigger, saved_change=saved_change
-        )
-        if warning:
+    def _with_telegram_registration_warning(saved: SavedWebhookTrigger) -> WebhookTrigger:
+        if saved.telegram_registration_warning:
             # Read by to_representation, which adds it to the response.
-            trigger._telegram_registration_warning = warning
+            saved.trigger._telegram_registration_warning = saved.telegram_registration_warning
+        return saved.trigger
 
     def update(self, instance, validated_data):
-        from tables.services.webhook_trigger_service import WebhookTriggerService
-
         # Update the existing trigger in place (no get_or_create) so a
         # provider_type change re-points the same row instead of spawning
-        # a new WebhookTrigger.
-
-        new_provider = validated_data.get("provider_type", instance.provider_type)
-        old_path = instance.path
-        instance.path = validated_data.get("path", instance.path)
-        instance.provider_type = new_provider
-        path_changed = instance.path != old_path
-        if path_changed:
-            # The old one-segment URL named the old path; the new path never had one.
-            instance.legacy_path_route = False
-        old_senders = (instance.source_mode, instance.allowed_source_cidrs)
-        instance.source_mode = validated_data.get("source_mode", instance.source_mode)
-        instance.allowed_source_cidrs = validated_data.get(
-            "allowed_source_cidrs", instance.allowed_source_cidrs
-        )
-        senders_changed = (instance.source_mode, instance.allowed_source_cidrs) != old_senders
-        instance.save()
-
-        ngrok_data = validated_data.get("ngrok_config")
-
-        service = WebhookTriggerService()
-        service.sync_provider_config(instance, ngrok_data)
-        if path_changed or senders_changed:
-            # The path and the allowed senders are the trigger's, so no config row is saved
-            # when only they change.
-            service.register_webhooks_after_commit(
-                f"WebhookTrigger ID: {instance.pk} path or allowed senders changed"
+        # a new WebhookTrigger. A setting the request leaves out keeps its value.
+        try:
+            saved = WebhookTriggerService().update_trigger(
+                instance,
+                path=validated_data.get("path", instance.path),
+                provider_type=validated_data.get("provider_type", instance.provider_type),
+                source_mode=validated_data.get("source_mode", instance.source_mode),
+                allowed_source_cidrs=validated_data.get(
+                    "allowed_source_cidrs", instance.allowed_source_cidrs
+                ),
+                is_enabled=validated_data.get("is_enabled", instance.is_enabled),
+                ngrok_config=validated_data.get("ngrok_config"),
+                auth=self._requested_auth(instance, validated_data),
             )
-
-        telegram_nodes_resynced = self._sync_auth(instance, validated_data)
-
-        if path_changed and not telegram_nodes_resynced:
-            # Telegram keeps calling the old path, which the webhook service no longer serves.
-            self._resync_telegram_nodes(instance, saved_change="The new path")
-
-        return instance
+        except WebhookTriggerAuthRefusedError as error:
+            # update_trigger is not atomic: what it saved before the refusal stays saved.
+            raise serializers.ValidationError({"auth_secret_id": str(error)}) from error
+        return self._with_telegram_registration_warning(saved)
 
     def to_representation(self, instance):
         rep = super().to_representation(instance)
         ngrok = getattr(instance, "ngrok", None)
         rep["ngrok_config"] = NgrokConfigInlineSerializer(ngrok).data if ngrok else None
         try:
-            from tables.services.webhook_trigger_service import (
-                WebhookTriggerService,
-                build_legacy_webhook_url,
-                build_webhook_url,
-            )
-
             base_url = WebhookTriggerService().get_tunnel_url_for_trigger(instance)
             if base_url is None:
                 rep["live_url"] = None
@@ -439,6 +395,7 @@ class WebhookTriggerNestedSerializer(
             "legacy_path_route",
             "source_mode",
             "allowed_source_cidrs",
+            "is_enabled",
             "created_by",
             "created_at",
         ]

@@ -708,3 +708,47 @@ async def test_a_new_public_id_on_the_same_config_moves_its_url_without_restarti
     assert await _path_answer(tunnel_registry, "hook", OTHER_TRIGGER_ID) == "secret"
     assert ngrok_environment.ngrok.connect.call_count == 1
     ngrok_environment.ngrok.disconnect.assert_not_called()
+
+
+async def test_a_config_left_out_of_the_set_closes_its_tunnel_and_answers_again_once_back(
+    tunnel_registry, redis_service, ngrok_environment
+):
+    """Django switches a trigger offline by leaving its config out of the set: both of its
+    URLs must answer as unknown (404) and its tunnel must close; sent again, the same public
+    id and path are served again, on a newly started tunnel."""
+    hook = NgrokConfigData(
+        name="hook",
+        org_id=1,
+        public_id=TRIGGER_ID,
+        legacy_path_route=True,
+        auth_token=seal("token"),
+        auth=_hook_auth("secret"),
+    )
+    other = DirectConfigData(
+        name="other", org_id=1, public_id=OTHER_TRIGGER_ID, auth=_hook_auth("other-secret")
+    )
+    await tunnel_registry.register_many(
+        WebhookConfigData(ngrok_configs=[hook], direct_configs=[other])
+    )
+
+    await tunnel_registry.register_many(WebhookConfigData(direct_configs=[other]))
+
+    assert await _path_answer(tunnel_registry, "hook") == "unregistered"
+    with pytest.raises(UnregisteredWebhookPathError):
+        await tunnel_registry.resolve_by_path("hook")
+    ngrok_environment.ngrok.disconnect.assert_called_once()
+    assert await _published_tunnel_urls(redis_service) == {}
+    assert await _path_answer(tunnel_registry, "other", OTHER_TRIGGER_ID) == "other-secret"
+
+    await tunnel_registry.register_many(
+        WebhookConfigData(
+            ngrok_configs=[hook.model_copy(update={"auth_token": seal("token")})],
+            direct_configs=[other],
+        )
+    )
+
+    assert await _path_answer(tunnel_registry, "hook") == "secret"
+    _, legacy_config = await tunnel_registry.resolve_by_path("hook")
+    assert legacy_config.unique_id == hook.unique_id
+    assert ngrok_environment.ngrok.connect.call_count == 2
+    assert set(await _published_tunnel_urls(redis_service)) == {hook.unique_id}

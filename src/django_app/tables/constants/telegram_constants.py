@@ -8,6 +8,7 @@ class TelegramRegistrationBlockerCode(StrEnum):
     BOT_KEY_IN_RECYCLE_BIN = "bot_key_in_recycle_bin"
     NO_WEBHOOK_TRIGGER = "no_webhook_trigger"
     WEBHOOK_TRIGGER_IN_RECYCLE_BIN = "webhook_trigger_in_recycle_bin"
+    WEBHOOK_TRIGGER_OFFLINE = "webhook_trigger_offline"
     NO_TUNNEL_PROVIDER = "no_tunnel_provider"
     PUBLIC_URL_NOT_HTTPS = "public_url_not_https"
     AUTH_KIND_CONFLICT = "auth_kind_conflict"

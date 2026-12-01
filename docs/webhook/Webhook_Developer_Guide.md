@@ -53,7 +53,7 @@ Routing rules (`TunnelRegistry.resolve_by_path`), on the URL path after `/webhoo
 
 Nothing matched -> `404`: an unknown id, the right id with another trigger's path, the right path with another trigger's id, a one-segment URL whose trigger has no legacy route. A route whose config failed to register -> `503` with `Retry-After`. Two configs on one route cannot come from Django's constraints, only from a config set read across a concurrent change (Django reads ngrok and direct configs in two queries, so a trigger switching provider in between is in both); the request is refused with `503` and `Retry-After` rather than routed to either, and the next set resolves it. A change of `public_id` or `legacy_path_route` alone is swapped into the running tunnel's entry; it never restarts an ngrok tunnel.
 
-Public URL lookup: there is no HTTP endpoint for this, and the answer depends on the provider. The lookup gives the base address; `build_webhook_url` / `build_legacy_webhook_url` in `webhook_trigger_service.py` append the route. For an ngrok config Django reads the live public URL out of Redis -- `WebhookTriggerService._get_tunnel_url(config)` does `redis_client.hget(TUNNEL_URLS_HASH_KEY, config.get_redis_key())` against the hash the `webhook` FastAPI service writes to whenever a tunnel comes up; `wait_for_tunnel_url` polls it with a timeout right after a trigger is created. For a direct config the same method returns `settings.WEBHOOK_PUBLIC_BASE_URL` and reads nothing from Redis, so the address is known at once. `get_tunnel_url_for_trigger` is the provider-agnostic wrapper (via `WebhookTrigger.get_active_config()`).
+Public URL lookup: there is no HTTP endpoint for this, and the answer depends on the provider. The lookup gives the base address; `build_webhook_url` / `build_legacy_webhook_url` in `webhook_trigger_service.py` append the route. For an ngrok config Django reads the live public URL out of Redis -- `WebhookTriggerService._get_tunnel_url(trigger, config)` does (nothing for an offline trigger, see "Online / Offline") `redis_client.hget(TUNNEL_URLS_HASH_KEY, config.get_redis_key())` against the hash the `webhook` FastAPI service writes to whenever a tunnel comes up; `wait_for_tunnel_url` polls it with a timeout right after a trigger is created. For a direct config the same method returns `settings.WEBHOOK_PUBLIC_BASE_URL` and reads nothing from Redis, so the address is known at once. `get_tunnel_url_for_trigger` is the provider-agnostic wrapper (via `WebhookTrigger.get_active_config()`).
 
 `WEBHOOK_PUBLIC_BASE_URL`: the address of this EpicStaff server as outside services reach it -- scheme, host and, if not the default, port; no path. Only Django reads it, and Django refuses to start on a malformed value. It must be the address nginx answers on: the `webhook` container publishes no port on the host, and `/webhooks/` and `/voice/` exist only in nginx. Twilio's request signature is checked against this exact address, so it must be the one Twilio is given, not an alias of it.
 
@@ -143,13 +143,18 @@ is set only for an ngrok trigger; a direct trigger has no config to send.
   "Allowed senders" below.
 - **allowed_source_cidrs** *(string[], optional)*: The senders a `"list"` trigger
   accepts, as stored (normalised); always `[]` for `"any"`.
+- **is_enabled** *(boolean, optional)*: Online (`true`) or Offline. `true` when
+  omitted on create; omitted on update (`PUT` included) keeps the stored value. See
+  "Online / Offline" below. While it is `false`, `live_url` and `legacy_url` are
+  `null` for an ngrok trigger (its tunnel is closed) and unchanged for a direct
+  trigger (its address does not change; only its routes stop answering).
 
-**An update is not atomic.** `update()` saves the path, provider and allowed senders,
-sends the webhook service the new configs after commit, and only then applies the auth
-change (`set_trigger_auth_secret`). An auth change refused there (a changed auth kind, a
-node of another type, a secret that is too short or not a valid Telegram token) answers
-`400`, but the path, provider and allowed senders sent in the same request stay saved and
-published. Refusals that can be judged up front -- including every allowed-senders rule --
+**An update is not atomic.** `update()` saves the path, provider, allowed senders and
+`is_enabled`, sends the webhook service the new configs after commit, and only then
+applies the auth change (`set_trigger_auth_secret`). An auth change refused there (a
+changed auth kind, a node of another type, a secret that is too short or not a valid
+Telegram token) answers `400`, but the path, provider, allowed senders and `is_enabled`
+sent in the same request stay saved and published. Refusals that can be judged up front -- including every allowed-senders rule --
 are made in `validate()`, before anything is saved.
 
 **Stop the old URL:** `POST /api/webhook-triggers/{id}/stop-legacy-url/`, no body.
@@ -221,6 +226,130 @@ received.
   "webhook_trigger": 5
 }
 ```
+
+Online / Offline (`is_enabled`)
+-------------------------------
+
+`WebhookTrigger.is_enabled` comes from `EnabledToggleFields`, the same mixin as
+`RealtimeChannel`'s switch: `objects` keeps offline triggers (so the trigger list and every
+CRUD endpoint still show them), `enabled_objects` leaves out offline and binned ones.
+Migration `tables/0303` added it with default `true`, so every existing trigger, live or in
+the recycle bin, is Online.
+
+What Offline does:
+
+- **Not served.** `WebhookTriggerService.register_webhooks()` publishes only the configs of
+  online triggers. The webhook service serves exactly the set it receives, so an offline
+  trigger is a config removed from the set: both its URLs (`/webhooks/<public_id>/<path>`
+  and the legacy `/webhooks/<path>`) answer `404`, and its ngrok tunnel is shut down and
+  its URL deleted from the `tunnel_urls` hash. The webhook service has no code of its own
+  for it.
+- **No flow starts.** `get_trigger_filters` also requires `webhook_trigger__is_enabled`, so
+  an event the webhook service accepted just before the switch starts nothing in
+  `handle_webhook_trigger` or `handle_telegram_trigger`.
+- **No Twilio calls.** The realtime service refuses calls to a Twilio channel that uses the
+  trigger, on either provider; see "Twilio on an offline trigger" below.
+- **Kept as it is.** The path, `public_id`, legacy route, provider config, auth and allowed
+  senders stay. Switching back on publishes the config again: a direct trigger answers at
+  the same URL at once; an ngrok trigger opens a new tunnel, which keeps its address when a
+  `domain` is set but gets a new random address on a free ngrok plan without one.
+- **Publishing.** `WebhookTriggerService.update_trigger` calls `register_webhooks_after_commit` when
+  `is_enabled` changes, since no config row is saved for it. A trigger created offline is
+  never published (its config row's `post_save` publishes a set without it), and creating
+  or updating an offline ngrok trigger does not wait for a tunnel URL.
+- **URLs in the API.** `_get_tunnel_url` returns no address for an offline trigger's ngrok
+  config even while the closed tunnel's URL is still in Redis, so `live_url` and
+  `legacy_url` are `null`. A direct trigger's address is a setting and stays; the client
+  shows it as offline from `is_enabled`.
+- **Recycle bin.** Binning and restoring do not touch `is_enabled`: a restored offline
+  trigger stays offline.
+- **Import / export.** `is_enabled` is exported; a file without it imports the trigger
+  Online. An import that reuses an existing trigger with the same path keeps that trigger's
+  own `is_enabled`, as it keeps its other fields.
+- **Who may switch it.** It is an ordinary field of the trigger update: webhooks `UPDATE`,
+  plus flows `USE` when a live webhook or Telegram trigger node is attached (`403`
+  `trigger_nodes_require_use_permission`). Another organization's trigger is a `404`.
+
+Telegram on an offline trigger: nothing calls `deleteWebhook`. Telegram keeps the
+registration and gets `404` for every update. Telegram retries a failed delivery and keeps
+an undelivered update only for a limited time, so updates sent while the trigger is offline
+may be delivered, and start flows, once it is back online, or may be dropped. The node's
+webhook info reports the registration blocker `webhook_trigger_offline`
+("This node's webhook trigger is offline."), checked right after
+`webhook_trigger_in_recycle_bin` (a binned trigger is reported as binned). Registration on a
+node save, a restore, a trigger rename or a secret change is skipped quietly (logged), and
+the explicit `register-webhook` action answers `409` with that blocker; Telegram is not
+called either way.
+
+Switching back on registers the trigger's Telegram nodes again: `WebhookTriggerService.update_trigger`
+calls `reregister_trigger_nodes` (as a rename does) after `register_webhooks_after_commit`.
+The request is not wrapped in a transaction, so the config set is published first, then
+`register_telegram_trigger` waits for the ngrok tunnel URL the webhook service publishes,
+then calls `setWebhook`. That carries what changed while the trigger was offline -- a new
+secret or path, a node created or saved, an ngrok tunnel that came back on another address.
+
+The closed tunnel's URL must not be taken for the new one. The webhook service deletes a
+tunnel's URL from the Redis hash `TUNNEL_URLS_HASH_KEY` only when it applies the config set
+without it, and it applies sets one after another, so while it is still busy with an
+earlier set (starting ngrok tunnels takes seconds each) the old URL stays. Switching an ngrok
+trigger Offline therefore also deletes its entry from Django
+(`WebhookTriggerService.forget_tunnel_url_after_commit`, run on commit together with the
+publish of the set), and switching back Online waits for the URL of the tunnel opened for it.
+
+One window remains. The webhook service writes URLs in two places: when a tunnel connects
+(`TunnelRegistry.register`) and, after every applied set, for every tunnel in its pool
+(`republish_tunnel_urls`). A set it was applying when Django deleted the entry, and which
+still served the trigger, can write the old URL back; it stays until the listener applies
+the Offline set, which deletes it before doing anything else. When the trigger's tunnel was
+already running, that is only the republish at the end of the set, milliseconds before the
+next set is read. When that set was itself starting the trigger's tunnel (the trigger had
+just been switched Online, its ngrok config had just changed, or a failed registration was
+being retried), the URL is written as soon as the tunnel connects and stays for as long as
+the set's remaining tunnel starts take. Switched back Online inside that time, the trigger
+is given the closed tunnel's URL in `live_url` and Telegram is registered on it, with no
+warning; saving the Telegram node or calling `register-webhook` once the new tunnel is up
+corrects it. A config with a fixed `domain` gets the same URL back and is not affected; a
+direct config's URL is not read from Redis.
+A node whose recorded URL, bot key and secret still match is not sent again (one
+`getWebhookInfo` check, as on any save). A failure leaves the trigger Online and is returned
+as `telegram_registration_warning`, like after any other trigger edit.
+
+Twilio on an offline trigger: a Twilio channel's calls go to `/voice/` on the realtime
+service, not through the webhook service, so the realtime service refuses them itself, on
+both providers. The channel lookup it uses (`RealtimeChannelViewSet.lookup_by_token`)
+carries the trigger's `is_enabled` in `twilio.webhook_trigger`, and `src/realtime/api/main.py`
+checks it (`_webhook_trigger_is_offline`; a trigger sent without `is_enabled` counts as
+offline, a channel with no trigger does not):
+
+- **Voice webhook** (`POST /voice/<channel token>`): `404` with the detail "Channel not
+  accepting calls: its webhook trigger is offline", answered before the Twilio signature is
+  checked and before a stream token is minted -- the same place and status as a channel
+  with no usable agent, which is what a disabled channel looks like (the lookup answers
+  `404` for it). Twilio logs error 11200 with that body, plays its "an application error
+  has occurred" message to the caller and hangs up (or requests the number's fallback URL,
+  if one is set).
+- **Media stream** (`/voice/<channel token>/stream`): closed with code `1008` before the
+  socket is accepted, as for a channel with no agent, so a stream URL handed out while the
+  trigger was Online opens no session after the switch.
+
+The realtime service caches each channel's lookup for 60 seconds (`_CHANNEL_TTL`). Switching
+the trigger either way therefore also publishes a cache invalidation on
+`REALTIME_CHANNELS_INVALIDATE_CHANNEL` for every channel whose Twilio settings use the
+trigger (`WebhookTriggerService.invalidate_realtime_channels_after_commit`, run on commit
+from `WebhookTriggerService.update_trigger`), the channel the `RealtimeChannel` signals already use. The
+switch takes effect on the next call; only if that message is lost (Redis down, the realtime
+service not subscribed at that moment) does the cached state keep answering for up to
+60 seconds, in either direction: a cached Online config keeps taking calls after the trigger
+went Offline, and a cached Offline one keeps refusing them after it came back Online. A call already connected when the trigger goes Offline is not hung up.
+
+The channel's own "Is enabled" switch (`RealtimeChannel.is_enabled`) still exists and stops
+only that channel; the trigger's switch stops every channel that uses the trigger.
+
+`configure-webhook` is unchanged: on an offline trigger it still sets the number's voice URL
+when the trigger has a public address -- a direct trigger's `WEBHOOK_PUBLIC_BASE_URL`, or an
+ngrok config's `domain` -- and fails with the existing "no public address" error for an
+ngrok config without a `domain`. Calls to a number set up this way are refused until the
+trigger is back online.
 
 Allowed senders (`source_mode`, `allowed_source_cidrs`)
 -------------------------------------------------------

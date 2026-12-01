@@ -31,7 +31,8 @@ class TunnelConfig(Protocol):
 
 class NgrokWebhookConfig(SoftDeleteFields):
     """A trigger's ngrok tunnel. Binned with its trigger: register_webhooks() reads
-    `objects`, so the tunnel closes while the trigger is in the recycle bin."""
+    `objects` of online triggers only, so the tunnel closes while the trigger is in
+    the recycle bin or offline."""
 
     class Region(models.TextChoices):
         US = ("us",)
@@ -176,7 +177,7 @@ class WebhookSourceMode(models.TextChoices):
     LIST = "list"
 
 
-class WebhookTrigger(OrgScopedModel, LastEditTrackedModel, SoftDeleteMixin):
+class WebhookTrigger(OrgScopedModel, LastEditTrackedModel, EnabledToggleFields, SoftDeleteMixin):
     """A public webhook endpoint, reached at /webhooks/<public_id hex>/<path>.
 
     `path` is unique among the live triggers of its organization; two organizations
@@ -186,9 +187,22 @@ class WebhookTrigger(OrgScopedModel, LastEditTrackedModel, SoftDeleteMixin):
 
     `source_mode` and `allowed_source_cidrs` limit who may send to it; the webhook
     service refuses any other sender before it checks the secret.
+
+    `is_enabled` (from EnabledToggleFields) is the Online / Offline switch. An offline
+    trigger is left out of the config set sent to the webhook service, so its URLs
+    answer 404 and its ngrok tunnel closes, and the realtime service refuses calls to a
+    Twilio channel that uses it (any provider); unlike the recycle bin it keeps its path,
+    its configs and its auth, so switching it back on serves the same URL again.
+    `objects` keeps offline triggers (an operator must find them to switch them back
+    on); `enabled_objects` leaves out both offline and binned ones.
     """
 
     soft_delete_keeps_references: ClassVar[bool] = True
+
+    objects = ActiveManager()
+    deleted_objects = DeletedManager()
+    all_objects = models.Manager()
+    enabled_objects = EnabledToggleManager()
 
     path = models.CharField(max_length=255, validators=[webhook_path_validator])
     provider_type = models.CharField(

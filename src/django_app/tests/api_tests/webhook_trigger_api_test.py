@@ -1905,6 +1905,26 @@ class TestWebhookTriggerAuthAPI:
 
         assert response.status_code == 400, response.json()
 
+    def test_a_create_refused_on_its_auth_leaves_no_trigger_behind(
+        self, auth_client, default_org
+    ):
+        secret = _make_secret(default_org, "should-not-be-applied-twilio-kind")
+
+        response = auth_client.post(
+            reverse("webhooktrigger-list"),
+            {
+                "path": "refused-auth-create-path",
+                "provider_type": None,
+                "auth_kind": "twilio",
+                "auth_secret_id": secret.id,
+            },
+            format="json",
+        )
+
+        assert response.status_code == 400, response.json()
+        assert "bare reservation" in response.json()["message"]
+        assert not WebhookTrigger.all_objects.filter(path="refused-auth-create-path").exists()
+
     def test_reserved_twilio_trigger_rejects_telegram_node_attach(
         self, auth_client, graph: Graph
     ):
