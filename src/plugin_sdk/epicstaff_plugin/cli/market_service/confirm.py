@@ -12,6 +12,7 @@ to the terminal too, never to standard output.
 `--no-input` means never ask: a command that would ask exits 6 at once.
 """
 
+import io
 import os
 import shlex
 import sys
@@ -146,7 +147,12 @@ def _read_posix_terminal(prompt: str, *, echo: bool) -> str | None:
         descriptor = os.open("/dev/tty", os.O_RDWR | os.O_NOCTTY)
     except OSError:
         return None
-    with open(descriptor, "r+", encoding="utf-8", errors="replace", buffering=1) as stream:
+    # A terminal cannot seek, so it is opened unbuffered and wrapped for text, as `getpass` does;
+    # `open(descriptor, "r+")` would need a seekable file.
+    terminal = io.FileIO(descriptor, "r+")
+    with io.TextIOWrapper(
+        terminal, encoding="utf-8", errors="replace", line_buffering=True
+    ) as stream:
         stream.write(prompt)
         stream.flush()
         previous = None
