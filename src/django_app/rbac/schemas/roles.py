@@ -21,6 +21,8 @@ from rbac.serializers.permissions import RoleResponseSerializer
 from rbac.serializers.roles import (
     RoleDeletePreviewSerializer,
     RoleDeleteResultSerializer,
+    RoleDuplicateResponseSerializer,
+    RoleDuplicateSerializer,
     RoleListResponseSerializer,
     RoleWriteSerializer,
 )
@@ -171,6 +173,44 @@ ROLES_CREATE_POST = {
         OpenApiExample(
             "No-access role",
             value={"org_id": 10, "name": "No Access", "permissions": []},
+            request_only=True,
+        ),
+    ],
+}
+
+ROLES_DUPLICATE_POST = {
+    "summary": "Duplicate a role, with its own rules on items",
+    "description": (
+        "Creates a custom role holding the source role's Default Actions and new-items "
+        "settings. In the source's organization the copy also gets every own rule of the "
+        "source, rules on items the caller cannot see or in the recycle bin included. "
+        "Into another organization (`org_id`) only the Default Actions and new-items "
+        "settings are copied, and `entity_permissions_copied` is false. A built-in "
+        "source needs `org_id`. Requires ROLES read on the source and ROLES create in "
+        "the target organization; the whole copy is held to the ceiling rule, and a "
+        "refused copy creates nothing."
+    ),
+    "request": RoleDuplicateSerializer,
+    "responses": {
+        201: RoleDuplicateResponseSerializer,
+        400: _NAME_CONFLICT_400,
+        401: UNAUTHORIZED_401_RESPONSE,
+        403: admin_write_forbidden_403(
+            "permission_denied (no ROLES create in the target organization) or "
+            "permission_escalation_denied (the copy holds an action the caller does not; "
+            "items the caller cannot see are only counted in `hidden_denied_count`)."
+        ),
+        404: _NOT_FOUND_404,
+    },
+    "examples": [
+        OpenApiExample(
+            "Copy in the same organization",
+            value={"name": "Support (copy)", "description": "Support with Refund bot editing"},
+            request_only=True,
+        ),
+        OpenApiExample(
+            "Copy into another organization",
+            value={"name": "Support", "org_id": 20},
             request_only=True,
         ),
     ],

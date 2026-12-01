@@ -156,6 +156,7 @@ KEY_REFUSED = {
     "api/admin/organizations/settings/",
     "api/admin/^organizations/(?P<pk>[0-9]+)/deactivate/$",
     "api/admin/^organizations/(?P<pk>[0-9]+)/reactivate/$",
+    "api/admin/^roles/(?P<pk>[0-9]+)/duplicate/$",
     "api/admin/^users/(?P<pk>[0-9]+)/$",
     "api/admin/^users/(?P<pk>[0-9]+)/deactivate/$",
     "api/admin/^users/(?P<pk>[0-9]+)/grant-superadmin/$",

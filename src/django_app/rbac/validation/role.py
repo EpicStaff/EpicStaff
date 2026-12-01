@@ -54,6 +54,21 @@ class RoleValidationService(BaseRBACValidator):
             "entity_permission_changes": rule_changes,
         }
 
+    def validate_duplicate(self, data: dict) -> dict:
+        """Clean the body of a duplicate: a name, an optional description and target org."""
+        org_id = data.get("org_id")
+        errors: list[FieldError] = [
+            *([] if org_id is None else self._validate_positive_int_field("org_id", org_id)),
+            *self._validate_name(data.get("name")),
+            *self._validate_description(data.get("description")),
+        ]
+        self._raise_if_any(errors)
+        return {
+            "org_id": None if org_id is None else int(org_id),
+            "name": data["name"].strip(),
+            "description": self._clean_description(data.get("description")),
+        }
+
     def validate_update(self, data: dict) -> dict:
         cleaned: dict = {}
         errors: list[FieldError] = []

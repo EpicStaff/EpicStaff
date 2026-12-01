@@ -40,6 +40,18 @@ _ACCESS_CHANGE_KEYS = frozenset(
 )
 
 
+def _built_in_role_needs_org_id() -> FormValidationError:
+    return FormValidationError(
+        [
+            {
+                "field": "org_id",
+                "value": None,
+                "reason": "Required for a built-in role, which belongs to no organization.",
+            }
+        ]
+    )
+
+
 class RoleManagementService(CrossOrgResourceService):
     rbac_resource_type = ResourceType.ROLES
     not_found_exception = RoleNotFoundError
@@ -93,21 +105,7 @@ class RoleManagementService(CrossOrgResourceService):
                 actor's own; nothing is created.
         """
         with transaction.atomic():
-            effective = self._resolver.resolve(user=actor, org_id=org_id)
-            self.assert_can(effective=effective, action=Permission.CREATE)
-            self._assert_name_available(org_id=org_id, name=name, exclude_role_id=None)
-            # For non-superadmin callers the resolve() above already proved
-            # membership (hence the org exists). Superadmin skips that check, so
-            # guard here to turn a bad org_id into a 404 instead of an FK
-            # IntegrityError (500).
-            if not Organization.objects.filter(pk=org_id).exists():
-                raise OrganizationNotFoundError()
-            try:
-                role = Role.objects.create(
-                    name=name, description=description, org_id=org_id, is_built_in=False
-                )
-            except IntegrityError as exc:
-                raise RoleNameConflictError() from exc
+            role, effective = self._insert_custom_role(actor, org_id, name, description)
             self._access_editor.apply(
                 role=role,
                 changes=self._access_changes(
@@ -117,6 +115,72 @@ class RoleManagementService(CrossOrgResourceService):
             )
             record_user_action(action=UserAction.CREATED, org_id=org_id, target=role)
         return self._build_role_response(role_id=role.id)
+
+    def duplicate_role(self, actor, role_id, org_id, name, description) -> Role:
+        """Create a custom role holding the access of another role.
+
+        The copy gets the source's Default Actions and new-items settings and, in the
+        source's organization, every own rule (see `RolePermissionEditor.copy_access`).
+        Needs ROLES READ on the source and ROLES CREATE in the target organization; the
+        escalation ceiling holds the copy as a whole. Atomic: a refused copy leaves no
+        role and no rule behind and records nothing.
+
+        Args:
+            org_id: The organization the copy goes to; None is the source's. Required
+                for a built-in source, which belongs to none.
+
+        Returns:
+            The new role, prepared for `RoleDuplicateResponseSerializer`:
+            `_entity_permissions_copied` says whether the own rules were copied.
+
+        Raises:
+            RoleNotFoundError: No such role, or one the actor cannot read.
+            FormValidationError: A built-in source without `org_id`.
+            RoleNameConflictError: The name is taken in the target organization.
+            PermissionEscalationError: The copy holds more than the actor does.
+        """
+        with transaction.atomic():
+            source, _ = self._get_role_with_read_access(actor=actor, role_id=role_id)
+            target_org_id = org_id if org_id is not None else source.org_id
+            if target_org_id is None:
+                raise _built_in_role_needs_org_id()
+            role, effective = self._insert_custom_role(actor, target_org_id, name, description)
+            rules_copied = self._access_editor.copy_access(
+                source=source, target=role, actor=effective
+            )
+            record_user_action(action=UserAction.CREATED, org_id=target_org_id, target=role)
+        response_role = self._build_role_response(role_id=role.id)
+        response_role._entity_permissions_copied = rules_copied
+        return response_role
+
+    def _insert_custom_role(
+        self, actor, org_id, name, description
+    ) -> tuple[Role, EffectivePermissions]:
+        """Insert a custom role with no access yet, inside the caller's transaction.
+
+        Returns the role and the actor's permissions in its organization.
+
+        Raises:
+            PermissionDenied: The actor may not create roles in the organization.
+            RoleNameConflictError: The name is taken there.
+            OrganizationNotFoundError: No such organization.
+        """
+        effective = self._resolver.resolve(user=actor, org_id=org_id)
+        self.assert_can(effective=effective, action=Permission.CREATE)
+        self._assert_name_available(org_id=org_id, name=name, exclude_role_id=None)
+        # For non-superadmin callers the resolve() above already proved
+        # membership (hence the org exists). Superadmin skips that check, so
+        # guard here to turn a bad org_id into a 404 instead of an FK
+        # IntegrityError (500).
+        if not Organization.objects.filter(pk=org_id).exists():
+            raise OrganizationNotFoundError()
+        try:
+            role = Role.objects.create(
+                name=name, description=description, org_id=org_id, is_built_in=False
+            )
+        except IntegrityError as exc:
+            raise RoleNameConflictError() from exc
+        return role, effective
 
     def update_role(self, actor, role_id, changes) -> Role:
         """Apply a partial update (subset of name / description / permissions /
@@ -322,15 +386,7 @@ class RoleManagementService(CrossOrgResourceService):
                 effective = self._resolver.resolve(user=actor, org_id=role.org_id)
             return role, role.org_id, effective
         if org_id is None:
-            raise FormValidationError(
-                [
-                    {
-                        "field": "org_id",
-                        "value": None,
-                        "reason": "Required for a built-in role, which belongs to no organization.",
-                    }
-                ]
-            )
+            raise _built_in_role_needs_org_id()
         return role, org_id, self._roles_reader_in(actor, org_id)
 
     def _roles_reader_in(self, actor, org_id: int) -> EffectivePermissions:

@@ -9,16 +9,19 @@ from operator import or_
 from django.db import transaction
 
 from rbac.access.effective import EffectivePermissions
+from rbac.access.entity_permissions._editor_copy import _RoleAccessCopy
 from rbac.access.entity_permissions._editor_diff import _AccessDiffWriter, _StoredAccess
 from rbac.access.entity_permissions._editor_lines import _ChangeLines, _ImpactOnItems
 from rbac.access.entity_permissions._editor_validation import _AccessChangeValidator
-from rbac.access.entity_permissions.ceiling import EntityPermissionCeiling
+from rbac.access.entity_permissions.ceiling import EntityPermissionCeiling, RoleAccessSnapshot
 from rbac.access.entity_permissions.kinds import EntityPermissionKind
 from rbac.access.entity_permissions.registry import ENTITY_PERMISSION_KINDS
 from rbac.models import Role, RolePermission
 
 # Default Actions and computed mask of a resource type the role has no row for.
 _NO_ROW = (0, 0)
+# The access of a role before it is created.
+_NO_ACCESS = RoleAccessSnapshot(default_actions={}, auto_grant_new_entities={}, entity_rules={})
 
 
 @dataclass(frozen=True)
@@ -141,6 +144,42 @@ class RolePermissionEditor:
                 # Rolls back this block alone: the caller's transaction stays usable.
                 transaction.set_rollback(True)
         return summary
+
+    def copy_access(self, *, source: Role, target: Role, actor: EffectivePermissions) -> bool:
+        """Copy a role's access onto a role just created, held to the escalation ceiling.
+
+        Copies the Default Actions and the new-items settings, and, when the target is
+        in the source's organization, every own rule of the source: also those on items
+        the actor cannot view or in the recycle bin, which `apply` would refuse as "not
+        found". Runs in one transaction; nothing is written when the copy is refused.
+
+        Args:
+            source: The role copied, built-in or custom.
+            target: A custom role just created, with no access yet; its
+                `permissions_set` must not be prefetched, the ceiling reads it.
+            actor: The permissions, in the target's organization, of whoever copies.
+
+        Returns:
+            Whether the own rules were copied: false when the target is in another
+            organization than the source. True for a built-in source, which has none.
+
+        Raises:
+            PermissionEscalationError: The copy holds an action the actor does not:
+                by default, on an item, or on items other roles create later. Items the
+                actor cannot view are only counted. The caller rolls the target back.
+        """
+        copy = _RoleAccessCopy(source, target)
+        with transaction.atomic():
+            access = copy.write()
+            self.recompute_allowed(target)
+            # A copy is a creation: everything it holds is a gain. `assert_save_within`
+            # holds the new-items setting, `assert_role_within` every rule of the copy;
+            # neither covers both.
+            self._ceiling.assert_save_within(
+                actor=actor, org_id=target.org_id, role=target, before=_NO_ACCESS, after=access
+            )
+            self._ceiling.assert_role_within(actor=actor, org_id=target.org_id, role=target)
+        return copy.copies_own_rules
 
     def recompute_allowed(self, role: Role) -> None:
         """Store the computed mask of each of the role's resource types.

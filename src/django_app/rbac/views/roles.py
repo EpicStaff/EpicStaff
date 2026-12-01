@@ -1,5 +1,6 @@
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
+from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from rbac.governance.roles import RoleManagementService
@@ -8,12 +9,14 @@ from rbac.models.enums import Permission, ResourceType
 from rbac.schemas.roles import (
     ROLES_CREATE_POST,
     ROLES_DESTROY_DELETE,
+    ROLES_DUPLICATE_POST,
     ROLES_LIST_GET,
     ROLES_RETRIEVE_GET,
     ROLES_UPDATE_PATCH,
 )
 from rbac.serializers.entity_permissions import RoleAccessChangeSummarySerializer
 from rbac.serializers.permissions import RoleResponseSerializer
+from rbac.serializers.roles import RoleDuplicateResponseSerializer
 from rbac.validation.role import RoleValidationService
 from rbac.views.cross_org_base import CrossOrgAdminPagination, CrossOrgAdminViewSet
 
@@ -27,6 +30,7 @@ class RoleAdminViewSet(CrossOrgAdminViewSet):
     create:          POST   /api/admin/roles/            (org_id in body)
     partial_update:  PATCH  /api/admin/roles/{id}/       (?dry_run=true previews)
     destroy:         DELETE /api/admin/roles/{id}/       (?dry_run=true previews)
+    duplicate:       POST   /api/admin/roles/{id}/duplicate/
 
     The door gate is HasResourcePermissionAnywhere(ROLES); precise per-org
     authorization + the ceiling rule are enforced in RoleManagementService.
@@ -45,6 +49,7 @@ class RoleAdminViewSet(CrossOrgAdminViewSet):
         "create": Permission.CREATE,
         "partial_update": Permission.UPDATE,
         "destroy": Permission.DELETE,
+        "duplicate": Permission.CREATE,
     }
 
     _service = RoleManagementService()
@@ -114,6 +119,13 @@ class RoleAdminViewSet(CrossOrgAdminViewSet):
             entity_permission_changes=cleaned["entity_permission_changes"],
         )
         return Response(RoleResponseSerializer(role).data, status=status.HTTP_201_CREATED)
+
+    @extend_schema(**ROLES_DUPLICATE_POST)
+    @action(detail=True, methods=["post"])
+    def duplicate(self, request, pk=None):
+        cleaned = self._validator.validate_duplicate(request.data)
+        role = self._service.duplicate_role(actor=request.user, role_id=pk, **cleaned)
+        return Response(RoleDuplicateResponseSerializer(role).data, status=status.HTTP_201_CREATED)
 
     @extend_schema(**ROLES_UPDATE_PATCH)
     def partial_update(self, request, pk=None):

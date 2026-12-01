@@ -48,6 +48,39 @@ class RoleWriteSerializer(serializers.Serializer):
     entity_permission_changes = _EntityPermissionChangeInputSerializer(many=True, required=False)
 
 
+class RoleDuplicateSerializer(serializers.Serializer):
+    """Body of POST /api/admin/roles/{id}/duplicate/: the Swagger shape; RoleValidationService validates."""
+
+    name = serializers.CharField()
+    description = serializers.CharField(required=False, allow_null=True, allow_blank=True)
+    org_id = serializers.IntegerField(
+        required=False,
+        help_text=(
+            "The organization the copy goes to. Left out, the source role's own; required "
+            "for a built-in source role."
+        ),
+    )
+
+
+class RoleDuplicateResponseSerializer(RoleResponseSerializer):
+    """The new role, as every role write answers, and whether its own rules on items were copied."""
+
+    entity_permissions_copied = serializers.BooleanField(
+        help_text=(
+            "True when the source's own rules on items were copied: the copy is in the "
+            "source's organization, or the source is built-in and has none. False for a "
+            "copy into another organization, which gets Default Actions and new-items "
+            "settings only."
+        )
+    )
+
+    def to_representation(self, instance):
+        return {
+            **super().to_representation(instance),
+            "entity_permissions_copied": instance._entity_permissions_copied,
+        }
+
+
 class RoleListResponseSerializer(serializers.Serializer):
     """Envelope returned by GET /api/admin/roles/ — the paginated custom
     roles (`results`) plus the always-present built-in templates."""
