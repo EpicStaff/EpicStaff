@@ -53,6 +53,7 @@ import { ConfigService } from '../../../services/config';
 import { EasterEggTriggerService } from '../../../services/easter-egg-trigger.service';
 import { isMainSidenavExpanded } from '../main-sidenav-width';
 import { HelpMenuComponent } from './help-menu/help-menu.component';
+import { LogoMarkComponent } from './logo-mark/logo-mark.component';
 
 interface NavItem {
     id: string;
@@ -129,6 +130,7 @@ function isEditableTarget(element: Element): boolean {
         PluginMenuIconComponent,
         AppsListComponent,
         HelpMenuComponent,
+        LogoMarkComponent,
         VersionLabelComponent,
         TransferJobsPanelComponent,
         CdkTrapFocus,

@@ -338,6 +338,8 @@ export const SEMANTIC_PROJECTIONS = {
                     (promptKey) => promptProjection(prompts[promptKey])
                 ),
                 default_llm_config: table.default_llm_config,
+                // Absent on a node loaded before the field existed: the same "no fallback" as null.
+                fallback_llm_config: table.fallback_llm_config ?? null,
                 default_next_node: context.nodeKey(table.default_next_node),
                 next_error_node: context.nodeKey(table.next_error_node),
             };

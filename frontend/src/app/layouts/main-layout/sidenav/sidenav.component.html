@@ -8,10 +8,9 @@
             (click)="onLogoClick()"
         >
             <span class="logo-mark">
-                <!-- The visible product name names the logo when expanded; otherwise the image does. -->
-                <img
-                    src="assets/icons/llm-providers-logos/logo.svg"
-                    [alt]="isExpanded() ? '' : productName"
+                <!-- The visible product name names the logo when expanded; otherwise the logo does. -->
+                <app-logo-mark
+                    [label]="isExpanded() ? '' : productName"
                     class="logo-svg static-logo"
                 />
 

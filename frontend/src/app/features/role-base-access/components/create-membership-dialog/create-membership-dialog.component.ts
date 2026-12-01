@@ -21,12 +21,10 @@ import { catchError, filter, finalize } from 'rxjs/operators';
 import { ProfileService } from '../../../../services/auth/profile.service';
 import { ToastService } from '../../../../services/notifications';
 import { AggregatedUser } from '../../models/aggregated-user.model';
+import { OrgAssignment } from '../../models/org-assignment.model';
 import { MembershipsService } from '../../services/admin/memberships.service';
-import { rbacErrorMessage } from '../../utils';
-import {
-    OrgAssignment,
-    StepAssignToOrgComponent,
-} from '../create-user-dialog/steps/assign-to-org/step-assign-to-org.component';
+import { diffMemberships, rbacErrorMessage } from '../../utils';
+import { StepAssignToOrgComponent } from '../create-user-dialog/steps/assign-to-org/step-assign-to-org.component';
 
 export interface MembershipDialogData {
     user?: AggregatedUser;
@@ -206,27 +204,10 @@ export class CreateMembershipDialogComponent implements OnInit {
         );
     }
 
-    /** Edit mode: diff assignments vs existing memberships (add/patch/delete). */
+    /** Edit mode: memberships outside this admin's rows (read-only for them) are left alone. */
     private updateMemberships(user: AggregatedUser, assignments: OrgAssignment[]): Observable<boolean> {
-        const membershipByOrg = new Map(user.memberships.map((m) => [m.organization.id, m]));
-        const wantedByOrg = new Map(assignments.map((a) => [a.orgId, a.roleId]));
-        const ops: Observable<unknown>[] = [];
-
-        for (const a of assignments) {
-            const existing = membershipByOrg.get(a.orgId);
-            if (!existing) {
-                ops.push(this.membershipsService.create({ org_id: a.orgId, user_id: user.id, role_id: a.roleId }));
-            } else if (existing.role.id !== a.roleId) {
-                ops.push(this.membershipsService.updateRole(existing.id, { role_id: a.roleId }));
-            }
-        }
-        for (const m of user.memberships) {
-            if (!wantedByOrg.has(m.organization.id)) {
-                ops.push(this.membershipsService.remove(m.id));
-            }
-        }
-
-        if (!ops.length) return of(true);
-        return forkJoin(ops).pipe(map(() => true));
+        const shownOrgIds = this.assignToOrgStep()?.shownOrgIds() ?? new Set<number>();
+        const changes = diffMemberships(user.memberships, assignments, shownOrgIds);
+        return this.membershipsService.applyChanges(user.id, changes).pipe(map(() => true));
     }
 }
