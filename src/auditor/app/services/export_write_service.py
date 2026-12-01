@@ -26,7 +26,7 @@ class ExportWriteService:
         starts with a formula trigger would execute when opened in a
         spreadsheet application."""
         if isinstance(value, (dict, list)):
-            value = json.dumps(value)
+            value = json.dumps(value, ensure_ascii=False)
         if isinstance(value, str) and value.startswith(_CSV_FORMULA_TRIGGERS):
             return f"'{value}"
         return value

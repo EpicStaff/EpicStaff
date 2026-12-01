@@ -207,7 +207,7 @@ class RoleManagementService(CrossOrgResourceService):
             role, previous_name, summary = self._write_update(
                 actor, role_id, changes, dry_run=False
             )
-            self._record_update(role, previous_name=previous_name, other_changes=summary)
+            self._record_update(role, previous_name=previous_name, summary=summary)
         return self._build_role_response(role_id=role.id)
 
     def preview_update(self, actor, role_id, changes) -> RoleAccessChangeSummary:
@@ -263,12 +263,10 @@ class RoleManagementService(CrossOrgResourceService):
         )
 
     @staticmethod
-    def _record_update(
-        role: Role, *, previous_name: str, other_changes: RoleAccessChangeSummary
-    ) -> None:
+    def _record_update(role: Role, *, previous_name: str, summary: RoleAccessChangeSummary) -> None:
         """Record a rename as renamed with the old name and any other change as updated, both
-        when both changed, and nothing for an update that changed nothing. The updated
-        record carries the access lines, one per change."""
+        when both changed, and nothing for an update that changed nothing. `summary` is what
+        changed apart from the name; the updated record carries its lines, one per change."""
         if role.name != previous_name:
             record_user_action(
                 action=UserAction.RENAMED,
@@ -276,14 +274,14 @@ class RoleManagementService(CrossOrgResourceService):
                 target=role,
                 previous_name=previous_name,
             )
-        if other_changes.changed:
+        if summary.changed:
             record_user_action(
                 action=UserAction.UPDATED,
                 org_id=role.org_id,
                 target=role,
-                details=other_changes.lines,
+                details=summary.lines,
             )
-        if role.name == previous_name and not other_changes.changed:
+        if role.name == previous_name and not summary.changed:
             mark_request_handled()
 
     def preview_delete(self, actor, role_id) -> dict:
