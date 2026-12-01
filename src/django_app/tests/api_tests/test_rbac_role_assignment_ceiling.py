@@ -264,9 +264,32 @@ def test_creating_a_role_with_the_checkbox_on_needs_it_on_the_callers_role(
     with_it_off = create("Readers of today", auto_grant_new_entities=False)
 
     assert with_it_on.status_code == status.HTTP_403_FORBIDDEN
-    assert with_it_on.json()["code"] == "permission_escalation_denied"
+    refusal = with_it_on.json()
+    assert refusal["code"] == "permission_escalation_denied"
+    # The same keys as a refusal about items, empty.
+    assert (refusal["denied_entities"], refusal["hidden_denied_count"]) == ([], 0)
     assert not Role.objects.filter(name="Readers").exists()
     assert with_it_off.status_code == status.HTTP_201_CREATED, with_it_off.json()
+
+
+@pytest.mark.django_db
+def test_default_actions_beyond_the_callers_own_are_refused_in_the_same_shape(
+    client_as, role_manager, acme
+):
+    """The caller holds nothing on secrets; the refusal is about no single item."""
+    support = Role.objects.create(name="Support", org=acme, is_built_in=False)
+
+    response = client_as(role_manager).patch(
+        f"{ROLES_URL}{support.id}/",
+        {"permissions": [{"resource_type": "secrets", "actions": ["read"]}]},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN
+    body = response.json()
+    assert body["code"] == "permission_escalation_denied"
+    assert (body["denied_entities"], body["hidden_denied_count"]) == ([], 0)
+    assert not RolePermission.objects.filter(role=support).exists()
 
 
 @pytest.mark.django_db

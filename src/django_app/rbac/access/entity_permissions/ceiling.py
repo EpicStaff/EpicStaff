@@ -243,7 +243,7 @@ class _DefaultActionsRule:
 
     def assert_within(self, gain: _AccessGain) -> None:
         if not self._actor.covers(gain.default_actions()):
-            raise PermissionEscalationError()
+            raise _escalation()
 
 
 class _NewItemsRule:
@@ -264,7 +264,7 @@ class _NewItemsRule:
         if not gained:
             return
         if not self._actor.covers(gained) or self._setting_is_off_for_actor(gained):
-            raise PermissionEscalationError()
+            raise _escalation()
 
     @staticmethod
     def _gained(before: RoleAccessSnapshot, after: RoleAccessSnapshot) -> dict[str, int]:
@@ -292,8 +292,12 @@ def _action_codes(excess: _Excess) -> list[str]:
     return bitmask_to_actions(excess.actions, applicable=applicable)
 
 
-def _escalation_on_items(excesses: Sequence[_Excess]) -> PermissionEscalationError:
-    """Return the refusal that names the items the actor can view and counts the others."""
+def _escalation(excesses: Sequence[_Excess] = ()) -> PermissionEscalationError:
+    """Return the refusal, naming the items the actor can view and counting the others.
+
+    Every refusal of the ceiling has this one shape: a refusal that is about no single
+    item carries the same two keys, empty.
+    """
     denied = [
         DeniedEntity(
             entity_type=excess.kind.code, id=excess.entity_id, name=excess.name, action=action
@@ -407,7 +411,7 @@ class EntityPermissionCeiling:
         _DefaultActionsRule(actor).assert_within(gain)
         excesses = [excess for kind in kinds for excess in items.excesses(gain, kind)]
         if excesses:
-            raise _escalation_on_items(excesses)
+            raise _escalation(excesses)
 
 
 class EntityPermissionRoleAssignmentCheck:

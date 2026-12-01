@@ -216,7 +216,7 @@ def test_cannot_widen_default_beyond_the_savers_own_default_actions(editor, acme
     saver = custom_role(acme, "Role manager", {"flows": READ, "roles": READ})
     support = custom_role(acme, "Support", {"flows": READ})
 
-    with pytest.raises(PermissionEscalationError):
+    with pytest.raises(PermissionEscalationError) as raised:
         editor.apply(
             role=support, changes=access({"flows": READ | UPDATE}), actor=acting_with(saver)
         )
@@ -227,6 +227,8 @@ def test_cannot_widen_default_beyond_the_savers_own_default_actions(editor, acme
             actor=acting_with(saver),
         )
 
+    # A refusal about no single item has the shape of one about items.
+    assert refused_items(raised) == ([], 0)
     assert default_actions_of(support) == {"flows": READ}
 
 
@@ -541,8 +543,9 @@ def test_widening_default_under_the_checkbox_needs_it_on_the_savers_role(
     wider = access({"flows": READ | UPDATE})
 
     if role_has_it_on:
-        with pytest.raises(PermissionEscalationError):
+        with pytest.raises(PermissionEscalationError) as raised:
             editor.apply(role=support, changes=wider, actor=acting_with(saver))
+        assert refused_items(raised) == ([], 0)
     else:
         editor.apply(role=support, changes=wider, actor=acting_with(saver))
 
@@ -599,6 +602,118 @@ def test_built_in_member_is_still_bound_by_its_own_default_actions(
         editor.apply(role=support, changes=access({"roles": READ | UPDATE}), actor=member)
     with pytest.raises(PermissionEscalationError):
         ceiling.assert_role_within(actor=member, org_id=acme.id, role=role_org_admin)
+
+
+# ---- the saver edits the role they hold themselves ----
+
+
+@pytest.mark.django_db
+def test_saver_may_save_their_own_role_when_it_gains_nothing(editor, acme, refund_bot, payroll):
+    """An own rule that repeats what the Default Actions give already, and a narrower one."""
+    own_role = custom_role(
+        acme,
+        "Role manager",
+        {"flows": READ | UPDATE},
+        rules=[(FLOW, refund_bot, READ | UPDATE | DELETE)],
+    )
+
+    editor.apply(
+        role=own_role,
+        changes=access(
+            entity_rules=[(FLOW, payroll, READ | UPDATE), (FLOW, refund_bot, READ | UPDATE)]
+        ),
+        actor=acting_with(own_role),
+    )
+
+    assert rule_masks(FLOW, own_role) == {payroll.pk: READ | UPDATE, refund_bot.pk: READ | UPDATE}
+
+
+@pytest.mark.django_db
+def test_saver_cannot_give_their_own_role_an_action_they_lack_on_a_flow(
+    editor, acme, refund_bot
+):
+    own_role = custom_role(
+        acme, "Role manager", {"flows": READ | UPDATE}, rules=[(FLOW, refund_bot, READ)]
+    )
+
+    with pytest.raises(PermissionEscalationError) as raised:
+        editor.apply(
+            role=own_role,
+            changes=access(entity_rules=[(FLOW, refund_bot, READ | UPDATE)]),
+            actor=acting_with(own_role),
+        )
+    with pytest.raises(PermissionEscalationError):
+        editor.apply(
+            role=own_role,
+            changes=access(entity_rules=[(FLOW, refund_bot, None)]),
+            actor=acting_with(own_role),
+        )
+    with pytest.raises(PermissionEscalationError):
+        editor.apply(
+            role=own_role,
+            changes=access({"flows": READ | UPDATE | DELETE}),
+            actor=acting_with(own_role),
+        )
+
+    assert refused_items(raised) == ([("Refund bot", "update")], 0)
+    assert rule_masks(FLOW, own_role) == {refund_bot.pk: READ}
+    assert default_actions_of(own_role) == {"flows": READ | UPDATE}
+
+
+# ---- somebody with no role in the organization ----
+
+
+@pytest.mark.django_db
+def test_actor_without_a_role_is_refused_any_gain(
+    ceiling, acme, refund_bot, django_assert_num_queries
+):
+    without_a_role = EffectivePermissions(is_superadmin=False, role=None)
+    viewers = custom_role(acme, "Viewers", {"flows": READ})
+    viewers = Role.objects.prefetch_related("permissions_set").get(pk=viewers.pk)
+    one_flow_only = custom_role(acme, "One flow only", rules=[(FLOW, refund_bot, READ)])
+    one_flow_only = Role.objects.prefetch_related("permissions_set").get(pk=one_flow_only.pk)
+    nothing = RoleAccessSnapshot(default_actions={}, auto_grant_new_entities={}, entity_rules={})
+    a_rule = RoleAccessSnapshot(
+        default_actions={},
+        auto_grant_new_entities={},
+        entity_rules={(FLOW, refund_bot.pk): READ},
+    )
+
+    # Default Actions are refused on what the actor holds by default: nothing is read.
+    with django_assert_num_queries(0), pytest.raises(PermissionEscalationError):
+        ceiling.assert_role_within(actor=without_a_role, org_id=acme.id, role=viewers)
+    # A rule on one flow is refused on that flow: the flows are read, once.
+    with django_assert_num_queries(1), pytest.raises(PermissionEscalationError) as raised:
+        ceiling.assert_save_within(
+            actor=without_a_role, org_id=acme.id, role=viewers, before=nothing, after=a_rule
+        )
+    with pytest.raises(PermissionEscalationError):
+        ceiling.assert_role_within(actor=without_a_role, org_id=acme.id, role=one_flow_only)
+
+    assert refused_items(raised) == ([], 1)
+    assert "Refund bot" not in str(raised.value.detail)
+
+
+@pytest.mark.django_db
+def test_actor_without_a_role_may_do_what_gives_nothing(ceiling, acme, refund_bot):
+    without_a_role = EffectivePermissions(is_superadmin=False, role=None)
+    empty_role = custom_role(acme, "Nothing yet")
+    viewers = custom_role(acme, "Viewers", {"flows": READ}, rules=[(FLOW, refund_bot, READ)])
+    stored = RoleAccessSnapshot(
+        default_actions={"flows": READ},
+        auto_grant_new_entities={"flows": True},
+        entity_rules={(FLOW, refund_bot.pk): READ},
+    )
+    emptied = RoleAccessSnapshot(
+        default_actions={"flows": 0},
+        auto_grant_new_entities={"flows": True},
+        entity_rules={(FLOW, refund_bot.pk): 0},
+    )
+
+    ceiling.assert_role_within(actor=without_a_role, org_id=acme.id, role=empty_role)
+    ceiling.assert_save_within(
+        actor=without_a_role, org_id=acme.id, role=viewers, before=stored, after=emptied
+    )
 
 
 # ---- validation answers before the ceiling ----
