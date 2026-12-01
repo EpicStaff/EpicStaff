@@ -6,9 +6,11 @@ Star-imported by the test modules next to `tests.rbac_cross_org_fixtures`, whose
 
 import pytest
 from agents.models import AgentDefinition
+from django.db.models import F
 from rest_framework.test import APIClient
 
-from rbac.models import Role, RolePermission
+from rbac.models import Role, RoleFlowEntityPermission, RolePermission
+from rbac.models.enums import ResourceType
 from tables.models import (
     Graph,
     McpTool,
@@ -25,6 +27,7 @@ __all__ = [
     "ITEM_FACTORIES",
     "admin_client",
     "client_of",
+    "give_rule",
     "make_python_tool",
     "make_role",
     "store",
@@ -46,6 +49,14 @@ def make_role(org, name, auto_grant_off=(), **default_actions):
             auto_grant_new_entities=resource_type not in auto_grant_off,
         )
     return role
+
+
+def give_rule(role, flow, actions):
+    """Store the role's own rule on the flow and widen the computed mask, as saving a role does."""
+    RoleFlowEntityPermission.objects.create(role=role, graph=flow, permissions=int(actions))
+    RolePermission.objects.filter(role=role, resource_type=ResourceType.FLOWS.value).update(
+        allowed_permissions=F("allowed_permissions").bitor(int(actions))
+    )
 
 
 def client_of(user, org):

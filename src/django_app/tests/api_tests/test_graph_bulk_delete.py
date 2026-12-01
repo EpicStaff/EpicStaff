@@ -2,8 +2,7 @@
 
 Covers the shared response contract (deleted_ids / deletable_ids /
 not_found_ids / skipped / usage), `?dry_run=` as a query parameter, and the
-permission-aware `in_use_restricted` guard — a Graph embedded as a subgraph
-elsewhere is only deletable if the requester can see the Flow that embeds it.
+`in_use_restricted` guard on a Graph embedded as a subgraph elsewhere.
 Single destroy runs the same guard, behind a lookup that serves a flow only to a
 caller that may View it.
 """

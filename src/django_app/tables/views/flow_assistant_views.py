@@ -17,6 +17,8 @@ from django.db.models import Count, F
 from django.http import Http404
 from django.utils import timezone
 from rbac.access.asserts import assert_org_permission
+from rbac.access.entity_permissions.registry import kind_for
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.access.gates import DenyApiKeyAuth, DenyPluginCredential, IsSuperadmin
 from rbac.access.org_context import OrgContextService
 from rbac.access.principals import user_api_key_org_id
@@ -61,13 +63,22 @@ from user_audit.recorder import record_user_action
 from utils.logger import logger
 from utils.pagination import DefaultLimitOffsetPagination
 
+_FLOW = kind_for("flow")
 
-def _get_graph_in_org_or_404(graph_id: int, org_id: int):
-    """Return the Graph only if it belongs to org_id; else 404."""
-    try:
-        return Graph.objects.get(pk=graph_id, org_id=org_id)
-    except Graph.DoesNotExist as e:
-        raise Http404(f"Graph {graph_id} not found.") from e
+
+def _get_graph_in_org_or_404(request, graph_id: int, action: Permission = Permission.READ) -> Graph:
+    """Return the flow `graph_id` of the active org when the caller holds `action` on it.
+
+    A flow the caller cannot view is not found, like a missing one or one of another org.
+
+    Raises:
+        Http404: No such flow the caller may view.
+        EntityPermissionDeniedError: The caller can view the flow and lacks `action` on it.
+    """
+    EntityPermissionResolver.for_request(request).assert_can(
+        _FLOW, [graph_id], action, not_found=Http404(f"Graph {graph_id} not found.")
+    )
+    return Graph.objects.get(pk=graph_id)
 
 
 def _get_conversation_or_404(graph_id: int, conversation_id: int, user):
@@ -118,7 +129,7 @@ class FlowAssistantConfigView(APIView):
             resource_type=ResourceType.FLOWS,
             action=Permission.READ,
         )
-        _get_graph_in_org_or_404(graph_id=graph_id, org_id=org_id)
+        _get_graph_in_org_or_404(request, graph_id)
         service = FlowAssistantService()
         assistant = service.get_or_create(graph_id)
 
@@ -133,7 +144,7 @@ class FlowAssistantConfigView(APIView):
             resource_type=ResourceType.FLOWS,
             action=Permission.UPDATE,
         )
-        graph = _get_graph_in_org_or_404(graph_id=graph_id, org_id=org_id)
+        graph = _get_graph_in_org_or_404(request, graph_id, Permission.UPDATE)
         service = FlowAssistantService()
         assistant = service.get_or_create(graph_id)
         llm_config_before = assistant.llm_config_id
@@ -173,7 +184,7 @@ class FlowAssistantConversationsView(APIView):
             resource_type=ResourceType.FLOWS,
             action=Permission.READ,
         )
-        _get_graph_in_org_or_404(graph_id=graph_id, org_id=org_id)
+        _get_graph_in_org_or_404(request, graph_id)
 
         queryset = (
             FlowAssistantConversation.objects.filter(
@@ -199,7 +210,7 @@ class FlowAssistantConversationsView(APIView):
             resource_type=ResourceType.FLOWS,
             action=Permission.READ,
         )
-        _get_graph_in_org_or_404(graph_id=graph_id, org_id=org_id)
+        _get_graph_in_org_or_404(request, graph_id)
         StartConversationSerializer(data=request.data).is_valid(raise_exception=True)
 
         service = FlowAssistantService()
@@ -230,7 +241,7 @@ class FlowAssistantConversationView(APIView):
             resource_type=ResourceType.FLOWS,
             action=Permission.READ,
         )
-        _get_graph_in_org_or_404(graph_id=graph_id, org_id=org_id)
+        _get_graph_in_org_or_404(request, graph_id)
         conversation = _get_conversation_or_404(graph_id, conversation_id, request.user)
         serializer = FlowAssistantConversationSerializer(conversation)
         return Response(serializer.data)
@@ -244,7 +255,7 @@ class FlowAssistantConversationView(APIView):
             resource_type=ResourceType.FLOWS,
             action=Permission.READ,
         )
-        _get_graph_in_org_or_404(graph_id=graph_id, org_id=org_id)
+        _get_graph_in_org_or_404(request, graph_id)
         conversation = _get_conversation_or_404(graph_id, conversation_id, request.user)
         conversation.deleted_at = timezone.now()
         conversation.save(update_fields=["deleted_at"])
@@ -274,7 +285,7 @@ class FlowAssistantSendMessageView(APIView):
             resource_type=ResourceType.FLOWS,
             action=Permission.READ,
         )
-        _get_graph_in_org_or_404(graph_id=graph_id, org_id=org_id)
+        _get_graph_in_org_or_404(request, graph_id)
         conversation = _get_conversation_or_404(graph_id, conversation_id, request.user)
 
         serializer = SendMessageSerializer(data=request.data)
@@ -505,6 +516,10 @@ class FlowAssistantCancelView(APIView):
             user=request.user,
             flow_assistant__graph_id=graph_id,
             flow_assistant__graph__org_id=org_id,
+            # A conversation of a flow the caller cannot view is not found, like a missing one.
+            flow_assistant__graph__in=EntityPermissionResolver.for_request(request)
+            .accessible(_FLOW)
+            .values("pk"),
             deleted_at__isnull=True,
         ).first()
         if conv is None:

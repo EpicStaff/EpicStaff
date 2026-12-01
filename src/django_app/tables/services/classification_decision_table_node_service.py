@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from django.db import transaction
@@ -35,7 +36,14 @@ class ClassificationDecisionTableNodeService:
         partial: bool = False,
         *,
         request=None,
+        check_parent: Callable[[ClassificationDecisionTableNodeSerializer], None] | None = None,
     ) -> tuple[ClassificationDecisionTableNode, list | None]:
+        """Create or update a node with its children.
+
+        Args:
+            check_parent: Asked with the validated node serializer before anything is
+                written; raises to refuse the flow the node goes into or moves to.
+        """
         data = data.copy()
         raw_condition_groups = data.pop("condition_groups", None)
         raw_sections = data.pop("sections", None)
@@ -51,6 +59,8 @@ class ClassificationDecisionTableNodeService:
             instance, data=data, partial=partial, context=context
         )
         serializer.is_valid(raise_exception=True)
+        if check_parent is not None:
+            check_parent(serializer)
 
         prompt_configs_data = self._validate_children(
             serializer_class=ClassificationDecisionTablePromptSerializer,

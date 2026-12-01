@@ -171,17 +171,51 @@ def _bulk_delete_post_schema(
     }
 
 
-GRAPH_BULK_DELETE_POST = _bulk_delete_post_schema(
-    model_name="Graph",
-    gate=ResourceType.FLOWS,
-    bucket_types=(ResourceType.FLOWS,),
-    extra_responses={409: CROSS_ORG_CASCADE_409_RESPONSE},
+def _flow_action_403(model_name: str, action: str, on_flow: str) -> OpenApiResponse:
+    """The 403 of a bulk delete checked per flow: one flow without the action refuses all."""
+    return OpenApiResponse(
+        response=OpenApiTypes.STR,
+        description=(
+            f"The caller lacks `{action}` on the `flows` resource type in the active org, "
+            f"or can view {on_flow} of a requested `{model_name}` but lacks `{action}` on "
+            "it. In the second case nothing is deleted, the dry run included, and the "
+            "body names every such flow in `denied_entities`."
+        ),
+    )
+
+
+def _with_flow_not_found(schema: dict) -> dict:
+    """`schema` whose description adds that an id of a flow the caller cannot view is not found."""
+    return {
+        **schema,
+        "description": schema["description"]
+        + " An id is also **not found**, indistinguishably, when the caller cannot view "
+        "its flow; an id whose flow the caller can view but may not act on refuses the "
+        "whole request with 403.",
+    }
+
+
+GRAPH_BULK_DELETE_POST = _with_flow_not_found(
+    _bulk_delete_post_schema(
+        model_name="Graph",
+        gate=ResourceType.FLOWS,
+        bucket_types=(ResourceType.FLOWS,),
+        extra_responses={
+            403: _flow_action_403("Graph", "DELETE", "the flow"),
+            409: CROSS_ORG_CASCADE_409_RESPONSE,
+        },
+    )
 )
-GRAPH_VERSION_BULK_DELETE_POST = _bulk_delete_post_schema(
-    model_name="GraphVersion",
-    gate=ResourceType.FLOWS,
-    bucket_types=(),
-    extra_responses={409: CROSS_ORG_CASCADE_409_RESPONSE},
+GRAPH_VERSION_BULK_DELETE_POST = _with_flow_not_found(
+    _bulk_delete_post_schema(
+        model_name="GraphVersion",
+        gate=ResourceType.FLOWS,
+        bucket_types=(),
+        extra_responses={
+            403: _flow_action_403("GraphVersion", "UPDATE", "the flow"),
+            409: CROSS_ORG_CASCADE_409_RESPONSE,
+        },
+    )
 )
 LLM_CONFIG_BULK_DELETE_POST = _bulk_delete_post_schema(
     model_name="LLMConfig",

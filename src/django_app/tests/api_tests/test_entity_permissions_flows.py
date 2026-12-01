@@ -9,9 +9,8 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from django.db.models import F
 
-from rbac.models import OrganizationUser, RoleFlowEntityPermission, RolePermission
+from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
 from tables.import_export.enums import EntityType
 from tables.import_export.registry import entity_registry
@@ -21,7 +20,7 @@ from tables.import_export.services.partial_export_service import (
 )
 from tables.models import Graph, PythonCode
 from tables.models.graph_models import PythonNode
-from tests.entity_permission_fixtures import client_of, make_role
+from tests.entity_permission_fixtures import client_of, give_rule, make_role
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -35,14 +34,6 @@ FLOWS = ResourceType.FLOWS.value
 GRAPHS_URL = "/api/graphs/"
 BULK_DELETE_URL = f"{GRAPHS_URL}bulk-delete/"
 MISSING_ID = 999_999
-
-
-def give_rule(role, flow, actions):
-    """Store the role's own rule on the flow and widen the computed mask, as saving a role does."""
-    RoleFlowEntityPermission.objects.create(role=role, graph=flow, permissions=int(actions))
-    RolePermission.objects.filter(role=role, resource_type=FLOWS).update(
-        allowed_permissions=F("allowed_permissions").bitor(int(actions))
-    )
 
 
 def member_client(django_user_model, role, org):

@@ -127,7 +127,8 @@ class BulkDeleteActionMixin:
     """Adds a ``bulk-delete`` action and a usage-guarded ``perform_destroy``.
 
     Requires `delete_service_class` (a BaseDeleteService subclass) and
-    `"bulk_delete": Permission.DELETE` in the ViewSet's `rbac_action_map`.
+    `"bulk_delete"` in the ViewSet's `rbac_action_map`: `Permission.DELETE`, or
+    `Permission.UPDATE` for rows that are a flow's content (versions).
     Place after the org-scoping mixin, which supplies `get_active_org_id`. The
     OpenAPI schema is attached on each concrete ViewSet with
     `@extend_schema_view`, not here.

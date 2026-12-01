@@ -12,7 +12,6 @@ import pytest
 from ai_models.models import LLMConfig
 from django.core.exceptions import ImproperlyConfigured
 from django.db import connection
-from django.db.models import F
 from django.test.utils import CaptureQueriesContext
 from rest_framework import serializers
 from rest_framework.exceptions import NotFound
@@ -23,7 +22,7 @@ from rest_framework.viewsets import ReadOnlyModelViewSet
 
 from rbac.access.entity_permissions.errors import EntityPermissionDeniedError
 from rbac.access.gates import HasOrgPermission
-from rbac.models import OrganizationUser, Role, RoleFlowEntityPermission, RolePermission
+from rbac.models import OrganizationUser, Role, RolePermission
 from rbac.models.enums import Permission, ResourceType
 from rbac.scoping.entity_permission_mixins import EntityPermissionQuerysetMixin
 from rbac.scoping.mixins import OrgScopedChildViewSetMixin
@@ -32,6 +31,7 @@ from tables.models.graph_models import GraphNote
 from tables.serializers.model_serializers.graph_serializers import GraphNoteSerializer
 from tables.views.model_view_sets import GraphNoteViewSet, GraphViewSet
 from tests.custom_role_fixtures import *  # noqa: F401,F403
+from tests.entity_permission_fixtures import give_rule
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 READ, CREATE, UPDATE, DELETE, EXPORT, USE = (
@@ -62,14 +62,6 @@ def make_role(org, name, default_actions, resource_type=ResourceType.FLOWS):
         allowed_permissions=int(default_actions),
     )
     return role
-
-
-def give_rule(role, flow, actions):
-    """Store the role's own rule on the flow and widen the computed mask, as saving a role does."""
-    RoleFlowEntityPermission.objects.create(role=role, graph=flow, permissions=int(actions))
-    RolePermission.objects.filter(role=role, resource_type=ResourceType.FLOWS.value).update(
-        allowed_permissions=F("allowed_permissions").bitor(int(actions))
-    )
 
 
 def ids_in(response):
@@ -576,14 +568,7 @@ def test_assert_entity_action_names_every_flow_lacking_the_action(graph_view, fl
     ]
 
 
-# ---- a child follows the flow it belongs to ----
-
-
-class FlowNoteViewSet(EntityPermissionQuerysetMixin, GraphNoteViewSet):
-    """`GraphNoteViewSet` wired the way a child viewset is: a note follows its flow."""
-
-    entity_permission_kind = "flow"
-    entity_permission_root_path = "graph"
+# ---- a child follows the flow it belongs to: a note of `GraphNoteViewSet` ----
 
 
 @pytest.fixture
@@ -597,11 +582,11 @@ def notes(flows):
 
 @pytest.fixture
 def call_notes(support_user, acme):
-    """Send a request of the Support user to `FlowNoteViewSet`."""
+    """Send a request of the Support user to `GraphNoteViewSet`."""
 
     def _call(method, action, data=None, note=None):
         request = as_view_request(support_user, acme, method, data)
-        view = FlowNoteViewSet.as_view({method: action})
+        view = GraphNoteViewSet.as_view({method: action})
         return view(request, **({"pk": note.pk} if note else {}))
 
     return _call
@@ -788,8 +773,7 @@ def test_child_view_is_refused_when_its_root_path_does_not_start_at_its_parent_f
     """A note is created under `graph`; a path starting elsewhere would check another flow."""
     with pytest.raises(ImproperlyConfigured, match="entity_permission_root_path.*'graph'"):
 
-        class NoteFollowingAnotherFlow(EntityPermissionQuerysetMixin, GraphNoteViewSet):
-            entity_permission_kind = "flow"
+        class NoteFollowingAnotherFlow(GraphNoteViewSet):
             entity_permission_root_path = "session__graph"
 
 
@@ -801,15 +785,17 @@ def test_child_view_is_refused_when_its_parent_is_not_named_by_primary_key():
 
     with pytest.raises(ImproperlyConfigured, match="'graph'.*primary key"):
 
-        class NoteByFlowNameViewSet(EntityPermissionQuerysetMixin, GraphNoteViewSet):
+        class NoteByFlowNameViewSet(GraphNoteViewSet):
             serializer_class = NoteByFlowNameSerializer
-            entity_permission_kind = "flow"
-            entity_permission_root_path = "graph"
 
 
 @pytest.mark.django_db
 def test_view_naming_a_kind_without_the_mixin_fails_loudly(support_user, acme, notes):
-    class NoteViewSetWithoutTheMixin(GraphNoteViewSet):
+    class NoteViewSetWithoutTheMixin(OrgScopedChildViewSetMixin, ReadOnlyModelViewSet):
+        permission_classes = [IsAuthenticated, HasOrgPermission]
+        rbac_resource_type = ResourceType.FLOWS
+        org_filter_path = "graph__org_id"
+        queryset = GraphNote.objects.all()
         entity_permission_kind = "flow"
 
     view = NoteViewSetWithoutTheMixin()

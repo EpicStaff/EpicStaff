@@ -13,15 +13,17 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from rbac.access.action_map import DEFAULT_ACTION_MAP
 from rbac.access.asserts import assert_org_permission
+from rbac.access.entity_permissions.registry import kind_for
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.access.gates import (
     DenyPluginCredential,
     HasOrgPermission,
 )
 from rbac.access.org_context import OrgContextService
 from rbac.access.principals import user_api_key_org_id
-from rbac.access.resolver import PermissionResolver
 from rbac.models import ApiKey
 from rbac.models.enums import Permission, ResourceType
+from rbac.scoping.entity_permission_mixins import EntityPermissionQuerysetMixin
 from rbac.scoping.fields import resolve_active_org_id
 from rbac.scoping.mixins import (
     OrgScopedChildViewSetMixin,
@@ -29,7 +31,7 @@ from rbac.scoping.mixins import (
 )
 from rest_framework import filters, mixins, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
+from rest_framework.exceptions import APIException, NotFound, PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.settings import api_settings
@@ -186,6 +188,7 @@ notification_email_sender = NotificationEmailSender()
     ),
 )
 class SessionViewSet(
+    EntityPermissionQuerysetMixin,
     OrgScopedChildViewSetMixin,
     ExportJobActionMixin,
     mixins.ListModelMixin,
@@ -200,20 +203,26 @@ class SessionViewSet(
     bulk deletion, and reporting aggregated status counts.
 
     Sessions are executions of a flow, so they are scoped as children of the
-    graph (FLOWS): view/status -> READ, export_jobs -> EXPORT, delete -> DELETE.
+    graph (FLOWS) and follow it: a session of a flow the caller cannot view is not
+    found. View/status -> READ on the flow, export_jobs -> EXPORT, delete -> UPDATE on
+    the flow (a session is the flow's content).
     """
 
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
     rbac_action_map = {
         **DEFAULT_ACTION_MAP,
+        "destroy": Permission.UPDATE,
         "export_jobs": Permission.EXPORT,
         "statuses": Permission.READ,
-        "bulk_delete": Permission.DELETE,
+        "bulk_delete": Permission.UPDATE,
         "get_session_warnings": Permission.READ,
         "output_files": Permission.READ,
     }
     org_filter_path = "graph__org_id"
+    entity_permission_kind = "flow"
+    entity_permission_root_path = "graph"
+    queryset = Session.objects.visible()
     serializer_class = SessionSerializer
     filter_backends = [DjangoFilterBackend, filters.OrderingFilter]
     export_job_definition = export_definition(TransferJob.MainEntity.SESSION)
@@ -240,9 +249,7 @@ class SessionViewSet(
         return SessionSerializer
 
     def get_queryset(self):
-        qs = Session.objects.visible_in_org(self.get_active_org_id()).select_related(
-            "graph", "trigger", "principal", "callback"
-        )
+        qs = super().get_queryset().select_related("graph", "trigger", "principal", "callback")
         detailed = self.request.query_params.get("detailed", "true").lower()
 
         if detailed == "false":
@@ -300,11 +307,16 @@ class SessionViewSet(
             owned_sessions = list(
                 Session.objects.visible_in_org(org_id)
                 .select_for_update(of=("self",))
-                .filter(id__in=ids)
+                # A session of a flow the caller cannot view is skipped like a missing one.
+                .filter(id__in=ids, graph__in=self._viewable_items().values("pk"))
                 .select_related("graph")
                 # Only what the record names: a session's JSON columns can be large.
                 .only("id", "graph__name")
                 .order_by("id")
+            )
+            # Deleting a session edits its flow's content: all or nothing.
+            self.assert_entity_action(
+                {session.graph_id for session in owned_sessions}, Permission.UPDATE
             )
             for session in owned_sessions:
                 record_user_action(action=UserAction.DELETED, org_id=org_id, target=session)
@@ -396,15 +408,15 @@ class RunSession(APIView):
             else TriggerSpec.manual()
         )
         api_key = request.auth if isinstance(request.auth, ApiKey) else None
-        # Running needs FLOWS USE, but a payload value at a declared org path
+        # Running needs Run on the flow, but a payload value at a declared org path
         # is written back to the flow's shared memory: overriding one is managing
-        # the flow's persistent variables, which takes FLOWS UPDATE. A sub-flow
+        # the flow's persistent variables, which takes Edit on that flow. A sub-flow
         # payload is built by the parent's agent from whoever started the chain,
         # so the tool key's permissions say nothing about who chose the values.
         allow_persistent_override = parent_session_id is None and (
-            PermissionResolver()
-            .resolve(user=request.user, org_id=graph.org_id)
-            .can(ResourceType.FLOWS, Permission.UPDATE)
+            EntityPermissionResolver.for_user(request.user, graph.org_id).can(
+                kind_for("flow"), graph, Permission.UPDATE
+            )
         )
         try:
             # Publish session to: crew, maanger
@@ -485,6 +497,14 @@ class SessionTestRunView(OrgScopedServiceViewSetMixin, APIView):
         serializer.is_valid(raise_exception=True)
         validated_data = serializer.validated_data
         strategy = TEST_RUN_STRATEGIES[validated_data["node_type"]]
+        # The same two actions on the flow itself; a flow the caller cannot view is
+        # answered like a node that does not exist.
+        EntityPermissionResolver.for_request(request).assert_can(
+            kind_for("flow"),
+            [validated_data["graph_id"]],
+            Permission.UPDATE | Permission.USE,
+            not_found=NotFound(),
+        )
 
         node = self.get_in_active_org_or_404(
             strategy.node_model,
@@ -598,10 +618,26 @@ class RunPythonCodeAPIView(APIView):
         self._assert_flows_permission(request.user, org_id, Permission.UPDATE)
         target = serializer.validated_data.get("target")
         if target is not None:
+            code_run_target = CODE_RUN_TARGETS[target["type"]]
             # The slot type alone says whether a trigger owns the code, so this gate
             # runs before the lookup and a 403 says nothing about the target.
-            if CODE_RUN_TARGETS[target["type"]].owner_is_trigger_node:
+            required = Permission.UPDATE
+            if code_run_target.owner_is_trigger_node:
                 self._assert_flows_permission(request.user, org_id, Permission.USE)
+                required |= Permission.USE
+            # The same actions on the flow that owns the slot; a slot of a flow the
+            # caller cannot view is answered like one that does not exist.
+            self._assert_on_flows(
+                request.user,
+                org_id,
+                code_run_target.model.objects.filter(
+                    pk=target["id"], graph__org_id=org_id
+                ).values_list("graph_id", flat=True),
+                required,
+                not_found=ValidationError(
+                    {"target": [f'Invalid pk "{target["id"]}" - object does not exist.']}
+                ),
+            )
             try:
                 execution_id = run_python_code_service.run_target(
                     target_type=target["type"],
@@ -617,16 +653,26 @@ class RunPythonCodeAPIView(APIView):
             return Response({"execution_id": execution_id}, status=status.HTTP_200_OK)
 
         python_code = serializer.validated_data["python_code"]
+        not_found = ValidationError(
+            {"python_code_id": [f'Invalid pk "{python_code.pk}" - object does not exist.']}
+        )
         if not PythonCode.objects.filter(
             self._python_code_visible_q(org_id), pk=python_code.pk
         ).exists():
-            raise ValidationError(
-                {"python_code_id": [f'Invalid pk "{python_code.pk}" - object does not exist.']}
-            )
-        # After the visibility check, so the USE gate only ever speaks about code the
-        # caller's org can already see.
+            raise not_found
+        # Code a node holds needs Edit on that node's flow; code of a flow the caller
+        # cannot view is answered like code that does not exist. A tool's code has no flow.
+        holding_flow_ids = self._flow_ids_holding(python_code.pk)
+        self._assert_on_flows(
+            request.user, org_id, holding_flow_ids, Permission.UPDATE, not_found=not_found
+        )
+        # After the visibility checks, so the USE gate only ever speaks about code the
+        # caller can already see.
         if trigger_node_owns_python_code(python_code.pk, org_id):
             self._assert_flows_permission(request.user, org_id, Permission.USE)
+            self._assert_on_flows(
+                request.user, org_id, holding_flow_ids, Permission.USE, not_found=not_found
+            )
 
         execution_id = run_python_code_service.run_code(
             python_code_id=python_code.id,
@@ -643,19 +689,36 @@ class RunPythonCodeAPIView(APIView):
         )
 
     @staticmethod
-    def _python_code_visible_q(org_id: int) -> Q:
+    def _assert_on_flows(
+        user, org_id: int, flow_ids, action: Permission, *, not_found: APIException
+    ) -> None:
+        EntityPermissionResolver.for_user(user, org_id).assert_can(
+            kind_for("flow"), flow_ids, action, not_found=not_found
+        )
+
+    # How a PythonCode reaches the flow of each node that can hold it.
+    _FLOW_OF_HOLDING_NODE = (
+        "pythonnode__graph",
+        "webhooktriggernode__graph",
+        "cdt_pre_nodes__graph",
+        "cdt_post_nodes__graph",
+    )
+
+    @classmethod
+    def _flow_ids_holding(cls, python_code_id: int) -> set[int]:
+        rows = PythonCode.objects.filter(pk=python_code_id).values_list(*cls._FLOW_OF_HOLDING_NODE)
+        return {flow_id for row in rows for flow_id in row if flow_id is not None}
+
+    @classmethod
+    def _python_code_visible_q(cls, org_id: int) -> Q:
         """A PythonCode is visible to an org if it is referenced by an org-owned
         tool (built-in tools are global) or by a node in one of the org's
         graphs. Used to scope run-python-code so a caller cannot execute another
         org's stored code by id."""
-        return (
-            Q(pythoncodetool__built_in=True)
-            | Q(pythoncodetool__org_id=org_id)
-            | Q(pythonnode__graph__org_id=org_id)
-            | Q(webhooktriggernode__graph__org_id=org_id)
-            | Q(cdt_pre_nodes__graph__org_id=org_id)
-            | Q(cdt_post_nodes__graph__org_id=org_id)
-        )
+        visible = Q(pythoncodetool__built_in=True) | Q(pythoncodetool__org_id=org_id)
+        for flow_path in cls._FLOW_OF_HOLDING_NODE:
+            visible |= Q(**{f"{flow_path}__org_id": org_id})
+        return visible
 
 
 class InitRealtimeAPIView(APIView):
@@ -1169,7 +1232,13 @@ class PythonNodeLastTestInputView(OrgScopedServiceViewSetMixin, APIView):
         )
 
         python_node = self.get_in_active_org_or_404(
-            PythonNode, pk, org_path=self._PYTHONNODE_ORG_PATH
+            PythonNode,
+            pk,
+            org_path=self._PYTHONNODE_ORG_PATH,
+            # A node of a flow the caller cannot view is not found, like a missing one.
+            graph__in=EntityPermissionResolver.for_request(request)
+            .accessible(kind_for("flow"))
+            .values("pk"),
         )
 
         python_node_name = runtime_node_name(

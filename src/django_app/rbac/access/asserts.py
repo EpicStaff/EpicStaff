@@ -1,5 +1,8 @@
 from rest_framework.exceptions import APIException, PermissionDenied
 
+from rbac.access.effective import EffectivePermissions
+from rbac.access.entity_permissions.kinds import EntityPermissionKind
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.access.resolver import PermissionResolver
 from rbac.exceptions import OrgMembershipRequiredError, PermissionEscalationError
 from rbac.models.enums import Permission
@@ -55,12 +58,53 @@ def assert_row_org_permission(
         not_found: caller is not a member of `owner_org_id` (or the org is inactive).
         PermissionDenied (403): the caller's role lacks `action` on `resource_type`.
     """
+    _assert_on_row_type(
+        _effective_in_row_org(user, owner_org_id, not_found, api_key_org_id), resource_type, action
+    )
+
+
+# NOTE: private until its public name is approved; the session, run and flow assistant
+# paths that load a flow by a raw id all ask it.
+def _assert_row_entity_action(
+    user,
+    kind: EntityPermissionKind,
+    entity_id: int | None,
+    owner_org_id: int | None,
+    action: Permission,
+    *,
+    not_found: APIException,
+    api_key_org_id: int | None,
+) -> None:
+    """Assert `user` holds `action` on one item of `kind`, owned by `owner_org_id`.
+
+    `assert_row_org_permission` for an item that takes per-item rules: after the
+    resource-type gate, the item itself is asked. An item the caller cannot view is
+    `not_found`, like a missing one or one of another org.
+
+    Raises:
+        not_found: The caller is not a member of `owner_org_id`, or cannot view the item.
+        PermissionDenied (403): The caller's role lacks `action` on the resource type.
+        EntityPermissionDeniedError (403): The caller can view the item and lacks `action` on it.
+    """
+    effective = _effective_in_row_org(user, owner_org_id, not_found, api_key_org_id)
+    _assert_on_row_type(effective, kind.resource_type, action)
+    EntityPermissionResolver(effective, owner_org_id).assert_can(
+        kind, [entity_id], action, not_found=not_found
+    )
+
+
+def _effective_in_row_org(
+    user, owner_org_id: int | None, not_found: APIException, api_key_org_id: int | None
+) -> EffectivePermissions:
     if api_key_org_id is not None and owner_org_id != api_key_org_id:
         raise not_found
     try:
-        effective = _resolver.resolve(user=user, org_id=owner_org_id)
+        return _resolver.resolve(user=user, org_id=owner_org_id)
     except OrgMembershipRequiredError:
         raise not_found from None
+
+
+def _assert_on_row_type(effective: EffectivePermissions, resource_type, action: Permission) -> None:
     if not effective.can(resource_type, action):
         raise PermissionDenied("You do not have permission to perform this action.")
 
