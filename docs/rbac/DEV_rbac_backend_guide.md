@@ -393,27 +393,35 @@ their `NodeTypeConfig` in `tables/services/graph_bulk_save_service/registry.py`
 derives everything else from them:
 
 - Writing one trigger node — the bulk save and `TriggerNodeUsePermissionMixin`
-  (`tables/views/mixins.py`) — calls `trigger_node_access.assert_may_write`, which raises
-  `TriggerNodesRequireUsePermissionError` (403 `trigger_nodes_require_use_permission`).
+  (`tables/views/mixins.py`) — calls `trigger_node_access.assert_may_write(user, flow)`:
+  Run on that flow, after its View and Edit checks. It raises
+  `TriggerNodesRequireUsePermissionError` (403 `trigger_nodes_require_use_permission`), an
+  `EntityPermissionDeniedError` naming the flow in `denied_entities`.
   `trigger_node_access` is the shared `TriggerNodeAccess` instance.
-  Updating a `WebhookTrigger` that a live trigger node is attached to
-  (`TriggerNodeInspector.has_any_attached_to_webhook_trigger`) goes through the same
-  check in `WebhookTriggerViewSet.update`, since re-keying, re-pathing or re-tunnelling
-  it can bring those nodes live. `GET /api/webhook-triggers/{id}/flows/`
-  (`flows_using_trigger`, webhooks READ) names those flows in advance, from
-  `TriggerNodeInspector.graphs_attached_to_webhook_trigger`; it lists their names only
-  when the caller also holds READ on flows, and always returns the count.
-- Recreating trigger nodes by copy, import, partial import or version create-graph /
-  restore raises `FlowWithTriggerNodesRequiresUsePermissionError`
-  (403 `flow_with_trigger_nodes_requires_use_permission`) through
-  `trigger_node_access.assert_user_may_recreate` (views) or `assert_may_recreate` (the
-  import services, with the `effective_permissions` the caller passes in). One "holds a
+  Updating a `WebhookTrigger` goes through `assert_may_edit_shared_webhook` in
+  `WebhookTriggerViewSet.update`: Run on every flow holding a live trigger node on it
+  (`TriggerNodeInspector.graphs_attached_to_webhook_trigger`), all or nothing, since
+  re-keying, re-pathing or re-tunnelling it can bring those nodes live; flows the caller
+  cannot view are counted in `hidden_denied_count`, never named.
+  `GET /api/webhook-triggers/{id}/flows/` (`flows_using_trigger`, webhooks READ) names
+  those flows in advance, every one by name, with a null `id` for a flow the caller
+  cannot view, and always returns the count.
+- Recreating trigger nodes raises `FlowWithTriggerNodesRequiresUsePermissionError`
+  (403 `flow_with_trigger_nodes_requires_use_permission`). Into a flow that exists —
+  version restore, an import replacing the flow (`GraphStrategy._assert_may_replace`),
+  a partial import, a recycle-bin restore of the flow — Run on that flow decides
+  (`TriggerNodeAccess._assert_may_recreate_into`). A new flow — copy, import,
+  create-graph — has no actions of its own yet, so Run in the Default Actions decides:
+  `trigger_node_access.assert_user_may_recreate` (views, `GraphStrategy` for a flow the
+  import creates) or `assert_may_recreate` (the import service up front, when it
+  replaces nothing, with the `effective_permissions` the caller passes in). One "holds a
   trigger node" decision per source shape, on `TriggerNodeInspector`:
   `has_any_in_graph` (stored flow, copy), `has_any_in_export` (full import file),
   `has_any_in_node_entries` (the nodes a partial import creates) and
-  `has_any_in_flow_entry` (version snapshot). The views check after the org-scoped
-  fetch, so another org's id stays a 404; the import services check before their
-  transaction opens.
+  `has_any_in_flow_entry` (version snapshot, one flow of an import file). The views
+  check after the org-scoped fetch, so another org's id stays a 404; the import
+  services check before their transaction opens, and `GraphStrategy` per flow inside
+  it, so a refusal rolls the whole import back.
 - `run-python-code` needs USE for code a trigger node owns, named by target
   (`CodeRunTarget.owner_is_trigger_node`) or by `python_code_id`
   (`trigger_node_owns_python_code`).

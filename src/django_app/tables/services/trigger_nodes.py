@@ -127,13 +127,35 @@ class TriggerNodeAccess:
         if not isinstance(root, Graph):
             self.assert_user_may_recreate(user, org_id)
             return
-        # The binned flow has no actions while in the bin; its own rule stays with it
-        # and is what it has again once restored, so it is read off the binned row.
-        if self._flows_without_run(user, org_id, Graph._base_manager.filter(pk=root.pk)):
+        self._assert_may_recreate_into(self._entity_resolver(user, org_id), root)
+
+    # NOTE: private until a public name is approved (proposed: `assert_may_recreate_into`);
+    # version restore, the replacing import and the partial import ask it.
+    def _assert_may_recreate_into(self, resolver: EntityPermissionResolver, flow: Graph) -> None:
+        """Assert the caller may bring trigger nodes back into `flow`, which exists already.
+
+        A version restore, an import replacing the flow, a partial import into it and
+        a recycle-bin restore of it: the trigger nodes land in this very flow, so Run on
+        it decides, not the Default Actions. Call it once the source is known to hold a
+        trigger node, after the flow's own checks.
+
+        Args:
+            resolver: The caller's resolver in the flow's organization.
+
+        Raises:
+            FlowWithTriggerNodesRequiresUsePermissionError (403): the caller lacks Run
+                on `flow`.
+        """
+        # Read through the base manager: a binned flow has no actions while in the bin,
+        # yet its own rule stays with it and is what it has again once restored.
+        if self._flows_without_run(resolver, Graph._base_manager.filter(pk=flow.pk)):
             raise FlowWithTriggerNodesRequiresUsePermissionError()
 
+    def _entity_resolver(self, user, org_id: int) -> EntityPermissionResolver:
+        return EntityPermissionResolver(self._resolver.resolve(user=user, org_id=org_id), org_id)
+
     def _assert_run_on_every(self, user, org_id: int, flows: QuerySet[Graph]) -> None:
-        lacking = self._flows_without_run(user, org_id, flows)
+        lacking = self._flows_without_run(self._entity_resolver(user, org_id), flows)
         if not lacking:
             return
         viewable = [flow for flow in lacking if flow.mask & Permission.READ]
@@ -146,11 +168,11 @@ class TriggerNodeAccess:
             hidden_denied_count=len(lacking) - len(viewable),
         )
 
-    def _flows_without_run(self, user, org_id: int, flows: QuerySet[Graph]) -> list[_FlowActions]:
-        """Return the flows among `flows` the user lacks Run on, each with its actions; one query."""
-        resolver = EntityPermissionResolver(
-            self._resolver.resolve(user=user, org_id=org_id), org_id
-        )
+    @staticmethod
+    def _flows_without_run(
+        resolver: EntityPermissionResolver, flows: QuerySet[Graph]
+    ) -> list[_FlowActions]:
+        """Return the flows among `flows` the caller lacks Run on, each with its actions; one query."""
         rows = (
             resolver.with_actions(_FLOW, flows)
             .order_by("name", "pk")

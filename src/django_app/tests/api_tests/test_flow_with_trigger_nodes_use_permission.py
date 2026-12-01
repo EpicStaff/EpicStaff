@@ -39,7 +39,7 @@ from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 DENIED_CODE = "flow_with_trigger_nodes_requires_use_permission"
-FLOWS_EDITOR = Permission.CREATE | Permission.READ | Permission.UPDATE
+FLOWS_EDITOR = Permission.CREATE | Permission.READ | Permission.UPDATE | Permission.EXPORT
 TRIGGER_MODELS = (WebhookTriggerNode, TelegramTriggerNode, ScheduleTriggerNode)
 
 

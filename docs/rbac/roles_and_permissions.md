@@ -1076,35 +1076,42 @@ nodes. It is separate from `read`: a role can see a flow without being able to s
 | `POST /api/run-session/test/` (test-run from a trigger node) | `flows:update` **and** `flows:use` in the active organization |
 | `POST /api/sessions/{id}/stop/` | `flows:use` in the organization that owns the session's flow |
 | `POST /api/run-python-code/` running code a trigger node owns — `target.type` of a trigger node (`webhook_trigger_node`), or a `python_code_id` held by a trigger node | `flows:update` **and** `flows:use`; any other code needs `flows:update` only |
-| Create or edit a webhook, Telegram or schedule trigger node — `POST /api/graphs/{id}/save/` with a non-empty `webhook_trigger_node_list`, `telegram_trigger_node_list` or `schedule_trigger_node_list` (a position-only change counts), and `create` / `update` / `partial_update` on `/api/{webhook,telegram,schedule}-trigger-nodes/` plus `register-webhook` on Telegram trigger nodes | `flows:use`, in addition to the endpoint's own `flows` permission |
-| Update a webhook trigger (`PUT` / `PATCH /api/webhook-triggers/{id}/`) that a live webhook or Telegram trigger node is attached to — its auth, path or tunnel decides whether those nodes receive deliveries | `flows:use`, in addition to `webhooks:update`; a trigger with no attached node needs `webhooks:update` only, and creating or deleting a trigger needs no `flows:use` |
-| `GET /api/webhook-triggers/{id}/flows/` — which flows hold a live webhook or Telegram trigger node on the trigger, so the UI can warn before an edit that would need `flows:use`. Returns `{"flow_count": <int>, "flows": [{"id", "name"}]}`: every such flow counted once, at most 50 listed by name | `webhooks:read`. Without `flows:read`, `flows` is empty and `flow_count` is still the total |
+| Create or edit a webhook, Telegram or schedule trigger node — `POST /api/graphs/{id}/save/` with a non-empty `webhook_trigger_node_list`, `telegram_trigger_node_list` or `schedule_trigger_node_list` (a position-only change counts), and `create` / `update` / `partial_update` on `/api/{webhook,telegram,schedule}-trigger-nodes/` plus `register-webhook` on Telegram trigger nodes | Run (`use`) on the node's flow, in addition to Edit on it; moving a node to another flow needs both on that flow too |
+| Update a webhook trigger (`PUT` / `PATCH /api/webhook-triggers/{id}/`) that a live webhook or Telegram trigger node is attached to — its auth, path or tunnel decides whether those nodes receive deliveries | Run on every flow holding such a node, all or nothing, in addition to `webhooks:update`; a trigger with no attached node needs `webhooks:update` only, and creating or deleting a trigger needs no Run |
+| `GET /api/webhook-triggers/{id}/flows/` — which flows hold a live webhook or Telegram trigger node on the trigger, so the UI can warn before an edit that would need Run on them. Returns `{"flow_count": <int>, "flows": [{"id", "name"}]}`: every such flow counted once, at most 50 listed by name | `webhooks:read`. Every listed flow shows its name; `id` is `null` for a flow the caller cannot view |
 
-Deleting a trigger node, and saving a flow without touching a trigger node, do not
-need `use`. A trigger node starts runs by itself, which is why writing one is gated
-like running the flow. Trigger-node writes refused for a missing `use` answer:
+Deleting a trigger node, and saving a flow without touching a trigger node, need
+only Edit on the flow. A trigger node starts runs by itself, which is why writing one
+is gated like running the flow. Trigger-node writes refused for a missing Run answer
+with the per-item refusal body, under their own code:
 
 ```json
 {
   "status_code": 403,
   "code": "trigger_nodes_require_use_permission",
-  "message": "Trigger nodes (webhook, Telegram, schedule) start flow runs, so creating or editing them requires the Use permission on flows."
+  "message": "Trigger nodes (webhook, Telegram, schedule) start flow runs, so creating or editing them requires the Run permission on their flows. You can't run the flow \"Support bot\": your role does not have Run on it.",
+  "denied_entities": [{"entity_type": "flow", "id": 7, "name": "Support bot", "action": "use"}],
+  "hidden_denied_count": 0
 }
 ```
 
-and write nothing. Run-session, test-run, stop and run-python-code refusals use the
-standard `permission_denied` 403.
+and write nothing. Flows the caller cannot view are not named, only counted in
+`hidden_denied_count` (a webhook trigger used by such a flow). Run-session, test-run,
+stop and run-python-code refusals use the standard `permission_denied` 403.
 
-Copying, importing or restoring a flow that holds a trigger node also needs
-`flows:use`, because the recreated trigger nodes are live at once:
+Copying, importing or restoring a flow that holds a trigger node also needs Run,
+because the recreated trigger nodes are live at once. Trigger nodes that land in a
+flow that exists ask Run on that flow; a flow the operation creates has no actions of
+its own yet, so it asks Run in the role's Default Actions for flows:
 
-| What | Refused without `flows:use` when |
+| What | Refused when the source has a trigger node and the caller lacks |
 |---|---|
-| `POST /api/graphs/{id}/copy/` | the source flow has a trigger node |
-| `POST /api/graphs/import/` (including `replace_existing`) | any flow in the file, subflows included, has a trigger node |
-| `POST /api/graphs/{id}/partial-import/` | the imported nodes include a trigger node (the target flow's own trigger nodes don't count) |
-| `POST /api/graph-versions/{id}/create-graph/` | the version's snapshot has a trigger node |
-| `POST /api/graph-versions/{id}/restore/` | the version's snapshot has a trigger node |
+| `POST /api/graphs/{id}/copy/` | Run in the Default Actions for flows |
+| `POST /api/graphs/import/` | for each flow of the file (subflows included) that holds a trigger node: Run on the flow it replaces (`replace_existing`), else Run in the Default Actions |
+| `POST /api/graphs/{id}/partial-import/` | Run on the target flow (the target flow's own trigger nodes don't count) |
+| `POST /api/graph-versions/{id}/create-graph/` | Run in the Default Actions for flows |
+| `POST /api/graph-versions/{id}/restore/` | Run on the version's flow |
+| `POST /api/graphs/{id}/restore/` (recycle bin) | Run on the binned flow |
 
 Each of these answers, and writes nothing:
 
@@ -1112,7 +1119,7 @@ Each of these answers, and writes nothing:
 {
   "status_code": 403,
   "code": "flow_with_trigger_nodes_requires_use_permission",
-  "message": "This flow contains trigger nodes (webhook, Telegram, schedule). Copying, importing or restoring it requires the Use permission on flows."
+  "message": "This flow contains trigger nodes (webhook, Telegram, schedule). Copying, importing or restoring it requires the Run permission on flows."
 }
 ```
 

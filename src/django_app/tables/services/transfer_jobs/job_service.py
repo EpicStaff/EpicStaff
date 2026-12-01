@@ -133,7 +133,13 @@ class TransferJobService:
             FlowWithTriggerNodesRequiresUsePermissionError: See `check_job_archive`.
             TooManyTransferJobsError: `user` or `org_id` is at its unfinished-job limit.
         """
-        check_job_archive(archive_path, main_entity=entity_type, user=user, org_id=org_id)
+        check_job_archive(
+            archive_path,
+            main_entity=entity_type,
+            user=user,
+            org_id=org_id,
+            replace_existing=settings is not None and settings.replace_existing,
+        )
 
         store = store if store is not None else TransferArchiveStore()
         job_id = uuid.uuid4()

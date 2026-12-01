@@ -69,10 +69,15 @@ class ImportService:
         denied_resources = set()
         assert_no_top_level_node_lists(export_data)
         export_data = prepare_import_data(export_data)
-        # A trigger node in the file is live once created, so the whole import needs
-        # flows:USE; refused here, before the transaction opens, so nothing is written.
-        if effective_permissions is not None and TriggerNodeInspector.has_any_in_export(
-            export_data
+        # A trigger node in the file is live once created. Without replacing, every flow
+        # of the file is a new one, which asks Run in the Default Actions: refused here,
+        # before the transaction opens. A replacing import is decided flow by flow by
+        # `GraphStrategy` (Run on a replaced flow, the Default Actions for a new one),
+        # inside the transaction, so a refusal still writes nothing.
+        if (
+            effective_permissions is not None
+            and not settings.replace_existing
+            and TriggerNodeInspector.has_any_in_export(export_data)
         ):
             trigger_node_access.assert_may_recreate(effective_permissions)
         # A flow crew would refuse to run is refused here, before anything is written.

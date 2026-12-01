@@ -102,13 +102,14 @@ class PartialImportService:
         # The file is mapped only onto items the importer may view; the pasted nodes are
         # checked again when the flow is saved, the persisted dependencies here.
         id_mapper = IDMapper._for_importer(_entity_permissions_of(effective_permissions, org_id))
-        # A trigger node among the imported nodes is live once saved, so the import
-        # needs flows:USE; refused here, before the transaction opens, so nothing is
-        # written. Only the collected node entries are imported, so only they count.
+        # A trigger node among the imported nodes is live once saved into `graph`, so
+        # the import needs Run on it; refused here, before the transaction opens, so
+        # nothing is written. Only the collected node entries are imported, so only
+        # they count.
         if effective_permissions is not None and TriggerNodeInspector.has_any_in_node_entries(
             nodes_data
         ):
-            trigger_node_access.assert_may_recreate(effective_permissions)
+            trigger_node_access._assert_may_recreate_into(id_mapper._entity_permissions, graph)
 
         # Venvs are created in the sandbox service, which the transaction does not
         # cover; a rollback has to undo them by hand.

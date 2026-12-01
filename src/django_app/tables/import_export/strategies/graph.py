@@ -53,6 +53,7 @@ from tables.services.storage_grants.actor import grant_actor_for
 from tables.services.storage_grants.capping import cap_grant_data
 from tables.services.storage_grants.slots import FILE_NODE_MODELS
 from tables.services.storage_grants.write_checks import assert_can_write_file_node
+from tables.services.trigger_nodes import TriggerNodeInspector, trigger_node_access
 
 # Every reverse relation on Graph that holds its content (nodes, notes, edges).
 GRAPH_CHILD_RELATIONS = (*NODE_RELATIONS.values(), "edge_list")
@@ -248,13 +249,22 @@ class GraphStrategy(EntityImportExportStrategy):
                     imported_uuid,
                 )
             elif holder_is_active:
-                self._assert_may_replace(id_mapper, uuid_holder)
+                self._assert_may_replace(id_mapper, uuid_holder, data)
                 replaced_graph = uuid_holder
             else:
                 if uuid_holder:
                     # A soft-deleted flow of this org hands its uuid over to the import.
                     Graph.all_objects.filter(pk=uuid_holder.pk).update(uuid=uuid.uuid4())
                 import_data["uuid"] = imported_uuid
+
+        if (
+            replaced_graph is None
+            and id_mapper._entity_permissions is not None
+            and TriggerNodeInspector.has_any_in_flow_entry(data)
+        ):
+            # A new flow has no actions of its own yet: the Default Actions decide. A
+            # replaced flow was asked Run on itself by `_assert_may_replace`.
+            trigger_node_access.assert_user_may_recreate(kwargs.get("user"), org_id)
 
         if "name" in import_data:
             other_flows = Graph.objects.filter(org_id=org_id)
@@ -341,20 +351,24 @@ class GraphStrategy(EntityImportExportStrategy):
         )
 
     @staticmethod
-    def _assert_may_replace(id_mapper: IDMapper, graph: Graph) -> None:
+    def _assert_may_replace(id_mapper: IDMapper, graph: Graph, flow_entry: dict) -> None:
         """Require Edit on a flow the import writes over, which the importer can view.
 
-        A trusted internal import checks nothing.
+        Also Run on it when `flow_entry` holds trigger nodes: they land in this very
+        flow. A trusted internal import checks nothing.
 
         Raises:
             EntityPermissionDeniedError: The importer lacks Edit on `graph`, named; the
                 import's transaction rolls back, so nothing of the file is stored.
+            FlowWithTriggerNodesRequiresUsePermissionError: The entry holds trigger
+                nodes and the importer lacks Run on `graph`; rolled back the same way.
         """
-        if id_mapper._entity_permissions is None:
+        resolver = id_mapper._entity_permissions
+        if resolver is None:
             return
-        id_mapper._entity_permissions.assert_can(
-            kind_for("flow"), [graph.pk], Permission.UPDATE, not_found=NotFound()
-        )
+        resolver.assert_can(kind_for("flow"), [graph.pk], Permission.UPDATE, not_found=NotFound())
+        if TriggerNodeInspector.has_any_in_flow_entry(flow_entry):
+            trigger_node_access._assert_may_recreate_into(resolver, graph)
 
     def _prepare_in_place_replace(self, graph: Graph) -> list[tuple[int | None, int | None]]:
         """Back up a flow an import replaces, then empty it for the imported content.

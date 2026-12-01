@@ -5,8 +5,9 @@ trigger node viewsets require Run (USE) on the node's flow on top of Edit. Delet
 trigger node, and saving a flow without touching one, keep working without Run.
 Another org's flow or node, and a missing id, are a 404 for every caller, before
 any Run 403. Editing a webhook trigger needs Run on every flow using it; copying a
-flow with trigger nodes needs Run in the Default Actions for flows; restoring one
-from the recycle bin needs Run on it.
+flow with trigger nodes needs Run in the Default Actions for flows; bringing trigger
+nodes back into a flow that exists (recycle-bin restore, version restore, replacing
+or partial import) needs Run on that flow.
 """
 
 from types import SimpleNamespace
@@ -17,6 +18,14 @@ from rest_framework import status
 
 from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
+from tables.graph_versioning.services import GraphVersioningService
+from tables.import_export.enums import EntityType
+from tables.import_export.registry import entity_registry
+from tables.import_export.services.export_service import ExportService
+from tables.import_export.services.partial_export_service import (
+    GraphPartialExportService,
+    NodeRef,
+)
 from tables.models import Graph, PythonCode, WebhookTrigger
 from tables.models.graph_models import (
     PythonNode,
@@ -28,6 +37,7 @@ from tables.services.telegram_trigger_service import TelegramTriggerService
 from tables.services.webhook_trigger_service import WebhookTriggerService
 from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.entity_permission_fixtures import client_of, give_rule, make_role
+from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 TRIGGER_CODE = "trigger_nodes_require_use_permission"
@@ -706,6 +716,109 @@ def test_restore_from_bin_of_a_flow_with_triggers_needs_run_on_it(
     assert Graph.objects.filter(pk=flow.pk).exists() == (expected_status == 200)
     if expected_status == 403:
         assert response.data["code"] == RECREATE_CODE
+
+
+@pytest.mark.django_db
+def test_moving_a_trigger_node_to_a_flow_without_run_is_403(support_client, flows):
+    node = _schedule_node(flows.runnable)
+
+    response = support_client.patch(
+        reverse("scheduletriggernode-detail", args=[node.id]),
+        {"graph": flows.editable.id},
+        format="json",
+    )
+
+    _assert_trigger_denied(response)
+    assert response.json()["denied_entities"] == _denied_run_on(flows.editable)
+    node.refresh_from_db()
+    assert node.graph_id == flows.runnable.id
+
+
+# Each request brings the schedule trigger node of `flow` back into `flow` itself.
+
+
+def _restore_version_into(client, flow):
+    version = GraphVersioningService().save_version(graph=flow, name="v1")
+    flow.refresh_from_db()
+    return client.post(
+        reverse("graph-versions-restore", args=[version.id]),
+        {"save_version": flow.save_version},
+        format="json",
+    )
+
+
+def _import_replacing(client, flow):
+    export_data = (
+        ExportService(entity_registry)
+        .export_entities(
+            EntityType.GRAPH, [flow.id], org_id=flow.org_id, policy=UNRESTRICTED_EXPORT_POLICY
+        )
+        .data
+    )
+    return client.post(
+        reverse("graphs-import-entity"),
+        {
+            "file": data_to_json_file(data=export_data, filename="flow.json"),
+            "preserve_uuids": True,
+            "replace_existing": True,
+        },
+        format="multipart",
+    )
+
+
+def _partial_import_into(client, flow):
+    export_data = (
+        GraphPartialExportService(entity_registry)
+        .export(
+            [
+                NodeRef(
+                    entity_type=EntityType.SCHEDULE_TRIGGER_NODE,
+                    node_id=flow.schedule_trigger_node_list.get().id,
+                )
+            ],
+            org_id=flow.org_id,
+            policy=UNRESTRICTED_EXPORT_POLICY,
+        )
+        .data
+    )
+    return client.post(
+        reverse("graphs-partial-import", args=[flow.id]),
+        {"file": data_to_json_file(data=export_data, filename="nodes.json")},
+        format="multipart",
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "send",
+    [
+        pytest.param(_restore_version_into, id="version-restore"),
+        pytest.param(_import_replacing, id="replacing-import"),
+        pytest.param(_partial_import_into, id="partial-import"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("default_actions", "rule_on_flow", "expected_status"),
+    [
+        pytest.param(CREATE | READ | UPDATE | USE, READ | UPDATE, 403, id="run-by-default-only"),
+        pytest.param(CREATE | READ | UPDATE, READ | UPDATE | USE, 200, id="run-on-the-flow-only"),
+    ],
+)
+def test_trigger_nodes_brought_into_an_existing_flow_need_run_on_it(
+    django_user_model, acme, send, default_actions, rule_on_flow, expected_status
+):
+    flow = Graph.objects.create(name="Refund bot", org=acme)
+    _schedule_node(flow)
+    role = make_role(acme, "Importer", **{FLOWS: int(default_actions)})
+    give_rule(role, flow, rule_on_flow)
+
+    response = send(_member_client(django_user_model, acme, role), flow)
+
+    assert response.status_code == expected_status, response.content
+    if expected_status == 403:
+        assert response.data["code"] == RECREATE_CODE
+        assert list(Graph.objects.filter(org=acme)) == [flow]
+        assert ScheduleTriggerNode.objects.filter(graph=flow).count() == 1
 
 
 @pytest.mark.django_db

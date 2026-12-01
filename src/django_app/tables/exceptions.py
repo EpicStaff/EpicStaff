@@ -87,16 +87,19 @@ class TriggerNodesRequireUsePermissionError(EntityPermissionDeniedError):
 
 
 class FlowWithTriggerNodesRequiresUsePermissionError(CustomAPIExeption):
-    """Raised when a caller without USE on flows would copy, import or restore trigger nodes.
+    """Raised when a caller without Run would copy, import or restore trigger nodes.
 
-    Distinct from TriggerNodesRequireUsePermissionError (editing one trigger node) so a
-    client can tell a refused copy/import/restore from a refused edit.
+    Into a flow that exists (version restore, replacing or partial import, recycle-bin
+    restore of the flow) Run on that flow decides; for a new flow (copy, import,
+    flow from a version) Run in the Default Actions for flows. Distinct from
+    TriggerNodesRequireUsePermissionError (editing one trigger node) so a client can
+    tell a refused copy/import/restore from a refused edit.
     """
 
     status_code = 403
     default_detail = (
         "This flow contains trigger nodes (webhook, Telegram, schedule). Copying, "
-        "importing or restoring it requires the Use permission on flows."
+        "importing or restoring it requires the Run permission on flows."
     )
     default_code = "flow_with_trigger_nodes_requires_use_permission"
 

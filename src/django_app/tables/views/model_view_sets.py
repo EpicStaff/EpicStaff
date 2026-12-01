@@ -1247,7 +1247,11 @@ class GraphVersionViewSet(
         expected_save_version = input_serializer.validated_data["save_version"]
 
         version = self.get_object()
-        self._check_trigger_nodes_may_be_recreated(request, version)
+        # The trigger nodes land in this very flow, so Run on it decides.
+        if self._snapshot_holds_trigger_nodes(version):
+            trigger_node_access._assert_may_recreate_into(
+                EntityPermissionResolver.for_request(request), version.graph
+            )
         backup = request.query_params.get("backup", "").lower() == "true"
         # The restore writes the version's flow name back onto this same instance.
         previous_flow_name = version.graph.name
@@ -1285,7 +1289,9 @@ class GraphVersionViewSet(
     @action(detail=True, methods=["post"], url_path="create-graph")
     def create_graph(self, request, *args, **kwargs):
         version = self.get_object()
-        self._check_trigger_nodes_may_be_recreated(request, version)
+        # A new flow has no actions of its own yet: the Default Actions decide.
+        if self._snapshot_holds_trigger_nodes(version):
+            trigger_node_access.assert_user_may_recreate(request.user, version.graph.org_id)
         result = GraphVersioningService().create_graph_from_version(version, user=request.user)
         record_user_action(
             action=UserAction.CREATED,
@@ -1295,11 +1301,10 @@ class GraphVersionViewSet(
         return Response(result, status=status.HTTP_201_CREATED)
 
     @staticmethod
-    def _check_trigger_nodes_may_be_recreated(request, version: GraphVersion) -> None:
+    def _snapshot_holds_trigger_nodes(version: GraphVersion) -> bool:
         # The stored snapshot, before any conversion: trigger node types and the
         # `nodes` layout are the same in every snapshot version.
-        if TriggerNodeInspector.has_any_in_flow_entry(version.snapshot or {}):
-            trigger_node_access.assert_user_may_recreate(request.user, version.graph.org_id)
+        return TriggerNodeInspector.has_any_in_flow_entry(version.snapshot or {})
 
     @action(detail=True, methods=["get"], url_path="preview")
     def preview(self, request, *args, **kwargs):
