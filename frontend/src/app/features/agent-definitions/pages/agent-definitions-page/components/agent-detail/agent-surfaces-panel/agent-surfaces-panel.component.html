@@ -56,8 +56,8 @@
                                 appTooltipWhenCollapsed
                                 collapseOnOverflowTarget=".surface-category__btn-label"
                                 collapseOnOverflowClass="surface-category__btn--icon-only"
-                                aria-label="View Summary"
-                                matTooltip="View Summary"
+                                aria-label="View summary"
+                                matTooltip="View summary"
                                 [disabled]="!canViewSummary(category.id)"
                                 (click)="onViewSummary(category.id)"
                             >
@@ -65,7 +65,7 @@
                                     icon="sum"
                                     size="10px"
                                 />
-                                <span class="surface-category__btn-label">View Summary</span>
+                                <span class="surface-category__btn-label">View summary</span>
                             </button>
                         }
                         <app-select-dropdown
@@ -85,9 +85,9 @@
                                 type="button"
                                 appSelectDropdownTrigger
                                 class="surface-category__btn"
-                                aria-label="Add From Shared"
+                                aria-label="Add from shared"
                                 aria-haspopup="listbox"
-                                matTooltip="Add From Shared"
+                                matTooltip="Add from shared"
                                 [attr.aria-expanded]="sharedDropdown.isOpen()"
                                 [appCollapseOnOverflow]="true"
                                 appTooltipWhenCollapsed
@@ -98,7 +98,7 @@
                                     icon="add-from-shared"
                                     size="10px"
                                 />
-                                <span class="surface-category__btn-label">Add From Shared</span>
+                                <span class="surface-category__btn-label">Add from shared</span>
                             </button>
                         </app-select-dropdown>
 
@@ -110,15 +110,15 @@
                             appTooltipWhenCollapsed
                             collapseOnOverflowTarget=".surface-category__btn-label"
                             collapseOnOverflowClass="surface-category__btn--icon-only"
-                            aria-label="Create Surface"
-                            matTooltip="Create Surface"
+                            aria-label="Create surface"
+                            matTooltip="Create surface"
                             (click)="startCreateSurface(category.id)"
                         >
                             <app-svg-icon
                                 icon="create-surface"
                                 size="10px"
                             />
-                            <span class="surface-category__btn-label">Create Surface</span>
+                            <span class="surface-category__btn-label">Create surface</span>
                         </button>
                     </div>
                 </div>

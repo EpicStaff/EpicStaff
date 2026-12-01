@@ -33,7 +33,7 @@ import { GraphMessage, MessageType, PythonMessageData } from '../../../../models
                         class="message-toggle"
                         [attr.aria-expanded]="isMessageExpanded"
                     >
-                        Python Code Execution
+                        Python code run
                     </button>
                 </h3>
             </div>
@@ -203,7 +203,7 @@ import { GraphMessage, MessageType, PythonMessageData } from '../../../../models
                                 [icon]="isRawDataExpanded ? 'caret-down-filled' : 'caret-right-filled'"
                                 size="1.1rem"
                             />
-                            Raw Execution Data
+                            Raw Session Data
                         </button>
                         <div
                             class="collapsible-content grid-collapsible"

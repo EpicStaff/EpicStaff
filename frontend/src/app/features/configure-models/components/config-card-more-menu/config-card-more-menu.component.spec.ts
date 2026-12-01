@@ -37,7 +37,7 @@ function pressKey(target: HTMLElement, key: string, keyCode: number): KeyboardEv
 }
 
 describe('ConfigCardMoreMenuComponent', () => {
-    it('opens on click with the trigger marked active and focus on "View Details"', () => {
+    it('opens on click with the trigger marked active and focus on "View details"', () => {
         const { fixture, overlay } = render();
         const trigger = moreButton(fixture.nativeElement);
 
@@ -49,11 +49,11 @@ describe('ConfigCardMoreMenuComponent', () => {
         expect(trigger.getAttribute('aria-expanded')).toBe('true');
         expect(overlay.querySelector('[role="menu"]')).not.toBeNull();
         expect(overlay.querySelectorAll('[role="menuitem"]')).toHaveLength(1);
-        expect(viewDetailsItem(overlay)?.textContent?.trim()).toBe('View Details');
+        expect(viewDetailsItem(overlay)?.textContent?.trim()).toBe('View details');
         expect(document.activeElement).toBe(viewDetailsItem(overlay));
     });
 
-    it('emits viewDetailsClick with its trigger, and closes the menu, when "View Details" is chosen', () => {
+    it('emits viewDetailsClick with its trigger, and closes the menu, when "View details" is chosen', () => {
         const { fixture, overlay, emitted } = render();
         const trigger = moreButton(fixture.nativeElement);
 
@@ -93,7 +93,7 @@ describe('ConfigCardMoreMenuComponent', () => {
         expect(viewDetailsItem(overlay)).toBeNull();
     });
 
-    it('can be opened and "View Details" chosen with the keyboard alone', () => {
+    it('can be opened and "View details" chosen with the keyboard alone', () => {
         const { fixture, overlay, emitted } = render();
         const trigger = moreButton(fixture.nativeElement);
         trigger.focus();

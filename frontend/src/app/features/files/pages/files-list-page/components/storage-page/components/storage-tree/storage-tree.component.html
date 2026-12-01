@@ -274,7 +274,7 @@
             [disabled]="selectedPaths().size === 0"
             (click)="onMoreMenuAction('download-selected')"
         >
-            Download Selected
+            Download selected
         </button>
         <button
             *appHasPermission="[ResourceCode.Files, ActionCode.Export]"
@@ -283,7 +283,7 @@
             class="storage-tree__context-menu-item"
             (click)="onMoreMenuAction('download-all')"
         >
-            Download All
+            Download all
         </button>
         <div class="storage-tree__context-menu-divider"></div>
         <button

@@ -214,7 +214,7 @@ describe('buildBulkDeletePreview', () => {
 
         const preview = buildBulkDeletePreview(group(items), res);
 
-        expect(preview.deletable[0].usage[0].label).toBe('knowledge source');
+        expect(preview.deletable[0].usage[0].label).toBe('knowledge collection');
     });
 
     it('maps known resource types to a plural label when the bucket count is more than 1', () => {
@@ -230,7 +230,7 @@ describe('buildBulkDeletePreview', () => {
 
         const preview = buildBulkDeletePreview(group(items), res);
 
-        expect(preview.deletable[0].usage[0].label).toBe('knowledge sources');
+        expect(preview.deletable[0].usage[0].label).toBe('knowledge collections');
     });
 
     it('falls back to the resource_type with underscores replaced by spaces for an unknown type', () => {

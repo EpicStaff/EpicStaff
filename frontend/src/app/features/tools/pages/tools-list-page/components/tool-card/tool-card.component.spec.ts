@@ -75,10 +75,10 @@ function menuLabels(overlay: HTMLElement): string[] {
 }
 
 function viewDetailsItem(overlay: HTMLElement): HTMLButtonElement | undefined {
-    return menuItems(overlay).find((item) => item.textContent?.trim() === 'View Details');
+    return menuItems(overlay).find((item) => item.textContent?.trim() === 'View details');
 }
 
-describe('ToolCardComponent "View Details" menu item', () => {
+describe('ToolCardComponent "View details" menu item', () => {
     it('emits view_details for a custom tool with the menu trigger, and closes the menu', () => {
         const { fixture, overlay, emitted } = render(CUSTOM_TOOL);
         openMenu(fixture);
@@ -104,14 +104,14 @@ describe('ToolCardComponent "View Details" menu item', () => {
         const { fixture, overlay } = render(CUSTOM_TOOL);
         openMenu(fixture);
 
-        expect(menuLabels(overlay).slice(-2)).toEqual(['View Details', 'Delete']);
+        expect(menuLabels(overlay).slice(-2)).toEqual(['View details', 'Delete']);
     });
 
     it('is offered to a user who can only read tools', () => {
         const { fixture, overlay } = render(CUSTOM_TOOL, false);
         openMenu(fixture);
 
-        expect(menuLabels(overlay)).toEqual(['Show Used Places', 'View Details']);
+        expect(menuLabels(overlay)).toEqual(['Show used places', 'View details']);
     });
 
     it('is hidden for a built-in tool, which has no author', () => {

@@ -1361,7 +1361,7 @@ describe('ChatBindingsDialogComponent', () => {
 
     it('titles the dialog by mode and offers Rotate key only for an existing binding', () => {
         open(null);
-        expect(text('.bindings-dialog__title')).toEqual(['New desk']);
+        expect(text('.bindings-dialog__title')).toEqual(['Create desk']);
         expect(text('.bindings-dialog__actions app-button')).not.toContain('Rotate key');
 
         open(binding({}));

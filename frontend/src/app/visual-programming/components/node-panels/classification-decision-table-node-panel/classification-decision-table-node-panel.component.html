@@ -22,7 +22,7 @@
         matTooltip="View this table as a read-only flowchart"
         matTooltipPosition="below"
         (click)="openDecisionTree()"
-        >Decision Tree</app-button
+        >Decision tree</app-button
     >
 </ng-template>
 
@@ -263,7 +263,7 @@
                                 <app-execution-timeout-field
                                     [field]="preExecutionTimeout"
                                     [readonly]="isPreReadOnly()"
-                                    label="Pre-computation execution timeout"
+                                    label="Pre-computation code timeout"
                                 />
                             </app-diff-field-mark>
                             <app-diff-field-mark
@@ -368,7 +368,7 @@
                                 <app-execution-timeout-field
                                     [field]="postExecutionTimeout"
                                     [readonly]="isPostReadOnly()"
-                                    label="Post-computation execution timeout"
+                                    label="Post-computation code timeout"
                                 />
                             </app-diff-field-mark>
                             <app-diff-field-mark

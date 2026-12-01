@@ -53,7 +53,7 @@ export class VoiceModelConfigDialogComponent {
 
     isEditMode = computed(() => !!this.data?.configId);
     title = computed(() => (this.isEditMode() ? 'Edit Voice Configuration' : 'Add Voice Configuration'));
-    saveLabel = computed(() => (this.isEditMode() ? 'Save Changes' : 'Add Voice Model'));
+    saveLabel = computed(() => (this.isEditMode() ? 'Save changes' : 'Create voice model configuration'));
 
     /** Secret ids picked in this form: a picked secret in the recycle bin keeps its option. */
     private readonly pickedSecretIds = signal<number[]>([]);

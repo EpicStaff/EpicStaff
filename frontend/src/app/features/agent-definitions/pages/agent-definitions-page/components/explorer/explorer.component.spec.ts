@@ -70,7 +70,7 @@ describe('ExplorerComponent row menu', () => {
             items: [
                 {
                     id: 'view-details',
-                    label: 'View Details',
+                    label: 'View details',
                     resource: ResourceCode.Agents,
                     action: ActionCode.Read,
                 },
@@ -79,10 +79,10 @@ describe('ExplorerComponent row menu', () => {
             trigger,
         });
         fixture.detectChanges();
-        menuItem(host, 'View Details')!.click();
+        menuItem(host, 'View details')!.click();
         fixture.detectChanges();
 
         expect(actions).toEqual([{ node: AGENT_NODE, action: 'view-details', trigger }]);
-        expect(menuItem(host, 'View Details')).toBeNull();
+        expect(menuItem(host, 'View details')).toBeNull();
     });
 });

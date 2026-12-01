@@ -163,7 +163,7 @@ describe('ClassificationDecisionTableNodeComponent header', () => {
 });
 
 const SYSTEM_ONE_MESSAGE = 'A System One entry needs a config';
-const LLM_MESSAGE = 'LLM config is missing or was deleted';
+const LLM_MESSAGE = 'Model configuration is missing or was deleted';
 
 describe('ClassificationDecisionTableNodeComponent config warnings', () => {
     const systemOneConfigs = signal<{ id: number }[]>([]);

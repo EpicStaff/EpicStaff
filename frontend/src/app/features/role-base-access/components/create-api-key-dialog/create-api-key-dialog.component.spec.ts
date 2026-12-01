@@ -64,7 +64,7 @@ describe('CreateApiKeyDialogComponent', () => {
 
     function createButton(): HTMLButtonElement {
         const button = Array.from<HTMLElement>(fixture.nativeElement.querySelectorAll('app-button')).find(
-            (element) => element.textContent?.trim() === 'Create Key'
+            (element) => element.textContent?.trim() === 'Create API key'
         )!;
         return button.querySelector('button')!;
     }
@@ -116,7 +116,7 @@ describe('CreateApiKeyDialogComponent', () => {
         fixture.detectChanges();
 
         expect(toastError).toHaveBeenCalledWith('You are not a member of this organization.');
-        expect(fixture.nativeElement.querySelector('.title').textContent.trim()).toBe('Create API Key');
+        expect(fixture.nativeElement.querySelector('.title').textContent.trim()).toBe('Create API key');
         expect(nameInput()).not.toBeNull();
     });
 

@@ -558,8 +558,8 @@
                                 <span
                                     class="account-role text-body-small"
                                     appTooltipOnOverflow
-                                    [matTooltip]="membership.role.name"
-                                    >{{ membership.role.name }}</span
+                                    [matTooltip]="membership.role.name | roleDisplayName"
+                                    >{{ membership.role.name | roleDisplayName }}</span
                                 >
                             </span>
                         }
