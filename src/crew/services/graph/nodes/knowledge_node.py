@@ -17,26 +17,37 @@ from src.shared.public_error import (
     new_error_correlation_id,
 )
 
+# The node's output when `continue_on_search_error` skips a failed search. The agent reading
+# it learns the search ran and failed, so it can say what it does not know.
+_SEARCH_UNAVAILABLE_OUTPUT = (
+    "Knowledge search is temporarily unavailable, so no results were retrieved."
+)
+
 # 4xx answers that clear with time: 408 and 429, and 409, which knowledge_new sends for a
 # RAG that is not ready yet (not indexed, still processing, graph artifacts not built).
 # Any other 4xx, such as 404 for a deleted RAG, is the node's own configuration.
-_TRANSIENT_CLIENT_ERROR_STATUSES = frozenset({408, 409, 429})
+_TRANSIENT_CLIENT_ERROR_CAUSES = {
+    408: PublicErrorMessage.KNOWLEDGE_SERVICE_UNAVAILABLE,
+    409: PublicErrorMessage.KNOWLEDGE_BASE_NOT_READY,
+    429: PublicErrorMessage.KNOWLEDGE_SERVICE_UNAVAILABLE,
+}
 
 
-def _skippable_search_failure_log_level(error: Exception) -> str | None:
-    """Return the log level of a failure `continue_on_search_error` skips, or None if it
-    must still fail the run.
+def _skipped_search_failure(error: Exception) -> tuple[str, PublicErrorMessage] | None:
+    """Return the log level and the session cause of a failure `continue_on_search_error`
+    skips, or None if it must still fail the run.
 
-    A knowledge service that is down logs at ERROR so alerting sees it; a busy service or a
-    RAG that is not ready yet logs at WARNING.
+    A knowledge service that is down or failing logs at ERROR so alerting sees it; a busy
+    service or a RAG that is not ready yet logs at WARNING.
     """
     if isinstance(error, ClientConnectionError | TimeoutError):
-        return "ERROR"
+        return "ERROR", PublicErrorMessage.KNOWLEDGE_SERVICE_UNAVAILABLE
     if isinstance(error, ClientHTTPStatusError):
         if error.response.is_server_error:
-            return "ERROR"
-        if error.response.status_code in _TRANSIENT_CLIENT_ERROR_STATUSES:
-            return "WARNING"
+            return "ERROR", PublicErrorMessage.KNOWLEDGE_SERVICE_FAILED
+        cause = _TRANSIENT_CLIENT_ERROR_CAUSES.get(error.response.status_code)
+        if cause is not None:
+            return "WARNING", cause
     return None
 
 
@@ -158,16 +169,13 @@ class KnowledgeNode(BaseNode):
             # failing (5xx), busy (408, 429) or whose RAG is not ready yet (409). Any other
             # 4xx, a RuntimeError or a ValueError (the node's own RAG id or search config)
             # still fails the run.
-            log_level = (
-                _skippable_search_failure_log_level(error)
-                if self.continue_on_search_error
-                else None
-            )
-            if log_level is not None:
+            skipped = _skipped_search_failure(error) if self.continue_on_search_error else None
+            if skipped is not None:
+                log_level, cause = skipped
                 self._report_skipped_search(
-                    error, log_level, query, rag_search_config, writer, execution_order
+                    error, log_level, cause, query, rag_search_config, writer, execution_order
                 )
-                return ""
+                return _SEARCH_UNAVAILABLE_OUTPUT
             raise KnowledgeSearchError(
                 f"Knowledge node '{self.node_name}' search failed: {error}"
             ) from error
@@ -181,19 +189,21 @@ class KnowledgeNode(BaseNode):
         self,
         error: Exception,
         log_level: str,
+        cause: PublicErrorMessage,
         query: str,
         rag_search_config: dict[str, Any],
         writer: StreamWriter,
         execution_order: int,
     ) -> None:
-        """Log the failed search and show it on the session with a reference to the log line.
+        """Log the failed search and show its cause on the session with a reference to the
+        log line.
 
         The raw error stays in the log: it can carry the knowledge service's response body.
         """
         correlation_id = new_error_correlation_id()
         logger.opt(exception=error).log(
             log_level,
-            "Knowledge search failed, node continues with an empty output "
+            "Knowledge search failed, node continues without results "
             "(correlation_id={correlation_id}, session_id={session_id}, node_name={node_name})",
             correlation_id=correlation_id,
             session_id=self.session_id,
@@ -204,9 +214,7 @@ class KnowledgeNode(BaseNode):
             collection_id=self.collection_id,
             query=query,
             rag_search_config=rag_search_config,
-            error=build_public_error_message(
-                PublicErrorMessage.KNOWLEDGE_SEARCH_FAILED, correlation_id
-            ),
+            error=build_public_error_message(cause, correlation_id),
             writer=writer,
             session_id=self.session_id,
             node_name=self.node_name,

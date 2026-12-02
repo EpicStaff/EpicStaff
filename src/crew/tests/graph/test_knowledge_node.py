@@ -9,6 +9,7 @@ from foundation.transport.http import (
     ClientConflictError,
     ClientConnectionError,
     ClientNotFoundError,
+    ClientRateLimitError,
     ClientServerError,
     ClientTimeoutError,
 )
@@ -342,16 +343,35 @@ class FailingKnowledgeClient(FakeKnowledgeClient):
 
 
 @pytest.mark.parametrize(
-    "error",
+    ("error", "cause"),
     [
-        server_error(),
-        ClientConnectionError("unreachable"),
-        ClientTimeoutError(),
-        status_error(ClientConflictError, 409),
+        (
+            server_error(),
+            "the knowledge service could not run the search, "
+            "for example because the embedding model failed",
+        ),
+        (
+            ClientConnectionError("unreachable"),
+            "the knowledge service is unavailable, busy or did not answer in time",
+        ),
+        (
+            ClientTimeoutError(),
+            "the knowledge service is unavailable, busy or did not answer in time",
+        ),
+        (
+            status_error(ClientRateLimitError, 429),
+            "the knowledge service is unavailable, busy or did not answer in time",
+        ),
+        (
+            status_error(ClientConflictError, 409),
+            r"the knowledge base is not ready yet \(not indexed or still processing\)",
+        ),
     ],
-    ids=["server-error", "unreachable", "timeout", "rag-not-ready"],
+    ids=["server-error", "unreachable", "timeout", "busy", "rag-not-ready"],
 )
-def test_failed_search_with_continue_on_search_error_outputs_empty_text_and_reports_it(error):
+def test_failed_search_with_continue_on_search_error_outputs_a_note_and_reports_its_cause(
+    error, cause
+):
     node = make_node(
         make_service(FailingKnowledgeClient(error)), continue_on_search_error=True
     )
@@ -359,7 +379,7 @@ def test_failed_search_with_continue_on_search_error_outputs_empty_text_and_repo
 
     output = asyncio.run(node.execute(state={}, writer=writer, execution_order=3, input_={}))
 
-    assert output == ""
+    assert output == "Knowledge search is temporarily unavailable, so no results were retrieved."
     writer.assert_called_once()
     graph_message = writer.call_args[0][0]
     assert (graph_message.session_id, graph_message.name, graph_message.execution_order) == (
@@ -369,7 +389,9 @@ def test_failed_search_with_continue_on_search_error_outputs_empty_text_and_repo
     )
     message_data = dict(graph_message.message_data)
     error_text = message_data.pop("error")
-    assert re.fullmatch(r"Knowledge search failed \(reference: [0-9a-f]{12}\)", error_text)
+    assert re.fullmatch(
+        rf"Knowledge search failed: {cause} \(reference: [0-9a-f]{{12}}\)", error_text
+    )
     assert message_data == {
         "message_type": "extracted_chunks",
         "rag_type": "naive",

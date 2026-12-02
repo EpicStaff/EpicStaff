@@ -158,7 +158,7 @@ export class KnowledgeRetrieverNodePanelComponent extends BaseSidePanel<Knowledg
         return type == null ? `RAG #${String(id)}` : `${String(type)} (RAG #${String(id)})`;
     };
     protected readonly continueOnSearchErrorHelp =
-        'If the knowledge search fails (the knowledge service or the embedding model is unavailable, or the RAG is not ready), the node outputs an empty value and the flow goes on. The session shows the error. A missing query still stops the run.';
+        'If the knowledge search fails (the knowledge service or the embedding model is unavailable, or the RAG is not ready), the node outputs a note that the search is unavailable and the flow goes on. The session shows the error and its cause. A missing query still stops the run.';
 
     constructor() {
         super();
