@@ -142,6 +142,7 @@ const PANEL_MIN_WIDTH_PX = 280;
                                 [ngModel]="searchTerm()"
                                 [ngModelOptions]="{ standalone: true }"
                                 (ngModelChange)="searchTerm.set($event)"
+                                data-test="llm-model-selector-search-input"
                                 placeholder="Search models..."
                                 aria-label="Search models"
                                 (click)="$event.stopPropagation()"
@@ -187,6 +188,7 @@ const PANEL_MIN_WIDTH_PX = 280;
                                 </div>
                                 @for (config of group.configs; track config.id) {
                                     <app-llm-model-item
+                                        data-test="llm-model-selector-option"
                                         [config]="config"
                                         [isSelected]="selectedConfigId() === config.id"
                                         (selected)="selectConfig($event)"

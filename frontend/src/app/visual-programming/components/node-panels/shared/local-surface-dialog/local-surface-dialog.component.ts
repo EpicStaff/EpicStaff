@@ -52,7 +52,7 @@ export class LocalSurfaceDialogComponent {
         }
 
         card.flushPendingKnowledge();
-        if (card.knowledgeInvalid()) return;
+        if (card.knowledgeInvalid() || card.refuseIfConnectionsIncomplete()) return;
 
         const payload = card.buildCreateRequest('');
         const result: InlineSurface = {

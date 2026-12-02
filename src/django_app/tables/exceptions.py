@@ -97,6 +97,21 @@ class FlowWithTriggerNodesRequiresUsePermissionError(CustomAPIExeption):
     default_code = "flow_with_trigger_nodes_requires_use_permission"
 
 
+class BuiltInToolCopyRequiresVenvCreateError(CustomAPIExeption):
+    """Raised when a caller who may not create venvs would copy a built-in tool with libraries.
+
+    The copy is a custom tool, so it no longer runs in the built-in tools' venv: copying
+    creates a venv with the tool's libraries in the caller's organization.
+    """
+
+    status_code = 403
+    default_detail = (
+        "Copying this built-in tool creates a venv for its libraries, which requires the "
+        "Create permission on venvs."
+    )
+    default_code = "built_in_tool_copy_requires_venv_create_permission"
+
+
 class CodeWithSecretsRequiresSecretsUsePermissionError(CustomAPIExeption):
     """Raised when a caller without USE on secrets would copy or restore code that reads secrets.
 
@@ -1314,3 +1329,24 @@ class ImportArchiveRejectedError(CustomAPIExeption):
         super().__init__(detail=message)
         # The error envelope reads the code from default_code.
         self.default_code = code
+
+
+class ToolUpdateBreaksConnectionsError(CustomAPIExeption):
+    """A tool update would leave some of its surface connections unable to run.
+
+    409: the update is valid, but it makes a setting required that those connections
+    don't set. The response lists them under `broken_connections`; sending the update
+    again with `?confirm_broken_connections=true` saves it anyway.
+    """
+
+    status_code = 409
+    default_code = "tool_update_breaks_connections"
+    default_detail = (
+        "This change makes a setting required that some agents' connections of this tool "
+        "don't set, so they would fail to run. Set it in those connections, or confirm "
+        "to save anyway."
+    )
+
+    def __init__(self, broken_connections: list[dict]):
+        super().__init__()
+        self.extra_response_data = {"broken_connections": broken_connections}

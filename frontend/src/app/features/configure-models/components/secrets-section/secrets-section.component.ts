@@ -24,6 +24,7 @@ import {
     ButtonComponent,
     ConfirmationDialogService,
     DeleteButtonComponent,
+    EditButtonComponent,
     FetchErrorStateComponent,
     LoadingSpinnerComponent,
     SearchComponent,
@@ -48,7 +49,7 @@ import { LoadingState } from '../../../../core/enums/loading-state.enum';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
 import { RecycleBinSettingsService } from '../../../../services/recycle-bin';
-import { AddSecretDialogComponent } from '../add-secret-dialog/add-secret-dialog.component';
+import { AddSecretDialogComponent, AddSecretDialogData } from '../add-secret-dialog/add-secret-dialog.component';
 import { SecretUsageDialogComponent } from '../secret-usage-dialog/secret-usage-dialog.component';
 
 type UsedByFilter = 'unused' | null;
@@ -84,6 +85,7 @@ const KEPT_LINKS_NOTE =
         AppTableCellDirective,
         AppSvgIconComponent,
         DeleteButtonComponent,
+        EditButtonComponent,
         SelectComponent,
         LoadingSpinnerComponent,
         MatTooltip,
@@ -112,6 +114,9 @@ export class SecretsSectionComponent implements OnInit {
     public readonly canReadSecrets = computed(() => this.permissionsService.can(ResourceCode.Secrets, ActionCode.Read));
     public readonly canDeleteSecrets = computed(() =>
         this.permissionsService.can(ResourceCode.Secrets, ActionCode.Delete)
+    );
+    protected readonly canChangeSecretValues = computed(() =>
+        this.permissionsService.can(ResourceCode.Secrets, ActionCode.Update)
     );
 
     public readonly searchTerm = linkedSignal(() => this.search() ?? '');
@@ -171,7 +176,7 @@ export class SecretsSectionComponent implements OnInit {
             headerBadgeCount: this.usedByFilter() !== null ? this.secrets().length : 0,
         },
         { key: 'updated', label: 'UPDATED', width: '128px' },
-        ...(this.canDeleteSecrets()
+        ...(this.canDeleteSecrets() || this.canChangeSecretValues()
             ? [{ key: 'actions', label: 'ACTIONS', width: '96px', align: 'end' as const }]
             : []),
     ]);
@@ -204,6 +209,11 @@ export class SecretsSectionComponent implements OnInit {
         this.dialog.open(AddSecretDialogComponent, {
             width: '480px',
         });
+    }
+
+    public onChangeSecretValue(row: TableRow): void {
+        const data: AddSecretDialogData = { secret: { id: row['id'] as number, name: row['name'] as string } };
+        this.dialog.open(AddSecretDialogComponent, { width: '480px', data });
     }
 
     public onSelectionChange(rows: TableRow[]): void {

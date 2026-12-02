@@ -164,6 +164,7 @@ const SNAPSHOT_NODE_ADAPTERS: SnapshotNodeAdapters = {
         search_method: node.search_method,
         rag_type: node.rag_type,
         rag_id: node.rag_id,
+        continue_on_search_error: node.continue_on_search_error ?? false,
         search_configs: toLiveSearchConfigs(node),
         content_hash: null,
         ...NOT_PERSISTED,

@@ -57,7 +57,14 @@ from helpers.timings import Timings
 
 # Shared resources for the feature tests (LLM configs, storage, RAG, agents). Session-scoped,
 # so every test file runs on its own and later flows reuse the same resources.
-pytest_plugins = ["fixtures.llm", "fixtures.knowledge", "fixtures.agents", "fixtures.orgs"]
+pytest_plugins = [
+    "fixtures.llm",
+    "fixtures.knowledge",
+    "fixtures.agents",
+    "fixtures.orgs",
+    "fixtures.ui",
+    "fixtures.webhooks",
+]
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:

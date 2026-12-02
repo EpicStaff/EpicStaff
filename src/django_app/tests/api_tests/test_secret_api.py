@@ -218,8 +218,8 @@ def test_created_row_stores_encryptedtext_not_the_posted_text(client_a):
 @pytest.mark.django_db
 @pytest.mark.parametrize("verb", ["patch", "put"])
 def test_update_verbs_are_not_exposed(client_a, org_a, verb):
-    """A Secret's name and value are immutable once created — rotating a
-    credential means creating a new Secret and repointing the configs at it.
+    """A Secret's name is immutable, and its value changes only through
+    PUT /api/secrets/{id}/value/, never through the resource itself.
 
     The rejection is 403 rather than 405 because HasOrgPermission runs in
     DRF's initial() before method dispatch: with no `update`/`partial_update`

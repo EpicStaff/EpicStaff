@@ -6,14 +6,15 @@ import { MatTooltip } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
 import { AuthorshipDetailsDialogService, ConfirmationDialogService } from '@shared/components';
 import { ResourceCode } from '@shared/models';
-import { EMPTY } from 'rxjs';
+import { EMPTY, of } from 'rxjs';
 
 import { PermissionsService } from '../../../../../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../../../../../services/notifications';
 import { StorageApiService } from '../../../../../../../files/services/storage-api.service';
 import { StorageDragService } from '../../../../../../../files/services/storage-drag.service';
 import { CollectionsStorageService } from '../../../../../../../knowledge-sources/services/collections-storage.service';
-import { Surface } from '../../../../../../models/surface.model';
+import { Surface, SurfacePythonTool } from '../../../../../../models/surface.model';
+import { SurfaceToolOption } from '../../../../../../models/surface-card.model';
 import { SurfaceCatalogsStore } from '../../../../../../services/surface-catalogs-store.service';
 import { SurfaceCardComponent } from './surface-card.component';
 import { SurfaceKnowledgeAdvancedComponent } from './surface-knowledge-advanced/surface-knowledge-advanced.component';
@@ -39,7 +40,22 @@ const SURFACE: Surface = {
     last_edited_at: null,
 };
 
+/** A tool whose connection must set `db_uri`, as a database search tool does. */
+const DATABASE_TOOL: SurfaceToolOption = {
+    id: 4,
+    name: 'Database Search',
+    description: 'Search a database.',
+    kind: 'python',
+    built_in: true,
+    settingVariables: [
+        { name: 'db_uri', type: 'string', description: '', inputType: 'user_input', mustBeSet: true },
+        { name: 'read_only', type: 'boolean', description: '', inputType: 'user_input', mustBeSet: false },
+    ],
+};
+
 const CATALOGS: Partial<SurfaceCatalogsStore> = {
+    pythonTools: signal([DATABASE_TOOL]).asReadonly(),
+    mcpTools: signal<SurfaceToolOption[]>([]).asReadonly(),
     loadPythonTools: () => EMPTY,
     loadMcpTools: () => EMPTY,
     loadCollections: () => EMPTY,
@@ -92,7 +108,9 @@ describe('SurfaceCardComponent tool modes', () => {
     it('sends each stored tool mode back unchanged instead of rewriting deny to allow', () => {
         const request = render().componentInstance.buildCreateRequest('Research copy');
 
-        expect(request.python_tools).toEqual([{ python_tool: 1, mode: 'deny' }]);
+        expect(request.python_tools).toEqual([
+            { python_tool: 1, mode: 'deny', name: '', description: '', settings: {} },
+        ]);
         expect(request.mcp_tools).toEqual([
             { mcp_tool: 2, mode: 'deny' },
             { mcp_tool: 3, mode: 'allow' },
@@ -113,7 +131,9 @@ describe('SurfaceCardComponent tool modes', () => {
         expect(card.buildCreateRequest('Research copy').mcp_tools).toContainEqual({ mcp_tool: 3, mode: 'deny' });
 
         card.toggleToolMode('python:1');
-        expect(card.buildCreateRequest('Research copy').python_tools).toEqual([{ python_tool: 1, mode: 'allow' }]);
+        expect(card.buildCreateRequest('Research copy').python_tools).toEqual([
+            { python_tool: 1, mode: 'allow', name: '', description: '', settings: {} },
+        ]);
     });
 });
 
@@ -441,5 +461,139 @@ describe('SurfaceCardComponent file permissions table', () => {
         expect(tooltip.message).toBe('View for all files: deny');
         expect(show).toHaveBeenCalled();
         expect(getComputedStyle(button).pointerEvents).toBe('none');
+    });
+});
+
+describe('SurfaceCardComponent tool connections', () => {
+    const PRODUCTION: SurfacePythonTool = {
+        id: 7,
+        python_tool: 4,
+        mode: 'allow',
+        name: 'production',
+        description: 'Read production.',
+        settings: { db_uri: 'epicstaff_secret(prod_db)' },
+    };
+    const STAGING: SurfacePythonTool = { ...PRODUCTION, id: 8, name: 'staging', settings: { db_uri: 'postgres://x' } };
+
+    function renderWith(pythonTools: SurfacePythonTool[]): ComponentFixture<SurfaceCardComponent> {
+        const fixture = render('', { warning: vi.fn() });
+        fixture.componentRef.setInput('surface', { ...SURFACE, id: 6, python_tools: pythonTools, mcp_tools: [] });
+        fixture.detectChanges();
+        return fixture;
+    }
+
+    it('sends every connection of a tool back with its id, name, description and settings', () => {
+        const card = renderWith([PRODUCTION, STAGING]).componentInstance;
+
+        expect(card.buildCreateRequest('copy').python_tools).toEqual([PRODUCTION, STAGING]);
+    });
+
+    it('opens a connection in its dialog and keeps what was saved there', () => {
+        const fixture = renderWith([PRODUCTION, STAGING]);
+        const edited: SurfacePythonTool = { ...STAGING, name: 'staging-eu', settings: { db_uri: 'postgres://eu' } };
+        const open = vi.fn().mockReturnValue({ closed: of(edited) });
+        Object.assign(TestBed.inject(Dialog), { open });
+
+        fixture.componentInstance.openConnection(DATABASE_TOOL, 1);
+
+        expect(open.mock.calls[0][1].data).toEqual({ tool: DATABASE_TOOL, connection: STAGING, readOnly: false });
+        expect(fixture.componentInstance.connectionsOf(4)).toEqual([PRODUCTION, edited]);
+    });
+
+    it('leaves the connection as it was when its dialog is closed without saving', () => {
+        const fixture = renderWith([PRODUCTION, STAGING]);
+        Object.assign(TestBed.inject(Dialog), { open: vi.fn().mockReturnValue({ closed: of(undefined) }) });
+
+        fixture.componentInstance.openConnection(DATABASE_TOOL, 1);
+
+        expect(fixture.componentInstance.connectionsOf(4)).toEqual([PRODUCTION, STAGING]);
+    });
+
+    it('names an added connection so the agent can tell it from the others', () => {
+        const card = renderWith([PRODUCTION]).componentInstance;
+
+        card.addConnection(DATABASE_TOOL);
+
+        const added = card.buildCreateRequest('copy').python_tools?.[1];
+        expect(added).toEqual({
+            python_tool: 4,
+            mode: 'allow',
+            name: 'Database Search 2',
+            description: '',
+            settings: {},
+        });
+    });
+
+    it('holds a newly selected tool back until its required setting is filled in', () => {
+        const fixture = renderWith([]);
+        const card = fixture.componentInstance;
+        const sent = vi.fn();
+        card.surfaceChange.subscribe(sent);
+
+        card.onToolsChange(['python:4']);
+
+        expect(card.connectionsIncomplete()).toBe(true);
+        expect(card.connectionsShown(DATABASE_TOOL)).toBe(true);
+        expect(sent).not.toHaveBeenCalled();
+
+        card.updateConnection(4, 0, { ...card.connectionsOf(4)[0], settings: { db_uri: 'postgres://x' } });
+
+        expect(sent).toHaveBeenCalledWith({
+            python_tools: [
+                {
+                    python_tool: 4,
+                    mode: 'allow',
+                    name: 'Database Search 1',
+                    description: '',
+                    settings: { db_uri: 'postgres://x' },
+                },
+            ],
+            mcp_tools: [],
+        });
+    });
+
+    it('keeps a tool opened for a missing setting open once the setting is filled in', () => {
+        const card = renderWith([]).componentInstance;
+        card.onToolsChange(['python:4']);
+        TestBed.flushEffects();
+
+        card.updateConnection(4, 0, { ...card.connectionsOf(4)[0], settings: { db_uri: 'postgres://x' } });
+        TestBed.flushEffects();
+
+        expect(card.connectionsIncomplete()).toBe(false);
+        expect(card.connectionsShown(DATABASE_TOOL)).toBe(true);
+    });
+
+    it('numbers an unnamed connection when the tool is connected once more', () => {
+        const card = renderWith([{ ...PRODUCTION, name: '' }]).componentInstance;
+
+        card.addConnection(DATABASE_TOOL);
+
+        expect(card.connectionsOf(4).map((connection) => connection.name)).toEqual([
+            'Database Search 1',
+            'Database Search 2',
+        ]);
+    });
+
+    it('refuses to save the surface while a required setting is missing', () => {
+        const warning = vi.fn();
+        const fixture = render('', { warning });
+        fixture.componentRef.setInput('surface', { ...SURFACE, python_tools: [], mcp_tools: [] });
+        fixture.detectChanges();
+        const card = fixture.componentInstance;
+        card.onToolsChange(['python:4']);
+
+        expect(card.refuseIfConnectionsIncomplete()).toBe(true);
+        expect(warning).toHaveBeenCalled();
+    });
+
+    it('collapses the connections of a denied tool into one row with nothing to configure', () => {
+        const card = renderWith([PRODUCTION, STAGING]).componentInstance;
+
+        card.toggleToolMode('python:4');
+
+        expect(card.buildCreateRequest('copy').python_tools).toEqual([
+            { id: 7, python_tool: 4, mode: 'deny', name: '', description: '', settings: {} },
+        ]);
     });
 });
