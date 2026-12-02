@@ -53,16 +53,22 @@ LOGS_DIRECTORY = Path(SUITE_DIRECTORY) / ".logs"
 RECOMMENDED_DOCKER_MEMORY_GIGABYTES = 8
 # Outside pytest's own exit codes (0-5).
 STACK_START_FAILED = 10
-# Turns the audit trail on for one run. OpenSearch gets half its default memory, which a
-# test run's few events fit in, and the stack wait covers its slow first start (up to 6 min).
+# Optional parts of the stack, each off in e2e.env and turned on for one run by its flag: the
+# compose profile it needs and the settings that switch it on. The shell environment wins over
+# every --env-file, so these override e2e.env.
+# Audit trail: OpenSearch gets half its default memory, which a test run's few events fit in,
+# and the stack wait covers its slow first start (up to 6 min).
+AUDIT_PROFILE = "auditor"
 AUDIT_ENVIRONMENT = {
-    "COMPOSE_PROFILES": "auditor",
     "SESSION_AUDIT_TRAIL_ENABLED": "true",
     "USER_AUDIT_TRAIL_ENABLED": "true",
     "OPENSEARCH_MEMORY": "1g",
     "OPENSEARCH_JAVA_OPTS": "-Xms512m -Xmx512m",
     "E2E_STACK_TIMEOUT": "900",
 }
+# Chat service: its own Postgres (chatdb); it runs its migrations at start.
+CHAT_PROFILE = "chat"
+CHAT_ENVIRONMENT = {"CHAT_ENABLED": "true"}
 
 
 class RunnerError(Exception):
@@ -104,6 +110,11 @@ def parse_arguments() -> tuple[argparse.Namespace, list[str]]:
         "--with-audit",
         action="store_true",
         help="also start the audit trail (OpenSearch + auditor, about 1.5 GB more) so the audit tests run",
+    )
+    parser.add_argument(
+        "--with-chat",
+        action="store_true",
+        help="also start the chat service (chat + chatdb, about 1.5 GB more) so the chat tests run",
     )
     arguments, pytest_arguments = parser.parse_known_args()
     if pytest_arguments[:1] == ["--"]:
@@ -193,12 +204,24 @@ def save_logs(environment: dict[str, str]) -> None:
     log(f"container logs saved to {LOGS_DIRECTORY.as_posix()}/")
 
 
+def optional_stack_environment(arguments: argparse.Namespace) -> dict[str, str]:
+    """Settings that turn on the optional parts asked for; their profiles are joined, not replaced."""
+    environment: dict[str, str] = {}
+    profiles: list[str] = []
+    if arguments.with_audit:
+        profiles.append(AUDIT_PROFILE)
+        environment.update(AUDIT_ENVIRONMENT)
+    if arguments.with_chat:
+        profiles.append(CHAT_PROFILE)
+        environment.update(CHAT_ENVIRONMENT)
+    if profiles:
+        environment["COMPOSE_PROFILES"] = ",".join(profiles)
+    return environment
+
+
 def main() -> int:
     arguments, pytest_arguments = parse_arguments()
-    environment = {**os.environ, "IMAGE_TAG": arguments.image_tag}
-    if arguments.with_audit:
-        # The shell environment wins over every --env-file, so these override e2e.env.
-        environment.update(AUDIT_ENVIRONMENT)
+    environment = {**os.environ, "IMAGE_TAG": arguments.image_tag, **optional_stack_environment(arguments)}
     try:
         return run_suite(arguments, pytest_arguments, environment)
     except RunnerError as error:

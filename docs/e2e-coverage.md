@@ -12,7 +12,7 @@ a row may describe what the code does rather than what the product should do. Co
 | **Target** | **API** = API e2e (pytest, httpx) · **UI** = Playwright journey · **API+UI** = both · **Manual** = keep manual, reason given · **Unit** = belongs in unit/integration tests, not e2e |
 | **P** | **P1** = breaks runs, data or tenant isolation; automate first · **P2** = core feature, automate next · **P3** = nice to have |
 
-Totals in this draft: 111 rows · ✅ 26 · ◐ 22 · — 63 · P1 41 · P2 40 · P3 28.
+Totals in this draft: 111 rows · ✅ 27 · ◐ 24 · — 60 · P1 41 · P2 40 · P3 28.
 
 ---
 
@@ -141,7 +141,7 @@ Totals in this draft: 111 rows · ✅ 26 · ◐ 22 · — 63 · P1 41 · P2 40 �
 | 8.1 | Webhook trigger: config, POST → run starts | ✅ test_webhook_trigger | API | P1 | Through nginx and the webhook service (localhost provider); the run receives the payload |
 | 8.2 | Webhook fail-closed 401/404/409, 503 when Django down | ◐ test_webhook_trigger (401 wrong/missing key, 404 unknown path) | API | P2 | 409 and 503 not tested |
 | 8.3 | Schedule trigger fires | ✅ test_schedule_trigger | API | P2 | Fires at its start time; switches itself off after its last run. UI cannot set seconds, so API only |
-| 8.4 | Telegram trigger | — | Manual | P3 | External service |
+| 8.4 | Telegram trigger | ◐ test_telegram_trigger (test run: an update's selected fields reach the flow; a missing field is empty; an unselected field is refused) | Manual | P3 | An update posted by Telegram is not tested: see Findings |
 | 8.5 | Editor test run of a trigger (`test_payload`) | ✅ test_ui_webhooks | API+UI | P2 | "Run with test payload" on the webhook node; the run is a test run |
 | 8.6 | Webhook triggers settings page | ◐ test_ui_webhooks (trigger listed with its live URL) | UI | P3 | Create/edit from the page not tested |
 
@@ -149,8 +149,8 @@ Totals in this draft: 111 rows · ✅ 26 · ◐ 22 · — 63 · P1 41 · P2 40 �
 
 | # | Behaviour | Now | Target | P | Notes |
 |---|---|---|---|---|---|
-| 9.1 | Chat bindings / desks CRUD | — | API+UI | P2 | `chat` compose profile needed |
-| 9.2 | Visitor public API: message → flow run → reply; stop | — | API | P2 | |
+| 9.1 | Chat bindings / desks CRUD | ◐ test_chat (a desk is created; opt-in: `run_e2e.py --with-chat`) | API+UI | P2 | Edit, delete and the Conversations UI not tested |
+| 9.2 | Visitor public API: message → flow run → reply; stop | ✅ test_chat (opt-in: `--with-chat`) | API | P2 | Reply comes from the desk's flow; a foreign Origin is refused; an ended conversation takes no messages; the operator lists it |
 | 9.3 | Operator inbox SSE | — | API | P3 | |
 | 9.4 | EpicChat widget embed | — | Manual | P3 | CDN widget |
 | 9.5 | Realtime voice (`/chats`), Twilio | — | Manual | P3 | External providers, audio |
@@ -184,11 +184,14 @@ Totals in this draft: 111 rows · ✅ 26 · ◐ 22 · — 63 · P1 41 · P2 40 �
 - **Covered well:** the core run path (Python, Knowledge, Task/agent), SSE, cross-org 404s, storage upload/download, RAG naive indexing.
 - **P1 gaps (20 uncovered P1 rows, plus partly covered ones), API first — the biggest:** save conflict (4.2), decision table and subgraph runs (5.4, 5.9), storage from python (5.12), stop and error paths (5.16, 5.17), `flows:use` (1.9), quota and path safety (7.9, 7.10), webhook trigger (8.1), export/import across orgs (10.1, 10.2), recycle bin restore (10.6), refused runs of configs the model rejects (2.4).
 - **First Playwright journeys:** 4.5 (build + save + reload a flow), 5.19 / 6.4 (run and watch it), 7.6 (knowledge source end to end), 1.2 (login + org switch).
-- **Harness work these rows need:** mock LLM must learn non-`search_*` tool calls (3.3), structured output (5.5) and transcription (5.8); e2e stack needs `mailpit`, `chat` and `auditor` profiles for 1.4, 9.x and 10.8; a stub MCP server (3.5); a signed test plugin (5.10, 10.10).
+- **Harness work these rows need:** mock LLM must learn non-`search_*` tool calls (3.3), structured output (5.5) and transcription (5.8); e2e stack needs the `mailpit` profile for 1.4 (`chat` and `auditor` are opt-in now: `--with-chat`, `--with-audit`); a stub MCP server (3.5); a signed test plugin (5.10, 10.10).
 
 ## Findings from the UI journeys
 
 Phase 1 additions: on /flows the Import button shows a download icon and Export an upload icon (swapped); the e2e stack had the audit trail flags on (dev defaults) without the auditor running, so crew sent events nowhere — now off in `tests/e2e/e2e.env`, on with `--with-audit`.
+
+Phase 2 additions: the same for chat — `CHAT_ENABLED` was on (dev default) with no chat service running, so the app offered Conversations and nginx answered `/chat/` with 502; now off in `tests/e2e/e2e.env`, on with `--with-chat`.
+Telegram cannot be tested end to end offline: a Telegram trigger refuses the `localhost` webhook provider (needs ngrok, so the internet), and the bot is registered at a fixed `https://api.telegram.org` with no setting to point it at a mock. The e2e covers the test-run path only.
 
 Defects the browser journeys ran into. Fixed ones are in this branch; the rest need their own tickets.
 

@@ -73,6 +73,8 @@ make e2e ARGS="--build frontend -- -k flows"    # this branch's frontend, flow t
 
 **Audit trail (opt-in).** The e2e stack runs without it (OpenSearch is the heaviest service). `make e2e ARGS="--with-audit -- -m audit"` starts OpenSearch and the auditor for that run (OpenSearch at half its default memory; the stack wait grows to 15 min for its first start); tests marked `audit` skip themselves otherwise.
 
+**Chat (opt-in).** `make e2e ARGS="--with-chat -- -m chat"` starts the chat service and its database for that run and turns `CHAT_ENABLED` on; tests marked `chat` skip themselves otherwise. Both flags can be combined.
+
 `tests/e2e/scripts/run_e2e.py` (what `make e2e` runs) removes any previous e2e stack, pulls
 the images, builds the services named with `--build`, starts the stack, waits for it, runs
 pytest, saves the container logs to `tests/e2e/.logs/` when a test failed and removes the
@@ -147,6 +149,8 @@ $DC down -v --remove-orphans           # fresh database for the next run
 | `test_ui_flow_editor.py` | Browser (marker `ui`): add a Python node from the canvas's right-click menu, drag Start → Python → End, save; the server and the reloaded canvas have both connections. Ports are found by the canvas library's `data-f-output-id` / `data-f-input-id`. |
 | `test_schedule_trigger.py` | A schedule node fires at its start time and starts a run on its own, then switches itself off after its one run. |
 | `test_audit_trail.py` | Marker `audit`, opt-in (`--with-audit`): a run's events are searchable through `/auditor/` with a Django-minted token, and export as JSON; search without a token is refused. Skipped when the stack has no audit trail. |
+| `test_telegram_trigger.py` | A Telegram update sent as a test run (`/api/run-session/test/`) reaches the flow: the node copies its selected fields into variables, a field the update lacks is empty, a field not selected is refused. Telegram itself cannot reach the stack (no `localhost` provider for Telegram, fixed api.telegram.org), so a real incoming update is not tested. |
+| `test_chat.py` | Marker `chat`, opt-in (`--with-chat`): a desk bound to an echo flow answers a visitor's message through the flow; the operator lists the conversation; a visitor from another Origin is refused; an ended conversation takes no more messages. |
 | `test_ui_workspace.py` | Browser (marker `ui`), as the superadmin (`superadmin_page`): deactivate and reactivate a user made through the API; create a role with Flows: View, add Agents: View, delete it; create an organization, deactivate it, delete it with the typed confirmation. Lists are searched down to one row first. |
 | `test_ui_sessions.py` | Browser (marker `ui`): a finished run (made through the API) is listed as Completed in `/sessions` and opens in its run view with its Python step; a run is deleted from the list and gone from the server. |
 | `test_ui_storage.py` | Browser (marker `ui`): upload a file into a new folder through the Add files dialog, download it (same bytes), rename it, delete it; restore a deleted file from `/recycle-bin/files`. Tree items are found by their name buttons; their menu opens on a right click. |

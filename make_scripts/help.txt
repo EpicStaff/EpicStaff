@@ -103,4 +103,6 @@
  make e2e ARGS="--with-audit -- -m audit"
    Audit trail tests: also starts OpenSearch (at half its default
    memory) and the auditor; the first start can take minutes.
+ make e2e ARGS="--with-chat -- -m chat"
+   Chat tests: also starts the chat service and its database.
 ================================================================
