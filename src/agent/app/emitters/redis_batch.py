@@ -12,11 +12,12 @@ from __future__ import annotations
 from loguru import logger
 
 from app.emitters.base import Emitter
-from app.exceptions import AGENT_FAILED, AgentServiceError, loop_error_detail
+from app.emitters.failure_details import loop_failure_detail, run_error_detail
 from app.llm.client import LLMChunk
 from app.logging_utils import format_exception_for_log, redact_payload, redact_value
+from app.loop.result import LoopResult
 from shared.bench_log import BENCH_LEVEL
-from shared.models.agent_service import AgentRequest, LoopResult, ToolResult
+from shared.models.agent_service import AgentRequest, ToolResult
 from shared.redis_streams import RedisStreamClient, StreamEnvelope, agent_result_stream
 
 _RESULT_PASSTHROUGH_KEYS = {
@@ -120,7 +121,7 @@ class RedisStreamBatchEmitter(Emitter):
 
     async def on_final(self, result: LoopResult) -> None:
         """Publish a single ``agent.result`` envelope containing the loop summary."""
-        error = loop_error_detail(result)
+        error = loop_failure_detail(result.failure) if result.failure is not None else None
         envelope = StreamEnvelope(
             type="agent.result",
             correlation_id=self._correlation_id,
@@ -159,15 +160,14 @@ class RedisStreamBatchEmitter(Emitter):
     async def on_error(self, error: Exception) -> None:
         """Publish a single ``agent.error`` envelope carrying a user-safe ``{code, detail}``.
 
-        The detail an ``AgentServiceError`` carries is sent; any other failure sends the
-        generic "The agent failed." The exception's own text is only logged.
+        A failed loop run sends why it failed; any other failure sends the generic
+        "The agent failed." The exception's own text is only logged.
         """
-        detail = error.error if isinstance(error, AgentServiceError) else None
         envelope = StreamEnvelope(
             type="agent.error",
             correlation_id=self._correlation_id,
             payload={
-                "error": (detail or AGENT_FAILED).model_dump(),
+                "error": run_error_detail(error).model_dump(),
                 "warnings": self._warnings,
             },
         )

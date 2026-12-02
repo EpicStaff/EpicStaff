@@ -4,7 +4,6 @@ from .agent_service import (
     AgentTaskSpec,
     CollectionSpec,
     ContextAttachment,
-    LoopResult,
     RunType,
     S3FileSpec,
     SearchConfigEntry,
@@ -232,7 +231,6 @@ __all__ = [
     "LLMConfigData",
     "LLMData",
     "LocalhostConfigData",
-    "LoopResult",
     # tools
     "McpToolData",
     "NaiveRagSearchConfig",

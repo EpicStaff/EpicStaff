@@ -21,10 +21,11 @@ from app.resources.resolver import ResolvedAgent
 from app.runners.deps import RunnerDependencies
 from app.runners.list_of_tasks import ListOfTasksRunner, format_context_preamble
 from app.tools.registry import ToolRegistry
+from app.llm.failure_kinds import LlmFailureKind
+from app.loop.result import LoopCallFailed, LoopResult
 from shared.models.agent_service import (
     AgentRequest,
     AgentSpec,
-    LoopResult,
     RunType,
     TokenUsage,
     ToolResult,
@@ -147,6 +148,10 @@ def _runner(resolver=None, loop=None) -> ListOfTasksRunner:
     loop = loop or ScriptedLoop([])
     deps = RunnerDependencies(resolver=resolver, loop=loop)
     return ListOfTasksRunner(deps)
+
+
+def _llm_failure() -> LoopCallFailed:
+    return LoopCallFailed(kind=LlmFailureKind.RATE_LIMIT, model_name="gpt-4o")
 
 
 def _result(text: str, stop_reason: str = "completed", **overrides) -> LoopResult:
@@ -300,7 +305,7 @@ async def test_invalid_schema_on_second_task_fails_after_first_completes():
 async def test_mid_sequence_failure_stops_run_and_never_runs_next_task():
     emitter = FakeEmitter()
     failure_result = _result(
-        None, stop_reason="llm_error", error="rate limited", tool_invocations=0
+        None, stop_reason="llm_error", failure=_llm_failure(), tool_invocations=0
     )
     loop = ScriptedLoop([failure_result, _result("B done")])
     runner = _runner(loop=loop)
@@ -333,7 +338,14 @@ async def test_failed_task_publishes_the_llm_fact_as_the_agent_error():
     )
     fact = 'The provider rejected the API key for model "gpt-4o".'
     loop = ScriptedLoop(
-        [_result(None, stop_reason="llm_error", error=fact, error_code="llm_auth"), _result("B done")]
+        [
+            _result(
+                None,
+                stop_reason="llm_error",
+                failure=LoopCallFailed(kind=LlmFailureKind.AUTH, model_name="gpt-4o"),
+            ),
+            _result("B done"),
+        ]
     )
     request = _request(
         [
@@ -499,7 +511,7 @@ async def test_on_task_finish_fired_once_per_successful_task_with_own_result():
 async def test_on_task_finish_not_fired_for_task_after_mid_sequence_failure():
     emitter = FakeEmitter()
     failure_result = _result(
-        None, stop_reason="llm_error", error="rate limited", tool_invocations=0
+        None, stop_reason="llm_error", failure=_llm_failure(), tool_invocations=0
     )
     loop = ScriptedLoop([failure_result, _result("B done")])
     runner = _runner(loop=loop)
@@ -579,10 +591,15 @@ async def test_unexpected_crash_logs_the_exception_class_without_its_message():
 
 
 async def test_task_failure_logs_the_exception_class_without_its_message():
-    secret_marker = "LIST_TASK_FAILURE_SECRET_99999"
     emitter = FakeEmitter()
     loop = ScriptedLoop(
-        [_result(None, stop_reason="llm_error", error=f"provider said {secret_marker}")]
+        [
+            _result(
+                None,
+                stop_reason="llm_error",
+                failure=_llm_failure(),
+            )
+        ]
     )
     runner = _runner(loop=loop)
     request = _request([{"name": "task_a", "instructions": "Do A"}])
@@ -592,11 +609,10 @@ async def test_task_failure_logs_the_exception_class_without_its_message():
 
     failed_line = log_line_starting_with(logs, "list_of_tasks failed")
     assert "correlation_id=test-corr" in failed_line
-    assert "AgentServiceError" in failed_line
+    assert "LoopFailedError" in failed_line
     assert "<redacted" in failed_line
-    assert secret_marker not in "".join(logs)
 
     task_names_line = log_line_starting_with(logs, "list_of_tasks correlation_id=")
     assert "task_a" in task_names_line
 
-    assert str(emitter.errors[0]) == f"task 'task_a' failed: provider said {secret_marker}"
+    assert str(emitter.errors[0]) == "task 'task_a' failed: llm_error"

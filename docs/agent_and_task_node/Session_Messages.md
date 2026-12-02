@@ -92,7 +92,7 @@ Node completed successfully. `output.message` is what you render.
 {
   "message_type": "error",
   "error": {
-    "code": "agent_task_failed",   // machine-readable: branch on this, not on the text
+    "code": "llm_rate_limit",      // machine-readable: branch on this, not on the text
     "detail": "…error message…",   // safe to show the user
     "attr": null,                  // always null on a session error
     "context": null                // always null on a session error
@@ -105,12 +105,27 @@ satisfied) — the node raised. `error` is the same item an HTTP error carries i
 
 | `code` | meaning |
 |---|---|
-| `agent_task_failed` | The agent service reported a failure; `detail` is its user-safe text. |
+| `llm_auth` | The provider rejected the LLM config's API key. |
+| `llm_rate_limit` | The provider's rate limit (or credit) for the model was reached. |
+| `llm_context_window` | The prompt is too long for the model. |
+| `llm_content_refused` | The provider refused the request because of its content policy. |
+| `llm_model_not_found` | The provider has no such model. |
+| `llm_timeout` | The provider took too long to answer. |
+| `llm_unavailable` | The provider isn't responding. |
+| `llm_failed` | Any other failed LLM request. |
+| `llm_secret_unreadable` | A sealed secret of the LLM config couldn't be opened; `detail` names the config and field, never the value. |
+| `agent_timeout` | The agent didn't finish within its time limit. |
+| `agent_failed` | The agent failed for a reason with no fact of its own; `detail` is "The agent failed." |
 | `agent_task_timeout` | The agent service didn't answer in time. |
 | `node_not_configured` | The node has no agent or no tasks chosen. |
 | `refused_placeholder` | An instruction holds a placeholder that is never allowed. |
 | `invalid_state_path` | The input map or output path names a state path that can't be read or written. |
-| `node_failed` | Anything else; `detail` is the fixed `Node "<name>" failed.` and the raw error is only logged. |
+| `node_failed` | Anything else, including a failure the agent sent without a `{code, detail}`; `detail` is the fixed `Node "<name>" failed.` and the raw error is only logged. |
+
+The codes from `llm_auth` to `agent_failed` are the agent service's own: crew passes
+them on with their `detail` unchanged. Expect new ones as the agent learns to name more
+failures, and treat a code you don't know like `node_failed`. Cards saved before the
+agent's codes were passed on carry `agent_task_failed` for all of these.
 
 Error cards saved before this shape existed were migrated to an item with code
 `unknown`: their old text is the `detail`, or the fixed text "This error was

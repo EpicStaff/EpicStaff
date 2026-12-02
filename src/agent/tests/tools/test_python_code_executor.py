@@ -161,9 +161,9 @@ async def test_sandbox_task_carries_the_tool_configuration(python_code_overrides
             "partial output", True,
         ),
         (ConnectionError("SandboxClient stopped"), "SandboxClient stopped", True),
-        (SandboxOverloadedError(120), "The server was too busy to run the code in time.", True),
+        (SandboxOverloadedError(), "The server was too busy to run the code in time.", True),
         (SandboxExecutionLostError(), "The code couldn't run because of a server error.", True),
-        (SandboxResultTimeoutError(2100), "The code's result didn't arrive in time.", True),
+        (SandboxResultTimeoutError(), "The code's result didn't arrive in time.", True),
         (
             CodeResultData(
                 execution_id="exec-1",

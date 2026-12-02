@@ -6,10 +6,10 @@ from loguru import logger
 from models.state import State
 from services.graph.custom_message_writer import CustomSessionMessageWriter
 from services.graph.events import StopEvent
-from services.graph.exceptions import KnowledgeSearchError
+from services.graph.exceptions import KnowledgeSearchError, RefusedTemplatePlaceholderError
 from services.graph.nodes.base_node import BaseNode
 from services.knowledge_search_service import KnowledgeSearchService
-from src.shared.flow_templates import render_template
+from src.shared.flow_templates import RefusedPlaceholderError, render_template
 from src.shared.models import RagSearchConfig
 
 
@@ -69,15 +69,18 @@ class KnowledgeNode(BaseNode):
         The FE composes the full query text. Empty template → empty query.
 
         Raises:
-            RefusedPlaceholderError: The template holds a refused placeholder; raised
-                before any search is made.
+            RefusedTemplatePlaceholderError: The template holds a refused placeholder;
+                raised before any search is made.
         """
         if not self.query_template:
             return ""
         if not isinstance(input_, dict):
             return self.query_template
 
-        rendered = render_template(self.query_template, input_)
+        try:
+            rendered = render_template(self.query_template, input_)
+        except RefusedPlaceholderError as error:
+            raise RefusedTemplatePlaceholderError(str(error)) from error
         if rendered.unrendered_reason:
             logger.warning(
                 "Knowledge node '{}' query template not formattable: {}",

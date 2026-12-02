@@ -8,36 +8,32 @@ target specific failure modes.  ``RequestHandler`` maps these onto
 re-delivery.
 """
 
-from foundation.schemas import ErrorDetailSchema
+from __future__ import annotations
 
-from shared.models.agent_service import LoopResult
+from typing import TYPE_CHECKING
 
-# What crew shows when a failure has no user-safe fact of its own.
-AGENT_FAILED = ErrorDetailSchema(code="agent_failed", detail="The agent failed.")
-
-
-def loop_error_detail(result: LoopResult) -> ErrorDetailSchema | None:
-    """Return the user-safe `{code, detail}` a loop run failed with, or None if it has none."""
-    if result.error_code is None or result.error is None:
-        return None
-    return ErrorDetailSchema(code=result.error_code, detail=result.error)
+if TYPE_CHECKING:
+    from app.loop.result import LoopFailure
 
 
 class AgentServiceError(Exception):
     """Base domain error for the agent service.
 
-    ``error`` is the user-safe ``{code, detail}`` crew shows for this failure. ``None``
-    means the message is internal, and the emitter sends the generic "The agent failed."
+    The message is only logged, never sent to crew. Crew gets the fact
+    ``app.emitters.failure_details`` words: why the loop failed for a
+    ``LoopFailedError``, "The agent failed." for any other error.
     """
 
-    def __init__(self, message: str = "", *, error: ErrorDetailSchema | None = None) -> None:
-        super().__init__(message)
-        self.error = error
 
-    @classmethod
-    def from_failed_loop(cls, message: str, result: LoopResult) -> "AgentServiceError":
-        """Wrap a failed loop run, passing its user-safe fact on to crew."""
-        return cls(message, error=loop_error_detail(result))
+class LoopFailedError(AgentServiceError):
+    """A loop run a runner depended on ended in failure (LLM error or timeout).
+
+    Carries the loop's ``failure``, so the emitter can tell crew why.
+    """
+
+    def __init__(self, message: str, failure: LoopFailure) -> None:
+        super().__init__(message)
+        self.failure = failure
 
 
 class UnknownRunTypeError(AgentServiceError):
@@ -87,10 +83,16 @@ class FallbackLLMFailedError(AgentServiceError):
 
 
 class SecretDecryptionError(AgentServiceError):
-    """Raised when a transport-sealed secret the agent uses cannot be decrypted.
+    """Raised when a transport-sealed secret of an LLM config cannot be decrypted.
 
-    The message names the config and field only, never the value or its ciphertext.
+    Carries the config's name and the field (``api_key``, ``extra_headers``,
+    ``connection``), never the value or its ciphertext.
     """
+
+    def __init__(self, config_name: str, field_name: str) -> None:
+        super().__init__(f'LLM config "{config_name}": {field_name} could not be decrypted.')
+        self.config_name = config_name
+        self.field_name = field_name
 
 
 class RunCancelled(BaseException):

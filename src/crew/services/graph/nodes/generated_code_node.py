@@ -4,7 +4,7 @@ from typing import Any
 from langgraph.types import StreamWriter
 from loguru import logger
 from services.graph.exceptions import ReturnCodeError
-from services.graph.nodes.python_node import PythonNode
+from services.graph.nodes.python_node import PythonNode, write_python_message
 
 # The keys of the result the generated code returns when it fails. A success returns one key
 # per node input, which is a Python identifier, so a dotted key can never be one of them.
@@ -44,14 +44,18 @@ class GeneratedCodeNode(PythonNode):
             session_id=self.session_id,
             node_name=self.node_name,
         )
-        # Streamed the way a failed run looks, with the fact in place of the raw output.
-        self.write_python_message(
+        # Streamed the way a failed run looks, with the fact in place of the raw output. No
+        # sandbox failure to show: the sandbox gives every run it fails a non-zero
+        # returncode, and this one exited 0.
+        write_python_message(
+            self,
             {
                 **python_code_execution_data,
                 "returncode": 1,
                 "stderr": failure["node.failure"],
                 "result_data": "null",
             },
+            None,
             writer,
             execution_order,
         )

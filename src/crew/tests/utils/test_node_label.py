@@ -1,6 +1,6 @@
 import pytest
 
-from utils.node_label import runtime_node_name_to_label
+from utils.node_label import display_name, runtime_node_name_to_label
 
 
 @pytest.mark.parametrize(
@@ -23,3 +23,7 @@ from utils.node_label import runtime_node_name_to_label
 )
 def test_runtime_node_name_to_label(runtime_name, expected_label):
     assert runtime_node_name_to_label(runtime_name) == expected_label
+
+
+def test_display_name_labels_the_node_by_the_name_its_user_gave_it():
+    assert display_name("Python node", "Clean data #2 #352") == 'Python node "Clean data #2"'

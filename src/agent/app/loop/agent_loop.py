@@ -25,23 +25,22 @@ from foundation.cryptographer import AbstractCryptographer, CryptographerError
 from loguru import logger
 
 from app.emitters.base import Emitter
-from app.exceptions import AGENT_FAILED, FallbackLLMFailedError, RunCancelled, SecretDecryptionError
+from app.exceptions import FallbackLLMFailedError, RunCancelled, SecretDecryptionError
 from app.llm.client import LLMChunk, LLMClient
+from app.llm.failure_kinds import classify_llm_failure
 from app.llm.retry import FALLBACK_TRIGGERS
 from app.llm.router_pool import CONNECTION_KEY
 from app.logging_utils import format_exception_for_log, redact_messages, redact_value
 from app.loop.context import AgentContext
+from app.loop.result import LlmSecretReference, LoopCallFailed, LoopResult, LoopTimedOut
 from app.loop.stop_policy import StopPolicy
 from app.secret_decryption import decrypt_header_markers
 from app.tools.registry import ToolRegistry
 from app.usage import TokenUsageAccumulator
-from shared.litellm_errors import LiteLLMErrorFact, describe_litellm_error
 from shared.litellm_model_names import litellm_call_model, litellm_routed_provider
-from shared.models.agent_service import LoopResult, StopReason, ToolResult
+from shared.models.agent_service import StopReason, ToolResult
 from shared.models.ai_providers import LLMConfigData, LLMData
 from shared.untrusted_content import wrap_untrusted_tool_result
-
-_AGENT_TIMEOUT_CODE = "agent_timeout"
 
 # litellm sends OpenAI/Azure gpt-5.4+ calls that carry function tools to the Responses
 # API, which stores every response at the provider by default (Chat Completions does
@@ -70,12 +69,18 @@ def _llm_name(llm: LLMData) -> str:
     return llm.config.custom_name or llm.config.model
 
 
-def _describe_llm_failure(error: Exception, context: AgentContext) -> LiteLLMErrorFact | None:
-    # The fallback LLM's own error is the cause; after the switch, active_llm is the
-    # fallback, so the fact names the model that failed last.
-    if isinstance(error, FallbackLLMFailedError) and error.__cause__ is not None:
-        error = error.__cause__
-    return describe_litellm_error(error, context.active_llm.config.model)
+def _call_failure(error: Exception, context: AgentContext) -> LoopCallFailed:
+    secret = (
+        LlmSecretReference(config_name=error.config_name, field_name=error.field_name)
+        if isinstance(error, SecretDecryptionError)
+        else None
+    )
+    return LoopCallFailed(
+        kind=classify_llm_failure(error),
+        # After a switch, active_llm is the fallback: the model that failed last.
+        model_name=context.active_llm.config.model,
+        secret=secret,
+    )
 
 
 def _safe_context_window(model_str: str) -> int | None:
@@ -98,9 +103,7 @@ def _open_sealed_extra_headers(
     try:
         return decrypt_header_markers(extra_headers, cryptographer)
     except CryptographerError:
-        raise SecretDecryptionError(
-            f'LLM config "{llm_name}": extra_headers could not be decrypted.'
-        ) from None
+        raise SecretDecryptionError(llm_name, "extra_headers") from None
 
 
 def _open_sealed_connection(
@@ -120,16 +123,12 @@ def _open_sealed_connection(
         try:
             opened["api_key"] = cryptographer.decrypt(llm_config.api_key)
         except CryptographerError:
-            raise SecretDecryptionError(
-                f'LLM config "{llm_name}": api_key could not be decrypted.'
-            ) from None
+            raise SecretDecryptionError(llm_name, "api_key") from None
     if llm_config.connection:
         try:
             opened["connection"] = decrypt_header_markers(llm_config.connection, cryptographer)
         except CryptographerError:
-            raise SecretDecryptionError(
-                f'LLM config "{llm_name}": connection could not be decrypted.'
-            ) from None
+            raise SecretDecryptionError(llm_name, "connection") from None
     return llm_config.model_copy(update=opened).connection_kwargs()
 
 
@@ -274,8 +273,7 @@ class DefaultAgentLoop(AgentLoop):
                     tool_invocations=state.tool_invocations,
                     iterations=state.iterations,
                     token_usage=state.usage.to_token_usage(),
-                    error=f'Agent "{context.agent.name}" didn\'t finish within {time_limit:g} seconds.',
-                    error_code=_AGENT_TIMEOUT_CODE,
+                    failure=LoopTimedOut(agent_name=context.agent.name, time_limit_s=time_limit),
                 )
 
         except Exception as error:
@@ -284,19 +282,13 @@ class DefaultAgentLoop(AgentLoop):
                 context.correlation_id,
                 format_exception_for_log(error),
             )
-            # A sealed secret that won't open names only the LLM config, so its text is the fact.
-            if isinstance(error, SecretDecryptionError):
-                fact = LiteLLMErrorFact(code="llm_secret_unreadable", detail=str(error))
-            else:
-                fact = _describe_llm_failure(error, context) or AGENT_FAILED
             return LoopResult(
                 stop_reason=StopReason.LLM_ERROR.value,
                 final_text=state.final_text,
                 tool_invocations=state.tool_invocations,
                 iterations=state.iterations,
                 token_usage=state.usage.to_token_usage(),
-                error=fact.detail,
-                error_code=fact.code,
+                failure=_call_failure(error, context),
             )
 
     async def _run_inner(

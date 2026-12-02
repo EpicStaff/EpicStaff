@@ -4,7 +4,7 @@ from services.graph.nodes.generated_code_node import GeneratedCodeNode
 from services.run_python_code_service import RunPythonCodeService
 from src.shared.models import PythonCodeData
 from src.shared.models.storage_scope import StorageCredentials
-from utils.node_label import runtime_node_name_to_label
+from utils.node_label import display_name
 
 
 class FileContentExtractorNode(GeneratedCodeNode):
@@ -24,7 +24,7 @@ class FileContentExtractorNode(GeneratedCodeNode):
         org_id: int | None = None,
         storage_credentials: StorageCredentials | None = None,
     ):
-        node = f'{self.LABEL} "{runtime_node_name_to_label(node_name)}"'
+        node = display_name(self.LABEL, node_name)
         if not input_map:
             raise NodeConfigurationError(f"{node} has no input file.")
 

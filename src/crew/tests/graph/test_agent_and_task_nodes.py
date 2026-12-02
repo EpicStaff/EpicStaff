@@ -16,11 +16,14 @@ from loguru import logger
 
 from services.agent_task_service import AgentTaskError
 from services.graph.events import StopEvent
-from services.graph.exceptions import InvalidStatePathError, NodeConfigurationError
+from services.graph.exceptions import (
+    InvalidStatePathError,
+    NodeConfigurationError,
+    RefusedTemplatePlaceholderError,
+)
 from services.graph.nodes.agent_node import AgentNode
 from services.graph.nodes.task_node import TaskNode
 from services.graph.remembered_outputs import RememberedOutputsStore
-from src.shared.flow_templates import RefusedPlaceholderError
 from src.shared.models import (
     AgentDefinitionData,
     AgentNodeData,
@@ -497,7 +500,7 @@ async def test_refused_placeholder_fails_the_node_with_its_own_message_before_th
     }
     messages = []
 
-    with pytest.raises(RefusedPlaceholderError) as raised:
+    with pytest.raises(RefusedTemplatePlaceholderError) as raised:
         await node.run(state=state, writer=messages.append)
 
     assert service.dispatched is None

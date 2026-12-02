@@ -17,7 +17,7 @@ from dotdict import DotDict
 from loguru import logger
 
 from services.graph.events import StopEvent
-from services.graph.exceptions import ReturnCodeError
+from services.graph.exceptions import ReturnCodeError, SandboxRunError
 from services.graph.nodes.audio_transcription_node import AudioTranscriptionNode
 from services.graph.nodes.file_extractor_node import FileContentExtractorNode
 from tests.graph.test_graph_builder import FakePythonCodeExecutorService
@@ -363,3 +363,39 @@ async def test_file_extractor_node_stores_the_text_when_it_succeeds(monkeypatch)
     state = await _extractor().run(_state(document=path), writer=lambda message: None)
 
     assert state["variables"].text.document == "hello"
+
+
+class IsolationUnavailableExecutor:
+    """A sandbox that refused to run the node's code."""
+
+    async def run_code(self, python_code_data, inputs, **kwargs):
+        return {
+            "execution_id": "exec-1",
+            "returncode": 1,
+            "result_data": None,
+            "stdout": "",
+            "stderr": "",
+            "error": {"code": "isolation_unavailable", "detail": "The code wasn't run."},
+        }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("build_node", "variables"),
+    [(_extractor, {"document": "uploads/report.pdf"}), (_audio, {"call": "calls/call.mp3"})],
+    ids=["file-extractor", "audio"],
+)
+async def test_a_file_node_the_sandbox_failed_shows_the_sandbox_failure(build_node, variables):
+    node = build_node()
+    node.python_code_executor_service = IsolationUnavailableExecutor()
+    messages = []
+
+    with pytest.raises(SandboxRunError):
+        await node.run(_state(**variables), writer=messages.append)
+
+    error_cards = [
+        (message.message_data.error["code"], message.message_data.error["detail"])
+        for message in messages
+        if getattr(message.message_data, "message_type", None) == "error"
+    ]
+    assert error_cards == [("isolation_unavailable", "The code wasn't run.")]

@@ -24,7 +24,9 @@ from app.loop.agent_loop import DefaultAgentLoop
 from app.loop.context import AgentContext
 from app.loop.stop_policy import MaxIterAndNoToolCalls
 from app.tools.registry import ToolRegistry, ToolSpec
-from shared.models.agent_service import AgentSpec, LoopResult, ToolResult
+from app.emitters.failure_details import loop_failure_detail
+from app.loop.result import LoopResult
+from shared.models.agent_service import AgentSpec, ToolResult
 from shared.models.ai_providers import LLMConfigData, LLMData
 from shared.untrusted_content import UNTRUSTED_CONTENT_NOTE
 from tests.cancellation import never_cancelled
@@ -34,6 +36,12 @@ from tests.secret_sealing import agent_cryptographer, header_marker, seal, seal_
 # ---------------------------------------------------------------------------
 # Test doubles
 # ---------------------------------------------------------------------------
+
+
+def shown_failure(result: LoopResult) -> tuple[str, str]:
+    """The (code, detail) crew shows for a failed loop run."""
+    shown = loop_failure_detail(result.failure)
+    return shown.code, shown.detail
 
 
 class FakeLLMClient(LLMClient):
@@ -421,7 +429,7 @@ async def test_undecryptable_llm_secret_fails_the_run_without_the_value(
         )
 
     assert result.stop_reason == "llm_error"
-    assert result.error == expected_error
+    assert shown_failure(result)[1] == expected_error
     assert fake_llm.received_configs == []
     logged = "\n".join(messages)
     for value in filter(None, sealed_values):
@@ -868,14 +876,14 @@ async def test_llm_raises_returns_llm_error_no_on_error():
     assert result.iterations == 0
     assert result.tool_invocations == 0
     # Not a litellm error, so nothing says the LLM request failed.
-    assert (result.error_code, result.error) == ("agent_failed", "The agent failed.")
+    assert shown_failure(result) == ("agent_failed", "The agent failed.")
 
     error_events = [payload for name, payload in emitter.events if name == "on_error"]
     assert len(error_events) == 0
 
 
 async def test_llm_error_reaches_neither_the_log_nor_the_result_as_raw_text():
-    """The llm_error log line names the exception class; LoopResult.error holds the user's fact."""
+    """The llm_error log line names the exception class; the shown failure is the fixed fact."""
     secret_marker = "LLM_CRASH_SECRET_13579"
     raw_error_text = f"provider rejected sk-live-{secret_marker}"
     emitter = RecordingEmitter()
@@ -894,7 +902,7 @@ async def test_llm_error_reaches_neither_the_log_nor_the_result_as_raw_text():
     assert "RuntimeError" in error_line
     assert "<redacted" in error_line
     assert secret_marker not in "\n".join(messages)
-    assert result.error == "The agent failed."
+    assert shown_failure(result)[1] == "The agent failed."
 
 
 async def test_a_timeout_error_without_a_time_limit_is_a_failed_agent():
@@ -908,7 +916,7 @@ async def test_a_timeout_error_without_a_time_limit_is_a_failed_agent():
         MaxIterAndNoToolCalls(max_iter=5),
     )
 
-    assert (result.error_code, result.error) == ("agent_failed", "The agent failed.")
+    assert shown_failure(result) == ("agent_failed", "The agent failed.")
 
 
 async def test_timeout_fires_mid_execution():
@@ -940,8 +948,8 @@ async def test_timeout_fires_mid_execution():
     result = await loop.run(context, tools, emitter, stop)
 
     assert result.stop_reason == "timeout"
-    assert result.error_code == "agent_timeout"
-    assert result.error == 'Agent "test-agent" didn\'t finish within 0.05 seconds.'
+    assert shown_failure(result)[0] == "agent_timeout"
+    assert shown_failure(result)[1] == 'Agent "test-agent" didn\'t finish within 0.05 seconds.'
 
     error_events = [payload for name, payload in emitter.events if name == "on_error"]
     assert len(error_events) == 0
@@ -1275,7 +1283,7 @@ async def test_consecutive_failures_stops_gracefully_with_summary():
 
     assert result.stop_reason == "max_consecutive_failures"
     assert result.final_text == "I tried X; it failed because Y"
-    assert result.error is None
+    assert result.failure is None
 
     user_messages = [m for m in context.messages if m["role"] == "user"]
     assert any("consecutive" in m["content"] for m in user_messages)
@@ -1545,7 +1553,7 @@ async def test_request_errors_do_not_switch(error_type, expected_code, expected_
     result = await _run(llm, _context_with_fallback(), emitter)
 
     assert result.stop_reason == "llm_error"
-    assert (result.error_code, result.error) == (expected_code, expected_error)
+    assert shown_failure(result) == (expected_code, expected_error)
     assert _called_models(llm) == [_PRIMARY_MODEL]
     assert emitter.llm_fallbacks == []
 
@@ -1572,8 +1580,8 @@ async def test_without_fallback_a_trigger_error_fails_the_run_as_before():
     result = await _run(llm, _context_with_fallback(fallback=None), emitter)
 
     assert result.stop_reason == "llm_error"
-    assert result.error_code == "llm_rate_limit"
-    assert result.error == 'The provider\'s rate limit for model "fake-model" was reached.'
+    assert shown_failure(result)[0] == "llm_rate_limit"
+    assert shown_failure(result)[1] == 'The provider\'s rate limit for model "fake-model" was reached.'
     assert _called_models(llm) == [_PRIMARY_MODEL]
     assert emitter.llm_fallbacks == []
 
@@ -1605,7 +1613,7 @@ async def test_trigger_error_on_the_fallback_after_the_switch_fails_the_run_unch
     result = await _run(llm, _context_with_fallback(), emitter, tools={"ping": lambda args: "pong"})
 
     assert result.stop_reason == "llm_error"
-    assert result.error == 'The provider\'s rate limit for model "claude-sonnet-4-5" was reached.'
+    assert shown_failure(result)[1] == 'The provider\'s rate limit for model "claude-sonnet-4-5" was reached.'
     assert _called_models(llm) == [_PRIMARY_MODEL, _FALLBACK_MODEL, _FALLBACK_MODEL]
     assert len(emitter.llm_fallbacks) == 1
 
@@ -1645,8 +1653,8 @@ async def test_fallback_failure_states_the_fallback_models_own_error():
         result = await _run(llm, _context_with_fallback(), emitter)
 
     assert result.stop_reason == "llm_error"
-    assert result.error_code == "llm_auth"
-    assert result.error == 'The provider rejected the API key for model "claude-sonnet-4-5".'
+    assert shown_failure(result)[0] == "llm_auth"
+    assert shown_failure(result)[1] == 'The provider rejected the API key for model "claude-sonnet-4-5".'
     assert _called_models(llm) == [_PRIMARY_MODEL, _FALLBACK_MODEL]
     error_line = log_line_starting_with(logs, "loop llm_error")
     assert "FallbackLLMFailedError" in error_line

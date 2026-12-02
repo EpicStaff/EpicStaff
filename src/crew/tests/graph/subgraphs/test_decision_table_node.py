@@ -103,6 +103,14 @@ def error_details(redis_service: MagicMock) -> list[str]:
     ]
 
 
+def error_codes_and_details(redis_service: MagicMock) -> list[tuple[str, str]]:
+    return [
+        (message["error"]["code"], message["error"]["detail"])
+        for message in published_messages(redis_service)
+        if message["message_type"] == "error"
+    ]
+
+
 @pytest.fixture
 def captured_logs():
     records: list[str] = []
@@ -244,7 +252,7 @@ class SequenceRunPythonCodeService:
         ),
     ],
 )
-async def test_a_sandbox_failure_streams_its_error_detail_after_the_condition(group, results):
+async def test_a_sandbox_failure_streams_its_code_and_detail_after_the_condition(group, results):
     node_data = DecisionTableNodeData(
         node_name="dt_node", conditional_group_list=[group], next_error_node="error_node"
     )
@@ -253,31 +261,40 @@ async def test_a_sandbox_failure_streams_its_error_detail_after_the_condition(gr
     result = await subgraph.ainvoke(make_state())
 
     assert result["system_variables"]["nodes"]["dt_node"]["result_node"] == "error_node"
-    assert error_details(redis_service) == [
-        'Condition "High score": Sandbox worker was lost; the job may not have finished.'
+    assert error_codes_and_details(redis_service) == [
+        (
+            "worker_lost",
+            'Condition "High score": Sandbox worker was lost; the job may not have finished.',
+        )
     ]
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("stderr", "error", "expected_details"),
+    ("stderr", "error", "expected_card"),
     [
         pytest.param(
             "child wrote this",
             {"code": "unsafe_control_file", "detail": "The code couldn't run because of a server error."},
-            'Condition "High score": child wrote this\nThe code couldn\'t run because of a server error.',
+            ("unsafe_control_file", 'Condition "High score": The code couldn\'t run because of a server error.'),
             id="code-wrote-then-sandbox-failed",
         ),
         pytest.param(
             "",
             {"code": "worker_lost", "detail": "Sandbox worker was lost; the job may not have finished.", "attr": None},
-            'Condition "High score": Sandbox worker was lost; the job may not have finished.',
+            ("worker_lost", 'Condition "High score": Sandbox worker was lost; the job may not have finished.'),
             id="error-with-an-extra-field",
+        ),
+        pytest.param(
+            "",
+            {"code": "worker_lost", "reason": "/opt/sandbox/worker.py line 3"},
+            ("server_error", 'Condition "High score": The code couldn\'t run because of a server error.'),
+            id="malformed-error",
         ),
     ],
 )
-async def test_a_condition_shows_the_codes_stderr_before_the_sandbox_error(
-    stderr, error, expected_details
+async def test_a_condition_the_sandbox_failed_shows_the_sandbox_failure_not_the_stderr(
+    stderr, error, expected_card
 ):
     failed = {**SANDBOX_LOST_RESULT, "stderr": stderr, "error": error}
     node_data = DecisionTableNodeData(
@@ -289,4 +306,4 @@ async def test_a_condition_shows_the_codes_stderr_before_the_sandbox_error(
 
     await subgraph.ainvoke(make_state())
 
-    assert error_details(redis_service) == [expected_details]
+    assert error_codes_and_details(redis_service) == [expected_card]

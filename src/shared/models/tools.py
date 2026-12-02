@@ -164,10 +164,11 @@ class CodeResultData(BaseModel):
     stdout: str
     returncode: int = 0
     # A sandbox platform failure as `{code, detail}`; None when the code ran. A plain dict
-    # because src/shared doesn't depend on foundation: services build and validate it with
+    # because src/shared/models doesn't depend on foundation: services build and validate it with
     # foundation's ErrorDetailSchema. Typed loosely so a key or value a newer producer adds
     # never drops the whole result. stderr is never replaced by a platform failure: it keeps
-    # whatever the code wrote, and a timeout still appends its sentence there.
+    # whatever the code wrote and nothing else. A timeout is reported here too, with the
+    # code `timed_out`.
     error: dict[str, Any] | None = None
 
     model_config = ConfigDict(from_attributes=True)

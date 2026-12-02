@@ -13,10 +13,9 @@ from foundation.transport.http import (
     ClientValidationError,
 )
 from services.graph.events import StopEvent
-from services.graph.exceptions import KnowledgeSearchError
+from services.graph.exceptions import KnowledgeSearchError, RefusedTemplatePlaceholderError
 from services.graph.nodes.knowledge_node import KnowledgeNode
 from services.knowledge_search_service import KnowledgeSearchService
-from src.shared.flow_templates import RefusedPlaceholderError
 from src.shared.models import (
     FoundChunk,
     GraphRagBasicSearchParams,
@@ -296,7 +295,7 @@ def test_refused_query_placeholder_fails_before_any_search():
     node = make_node(service)
     node.query_template = "Docs about {q._x}"
 
-    with pytest.raises(RefusedPlaceholderError):
+    with pytest.raises(RefusedTemplatePlaceholderError):
         asyncio.run(
             node.execute(state={}, writer=MagicMock(), execution_order=1, input_={"q": {"_x": "x"}})
         )

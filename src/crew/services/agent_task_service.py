@@ -37,6 +37,7 @@ from foundation.schemas import ErrorDetailSchema
 from loguru import logger
 from pydantic import ValidationError
 from services.graph.events import StopEvent
+from services.graph.exceptions import PublicError
 from services.redis_service import RedisService
 from src.shared.bench_log import BENCH_LEVEL
 from src.shared.models import AgentDefinitionData, AgentNodeData, TaskNodeData
@@ -63,8 +64,14 @@ LIVE_EVENT_TYPES = frozenset(
 """Envelope types forwarded live to ``on_event`` instead of ending the wait."""
 
 
-class AgentTaskError(Exception):
-    """The agent run failed. The message is user-safe: it is shown on the error card."""
+class AgentTaskError(PublicError):
+    """The agent run failed. The message is user-safe: it is shown on the error card.
+
+    Raised directly only with the agent's own code (``llm_auth``, ``agent_timeout``,
+    ...); the class's ``code`` is only the base default every ``PublicError`` must have.
+    Crew raises its subclass ``AgentTaskTimeoutError`` itself, without an agent code,
+    when the agent doesn't answer in time, so that card shows ``agent_task_timeout``.
+    """
 
     code = "agent_task_failed"
 
@@ -73,19 +80,27 @@ class AgentTaskTimeoutError(AgentTaskError):
     code = "agent_task_timeout"
 
 
-_LLM_REQUEST_FAILED = "The LLM request failed."
+class AgentResultContractError(Exception):
+    """The agent reported a failure without the `{code, detail}` its contract promises.
+
+    Not a `PublicError`: whatever the agent sent instead can quote a provider's message,
+    so it is only logged and the card gets the fixed node-failed fact.
+    """
 
 
-def _agent_error_detail(error: object, correlation_id: str) -> str:
-    # Only the agent's {code, detail} is shown. An agent older than that contract sends
-    # its raw str(error), which can quote the provider's message: it is logged instead.
+def _agent_failure(error: object, correlation_id: str) -> AgentTaskError:
+    """Return the error to raise for the failure item of an agent envelope.
+
+    Raises:
+        AgentResultContractError: The item isn't a valid `{code, detail}`.
+    """
     try:
-        return ErrorDetailSchema.model_validate(error).detail
-    except ValidationError:
-        logger.warning(
-            "agent error without code and detail correlation_id={} error={}", correlation_id, error
-        )
-        return _LLM_REQUEST_FAILED
+        failure = ErrorDetailSchema.model_validate(error)
+    except ValidationError as validation_error:
+        raise AgentResultContractError(
+            f"agent failure without code and detail correlation_id={correlation_id}"
+        ) from validation_error
+    return AgentTaskError(failure.detail, code=failure.code)
 
 
 class AgentTaskService:
@@ -227,16 +242,12 @@ class AgentTaskService:
                         continue
 
                     if envelope.type == "agent.error":
-                        raise AgentTaskError(
-                            _agent_error_detail(envelope.payload.get("error"), correlation_id)
-                        )
+                        raise _agent_failure(envelope.payload.get("error"), correlation_id)
 
                     if envelope.type == "agent.result":
                         stop_reason = envelope.payload.get("stop_reason")
                         if stop_reason in FAILURE_STOP_REASONS:
-                            raise AgentTaskError(
-                                _agent_error_detail(envelope.payload.get("error"), correlation_id)
-                            )
+                            raise _agent_failure(envelope.payload.get("error"), correlation_id)
                         return envelope.payload
 
     def _build_agent_spec(

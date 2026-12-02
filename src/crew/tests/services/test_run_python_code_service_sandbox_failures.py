@@ -18,7 +18,8 @@ from clients import sandbox as sandbox_client_module
 from clients.sandbox import SandboxClient
 from services.graph.events import STOP_CHECK_INTERVAL_S, StopEvent
 from services.graph.exceptions import StopSession
-from services.run_python_code_service import RunPythonCodeService, code_failure_text
+from services.run_python_code_service import RunPythonCodeService
+from src.shared.sandbox_answers import sandbox_failure
 from tests.services.conftest import (
     CREW_RESULT_CHANNEL,
     REJECTED_RETRY_AFTER_S,
@@ -284,4 +285,8 @@ async def test_a_sandbox_error_with_an_extra_field_still_reaches_the_node(
 
     result = await asyncio.wait_for(running, timeout=5)
 
-    assert code_failure_text(result) == "Sandbox worker was lost; the job may not have finished."
+    failure = sandbox_failure(result)
+    assert (failure.code, failure.detail) == (
+        "worker_lost",
+        "Sandbox worker was lost; the job may not have finished.",
+    )

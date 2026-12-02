@@ -1,20 +1,22 @@
 import json
 from typing import Any
 
+from foundation.schemas import ErrorDetailSchema
 from langgraph.types import StreamWriter
 from models.graph_models import GraphMessage, PythonMessageData
 from models.state import State
 from services.graph.events import StopEvent
-from services.graph.exceptions import ReturnCodeError
+from services.graph.exceptions import ReturnCodeError, SandboxRunError
 from services.graph.nodes.base_node import BaseNode
 from services.run_python_code_service import (
     RunPythonCodeService,
     build_state_globals,
-    code_failure_text,
+    raise_for_failed_run,
     streamed_execution_data,
 )
 from src.shared.models import PythonCodeData
 from src.shared.models.storage_scope import StorageCredentials
+from src.shared.sandbox_answers import sandbox_failure
 
 
 class PythonNode(BaseNode):
@@ -71,29 +73,46 @@ class PythonNode(BaseNode):
     def read_execution_data(
         self, python_code_execution_data: dict, writer: StreamWriter, execution_order: int
     ) -> Any:
-        """Stream the sandbox's execution data and return the code's result.
+        return read_execution_data(self, python_code_execution_data, writer, execution_order)
 
-        Raises:
-            ReturnCodeError: The code exited non-zero, or the sandbox couldn't run it;
-                carries the code's stderr or the sandbox's error detail.
-        """
-        self.write_python_message(python_code_execution_data, writer, execution_order)
 
-        if python_code_execution_data["returncode"] != 0:
-            raise ReturnCodeError(code_failure_text(python_code_execution_data))
+def read_execution_data(
+    node: BaseNode, python_code_execution_data: dict, writer: StreamWriter, execution_order: int
+) -> Any:
+    """Stream a code run's execution data as `node`'s and return the code's result.
 
-        return json.loads(python_code_execution_data["result_data"])
+    Raises:
+        SandboxRunError: The sandbox couldn't run the code; carries the sandbox's own
+            code and detail.
+        ReturnCodeError: The code exited non-zero; carries the code's stderr.
+    """
+    failure = sandbox_failure(python_code_execution_data)
+    write_python_message(node, python_code_execution_data, failure, writer, execution_order)
+    raise_for_failed_run(
+        python_code_execution_data,
+        failure,
+        SandboxRunError,
+        returncode_error_class=ReturnCodeError,
+    )
 
-    def write_python_message(
-        self, python_code_execution_data: dict, writer: StreamWriter, execution_order: int
-    ):
-        python_message_data = PythonMessageData(
-            python_code_execution_data=streamed_execution_data(python_code_execution_data),
-        )
-        graph_message = GraphMessage(
-            session_id=self.session_id,
-            name=self.node_name,
-            execution_order=execution_order,
-            message_data=python_message_data,
-        )
-        writer(graph_message)
+    return json.loads(python_code_execution_data["result_data"])
+
+
+def write_python_message(
+    node: BaseNode,
+    python_code_execution_data: dict,
+    failure: ErrorDetailSchema | None,
+    writer: StreamWriter,
+    execution_order: int,
+) -> None:
+    """Stream a code run's execution data, with `failure` shown in its stderr, as `node`'s."""
+    python_message_data = PythonMessageData(
+        python_code_execution_data=streamed_execution_data(python_code_execution_data, failure),
+    )
+    graph_message = GraphMessage(
+        session_id=node.session_id,
+        name=node.node_name,
+        execution_order=execution_order,
+        message_data=python_message_data,
+    )
+    writer(graph_message)

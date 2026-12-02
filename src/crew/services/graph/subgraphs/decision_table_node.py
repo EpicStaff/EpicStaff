@@ -9,7 +9,8 @@ from models.graph_models import GraphMessage
 from models.state import State
 from services.graph.custom_message_writer import CustomSessionMessageWriter
 from services.graph.events import StopEvent
-from services.run_python_code_service import RunPythonCodeService, code_failure_text
+from services.graph.exceptions import PublicError
+from services.run_python_code_service import RunPythonCodeService, raise_for_failed_run
 from src.crew.services.graph.session_audit_provider import emit_session_audit_event
 from src.shared.models import (
     ConditionGroupData,
@@ -17,13 +18,23 @@ from src.shared.models import (
     PythonCodeData,
 )
 from src.shared.models.storage_scope import StorageCredentials
+from src.shared.sandbox_answers import sandbox_failure
 from src.shared.sandbox_errors import SANDBOX_SERVER_ERROR_MESSAGE
 
 
-class DecisionTableNodeDataError(Exception):
+class DecisionTableNodeDataError(PublicError):
     """A condition group failed; the message is the fact streamed to the user."""
 
     code = "decision_table_failed"
+
+
+def _raise_for_failed_run(python_code_execution_data: dict, group_name: str) -> None:
+    raise_for_failed_run(
+        python_code_execution_data,
+        sandbox_failure(python_code_execution_data),
+        DecisionTableNodeDataError,
+        subject=f'Condition "{group_name}"',
+    )
 
 
 class DecisionTableNodeSubgraph:
@@ -132,10 +143,7 @@ def main(**kwargs) -> bool:
             python_code_execution_data["execution_id"],
             python_code_execution_data["returncode"],
         )
-        if python_code_execution_data["returncode"] != 0:
-            raise DecisionTableNodeDataError(
-                f'Condition "{group_name}": {code_failure_text(python_code_execution_data)}'
-            )
+        _raise_for_failed_run(python_code_execution_data, group_name)
 
         variables = self._read_result(python_code_execution_data, group_name)
         state["variables"].update(variables)
@@ -166,10 +174,7 @@ def main(variables: dict) -> bool:
             stop_event=self.stop_event,
             storage_credentials=self.storage_credentials,
         )
-        if python_code_execution_data["returncode"] != 0:
-            raise DecisionTableNodeDataError(
-                f'Condition "{group_name}": {code_failure_text(python_code_execution_data)}'
-            )
+        _raise_for_failed_run(python_code_execution_data, group_name)
         result = self._read_result(python_code_execution_data, group_name)
         if result is None:
             raise DecisionTableNodeDataError(

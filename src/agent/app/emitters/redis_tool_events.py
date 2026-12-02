@@ -11,6 +11,8 @@ an auxiliary streaming failure never aborts the run.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from loguru import logger
 
 from app.emitters.redis_batch import RedisStreamBatchEmitter
@@ -18,10 +20,14 @@ from app.llm.client import LLMChunk
 from app.logging_utils import format_exception_for_log
 from app.usage import TokenUsageAccumulator
 from shared.knowledge.target import KnowledgeSearchTarget
-from shared.models.agent_service import LoopResult, ToolResult
+from shared.models.agent_service import ToolResult
 from shared.models.ai_providers import LLMData
 from shared.models.knowledge_new import FoundChunk, SearchUsage
 from shared.redis_streams import RedisStreamClient, StreamEnvelope
+
+if TYPE_CHECKING:
+    # Annotation only: app.loop imports the emitters, so a runtime import would be circular.
+    from app.loop.result import LoopResult
 
 LIVE_ARGUMENTS_MAX_CHARS = 2000
 LIVE_CONTENT_MAX_CHARS = 2000
@@ -220,6 +226,9 @@ class RedisStreamToolEventEmitter(RedisStreamBatchEmitter):
             "token_usage": usage.to_token_usage() if usage is not None else {},
         }
 
+        # A plain string on purpose, unlike a failed `agent.result`'s `{code, detail}`:
+        # this is the live event of one search the agent can recover from, not the
+        # run's failure.
         if error is not None:
             payload["error"] = error
 

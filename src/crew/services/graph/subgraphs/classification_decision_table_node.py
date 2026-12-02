@@ -10,9 +10,10 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import StreamWriter
 from loguru import logger
 from pydantic import ValidationError
-from services.graph.exceptions import InvalidStatePathError
+from services.graph.exceptions import InvalidStatePathError, PublicError
 from services.graph.storage_credentials_picker import pick_storage_credentials
-from services.run_python_code_service import RunPythonCodeService, code_failure_text
+from services.litellm_failures import describe_litellm_failure
+from services.run_python_code_service import RunPythonCodeService, raise_for_failed_run
 from src.crew.models.graph_models import (
     GraphMessage,
 )
@@ -26,7 +27,6 @@ from src.crew.services.secret_decryption import (
     decrypt_system_one_config,
 )
 from src.shared.flow_templates import RefusedPlaceholderError, render_template
-from src.shared.litellm_errors import describe_litellm_error
 from src.shared.models import PythonCodeData
 from src.shared.models.graph_nodes import (
     ClassificationConditionGroupData,
@@ -35,6 +35,7 @@ from src.shared.models.graph_nodes import (
 )
 from src.shared.models.storage_scope import StorageCredentials
 from src.shared.models.system_one import SYSTEM_ONE_PROMPT_KIND, SYSTEM_ONE_QUESTIONS_ADAPTER
+from src.shared.sandbox_answers import sandbox_failure
 from src.shared.sandbox_errors import SANDBOX_SERVER_ERROR_MESSAGE
 from src.shared.state_path import split_state_path_segments
 from src.shared.system_one.adapter import SystemOneError, evaluate
@@ -92,10 +93,16 @@ def main(expressions, variables):
 """
 
 
-class ClassificationDecisionTableNodeError(Exception):
+class ClassificationDecisionTableNodeError(PublicError):
     """Custom exception for errors related to ClassificationDecisionTableNode."""
 
     code = "classification_decision_table_failed"
+
+
+def _raise_for_failed_run(result: dict, subject: str) -> None:
+    raise_for_failed_run(
+        result, sandbox_failure(result), ClassificationDecisionTableNodeError, subject=subject
+    )
 
 
 def _read_state_path(roots: DotDict, path: str) -> Any:
@@ -264,8 +271,7 @@ class ClassificationDecisionTableNodeSubgraph:
             ),
         )
 
-        if result["returncode"] != 0:
-            raise ClassificationDecisionTableNodeError(f"{label} code: {code_failure_text(result)}")
+        _raise_for_failed_run(result, f"{label} code")
 
         if output_variable_path:
             output = json.loads(result["result_data"])
@@ -390,8 +396,7 @@ class ClassificationDecisionTableNodeSubgraph:
             storage_credentials=self.storage_credentials,
         )
 
-        if result["returncode"] != 0:
-            raise ClassificationDecisionTableNodeError(f"{scope}: {code_failure_text(result)}")
+        _raise_for_failed_run(result, scope)
         try:
             evaluation = json.loads(result["result_data"])
             return evaluation["results"], evaluation["error"], evaluation["not_boolean"]
@@ -456,10 +461,7 @@ def main(**kwargs) -> dict:
             storage_credentials=self.storage_credentials,
         )
 
-        if result["returncode"] != 0:
-            raise ClassificationDecisionTableNodeError(
-                f'Condition "{group_name}": {code_failure_text(result)}'
-            )
+        _raise_for_failed_run(result, f'Condition "{group_name}"')
 
         try:
             variables = json.loads(result["result_data"])
@@ -603,7 +605,7 @@ def main(**kwargs) -> dict:
             )
         # The provider's message can quote the API key or the endpoint: it is only logged.
         except Exception as e:
-            fact = describe_litellm_error(e, llm_data.config.model)
+            fact = describe_litellm_failure(e, llm_data.config.model)
             # Not an LLM failure (a bug, a parse error): the row loop logs it and shows
             # the node's generic fact.
             if fact is None:
@@ -612,7 +614,7 @@ def main(**kwargs) -> dict:
                 "LLM call failed for prompt '{}' in node '{}'", prompt_id, self.node_name
             )
             raise ClassificationDecisionTableNodeError(
-                f'Prompt "{prompt_id}": {fact.detail}'
+                f'Prompt "{prompt_id}": {fact.detail}', code=fact.code
             ) from e
 
         # Capture raw response text before JSON parsing

@@ -9,9 +9,8 @@ from __future__ import annotations
 
 import pytest
 from app.emitters.base import Emitter
-from foundation.schemas import ErrorDetailSchema
 from app.exceptions import (
-    AgentServiceError,
+    LoopFailedError,
     InvalidOutputSchemaError,
     SchemaValidationError,
 )
@@ -22,7 +21,9 @@ from app.loop.stop_policy import StopPolicy
 from app.output.enforcer import StructuredOutputEnforcer
 from app.tools.registry import ToolRegistry
 from app.tools.system_tools.structured_output import ANSWER_TOOL
-from shared.models.agent_service import AgentSpec, LoopResult, TokenUsage, ToolResult
+from app.llm.failure_kinds import LlmFailureKind
+from app.loop.result import LoopCallFailed, LoopFailure, LoopResult, LoopTimedOut
+from shared.models.agent_service import AgentSpec, TokenUsage, ToolResult
 from shared.models.ai_providers import LLMConfigData, LLMData
 from tests.cancellation import never_cancelled
 from tests.log_capture import log_line_starting_with, capture_logs_at
@@ -325,10 +326,9 @@ class FailingLoop(AgentLoop):
     Tracks how many times run() was called.
     """
 
-    def __init__(self, stop_reason: str, error: str | None, error_code: str | None = None) -> None:
+    def __init__(self, stop_reason: str, failure: LoopFailure) -> None:
         self._stop_reason = stop_reason
-        self._error = error
-        self._error_code = error_code
+        self._failure = failure
         self.call_count = 0
 
     async def run(
@@ -345,53 +345,33 @@ class FailingLoop(AgentLoop):
             iterations=0,
             stop_reason=self._stop_reason,
             token_usage=TokenUsage(),
-            error=self._error,
-            error_code=self._error_code,
+            failure=self._failure,
         )
 
 
-async def test_llm_error_during_enforcement_raises_agent_service_error():
-    """Loop returns llm_error → AgentServiceError carrying the loop's fact, not SchemaValidationError."""
-    fact = 'The provider rejected the API key for model "gpt-4o".'
-    loop = FailingLoop(stop_reason="llm_error", error=fact, error_code="llm_auth")
+LLM_CALL_FAILED = LoopCallFailed(kind=LlmFailureKind.AUTH, model_name="gpt-4o")
+
+
+@pytest.mark.parametrize(
+    ("stop_reason", "failure"),
+    [
+        ("llm_error", LLM_CALL_FAILED),
+        ("timeout", LoopTimedOut(agent_name="a", time_limit_s=30)),
+    ],
+    ids=["llm-error", "timeout"],
+)
+async def test_a_failed_loop_during_enforcement_raises_with_why_it_failed(stop_reason, failure):
+    """The loop's failure travels on, not a SchemaValidationError, and nothing is retried."""
+    loop = FailingLoop(stop_reason=stop_reason, failure=failure)
     enforcer = StructuredOutputEnforcer(loop, max_retries=2)
     context = _make_context()
 
-    with pytest.raises(AgentServiceError) as exc_info:
+    with pytest.raises(LoopFailedError) as exc_info:
         await enforcer.enforce(context, OBJECT_SCHEMA, FakeEmitter())
 
-    assert exc_info.value.error == ErrorDetailSchema(code="llm_auth", detail=fact)
-    assert not isinstance(exc_info.value, SchemaValidationError)
+    assert exc_info.value.failure == failure
     assert loop.call_count == 1
     assert context.tool_choice is None
-
-
-async def test_timeout_during_enforcement_raises_agent_service_error():
-    """Loop returns timeout → AgentServiceError, not SchemaValidationError."""
-    loop = FailingLoop(stop_reason="timeout", error="execution exceeded 30s")
-    enforcer = StructuredOutputEnforcer(loop, max_retries=2)
-    context = _make_context()
-
-    with pytest.raises(AgentServiceError) as exc_info:
-        await enforcer.enforce(context, OBJECT_SCHEMA, FakeEmitter())
-
-    assert "execution exceeded 30s" in str(exc_info.value)
-    assert not isinstance(exc_info.value, SchemaValidationError)
-    assert loop.call_count == 1
-    assert context.tool_choice is None
-
-
-async def test_failure_stop_reason_with_no_error_message_uses_fallback():
-    """When error field is None, a fallback message is constructed from stop_reason."""
-    loop = FailingLoop(stop_reason="llm_error", error=None)
-    enforcer = StructuredOutputEnforcer(loop, max_retries=2)
-    context = _make_context()
-
-    with pytest.raises(AgentServiceError) as exc_info:
-        await enforcer.enforce(context, OBJECT_SCHEMA, FakeEmitter())
-
-    assert "llm_error" in str(exc_info.value)
-    assert exc_info.value.error is None
 
 
 # ---------------------------------------------------------------------------
@@ -405,7 +385,7 @@ BARE_FIELD_MAP_SCHEMA = {"reasoning": {"type": "string", "description": "why"}}
 async def test_bare_field_map_schema_raises_before_any_llm_call():
     """A bare field map has no top-level 'type' — enforce() must reject it
     without ever calling the loop, since the schema is known upfront."""
-    loop = FailingLoop(stop_reason="llm_error", error="should never run")
+    loop = FailingLoop(stop_reason="llm_error", failure=LLM_CALL_FAILED)
     enforcer = StructuredOutputEnforcer(loop, max_retries=2)
     context = _make_context()
 
@@ -418,7 +398,7 @@ async def test_bare_field_map_schema_raises_before_any_llm_call():
 async def test_invalid_output_schema_is_not_retried():
     """InvalidOutputSchemaError is raised once, not wrapped as SchemaValidationError
     and not retried across max_retries attempts."""
-    loop = FailingLoop(stop_reason="llm_error", error="should never run")
+    loop = FailingLoop(stop_reason="llm_error", failure=LLM_CALL_FAILED)
     enforcer = StructuredOutputEnforcer(loop, max_retries=3)
     context = _make_context()
 

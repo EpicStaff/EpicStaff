@@ -13,10 +13,18 @@ import json
 from unittest.mock import MagicMock
 
 from app.emitters.redis_batch import RedisStreamBatchEmitter
-from app.exceptions import AgentServiceError
-from foundation.schemas import ErrorDetailSchema
-from shared.models.agent_service import LoopResult, TaskRunSummary, TokenUsage
+from app.exceptions import LoopFailedError
+from app.llm.failure_kinds import LlmFailureKind
+from app.loop.result import LoopCallFailed, LoopResult
+from shared.models.agent_service import TaskRunSummary, TokenUsage
 from tests.log_capture import log_line_starting_with, capture_logs_at
+
+AGENT_FAILED_ITEM = {
+    "code": "agent_failed",
+    "detail": "The agent failed.",
+    "attr": None,
+    "context": None,
+}
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -336,31 +344,6 @@ async def test_on_final_masks_sensitive_fields_in_logs_but_not_published_payload
     assert task_payload["structured_output"] == task_secret_output
 
 
-async def test_on_final_masks_error_text_in_logs_but_not_published_payload():
-    """result.error can echo prompt content through str(exception); logs must not carry it."""
-    emitter, published = _make_emitter()
-    error_marker = "ERROR_ECHOING_USER_PROMPT_314"
-    result = LoopResult(
-        final_text=None,
-        error=error_marker,
-        error_code="llm_failed",
-        tool_invocations=0,
-        iterations=1,
-        stop_reason="llm_error",
-        token_usage=TokenUsage(),
-    )
-
-    with capture_logs_at("DEBUG") as logs:
-        await emitter.on_final(result)
-
-    result_line = log_line_starting_with(logs, "agent.result ")
-    assert error_marker not in result_line
-    assert "<redacted" in result_line
-    assert "llm_error" in result_line, "stop_reason must stay readable"
-
-    assert _decode_payload(published[0])["error"]["detail"] == error_marker
-
-
 async def test_on_error_keeps_the_exception_text_out_of_the_log_and_the_payload():
     """str(exception) can echo prompt content: the ERROR line digests it and crew gets a fixed fact."""
     emitter, published = _make_emitter()
@@ -375,12 +358,7 @@ async def test_on_error_keeps_the_exception_text_out_of_the_log_and_the_payload(
     assert "RuntimeError" in error_line
     assert "<redacted" in error_line
 
-    assert _decode_payload(published[0])["error"] == {
-        "code": "agent_failed",
-        "detail": "The agent failed.",
-        "attr": None,
-        "context": None,
-    }
+    assert _decode_payload(published[0])["error"] == AGENT_FAILED_ITEM
 
 
 # ---------------------------------------------------------------------------
@@ -388,49 +366,55 @@ async def test_on_error_keeps_the_exception_text_out_of_the_log_and_the_payload(
 # ---------------------------------------------------------------------------
 
 
+RATE_LIMIT_ITEM = {
+    "code": "llm_rate_limit",
+    "detail": "The provider's rate limit for model \"gpt-4o\" was reached.",
+    "attr": None,
+    "context": None,
+}
+
+
+RATE_LIMITED = LoopCallFailed(kind=LlmFailureKind.RATE_LIMIT, model_name="gpt-4o")
+
+
 @pytest.mark.parametrize(
-    ("error", "error_code", "expected"),
+    ("stop_reason", "failure", "expected"),
     [
-        (None, None, None),
+        ("completed", None, None),
         (
-            "The provider's rate limit for model \"gpt-4o\" was reached.",
-            "llm_rate_limit",
-            {
-                "code": "llm_rate_limit",
-                "detail": "The provider's rate limit for model \"gpt-4o\" was reached.",
-                "attr": None,
-                "context": None,
-            },
+            "llm_error",
+            RATE_LIMITED,
+            RATE_LIMIT_ITEM,
         ),
     ],
     ids=["success", "llm-failure"],
 )
-async def test_on_final_publishes_the_loop_error_as_code_and_detail(error, error_code, expected):
+async def test_on_final_publishes_why_the_loop_failed_as_code_and_detail(
+    stop_reason, failure, expected
+):
     emitter, published = _make_emitter()
     result = LoopResult(
         final_text=None,
-        error=error,
-        error_code=error_code,
+        failure=failure,
         tool_invocations=0,
         iterations=1,
-        stop_reason="completed" if error is None else "llm_error",
+        stop_reason=stop_reason,
         token_usage=TokenUsage(),
     )
 
-    await emitter.on_final(result)
+    with capture_logs_at("DEBUG") as logs:
+        await emitter.on_final(result)
 
     assert _decode_payload(published[0])["error"] == expected
+    assert stop_reason in log_line_starting_with(logs, "agent.result "), (
+        "stop_reason must stay readable"
+    )
 
 
-async def test_on_error_publishes_the_detail_an_agent_service_error_carries():
+async def test_on_error_publishes_why_the_loop_failed_for_a_failed_loop_run():
     emitter, published = _make_emitter()
-    detail = ErrorDetailSchema(code="llm_auth", detail='The provider rejected the API key for model "gpt-4o".')
+    failure = RATE_LIMITED
 
-    await emitter.on_error(AgentServiceError("task 'a' failed: raw provider text", error=detail))
+    await emitter.on_error(LoopFailedError("task 'a' failed: llm_error", failure))
 
-    assert _decode_payload(published[0])["error"] == {
-        "code": "llm_auth",
-        "detail": 'The provider rejected the API key for model "gpt-4o".',
-        "attr": None,
-        "context": None,
-    }
+    assert _decode_payload(published[0])["error"] == RATE_LIMIT_ITEM

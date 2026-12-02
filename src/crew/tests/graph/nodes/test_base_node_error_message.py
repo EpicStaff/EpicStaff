@@ -3,20 +3,19 @@ from dotdict import DotDict
 from loguru import logger
 
 from foundation.schemas import ErrorDetailSchema
-from services.agent_task_service import AgentTaskError, AgentTaskTimeoutError
 from services.graph.custom_message_writer import CustomSessionMessageWriter
 from services.graph.events import StopEvent
 from services.graph.exceptions import (
     InvalidStatePathError,
-    KeyValueNodeError,
-    KnowledgeSearchError,
-    NodeConfigurationError,
+    PublicError,
+    RefusedTemplatePlaceholderError,
     ReturnCodeError,
+    SandboxRunError,
     StopSession,
 )
 from services.graph.nodes.base_node import BaseNode
+from services.graph.nodes.instruction_render import render_instructions
 from services.graph.nodes.python_node import PythonNode
-from src.shared.flow_templates import RefusedPlaceholderError, render_template
 from src.shared.models import PythonCodeData
 from tests.graph.test_graph_builder import FakePythonCodeExecutorService
 
@@ -49,7 +48,7 @@ class RefusedPlaceholderNode(BaseNode):
     TYPE = "TASK"
 
     async def execute(self, state, writer, execution_order, input_):
-        return render_template("Answer {context._x}", {"context": {"_x": SECRET_TEXT}})
+        return render_instructions("Answer {context._x}", {"context": {"_x": SECRET_TEXT}})
 
 
 class RaisingNode(BaseNode):
@@ -176,7 +175,7 @@ async def test_refused_template_placeholder_is_streamed_verbatim(captured_logs):
     node = RefusedPlaceholderNode(session_id=7, node_name="task", stop_event=StopEvent())
     messages = []
 
-    with pytest.raises(RefusedPlaceholderError):
+    with pytest.raises(RefusedTemplatePlaceholderError):
         await node.run(build_state(), writer=messages.append)
 
     error_messages = [
@@ -338,13 +337,12 @@ async def test_input_map_entry_without_a_path_fails_before_execute_with_a_public
 @pytest.mark.parametrize(
     ("error", "expected_code"),
     [
-        pytest.param(ReturnCodeError("boom"), "python_code_failed", id="python-code"),
-        pytest.param(InvalidStatePathError("boom"), "invalid_state_path", id="state-path"),
-        pytest.param(KeyValueNodeError("boom"), "key_value_failed", id="key-value"),
-        pytest.param(KnowledgeSearchError("boom"), "knowledge_search_failed", id="knowledge"),
-        pytest.param(NodeConfigurationError("boom"), "node_not_configured", id="configuration"),
-        pytest.param(AgentTaskError("boom"), "agent_task_failed", id="agent-task"),
-        pytest.param(AgentTaskTimeoutError("boom"), "agent_task_timeout", id="agent-timeout"),
+        pytest.param(ReturnCodeError("boom"), "python_code_failed", id="class-code"),
+        pytest.param(
+            SandboxRunError("boom", code="isolation_unavailable"),
+            "isolation_unavailable",
+            id="code-override",
+        ),
     ],
 )
 async def test_an_error_written_for_the_user_is_streamed_under_its_own_code(
@@ -364,12 +362,53 @@ async def test_an_error_written_for_the_user_is_streamed_under_its_own_code(
     ]
 
 
-@pytest.mark.parametrize(
-    ("error_class", "expected_code"),
-    [
-        # Never streamed (a stopped node sends no error card), so pinned on the class.
-        pytest.param(StopSession, "session_stopped", id="stop-session"),
-    ],
-)
-def test_an_error_that_is_never_streamed_keeps_its_own_code(error_class, expected_code):
-    assert error_class.code == expected_code
+class CodedLibraryError(Exception):
+    """A third-party error that happens to carry a `code`, like many library errors do."""
+
+    code = "connection_refused"
+
+
+@pytest.mark.asyncio
+async def test_an_error_with_a_code_that_isnt_written_for_the_user_gets_the_fixed_fact(
+    captured_logs,
+):
+    node = RaisingNode(
+        CodedLibraryError(SECRET_TEXT), session_id=7, node_name="node", stop_event=StopEvent()
+    )
+    messages = []
+
+    with pytest.raises(CodedLibraryError):
+        await node.run(build_state(), writer=messages.append)
+
+    error_messages = [
+        message for message in messages if message.message_data.message_type == "error"
+    ]
+    assert [message.message_data.error for message in error_messages] == [
+        error_item("node_failed", 'Node "node" failed.')
+    ]
+    assert SECRET_TEXT in captured_logs[0]
+
+
+def _public_error_classes(base: type) -> list[type]:
+    classes = []
+    for subclass in base.__subclasses__():
+        classes.append(subclass)
+        classes.extend(_public_error_classes(subclass))
+    return classes
+
+
+def test_every_error_written_for_the_user_has_its_own_stable_code():
+    # Imported for their PublicError subclasses, so the walk below sees every one of them.
+    import services.graph.subgraphs.classification_decision_table_node  # noqa: F401
+    import services.graph.subgraphs.decision_table_node  # noqa: F401
+
+    # Keyed by name: a module the suite imports under both `services.` and `src.crew.services.`
+    # defines its class twice.
+    codes = {
+        error_class.__qualname__: error_class.__dict__.get("code")
+        for error_class in _public_error_classes(PublicError)
+    }
+
+    assert len(codes) >= 10
+    assert all(isinstance(code, str) and code for code in codes.values()), codes
+    assert len(set(codes.values())) == len(codes), codes

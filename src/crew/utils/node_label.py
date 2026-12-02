@@ -12,3 +12,8 @@ def runtime_node_name_to_label(node_name: str) -> str:
     nodes can share a label.
     """
     return _RUNTIME_NODE_ID_SUFFIX.sub("", node_name)
+
+
+def display_name(label: str, node_name: str) -> str:
+    """Name a node the way a message to the user does, e.g. `Python node "Clean data #2"`."""
+    return f'{label} "{runtime_node_name_to_label(node_name)}"'

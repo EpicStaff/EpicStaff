@@ -16,7 +16,8 @@ import pytest
 from app.emitters.redis_tool_events import RedisStreamToolEventEmitter
 from app.llm.client import LLMChunk
 from shared.knowledge.target import KnowledgeSearchTarget
-from shared.models.agent_service import LoopResult, TokenUsage, ToolResult
+from app.loop.result import LoopResult
+from shared.models.agent_service import TokenUsage, ToolResult
 from shared.models.ai_providers import LLMConfigData, LLMData
 from shared.models.knowledge import NaiveRagSearchConfig
 from shared.models.knowledge_new import FoundChunk, SearchUsage

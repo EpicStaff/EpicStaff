@@ -5,35 +5,13 @@ from foundation.schemas import ErrorDetailSchema
 from langgraph.types import StreamWriter
 from loguru import logger
 from models.state import State
-from services.agent_task_service import AgentTaskError
 from services.graph.custom_message_writer import CustomSessionMessageWriter
 from services.graph.events import StopEvent
-from services.graph.exceptions import (
-    InvalidStatePathError,
-    KeyValueNodeError,
-    KnowledgeSearchError,
-    NodeConfigurationError,
-    ReturnCodeError,
-    StopSession,
-)
+from services.graph.exceptions import InvalidStatePathError, PublicError, StopSession
 from src.shared.bench_log import BENCH_LEVEL
-from src.shared.flow_templates import RefusedPlaceholderError
 from utils import map_variables_to_input, set_output_variables
-from utils.node_label import runtime_node_name_to_label
+from utils.node_label import display_name
 from utils.state_path import split_state_path
-
-# Errors whose text is written for the user and carries nothing internal, so it is streamed
-# as-is, under the error class's own `code`, instead of the fixed `Node "<name>" failed.` fact.
-_PUBLIC_ERROR_TYPES = (
-    ReturnCodeError,
-    StopSession,
-    InvalidStatePathError,
-    RefusedPlaceholderError,
-    KeyValueNodeError,
-    KnowledgeSearchError,
-    NodeConfigurationError,
-    AgentTaskError,
-)
 
 
 class BaseNode(ABC):
@@ -81,8 +59,7 @@ class BaseNode(ABC):
         return state.get("execution_counts", {}).get(name, 0)
 
     def _display_name(self) -> str:
-        """Name the node the way a message to the user does, e.g. `Python node "Clean data #2"`."""
-        return f'{self.LABEL} "{runtime_node_name_to_label(self.node_name)}"'
+        return display_name(self.LABEL, self.node_name)
 
     def add_start_message(self, writer: StreamWriter, input_: Any, execution_order: int):
         """
@@ -149,8 +126,8 @@ class BaseNode(ABC):
 
         The raw error text is logged, not streamed: the client receives
         `Node "<name>" failed.`, unless the caller supplies an already-safe item in
-        `public_error` or the error is one of _PUBLIC_ERROR_TYPES, whose own code
-        and text are streamed.
+        `public_error` or the error is a `PublicError`, whose own code and text are
+        streamed.
 
         Args:
             writer (StreamWriter): A stream writer to write the message to.
@@ -159,7 +136,7 @@ class BaseNode(ABC):
             public_error (ErrorDetailSchema | None): Safe item to stream instead of
                 the fixed fact.
         """
-        if public_error is None and isinstance(error, _PUBLIC_ERROR_TYPES):
+        if public_error is None and isinstance(error, PublicError):
             public_error = ErrorDetailSchema(code=error.code, detail=str(error))
         self.custom_session_message_writer.add_error_message(
             session_id=self.session_id,

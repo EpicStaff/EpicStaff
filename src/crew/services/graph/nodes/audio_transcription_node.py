@@ -2,7 +2,7 @@ from services.graph.exceptions import NodeConfigurationError
 from services.graph.nodes.generated_code_node import GeneratedCodeNode
 from src.shared.models import PythonCodeData
 from src.shared.models.storage_scope import StorageCredentials
-from utils.node_label import runtime_node_name_to_label
+from utils.node_label import display_name
 
 
 class AudioTranscriptionNode(GeneratedCodeNode):
@@ -22,7 +22,7 @@ class AudioTranscriptionNode(GeneratedCodeNode):
         org_id: int | None = None,
         storage_credentials: StorageCredentials | None = None,
     ):
-        node = f'{self.LABEL} "{runtime_node_name_to_label(node_name)}"'
+        node = display_name(self.LABEL, node_name)
         if not input_map:
             raise NodeConfigurationError(f"{node} has no input file.")
 

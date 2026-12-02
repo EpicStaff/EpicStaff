@@ -1189,26 +1189,36 @@ def litellm_authentication_error(message: str) -> Exception:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("raised", "expected_details"),
+    ("raised", "expected_code", "expected_details"),
     [
         (
             lambda: litellm_authentication_error(_SENSITIVE_EXCEPTION_TEXT),
+            "llm_auth",
             'Prompt "classify": The provider rejected the API key for model "gpt-4o".',
+        ),
+        (
+            lambda: litellm.RateLimitError(
+                message=_SENSITIVE_EXCEPTION_TEXT, llm_provider="openai", model="gpt-4o"
+            ),
+            "llm_rate_limit",
+            'Prompt "classify": The provider\'s rate limit for model "gpt-4o" was reached.',
         ),
         # Not a litellm error, e.g. a bug or a parse failure: not reported as an LLM failure.
         (
             lambda: RuntimeError(_SENSITIVE_EXCEPTION_TEXT),
+            "node_failed",
             'Node "cdt_node" failed.',
         ),
         (
             lambda: ValueError(f"Expecting value: {_SENSITIVE_EXCEPTION_TEXT}"),
+            "node_failed",
             'Node "cdt_node" failed.',
         ),
     ],
-    ids=["authentication-error", "unknown-error", "parse-error"],
+    ids=["authentication-error", "rate-limit-error", "unknown-error", "parse-error"],
 )
 async def test_llm_failure_states_the_fact_after_the_prompt_and_logs_the_provider_text(
-    monkeypatch, captured_logs, raised, expected_details
+    monkeypatch, captured_logs, raised, expected_code, expected_details
 ):
     """The provider's own message can quote the API key and endpoint: it stays in the log."""
     monkeypatch.setattr(RunPythonCodeService, "run_code", fake_run_code, raising=True)
@@ -1239,7 +1249,8 @@ async def test_llm_failure_states_the_fact_after_the_prompt_and_logs_the_provide
         result = await subgraph.ainvoke(make_state({"text": "hello"}))
 
     assert result["system_variables"]["nodes"]["cdt_node"]["result_node"] == "error_node"
-    assert first_error_message(redis_service)["error"]["detail"] == expected_details
+    error = first_error_message(redis_service)["error"]
+    assert (error["code"], error["detail"]) == (expected_code, expected_details)
     assert any("sk-live-abcdef" in record for record in captured_logs)
     # Only a litellm error is logged as a failed LLM call.
     llm_call_logged = any("LLM call failed" in record for record in captured_logs)
@@ -2095,7 +2106,7 @@ async def _expressions_ok_then_sandbox_lost(
         ),
     ],
 )
-async def test_a_sandbox_failure_streams_its_error_detail_after_what_it_ran(
+async def test_a_sandbox_failure_streams_its_code_and_detail_after_what_it_ran(
     monkeypatch, run_code, node_data, expected_details
 ):
     monkeypatch.setattr(RunPythonCodeService, "run_code", run_code, raising=True)
@@ -2103,7 +2114,8 @@ async def test_a_sandbox_failure_streams_its_error_detail_after_what_it_ran(
 
     await subgraph.ainvoke(make_state())
 
-    assert first_error_message(redis_service)["error"]["detail"] == expected_details
+    error = first_error_message(redis_service)["error"]
+    assert (error["code"], error["detail"]) == ("worker_lost", expected_details)
 
 
 def _run_code_failing_with(stderr: str, error: dict):
@@ -2128,24 +2140,36 @@ def _run_code_failing_with(stderr: str, error: dict):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("stderr", "error", "expected_details"),
+    ("stderr", "error", "expected_card"),
     [
         pytest.param(
             "child wrote this",
             {"code": "result_too_large", "detail": "The function's return value is too big to save."},
-            "Pre-computation code: child wrote this\nThe function's return value is too big to save.",
+            (
+                "result_too_large",
+                "Pre-computation code: The function's return value is too big to save.",
+            ),
             id="code-wrote-then-sandbox-failed",
         ),
         pytest.param(
             "",
             {"code": "worker_lost", "detail": _SANDBOX_LOST_DETAIL, "attr": None},
-            f"Pre-computation code: {_SANDBOX_LOST_DETAIL}",
+            ("worker_lost", f"Pre-computation code: {_SANDBOX_LOST_DETAIL}"),
             id="error-with-an-extra-field",
+        ),
+        pytest.param(
+            "",
+            {"code": "worker_lost", "reason": "/opt/sandbox/worker.py line 3"},
+            (
+                "server_error",
+                "Pre-computation code: The code couldn't run because of a server error.",
+            ),
+            id="malformed-error",
         ),
     ],
 )
-async def test_computation_code_shows_the_codes_stderr_before_the_sandbox_error(
-    monkeypatch, stderr, error, expected_details
+async def test_computation_code_the_sandbox_failed_shows_the_sandbox_failure_not_the_stderr(
+    monkeypatch, stderr, error, expected_card
 ):
     monkeypatch.setattr(
         RunPythonCodeService, "run_code", _run_code_failing_with(stderr, error), raising=True
@@ -2157,4 +2181,5 @@ async def test_computation_code_shows_the_codes_stderr_before_the_sandbox_error(
 
     await subgraph.ainvoke(make_state())
 
-    assert first_error_message(redis_service)["error"]["detail"] == expected_details
+    error = first_error_message(redis_service)["error"]
+    assert (error["code"], error["detail"]) == expected_card

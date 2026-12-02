@@ -18,7 +18,7 @@ from services.graph.exceptions import SUBFLOW_FAILED_CODE, InvalidStatePathError
 from src.shared.models import GraphData, SubGraphData, SubGraphNodeData
 from src.shared.models.storage_scope import StorageCredentials
 from utils import map_variables_to_input
-from utils.node_label import runtime_node_name_to_label
+from utils.node_label import display_name
 from utils.set_output_variables import set_output_variables
 from utils.state_path import split_state_path
 
@@ -370,7 +370,7 @@ class SubGraphNode:
         )
 
     def _display_name(self) -> str:
-        return f'{self.LABEL} "{runtime_node_name_to_label(self.node_name)}"'
+        return display_name(self.LABEL, self.node_name)
 
     def _flow_name(self) -> str:
         return self.subgraph_data.data.name
