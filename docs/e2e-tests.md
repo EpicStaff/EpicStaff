@@ -75,6 +75,8 @@ make e2e ARGS="--build frontend -- -k flows"    # this branch's frontend, flow t
 
 **Chat (opt-in).** `make e2e ARGS="--with-chat -- -m chat"` starts the chat service and its database for that run and turns `CHAT_ENABLED` on; tests marked `chat` skip themselves otherwise. Both flags can be combined.
 
+**Full release check.** All tests take three runs, one stack at a time to keep memory down: `make e2e`, then `make e2e ARGS="--no-pull --with-chat -- -m chat"`, then `make e2e ARGS="--no-pull --with-audit -- -m audit"`.
+
 `tests/e2e/scripts/run_e2e.py` (what `make e2e` runs) removes any previous e2e stack, pulls
 the images, builds the services named with `--build`, starts the stack, waits for it, runs
 pytest, saves the container logs to `tests/e2e/.logs/` when a test failed and removes the
