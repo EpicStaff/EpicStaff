@@ -37,7 +37,7 @@
             </label>
             <!-- The dialog opens with the focus here, its first field. -->
             <app-custom-input
-                cdkFocusInitial
+                [autofocus]="true"
                 [id]="'copy-role-name'"
                 placeholder="Role name..."
                 ariaLabel="Name"

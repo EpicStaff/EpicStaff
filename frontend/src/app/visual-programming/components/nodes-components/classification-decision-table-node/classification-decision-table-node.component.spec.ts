@@ -295,7 +295,7 @@ describe('ClassificationDecisionTableNodeComponent config warnings', () => {
             const [badge] = badges(render({ check: llmPrompt(null) }));
 
             expect(badge.textContent!.trim()).toBe('⚠ 1 issue');
-            expect(tooltipOf(badge)).toBe('1. LLM config is missing or was deleted.');
+            expect(tooltipOf(badge)).toBe('1. Model configuration is missing or was deleted.');
         });
 
         it('lists several errors one bulleted line each in one chip', () => {

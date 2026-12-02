@@ -73,7 +73,9 @@ function openPanel(
 
 function surfaceField(root: HTMLElement): { label: boolean; pickerAndSummary: boolean } {
     return {
-        label: root.textContent?.includes('Surface (Group of Permissions)') ?? false,
+        label: Array.from(root.querySelectorAll('label.field__label')).some(
+            (element) => element.textContent?.trim() === 'Surface'
+        ),
         pickerAndSummary: root.querySelector('.surface-row') !== null,
     };
 }
