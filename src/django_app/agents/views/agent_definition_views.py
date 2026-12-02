@@ -25,6 +25,7 @@ from tables.swagger_schemas.tools_schemas import (
 )
 from tables.views.mixins import CopyActionMixin, ExportJobActionMixin, InspectActionMixin
 from tables.views.recycle_bin_mixins import RECYCLE_BIN_ACTION_MAP, RecycleBinActionsMixin
+from tables.views.role_access_mixin import RoleAccessActionMixin
 
 from agents.models import AgentDefinition
 from agents.serializers.agent_definition_serializers import (
@@ -46,6 +47,7 @@ class AgentDefinitionViewSet(
     ExportJobActionMixin,
     InspectActionMixin,
     RecycleBinActionsMixin,
+    RoleAccessActionMixin,
     viewsets.ModelViewSet,
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
@@ -60,6 +62,7 @@ class AgentDefinitionViewSet(
         # Copying an agent that owns surfaces also needs surfaces CREATE, checked
         # by AgentDefinitionCopyService inside the copy's transaction.
         "copy": Permission.CREATE,
+        "role_access": Permission.READ,
     }
     recycle_bin_resource_key = RecycleBinSource.AGENT
     copy_service_class = AgentDefinitionCopyService

@@ -27,6 +27,7 @@ from rbac.access.entity_permissions._file_rules import (
     _batch_root_expression,
     _BinnedRow,
     _RoleFileRules,
+    _StoredPath,
 )
 from rbac.access.entity_permissions.dependencies import ActionDependencies
 from rbac.models import Role
@@ -34,6 +35,9 @@ from rbac.models.enums import Permission, ResourceType
 
 # The name under which a row carries a principal's actions on it (`with_actions`).
 _MASK_ANNOTATION = "entity_permissions_mask"
+
+# What no organization may do on a shared built-in item: delete what every organization shares.
+_WITHHELD_ON_SHARED_ITEMS = int(Permission.DELETE)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -104,14 +108,20 @@ class EntityPermissionKind(ABC):
         folders always belong to an organization.
         """
         return Case(
-            When(org__isnull=True, then=mask.bitand(int(~Permission.DELETE))),
+            When(org__isnull=True, then=mask.bitand(~_WITHHELD_ON_SHARED_ITEMS)),
             default=mask,
             output_field=IntegerField(),
         )
 
+    @staticmethod
+    def _on_shared_item(item: Model, mask: int) -> int:
+        """`_on_shared_items` for one loaded item."""
+        return mask & ~_WITHHELD_ON_SHARED_ITEMS if item.org_id is None else mask
+
     # NOTE: the members below say what an own rule on one given item may hold and
-    # what a set of rules gives. They serve the role permission editor and the
-    # escalation ceiling, and stay private until their public names are approved.
+    # what a set of rules gives. They serve the role permission editor, the
+    # escalation ceiling and the "Who has access" report (`RoleAccessReport`), and
+    # stay private until their public names are approved.
 
     # Fields of an item the methods below read; the editor loads them with the item.
     _rule_item_fields: ClassVar[tuple[str, ...]] = ()
@@ -138,6 +148,19 @@ class EntityPermissionKind(ABC):
         for its own item only.
         """
         return []
+
+    def _rules_deciding_for(self, item: Model) -> Q:
+        """Return the filter, on `rule_model`, for the rules of any role that may decide its
+        actions on `item`, a stored item: a flat kind's item is decided by its own rule alone."""
+        return Q(**{self.link_field: item})
+
+    def _inherited_from(self, item: Model, rules: Mapping[Model, int]) -> str | None:
+        """Return the path of the folder whose rule gives a stored `item` its actions, for a
+        role with these own rules; None when its own rule or the default actions do.
+
+        A flat kind has no folders. `rules` are as `_actions_by_rules` takes them.
+        """
+        return None
 
     def _rule_point_rows(self) -> QuerySet:
         """Return the rows whose own rules the escalation ceiling compares, of every organization.
@@ -274,13 +297,27 @@ class StorageEntityPermissionKind(EntityPermissionKind):
             .order_by("pk")
         )
 
-    def _actions_by_rules(
-        self, rules: Mapping[Model, int], *, default_mask: int
-    ) -> Callable[[Model], int]:
-        # A binned folder's rule reaches what was binned with it; a stored item never
-        # takes it, though a new one may have its path (see `_RoleFileRules`). An item is
-        # a rule point, so a binned one carries its batch's top-level path.
-        file_rules = _RoleFileRules(
+    def _rules_deciding_for(self, item: Model) -> Q:
+        # The item's own rule and the rules of the stored folders above it.
+        link = self.link_field
+        return Q(
+            **{
+                f"{link}__org_id": item.org_id,
+                f"{link}__path__in": [item.path, *_StoredPath(item.path).folders_above()],
+                f"{link}__active": True,
+            }
+        )
+
+    def _inherited_from(self, item: Model, rules: Mapping[Model, int]) -> str | None:
+        file_rules = self._file_rules_given(rules)
+        if file_rules.rule_at(item.org_id, item.path) is not None:
+            return None
+        folder_rule = file_rules.nearest_folder_rule_above(item.org_id, item.path)
+        return None if folder_rule is None else folder_rule.path
+
+    def _file_rules_given(self, rules: Mapping[Model, int]) -> _RoleFileRules:
+        """Return the file rules of a role with these own rules, by the item each is on."""
+        return _RoleFileRules(
             self,
             None,
             rule_rows=[
@@ -288,6 +325,14 @@ class StorageEntityPermissionKind(EntityPermissionKind):
                 for item, mask in rules.items()
             ],
         )
+
+    def _actions_by_rules(
+        self, rules: Mapping[Model, int], *, default_mask: int
+    ) -> Callable[[Model], int]:
+        # A binned folder's rule reaches what was binned with it; a stored item never
+        # takes it, though a new one may have its path (see `_RoleFileRules`). An item is
+        # a rule point, so a binned one carries its batch's top-level path.
+        file_rules = self._file_rules_given(rules)
 
         def actions_on(item: Model) -> int:
             # A row binned before batches existed has no batch to find a top-level item

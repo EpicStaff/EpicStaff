@@ -386,6 +386,7 @@ from tables.views.mixins import (
     _ItemBulkDeleteToRecycleBinMixin,
 )
 from tables.views.recycle_bin_mixins import RECYCLE_BIN_ACTION_MAP, RecycleBinActionsMixin
+from tables.views.role_access_mixin import RoleAccessActionMixin
 from tables.views.secret_use import (
     SecretUseCheckedViewSetMixin,
 )
@@ -457,6 +458,7 @@ class PythonCodeToolViewSet(
     ToolUsageActionsMixin,
     _ItemBulkDeleteToRecycleBinMixin,
     RecycleBinActionsMixin,
+    RoleAccessActionMixin,
     viewsets.ModelViewSet,
 ):
     """
@@ -486,6 +488,7 @@ class PythonCodeToolViewSet(
         "export_jobs": Permission.EXPORT,
         "import_entity": Permission.CREATE,
         "inspect_import": Permission.CREATE,
+        "role_access": Permission.READ,
     }
     recycle_bin_resource_key = RecycleBinSource.PYTHON_TOOL
     global_visibility_q = Q(built_in=True)
@@ -658,6 +661,7 @@ class GraphViewSet(
     ExportJobActionMixin,
     InspectActionMixin,
     RecycleBinActionsMixin,
+    RoleAccessActionMixin,
     viewsets.ModelViewSet,
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
@@ -676,6 +680,7 @@ class GraphViewSet(
         "delete_by_uuid": Permission.DELETE,
         "bulk_delete": Permission.DELETE,
         "subflow_usage": Permission.READ,
+        "role_access": Permission.READ,
     }
     recycle_bin_resource_key = RecycleBinSource.FLOW
     copy_service_class = GraphCopyService
@@ -2367,6 +2372,7 @@ class McpToolViewSet(
     ToolUsageActionsMixin,
     _ItemBulkDeleteToRecycleBinMixin,
     RecycleBinActionsMixin,
+    RoleAccessActionMixin,
     viewsets.ModelViewSet,
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
@@ -2384,6 +2390,7 @@ class McpToolViewSet(
         "export_jobs": Permission.EXPORT,
         "import_entity": Permission.CREATE,
         "inspect_import": Permission.CREATE,
+        "role_access": Permission.READ,
     }
     export_job_definition = export_definition(TransferJob.MainEntity.MCP_TOOL)
     # Copy stays ungated on purpose: the copy keeps the source's auth secret and
@@ -2826,6 +2833,7 @@ class SecretViewSet(
     EntityPermissionQuerysetMixin,
     OrgScopedViewSetMixin,
     RecycleBinActionsMixin,
+    RoleAccessActionMixin,
     mixins.ListModelMixin,
     mixins.CreateModelMixin,
     mixins.RetrieveModelMixin,
@@ -2844,7 +2852,12 @@ class SecretViewSet(
     permission_classes = [IsAuthenticated, DenyPersonalAndSystemApiKeys, HasOrgPermission]
     rbac_resource_type = ResourceType.SECRETS
     entity_permission_kind = "secret"
-    rbac_action_map = {**DEFAULT_ACTION_MAP, **RECYCLE_BIN_ACTION_MAP, "usage": Permission.READ}
+    rbac_action_map = {
+        **DEFAULT_ACTION_MAP,
+        **RECYCLE_BIN_ACTION_MAP,
+        "usage": Permission.READ,
+        "role_access": Permission.READ,
+    }
     recycle_bin_resource_key = RecycleBinSource.SECRET
     # system=True rows (e.g. org-level MinIO credentials) are internal to
     # storage_credentials and must never be visible through this API — not

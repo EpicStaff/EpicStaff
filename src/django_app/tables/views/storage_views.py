@@ -89,6 +89,7 @@ from tables.views.recycle_bin_mixins import (
     purge_permissions,
     request_actor,
 )
+from tables.views.role_access_mixin import _STORAGE_ROLE_ACCESS_SCHEMA, RoleAccessActionMixin
 from tables.views.storage_bin_purge_access import StorageBinPurgeAccess
 from user_audit.context import mark_request_handled
 from user_audit.read_only import reads_only
@@ -159,7 +160,7 @@ def _record_flows_updated(graphs: list[Graph]) -> None:
         mark_request_handled()
 
 
-class StorageAPIView(OrgScopedResolverMixin, ViewSet):
+class StorageAPIView(OrgScopedResolverMixin, RoleAccessActionMixin, ViewSet):
     # Authenticates with the project defaults, so every credential the API accepts
     # (plugin service accounts included) reaches storage under its own permissions.
     # The upload stream app authenticates with this view's classes too.
@@ -187,6 +188,7 @@ class StorageAPIView(OrgScopedResolverMixin, ViewSet):
         "delete_file": Permission.DELETE,
         "usage": Permission.READ,
         "remove_from_graph": Permission.READ,
+        "role_access": Permission.READ,
         **RECYCLE_BIN_ACTION_MAP,
     }
 
@@ -288,6 +290,16 @@ class StorageAPIView(OrgScopedResolverMixin, ViewSet):
         else:
             response["graphs"] = []
         return Response(response)
+
+    @extend_schema(**_STORAGE_ROLE_ACCESS_SCHEMA)
+    @action(detail=False, methods=["get"], url_path="role-access")
+    def role_access(self, request):
+        """Who has access to the file or folder at `?path=`: the path form of the item action."""
+        params = StoragePathQuerySerializer(data=request.query_params)
+        params.is_valid(raise_exception=True)
+        path = params.validated_data["path"]
+        item = self._item_at(path, not_found=NotFound({"path": f"File does not exist: {path}"}))
+        return self._role_access_response(kind_for("file"), item)
 
     def _file_content_response(self, request, disposition: str) -> HttpResponse:
         org_id = self.get_active_org_id()

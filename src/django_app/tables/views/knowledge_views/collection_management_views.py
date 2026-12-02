@@ -49,6 +49,7 @@ from tables.swagger_schemas.knowledge_schemas.collection_management_schemas impo
 )
 from tables.views.mixins import ExportJobActionMixin, InspectActionMixin
 from tables.views.recycle_bin_mixins import RECYCLE_BIN_ACTION_MAP, RecycleBinActionsMixin
+from tables.views.role_access_mixin import RoleAccessActionMixin
 from user_audit.recorder import record_copy
 
 redis_service = RedisService()
@@ -64,6 +65,7 @@ class SourceCollectionViewSet(
     ExportJobActionMixin,
     InspectActionMixin,
     RecycleBinActionsMixin,
+    RoleAccessActionMixin,
     viewsets.ModelViewSet,
 ):
     """
@@ -84,6 +86,7 @@ class SourceCollectionViewSet(
     - GET /source-collections/recycle-bin/ - List the org's binned collections
     - POST /source-collections/{id}/restore/ - Restore a binned collection
     - DELETE /source-collections/{id}/purge/ - Delete a binned collection for good (superadmin only)
+    - GET /source-collections/{id}/role-access/ - Who has access: every role, its actions and why
 
     Each collection is checked per item: the caller is served only the collections it may
     View, and every action on one needs that action on it.
@@ -104,6 +107,7 @@ class SourceCollectionViewSet(
         "available_rags": Permission.READ,
         "export_jobs": Permission.EXPORT,
         "inspect_import": Permission.CREATE,
+        "role_access": Permission.READ,
     }
     recycle_bin_resource_key = RecycleBinSource.COLLECTION
     export_job_definition = export_definition(TransferJob.MainEntity.SOURCE_COLLECTION)
