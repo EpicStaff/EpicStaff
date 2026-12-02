@@ -1,5 +1,6 @@
+import uuid
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import ClassVar
 
@@ -31,6 +32,11 @@ from rbac.models.enums import Permission, ResourceType
 
 # The name under which a row carries a principal's actions on it (`with_actions`).
 _MASK_ANNOTATION = "entity_permissions_mask"
+
+# The unsaved binned file the ceiling compares inside each binned folder rule point: a
+# name and a batch no stored item has (`StorageEntityPermissionKind._probes_below`).
+_PROBE_NAME = "ceiling probe"
+_PROBE_BATCH = uuid.UUID(int=0)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -125,6 +131,14 @@ class EntityPermissionKind(ABC):
     def _actions_a_rule_may_hold(self) -> Permission:
         """The actions an own rule may hold on some item of the kind: every `_rule_actions_on`."""
         return self.entity_actions
+
+    def _probes_below(self, points: Sequence[Model]) -> list[Model]:
+        """Return unsaved items the ceiling compares next to the rule `points`.
+
+        For a kind where a rule decides for items that are no rule points and that
+        the points' comparison does not already speak for; none for a flat kind.
+        """
+        return []
 
     def _rule_point_rows(self) -> QuerySet:
         """Return the rows whose own rules the escalation ceiling compares, of every organization.
@@ -228,6 +242,31 @@ class StorageEntityPermissionKind(EntityPermissionKind):
         # A binned point is judged within its batch (see `_RoleFileRules`).
         return super()._rule_point_rows().annotate(**{_BATCH_ROOT: _batch_root_expression()})
 
+    def _probes_below(self, points: Sequence[Model]) -> list[Model]:
+        # A binned folder's rule also narrows what binned rows of other batches below it
+        # get, and those rows are no rule points. One unsaved binned file of a batch of
+        # its own, directly inside each binned folder point, stands for all of them: the
+        # rules of the points decide alike for every such row, and alike under binned
+        # folders of several batches at one path, so one probe serves a path.
+        binned_folders = {
+            (point.org_id, point.path): point
+            for point in points
+            if not point.active and self._is_folder(point) and point.path.endswith("/")
+        }
+        return [self._binned_probe_inside(folder) for folder in binned_folders.values()]
+
+    def _binned_probe_inside(self, folder: Model) -> Model:
+        probe = self.model(
+            org_id=folder.org_id,
+            path=f"{folder.path}{_PROBE_NAME}",
+            name=_PROBE_NAME,
+            item_type="file",
+            active=False,
+            soft_delete_batch=_PROBE_BATCH,
+        )
+        setattr(probe, _BATCH_ROOT, probe.path)
+        return probe
+
     def _actions_by_rules(
         self, rules: Mapping[Model, int], *, default_mask: int
     ) -> Callable[[Model], int]:
@@ -244,10 +283,14 @@ class StorageEntityPermissionKind(EntityPermissionKind):
         )
 
         def actions_on(item: Model) -> int:
+            # A row binned before batches existed has no batch to find a top-level item
+            # in: it is its own, and so takes no stored rule at its own path.
             binned_row = (
                 None
                 if item.active
-                else _BinnedRow(item.soft_delete_batch, getattr(item, _BATCH_ROOT, None))
+                else _BinnedRow(
+                    item.soft_delete_batch, getattr(item, _BATCH_ROOT, None) or item.path
+                )
             )
             return file_rules.mask_for_path(
                 item.org_id, item.path, default_mask=default_mask, binned_row=binned_row

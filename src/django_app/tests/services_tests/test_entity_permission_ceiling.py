@@ -1106,9 +1106,54 @@ def test_rule_on_a_folder_in_the_recycle_bin_is_counted_and_never_named(editor, 
     with pytest.raises(PermissionEscalationError):
         ceiling.assert_role_within(actor=acting_with(saver), org_id=acme.id, role=edits_files)
 
-    assert refused_items(raised) == ([], 1)
+    # The binned folder, and what other batches binned inside it (one probe stands for
+    # them): the saver's binned rule narrows those too.
+    assert refused_items(raised) == ([], 2)
     assert "finance" not in str(raised.value.detail)
     assert default_actions_of(support) == {"files": READ}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("actor_hides_it", [True, False], ids=["actor-hides-it", "actor-views-it"])
+def test_widening_a_binned_folder_rule_is_held_to_the_actor_on_rows_binned_before_it(
+    ceiling, acme, actor_hides_it
+):
+    """"secret/a.txt" was binned on its own, then "secret" with the role's rule 0 on it,
+    then another "secret". Both roles view files by default. Widening the role's rule on
+    the binned "secret" to View gives it View on "a.txt", which no rule point stands for:
+    refused, and only counted, when the actor's rule on the other binned "secret" hides it."""
+    hidden_folder, _ = store(acme, "secret/", "secret/a.txt")
+    StorageFileSync.on_soft_delete(acme.id, "secret/a.txt", user=None)
+    StorageFileSync.on_soft_delete(acme.id, "secret/", user=None)
+    (other_folder,) = store(acme, "secret/")
+    StorageFileSync.on_soft_delete(acme.id, "secret/", user=None)
+    support = custom_role(acme, "Support", {"files": READ}, rules=[(FILE, hidden_folder, 0)])
+    actor_rules = [(FILE, other_folder, 0)] if actor_hides_it else []
+    saver = custom_role(acme, "Role manager", {"files": READ}, rules=actor_rules)
+
+    def access_with(rule_mask):
+        return RoleAccessSnapshot(
+            default_actions={"files": READ},
+            auto_grant_new_entities={},
+            entity_rules={(FILE, hidden_folder.pk): rule_mask},
+        )
+
+    def widen():
+        ceiling.assert_save_within(
+            actor=acting_with(saver),
+            org_id=acme.id,
+            role=support,
+            before=access_with(0),
+            after=access_with(READ),
+        )
+
+    if not actor_hides_it:
+        widen()
+        return
+    with pytest.raises(PermissionEscalationError) as raised:
+        widen()
+    assert refused_items(raised) == ([], 1)
+    assert "secret" not in str(raised.value.detail)
 
 
 # ---- cost ----

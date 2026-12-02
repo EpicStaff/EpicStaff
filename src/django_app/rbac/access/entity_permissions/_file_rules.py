@@ -5,7 +5,6 @@ from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass
 from functools import cached_property, reduce
-from operator import and_
 from typing import TYPE_CHECKING, NamedTuple
 
 from django.contrib.postgres.aggregates import BitAnd
@@ -88,30 +87,48 @@ class _StoredPath:
 _BATCH_ROOT = "storage_bin_batch_root"
 
 
-def _batch_root_expression() -> Subquery:
+def _batch_root_expression(row: Callable[[str], OuterRef] = OuterRef) -> Subquery:
     """The path of the top-level item a binned row comes back with; null for a stored row.
 
-    The outermost row of the row's batch that is the row itself or a folder above it:
-    what `StorageRecycleBinService.top_level` lists and a restore brings back as one,
-    reusing the stored folders above it. Taken per row, not per batch, so a batch
-    without a row for its deleted folder (data from before folder rows) gives each row
-    its own top-level item, never one beside it.
+    The outermost row of the row's batch that is the row itself or a folder above it,
+    taken per row: a restore brings the row back with that item, reusing the stored
+    folders above it. In a batch that has a row for every folder it deleted, this is
+    the entry `StorageRecycleBinService.top_level` lists. A legacy batch may lack a row
+    for a deleted folder between the two; then the item found is the outermost folder
+    row the batch has above the row, so no folder of another place is taken for it.
     """
     # Imported here: the tables models import the rbac app, which imports this module.
     from tables.models import StorageFile
 
-    the_row_or_a_folder_above = Q(path=OuterRef("path")) | (
-        Q(path__endswith="/") & Q(StartsWith(OuterRef("path"), F("path")))
+    the_row_or_a_folder_above = Q(path=row("path")) | (
+        Q(path__endswith="/") & Q(StartsWith(row("path"), F("path")))
     )
     return Subquery(
         StorageFile._base_manager.filter(
             the_row_or_a_folder_above,
-            org_id=OuterRef("org_id"),
-            soft_delete_batch=OuterRef("soft_delete_batch"),
+            org_id=row("org_id"),
+            soft_delete_batch=row("soft_delete_batch"),
         )
         .order_by(Length("path"))
         .values("path")[:1]
     )
+
+
+def _top_level_item_strictly_below(path: str) -> Q:
+    """The filter for binned rows carrying `_BATCH_ROOT` whose top-level item lies strictly
+    below the folder at `path`: a restore brings them back inside it, not with it."""
+    return Q(GreaterThan(Length(_BATCH_ROOT), len(path)))
+
+
+def _root_of_the_outer_row() -> Subquery:
+    """`_batch_root_expression` of the row a rule subquery decides for, read from its own
+    columns: a reference to the row's `_BATCH_ROOT` annotation is mislabelled by Django
+    once that row's query is itself nested (`pk__in`, `Exists`)."""
+    return _batch_root_expression(lambda name: OuterRef(OuterRef(name)))
+
+
+# A mask that takes nothing away when combined with AND.
+_ALL_ACTIONS = -1
 
 
 class _BinnedRow(NamedTuple):
@@ -146,13 +163,14 @@ class _RoleFileRules:
 
     A rule of an item in the recycle bin gives nothing, unless the rules are read with
     `include_binned`: then an item in the bin is answered as if it were restored, and
-    never more generously. What was deleted together (a batch) comes back together, so
-    at or below its top-level item a binned row takes only its own batch's rules: a new
-    stored item at a binned one's path, or another batch, never reaches into it. Above
-    that item every folder rule on a path counts, the stored folder's and those of
-    binned folders of any batch, merged strictly (only the actions all of them give):
-    a folder binned after the row may come back around it. A binned item's rule never
-    reaches a stored row.
+    never more generously. What was deleted together (a batch) comes back together,
+    under the folders stored then, so a binned row first takes what a restore gives it:
+    its own batch's rules at or below its top-level item, the stored folders' rules
+    above it, the nearest deciding. A new stored item at a binned one's path, or
+    another batch, never reaches into it this way. That is then narrowed by every rule
+    on a binned folder of another batch strictly above the row's top-level item: such a
+    folder may have held the row before, and only takes actions away, never adds them.
+    A binned item's rule never reaches a stored row.
 
     A file rule gives the kind's entity actions. A folder rule may hold Create next to
     them ("something may be put into this folder") and passes it to the folders inside,
@@ -202,6 +220,15 @@ class _RoleFileRules:
             default_mask: The actions of an item no rule decides.
             binned_row: Answer for the binned row at `path`, as if restored.
         """
+        mask = self._restored_mask(org_id, path, default_mask=default_mask, binned_row=binned_row)
+        if binned_row is None:
+            return mask
+        return mask & self._narrowing(org_id, path, binned_row)
+
+    def _restored_mask(
+        self, org_id: int, path: str, *, default_mask: int, binned_row: _BinnedRow | None
+    ) -> int:
+        """The actions at `path` along the tree a stored row, or a restored binned row, is in."""
         own_rule = self._rule_on(org_id, path, binned_row=binned_row)
         if own_rule is not None:
             return own_rule.mask
@@ -209,6 +236,22 @@ class _RoleFileRules:
         if folder_rule is not None:
             return self._mask_inside(folder_rule, onto_folder=_StoredPath(path).is_folder)
         return default_mask
+
+    def _narrowing(self, org_id: int, path: str, binned_row: _BinnedRow) -> int:
+        """What the binned folders of other batches strictly above the row's top-level item
+        leave: every one of their rules counts, the nearest no more than the others."""
+        root_path = binned_row.root_path
+        if root_path is None:
+            return _ALL_ACTIONS
+        onto_folder = _StoredPath(path).is_folder
+        narrowing = _ALL_ACTIONS
+        for folder_path in _StoredPath(path).folders_above():
+            if len(folder_path) >= len(root_path):
+                continue
+            for rule in self._binned_folder_rules.get((org_id, folder_path), ()):
+                # A folder of the row's own batch lies at or below its top-level item.
+                narrowing &= self._mask_inside(rule, onto_folder=onto_folder)
+        return narrowing
 
     def rule_at(self, org_id: int, path: str) -> _OwnRule | None:
         """Return the role's own rule on the item stored at `path`, if it has one."""
@@ -223,37 +266,30 @@ class _RoleFileRules:
         return self._nearest_folder_rule_above(org_id, path, binned_row=None)
 
     def _rule_on(self, org_id: int, path: str, *, binned_row: _BinnedRow | None) -> _OwnRule | None:
-        """The rule on the item at `path` that decides for a stored row, or for a binned row.
+        """The rule on the item at `path` that decides for a stored row, or for a binned row
+        as a restore would place it.
 
-        At or below its top-level item a binned row reads only its own batch's rules.
-        Strictly above it, every rule on a folder at that path counts, the stored one
-        and those of binned folders of any batch, merged strictly: the row gets only
-        the actions all of them give. With no top-level item known it reads its batch's
-        rules only.
+        At or below its top-level item a binned row reads only its own batch's rules;
+        above it, the stored items' rules. A binned row of no batch (binned before
+        batches existed) reads no rule at its own place.
         """
         if binned_row is None:
             return self._rules.get((org_id, path, None))
         root_path = binned_row.root_path
         if root_path is not None and len(path) < len(root_path):
-            return self._merged(self._rules_by_path.get((org_id, path), []))
+            return self._rules.get((org_id, path, None))
+        if binned_row.batch is None:
+            return None
         return self._rules.get((org_id, path, binned_row.batch))
 
     @cached_property
-    def _rules_by_path(self) -> dict[tuple[int, str], list[_OwnRule]]:
-        """Every rule by organization and path, the stored item's and the binned ones'."""
+    def _binned_folder_rules(self) -> dict[tuple[int, str], list[_OwnRule]]:
+        """The rules on binned folders, by organization and path; several batches may share one."""
         by_path: dict[tuple[int, str], list[_OwnRule]] = defaultdict(list)
         for rule in self._rules.values():
-            by_path[rule.org_id, rule.path].append(rule)
+            if rule.binned and rule.reaches_inside:
+                by_path[rule.org_id, rule.path].append(rule)
         return by_path
-
-    @staticmethod
-    def _merged(rules: list[_OwnRule]) -> _OwnRule | None:
-        """One rule giving only the actions every one of `rules`, all on one path, gives."""
-        if not rules:
-            return None
-        first = rules[0]
-        mask = reduce(and_, (rule.mask for rule in rules))
-        return first._replace(mask=mask, batch=None)
 
     def _nearest_folder_rule_above(
         self, org_id: int, path: str, *, binned_row: _BinnedRow | None
@@ -392,34 +428,46 @@ class _RoleFileRules:
 
     def _mask_of_the_listed_rules(self, default_mask: int) -> Expression:
         # The first branch that matches decides, so the longest path, which is the
-        # nearest rule, comes first. The branches of one path reach rows apart.
-        nearest_first = sorted(
-            self._rules_by_path.values(), key=lambda rules: len(rules[0].path), reverse=True
-        )
-        branches = [branch for rules in nearest_first for branch in self._branches_at(rules)]
-        return Case(*branches, default=Value(default_mask), output_field=IntegerField())
-
-    def _branches_at(self, rules: list[_OwnRule]) -> list[When]:
-        """The branches of the rules on one path, each over the rows it alone decides for.
-
-        A rule decides for the rows of its own item's place: a stored item's for stored
-        rows, a binned item's for its batch. A binned row whose top-level item lies
-        strictly below the path takes all of them merged (`_rule_on`).
-        """
+        # nearest rule, comes first. Rules on one path reach rows apart (`_reached_by`).
+        nearest_first = sorted(self._rules.values(), key=lambda rule: len(rule.path), reverse=True)
         branches = [
-            branch for rule in rules for branch in self._branches_of(rule, self._reached_by(rule))
+            branch
+            for rule in nearest_first
+            for branch in self._branches_of(rule, self._reached_by(rule))
         ]
-        merged = self._merged(rules)
-        if self._include_binned and merged.reaches_inside:
-            below_the_path = Q(active=False) & Q(GreaterThan(Length(_BATCH_ROOT), len(merged.path)))
-            branches += self._branches_of(merged, below_the_path)
-        return branches
+        restored = Case(*branches, default=Value(default_mask), output_field=IntegerField())
+        if not self._include_binned:
+            return restored
+        # Each binned folder of another batch above a row only takes actions away.
+        narrowing = [
+            self._narrowing_by(rule)
+            for rules in self._binned_folder_rules.values()
+            for rule in rules
+        ]
+        return reduce(lambda mask, narrowed: mask.bitand(narrowed), narrowing, restored)
 
     def _reached_by(self, rule: _OwnRule) -> Q:
-        """The rows of its own item's place `rule` decides for; the branch adds the path."""
+        """The rows `rule` decides for where a restore puts them; the branch adds the path."""
         if rule.binned:
             return Q(active=False, soft_delete_batch=rule.batch)
-        return Q(active=True) if self._include_binned else Q()
+        if not self._include_binned:
+            return Q()
+        # A stored folder holds what a restore brings back below it.
+        return Q(active=True) | (Q(active=False) & _top_level_item_strictly_below(rule.path))
+
+    def _narrowing_by(self, rule: _OwnRule) -> Case:
+        """What the binned folder rule leaves of a row's actions: all of them, unless the row
+        is binned and its top-level item lies strictly below the folder."""
+        # A row of the rule's own batch has its top-level item at or above the folder.
+        reached = Q(
+            active=False, org_id=rule.org_id, path__startswith=rule.path
+        ) & _top_level_item_strictly_below(rule.path)
+        return Case(
+            When(reached & Q(item_type=_FOLDER), then=Value(rule.mask)),
+            When(reached, then=Value(self._mask_inside(rule, onto_folder=False))),
+            default=Value(_ALL_ACTIONS),
+            output_field=IntegerField(),
+        )
 
     def _branches_of(self, rule: _OwnRule, reached: Q) -> list[When]:
         if not rule.reaches_inside:
@@ -435,43 +483,50 @@ class _RoleFileRules:
         return [*folders_first, When(folder_and_inside, then=Value(onto_files))]
 
     def _mask_of_the_nearest_rule(self, default_mask: int) -> Expression:
-        # The rules on the nearest path that reach the row decide, merged strictly: on a
-        # path at most one reaches a stored row, or a binned row at or below its
-        # top-level item; above that item several may (`_rule_on`).
         item = self._kind.link_field
-        nearest_depth = (
-            self._rules_reaching(lambda name: OuterRef(OuterRef(name)))
+        nearest_rule = (
+            self._rules_on_the_row_or_above()
+            .filter(self._reaching_where_restored())
             .order_by(Length(f"{item}__path").desc())
-            .values("depth")[:1]
+            .values("given")[:1]
         )
-        merged = (
-            self._rules_reaching(OuterRef)
-            .filter(depth=Subquery(nearest_depth))
+        restored = Coalesce(
+            Subquery(nearest_rule), Value(default_mask), output_field=IntegerField()
+        )
+        if not self._include_binned:
+            return restored
+        # Every binned folder of another batch above a row only takes actions away.
+        row_is_binned = Q(Exact(OuterRef("active"), Value(False)))
+        narrowing = (
+            self._rules_on_the_row_or_above()
+            .filter(
+                row_is_binned
+                & Q(**{f"{item}__active": False, f"{item}__item_type": _FOLDER})
+                & Q(GreaterThan(Length(_root_of_the_outer_row()), Length(f"{item}__path")))
+            )
             .order_by()
             .values(f"{item}__org_id")
-            .annotate(merged=BitAnd("given"))
-            .values("merged")
+            .annotate(narrowed=BitAnd("given"))
+            .values("narrowed")
         )
-        return Coalesce(Subquery(merged), Value(default_mask), output_field=IntegerField())
+        left = Coalesce(Subquery(narrowing), Value(_ALL_ACTIONS), output_field=IntegerField())
+        return restored.bitand(left)
 
-    def _rules_reaching(self, row: Callable[[str], OuterRef]) -> QuerySet:
-        """The rules that may decide for the row `row` names a field of, each with what it
-        gives there (`given`) and the length of its path (`depth`)."""
+    def _rules_on_the_row_or_above(self) -> QuerySet:
+        """The rules on the outer row's item or on a folder above it, each with what it
+        gives the row (`given`)."""
         item = self._kind.link_field
         rule_is_on_a_folder = Q(**{f"{item}__item_type": _FOLDER})
-        row_is_a_folder = Q(Exact(row("item_type"), Value(_FOLDER)))
-        own_rule = Q(**{f"{item}__path": row("path")})
+        row_is_a_folder = Q(Exact(OuterRef("item_type"), Value(_FOLDER)))
+        own_rule = Q(**{f"{item}__path": OuterRef("path")})
         rule_of_a_folder_above = (
             rule_is_on_a_folder
             & Q(**{f"{item}__path__endswith": "/"})
-            & Q(StartsWith(row("path"), F(f"{item}__path")))
+            & Q(StartsWith(OuterRef("path"), F(f"{item}__path")))
         )
         return (
             self._rules_read()
-            .filter(
-                (own_rule | rule_of_a_folder_above) & self._reaching_the_row(row),
-                **{f"{item}__org_id": row("org_id")},
-            )
+            .filter(own_rule | rule_of_a_folder_above, **{f"{item}__org_id": OuterRef("org_id")})
             .annotate(
                 given=Case(
                     When(
@@ -480,23 +535,27 @@ class _RoleFileRules:
                     ),
                     default=F("permissions").bitand(self._file_actions),
                     output_field=IntegerField(),
-                ),
-                depth=Length(f"{item}__path"),
+                )
             )
         )
 
-    def _reaching_the_row(self, row: Callable[[str], OuterRef]) -> Q:
-        """`_branches_at`, for rules read in a subquery of the row they may decide for."""
+    def _reaching_where_restored(self) -> Q:
+        """`_reached_by`, for rules read in a subquery of the row they may decide for."""
         if not self._include_binned:
             return Q()
         item = self._kind.link_field
-        row_is_binned = Q(Exact(row("active"), Value(False)))
-        stored_rule_on_a_stored_row = Q(**{f"{item}__active": True}) & ~row_is_binned
+        row_is_binned = Q(Exact(OuterRef("active"), Value(False)))
+        stored_rule = Q(**{f"{item}__active": True}) & (
+            ~row_is_binned
+            | (
+                row_is_binned
+                & Q(GreaterThan(Length(_root_of_the_outer_row()), Length(f"{item}__path")))
+            )
+        )
         rule_of_the_row_batch = row_is_binned & Q(
-            **{f"{item}__active": False, f"{item}__soft_delete_batch": row("soft_delete_batch")}
+            **{
+                f"{item}__active": False,
+                f"{item}__soft_delete_batch": OuterRef("soft_delete_batch"),
+            }
         )
-        # Strictly above the row's top-level item: any rule, stored or binned, of any batch.
-        rule_above_the_top_level_item = row_is_binned & Q(
-            GreaterThan(Length(row(_BATCH_ROOT)), Length(f"{item}__path"))
-        )
-        return stored_rule_on_a_stored_row | rule_of_the_row_batch | rule_above_the_top_level_item
+        return stored_rule | rule_of_the_row_batch

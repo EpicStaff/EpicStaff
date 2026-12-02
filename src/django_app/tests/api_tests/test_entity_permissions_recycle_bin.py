@@ -408,3 +408,30 @@ def test_a_file_binned_before_its_hidden_folder_stays_hidden(member_of, acme, ne
     assert restore.status_code == 404, restore.content
     assert restore.json() == missing_restore.json()
     assert bin_purgeable_by(role, acme) == []
+
+
+@pytest.mark.usefixtures("file_rule_expression")
+def test_a_binned_folder_of_another_batch_never_widens_access(member_of, acme):
+    """The role may only create files. "reports" went to the bin with the role's rule
+    letting it view and delete it; "a.txt" was then put into a new "reports" and binned
+    on its own. A restore brings "a.txt" back into the stored folder, never the old one."""
+    (old_reports,) = store(acme, "reports/")
+    role = make_role(acme, "Files uploader", **{FILES: int(CREATE)})
+    give_rule(role, old_reports, READ | DELETE)
+    StorageFileSync.on_soft_delete(acme.id, "reports/", user=None)
+    store(acme, "reports/", "reports/a.txt")
+    StorageFileSync.on_soft_delete(acme.id, "reports/a.txt", user=None)
+    a_file = StorageFile.deleted_objects.get(org=acme, path="reports/a.txt")
+    client = member_of(role)
+
+    listed = client.get(STORAGE_BIN_URL)
+    restore = client.post(f"{STORAGE_BIN_URL}restore/", {"ids": [a_file.id]}, format="json")
+    missing_restore = client.post(
+        f"{STORAGE_BIN_URL}restore/", {"ids": [MISSING_ID]}, format="json"
+    )
+
+    # The old folder itself is the role's to see; "a.txt" is not.
+    assert bin_names(listed) == ["reports/"]
+    assert restore.status_code == 404, restore.content
+    assert restore.json() == missing_restore.json()
+    assert bin_purgeable_by(role, acme) == ["reports/"]
