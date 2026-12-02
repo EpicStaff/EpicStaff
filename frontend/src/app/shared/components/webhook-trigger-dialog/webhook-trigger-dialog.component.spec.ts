@@ -16,8 +16,6 @@ const BANNER_TEXT = "You can't edit it because you don't have the Use permission
 const TRIGGER: WebhookTriggerModel = {
     id: 4,
     path: 'orders',
-    provider_type: 'ngrok',
-    ngrok_config: { name: 'orders-tunnel', auth_token_secret_id: 5, domain: null, region: 'eu' },
     auth: { kind: 'telegram', secret_tail: 'eqwe', secret_id: 7 },
     is_enabled: true,
 };
@@ -27,12 +25,12 @@ const SECRET_USE_REFUSAL = {
     status_code: 400,
     code: 'invalid',
     message:
-        'ngrok_config: auth_token_secret_id: Changing the secrets referenced here requires the "Use" permission on ' +
+        'auth_secret_id: Changing the secrets referenced here requires the "Use" permission on ' +
         'Secrets. The existing selection was left unchanged. Ask an organization admin to grant it.',
 };
 
 const TWILIO_NEEDS_PUBLIC_HTTPS =
-    "Twilio needs a public https address. Set WEBHOOK_PUBLIC_BASE_URL to this server's https address, or use Ngrok.";
+    "Twilio needs a public https address. Set WEBHOOK_PUBLIC_BASE_URL to this server's https address.";
 
 // jsdom has no ResizeObserver; the overflow directive behind <app-button> only needs it to exist.
 class ResizeObserverStub {
@@ -176,38 +174,20 @@ describe('WebhookTriggerDialogComponent', () => {
         });
     });
 
-    describe('switching an ngrok trigger to Direct', () => {
-        it('saves it without the ngrok settings', () => {
-            const setup = render({ trigger: TRIGGER });
-
-            pick(setup, 'provider_type', 'Direct');
-            clickButton(setup.host, 'Save');
-
-            const request = setup.httpMock.expectOne(TRIGGER_URL);
-            expect(request.request.method).toBe('PATCH');
-            expect(request.request.body.provider_type).toBe('direct');
-            expect(request.request.body).not.toHaveProperty('ngrok_config');
-            request.flush({ ...TRIGGER, provider_type: 'direct', ngrok_config: null });
-        });
-    });
-
-    describe('creating a direct trigger', () => {
+    describe('creating a trigger', () => {
         const CREATE_URL = '/api/webhook-triggers/';
 
-        it('sends the path, the provider, the auth strategy and any sender, and closes with the saved trigger', () => {
+        it('sends the path, the auth strategy and any sender, and closes with the saved trigger', () => {
             const setup = render({ trigger: null });
             const saved: WebhookTriggerModel = {
                 id: 9,
                 path: 'invoices',
-                provider_type: 'direct',
-                ngrok_config: null,
                 live_url: 'https://epicstaff.example.com/webhooks/invoices',
                 auth: { kind: 'webhook', secret_tail: null, secret_id: null },
                 is_enabled: true,
             };
 
             typeInto(setup, 'path', 'invoices');
-            pick(setup, 'provider_type', 'Direct');
             pick(setup, 'auth_kind', 'Webhook Node');
             clickButton(setup.host, 'Create');
 
@@ -215,7 +195,6 @@ describe('WebhookTriggerDialogComponent', () => {
             expect(request.request.method).toBe('POST');
             expect(request.request.body).toEqual({
                 path: 'invoices',
-                provider_type: 'direct',
                 auth_kind: 'webhook',
                 source_mode: 'any',
                 allowed_source_cidrs: [],
@@ -230,8 +209,6 @@ describe('WebhookTriggerDialogComponent', () => {
         const LIST_TRIGGER: WebhookTriggerModel = {
             id: 4,
             path: 'orders',
-            provider_type: 'direct',
-            ngrok_config: null,
             auth: { kind: 'webhook', secret_tail: 'eqwe', secret_id: 7 },
             source_mode: 'list',
             allowed_source_cidrs: ['203.0.113.7/32', '10.0.0.0/8', 'preset:telegram'],
@@ -385,7 +362,6 @@ describe('WebhookTriggerDialogComponent', () => {
         it('creates a new trigger in the state it was switched to', () => {
             const setup = render({ trigger: null });
             typeInto(setup, 'path', 'invoices');
-            pick(setup, 'provider_type', 'Direct');
             pick(setup, 'auth_kind', 'Webhook Node');
 
             pressOnlineSwitch(setup);
@@ -524,24 +500,24 @@ describe('WebhookTriggerDialogComponent', () => {
             answer(setup, SECRET_USE_REFUSAL, 400, 'Bad Request');
 
             expect(bannerText(setup.host)).toBe(
-                'Ngrok config: Auth token secret: Changing the secrets referenced here requires the "Use" permission ' +
+                'Auth secret: Changing the secrets referenced here requires the "Use" permission ' +
                     'on Secrets. The existing selection was left unchanged. Ask an organization admin to grant it.'
             );
             expect(setup.close).not.toHaveBeenCalled();
         });
 
-        it('says why the provider was refused, its field label in words', () => {
+        it('says why the auth strategy was refused, its field label in words', () => {
             const setup = render({ trigger: TRIGGER });
 
             save(setup);
             answer(
                 setup,
-                { status_code: 400, code: 'invalid', message: `provider_type: ${TWILIO_NEEDS_PUBLIC_HTTPS}` },
+                { status_code: 400, code: 'invalid', message: `auth_kind: ${TWILIO_NEEDS_PUBLIC_HTTPS}` },
                 400,
                 'Bad Request'
             );
 
-            expect(bannerText(setup.host)).toBe(`Provider type: ${TWILIO_NEEDS_PUBLIC_HTTPS}`);
+            expect(bannerText(setup.host)).toBe(`Auth strategy: ${TWILIO_NEEDS_PUBLIC_HTTPS}`);
             expect(setup.close).not.toHaveBeenCalled();
         });
 

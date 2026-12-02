@@ -21,7 +21,7 @@
     />
     @if (selectedExistingTrigger()?.live_url) {
         @if (isSelectedExistingOffline()) {
-            <!-- A direct trigger keeps its address while offline; it answers 404 until the trigger is back on. -->
+            <!-- An offline trigger keeps its address; it answers 404 until the trigger is back on. -->
             <p class="wt-hint wt-hint--with-tag">
                 <span>URL: {{ selectedExistingTrigger()!.live_url }}</span>
                 <app-webhook-trigger-offline-tag />
@@ -29,12 +29,6 @@
         } @else {
             <p class="wt-hint">Live URL: {{ selectedExistingTrigger()!.live_url }}</p>
         }
-    } @else if (isSelectedExistingOffline()) {
-        <!-- An offline ngrok trigger has no URL: its tunnel is closed. -->
-        <p class="wt-hint wt-hint--with-tag">
-            <span>URL:</span>
-            <app-webhook-trigger-offline-tag />
-        </p>
     }
     <!-- Shown only: the trigger is managed under Settings > Webhook Triggers, where its old URL can be stopped. -->
     @if (selectedExistingTrigger(); as trigger) {
@@ -54,58 +48,7 @@
             [readonly]="readonly()"
         ></app-custom-input>
 
-        <app-select
-            label="Provider"
-            tooltipText="How requests reach this webhook: through an ngrok tunnel, or directly on this server's public address."
-            formControlName="provider_type"
-            [required]="true"
-            [items]="providerItems"
-            [readonly]="readonly()"
-        />
-
-        @if (providerType() === 'direct') {
-            <p class="wt-hint">Requests reach this trigger on this server's public address. No tunnel is needed.</p>
-        }
-
-        @if (providerType() === 'ngrok') {
-            <app-custom-input
-                label="Tunnel Name"
-                formControlName="ngrok_name"
-                placeholder="e.g. my-tunnel"
-                [required]="true"
-                [activeColor]="activeColor()"
-                [readonly]="readonly()"
-            ></app-custom-input>
-            <app-select
-                formControlName="ngrok_auth_token_secret_id"
-                label="Ngrok Auth Token"
-                variant="boxed"
-                tooltipText="The stored secret holding this tunnel's ngrok auth token"
-                placeholder="Select a secret"
-                [required]="true"
-                [items]="secretItems()"
-                [showSearch]="true"
-                searchPlaceholder="Search a secret..."
-                [readonly]="readonly()"
-            />
-            <app-binned-secret-note
-                [selected]="form.get('ngrok_auth_token_secret_id')?.value"
-                [readonly]="readonly()"
-            />
-            <app-custom-input
-                label="Custom Domain"
-                formControlName="ngrok_domain"
-                placeholder="(optional) myapp.ngrok.io"
-                [activeColor]="activeColor()"
-                [readonly]="readonly()"
-            ></app-custom-input>
-            <app-select
-                label="Region"
-                formControlName="ngrok_region"
-                [items]="regionItems"
-                [readonly]="readonly()"
-            />
-        }
+        <p class="wt-hint wt-hint--address">Requests reach this trigger on this server's public address.</p>
 
         @if (showAuth()) {
             <app-select
@@ -172,7 +115,7 @@
                 } @else {
                     <app-toggle-switch
                         label="Online"
-                        tooltipText="While offline, the trigger's URL answers 404 and no flow starts; an ngrok trigger's tunnel is closed."
+                        tooltipText="While offline, the trigger's URL answers 404 and no flow starts."
                         formControlName="is_enabled"
                     />
                     @if (!isEnabledValue()) {

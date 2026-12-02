@@ -84,7 +84,7 @@ export class WebhookTriggerSelectComponent implements ControlValueAccessor, OnIn
     readonly = input<boolean>(false);
     /**
      * Id of the host's label for the field: the button is named by it and by its own content (the projected content
-     * and the picked trigger), e.g. "Webhook Trigger Online invoices (direct)". Null: by its content alone.
+     * and the picked trigger), e.g. "Webhook Trigger Online invoices". Null: by its content alone.
      */
     readonly ariaLabelledby = input<string | null>(null);
 
@@ -188,7 +188,7 @@ export class WebhookTriggerSelectComponent implements ControlValueAccessor, OnIn
     }
 
     displayLabel(t: WebhookTriggerModel): string {
-        return `${webhookTriggerName(t)} (${t.provider_type ?? 'none'})`;
+        return webhookTriggerName(t);
     }
 
     /** Moves the keyboard focus to the field's button (a disabled field takes none). */
