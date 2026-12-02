@@ -1,8 +1,10 @@
 import { Component, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
+import { CodeDefaults } from '@shared/models';
 import type { editor as MonacoEditor } from 'monaco-editor';
 
+import { ProfileService } from '../../../services/auth/profile.service';
 import { CodeDiffLanguage, CodeDiffViewComponent } from './code-diff-view.component';
 import { DiffEditorStubComponent, renderCodeDiffViewWithStubEditor } from './code-diff-view.testing';
 
@@ -29,8 +31,16 @@ class PanelComponent {
 }
 
 let fixture: ComponentFixture<PanelComponent>;
+// The signed-in user: the editor takes the font size, word wrap and minimap of their code preferences.
+const currentUser = signal<{ id: number; preferences: { code: Partial<CodeDefaults> } }>({
+    id: 1,
+    preferences: { code: {} },
+});
 
 function render(language: CodeDiffLanguage | null = null): void {
+    TestBed.configureTestingModule({
+        providers: [{ provide: ProfileService, useValue: { currentUserSignal: currentUser } }],
+    });
     renderCodeDiffViewWithStubEditor();
     fixture = TestBed.createComponent(PanelComponent);
     fixture.componentInstance.language.set(language);
@@ -46,7 +56,10 @@ const diffEditor = (): DiffEditorStubComponent =>
     fixture.debugElement.query(By.directive(DiffEditorStubComponent)).componentInstance;
 
 describe('CodeDiffViewComponent', () => {
-    afterEach(() => vi.unstubAllGlobals());
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        currentUser.set({ id: 1, preferences: { code: {} } });
+    });
 
     it('compares the current canvas code (original) with the version code (modified), as Python', () => {
         render();
@@ -111,8 +124,8 @@ describe('CodeDiffViewComponent', () => {
     it('lays the editor out again when the view is resized, also after a rebuild', () => {
         const { resized } = fakeResizeObservers();
         render();
-        const firstEditor = { layout: vi.fn() };
-        const rebuiltEditor = { layout: vi.fn() };
+        const firstEditor = { layout: vi.fn(), updateOptions: vi.fn(), onDidDispose: vi.fn() };
+        const rebuiltEditor = { layout: vi.fn(), updateOptions: vi.fn(), onDidDispose: vi.fn() };
 
         diffEditor().onInit.emit(firstEditor as unknown as MonacoEditor.IStandaloneDiffEditor);
         diffEditor().onInit.emit(rebuiltEditor as unknown as MonacoEditor.IStandaloneDiffEditor);
@@ -123,10 +136,30 @@ describe('CodeDiffViewComponent', () => {
         expect(firstEditor.layout).not.toHaveBeenCalled();
     });
 
+    it("gives each built editor the user's font size, word wrap and minimap", () => {
+        fakeResizeObservers();
+        currentUser.set({ id: 1, preferences: { code: { editor_font_size: 18, editor_minimap: true } } });
+        render();
+        const options: MonacoEditor.IDiffEditorOptions = {};
+        const editor = {
+            layout: vi.fn(),
+            updateOptions: (next: MonacoEditor.IDiffEditorOptions) => Object.assign(options, next),
+            onDidDispose: vi.fn(),
+        };
+
+        diffEditor().onInit.emit(editor as unknown as MonacoEditor.IStandaloneDiffEditor);
+
+        expect(options).toMatchObject({ fontSize: 18, wordWrap: 'on', minimap: { enabled: true } });
+    });
+
     it('stops watching its size when it is removed', () => {
         const { disconnected } = fakeResizeObservers();
         render();
-        diffEditor().onInit.emit({ layout: vi.fn() } as unknown as MonacoEditor.IStandaloneDiffEditor);
+        diffEditor().onInit.emit({
+            layout: vi.fn(),
+            updateOptions: vi.fn(),
+            onDidDispose: vi.fn(),
+        } as unknown as MonacoEditor.IStandaloneDiffEditor);
 
         fixture.destroy();
 

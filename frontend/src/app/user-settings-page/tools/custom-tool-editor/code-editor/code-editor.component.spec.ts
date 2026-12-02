@@ -1,21 +1,30 @@
-import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
+import { CUSTOM_ELEMENTS_SCHEMA, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { FormsModule } from '@angular/forms';
 import { MatTooltip } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
+import { CodeDefaults } from '@shared/models';
+import type { editor as MonacoEditor } from 'monaco-editor';
 import { MonacoEditorModule } from 'ngx-monaco-editor-v2';
 
+import { ProfileService } from '../../../../services/auth/profile.service';
 import { RuffDiagnosticsService } from '../../../../shared/ruff-linter/services/ruff-diagnostics.service';
 import { RuffWasmService } from '../../../../shared/ruff-linter/services/ruff-wasm.service';
 import { CodeEditorComponent } from './code-editor.component';
 
 describe('CodeEditorComponent', () => {
     let fixture: ComponentFixture<CodeEditorComponent>;
+    // The signed-in user, with the code preferences they stored; the rest of their preferences are the defaults.
+    const currentUser = signal<{ id: number; preferences: { code: Partial<CodeDefaults> } }>({
+        id: 1,
+        preferences: { code: {} },
+    });
 
     beforeEach(() => {
         TestBed.configureTestingModule({
             imports: [CodeEditorComponent],
             providers: [
+                { provide: ProfileService, useValue: { currentUserSignal: currentUser } },
                 { provide: RuffWasmService, useValue: { check: () => Promise.resolve([]) } },
                 { provide: RuffDiagnosticsService, useValue: { setMarkers: () => {}, hasSyntaxErrors: () => false } },
             ],
@@ -243,7 +252,12 @@ describe('CodeEditorComponent', () => {
             fixture.detectChanges();
             const position = { lineNumber: 1, column: 7 };
             const model = { getWordUntilPosition: () => ({ startColumn: 7, endColumn: 7 }) };
-            const editor = { updateOptions: () => {}, getModel: () => model, layout: () => {} };
+            const editor = {
+                updateOptions: () => {},
+                onDidDispose: () => ({ dispose: () => {} }),
+                getModel: () => model,
+                layout: () => {},
+            };
             fixture.componentInstance.onEditorInit(
                 editor as unknown as Parameters<CodeEditorComponent['onEditorInit']>[0]
             );
@@ -279,6 +293,57 @@ describe('CodeEditorComponent', () => {
 
         it('still offers Input List arguments when no secret name is allowed', () => {
             expect(labels(suggestionsFor(['a+b'], ['city']))).toEqual(['city']);
+        });
+    });
+
+    describe('code editor preferences', () => {
+        /** Stands in for the Monaco editor, which does not run in jsdom: keeps every option it was given, as Monaco does. */
+        function startEditor(): MonacoEditor.IEditorOptions {
+            const options: MonacoEditor.IEditorOptions = {};
+            const editor = {
+                updateOptions: (next: MonacoEditor.IEditorOptions) => Object.assign(options, next),
+                onDidDispose: () => ({ dispose: () => {} }),
+                getModel: () => null,
+                layout: () => {},
+            };
+            vi.stubGlobal(
+                'ResizeObserver',
+                class {
+                    observe(): void {}
+                    disconnect(): void {}
+                }
+            );
+            fixture.detectChanges();
+            fixture.componentInstance.onEditorInit(
+                editor as unknown as Parameters<CodeEditorComponent['onEditorInit']>[0]
+            );
+            return options;
+        }
+
+        afterEach(() => vi.unstubAllGlobals());
+
+        it('code editor uses my font size, word wrap and minimap over its own', () => {
+            currentUser.set({
+                id: 1,
+                preferences: { code: { editor_font_size: 18, editor_word_wrap: false, editor_minimap: true } },
+            });
+
+            const options = startEditor();
+
+            expect(options).toMatchObject({ fontSize: 18, wordWrap: 'off', minimap: { enabled: true } });
+            expect(options.readOnly).toBe(false);
+        });
+
+        it('takes a preference changed while it is open', () => {
+            currentUser.set({ id: 1, preferences: { code: {} } });
+            const options = startEditor();
+            expect(options.fontSize).toBeUndefined();
+            expect(options.wordWrap).toBe('on');
+
+            currentUser.set({ id: 1, preferences: { code: { editor_font_size: 14 } } });
+            fixture.detectChanges();
+
+            expect(options.fontSize).toBe(14);
         });
     });
 

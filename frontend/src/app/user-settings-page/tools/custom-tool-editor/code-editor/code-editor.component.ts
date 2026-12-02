@@ -5,6 +5,8 @@ import {
     computed,
     ElementRef,
     EventEmitter,
+    inject,
+    Injector,
     Input,
     input,
     NgZone,
@@ -24,6 +26,7 @@ import { MonacoEditorModule } from 'ngx-monaco-editor-v2';
 import { from, of, Subject, Subscription } from 'rxjs';
 import { catchError, debounceTime, distinctUntilChanged, switchMap } from 'rxjs/operators';
 
+import { followCodeEditorPreferences } from '../../../../services/code-editor-preferences.util';
 import { ToastService } from '../../../../services/notifications';
 import type { RuffDiagnostic } from '../../../../shared/ruff-linter/models/ruff-result.model';
 import { RuffDiagnosticsService } from '../../../../shared/ruff-linter/services/ruff-diagnostics.service';
@@ -91,6 +94,7 @@ export class CodeEditorComponent implements OnChanges, OnDestroy {
     private readonly lintCode$ = new Subject<string>();
     private lintSubscription: Subscription | null = null;
     private containerResizeObserver: ResizeObserver | null = null;
+    private readonly injector = inject(Injector);
 
     public editorLoaded = false;
 
@@ -158,6 +162,7 @@ export class CodeEditorComponent implements OnChanges, OnDestroy {
                 wordWrapBreakBeforeCharacters: '}])',
                 readOnly: this.readOnly,
             });
+            followCodeEditorPreferences(this.monacoEditor, this.injector);
         }
 
         this.registerSecretCompletions();

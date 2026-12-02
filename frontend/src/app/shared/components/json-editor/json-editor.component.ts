@@ -6,6 +6,8 @@ import {
     ElementRef,
     EventEmitter,
     HostBinding,
+    inject,
+    Injector,
     Input,
     input,
     OnChanges,
@@ -20,6 +22,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import type { editor as MonacoEditor } from 'monaco-editor';
 import { MonacoEditorModule } from 'ngx-monaco-editor-v2';
 
+import { followCodeEditorPreferences } from '../../../services/code-editor-preferences.util';
 import { ToastService } from '../../../services/notifications';
 import { ResizableDirective } from '../../directives/resizable.directive';
 import { AppSvgIconComponent } from '../app-svg-icon/app-svg-icon.component';
@@ -79,6 +82,11 @@ export class JsonEditorComponent implements OnChanges, OnDestroy {
     @Input() public extraValidate?: (json: string) => { message: string; startOffset: number; endOffset: number }[];
     @Input() public exampleHint: string = '';
     @Input() public editorOptions: MonacoEditor.IStandaloneEditorConstructionOptions = JSON_EDITOR_OPTIONS;
+    /**
+     * Takes the user's code editor font size, word wrap and minimap over `editorOptions`, kept in step with their
+     * preferences. Opt-in: a JSON field sized into a compact layout keeps its own look.
+     */
+    public readonly followsEditorPreferences = input(false);
 
     @Output() public jsonChange = new EventEmitter<string>();
     @Output() public validationChange = new EventEmitter<boolean>();
@@ -109,6 +117,7 @@ export class JsonEditorComponent implements OnChanges, OnDestroy {
     private static schemaSeq = 0;
     private readonly schemaId = `inmemory://json-editor-schema/${JsonEditorComponent.schemaSeq++}.json`;
     private markersDisposable: { dispose(): void } | null = null;
+    private readonly injector = inject(Injector);
 
     // Font metrics mirrored once from the live Monaco instance
     public hintFontFamily: string = '';
@@ -176,6 +185,9 @@ export class JsonEditorComponent implements OnChanges, OnDestroy {
             ...this.editorOptions,
             readOnly: this.readonly || this.editorOptions.readOnly,
         });
+        if (this.followsEditorPreferences()) {
+            followCodeEditorPreferences(this.monacoEditor, this.injector);
+        }
         this.setValueAndFormat(this.jsonData || this.emptyValue);
         this.editorReady.emit(editor);
         if (this.usesMarkers) {
@@ -188,6 +200,7 @@ export class JsonEditorComponent implements OnChanges, OnDestroy {
         }
         if (this.exampleHint) {
             this.captureHintMetrics();
+            this.followHintMetrics(editor);
         }
         this.cdr.markForCheck();
     }
@@ -394,6 +407,15 @@ export class JsonEditorComponent implements OnChanges, OnDestroy {
         this.hintFontFamily = fontInfo.fontFamily;
         this.hintFontSize = fontInfo.fontSize;
         this.cdr.markForCheck();
+    }
+
+    /** The example hint is drawn over the editor in its font: a new font size (a changed preference) redraws it. */
+    private followHintMetrics(editor: MonacoEditor.IStandaloneCodeEditor): void {
+        const fontInfo = this.monacoGlobal?.editor?.EditorOption?.fontInfo;
+        if (fontInfo === undefined) return;
+        editor.onDidChangeConfiguration((event) => {
+            if (event.hasChanged(fontInfo)) this.captureHintMetrics();
+        });
     }
 
     private setValueAndFormat(value: string): void {
