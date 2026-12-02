@@ -85,6 +85,11 @@ DJANGO_DB_POOL_MIN_SIZE=1 DJANGO_DB_POOL_MAX_SIZE=2 python manage.py cache_redis
 echo "Starting recycle bin purge consumer..."
 DJANGO_DB_POOL_MIN_SIZE=1 DJANGO_DB_POOL_MAX_SIZE=2 python manage.py run_recycle_bin_purge &
 
+# Start the incomplete-upload check consumer in the background; manager requests the check
+# every five minutes
+echo "Starting incomplete upload check consumer..."
+DJANGO_DB_POOL_MIN_SIZE=1 DJANGO_DB_POOL_MAX_SIZE=2 python manage.py run_incomplete_upload_check &
+
 # Start the transfer job consumers in the background, one per lane: the heavy lane runs
 # flow, knowledge and session exports, every import and the job sweep; the light lane the
 # small exports, so they never wait behind a large one.

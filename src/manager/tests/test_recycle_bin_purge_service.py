@@ -70,6 +70,18 @@ async def test_missed_fires_are_coalesced_and_never_overlap(purge_service):
 
 
 @pytest.mark.asyncio
+async def test_only_the_daily_purge_is_scheduled_on_the_purge_stream(purge_service, redis_service):
+    """The incomplete-upload check has a stream of its own: its frequent requests would push
+    the purge request out of this capped stream."""
+    await purge_service.start()
+
+    assert [job.id for job in purge_service.scheduler.get_jobs()] == ["recycle_bin_purge"]
+    await purge_service.request_purge()
+    [(_entry_id, fields)] = await redis_service.aioredis_client.xrange(RECYCLE_BIN_PURGE_STREAM)
+    assert set(fields) == {RECYCLE_BIN_PURGE_REQUESTED_AT_FIELD}
+
+
+@pytest.mark.asyncio
 async def test_start_does_not_request_purge_immediately(purge_service, redis_service):
     await purge_service.start()
 

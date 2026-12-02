@@ -13,6 +13,7 @@ from services.audit_export_cleanup_service import (
     ExportCleanupService,
     build_export_redis_client,
 )
+from services.incomplete_upload_check_service import IncompleteUploadCheckService
 from services.recycle_bin_purge_service import RecycleBinPurgeService
 from services.redis_service import RedisService
 from services.retention_service import RetentionService
@@ -52,6 +53,10 @@ storage_account_cleanup_service = StorageAccountCleanupService(
     timezone=ZoneInfo(settings.TIMEZONE),
 )
 recycle_bin_purge_service = RecycleBinPurgeService(
+    redis_service=redis_service,
+    timezone=ZoneInfo(settings.TIMEZONE),
+)
+incomplete_upload_check_service = IncompleteUploadCheckService(
     redis_service=redis_service,
     timezone=ZoneInfo(settings.TIMEZONE),
 )
@@ -131,6 +136,9 @@ async def main():
         await recycle_bin_purge_service.start()
         logger.info("RecycleBinPurgeService started successfully.")
 
+        await incomplete_upload_check_service.start()
+        logger.info("IncompleteUploadCheckService started successfully.")
+
         await transfer_job_sweep_service.start()
         logger.info("TransferJobSweepService started successfully.")
 
@@ -149,6 +157,7 @@ async def shutdown():
         schedule_service.scheduler.shutdown(wait=False)
     storage_account_cleanup_service.stop()
     recycle_bin_purge_service.stop()
+    incomplete_upload_check_service.stop()
     transfer_job_sweep_service.stop()
     retention_service.stop()
     if redis_service.aioredis_client:
