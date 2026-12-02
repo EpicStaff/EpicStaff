@@ -505,7 +505,7 @@ const PANEL_MIN_WIDTH_PX = 280;
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValueAccessor {
-    @Input() placeholder: string = 'Select LLM model';
+    @Input() placeholder: string = 'Select AI model';
     @Input() loading: boolean = false;
 
     // Which pool of model configs to offer. Defaults to 'llm' so every existing
@@ -557,7 +557,7 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
     );
 
     public readonly createButtonLabel = computed<string>(() =>
-        this.kind() === 'realtime' ? 'Create Realtime Model' : 'Create LLM Model'
+        this.kind() === 'realtime' ? 'Create realtime model' : 'Create AI model'
     );
 
     public readonly groupedConfigs = computed(() => {

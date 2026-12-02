@@ -139,8 +139,7 @@ from .transfer_job_models import TransferJob
 from .user import User, UserTourProgress
 from .user_graph_view_settings import UserGraphViewSettings
 from .webhook_models import (
-    LOCAL_ONLY_PROVIDERS,
-    LocalhostWebhookConfig,
+    DirectWebhookConfig,
     NgrokWebhookConfig,
     ProviderType,
     RealtimeChannel,
@@ -152,7 +151,6 @@ from .webhook_models import (
 )
 
 __all__ = [
-    "LOCAL_ONLY_PROVIDERS",
     "AbstractDefaultFillableModel",
     "ActiveManager",
     "Agent",
@@ -188,6 +186,7 @@ __all__ = [
     "DefaultBaseModel",
     "DefaultCrewConfig",
     "DefaultRealtimeAgentConfig",
+    "DirectWebhookConfig",
     "DocumentContent",
     "DocumentMetadata",
     "Edge",
@@ -216,7 +215,6 @@ __all__ = [
     "KeyValueTableEntry",
     "KnowledgeNode",
     "Label",
-    "LocalhostWebhookConfig",
     "McpTool",
     "McpToolFavorite",
     "MessageType",

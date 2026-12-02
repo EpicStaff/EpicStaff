@@ -179,7 +179,7 @@ export class CreateMembershipDialogComponent implements OnInit {
         if (!assignments.length) return of(false);
         const orgNameById = new Map(this.availableOrganizations().map((o) => [o.id, o.name]));
         const ops = assignments.map((a) => {
-            const orgName = orgNameById.get(a.orgId) ?? `org ${a.orgId}`;
+            const orgName = orgNameById.get(a.orgId) ?? `organization ${a.orgId}`;
             return this.membershipsService.create({ org_id: a.orgId, role_id: a.roleId, ...identity }).pipe(
                 map(() => ({ ok: true as const, org: orgName })),
                 catchError((err: HttpErrorResponse) => of({ ok: false as const, org: orgName, err }))

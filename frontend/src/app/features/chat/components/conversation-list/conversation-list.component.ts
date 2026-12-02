@@ -61,7 +61,7 @@ let nextListId = 0;
 export type ConversationLookup = ChatConversation | 'loading' | 'missing';
 
 /**
- * The conversations column: the Inbox / Bot Testing switch and a toolbar (search, Mine or New Test Chat) over
+ * The conversations column: the Inbox / Bot Testing switch and a toolbar (search, Mine or Create test chat) over
  * one scroll. Inbox has a section per inbox section (Waiting for a person, In progress, Bot, Closed); Bot Testing has
  * Tests and Closed, the open and the closed tests. Each sits under a sticky header that folds and opens it alone.
  * Loads, pages as a list's end scrolls into view, keeps the rows live, and moves the selection with ↑/↓ (one row is
@@ -84,10 +84,10 @@ export class ConversationListComponent {
     /** The desk listed; null lists every desk. */
     readonly bindingId = input<string | null>(null);
     readonly selectedId = input<string | null>(null);
-    /** Why a test cannot start now (no desk open, one starting); null when New Test Chat may start one. */
+    /** Why a test cannot start now (no desk open, one starting); null when Create test chat may start one. */
     readonly testStartBlockedReason = input<string | null>(null);
     readonly selectedChange = output<ChatConversation>();
-    /** New Test Chat was pressed: the page starts the test, as the column has no desk actions of its own. */
+    /** Create test chat was pressed: the page starts the test, as the column has no desk actions of its own. */
     readonly testStartRequested = output<void>();
 
     private readonly toolbar = viewChild.required(ConversationListToolbarComponent);

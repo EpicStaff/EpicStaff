@@ -72,7 +72,8 @@ class NgrokTunnel(AbstractTunnelProvider):
         if not auth_token:
             raise ValueError("NgrokTunnel auth_token decrypts to an empty token.")
 
-        super().__init__(port, auth_token, domain=domain)
+        super().__init__(auth_token, domain=domain)
+        self._port = port
         self._host = host
         self._tunnel = None
         self._region = region

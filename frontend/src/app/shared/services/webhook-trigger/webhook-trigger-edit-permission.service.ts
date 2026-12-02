@@ -1,16 +1,23 @@
 import { HttpErrorResponse, HttpStatusCode } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
 import { ActionCode, ResourceCode } from '@shared/models';
-import { WebhookTriggerService } from '@shared/services';
 import { catchError, map, Observable, of } from 'rxjs';
 
 import { PermissionsService } from '../../../services/auth/permissions.service';
+import { WebhookTriggerService } from './webhook-trigger.service';
 
 /**
  * What a pressed Edit on a webhook trigger leads to: open the edit dialog; open it read-only; nothing, because the
  * trigger no longer exists, so the list is out of date; or nothing, because the refusal was already explained.
  */
 export type WebhookTriggerEditDecision = 'edit' | 'view' | 'gone' | 'explained';
+
+/**
+ * Why a pressed Online / Offline switch goes no further where a pressed Edit opens read-only: the backend refuses the
+ * switch as it refuses the edit.
+ */
+export const WEBHOOK_TRIGGER_SWITCH_NEEDS_FLOWS_USE_MESSAGE =
+    "You can't take this trigger online or offline because flows use it and you don't have the Use permission on flows.";
 
 /**
  * A 403 has already been explained by `forbiddenInterceptor`, which also reloads the permissions and the page;

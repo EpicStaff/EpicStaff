@@ -466,7 +466,7 @@ describe('AuditUserActionsBrowserComponent', () => {
         expect(optionLabels(targetType)).toEqual(['Agent', 'Python node']);
         targetType.querySelectorAll<HTMLInputElement>('.checkbox-enum__option input')[1].click();
         await render(fixture);
-        buttonWithText(root, 'Apply Filters').click();
+        buttonWithText(root, 'Apply filters').click();
         await render(fixture);
 
         expect(flushSearch(http, [])['filters']).toEqual({ field: 'target_type', op: 'in', value: ['python node'] });
@@ -486,7 +486,7 @@ describe('AuditUserActionsBrowserComponent', () => {
 
         filterGroup(root, 'Flow').querySelector<HTMLInputElement>('.checkbox-enum__option input')!.click();
         await render(fixture);
-        buttonWithText(root, 'Apply Filters').click();
+        buttonWithText(root, 'Apply filters').click();
         await render(fixture);
 
         expect(flushSearch(http, [])['filters']).toEqual({
@@ -544,13 +544,13 @@ describe('AuditUserActionsBrowserComponent', () => {
         list.flush({ count: 0, next: null, previous: null, results: [] });
         await render(fixture);
 
-        buttonWithText(root, 'New Preset').click();
+        buttonWithText(root, 'Create preset').click();
         await render(fixture);
         const name = root.querySelector<HTMLInputElement>('#audit-preset-name')!;
         name.value = 'Deletes';
         name.dispatchEvent(new Event('input'));
         await render(fixture);
-        buttonWithText(root, 'Save Changes').click();
+        buttonWithText(root, 'Save changes').click();
 
         const save = http.expectOne((request) => request.url === PRESETS_URL && request.method === 'POST');
         expect(save.request.params.get('domain')).toBe('user_actions');

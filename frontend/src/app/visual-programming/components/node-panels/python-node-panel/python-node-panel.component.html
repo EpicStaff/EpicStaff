@@ -84,15 +84,15 @@
                             [diffFormat]="venvNameFormat"
                         >
                             <app-select
-                                label="Venv"
+                                label="Virtual environment"
                                 tooltipText="The virtual environment this Python code runs in. Leave empty to use the default environment."
-                                placeholder="Select venv"
+                                placeholder="Select virtual environment"
                                 formControlName="venv"
                                 [items]="venvItems()"
                                 variant="boxed"
                                 [grouped]="true"
                                 [showSearch]="true"
-                                searchPlaceholder="Search by venv name..."
+                                searchPlaceholder="Search by virtual environment name..."
                                 [loading]="loadingVenvs()"
                                 [readonly]="isCodeReadOnly()"
                                 (opened)="onVenvDropdownOpened()"

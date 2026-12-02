@@ -73,10 +73,25 @@
 #     proxy's http or https (also with NGINX_REAL_IP_ENABLED on), and otherwise nginx's own scheme,
 #     whatever the client claims; and, with NGINX_REAL_IP_ENABLED on, that the client address is
 #     the last X-Forwarded-For entry from a trusted proxy only, and that an address in it never
-#     makes a caller one of the plugins network.
+#     makes a caller one of the plugins network;
+#   - a webhook's sender, the X-Real-IP of the tunnel routes: rendered, the http level's real-IP
+#     lines follow NGINX_REAL_IP_ENABLED and the tunnel listener's server level has its own, which
+#     never inherit them; live, on EpicStaff's server the address every other route is told (the
+#     connection's, or with NGINX_REAL_IP_ENABLED on and from a proxy in NGINX_TRUSTED_PROXIES the
+#     last X-Forwarded-For entry), on the tunnel listener the rightmost X-Forwarded-For address
+#     outside webhook-network in both switch positions, never another network nginx is on nor the
+#     plugins network, and never a caller's own X-Real-IP;
+#   - webhook-network: in src/docker-compose.yaml, internal and joined by nginx and the webhook
+#     service only, nginx's name there (webhook-proxy) on no other network and the one the webhook
+#     service's NGROK_TARGET_HOST default, its WEBHOOK_TRUSTED_PROXY_HOST (src/docker-compose.yaml)
+#     and 18-check-trusted-proxies.envsh use, the webhook service's name there the one nginx proxies
+#     to; live, the tunnel listener listens on nginx's address there alone, so a caller on another
+#     network cannot reach it, and without the name it trusts nobody and says so at start-up; and
+#     nginx's requests to the webhook service come from that address, the one the name resolves to.
 #
-# Needs Docker and openssl. The containers have no network and publish no ports; nothing is left
-# behind. Usage, from anywhere: bash src/nginx/tests/check_templates.sh
+# Needs Docker and openssl. The containers publish no ports and have no network, but for the
+# tunnel listener's sender checks, which attach them to internal networks of their own (no way
+# out); nothing is left behind. Usage, from anywhere: bash src/nginx/tests/check_templates.sh
 set -euo pipefail
 
 nginx_dir=$(cd "$(dirname "$0")/.." && pwd)
@@ -92,6 +107,13 @@ webhook_settings="$nginx_dir/../webhook/app/core/settings.py"
 tunnel_port=$(sed -n 's/^.*env\.int("NGROK_TARGET_PORT", \([0-9][0-9]*\)).*$/\1/p' "$webhook_settings")
 if [ -z "$tunnel_port" ]; then
   echo "ERROR: no NGROK_TARGET_PORT default found in $webhook_settings" >&2
+  exit 2
+fi
+# nginx's name on webhook-network, the host of that default target (NGROK_TARGET_HOST). The checks
+# below hold src/docker-compose.yaml and 18-check-trusted-proxies.envsh to it.
+tunnel_alias=$(sed -n 's/^.*env\.str("NGROK_TARGET_HOST", "\([^"]*\)").*$/\1/p' "$webhook_settings")
+if [ -z "$tunnel_alias" ]; then
+  echo "ERROR: no NGROK_TARGET_HOST default found in $webhook_settings" >&2
   exit 2
 fi
 
@@ -111,10 +133,21 @@ fi
 
 work_dir=$(mktemp -d)
 live_container=""
+client_containers=()
+tunnel_network=""
+other_network=""
 cleanup() {
-  if [ -n "$live_container" ]; then
-    docker rm -f "$live_container" > /dev/null 2>&1 || true
-  fi
+  local container network
+  for container in "$live_container" "${client_containers[@]}"; do
+    if [ -n "$container" ]; then
+      docker rm -f "$container" > /dev/null 2>&1 || true
+    fi
+  done
+  for network in "$tunnel_network" "$other_network"; do
+    if [ -n "$network" ]; then
+      docker network rm "$network" > /dev/null 2>&1 || true
+    fi
+  done
   rm -rf "$work_dir"
 }
 trap cleanup EXIT
@@ -172,21 +205,23 @@ live_django_port=7999
 # Fills docker_arguments with the stack's nginx environment, overridden by the NAME=value
 # arguments, and the mounts the image's entrypoint needs: the templates, every hook and the
 # throwaway certificates. An argument "unset:NAME" leaves NAME out entirely; "certificates:DIR"
-# mounts DIR as /etc/nginx/certs instead, and "templates:DIR" DIR as /etc/nginx/templates.
+# mounts DIR as /etc/nginx/certs instead, "templates:DIR" DIR as /etc/nginx/templates, and
+# "network:NAME" attaches the container to the network NAME instead of none.
 docker_arguments=()
 set_docker_arguments() {
   local assignment argument hook unset_names=" " certificates_dir="$work_dir/certs"
-  local templates_dir="$nginx_dir/templates"
+  local templates_dir="$nginx_dir/templates" network=none
   for argument in "$@"; do
     case "$argument" in
       unset:*) unset_names="$unset_names${argument#unset:} " ;;
       certificates:*) certificates_dir=${argument#certificates:} ;;
       templates:*) templates_dir=${argument#templates:} ;;
+      network:*) network=${argument#network:} ;;
     esac
   done
-  docker_arguments=(--network none)
+  docker_arguments=(--network "$network")
   for assignment in NGINX_ENTRYPOINT_QUIET_LOGS=1 "${stack_environment[@]}" "$@"; do
-    case "$assignment" in unset:* | certificates:* | templates:*) continue ;; esac
+    case "$assignment" in unset:* | certificates:* | templates:* | network:*) continue ;; esac
     case "$unset_names" in *" ${assignment%%=*} "*) continue ;; esac
     docker_arguments+=(-e "$assignment")
   done
@@ -1012,6 +1047,67 @@ elif printf '%s\n' "$stack_ports" | tr ' ' '\n' | grep -qxF "$tunnel_port"; then
 else
   pass "src/docker-compose.yaml does not publish the webhook tunnel listener's port $tunnel_port (published: $stack_ports)"
 fi
+
+# webhook-network, as `docker compose config` prints it: "internal <network>" for an internal
+# network, "member <network> <service>" for each network of each service, "alias <network>
+# <service> <name>" for each of its names there, "webhook-host <service> <value>" for a service's
+# WEBHOOK_HOST and "trusted-proxy-host <service> <value>" for its WEBHOOK_TRUSTED_PROXY_HOST.
+# The tunnel listener trusts the X-Forwarded-For of this network alone, so
+# anything on it can name any webhook sender: nginx and the webhook service (the ngrok agent) only,
+# and no way out. nginx's name there must be on no other network, or Docker may answer it with
+# another of nginx's addresses: the ngrok agent would reach a listener that is not there, and the
+# webhook service would believe X-Real-IP from an address nginx never connects from. The webhook
+# service's name there is the one nginx proxies to, for the same reason.
+read -r -d '' compose_networks_program << 'AWK' || :
+/^networks:$/ { part = "networks"; next }
+/^services:$/ { part = "services"; next }
+/^[^ ]/ { part = ""; next }
+part == "networks" && /^  [^ ]/ { network = $1; sub(/:$/, "", network); next }
+part == "networks" && $0 == "    internal: true" { print "internal " network }
+part == "services" && /^  [^ ]/ { service = $1; sub(/:$/, "", service); section = ""; next }
+part == "services" && /^    [a-z_]+:/ { section = $1; next }
+part == "services" && section == "networks:" && /^      [^ ]/ {
+  network = $1
+  sub(/:$/, "", network)
+  print "member " network " " service
+}
+part == "services" && section == "networks:" && /^          - / { print "alias " network " " service " " $2 }
+part == "services" && section == "environment:" && $1 == "WEBHOOK_HOST:" { print "webhook-host " service " " $2 }
+part == "services" && section == "environment:" && $1 == "WEBHOOK_TRUSTED_PROXY_HOST:" { print "trusted-proxy-host " service " " $2 }
+AWK
+docker compose -f "$compose_file" --env-file /dev/null --profile '*' config --no-interpolate 2> "$work_dir/compose-err" \
+  | awk "$compose_networks_program" > "$work_dir/compose-networks"
+webhook_network_members=$(sed -n 's/^member webhook-network //p' "$work_dir/compose-networks" | LC_ALL=C sort | paste -sd ' ' -)
+if grep -qxF "internal webhook-network" "$work_dir/compose-networks" \
+  && [ "$webhook_network_members" = "epicstaff-nginx webhook" ]; then
+  pass "src/docker-compose.yaml: webhook-network is internal, and only epicstaff-nginx and webhook join it"
+else
+  fail "src/docker-compose.yaml: webhook-network must be internal and joined by epicstaff-nginx and webhook alone; members [$webhook_network_members], internal: $(grep -c '^internal webhook-network$' "$work_dir/compose-networks")"
+fi
+tunnel_alias_holders=$(awk -v name="$tunnel_alias" '$1 == "alias" && $4 == name { print $2 "/" $3 }
+  $1 == "member" && $3 == name { print "service " name }' "$work_dir/compose-networks" | LC_ALL=C sort -u | paste -sd ' ' -)
+if [ "$tunnel_alias_holders" = "webhook-network/epicstaff-nginx" ]; then
+  pass "src/docker-compose.yaml: $tunnel_alias (the webhook service's NGROK_TARGET_HOST default) is nginx's name on webhook-network, and on no other network"
+else
+  fail "src/docker-compose.yaml: $tunnel_alias (the webhook service's NGROK_TARGET_HOST default) must be epicstaff-nginx's name on webhook-network alone, not [$tunnel_alias_holders]"
+fi
+webhook_upstream_alias=$(sed -n 's/^alias webhook-network webhook //p' "$work_dir/compose-networks" | paste -sd ' ' -)
+webhook_upstream_holders=$(awk -v name="$webhook_upstream_alias" '$1 == "alias" && $4 == name { print $2 "/" $3 }' \
+  "$work_dir/compose-networks" | LC_ALL=C sort -u | paste -sd ' ' -)
+nginx_webhook_host=$(sed -n 's/^webhook-host epicstaff-nginx //p' "$work_dir/compose-networks")
+if [ -n "$webhook_upstream_alias" ] && [ "$webhook_upstream_holders" = "webhook-network/webhook" ] \
+  && [ "$nginx_webhook_host" = "$webhook_upstream_alias" ]; then
+  pass "src/docker-compose.yaml: nginx proxies to the webhook service by its name on webhook-network alone ($webhook_upstream_alias)"
+else
+  fail "src/docker-compose.yaml: epicstaff-nginx's WEBHOOK_HOST [$nginx_webhook_host] must be the webhook service's one name on webhook-network [$webhook_upstream_alias], held by [$webhook_upstream_holders]"
+fi
+webhook_trusted_proxy_host=$(sed -n 's/^trusted-proxy-host webhook //p' "$work_dir/compose-networks")
+hook_tunnel_alias=$(sed -n 's/^trusted_proxy_tunnel_name=//p' "$hooks_dir/18-check-trusted-proxies.envsh")
+if [ "$webhook_trusted_proxy_host" = "$tunnel_alias" ] && [ "$hook_tunnel_alias" = "$tunnel_alias" ]; then
+  pass "src/docker-compose.yaml's WEBHOOK_TRUSTED_PROXY_HOST for the webhook service and the name 18-check-trusted-proxies.envsh resolves are $tunnel_alias, nginx's name on webhook-network"
+else
+  fail "the webhook service's WEBHOOK_TRUSTED_PROXY_HOST in src/docker-compose.yaml [$webhook_trusted_proxy_host] and the name 18-check-trusted-proxies.envsh resolves [$hook_tunnel_alias] must both be $tunnel_alias"
+fi
 expect_stack_wiring "this script" "$(printf 'hook %s\n' "${hooks[@]}"; printf 'environment %s\n' "${stack_environment[@]%%=*}")"
 for lab_service in "tests/gateway's nginx|$gateway_lab_compose_file|nginx" \
   "tests/development's nginx|$development_lab_compose_file|nginx" \
@@ -1248,6 +1344,51 @@ trusted_proxy_geo_entries() {
     inside && /^\}/ { exit }
     inside && NF { sub(/^[[:space:]]+/, ""); print }'
 }
+# The real-IP module: the http level's lines follow NGINX_REAL_IP_ENABLED (real-ip-true.snippet)
+# and so reach every server, the tunnel routes of EpicStaff's own too, but the tunnel listener: its
+# server level declares lines of its own (webhook-network, for the ngrok agent), whatever the
+# switch, and so never inherits the http level's list. No location declares any. Prints every
+# real-IP directive of the last rendered configuration, sorted: "http <directive>" outside any
+# server, otherwise "<server> <location, or server> <directive>", <server> being main
+# (EpicStaff's), tunnel (the tunnel listener) or server-<n> for any other.
+real_ip_directives() {
+  flatten_configuration "$work_dir/out" > "$work_dir/flat"
+  awk -F '\t' -v listen="listen $tunnel_port" '
+    NR == FNR { if ($3 == listen) tunnel = $1; next }
+    $3 ~ /^(set_real_ip_from|real_ip_header|real_ip_recursive) / {
+      if ($1 == 0) { print "http " $3; next }
+      server = ($1 == 1 ? "main" : ($1 == tunnel ? "tunnel" : "server-" $1))
+      print server " " ($2 == "" ? "server" : $2) " " $3
+    }' "$work_dir/flat" "$work_dir/flat" | LC_ALL=C sort
+}
+# $@ = the addresses NGINX_REAL_IP_ENABLED=true takes client addresses from (none: the switch is
+# off); prints what real_ip_directives must print for them. The tunnel listener has no network to
+# trust (the containers here have none), so it keeps only unix:, which no TCP connection matches.
+expected_real_ip_directives() {
+  local address
+  {
+    if [ $# -gt 0 ]; then
+      for address in "$@"; do echo "http set_real_ip_from $address"; done
+      echo "http real_ip_header X-Forwarded-For"
+    fi
+    echo "tunnel server set_real_ip_from unix:"
+    echo "tunnel server real_ip_header X-Forwarded-For"
+    echo "tunnel server real_ip_recursive on"
+  } | LC_ALL=C sort
+}
+# $1 = description; the rest = as for expected_real_ip_directives. Checks the last rendered
+# configuration.
+expect_real_ip_directives() {
+  local description=$1 found expected
+  shift
+  found=$(real_ip_directives)
+  expected=$(expected_real_ip_directives "$@")
+  if [ "$found" = "$expected" ]; then
+    pass "$description"
+  else
+    fail "$description: [$(printf '%s\n' "$found" | paste -sd ';' -)], not [$(printf '%s\n' "$expected" | paste -sd ';' -)]"
+  fi
+}
 if expect_valid "NGINX_TRUSTED_PROXIES with a list is accepted" PLUGINS_ENABLED=true \
   "NGINX_TRUSTED_PROXIES= 192.0.2.10 ,198.51.100.0/24, 10.235.1.0/24"; then
   geo_entries=$(trusted_proxy_geo_entries | paste -sd '|' -)
@@ -1256,6 +1397,7 @@ if expect_valid "NGINX_TRUSTED_PROXIES with a list is accepted" PLUGINS_ENABLED=
   else
     fail "NGINX_TRUSTED_PROXIES with a list renders the geo block [$geo_entries]"
   fi
+  expect_real_ip_directives "NGINX_TRUSTED_PROXIES with a list, NGINX_REAL_IP_ENABLED=false: no X-Forwarded-For is believed anywhere, the tunnel routes of EpicStaff's server included; the tunnel listener keeps its own lines"
 fi
 if expect_valid "NGINX_TRUSTED_PROXIES=None is accepted" "NGINX_TRUSTED_PROXIES= None "; then
   geo_entries=$(trusted_proxy_geo_entries | paste -sd '|' -)
@@ -1263,6 +1405,16 @@ if expect_valid "NGINX_TRUSTED_PROXIES=None is accepted" "NGINX_TRUSTED_PROXIES=
     pass "NGINX_TRUSTED_PROXIES=None trusts nobody"
   else
     fail "NGINX_TRUSTED_PROXIES=None renders the geo block [$geo_entries]"
+  fi
+  expect_real_ip_directives "NGINX_TRUSTED_PROXIES=None: no X-Forwarded-For is believed in EpicStaff's server, so it names no sender there"
+  # This container has no network, so $tunnel_alias does not resolve: the tunnel listener fails
+  # closed (no set_real_ip_from but unix:, checked just above), listens on every address, and says
+  # so.
+  if grep -qF "WARNING: the webhook tunnel listener (8083) trusts no X-Forwarded-For: the name $tunnel_alias does not resolve." "$work_dir/err" \
+    && has_directive "listen $tunnel_port;"; then
+    pass "without webhook-network, the tunnel listener trusts no X-Forwarded-For, listens on every address, and a start-up warning says so"
+  else
+    fail "without webhook-network, no start-up warning, or the tunnel listener does not listen on every address: $(tail -n 3 "$work_dir/err" | tr '\n' ' ')"
   fi
 fi
 # Values that would break, inject into or widen the rendered geo block, or that are not IPv4.
@@ -1307,32 +1459,19 @@ if expect_valid "NGINX_TRUSTED_PROXIES with /32, /31, /30, /24 and /1 ranges fro
 fi
 
 # NGINX_REAL_IP_ENABLED (18-check-trusted-proxies.envsh): on, one set_real_ip_from per entry of
-# NGINX_TRUSTED_PROXIES and X-Forwarded-For as the header, not recursive; off, no real-IP
-# directive at all, whatever is trusted.
-# Prints the last rendered configuration's real-IP directives, one per line.
-real_ip_directives() {
-  directives | grep -E '^[[:space:]]*(set_real_ip_from|real_ip_header|real_ip_recursive)[[:space:]]' \
-    | sed 's/^[[:space:]]*//' || true
-}
+# NGINX_TRUSTED_PROXIES at http level and X-Forwarded-For as the header, not recursive; off, no
+# real-IP directive at http level, whatever is trusted. Either way the tunnel listener keeps its
+# own lines and no location declares any (expect_real_ip_directives).
 for trusted_proxies in none "192.0.2.10, 198.51.100.0/24"; do
   if expect_valid "NGINX_REAL_IP_ENABLED=false NGINX_TRUSTED_PROXIES=$(printf '%q' "$trusted_proxies") is accepted" \
     PLUGINS_ENABLED=true "NGINX_TRUSTED_PROXIES=$trusted_proxies"; then
-    found=$(real_ip_directives | paste -sd '|' -)
-    if [ -z "$found" ]; then
-      pass "NGINX_REAL_IP_ENABLED=false NGINX_TRUSTED_PROXIES=$(printf '%q' "$trusted_proxies") renders no real-IP directive"
-    else
-      fail "NGINX_REAL_IP_ENABLED=false NGINX_TRUSTED_PROXIES=$(printf '%q' "$trusted_proxies") renders [$found]"
-    fi
+    expect_real_ip_directives "NGINX_REAL_IP_ENABLED=false NGINX_TRUSTED_PROXIES=$(printf '%q' "$trusted_proxies") renders no real-IP directive but the tunnel listener's"
   fi
 done
 if expect_valid "NGINX_REAL_IP_ENABLED=Yes with a list is accepted" NGINX_REAL_IP_ENABLED=Yes PLUGINS_ENABLED=true \
   "NGINX_TRUSTED_PROXIES= 192.0.2.10 ,198.51.100.0/24, 10.235.1.0/24"; then
-  found=$(real_ip_directives | paste -sd '|' -)
-  if [ "$found" = "set_real_ip_from 192.0.2.10;|set_real_ip_from 198.51.100.0/24;|set_real_ip_from 10.235.1.0/24;|real_ip_header X-Forwarded-For;" ]; then
-    pass "NGINX_REAL_IP_ENABLED=Yes takes client addresses from X-Forwarded-For of exactly the trusted entries"
-  else
-    fail "NGINX_REAL_IP_ENABLED=Yes with a list renders [$found]"
-  fi
+  expect_real_ip_directives "NGINX_REAL_IP_ENABLED=Yes takes client addresses from X-Forwarded-For of exactly the trusted entries, in every server but the tunnel listener, which keeps its own" \
+    192.0.2.10 198.51.100.0/24 10.235.1.0/24
   geo_entries=$(trusted_proxy_geo_entries | paste -sd '|' -)
   if [ "$geo_entries" = "default 0;|192.0.2.10 1;|198.51.100.0/24 1;|10.235.1.0/24 1;" ]; then
     pass "NGINX_REAL_IP_ENABLED=Yes leaves the trusted proxies' geo block as it is"
@@ -2773,15 +2912,19 @@ expect_forwarded_proto() {
     fail "$1:$wrong"
   fi
 }
-# The arguments = set_docker_arguments overrides. Starts the container as live_container and waits
-# for its stub.
+# The arguments = set_docker_arguments overrides, then optionally -- and extra docker run arguments.
+# Starts the container as live_container and waits for its stub.
 start_forwarded_proto_container() {
+  local overrides=() extra=()
+  while [ $# -gt 0 ] && [ "$1" != -- ]; do overrides+=("$1"); shift; done
+  [ $# -gt 0 ] && shift
+  extra=("$@")
   set_docker_arguments PLUGINS_ENABLED=true CHAT_ENABLED=true \
     CHAT_UPSTREAM_URL=http://127.0.0.1:8200 DJANGO_HOST=127.0.0.1 DJANGO_PORT=$live_django_port \
     FRONTEND_HOST=127.0.0.1 FRONTEND_PORT=8001 WEBHOOK_HOST=127.0.0.1 WEBHOOK_PORT=8009 \
-    AUDITOR_HOST=127.0.0.1 AUDITOR_PORT=8010 REALTIME_HOST=127.0.0.1 REALTIME_PORT=8050 "$@"
+    AUDITOR_HOST=127.0.0.1 AUDITOR_PORT=8010 REALTIME_HOST=127.0.0.1 REALTIME_PORT=8050 "${overrides[@]}"
   live_container=$(docker run -d "${docker_arguments[@]}" \
-    -v "$work_dir/stub-forwarded.conf:/etc/nginx/conf.d/zz-stub-forwarded.conf:ro" "$image")
+    -v "$work_dir/stub-forwarded.conf:/etc/nginx/conf.d/zz-stub-forwarded.conf:ro" "${extra[@]}" "$image")
   for _ in $(seq 50); do
     if live curl -s -o /dev/null http://127.0.0.1:8001/ 2> /dev/null; then break; fi
     sleep 0.1
@@ -2894,6 +3037,317 @@ else
   fail "live, NGINX_SSL_MODE=on: the tunnel listener:$wrong; EpicStaff's server on http answered $main_status, not 301"
 fi
 stop_forwarded_proto_container
+
+# A webhook's sender, live: the X-Real-IP that /webhooks/, /voice/ and /voice/stream send their
+# upstream (the stub answers with it), which the webhook service checks a trigger's allowed senders
+# against. On EpicStaff's server it is the address every other route is told: the connection's,
+# or, with NGINX_REAL_IP_ENABLED on and the connection from a proxy in NGINX_TRUSTED_PROXIES, the
+# last address of its X-Forwarded-For. On the tunnel listener it is the rightmost X-Forwarded-For
+# address outside webhook-network (the ngrok agent's, in the webhook container) when the connection
+# comes from there, and the connection's otherwise, in both switch positions: never another network
+# nginx is on, nor NGINX_TRUSTED_PROXIES, nor the plugins network. A caller's own X-Real-IP, in any
+# spelling, never reaches the upstream.
+# $1 = address, $2 = port, $3 = path, the rest = curl arguments. Prints the X-Real-IP the stub
+# received, or "status <code>" when the request did not reach it (000: no connection). Asks from
+# the running container, or from the container in sender_client when it is set.
+sender_client=""
+sender_seen() {
+  local address=$1 port=$2 path=$3 answer
+  shift 3
+  answer=$(docker exec "${sender_client:-$live_container}" curl -s --connect-timeout 3 -m 10 \
+    -w ' status=%{http_code}' -H "Host: epicstaff.test" "$@" "http://$address:$port$path" || true)
+  case "$answer" in
+    *"real-ip=["*"] status=200")
+      answer=${answer#*real-ip=[}
+      echo "${answer%%]*}"
+      ;;
+    *) echo "status ${answer##*status=}" ;;
+  esac
+}
+# $1 = description; the rest = "<address>|<port>|<expected sender>|<X-Forwarded-For, or ->|<another
+# header, or nothing>" entries, each asked of the three routes. Uses the running container.
+expect_senders() {
+  local description=$1 entry address port expected forwarded_for extra path seen wrong="" header
+  shift
+  for entry in "$@"; do
+    IFS='|' read -r address port expected forwarded_for extra <<< "$entry"
+    header=()
+    if [ "$forwarded_for" != - ]; then header+=(-H "X-Forwarded-For: $forwarded_for"); fi
+    if [ -n "$extra" ]; then header+=(-H "$extra"); fi
+    for path in /webhooks/x /voice/x /voice/stream; do
+      seen=$(sender_seen "$address" "$port" "$path" "${header[@]}")
+      if [ "$seen" != "$expected" ]; then
+        wrong="$wrong [$address:$port$path, X-Forwarded-For $forwarded_for${extra:+, $extra}: $seen, not $expected]"
+      fi
+    done
+  done
+  if [ -z "$wrong" ]; then
+    pass "$description"
+  else
+    fail "$description:$wrong"
+  fi
+}
+
+start_forwarded_proto_container NGINX_TRUSTED_PROXIES=none
+expect_senders "live, NGINX_TRUSTED_PROXIES=none: EpicStaff's server names the connection as a webhook's sender, whatever X-Forwarded-For or X-Real-IP the caller sends" \
+  "127.0.0.1|80|127.0.0.1|1.2.3.4|" "127.0.0.1|80|127.0.0.1|-|" \
+  "127.0.0.1|80|127.0.0.1|1.2.3.4|X-Real-IP: 203.0.113.66" "127.0.0.1|80|127.0.0.1|-|X_Real_IP: 203.0.113.66" \
+  "127.0.0.1|$tunnel_port|127.0.0.1|1.2.3.4|X-Real-IP: 203.0.113.66"
+stop_forwarded_proto_container
+
+# $1 = description, $2 = the X-Real-IP Django must be told for a request with X-Forwarded-For:
+# 203.0.113.7: the webhook routes' sender must follow the same rule. Uses the running container.
+expect_django_address() {
+  local answer
+  answer=$(live curl -s -H "Host: epicstaff.test" -H "X-Forwarded-For: 203.0.113.7" http://127.0.0.1/api/x/ || true)
+  answer=${answer#*real-ip=[}
+  answer=${answer%%]*}
+  if [ "$answer" = "$2" ]; then
+    pass "$1"
+  else
+    fail "$1: /api/x/ was told [$answer], not [$2]"
+  fi
+}
+
+# A proxy in NGINX_TRUSTED_PROXIES (127.0.0.0/8: the caller here), with the switch off: its
+# X-Forwarded-For is believed nowhere, so the sender is the proxy's own address. The tunnel
+# listener (on every address here: the container has no webhook-network) ignores it too.
+start_forwarded_proto_container "NGINX_TRUSTED_PROXIES=127.0.0.0/8, 192.0.2.10" NGINX_REAL_IP_ENABLED=false
+expect_senders "live, NGINX_REAL_IP_ENABLED=false, from a proxy in NGINX_TRUSTED_PROXIES: EpicStaff's server names the proxy as a webhook's sender, whatever X-Forwarded-For or X-Real-IP it sends" \
+  "127.0.0.1|80|127.0.0.1|203.0.113.7|" "127.0.0.1|80|127.0.0.1|198.51.100.1, 203.0.113.7|" \
+  "127.0.0.1|80|127.0.0.1|-|" "127.0.0.1|80|127.0.0.1|203.0.113.7|X-Real-IP: 203.0.113.66" \
+  "127.0.0.1|80|127.0.0.1|203.0.113.7|X_Real_IP: 203.0.113.66"
+expect_django_address "live, NGINX_REAL_IP_ENABLED=false, from a proxy in NGINX_TRUSTED_PROXIES: Django's routes are told the proxy's address, as the webhook routes are" \
+  127.0.0.1
+expect_senders "live, NGINX_REAL_IP_ENABLED=false: the tunnel listener does not believe NGINX_TRUSTED_PROXIES either" \
+  "127.0.0.1|$tunnel_port|127.0.0.1|203.0.113.7|X-Real-IP: 203.0.113.66"
+stop_forwarded_proto_container
+
+# The same proxy with the switch on: the sender is the last address of its X-Forwarded-For (not
+# recursive, so a listed address there is taken as it is), never the caller's X-Real-IP. The tunnel
+# listener still does not believe NGINX_TRUSTED_PROXIES: its own real-IP lines replace the http
+# level's.
+start_forwarded_proto_container "NGINX_TRUSTED_PROXIES=127.0.0.0/8, 192.0.2.10" NGINX_REAL_IP_ENABLED=true
+expect_senders "live, NGINX_REAL_IP_ENABLED=true, from a proxy in NGINX_TRUSTED_PROXIES: EpicStaff's server names the last X-Forwarded-For address as a webhook's sender, never the caller's X-Real-IP" \
+  "127.0.0.1|80|203.0.113.7|203.0.113.7|" "127.0.0.1|80|203.0.113.7|198.51.100.1, 203.0.113.7|" \
+  "127.0.0.1|80|192.0.2.10|203.0.113.7, 192.0.2.10|" "127.0.0.1|80|127.0.0.1|-|" \
+  "127.0.0.1|80|203.0.113.7|203.0.113.7|X-Real-IP: 203.0.113.66" \
+  "127.0.0.1|80|203.0.113.7|203.0.113.7|X_Real_IP: 203.0.113.66"
+expect_django_address "live, NGINX_REAL_IP_ENABLED=true, from a proxy in NGINX_TRUSTED_PROXIES: Django's routes are told the client's address, as the webhook routes are" \
+  203.0.113.7
+expect_senders "live, NGINX_REAL_IP_ENABLED=true: the tunnel listener does not inherit NGINX_TRUSTED_PROXIES, so the proxy is its own sender there" \
+  "127.0.0.1|$tunnel_port|127.0.0.1|203.0.113.7|X-Real-IP: 203.0.113.66"
+stop_forwarded_proto_container
+
+# A caller that is not in NGINX_TRUSTED_PROXIES is its own sender in both switch positions,
+# whatever X-Forwarded-For or X-Real-IP it sends.
+for real_ip_enabled in false true; do
+  start_forwarded_proto_container NGINX_TRUSTED_PROXIES=192.0.2.10 NGINX_REAL_IP_ENABLED=$real_ip_enabled
+  expect_senders "live, NGINX_REAL_IP_ENABLED=$real_ip_enabled, a caller that is not in NGINX_TRUSTED_PROXIES: its X-Forwarded-For is ignored, it is its own sender" \
+    "127.0.0.1|80|127.0.0.1|203.0.113.7|" "127.0.0.1|80|127.0.0.1|203.0.113.7|X-Real-IP: 203.0.113.66" \
+    "127.0.0.1|$tunnel_port|127.0.0.1|203.0.113.7|"
+  stop_forwarded_proto_container
+done
+
+# The tunnel listener's trust needs networks: nginx joins two internal ones of its own (no way out),
+# one standing in for webhook-network, where it is named $tunnel_alias as in the stack, and one for
+# every other network nginx is on (backend-network, where about every service is). A client
+# container on each asks it, as the ngrok agent (in the webhook container) and any other service
+# would.
+tunnel_network=epicstaff-nginx-check-$$-$RANDOM
+other_network=$tunnel_network-other
+docker network create --internal "$tunnel_network" > /dev/null
+docker network create --internal "$other_network" > /dev/null
+tunnel_network_subnet=$(docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' "$tunnel_network")
+# $1 = the client's network; prints the name of a client container started on it, which curl runs
+# in (the nginx image has it).
+start_client_container() {
+  docker run -d --name "epicstaff-nginx-check-client-$$-$RANDOM" --network "$1" --entrypoint sleep "$image" 600
+}
+tunnel_client=$(start_client_container "$tunnel_network")
+client_containers+=("$tunnel_client")
+other_client=$(start_client_container "$other_network")
+client_containers+=("$other_client")
+tunnel_client_address=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$tunnel_network\").IPAddress}}" "$tunnel_client")
+other_client_address=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$other_network\").IPAddress}}" "$other_client")
+# $1 = named (nginx is $tunnel_alias on the tunnel network) or unnamed; the rest =
+# set_docker_arguments overrides. Starts nginx on both networks and writes its address on the
+# tunnel network to $work_dir/tunnel-address, on the other one to $work_dir/other-address.
+start_tunnel_network_container() {
+  local network="name=$tunnel_network"
+  [ "$1" = named ] && network="$network,alias=$tunnel_alias"
+  shift
+  start_forwarded_proto_container "network:$network" "$@" -- --network "$other_network"
+  docker inspect -f "{{(index .NetworkSettings.Networks \"$tunnel_network\").IPAddress}}" "$live_container" \
+    > "$work_dir/tunnel-address"
+  docker inspect -f "{{(index .NetworkSettings.Networks \"$other_network\").IPAddress}}" "$live_container" \
+    > "$work_dir/other-address"
+}
+# $1 = description, $2 = text nginx's start-up log must hold, or - for no tunnel listener warning.
+expect_tunnel_start_up() {
+  docker logs "$live_container" > "$work_dir/start-up-log" 2>&1
+  if [ "$2" = - ]; then
+    if grep -qF "WARNING: the webhook tunnel listener" "$work_dir/start-up-log"; then
+      fail "$1: $(grep -F "WARNING: the webhook tunnel listener" "$work_dir/start-up-log")"
+    else
+      pass "$1"
+    fi
+  elif grep -qF -- "$2" "$work_dir/start-up-log"; then
+    pass "$1"
+  else
+    fail "$1: no [$2] in the start-up log: $(tail -n 3 "$work_dir/start-up-log" | tr '\n' ' ')"
+  fi
+}
+
+start_tunnel_network_container named NGINX_TRUSTED_PROXIES=none
+tunnel_address=$(cat "$work_dir/tunnel-address")
+other_address=$(cat "$work_dir/other-address")
+expect_tunnel_start_up "live, nginx named $tunnel_alias on the tunnel network starts without a tunnel listener warning" -
+live nginx -T > "$work_dir/out" 2> /dev/null || true
+if has_directive "listen $tunnel_address:$tunnel_port;" && has_directive "set_real_ip_from $tunnel_network_subnet;" \
+  && [ "$(directives | grep -c 'set_real_ip_from')" -eq 2 ] && has_directive "set_real_ip_from unix:;" \
+  && ! has_directive "listen $tunnel_port;"; then
+  pass "live, the tunnel listener listens on nginx's address on the tunnel network alone ($tunnel_address) and trusts that network alone ($tunnel_network_subnet, and unix:, which no TCP connection matches)"
+else
+  fail "live, the tunnel listener's listen and set_real_ip_from lines: [$(directives | grep -E "listen [0-9.:]*$tunnel_port;|set_real_ip_from" | paste -sd ';' -)], not listen $tunnel_address:$tunnel_port and set_real_ip_from $tunnel_network_subnet and unix: alone"
+fi
+sender_client=$tunnel_client
+expect_senders "live, from the tunnel network (the ngrok agent's): the tunnel listener names the rightmost X-Forwarded-For address outside it as a webhook's sender, and the connection's own without one" \
+  "$tunnel_address|$tunnel_port|203.0.113.7|203.0.113.7|" \
+  "$tunnel_address|$tunnel_port|203.0.113.7|198.51.100.1, 203.0.113.7|" \
+  "$tunnel_address|$tunnel_port|$tunnel_client_address|-|" \
+  "$tunnel_address|$tunnel_port|203.0.113.7|203.0.113.7|X-Real-IP: 203.0.113.66" \
+  "$tunnel_address|$tunnel_port|$tunnel_client_address|-|X_Real_IP: 203.0.113.66"
+expect_senders "live, EpicStaff's server never trusts the tunnel network: a port Docker publishes reaches nginx from a gateway in a Docker network" \
+  "$tunnel_address|80|$tunnel_client_address|203.0.113.7|"
+sender_client=$other_client
+expect_senders "live, from another network nginx is on: the tunnel listener is out of reach, at nginx's address there and on the tunnel network, so no X-Forwarded-For names a sender" \
+  "$other_address|$tunnel_port|status 000|203.0.113.7|" \
+  "$tunnel_address|$tunnel_port|status 000|203.0.113.7|"
+expect_senders "live, from another network nginx is on: EpicStaff's server names the caller itself, whatever its X-Forwarded-For" \
+  "$other_address|80|$other_client_address|203.0.113.7|"
+sender_client=""
+expect_senders "live, the tunnel listener is out of reach on loopback too" \
+  "127.0.0.1|$tunnel_port|status 000|203.0.113.7|"
+stop_forwarded_proto_container
+
+# NGINX_REAL_IP_ENABLED=true with the other network listed as the load balancer: EpicStaff's server
+# believes that network's X-Forwarded-For, the tunnel listener still the tunnel network's alone.
+other_network_subnet=$(docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' "$other_network")
+start_tunnel_network_container named "NGINX_TRUSTED_PROXIES=$other_network_subnet" NGINX_REAL_IP_ENABLED=true
+tunnel_address=$(cat "$work_dir/tunnel-address")
+other_address=$(cat "$work_dir/other-address")
+sender_client=$tunnel_client
+expect_senders "live, NGINX_REAL_IP_ENABLED=true: the tunnel listener still names the rightmost X-Forwarded-For address outside the tunnel network as a webhook's sender" \
+  "$tunnel_address|$tunnel_port|203.0.113.7|198.51.100.1, 203.0.113.7|" \
+  "$tunnel_address|$tunnel_port|$tunnel_client_address|-|X-Real-IP: 203.0.113.66"
+expect_senders "live, NGINX_REAL_IP_ENABLED=true: EpicStaff's server does not believe the tunnel network, which is not listed" \
+  "$tunnel_address|80|$tunnel_client_address|203.0.113.7|"
+sender_client=$other_client
+expect_senders "live, NGINX_REAL_IP_ENABLED=true, from the listed network: EpicStaff's server names the last X-Forwarded-For address, the tunnel listener stays out of reach" \
+  "$other_address|80|203.0.113.7|198.51.100.1, 203.0.113.7|" \
+  "$other_address|$tunnel_port|status 000|203.0.113.7|"
+sender_client=""
+stop_forwarded_proto_container
+
+# Without the name the listener listens on every address, the listed network's too: it must still
+# trust nobody there, not inherit NGINX_TRUSTED_PROXIES.
+start_tunnel_network_container unnamed "NGINX_TRUSTED_PROXIES=$other_network_subnet" NGINX_REAL_IP_ENABLED=true
+other_address=$(cat "$work_dir/other-address")
+sender_client=$other_client
+expect_senders "live, NGINX_REAL_IP_ENABLED=true, nginx not named $tunnel_alias: the tunnel listener does not inherit NGINX_TRUSTED_PROXIES, its caller from the listed network is its own sender" \
+  "$other_address|$tunnel_port|$other_client_address|203.0.113.7|"
+expect_senders "live, NGINX_REAL_IP_ENABLED=true, nginx not named $tunnel_alias: EpicStaff's server believes the listed network" \
+  "$other_address|80|203.0.113.7|203.0.113.7|"
+sender_client=""
+stop_forwarded_proto_container
+
+# Without the name, nothing tells nginx which network is the ngrok agent's: it fails closed.
+start_tunnel_network_container unnamed NGINX_TRUSTED_PROXIES=none
+tunnel_address=$(cat "$work_dir/tunnel-address")
+other_address=$(cat "$work_dir/other-address")
+expect_tunnel_start_up "live, nginx not named $tunnel_alias on any network warns at start-up" \
+  "WARNING: the webhook tunnel listener (8083) trusts no X-Forwarded-For: the name $tunnel_alias does not resolve."
+sender_client=$tunnel_client
+expect_senders "live, nginx not named $tunnel_alias: the tunnel listener trusts no network, so every caller is its own sender" \
+  "$tunnel_address|$tunnel_port|$tunnel_client_address|203.0.113.7|"
+sender_client=$other_client
+expect_senders "live, nginx not named $tunnel_alias: the tunnel listener listens on every address, and trusts no caller there either" \
+  "$other_address|$tunnel_port|$other_client_address|203.0.113.7|"
+sender_client=""
+stop_forwarded_proto_container
+
+start_tunnel_network_container named NGINX_TRUSTED_PROXIES=none PLUGINS_ENABLED=false \
+  "PLUGINS_NETWORK_SUBNET=$tunnel_network_subnet"
+tunnel_address=$(cat "$work_dir/tunnel-address")
+expect_tunnel_start_up "live, a tunnel network inside PLUGINS_NETWORK_SUBNET warns at start-up" \
+  "overlaps the plugins network ($tunnel_network_subnet), which is never trusted."
+sender_client=$tunnel_client
+expect_senders "live, the tunnel listener never trusts the plugins network ($tunnel_network_subnet here): its caller is its own sender" \
+  "$tunnel_address|$tunnel_port|$tunnel_client_address|203.0.113.7|"
+sender_client=""
+stop_forwarded_proto_container
+
+start_tunnel_network_container named NGINX_TRUSTED_PROXIES=none "PLUGINS_NETWORK_SUBNET=$tunnel_network_subnet"
+tunnel_address=$(cat "$work_dir/tunnel-address")
+sender_client=$tunnel_client
+expect_senders "live, PLUGINS_ENABLED=true: the tunnel listener still refuses the plugins network when its caller names another sender" \
+  "$tunnel_address|$tunnel_port|status 403|203.0.113.7|"
+sender_client=""
+stop_forwarded_proto_container
+
+# The webhook service believes X-Real-IP only from the addresses $tunnel_alias resolves to in its
+# own container (WEBHOOK_TRUSTED_PROXY_HOST), so nginx's requests to it must come from that one
+# address, on both of nginx's servers. A stand-in for the webhook service, on both networks as in
+# the stack and named $webhook_upstream_alias on the tunnel network alone, answers with the address
+# each request came from; nginx proxies to it by that name, as src/docker-compose.yaml has it do.
+cat > "$work_dir/stub-webhook-upstream.conf" << 'STUB'
+server {
+    listen 8009;
+    location / {
+        default_type text/plain;
+        return 200 'peer=[$remote_addr]';
+    }
+}
+STUB
+if [ -z "$webhook_upstream_alias" ]; then
+  fail "live, nginx's requests to the webhook service: src/docker-compose.yaml names no webhook service on webhook-network to proxy to"
+else
+  webhook_upstream=$(docker run -d --name "epicstaff-nginx-check-upstream-$$-$RANDOM" \
+    --network "name=$tunnel_network,alias=$webhook_upstream_alias" --network "$other_network" \
+    -v "$work_dir/stub-webhook-upstream.conf:/etc/nginx/conf.d/default.conf:ro" "$image")
+  client_containers+=("$webhook_upstream")
+  start_tunnel_network_container named NGINX_TRUSTED_PROXIES=none "WEBHOOK_HOST=$webhook_upstream_alias"
+  tunnel_address=$(cat "$work_dir/tunnel-address")
+  other_address=$(cat "$work_dir/other-address")
+  trusted_proxy_addresses=$(docker exec "$webhook_upstream" getent ahostsv4 "$tunnel_alias" | awk '{ print $1 }' \
+    | LC_ALL=C sort -u | paste -sd ' ' -)
+  # $1 = the client container, $2 = address, $3 = port. Prints the stand-in's answer, or the status.
+  webhook_upstream_peer() {
+    local answer
+    answer=$(docker exec "$1" curl -s --connect-timeout 3 -m 10 -w ' status=%{http_code}' \
+      -H "Host: epicstaff.test" "http://$2:$3/webhooks/x" || true)
+    case "$answer" in
+      "peer=["*"] status=200") answer=${answer#peer=[}; echo "${answer%%]*}" ;;
+      *) echo "status ${answer##*status=}" ;;
+    esac
+  }
+  tunnel_listener_peer=$(webhook_upstream_peer "$tunnel_client" "$tunnel_address" "$tunnel_port")
+  main_server_peer=$(webhook_upstream_peer "$other_client" "$other_address" 80)
+  if [ "$trusted_proxy_addresses" = "$tunnel_address" ] && [ "$tunnel_listener_peer" = "$tunnel_address" ] \
+    && [ "$main_server_peer" = "$tunnel_address" ]; then
+    pass "live, nginx's requests to the webhook service ($webhook_upstream_alias) come from its address on the tunnel network ($tunnel_address), the one $tunnel_alias resolves to there, from the tunnel listener and EpicStaff's server alike"
+  else
+    fail "live, nginx's requests to the webhook service must come from the address $tunnel_alias resolves to in it [$trusted_proxy_addresses], nginx's on the tunnel network [$tunnel_address]: from the tunnel listener [$tunnel_listener_peer], from EpicStaff's server [$main_server_peer]"
+  fi
+  stop_forwarded_proto_container
+fi
+docker rm -f "${client_containers[@]}" > /dev/null
+client_containers=()
+docker network rm "$other_network" > /dev/null
+other_network=""
+docker network rm "$tunnel_network" > /dev/null
+tunnel_network=""
 
 # Which server answers a host name, live: EpicStaff's (the frontend stub's "proto=" answer), the
 # plugin hosts' (the static login callback page), or the one that closes every other name under

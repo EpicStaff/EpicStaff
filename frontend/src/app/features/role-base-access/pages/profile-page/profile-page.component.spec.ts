@@ -240,7 +240,7 @@ describe('ProfilePageComponent with the API keys tab open', () => {
     function createButton(harness: RouterTestingHarness): HTMLButtonElement {
         const element: HTMLElement = harness.fixture.nativeElement;
         const host = Array.from(element.querySelectorAll<HTMLElement>('app-profile-api-keys-tab app-button')).find(
-            (button) => button.textContent?.trim() === 'Create API Key'
+            (button) => button.textContent?.trim() === 'Create API key'
         )!;
         return host.querySelector('button')!;
     }
@@ -275,13 +275,13 @@ describe('ProfilePageComponent with the API keys tab open', () => {
             situation: 'without an active organization',
             activeOrgId: null,
             activeKeys: 0,
-            reason: 'Select an organization to create a key',
+            reason: 'Select an organization to create an API key',
         },
         {
             situation: 'at the active key limit',
             activeOrgId: 1,
             activeKeys: 5,
-            reason: 'Maximum active keys reached in this organization',
+            reason: 'Maximum active API keys reached in this organization',
         },
     ])('keeps Create focusable but inert $situation, and says why', async ({ activeOrgId, activeKeys, reason }) => {
         TestBed.inject(ActiveOrgService).set(activeOrgId);

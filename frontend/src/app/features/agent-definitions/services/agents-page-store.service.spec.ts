@@ -393,7 +393,7 @@ describe('AgentsPageStore: whether the agent shown is the one the latest draft w
 
     afterEach(() => backend.verify());
 
-    /** Add Agent, then a name: the backend creates the agent. */
+    /** Create agent, then a name: the backend creates the agent. */
     function createFromDraft(agent: AgentDefinition): void {
         store.beginCreateAgent();
         store.saveNewAgent({ name: agent.name });

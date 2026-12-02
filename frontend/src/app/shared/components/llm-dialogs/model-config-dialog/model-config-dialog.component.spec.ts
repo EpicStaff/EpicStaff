@@ -275,7 +275,7 @@ function buttonLabelled(fixture: ComponentFixture<ModelConfigDialogComponent>, l
     )!;
 }
 
-/** The dialog's primary action: "Add LLM", "Add Embedding" or "Save Changes". */
+/** The dialog's primary action: "Create configuration" or "Save changes". */
 function saveButton(fixture: ComponentFixture<ModelConfigDialogComponent>): HTMLButtonElement {
     return Array.from(element(fixture).querySelectorAll<HTMLButtonElement>('.dialog__footer app-button button')).at(
         -1
@@ -422,7 +422,7 @@ describe('ModelConfigDialogComponent', () => {
 
     it("shows the server's refusal of a setting under that setting", () => {
         const rendered = renderEdit();
-        buttonLabelled(rendered.fixture, 'Save Changes').click();
+        buttonLabelled(rendered.fixture, 'Save changes').click();
 
         rendered.http
             .expectOne('/api/llm-configs/3/')

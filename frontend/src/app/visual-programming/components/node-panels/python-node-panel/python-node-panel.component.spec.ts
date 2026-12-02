@@ -1031,7 +1031,12 @@ describe('PythonNodePanelComponent on the Changes tab of a version preview', () 
     describe('a changed venv', () => {
         it.each([
             { kind: 'a listed venv by its name', current: 3, version: null, shown: '[data-science]' },
-            { kind: 'a venv the list does not hold by its id', current: 9, version: 3, shown: '[venv #9]' },
+            {
+                kind: 'a venv the list does not hold by its id',
+                current: 9,
+                version: 3,
+                shown: '[virtual environment #9]',
+            },
             { kind: 'no venv as empty', current: null, version: 3, shown: '[empty]' },
         ])('names $kind in the tooltip', ({ current, version, shown }) => {
             const root = open('changed', [change('python_code.venv_id', current, version)]);

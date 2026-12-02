@@ -61,7 +61,7 @@ export class StepSelectRagComponent implements OnInit {
                     this.preselectMyEmbedder(configs);
                 },
                 error: (error) => {
-                    this.toastService.error('Failed to load embedding configs.');
+                    this.toastService.error('Failed to load embedding model configurations.');
                     console.error('Error loading embedding configs:', error);
                 },
             });
@@ -84,7 +84,7 @@ export class StepSelectRagComponent implements OnInit {
                     this.llmModels.set(models);
                 },
                 error: (error) => {
-                    this.toastService.error('Failed to load LLM Models.');
+                    this.toastService.error('Failed to load AI models.');
                     console.error('Error loading LLM Models:', error);
                 },
             });

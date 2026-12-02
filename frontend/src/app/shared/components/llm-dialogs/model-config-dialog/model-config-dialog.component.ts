@@ -187,7 +187,7 @@ export class ModelConfigDialogComponent implements OnInit {
     private readonly pickedSecretIds = signal<number[]>([]);
 
     protected readonly title = `${this.isEditMode ? 'Edit' : 'Add'} ${KIND_LABELS[this.kind]} Configuration`;
-    protected readonly saveLabel = this.isEditMode ? 'Save Changes' : `Add ${KIND_LABELS[this.kind]}`;
+    protected readonly saveLabel = this.isEditMode ? 'Save changes' : 'Create configuration';
     protected readonly providerItems = computed<SelectItem[]>(() => {
         const items: SelectItem[] = this.providers().map((provider) => ({
             name: provider.label,

@@ -23,6 +23,7 @@ for _variable, _value in {
     "REDIS_PASSWORD": "root_password",
     "DJANGO_CORS_ALLOWED_ORIGINS": "",
     "WEBHOOK_EMPTY_JSON_PATHS": "none",
+    "WEBHOOK_TRUSTED_PROXY_HOST": "localhost",
     "SECRETS_TRANSPORT_KEY": "webhook-tests-transport-key",
     "SECRETS_TRANSPORT_PREVIOUS_KEYS": "none",
     "SECRETS_TRANSPORT_HKDF_INFO": "epicstaff.secrets.transport.v1",

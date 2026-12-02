@@ -6,13 +6,14 @@ brings it back for every client at once, the way a Redis restart does.
 
 import asyncio
 import json
+import uuid
 
 import pytest
 from fakeredis import FakeAsyncRedis, FakeServer
 from loguru import logger
 from redis.exceptions import ConnectionError as RedisConnectionError
 from src.shared.models import (
-    LocalhostConfigData,
+    DirectConfigData,
     NgrokConfigData,
     WebhookConfigData,
     WebhookTriggerAuthData,
@@ -24,6 +25,12 @@ from app.services.redis_service import RedisService
 from app.services.tunnel_config_listener import TunnelConfigListener
 from app.services.tunnel_registry import UnavailableWebhookPathError, UnregisteredWebhookPathError
 from transport_secrets import seal, sealing_cryptographer
+
+
+def _public_id(path: str) -> str:
+    """A distinct public id per webhook path, as every trigger has its own."""
+    return uuid.uuid5(uuid.NAMESPACE_URL, path).hex
+
 
 POLL_SECONDS = 0.02
 # What `_secret_for` reports for the path of a config that failed to register.
@@ -139,16 +146,16 @@ async def start_listener(redis_service, tunnel_registry):
     await asyncio.gather(*tasks, return_exceptions=True)
 
 
-def _hook(path: str, secret: str = "secret") -> LocalhostConfigData:
+def _hook(path: str, secret: str = "secret") -> DirectConfigData:
     auth = WebhookTriggerAuthData(kind="webhook", header_name="X-Key", secret=seal(secret))
-    return LocalhostConfigData(name=path, org_id=1, auth=auth)
+    return DirectConfigData(name=path, org_id=1, public_id=_public_id(path), auth=auth)
 
 
 async def _secret_for(tunnel_registry, path: str) -> str | None:
     """The plaintext secret a request to `path` is checked against; None if unrouted,
     UNAVAILABLE if its config failed to register."""
     try:
-        _, config = await tunnel_registry.resolve_by_path(path)
+        _, config = await tunnel_registry.resolve_by_path(f"{_public_id(path)}/{path}")
     except UnregisteredWebhookPathError:
         return None
     except UnavailableWebhookPathError:
@@ -171,7 +178,7 @@ async def _wait_for_routes(tunnel_registry, expected: dict[str, str | None], tim
 async def test_startup_registers_the_full_config_set_django_sends(
     django, start_listener, tunnel_registry
 ):
-    django.configs = WebhookConfigData(localhost_configs=[_hook("hook", "secret")])
+    django.configs = WebhookConfigData(direct_configs=[_hook("hook", "secret")])
     django.start()
 
     listener, _ = start_listener()
@@ -184,7 +191,7 @@ async def test_configs_changed_during_a_redis_outage_are_applied_after_reconnect
     fake_server, django, start_listener, tunnel_registry
 ):
     django.configs = WebhookConfigData(
-        localhost_configs=[_hook("rotated", "old-secret"), _hook("deleted")]
+        direct_configs=[_hook("rotated", "old-secret"), _hook("deleted")]
     )
     django.start()
     start_listener()
@@ -193,7 +200,7 @@ async def test_configs_changed_during_a_redis_outage_are_applied_after_reconnect
     _stop_redis(fake_server)
     # Changed while Redis is down: whatever Django publishes about it reaches no one.
     django.configs = WebhookConfigData(
-        localhost_configs=[_hook("rotated", "new-secret"), _hook("added")]
+        direct_configs=[_hook("rotated", "new-secret"), _hook("added")]
     )
     await asyncio.sleep(OUTAGE_SECONDS)
     fake_server.connected = True
@@ -218,7 +225,7 @@ async def test_listener_started_while_redis_is_down_syncs_once_redis_and_django_
     await asyncio.sleep(OUTAGE_SECONDS)
     assert not listener.is_healthy()
 
-    django.configs = WebhookConfigData(localhost_configs=[_hook("hook")])
+    django.configs = WebhookConfigData(direct_configs=[_hook("hook")])
     django.start()
 
     await _wait_for_routes(tunnel_registry, {"hook": "secret"})
@@ -239,7 +246,7 @@ async def test_listener_stays_unhealthy_and_asks_again_while_django_drops_the_re
 ):
     monkeypatch.setattr(listener_module, "UNHEALTHY_AFTER_UNSYNCED_SECONDS", 0.1)
     django.answers = False
-    django.configs = WebhookConfigData(localhost_configs=[_hook("hook")])
+    django.configs = WebhookConfigData(direct_configs=[_hook("hook")])
     django.start()
 
     listener, task = start_listener()
@@ -283,10 +290,11 @@ async def test_sync_requests_back_off_while_django_does_not_answer(
 
 
 async def test_tunnel_urls_lost_with_a_redis_restart_are_written_again(
-    fake_server, redis_service, django, start_listener, tunnel_registry
+    fake_server, redis_service, django, start_listener, tunnel_registry, ngrok_environment
 ):
-    config = _hook("hook")
-    django.configs = WebhookConfigData(localhost_configs=[config])
+    # An ngrok tunnel: a direct webhook publishes no URL, so it has none to lose.
+    config = _ngrok_hook(seal("token"), "secret")
+    django.configs = WebhookConfigData(ngrok_configs=[config])
     django.start()
     start_listener()
     await _wait_for_routes(tunnel_registry, {"hook": "secret"})
@@ -322,7 +330,7 @@ async def test_unexpected_error_is_logged_and_the_listener_recovers(
     monkeypatch.setattr(tunnel_registry, "register_many", register_many_failing_once)
     logged = []
     sink_id = logger.add(logged.append, level="ERROR", format="{message}")
-    django.configs = WebhookConfigData(localhost_configs=[_hook("hook")])
+    django.configs = WebhookConfigData(direct_configs=[_hook("hook")])
     django.start()
     try:
         listener, task = start_listener()
@@ -341,15 +349,15 @@ async def test_unexpected_error_is_logged_and_the_listener_recovers(
 async def test_malformed_messages_are_skipped_without_stopping_the_listener(
     redis_service, django, start_listener, tunnel_registry
 ):
-    django.configs = WebhookConfigData(localhost_configs=[_hook("initial")])
+    django.configs = WebhookConfigData(direct_configs=[_hook("initial")])
     django.start()
     start_listener()
     await _wait_for_routes(tunnel_registry, {"initial": "secret"})
 
     for raw_message in [
         "not-json",
-        json.dumps({"localhost_configs": [{"org_id": 1}]}),
-        WebhookConfigData(localhost_configs=[_hook("hook")]).model_dump_json(),
+        json.dumps({"direct_configs": [{"org_id": 1}]}),
+        WebhookConfigData(direct_configs=[_hook("hook")]).model_dump_json(),
     ]:
         await redis_service.client.publish(settings.REDIS_TUNNEL_CONFIG_CHANNEL, raw_message)
 
@@ -370,9 +378,11 @@ async def test_cancellation_stops_the_listener(fake_server, django, start_listen
         await asyncio.wait_for(task, timeout=1)
 
 
-def _ngrok_hook(auth_token: str, secret: str) -> NgrokConfigData:
+def _ngrok_hook(auth_token: str, secret: str, path: str = "hook") -> NgrokConfigData:
     auth = WebhookTriggerAuthData(kind="webhook", header_name="X-Key", secret=seal(secret))
-    return NgrokConfigData(name="hook", org_id=1, auth_token=auth_token, auth=auth)
+    return NgrokConfigData(
+        name=path, org_id=1, public_id=_public_id(path), auth_token=auth_token, auth=auth
+    )
 
 
 async def test_a_config_that_fails_to_register_is_retried_without_making_the_listener_unhealthy(
@@ -385,7 +395,7 @@ async def test_a_config_that_fails_to_register_is_retried_without_making_the_lis
     monkeypatch.setattr(listener_module, "MAX_CONSECUTIVE_SETS_WITH_FAILURES", 1000)
     django.configs = WebhookConfigData(
         ngrok_configs=[_ngrok_hook(seal("old-token"), "old-secret")],
-        localhost_configs=[_hook("rotated", "old-secret"), _hook("deleted")],
+        direct_configs=[_hook("rotated", "old-secret"), _hook("deleted")],
     )
     django.start()
     listener, task = start_listener()
@@ -397,7 +407,7 @@ async def test_a_config_that_fails_to_register_is_retried_without_making_the_lis
     # The rotated ngrok token cannot be used, so the tunnel fails to restart.
     django.configs = WebhookConfigData(
         ngrok_configs=[_ngrok_hook("gAAAAAforged-ngrok-token", "new-secret")],
-        localhost_configs=[_hook("rotated", "new-secret")],
+        direct_configs=[_hook("rotated", "new-secret")],
     )
     await redis_service.client.publish(
         settings.REDIS_TUNNEL_CONFIG_CHANNEL, django.configs.model_dump_json()
@@ -417,7 +427,7 @@ async def test_a_config_that_fails_to_register_is_retried_without_making_the_lis
 
     django.configs = WebhookConfigData(
         ngrok_configs=[_ngrok_hook(seal("new-token"), "new-secret")],
-        localhost_configs=[_hook("rotated", "new-secret")],
+        direct_configs=[_hook("rotated", "new-secret")],
     )
 
     await _wait_for_routes(tunnel_registry, {"hook": "new-secret", "rotated": "new-secret"})
@@ -523,10 +533,9 @@ async def test_tunnel_urls_lost_with_a_redis_restart_come_back_while_another_con
     one organization's config keeps failing to register, and that config does not make
     the resubscribed listener unhealthy."""
     monkeypatch.setattr(listener_module, "UNHEALTHY_AFTER_UNSYNCED_SECONDS", 0.1)
-    working = _hook("working")
+    working = _ngrok_hook(seal("token"), "secret", path="working")
     django.configs = WebhookConfigData(
-        ngrok_configs=[_ngrok_hook("gAAAAAforged-ngrok-token", "secret")],
-        localhost_configs=[working],
+        ngrok_configs=[_ngrok_hook("gAAAAAforged-ngrok-token", "secret"), working],
     )
     django.start()
     listener, _ = start_listener()
@@ -619,14 +628,14 @@ async def test_a_subscription_gone_silent_is_noticed_and_the_change_it_lost_is_a
 ):
     """A half-open subscription raises no error; a rotation Django publishes over it is lost,
     and the old secret must not stay accepted for longer than the ping deadline."""
-    django.configs = WebhookConfigData(localhost_configs=[_hook("hook", "old-secret")])
+    django.configs = WebhookConfigData(direct_configs=[_hook("hook", "old-secret")])
     django.start()
     listener, task = start_listener()
     await _wait_for_routes(tunnel_registry, {"hook": "old-secret"})
     requests_before_silence = django.requests_received
 
     subscription_link.go_silent()
-    django.configs = WebhookConfigData(localhost_configs=[_hook("hook", "new-secret")])
+    django.configs = WebhookConfigData(direct_configs=[_hook("hook", "new-secret")])
     await redis_service.client.publish(
         settings.REDIS_TUNNEL_CONFIG_CHANNEL, django.configs.model_dump_json()
     )
@@ -643,7 +652,7 @@ async def test_a_quiet_subscription_that_answers_pings_is_kept(
 ):
     monkeypatch.setattr(listener_module, "SUBSCRIPTION_PING_INTERVAL_SECONDS", 0.05)
     monkeypatch.setattr(listener_module, "SUBSCRIPTION_PONG_TIMEOUT_SECONDS", 0.05)
-    django.configs = WebhookConfigData(localhost_configs=[_hook("hook")])
+    django.configs = WebhookConfigData(direct_configs=[_hook("hook")])
     django.start()
     listener, _ = start_listener()
     await _wait_for_routes(tunnel_registry, {"hook": "secret"})
@@ -665,7 +674,7 @@ async def test_the_listener_turns_unhealthy_while_its_subscriptions_stay_silent(
     monkeypatch,
 ):
     monkeypatch.setattr(listener_module, "UNHEALTHY_AFTER_UNSYNCED_SECONDS", 0.3)
-    django.configs = WebhookConfigData(localhost_configs=[_hook("hook", "old-secret")])
+    django.configs = WebhookConfigData(direct_configs=[_hook("hook", "old-secret")])
     django.start()
     listener, task = start_listener()
     await _wait_for_routes(tunnel_registry, {"hook": "old-secret"})
@@ -679,7 +688,7 @@ async def test_the_listener_turns_unhealthy_while_its_subscriptions_stay_silent(
     await _wait_until(unhealthy, timeout=2.0)
 
     subscription_link.new_subscriptions_silent = False
-    django.configs = WebhookConfigData(localhost_configs=[_hook("hook", "new-secret")])
+    django.configs = WebhookConfigData(direct_configs=[_hook("hook", "new-secret")])
 
     await _wait_for_routes(tunnel_registry, {"hook": "new-secret"})
     await _wait_until(_is_healthy(listener))
@@ -692,13 +701,13 @@ async def test_a_change_whose_publish_never_arrived_is_applied_by_the_periodic_f
     """Django publishes a change once and only logs a failed publish; the subscription itself
     stays healthy, so only the periodic full sync brings the change in."""
     monkeypatch.setattr(listener_module, "FULL_SYNC_INTERVAL_SECONDS", 0.2)
-    django.configs = WebhookConfigData(localhost_configs=[_hook("hook", "old-secret")])
+    django.configs = WebhookConfigData(direct_configs=[_hook("hook", "old-secret")])
     django.start()
     listener, _ = start_listener()
     await _wait_for_routes(tunnel_registry, {"hook": "old-secret"})
 
     # Rotated in Django; its publish never reached Redis.
-    django.configs = WebhookConfigData(localhost_configs=[_hook("hook", "new-secret")])
+    django.configs = WebhookConfigData(direct_configs=[_hook("hook", "new-secret")])
 
     await _wait_for_routes(tunnel_registry, {"hook": "new-secret"}, timeout=1.0)
     assert listener.is_healthy()

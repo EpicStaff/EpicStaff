@@ -156,10 +156,10 @@ describe('VenvsListPageComponent', () => {
         openFilterMenu();
         document.querySelector<HTMLElement>('.filter-menu__item')!.click();
         fixture.detectChanges();
-        // Ticking alone changes a draft: nothing is requested until Save Changes.
+        // Ticking alone changes a draft: nothing is requested until Save changes.
         expect(http.match(() => true)).toHaveLength(0);
 
-        footerButton('Save Changes').click();
+        footerButton('Save changes').click();
         fixture.detectChanges();
 
         expect(answerList([venv(2, 'starred')]).params.get('is_favorite')).toBe('true');

@@ -157,6 +157,18 @@ def default_org(db):
 
 
 @pytest.fixture
+def server_without_public_https(settings):
+    """A server whose own address Telegram and Twilio cannot call: not https, not public."""
+    settings.WEBHOOK_PUBLIC_BASE_URL = "http://localhost"
+
+
+@pytest.fixture
+def server_with_public_https(settings):
+    """A server on a public https address, which Telegram and Twilio can call directly."""
+    settings.WEBHOOK_PUBLIC_BASE_URL = "https://staff.example.com"
+
+
+@pytest.fixture
 def org_admin_role(db):
     return Role.objects.get(name="Org Admin", is_built_in=True, org__isnull=True)
 
