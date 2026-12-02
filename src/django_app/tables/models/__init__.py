@@ -98,6 +98,7 @@ from .llm_models import (
     SystemOneConfig,
 )
 from .mcp_models import McpTool
+from .node_storage_access_models import NodeStorageAccessItem, NodeStorageAccessList
 from .python_models import (
     PythonCode,
     PythonCodeResult,
@@ -220,6 +221,8 @@ __all__ = [
     "MetadataMixin",
     "NextVal",
     "NgrokWebhookConfig",
+    "NodeStorageAccessItem",
+    "NodeStorageAccessList",
     "OpenAIRealtimeConfig",
     "Process",
     "ProviderType",

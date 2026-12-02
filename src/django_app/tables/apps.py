@@ -19,6 +19,7 @@ class TablesConfig(AppConfig):
         import tables.signals.flow_assistant_signals
         import tables.signals.graph_signals
         import tables.signals.naive_rag_signals
+        import tables.signals.node_storage_access_signals
         import tables.signals.profile_signals
         import tables.signals.python_code_signals
         import tables.signals.python_code_tool_config_signals
