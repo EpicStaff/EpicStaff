@@ -84,6 +84,7 @@ class UserPreferencesService:
                 context={
                     "resolve_organization_id": resolve_organization_id,
                     "stored_section": stored_section,
+                    "user": user,
                 },
             )
             serializer.is_valid(raise_exception=True)

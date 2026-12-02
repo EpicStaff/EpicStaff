@@ -14,6 +14,7 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from rbac.models import OrganizationUser
+from rbac.models.enums import Permission, ResourceType
 from rbac.profile.preferences.sections import (
     FlowEditorPreferencesSerializer,
     preference_sections,
@@ -21,6 +22,9 @@ from rbac.profile.preferences.sections import (
 )
 from rbac.profile.preferences.service import UserPreferencesService
 from src.shared.models import UserAction
+from tables.models.audit_filter_preset_models import AuditFilterPreset, AuditPresetDomain
+from tables.models.flow_filter_preset_models import FlowFilterPreset
+from tables.models.tool_filter_preset_models import ToolFilterPreset
 from tables.serializers.profile_preference_serializers import (
     AiPreferencesSerializer,
     VoicePreferencesSerializer,
@@ -30,6 +34,12 @@ from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 PROFILE_URL = "/api/profile/"
 
 PARAMETER_REGISTRY_PATH = Path(ai_models.__file__).parent / "data" / "parameter_registry.yaml"
+
+GENERAL_DEFAULTS = {
+    "display_timezone": None,
+    "default_timezone": None,
+    "chat_send_key": "enter",
+}
 
 FLOW_EDITOR_DEFAULTS = {
     "arrow_colors": True,
@@ -78,6 +88,17 @@ CODE_DEFAULTS = {
     "python_template": None,
     "mcp_timeout": None,
     "mcp_init_timeout": None,
+    "editor_font_size": None,
+    "editor_word_wrap": True,
+    "editor_minimap": False,
+}
+
+LISTS_DEFAULTS = {
+    "page_size": None,
+    "flow_preset_id": {},
+    "tool_preset_id": {},
+    "audit_sessions_preset_id": {},
+    "audit_user_actions_preset_id": {},
 }
 
 
@@ -121,14 +142,16 @@ def test_profile_returns_default_preferences(member_client):
         "knowledge",
         "voice",
         "code",
+        "lists",
     ]
-    assert preferences["general"] == {"display_timezone": None, "default_timezone": None}
+    assert preferences["general"] == GENERAL_DEFAULTS
     assert preferences["flow_editor"] == FLOW_EDITOR_DEFAULTS
     assert preferences["ai"] == AI_DEFAULTS
     assert preferences["agents"] == AGENTS_DEFAULTS
     assert preferences["knowledge"] == KNOWLEDGE_DEFAULTS
     assert preferences["voice"] == VOICE_DEFAULTS
     assert preferences["code"] == CODE_DEFAULTS
+    assert preferences["lists"] == LISTS_DEFAULTS
 
 
 @pytest.mark.django_db
@@ -226,6 +249,7 @@ def test_openapi_schema_documents_every_section_in_order():
         "knowledge",
         "voice",
         "code",
+        "lists",
     ]
     preferences_component = schema["components"]["schemas"]["ProfilePreferences"]
     assert list(preferences_component["properties"]) == section_order
@@ -242,6 +266,7 @@ def test_openapi_schema_documents_every_section_in_order():
         "flow_editor",
         "general",
         "knowledge",
+        "lists",
         "voice",
     ]
     # The moved section serializers keep their component and enum names.
@@ -251,6 +276,13 @@ def test_openapi_schema_documents_every_section_in_order():
     provider_options = components["VoicePreferences"]["properties"]["provider"]["oneOf"]
     provider_refs = [option.get("$ref") for option in provider_options]
     assert "#/components/schemas/RealtimeProviderEnum" in provider_refs
+    # The frontend is written against this enum name.
+    send_key_property = components["GeneralPreferences"]["properties"]["chat_send_key"]
+    send_key_refs = [send_key_property.get("$ref")] + [
+        option.get("$ref") for option in send_key_property.get("allOf", [])
+    ]
+    assert "#/components/schemas/ChatSendKeyEnum" in send_key_refs
+    assert components["ChatSendKeyEnum"]["enum"] == ["enter", "ctrl_enter"]
 
 
 @pytest.mark.django_db
@@ -260,7 +292,7 @@ def test_patch_normalises_kiev(member_client, member_only):
     )
 
     assert response.status_code == status.HTTP_200_OK
-    assert response.json() == {"display_timezone": "Europe/Kyiv", "default_timezone": None}
+    assert response.json() == {**GENERAL_DEFAULTS, "display_timezone": "Europe/Kyiv"}
     member_only.refresh_from_db()
     assert member_only.preferences == {"general": {"display_timezone": "Europe/Kyiv"}}
 
@@ -283,7 +315,7 @@ def test_patch_null_timezone_follows_the_browser_again(member_client, member_onl
     response = member_client.patch(section_url("general"), {"display_timezone": None}, format="json")
 
     assert response.status_code == status.HTTP_200_OK
-    assert response.json() == {"display_timezone": None, "default_timezone": "UTC"}
+    assert response.json() == {**GENERAL_DEFAULTS, "default_timezone": "UTC"}
 
 
 @pytest.mark.django_db
@@ -971,6 +1003,13 @@ def test_voice_by_provider_is_replaced_as_a_whole(member_client, member_only, bo
         ("mcp_init_timeout", 0, False),
         ("mcp_init_timeout", 120, True),
         ("mcp_init_timeout", 121, False),
+        ("editor_font_size", 12, True),
+        ("editor_font_size", 18, True),
+        ("editor_font_size", None, True),
+        ("editor_font_size", 11, False),
+        ("editor_font_size", 19, False),
+        ("editor_word_wrap", False, True),
+        ("editor_minimap", True, True),
     ],
     ids=[
         "template-kept-as-written",
@@ -989,6 +1028,13 @@ def test_voice_by_provider_is_replaced_as_a_whole(member_client, member_only, bo
         "init-timeout-below-min",
         "init-timeout-max",
         "init-timeout-over-max",
+        "font-min",
+        "font-max",
+        "font-null",
+        "font-below-min",
+        "font-over-max",
+        "word-wrap-off",
+        "minimap-on",
     ],
 )
 def test_code_preference_values(member_client, member_only, key, value, accepted):
@@ -1003,3 +1049,296 @@ def test_code_preference_values(member_client, member_only, key, value, accepted
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert response.json()["message"].startswith(f"{key}: ")
         assert member_only.preferences == {}
+
+
+# ---- The general section's chat send key ----
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("value", "accepted"),
+    [("enter", True), ("ctrl_enter", True), ("shift_enter", False), (None, False)],
+    ids=["enter", "ctrl-enter", "unknown-key", "null"],
+)
+def test_chat_send_key_values(member_client, member_only, value, accepted):
+    response = member_client.patch(section_url("general"), {"chat_send_key": value}, format="json")
+
+    member_only.refresh_from_db()
+    if accepted:
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json() == {**GENERAL_DEFAULTS, "chat_send_key": value}
+        assert member_only.preferences == {"general": {"chat_send_key": value}}
+    else:
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json()["message"].startswith("chat_send_key: ")
+        assert member_only.preferences == {}
+
+
+# ---- The lists section ----
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("key", "value", "accepted"),
+    [
+        ("page_size", 10, True),
+        ("page_size", 100, True),
+        ("page_size", 50, True),
+        ("page_size", None, True),
+        ("page_size", 0, False),
+        ("page_size", 5, False),
+        ("page_size", 15, False),
+        ("page_size", 110, False),
+    ],
+    ids=[
+        "page-size-min",
+        "page-size-max",
+        "page-size-step-between",
+        "page-size-null",
+        "page-size-zero",
+        "page-size-below-min",
+        "page-size-not-a-multiple-of-ten",
+        "page-size-over-max",
+    ],
+)
+def test_lists_preference_values(member_client, member_only, key, value, accepted):
+    response = member_client.patch(section_url("lists"), {key: value}, format="json")
+
+    member_only.refresh_from_db()
+    if accepted:
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json() == {**LISTS_DEFAULTS, key: value}
+        assert member_only.preferences == {"lists": {key: value}}
+    else:
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json()["message"].startswith(f"{key}: ")
+        assert member_only.preferences == {}
+
+
+def _flow_preset(org, author, **fields) -> FlowFilterPreset:
+    return FlowFilterPreset.objects.create(org=org, created_by=author, name="Flows", **fields)
+
+
+def _tool_preset(org, author, **fields) -> ToolFilterPreset:
+    return ToolFilterPreset.objects.create(org=org, created_by=author, name="Tools", **fields)
+
+
+def _sessions_preset(org, author, **fields) -> AuditFilterPreset:
+    return AuditFilterPreset.objects.create(
+        org=org, created_by=author, name="Sessions", domain=AuditPresetDomain.SESSIONS, **fields
+    )
+
+
+def _user_actions_preset(org, author, **fields) -> AuditFilterPreset:
+    return AuditFilterPreset.objects.create(
+        org=org,
+        created_by=author,
+        name="User actions",
+        domain=AuditPresetDomain.USER_ACTIONS,
+        **fields,
+    )
+
+
+@pytest.fixture
+def other_admin_acme(django_user_model, acme, role_org_admin):
+    user = django_user_model.objects.create_user(
+        email="other-admin-acme@example.com", password="StrongPass123!"
+    )
+    OrganizationUser.objects.create(user=user, org=acme, role=role_org_admin)
+    return user
+
+
+@pytest.fixture
+def admin_of_both(admin_acme, beta, role_org_admin):
+    OrganizationUser.objects.create(user=admin_acme, org=beta, role=role_org_admin)
+    return admin_acme
+
+
+def _patch_lists_in_acme(client_as, user, acme, key: str, preset_id: int):
+    client = client_as(user)
+    client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
+    return client.patch(section_url("lists"), {key: {str(acme.id): preset_id}}, format="json")
+
+
+# The flow and tool rows run as a Member, the audit rows as an Org Admin: a Member has
+# no audit read right, so only an admin can open an audit preset at all.
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("chooser_fixture", "key", "make_preset"),
+    [
+        ("member_only", "flow_preset_id", _flow_preset),
+        ("member_only", "tool_preset_id", _tool_preset),
+        ("admin_acme", "audit_sessions_preset_id", _sessions_preset),
+        ("admin_acme", "audit_user_actions_preset_id", _user_actions_preset),
+    ],
+)
+def test_lists_own_preset_is_saved(request, client_as, acme, chooser_fixture, key, make_preset):
+    chooser = request.getfixturevalue(chooser_fixture)
+    preset = make_preset(acme, chooser)
+
+    response = _patch_lists_in_acme(client_as, chooser, acme, key, preset.pk)
+
+    assert response.status_code == status.HTTP_200_OK
+    assert response.json()[key] == {str(acme.id): preset.pk}
+    chooser.refresh_from_db()
+    assert chooser.preferences == {"lists": {key: {str(acme.id): preset.pk}}}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("key", "make_preset"),
+    [
+        ("audit_sessions_preset_id", _sessions_preset),
+        ("audit_user_actions_preset_id", _user_actions_preset),
+    ],
+)
+def test_lists_shared_audit_preset_of_another_member_is_saved(
+    client_as, admin_acme, other_admin_acme, acme, key, make_preset
+):
+    preset = make_preset(acme, other_admin_acme, is_shared=True)
+
+    response = _patch_lists_in_acme(client_as, admin_acme, acme, key, preset.pk)
+
+    assert response.status_code == status.HTTP_200_OK
+    admin_acme.refresh_from_db()
+    assert admin_acme.preferences == {"lists": {key: {str(acme.id): preset.pk}}}
+
+
+# A preset the user cannot open in that list is refused with the same error as an id
+# that does not exist, so the answer never confirms that another user's preset is there.
+# The chooser is an Org Admin, who holds every list's read right, so these rows pin the
+# presets' own visibility rules, not the right.
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("key", "make_refused_preset"),
+    [
+        ("flow_preset_id", lambda acme, beta, me, colleague: _flow_preset(acme, colleague)),
+        ("tool_preset_id", lambda acme, beta, me, colleague: _tool_preset(acme, colleague)),
+        (
+            "audit_sessions_preset_id",
+            lambda acme, beta, me, colleague: _sessions_preset(acme, colleague),
+        ),
+        (
+            "audit_user_actions_preset_id",
+            lambda acme, beta, me, colleague: _user_actions_preset(acme, colleague),
+        ),
+        (
+            "audit_sessions_preset_id",
+            lambda acme, beta, me, colleague: _user_actions_preset(acme, me),
+        ),
+        (
+            "audit_user_actions_preset_id",
+            lambda acme, beta, me, colleague: _sessions_preset(acme, colleague, is_shared=True),
+        ),
+        ("flow_preset_id", lambda acme, beta, me, colleague: _flow_preset(beta, me)),
+        ("tool_preset_id", lambda acme, beta, me, colleague: _tool_preset(beta, me)),
+        (
+            "audit_sessions_preset_id",
+            lambda acme, beta, me, colleague: _sessions_preset(beta, me, is_shared=True),
+        ),
+    ],
+    ids=[
+        "flow-private-of-another-member",
+        "tool-private-of-another-member",
+        "sessions-private-of-another-member",
+        "user-actions-private-of-another-member",
+        "own-preset-of-the-other-audit-tab",
+        "shared-preset-of-the-other-audit-tab",
+        "own-flow-preset-of-another-org",
+        "own-tool-preset-of-another-org",
+        "shared-audit-preset-of-another-org",
+    ],
+)
+def test_lists_preset_the_user_cannot_open_is_refused_as_unknown(
+    client_as, admin_of_both, other_admin_acme, acme, beta, key, make_refused_preset
+):
+    preset = make_refused_preset(acme, beta, admin_of_both, other_admin_acme)
+
+    response = _patch_lists_in_acme(client_as, admin_of_both, acme, key, preset.pk)
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert response.json()["message"] == f'{key}: Invalid pk "{preset.pk}" - object does not exist.'
+    admin_of_both.refresh_from_db()
+    assert admin_of_both.preferences == {}
+
+
+def _with_own_preset(user, org, make_preset):
+    return user, make_preset(org, user)
+
+
+# Each preset list is gated on a read right: the audit tab's own, flows or tools. Without
+# it a preset is refused exactly like an id that does not exist, so the answer does not
+# reveal which preset ids exist in the organization.
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("key", "make_chooser_and_preset"),
+    [
+        (
+            "audit_sessions_preset_id",
+            lambda acme, member, admin, custom_role_user: (
+                member,
+                _sessions_preset(acme, admin, is_shared=True),
+            ),
+        ),
+        (
+            "audit_user_actions_preset_id",
+            lambda acme, member, admin, custom_role_user: (
+                member,
+                _user_actions_preset(acme, admin, is_shared=True),
+            ),
+        ),
+        (
+            "flow_preset_id",
+            lambda acme, member, admin, custom_role_user: _with_own_preset(
+                custom_role_user(
+                    acme, "no-flows-read@example.com", {ResourceType.TOOLS: Permission.READ}
+                ),
+                acme,
+                _flow_preset,
+            ),
+        ),
+        (
+            "tool_preset_id",
+            lambda acme, member, admin, custom_role_user: _with_own_preset(
+                custom_role_user(
+                    acme, "no-tools-read@example.com", {ResourceType.FLOWS: Permission.READ}
+                ),
+                acme,
+                _tool_preset,
+            ),
+        ),
+    ],
+    ids=[
+        "member-picks-a-shared-sessions-preset",
+        "member-picks-a-shared-user-actions-preset",
+        "own-flow-preset-without-flows-read",
+        "own-tool-preset-without-tools-read",
+    ],
+)
+def test_lists_preset_without_the_lists_read_right_is_refused_as_unknown(
+    client_as, member_only, admin_acme, custom_role_user, acme, key, make_chooser_and_preset
+):
+    chooser, preset = make_chooser_and_preset(acme, member_only, admin_acme, custom_role_user)
+
+    response = _patch_lists_in_acme(client_as, chooser, acme, key, preset.pk)
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert response.json()["message"] == f'{key}: Invalid pk "{preset.pk}" - object does not exist.'
+    chooser.refresh_from_db()
+    assert chooser.preferences == {}
+
+
+@pytest.mark.django_db
+def test_lists_clearing_a_preset_needs_no_read_right(client_as, member_only, acme):
+    member_only.preferences = {"lists": {"audit_sessions_preset_id": {str(acme.id): 7}}}
+    member_only.save(update_fields=["preferences"])
+    client = client_as(member_only)
+    client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
+
+    response = client.patch(
+        section_url("lists"), {"audit_sessions_preset_id": {str(acme.id): None}}, format="json"
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    member_only.refresh_from_db()
+    assert member_only.preferences == {"lists": {"audit_sessions_preset_id": {}}}

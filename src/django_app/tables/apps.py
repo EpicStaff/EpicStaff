@@ -66,6 +66,7 @@ class TablesConfig(AppConfig):
             AiPreferencesSerializer,
             CodePreferencesSerializer,
             KnowledgePreferencesSerializer,
+            ListsPreferencesSerializer,
             VoicePreferencesSerializer,
         )
         from tables.services.chat_organization_deletion import ChatOrganizationDeletion
@@ -113,6 +114,7 @@ class TablesConfig(AppConfig):
         register_preference_section("knowledge", KnowledgePreferencesSerializer)
         register_preference_section("voice", VoicePreferencesSerializer)
         register_preference_section("code", CodePreferencesSerializer)
+        register_preference_section("lists", ListsPreferencesSerializer)
 
         # Register strategies for import/export entities
         entity_registry.register(llm_models.LLMModelStrategy())
