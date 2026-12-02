@@ -9,7 +9,7 @@ function failure(status: number, body: unknown): HttpErrorResponse {
 describe('rbacErrorMessage', () => {
     it.each([
         {
-            case: 'the text of a known code, from a Django body',
+            case: 'the text of a known code',
             body: {
                 type: 'client_error',
                 errors: [{ code: 'last_superadmin', detail: 'Server text.', attr: null, context: null }],
@@ -17,21 +17,11 @@ describe('rbacErrorMessage', () => {
             expected: 'At least one active superadmin must remain.',
         },
         {
-            case: 'the text of a known code, from an envelope',
-            body: { type: 'client_error', errors: [{ code: 'last_superadmin', detail: 'Server text.', attr: null }] },
-            expected: 'At least one active superadmin must remain.',
-        },
-        {
-            case: "the server's message for an unknown code, from a Django body",
+            case: "the server's message for an unknown code",
             body: {
                 type: 'client_error',
                 errors: [{ code: 'something_new', detail: 'The org is locked.', attr: null, context: null }],
             },
-            expected: 'The org is locked.',
-        },
-        {
-            case: "the server's detail for an unknown code, from an envelope",
-            body: { type: 'client_error', errors: [{ code: 'something_new', detail: 'The org is locked.' }] },
             expected: 'The org is locked.',
         },
         {

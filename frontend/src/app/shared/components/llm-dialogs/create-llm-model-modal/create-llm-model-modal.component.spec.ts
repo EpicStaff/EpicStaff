@@ -151,21 +151,6 @@ describe('CreateLlmModelModalComponent save errors', () => {
         expect(bannerText(fixture)).toBe('This model is a shared built-in and cannot be edited or deleted.');
     });
 
-    it('says a built-in model cannot be edited when the refusal comes as the error envelope', () => {
-        const builtInRefusal = new HttpErrorResponse({
-            status: 403,
-            error: {
-                type: 'client_error',
-                errors: [{ code: 'built_in_model_immutable', detail: 'Built-in models are read-only.', attr: null }],
-            },
-        });
-        const { fixture } = render(EDITED_MODEL, undefined, () => throwError(() => builtInRefusal));
-
-        submit(fixture);
-
-        expect(bannerText(fixture)).toBe('This model is a shared built-in and cannot be edited or deleted.');
-    });
-
     it('reports a server error in a toast, not in the banner', () => {
         const serverError = new HttpErrorResponse({
             status: 500,

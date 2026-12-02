@@ -1,6 +1,5 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { CommonModule } from '@angular/common';
-import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
@@ -8,7 +7,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { EnterSubmitDirective } from '@shared/directives';
 import { GetRealtimeTranscriptionModelRequest, LLMProvider } from '@shared/models';
 import { TranscriptionModelsStorageService } from '@shared/services';
-import { extractErrorCode, extractHttpErrorMessage, getProviderIconPath } from '@shared/utils';
+import { getProviderIconPath } from '@shared/utils';
 import { finalize } from 'rxjs/operators';
 
 import { ToastService } from '../../../../services/notifications';
@@ -17,6 +16,7 @@ import { ValidationErrorsComponent } from '../../app-validation-errors/validatio
 import { ButtonComponent } from '../../buttons';
 import { CustomInputComponent } from '../../form-input/form-input.component';
 import { TooltipComponent } from '../../tooltip/tooltip.component';
+import { modelSaveErrorMessage } from '../model-save-error-message.util';
 
 export interface CreateTranscriptionModelDialogData {
     provider: LLMProvider;
@@ -91,17 +91,9 @@ export class CreateTranscriptionModelModalComponent {
                 this.dialogRef.close(result);
             },
             error: (error) => {
-                this.toastService.error(this.extractApiErrorMessage(error));
+                const fallback = this.isEditMode ? 'Failed to update model.' : 'Failed to create model.';
+                this.toastService.error(modelSaveErrorMessage(error, fallback));
             },
         });
-    }
-
-    private extractApiErrorMessage(error: unknown): string {
-        const fallback = this.isEditMode ? 'Failed to update model.' : 'Failed to create model.';
-        if (!(error instanceof HttpErrorResponse)) return fallback;
-        if (extractErrorCode(error) === 'built_in_model_immutable') {
-            return 'This model is a shared built-in and cannot be edited or deleted.';
-        }
-        return extractHttpErrorMessage(error, fallback);
     }
 }

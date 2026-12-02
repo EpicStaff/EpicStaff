@@ -17,8 +17,8 @@ const EXPLAIN_ERROR_MESSAGES: ReadonlyMap<string, string> = new Map([
 
 /**
  * What a failed explain request says, for Explain Step and Explain All alike.
- * Keyed on the backend's error codes, not the status. Neither is handled by an
- * interceptor: `forbidden` covers 403 and `validation-errors` only annotates 4xx.
+ * Keyed on the backend's error codes, not the status. No interceptor handles
+ * these statuses; `forbidden` covers only 403.
  */
 export function explainErrorMessage(error: HttpErrorResponse): string {
     const code = extractErrorCode(error);

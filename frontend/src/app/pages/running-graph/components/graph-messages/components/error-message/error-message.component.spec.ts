@@ -79,8 +79,23 @@ describe('ErrorMessageComponent error text', () => {
             expected: UNKNOWN_ERROR_NOTE,
         },
         {
+            case: 'the unknown-error note for an error that is no item',
+            messageData: { error: 'Division by zero' },
+            expected: UNKNOWN_ERROR_NOTE,
+        },
+        {
+            case: 'the unknown-error note for an error item whose detail is no text',
+            messageData: { error: { code: 'node_failed', detail: { line: 3 }, attr: null, context: null } },
+            expected: UNKNOWN_ERROR_NOTE,
+        },
+        {
             case: 'the unknown-error note for an error item without a detail',
             messageData: { error: { code: 'node_failed', attr: null, context: null } },
+            expected: UNKNOWN_ERROR_NOTE,
+        },
+        {
+            case: 'the unknown-error note for an error item with an empty detail',
+            messageData: { error: { code: 'node_failed', detail: '', attr: null, context: null } },
             expected: UNKNOWN_ERROR_NOTE,
         },
     ])('shows $case', ({ messageData, expected }) => {

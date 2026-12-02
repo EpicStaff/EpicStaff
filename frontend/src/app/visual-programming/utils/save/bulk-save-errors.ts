@@ -37,9 +37,6 @@ export interface MappedSaveErrors {
 /** Every `GraphDto` node list; the payload's other arrays (`edge_list`) hold no nodes. */
 const NODE_LIST_KEYS: ReadonlySet<string> = new Set(Object.values(SNAPSHOT_NODE_LIST_KEY));
 
-/** DRF's key for an error about the item as a whole. */
-const NON_FIELD_ERRORS = 'non_field_errors';
-
 /** A place in a sent list, as an `attr` path names it. */
 const LIST_POSITION = /^\d+$/;
 
@@ -119,7 +116,7 @@ function canvasNodeIdOf(item: Record<string, unknown>, nodes: readonly NodeModel
 
 function targetIn(item: Record<string, unknown>, fieldPath: readonly string[]): ErrorTarget {
     const [field, rowPosition, rowField] = fieldPath;
-    if (field === undefined || field === NON_FIELD_ERRORS) return { field: null };
+    if (field === undefined) return { field: null };
     return childRowTarget(field, item[field], rowPosition, rowField) ?? { field, sentValue: item[field] };
 }
 
@@ -140,9 +137,7 @@ function childRowTarget(
     if (typeof key !== 'string' && typeof key !== 'number') return null;
 
     const child: SaveErrorChildRow = { list, key: String(key), position };
-    return rowField === undefined || rowField === NON_FIELD_ERRORS
-        ? { field: null, child }
-        : { field: rowField, child, sentValue: row[rowField] };
+    return rowField === undefined ? { field: null, child } : { field: rowField, child, sentValue: row[rowField] };
 }
 
 /** The node's errors with `message` added to those of the same place, or as a new place after them. */

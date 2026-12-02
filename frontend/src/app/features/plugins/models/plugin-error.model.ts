@@ -55,17 +55,14 @@ export type PluginErrorCode =
     | 'plugin_development_mode_off'
     | 'throttled';
 
-/**
- * A problem the server listed: `attr` is a dotted path such as `manifest.user_permissions[1].action`, or null for a
- * problem of the whole request.
- */
-export type PluginErrorItem = ApiErrorDetail;
-
 /** A plugin API failure as the UI shows it. */
 export interface PluginErrorView {
     /** The known `code`, or `null` for an unknown one or a failure without a JSON body. */
     code: PluginErrorCode | null;
     message: string;
-    /** The problems the server listed (in a refused package, on a field, or of the whole request), and why. */
-    items: PluginErrorItem[];
+    /**
+     * The problems the server listed (in a refused package, on a field, or of the whole request), and why. An item's
+     * `attr` is a dotted path such as `manifest.user_permissions[1].action`, or null for the whole request.
+     */
+    items: ApiErrorDetail[];
 }

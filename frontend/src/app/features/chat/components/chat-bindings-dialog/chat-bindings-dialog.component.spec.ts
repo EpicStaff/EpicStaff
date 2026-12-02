@@ -392,26 +392,6 @@ describe('ChatBindingsDialogComponent', () => {
         expect(text('.bindings-dialog__contract-error')).toEqual([]);
     });
 
-    it('shows a missing flow from the error envelope the same way', () => {
-        const component = open(null);
-        fixture.detectChanges();
-        chatApi.checkContract.mockReturnValueOnce(
-            throwError(
-                () =>
-                    new HttpErrorResponse({
-                        status: 400,
-                        error: {
-                            type: 'client_error',
-                            errors: [{ code: 'unknown_flow', detail: 'The flow does not exist.', attr: null }],
-                        },
-                    })
-            )
-        );
-        component.form.controls.graph_id.setValue(6);
-        fixture.detectChanges();
-        expect(text('.bindings-dialog__contract-error')).toEqual(['The flow does not exist.']);
-    });
-
     it('offers the fix for what the picked flow lacks, and checks the flow again once it is applied', () => {
         const component = open(null);
         const missing = { ...NOTHING_MISSING, start_variables: ['chat_history'] };

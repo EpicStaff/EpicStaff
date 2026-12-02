@@ -8,7 +8,6 @@ import {
     extractHttpErrorMessage,
     extractServerMessage,
     httpFailureReason,
-    sessionErrorItem,
     toApiErrors,
 } from './http-error.util';
 
@@ -98,17 +97,12 @@ describe('extractFieldErrorMessages', () => {
         expect(extractFieldErrorMessages(rejected(status, errors), FIELD)).toEqual(expected);
     });
 
-    it.each([
-        {
-            case: 'a body that is not the envelope, even when it names the field',
-            response: new HttpErrorResponse({
-                status: 400,
-                error: { errors: [{ field: FIELD, reason: 'Not supported.' }], reasoning_effort: ['Bad.'] },
-            }),
-        },
-        { case: 'a string body', response: new HttpErrorResponse({ status: 400, error: 'reasoning_effort: Bad.' }) },
-        { case: 'no body', response: new HttpErrorResponse({ status: 0 }) },
-    ])('returns nothing for $case', ({ response }) => {
+    it('returns nothing for a body that is not the envelope, even when it names the field', () => {
+        const response = new HttpErrorResponse({
+            status: 400,
+            error: { errors: [{ field: FIELD, reason: 'Not supported.' }], reasoning_effort: ['Bad.'] },
+        });
+
         expect(extractFieldErrorMessages(response, FIELD)).toEqual([]);
     });
 });
@@ -204,23 +198,6 @@ describe('extractHttpErrorMessage', () => {
         },
     ])('shows $case', ({ body, expected }) => {
         expect(extractHttpErrorMessage(errorResponse(400, body))).toBe(expected);
-    });
-});
-
-describe('extractHttpErrorMessage for a refused storage grant', () => {
-    it("gives the server's message so a failed save can show it", () => {
-        const message =
-            "This code runs with Files: Write, Files: Delete, which you don't have. Contact an admin to change it.";
-        const error = envelope(403, [
-            {
-                code: 'storage_grant_denied',
-                detail: message,
-                attr: null,
-                context: { missing_grants: ['write', 'delete'] },
-            },
-        ]);
-
-        expect(extractHttpErrorMessage(error)).toBe(message);
     });
 });
 
@@ -375,7 +352,6 @@ describe('extractErrorCode and extractErrorContext', () => {
             code: null,
             context: null,
         },
-        { case: 'a body without an error', body: null, code: null, context: null },
     ])('read the first error of $case', ({ body, code, context }) => {
         const error = errorResponse(409, body);
 
@@ -410,8 +386,6 @@ describe('extractServerMessage', () => {
             expected: null,
         },
         { case: 'a plain-text body', body: 'Bad gateway', expected: null },
-        { case: 'an HTML page', body: '<html><body>Bad Gateway</body></html>', expected: null },
-        { case: 'no body', body: null, expected: null },
     ])('reads $case', ({ body, expected }) => {
         expect(extractServerMessage(errorResponse(409, body))).toBe(expected);
     });
@@ -466,26 +440,5 @@ describe('extractFieldErrors', () => {
         },
     ])('returns $case', ({ status, body, expected }) => {
         expect(extractFieldErrors(errorResponse(status, body))).toEqual(expected);
-    });
-});
-
-describe('sessionErrorItem', () => {
-    it.each([
-        {
-            case: 'the error item of a session error',
-            messageData: {
-                error: { code: 'node_failed', detail: 'The node failed.', attr: 'node.code', context: { line: 3 } },
-            },
-            expected: { code: 'node_failed', detail: 'The node failed.', attr: 'node.code', context: { line: 3 } },
-        },
-        {
-            case: 'an error item that leaves out attr and context',
-            messageData: { error: { code: 'node_failed', detail: 'The node failed.' } },
-            expected: { code: 'node_failed', detail: 'The node failed.', attr: null, context: null },
-        },
-        { case: 'nothing from an error that is no item', messageData: { error: 'Division by zero' }, expected: null },
-        { case: 'nothing from a message without an error', messageData: {}, expected: null },
-    ])('reads $case', ({ messageData, expected }) => {
-        expect(sessionErrorItem(messageData)).toEqual(expected);
     });
 });

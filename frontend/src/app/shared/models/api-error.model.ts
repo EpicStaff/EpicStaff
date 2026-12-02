@@ -9,9 +9,3 @@ export interface ApiErrorDetail {
     /** Safe structured data about the error (a limit, the names involved); null when there is none. */
     context: Record<string, unknown> | null;
 }
-
-/** The one shape every error answer takes, whatever the status code. */
-export interface ApiErrorResponse {
-    type: string;
-    errors: ApiErrorDetail[];
-}

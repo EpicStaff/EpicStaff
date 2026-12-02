@@ -7,6 +7,7 @@ import {
     InputNumberComponent,
     LoadingSpinnerComponent,
 } from '@shared/components';
+import { ApiErrorDetail } from '@shared/models';
 import { catchError, finalize, of, switchMap, tap } from 'rxjs';
 
 import { ToastService } from '../../../../services/notifications';
@@ -16,7 +17,7 @@ import {
     PluginLimitsUpdate,
     PluginNumericLimitKey,
 } from '../../models/plugin-backend.model';
-import { PluginErrorItem, PluginErrorView } from '../../models/plugin-error.model';
+import { PluginErrorView } from '../../models/plugin-error.model';
 import { PluginsAdminStorageService } from '../../services/plugins-admin-storage.service';
 import {
     formatPluginLimit,
@@ -164,7 +165,7 @@ export class PluginLimitsFormComponent {
             this.rows().every((row) => !row.enforced || row.problem === null)
     );
     /** Problems of a refused save that belong to no limit. */
-    protected readonly otherErrorItems = computed<PluginErrorItem[]>(
+    protected readonly otherErrorItems = computed<ApiErrorDetail[]>(
         () => this.saveError()?.items.filter((item) => !item.attr?.startsWith(LIMIT_LOC_PREFIX)) ?? []
     );
     private readonly reloads = signal(0);
@@ -270,7 +271,7 @@ function overrideProblem(draft: number | null, bound: number): string | null {
     return null;
 }
 
-function fieldErrorsOf(items: PluginErrorItem[]): Partial<Record<PluginLimitKey, string>> {
+function fieldErrorsOf(items: ApiErrorDetail[]): Partial<Record<PluginLimitKey, string>> {
     const errors: Partial<Record<PluginLimitKey, string>> = {};
     for (const item of items) {
         if (!item.attr?.startsWith(LIMIT_LOC_PREFIX)) continue;

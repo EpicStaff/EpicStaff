@@ -9,12 +9,13 @@ import {
     InputNumberComponent,
     LoadingSpinnerComponent,
 } from '@shared/components';
+import { ApiErrorDetail } from '@shared/models';
 import { downloadBlob, escapeHtml } from '@shared/utils';
 import { catchError, filter, finalize, Observable, of, switchMap, tap } from 'rxjs';
 
 import { ToastService } from '../../../../services/notifications';
 import { PluginDevelopment, PluginDevelopmentUpdate } from '../../models/plugin-development.model';
-import { PluginErrorItem, PluginErrorView } from '../../models/plugin-error.model';
+import { PluginErrorView } from '../../models/plugin-error.model';
 import { PluginsAdminStorageService } from '../../services/plugins-admin-storage.service';
 import { attachmentFileName } from '../../utils/plugin-attachment.util';
 import { toPluginErrorView } from '../../utils/plugin-error-message.util';
@@ -164,7 +165,7 @@ export class PluginDevelopmentPanelComponent {
         return `epicstaff-plugin dev <your plugin directory> --runtime-file <downloaded file> --port ${port}`;
     });
     /** Problems of a refused save that belong to no port. */
-    protected readonly otherErrorItems = computed<PluginErrorItem[]>(
+    protected readonly otherErrorItems = computed<ApiErrorDetail[]>(
         () => this.saveError()?.items.filter((item) => !isPortKey(item.attr)) ?? []
     );
     private readonly reloads = signal(0);
@@ -339,7 +340,7 @@ function isPortKey(loc: string | null): loc is PortKey {
     return loc !== null && Object.hasOwn(PORT_LABELS, loc);
 }
 
-function fieldErrorsOf(items: PluginErrorItem[]): Partial<Record<PortKey, string>> {
+function fieldErrorsOf(items: ApiErrorDetail[]): Partial<Record<PortKey, string>> {
     const errors: Partial<Record<PortKey, string>> = {};
     for (const item of items) {
         if (!isPortKey(item.attr)) continue;

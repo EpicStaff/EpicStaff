@@ -9,7 +9,7 @@ import {
     LoadingSpinnerComponent,
     SchemaFieldComponent,
 } from '@shared/components';
-import { JsonSchemaProperty, SchemaWidget } from '@shared/models';
+import { ApiErrorDetail, JsonSchemaProperty, SchemaWidget } from '@shared/models';
 import { catchError, finalize, merge, of, switchMap, tap } from 'rxjs';
 
 import { ToastService } from '../../../../services/notifications';
@@ -19,7 +19,7 @@ import {
     PluginSettingState,
     PluginSettingType,
 } from '../../models/plugin-backend.model';
-import { PluginErrorItem, PluginErrorView } from '../../models/plugin-error.model';
+import { PluginErrorView } from '../../models/plugin-error.model';
 import { PluginsAdminStorageService } from '../../services/plugins-admin-storage.service';
 import { toPluginErrorView } from '../../utils/plugin-error-message.util';
 import { parsePluginInteger, PluginSettingControlValue } from '../../utils/plugin-setting-value.util';
@@ -115,7 +115,7 @@ export class PluginSettingsFormComponent {
         return response.missing_required.map((key) => labels.get(key) ?? key);
     });
     /** Problems of a refused save that belong to no field. */
-    protected readonly otherErrorItems = computed<PluginErrorItem[]>(
+    protected readonly otherErrorItems = computed<ApiErrorDetail[]>(
         () => this.saveError()?.items.filter((item) => !item.attr?.startsWith(SETTING_LOC_PREFIX)) ?? []
     );
     /** Each setting as the shared field control reads it; secrets have none. */
@@ -356,7 +356,7 @@ function toStoredValue(setting: PluginSettingState, current: SettingControlValue
     return current;
 }
 
-function fieldErrorsOf(items: PluginErrorItem[]): Record<string, string> {
+function fieldErrorsOf(items: ApiErrorDetail[]): Record<string, string> {
     const errors: Record<string, string> = {};
     for (const item of items) {
         if (!item.attr?.startsWith(SETTING_LOC_PREFIX)) continue;

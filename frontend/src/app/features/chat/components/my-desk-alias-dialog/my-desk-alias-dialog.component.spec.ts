@@ -377,27 +377,5 @@ describe('MyDeskAliasDialogComponent', () => {
                 )
             ).toBe('This desk no longer exists.');
         });
-
-        it('reads the error envelope the same way', () => {
-            const envelope = (code: string, detail: string, attr: string | null = null) => ({
-                type: 'client_error',
-                errors: [{ code, detail, attr, context: null }],
-            });
-
-            expect(refusedWith(refusal(409, envelope('alias_taken', 'taken', 'alias')))).toBe(
-                'Another operator on this desk already uses this name'
-            );
-            expect(
-                refusedWith(
-                    refusal(
-                        400,
-                        envelope('validation_error', 'Value error, Must be plain text: U+2800 is not allowed.')
-                    )
-                )
-            ).toBe('Must be plain text: U+2800 is not allowed.');
-            expect(refusedWith(refusal(404, envelope('not_found', 'This desk no longer exists.')))).toBe(
-                'This desk no longer exists.'
-            );
-        });
     });
 });

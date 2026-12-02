@@ -1,12 +1,17 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { ApiErrorDetail, ApiErrorResponse, HttpStatus } from '@shared/models';
+import { ApiErrorDetail, HttpStatus } from '@shared/models';
 
 /**
  * Every error a response body reports, as `{code, detail, attr, context}` items, read from the `{type, errors}`
  * envelope. Any other body (a proxy's HTML page, plain text, an empty body) gives an empty list.
  */
 export function toApiErrors(body: unknown): ApiErrorDetail[] {
-    return isEnvelope(body) ? readEnvelope(body) : [];
+    if (!isObject(body) || typeof body['type'] !== 'string' || !Array.isArray(body['errors'])) return [];
+    // An item that is not a `{code, detail, attr, context}` object is skipped.
+    return body['errors'].flatMap((item: unknown) => {
+        const error = toApiErrorDetail(item);
+        return error ? [error] : [];
+    });
 }
 
 /**
@@ -91,11 +96,6 @@ export function extractFieldErrorMessages(err: HttpErrorResponse, field: string)
         .filter(Boolean);
 }
 
-/** What a session error message reports, read from its `error` item; null when it carries none. */
-export function sessionErrorItem(messageData: { error?: unknown }): ApiErrorDetail | null {
-    return toApiErrorDetail(messageData.error);
-}
-
 /** Dedupe messages, cap to 3, and append "…and N more" for the remainder. */
 export function joinErrorMessages(messages: readonly string[]): string {
     const unique = Array.from(new Set(messages));
@@ -122,18 +122,6 @@ function readServerMessage(body: unknown): string | null {
         .map(({ attr, detail }) => (attr && detail ? `${attr}: ${detail}` : detail))
         .filter(Boolean);
     return messages.length ? joinErrorMessages(messages.map(simplifyKnownMessage)) : null;
-}
-
-function isEnvelope(body: unknown): body is ApiErrorResponse {
-    return isObject(body) && typeof body['type'] === 'string' && Array.isArray(body['errors']);
-}
-
-/** The items of the envelope; one that is not a `{code, detail, attr, context}` object is skipped. */
-function readEnvelope(body: ApiErrorResponse): ApiErrorDetail[] {
-    return body.errors.flatMap((item: unknown) => {
-        const error = toApiErrorDetail(item);
-        return error ? [error] : [];
-    });
 }
 
 function toApiErrorDetail(value: unknown): ApiErrorDetail | null {

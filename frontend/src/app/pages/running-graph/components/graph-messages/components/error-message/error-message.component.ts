@@ -1,7 +1,6 @@
 import { CommonModule } from '@angular/common';
 import { ChangeDetectionStrategy, Component, Input } from '@angular/core';
 import { AppSvgIconComponent, CopyButtonComponent } from '@shared/components';
-import { sessionErrorItem } from '@shared/utils';
 
 import { GraphMessage, MessageType } from '../../../../models/graph-session-message.model';
 import { RuntimeNodeLabelPipe } from '../../../../pipes/runtime-node-label.pipe';
@@ -331,8 +330,9 @@ export class ErrorMessageComponent {
     getFormattedErrorDetails(): string {
         const messageData = this.message.message_data;
         if (messageData?.message_type !== MessageType.ERROR) return UNKNOWN_ERROR_TEXT;
-        const detail = sessionErrorItem(messageData)?.detail;
-        if (!detail) return UNKNOWN_ERROR_TEXT;
+        // A stored session is untyped JSON: an old message can hold something other than an error item.
+        const detail: unknown = messageData.error?.detail;
+        if (typeof detail !== 'string' || !detail) return UNKNOWN_ERROR_TEXT;
         // Remove surrounding quotes if present
         if (detail.startsWith('"') && detail.endsWith('"')) {
             return detail.substring(1, detail.length - 1);

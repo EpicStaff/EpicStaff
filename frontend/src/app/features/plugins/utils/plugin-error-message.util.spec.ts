@@ -173,9 +173,19 @@ describe('toPluginErrorView', () => {
         );
 
         expect(view.message).toBe(PLUGIN_ERROR_MESSAGES.plugin_upgrade_unavailable);
-        expect(view.items.map((item) => item.attr)).toEqual([
-            'manifest.backend',
-            'package.database/migrations/001_weather.sql',
+        expect(view.items).toEqual([
+            {
+                code: 'plugin_upgrade_unavailable',
+                detail: 'a new version cannot drop the backend',
+                attr: 'manifest.backend',
+                context: null,
+            },
+            {
+                code: 'plugin_upgrade_unavailable',
+                detail: '001_weather.sql is already applied; a new version must keep it unchanged',
+                attr: 'package.database/migrations/001_weather.sql',
+                context: null,
+            },
         ]);
     });
 
@@ -279,32 +289,6 @@ describe('toPluginErrorView', () => {
             message: PLUGIN_ERROR_MESSAGES.package_too_large,
             items: [],
         });
-    });
-
-    it('reads the {loc, message} entries of a refused package as located problems', () => {
-        const view = toPluginErrorView(
-            failure(400, {
-                type: 'client_error',
-                errors: [
-                    {
-                        code: 'invalid_plugin',
-                        detail: 'Unknown action.',
-                        attr: 'manifest.user_permissions[1].action',
-                        context: null,
-                    },
-                ],
-            }),
-            'x'
-        );
-
-        expect(view.items).toEqual([
-            {
-                code: 'invalid_plugin',
-                detail: 'Unknown action.',
-                attr: 'manifest.user_permissions[1].action',
-                context: null,
-            },
-        ]);
     });
 
     it('lists a problem of the whole request, which the envelope sends without attr, under its own message', () => {
