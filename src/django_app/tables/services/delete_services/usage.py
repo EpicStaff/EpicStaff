@@ -149,9 +149,7 @@ class BucketCollector:
         (kind,) = kinds
 
         def visible(ref_ids: set[int]) -> set[int]:
-            rows = kind.model._base_manager.filter(pk__in=ref_ids)
-            viewable = entity_permissions.accessible(kind, queryset=rows, include_binned=True)
-            return set(viewable.values_list("pk", flat=True))
+            return entity_permissions._viewable_ids(kind, ref_ids, include_binned=True)
 
         return cls(resource_type.value, visible=visible)
 

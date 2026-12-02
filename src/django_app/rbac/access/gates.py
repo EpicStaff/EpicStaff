@@ -2,7 +2,7 @@ from django.core.exceptions import ImproperlyConfigured
 from rest_framework.exceptions import NotFound
 from rest_framework.permissions import SAFE_METHODS, BasePermission
 
-from rbac.access.action_map import DEFAULT_ACTION_MAP
+from rbac.access.action_map import _gated_action
 from rbac.access.cross_org_resolver import (
     CrossOrgPermissionResolver,
 )
@@ -78,10 +78,7 @@ class BaseRbacPermission(BasePermission):
 
     @staticmethod
     def _required_action(view) -> Permission | None:
-        """The action the view's current DRF action needs: per-view map > default map > None."""
-        action_map = getattr(view, "rbac_action_map", None) or DEFAULT_ACTION_MAP
-        action_name = getattr(view, "action", None)
-        return action_map.get(action_name) if action_name else None
+        return _gated_action(view)
 
     def _authorize(self, request, view, resource_type, required) -> bool:
         """Return True iff the caller is authorized for `required` on

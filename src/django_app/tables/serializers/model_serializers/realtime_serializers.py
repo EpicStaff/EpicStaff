@@ -11,7 +11,11 @@ from rbac.authorship import (
     AuthorSummarySerializerMixin,
     LastEditFieldsSerializerMixin,
 )
-from rbac.scoping.entity_permission_fields import EntityPermissionRelatedField
+from rbac.models.enums import Permission
+from rbac.scoping.entity_permission_fields import (
+    EntityPermissionRelatedField,
+    _OwnerFollowingRelatedField,
+)
 from rbac.scoping.fields import OrgScopedPrimaryKeyRelatedField, OrgScopedUniqueValidator
 from rest_framework import serializers
 from tables.exceptions import TwilioUnavailableError
@@ -432,9 +436,14 @@ class RealtimeChannelSerializer(
     # destination. It cannot be dropped from the model because migrations are
     # frozen on this branch.
     realtime_agent = serializers.PrimaryKeyRelatedField(read_only=True)
-    realtime_agent_definition = OrgScopedPrimaryKeyRelatedField(
+    # A channel answering as an agent follows it: an agent the caller cannot view is
+    # refused like a missing one, and pointing the channel at an agent needs Edit on it.
+    realtime_agent_definition = _OwnerFollowingRelatedField(
         queryset=RealtimeAgentDefinition.objects.all(),
         org_lookup="agent_definition__org_id",
+        owner_kind="agent",
+        owner_path="agent_definition",
+        owner_action=Permission.UPDATE,
         required=False,
         allow_null=True,
     )

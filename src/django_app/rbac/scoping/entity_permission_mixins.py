@@ -7,6 +7,7 @@ from django.db.models import Exists, Model, OuterRef, Q
 from rest_framework.exceptions import NotFound
 from rest_framework.relations import PrimaryKeyRelatedField
 
+from rbac.access.action_map import _gated_action
 from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models.enums import Permission
@@ -239,7 +240,7 @@ class _OptionalOwnerEntityPermissionMixin:
         super().check_object_permissions(request, obj)
         owner_id = self._owner_id_of(obj)
         if owner_id is not None:
-            reads = self.rbac_action_map.get(self.action) == Permission.READ
+            reads = _gated_action(self) == Permission.READ
             self._assert_on_owners([owner_id], Permission.READ if reads else Permission.UPDATE)
 
     def _binned(self):

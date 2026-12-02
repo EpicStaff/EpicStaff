@@ -4,7 +4,10 @@ from collections.abc import Mapping
 
 from rbac.authorship import AuthorStampingSerializerMixin, LastEditFieldsSerializerMixin
 from rbac.models.enums import Permission
-from rbac.scoping.entity_permission_fields import EntityPermissionRelatedField
+from rbac.scoping.entity_permission_fields import (
+    EntityPermissionRelatedField,
+    _OwnerFollowingRelatedField,
+)
 from rbac.scoping.fields import OrgScopedPrimaryKeyRelatedField
 from rest_framework import serializers
 from tables.constants.knowledge_constants import (
@@ -553,20 +556,14 @@ class SurfacePatchWriteSerializer(SurfaceWriteSerializer):
 
 
 class SurfaceCombineRequestSerializer(serializers.Serializer):
-    surface_ids = serializers.PrimaryKeyRelatedField(
+    # A surface of an agent the caller cannot view is refused like a missing id.
+    surface_ids = _OwnerFollowingRelatedField(
         many=True,
         allow_empty=False,
-        queryset=Surface.objects.none(),
+        queryset=Surface.objects.all(),
+        owner_kind="agent",
+        owner_path="owner_agent",
     )
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        org_id = self.context.get("org_id")
-
-        if org_id is not None:
-            self.fields["surface_ids"].child_relation.queryset = Surface.objects.filter(
-                org_id=org_id
-            )
 
     def validate_surface_ids(self, value):
         if len(value) != len({s.pk for s in value}):

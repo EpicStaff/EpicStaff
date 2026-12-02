@@ -491,7 +491,6 @@ class FlowNodesExportDefinition(ExportJobDefinition):
     def write_archive(
         self, job: TransferJob, selected: QuerySet, *, policy: ExportAccessPolicy, org_id: int
     ) -> ExportArtifact:
-        self._assert_nodes_of(selected.get(), job.request)
         node_refs = [
             NodeRef(entity_type=LIST_KEY_TO_ENTITY_TYPE[list_key], node_id=node_id)
             for list_key, node_ids in job.request["nodes"].items()
@@ -502,6 +501,8 @@ class FlowNodesExportDefinition(ExportJobDefinition):
             org_id=org_id,
             edge_ids=job.request["edge_list"],
             policy=policy,
+            # Nodes and edges follow their own flow: one of another flow is not found.
+            _graph_id=selected.get().pk,
         )
         if result.has_errors:
             raise TransferJobError("not_found", _partial_export_errors(result.errors))
@@ -512,36 +513,6 @@ class FlowNodesExportDefinition(ExportJobDefinition):
             base_name=self.base_name(selected, job.request),
             excluded=result.excluded,
         )
-
-    @staticmethod
-    def _assert_nodes_of(flow: Graph, request: dict) -> None:
-        """Refuse nodes and edges of any other flow: they follow their own flow, not this one.
-
-        One query per list of nodes and one for the edges. A node of another flow is
-        answered like a missing one, whether the creator may export that flow or not,
-        in the words the export itself has for missing ids (`_partial_export_errors`):
-        every missing node in the order asked, then, when some node was found, every
-        missing edge.
-
-        Raises:
-            TransferJobError: A node or edge is not one of `flow`'s.
-        """
-        errors = []
-        some_node_found = False
-        for list_key, node_ids in request["nodes"].items():
-            found = set(
-                getattr(flow, list_key).filter(pk__in=node_ids).values_list("pk", flat=True)
-            )
-            some_node_found = some_node_found or bool(found)
-            errors += [
-                f"Node with id={node_id} not found." for node_id in node_ids if node_id not in found
-            ]
-        edge_ids = request["edge_list"]
-        if edge_ids and some_node_found:
-            found = set(flow.edge_list.filter(pk__in=edge_ids).values_list("pk", flat=True))
-            errors += [f"Edge with id={edge_id} not found." for edge_id in set(edge_ids) - found]
-        if errors:
-            raise TransferJobError("not_found", " ".join(errors))
 
 
 def _partial_export_errors(errors: list[dict]) -> str:

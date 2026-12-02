@@ -1,10 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
-
-from rbac.access.entity_permissions.kinds import EntityPermissionKind
 from rbac.access.entity_permissions.registry import kind_for
-from rbac.access.entity_permissions.resolver import EntityPermissionResolver
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver, _shown_reference
 from tables.models.graph_models import AgentNode, TaskNode
 
 from agents.models.agent_models import AgentDefaultSurface, SurfacePlace
@@ -15,21 +12,6 @@ NODE_TYPE_AGENT = "agent"
 
 _AGENT = kind_for("agent")
 _FLOW = kind_for("flow")
-
-
-# NOTE: private, and shared with the tool usage service, which names hidden flows and
-# agents the same way: an item the caller cannot view is shown by its name alone.
-def _viewable_ids(
-    entity_permissions: EntityPermissionResolver,
-    kind: EntityPermissionKind,
-    item_ids: Iterable[int | None],
-) -> set[int]:
-    """The ids among `item_ids` the caller may View, in one query."""
-    return set(
-        entity_permissions.accessible(kind)
-        .filter(pk__in={item_id for item_id in item_ids if item_id is not None})
-        .values_list("pk", flat=True)
-    )
 
 
 class SurfaceUsageService:
@@ -53,13 +35,12 @@ class SurfaceUsageService:
         """
         agent_rows = cls._agent_rows(surface)
         nodes = cls._nodes(surface)
-        viewable_agent_ids = _viewable_ids(
-            entity_permissions,
+        viewable_agent_ids = entity_permissions._viewable_ids(
             _AGENT,
             [row["id"] for row in agent_rows] + [node["agent_definition_id"] for node in nodes],
         )
-        viewable_flow_ids = _viewable_ids(
-            entity_permissions, _FLOW, [node["graph_id"] for node in nodes]
+        viewable_flow_ids = entity_permissions._viewable_ids(
+            _FLOW, [node["graph_id"] for node in nodes]
         )
         return {
             "agents": cls._agents(agent_rows, viewable_agent_ids),
@@ -101,7 +82,7 @@ class SurfaceUsageService:
         shown = [row for row in agent_rows if row["id"] in viewable_agent_ids]
         # One name-only row per agent the caller cannot view.
         names_only = {
-            row["id"]: {"id": None, "name": row["name"], "place": None}
+            row["id"]: {**_shown_reference(row["id"], row["name"], viewable=False), "place": None}
             for row in agent_rows
             if row["id"] not in viewable_agent_ids
         }
@@ -139,16 +120,17 @@ class SurfaceUsageService:
     ) -> list[dict]:
         flows: dict[int, dict] = {}
         for node in nodes:
-            if node["graph_id"] not in viewable_flow_ids:
-                # The name of the flow, and nothing of what is in it.
-                flows.setdefault(
-                    node["graph_id"], {"id": None, "name": node["graph__name"], "nodes": []}
-                )
-                continue
+            is_viewable = node["graph_id"] in viewable_flow_ids
             flow = flows.setdefault(
                 node["graph_id"],
-                {"id": node["graph_id"], "name": node["graph__name"], "nodes": []},
+                {
+                    **_shown_reference(node["graph_id"], node["graph__name"], viewable=is_viewable),
+                    "nodes": [],
+                },
             )
+            if not is_viewable:
+                # The name of the flow, and nothing of what is in it.
+                continue
             # A soft-deleted agent is shown as no agent, like a node without one.
             has_agent = node["agent_definition_id"] is not None and node["agent_definition__active"]
             flow["nodes"].append(

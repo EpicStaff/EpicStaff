@@ -1,11 +1,12 @@
 from abc import ABC, abstractmethod
+from collections.abc import Iterable
 from functools import cached_property
 
 from django.db import models, transaction
 from django.db.models.deletion import ProtectedError, RestrictedError
 from rbac.access.effective import EffectivePermissions
 from rbac.access.entity_permissions.kinds import EntityPermissionKind
-from rbac.access.entity_permissions.registry import kind_for_model
+from rbac.access.entity_permissions.registry import kind_for, kind_for_model
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models import LastEditTrackedModel
 from rbac.models.enums import Permission
@@ -24,33 +25,52 @@ from user_audit.recorder import record_user_action
 
 
 class _ItemDeleteRule:
-    """Which requested items of one kind a caller may delete: the one rule of every bulk delete.
+    """Which requested rows a caller may delete: the one rule of every bulk delete.
 
-    An item the caller cannot View is left out, like a missing or foreign id, so the
-    endpoint answers for it in its own words for "not found". Every item found needs
-    Delete, all or nothing.
+    A row of the kind is an item and needs Delete. A row that belongs to an item (a
+    session of a flow, a document of a knowledge source) follows it through
+    `root_path`, one link from the row to its item: removing the row edits the item, so
+    it needs Edit on the item. A row whose item the caller cannot View is left out, like
+    a missing or foreign id, so the endpoint answers for it in its own words for "not
+    found". Every row found must pass, all or nothing.
+
+    Args:
+        root_path: The row's link to its item, e.g. "graph"; None for rows of the kind.
     """
 
-    def __init__(self, entity_permissions: EntityPermissionResolver, kind: EntityPermissionKind):
+    def __init__(
+        self,
+        entity_permissions: EntityPermissionResolver,
+        kind: EntityPermissionKind,
+        *,
+        root_path: str | None = None,
+    ):
         self._entity_permissions = entity_permissions
         self._kind = kind
+        self._root_path = root_path
 
     def viewable(self, queryset: models.QuerySet) -> models.QuerySet:
-        """Narrow `queryset`, rows of the kind, to the ones the caller may View."""
-        return self._entity_permissions.accessible(self._kind, queryset=queryset)
+        """Narrow `queryset` to the rows the caller may View, or whose item it may View."""
+        if self._root_path is None:
+            return self._entity_permissions.accessible(self._kind, queryset=queryset)
+        viewable_items = self._entity_permissions.accessible(self._kind).values("pk")
+        return queryset.filter(**{f"{self._root_path}__in": viewable_items})
 
-    def assert_may_delete(self, found_ids: list[int]) -> None:
-        """Require Delete on every found item, all or nothing.
+    def assert_may_delete(self, found: Iterable[models.Model]) -> None:
+        """Require the delete's action on every found row, all or nothing; no query for none.
 
-        The ids come from `viewable`, so a refusal names only items the caller can see.
+        The rows come from `viewable`, so a refusal names only items the caller can see.
 
         Raises:
-            EntityPermissionDeniedError: Some found item lacks Delete; nothing may be deleted.
+            EntityPermissionDeniedError: Some item lacks the action; nothing may be deleted.
         """
-        if found_ids:
-            self._entity_permissions.assert_can(
-                self._kind, found_ids, Permission.DELETE, not_found=NotFound()
-            )
+        if self._root_path is None:
+            item_ids, action = {row.pk for row in found}, Permission.DELETE
+        else:
+            item_ids = {getattr(row, row._meta.get_field(self._root_path).attname) for row in found}
+            action = Permission.UPDATE
+        if item_ids:
+            self._entity_permissions.assert_can(self._kind, item_ids, action, not_found=NotFound())
 
 
 class BaseDeleteService(ABC):
@@ -68,8 +88,13 @@ class BaseDeleteService(ABC):
     A `model` whose rows take per-item rules (a kind in the entity permission
     registry) is checked per item, on every path: a row the caller cannot View is
     not found, like a missing or foreign id, and every row found needs Delete, all
-    or nothing. Any other model keeps the resource-type gate of its viewset alone.
+    or nothing. A `model` whose rows belong to such an item declares
+    `_followed_item`: a row follows its item, and removing it needs Edit on the item.
+    Any other model keeps the resource-type gate of its viewset alone.
     """
+
+    # (kind code, the row's link to its item), for rows that belong to an item.
+    _followed_item: tuple[str, str] | None = None
 
     def __init__(self, *, org_id: int, effective: EffectivePermissions, user) -> None:
         """Bind the service to one caller.
@@ -120,9 +145,10 @@ class BaseDeleteService(ABC):
         the lock holds until the caller's delete commits in the same
         transaction.
         """
-        if not self._resolve([instance.pk], lock=True):
+        found = self._resolve([instance.pk], lock=True)
+        if not found:
             raise NotFound()
-        self._assert_may_delete([instance.pk])
+        self._assert_may_delete(found)
         report = self.collect_usage([instance.pk])[instance.pk]
         if report.blocked:
             raise InUseRestrictedError()
@@ -150,7 +176,7 @@ class BaseDeleteService(ABC):
             # instance, so anything derived from `found` afterwards would see
             # None. This is the one ordering constraint in the method.
             found_ids = [obj.pk for obj in found]
-            self._assert_may_delete(found_ids)
+            self._assert_may_delete(found)
             usage = self.collect_usage(found_ids)
             deletable, skipped = self._partition(found, usage)
             deletable_ids = [obj.pk for obj in deletable]
@@ -174,7 +200,7 @@ class BaseDeleteService(ABC):
         ids = list(dict.fromkeys(ids))
         found = self._resolve(ids, lock=False)
         found_ids = [obj.pk for obj in found]
-        self._assert_may_delete(found_ids)
+        self._assert_may_delete(found)
         usage = self.collect_usage(found_ids)
         deletable, skipped = self._partition(found, usage)
 
@@ -216,6 +242,11 @@ class BaseDeleteService(ABC):
 
     @cached_property
     def _item_delete_rule(self) -> _ItemDeleteRule | None:
+        if self._followed_item is not None:
+            kind_code, root_path = self._followed_item
+            return _ItemDeleteRule(
+                self._entity_permissions, kind_for(kind_code), root_path=root_path
+            )
         kind = kind_for_model(self.model)
         return None if kind is None else _ItemDeleteRule(self._entity_permissions, kind)
 
@@ -225,10 +256,10 @@ class BaseDeleteService(ABC):
             return queryset
         return self._item_delete_rule.viewable(queryset)
 
-    def _assert_may_delete(self, found_ids: list[int]) -> None:
-        """Require Delete on every found row, when the model takes per-item rules; see `_ItemDeleteRule`."""
+    def _assert_may_delete(self, found: list[models.Model]) -> None:
+        """Require the delete's action on every found row, when it has an item; see `_ItemDeleteRule`."""
         if self._item_delete_rule is not None:
-            self._item_delete_rule.assert_may_delete(found_ids)
+            self._item_delete_rule.assert_may_delete(found)
 
     def _partition(
         self, found: list[models.Model], usage: dict[int, UsageReport]

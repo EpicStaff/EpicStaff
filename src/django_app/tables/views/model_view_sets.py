@@ -28,7 +28,7 @@ from rbac.access.action_map import DEFAULT_ACTION_MAP, FLOW_CONTENT_ACTION_MAP
 from rbac.access.asserts import assert_org_permission
 from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION
 from rbac.access.entity_permissions.registry import kind_for
-from rbac.access.entity_permissions.resolver import EntityPermissionResolver
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver, _shown_reference
 from rbac.access.gates import (
     DenyPersonalAndSystemApiKeys,
     DenyPluginCredential,
@@ -83,7 +83,6 @@ from tables.constants.decision_table_constants import (
 )
 from tables.exceptions import (
     BuiltInToolCopyRequiresVenvCreateError,
-    BuiltInToolModificationError,
     BulkSaveValidationError,
     ClassificationDecisionTableNodeNotFoundError,
     ToolUpdateBreaksConnectionsError,
@@ -592,14 +591,6 @@ class PythonCodeToolViewSet(
             return [*permissions, DenyPluginCredential()]
         return permissions
 
-    def destroy(self, request, *args, **kwargs):
-        instance = self.get_object()
-        # Backstop only: the per-item check in get_object() already refuses Delete on a
-        # built-in tool (no role holds it on a shared item), so this is not the live path.
-        if instance.built_in:
-            raise BuiltInToolModificationError()
-        return super().destroy(request, *args, **kwargs)
-
     def check_copy_allowed(self, request, instance) -> None:
         # A copy of a built-in tool with libraries gets a venv with them in this org.
         if instance.built_in and instance.libraries:
@@ -1022,7 +1013,7 @@ class GraphViewSet(
             .values_list("pk", "name", _MASK_ANNOTATION)
         )
         shown = [
-            {"id": flow_id if mask & Permission.READ else None, "name": name}
+            _shown_reference(flow_id, name, viewable=bool(mask & Permission.READ))
             for flow_id, name, mask in parents
         ]
         return Response(
@@ -1962,30 +1953,6 @@ class RealtimeChannelViewSet(
     filter_backends = [DjangoFilterBackend]
     filterset_class = _RealtimeChannelFilter
 
-    def get_serializer(self, *args, **kwargs):
-        serializer = super().get_serializer(*args, **kwargs)
-        field = getattr(serializer, "child", serializer).fields.get("realtime_agent_definition")
-        # The schema is built without a request, so there is no caller to narrow for.
-        if field is not None and not getattr(self, "swagger_fake_view", False):
-            viewable = self._owner_resolver().accessible(kind_for(self.owner_kind))
-            field.queryset = field.queryset.filter(agent_definition__in=viewable.values("pk"))
-        return serializer
-
-    def perform_create(self, serializer):
-        self._assert_may_point_at_agent(serializer)
-        super().perform_create(serializer)
-
-    def perform_update(self, serializer):
-        self._assert_may_point_at_agent(serializer)
-        super().perform_update(serializer)
-
-    def _assert_may_point_at_agent(self, serializer) -> None:
-        """Require Edit on an agent the channel is newly pointed at; an unchanged one needs nothing."""
-        realtime_part = serializer.validated_data.get("realtime_agent_definition")
-        current_id = getattr(serializer.instance, "realtime_agent_definition_id", None)
-        if realtime_part is not None and realtime_part.pk != current_id:
-            self._assert_on_owners([realtime_part.agent_definition_id], Permission.UPDATE)
-
     @extend_schema(**REALTIME_CHANNEL_LOOKUP_BY_TOKEN_GET)
     @action(
         detail=False,
@@ -2798,7 +2765,7 @@ class WebhookTriggerViewSet(
             .values_list("id", "name", _MASK_ANNOTATION)[: self.flows_using_trigger_limit]
         )
         flows = [
-            {"id": flow_id if mask & Permission.READ else None, "name": name}
+            _shown_reference(flow_id, name, viewable=bool(mask & Permission.READ))
             for flow_id, name, mask in rows
         ]
         payload = {"flow_count": graphs.count(), "flows": flows}

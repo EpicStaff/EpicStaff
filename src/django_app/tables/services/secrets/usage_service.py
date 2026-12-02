@@ -1,9 +1,8 @@
 from collections import defaultdict
 from dataclasses import dataclass
 
-from agents.services.surface_usage_service import _viewable_ids
 from rbac.access.entity_permissions.registry import kind_for
-from rbac.access.entity_permissions.resolver import EntityPermissionResolver
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver, _shown_reference
 from rbac.models.enums import Permission, ResourceType
 from tables.models import Secret
 from tables.services.secrets.usage_sources import (
@@ -117,8 +116,7 @@ class SecretUsageService:
             readable_types=readable_types,
             entity_permissions=entity_permissions,
         )
-        viewable_flow_ids = _viewable_ids(
-            entity_permissions,
+        viewable_flow_ids = entity_permissions._viewable_ids(
             _FLOW,
             [hit.resource_id for hit in hits if hit.category == CATEGORY_FLOWS],
         )
@@ -169,8 +167,7 @@ class SecretUsageService:
             flow = flows.setdefault(
                 hit.resource_id,
                 {
-                    "id": hit.resource_id if is_viewable else None,
-                    "name": hit.resource_name,
+                    **_shown_reference(hit.resource_id, hit.resource_name, viewable=is_viewable),
                     "nodes": [],
                 },
             )

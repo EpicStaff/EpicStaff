@@ -4,7 +4,7 @@ from django.db import transaction
 from django.db.models import Prefetch
 from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION
 from rbac.access.entity_permissions.registry import kind_for
-from rbac.access.entity_permissions.resolver import EntityPermissionResolver
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver, _shown_reference
 from rbac.authorship import (
     AuthorStampingSerializerMixin,
     LastEditFieldsSerializerMixin,
@@ -50,7 +50,6 @@ from tables.serializers.model_serializers.node_serializers.trigger_serializers i
     WebhookTriggerNodeSerializer,
 )
 from tables.serializers.model_serializers.tag_serializers import GraphTagSerializer
-from tables.serializers.utils.reference_names import _name_only
 from tables.serializers.utils.soft_delete_fields import ExcludeSoftDeleteFieldsMixin
 from tables.validators.note_metadata import validate_note_metadata
 
@@ -240,7 +239,7 @@ class _SubflowsShownToTheCaller:
         return [
             GraphLightBaseSerializer(flow).data
             if self._viewable[flow.pk]
-            else _name_only(flow.name)
+            else _shown_reference(flow.pk, flow.name, viewable=False)
             for flow in self._flows
             if flow.pk in reached
         ]

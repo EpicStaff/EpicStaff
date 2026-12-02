@@ -9,7 +9,11 @@ from drf_spectacular.utils import (
     OpenApiResponse,
     extend_schema,
 )
-from rbac.access.action_map import DEFAULT_ACTION_MAP, FLOW_CONTENT_ACTION_MAP
+from rbac.access.action_map import (
+    DEFAULT_ACTION_MAP,
+    FLOW_CONTENT_ACTION_MAP,
+    _gated_action,
+)
 from rbac.access.gates import HasOrgPermission
 from rbac.models.enums import Permission, ResourceType
 from rbac.scoping.entity_permission_mixins import EntityPermissionQuerysetMixin
@@ -105,7 +109,7 @@ class NaiveRagViewSet(OrgScopedServiceViewSetMixin, viewsets.GenericViewSet):
     org_filter_path = _NAIVE_RAG_ORG_PATH
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.KNOWLEDGE_SOURCES
-    # Also the action each request needs on the collection (`_on_collection`).
+    # Also the action each request needs on the collection (`_gated_action`).
     rbac_action_map = {
         **DEFAULT_ACTION_MAP,
         "create_or_update": Permission.UPDATE,
@@ -116,10 +120,6 @@ class NaiveRagViewSet(OrgScopedServiceViewSetMixin, viewsets.GenericViewSet):
 
     queryset = NaiveRag.objects.all()
     serializer_class = NaiveRagSerializer
-
-    def _on_collection(self) -> Permission:
-        """The action this request needs on the collection: the one the gate asked for."""
-        return self.rbac_action_map[self.action]
 
     def get_queryset(self):
         if getattr(self, "swagger_fake_view", False):
@@ -147,7 +147,7 @@ class NaiveRagViewSet(OrgScopedServiceViewSetMixin, viewsets.GenericViewSet):
 
         # The collection must live in the active org and be editable by the caller.
         self.get_in_active_org_or_404(
-            SourceCollection, collection_id, entity_action=self._on_collection()
+            SourceCollection, collection_id, entity_action=_gated_action(self)
         )
 
         serializer = self.get_serializer(data=request.data)
@@ -192,7 +192,7 @@ class NaiveRagViewSet(OrgScopedServiceViewSetMixin, viewsets.GenericViewSet):
             raise InvalidFieldType("collection_id", collection_id) from e
 
         self.get_in_active_org_or_404(
-            SourceCollection, collection_id, entity_action=self._on_collection()
+            SourceCollection, collection_id, entity_action=_gated_action(self)
         )
 
         naive_rag = NaiveRagService.get_or_none_naive_rag_by_collection(collection_id)
@@ -209,7 +209,7 @@ class NaiveRagViewSet(OrgScopedServiceViewSetMixin, viewsets.GenericViewSet):
     @extend_schema(**NAIVE_RAG_GET)
     def retrieve(self, request, pk=None):
         self.get_in_active_org_or_404(
-            NaiveRag, int(pk), _NAIVE_RAG_ORG_PATH, entity_action=self._on_collection()
+            NaiveRag, int(pk), _NAIVE_RAG_ORG_PATH, entity_action=_gated_action(self)
         )
         try:
             naive_rag = NaiveRagService.get_naive_rag(int(pk))
@@ -223,7 +223,7 @@ class NaiveRagViewSet(OrgScopedServiceViewSetMixin, viewsets.GenericViewSet):
     @extend_schema(**NAIVE_RAG_DELETE)
     def destroy(self, request, pk=None):
         self.get_in_active_org_or_404(
-            NaiveRag, int(pk), _NAIVE_RAG_ORG_PATH, entity_action=self._on_collection()
+            NaiveRag, int(pk), _NAIVE_RAG_ORG_PATH, entity_action=_gated_action(self)
         )
         try:
             result = NaiveRagService.delete_naive_rag(int(pk), user=request.user)
@@ -239,7 +239,7 @@ class NaiveRagViewSet(OrgScopedServiceViewSetMixin, viewsets.GenericViewSet):
     @extend_schema(**NAIVE_RAG_DOCUMENT_CONFIGS_INITIALIZE_POST)
     def initialize_configs(self, request, naive_rag_id=None):
         self.get_in_active_org_or_404(
-            NaiveRag, int(naive_rag_id), _NAIVE_RAG_ORG_PATH, entity_action=self._on_collection()
+            NaiveRag, int(naive_rag_id), _NAIVE_RAG_ORG_PATH, entity_action=_gated_action(self)
         )
         try:
             naive_rag = NaiveRagService.get_naive_rag(int(naive_rag_id))
@@ -352,7 +352,7 @@ class NaiveRagDocumentConfigViewSet(
             NaiveRag,
             int(naive_rag_id),
             _NAIVE_RAG_ORG_PATH,
-            entity_action=self.rbac_action_map[self.action],
+            entity_action=_gated_action(self),
         )
 
     def initial(self, request, *args, **kwargs):

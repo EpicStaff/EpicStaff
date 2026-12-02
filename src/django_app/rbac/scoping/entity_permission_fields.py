@@ -129,8 +129,8 @@ def _referenced_now_by(field) -> frozenset:
     return _persisted_ids(instance, hops)
 
 
-# NOTE: private until its public name is approved; the surface references of nodes and
-# of an agent's default surfaces use it.
+# NOTE: private until its public name is approved; the surface references of nodes, of
+# an agent's default surfaces and of the surface combine, and a voice channel's agent use it.
 class _OwnerFollowingRelatedField(OrgScopedPrimaryKeyRelatedField):
     """A reference to a row that may belong to an item, such as a surface its agent owns.
 
@@ -139,15 +139,47 @@ class _OwnerFollowingRelatedField(OrgScopedPrimaryKeyRelatedField):
     field's words for an id that does not exist, like a missing one. The value the saved
     row holds now is accepted as it is (an unchanged reference).
 
+    With `owner_action`, newly pointing at a row of an item also needs that action on the
+    item (a voice channel answering as an agent: Edit on the agent); a viewable item
+    lacking it is refused with `EntityPermissionDeniedError`, which names it.
+
     Args:
         owner_kind: Code of the kind of the item (`EntityPermissionKind.code`).
-        owner_path: ORM path from a referenced row to its item, e.g. "owner_agent".
+        owner_path: ORM path from a referenced row to its item, e.g. "owner_agent"; its
+            first link holds the item's id.
+        owner_action: Action needed on the item of a newly referenced row, besides View.
     """
 
-    def __init__(self, *, owner_kind: str, owner_path: str, **kwargs):
+    def __init__(
+        self,
+        *,
+        owner_kind: str,
+        owner_path: str,
+        owner_action: Permission | None = None,
+        **kwargs,
+    ):
         self._owner_kind = owner_kind
         self._owner_path = owner_path
+        self._owner_action = owner_action
         super().__init__(**kwargs)
+
+    def to_internal_value(self, data):
+        row = super().to_internal_value(data)
+        if self._owner_action is None or row.pk in _referenced_now_by(self):
+            return row
+        link = row._meta.get_field(self._owner_path.split("__")[0])
+        owner_id = getattr(row, link.attname)
+        if owner_id is not None:
+            EntityPermissionResolver.for_request(self.context["request"]).assert_can(
+                kind_for(self._owner_kind),
+                [owner_id],
+                self._owner_action,
+                not_found=serializers.ValidationError(
+                    self.error_messages["does_not_exist"].format(pk_value=data),
+                    code="does_not_exist",
+                ),
+            )
+        return row
 
     def get_queryset(self):
         queryset = super().get_queryset()

@@ -87,6 +87,7 @@ from tables.serializers.transfer_job_serializers import (
 )
 from tables.services.code_run_targets import CODE_RUN_TARGETS
 from tables.services.converter_service import ConverterService
+from tables.services.delete_services.base_delete_service import _ItemDeleteRule
 from tables.services.knowledge_services.collection_last_edit import record_rag_change
 from tables.services.knowledge_services.indexing_service import IndexingService
 from tables.services.knowledge_services.naive_rag_service import NaiveRagService
@@ -317,21 +318,24 @@ class SessionViewSet(
         org_id = self.get_active_org_id()
         # Each deleted session records itself; a request that deleted none records nothing.
         mark_request_handled()
+        # A session follows its flow: one of a flow the caller cannot view is skipped like
+        # a missing one, and deleting one edits its flow's content, all or nothing.
+        delete_rule = _ItemDeleteRule(
+            self.get_entity_permission_resolver(),
+            kind_for(self.entity_permission_kind),
+            root_path=self.entity_permission_root_path,
+        )
         with transaction.atomic():
             owned_sessions = list(
-                Session.objects.visible_in_org(org_id)
+                delete_rule.viewable(Session.objects.visible_in_org(org_id))
                 .select_for_update(of=("self",))
-                # A session of a flow the caller cannot view is skipped like a missing one.
-                .filter(id__in=ids, graph__in=self._viewable_items().values("pk"))
+                .filter(id__in=ids)
                 .select_related("graph")
                 # Only what the record names: a session's JSON columns can be large.
                 .only("id", "graph__name")
                 .order_by("id")
             )
-            # Deleting a session edits its flow's content: all or nothing.
-            self.assert_entity_action(
-                {session.graph_id for session in owned_sessions}, Permission.UPDATE
-            )
+            delete_rule.assert_may_delete(owned_sessions)
             for session in owned_sessions:
                 record_user_action(action=UserAction.DELETED, org_id=org_id, target=session)
             Session.objects.filter(id__in=[session.id for session in owned_sessions]).delete()
@@ -356,11 +360,8 @@ class SessionViewSet(
             .select_related("storage_file")
             .order_by("added_at")
         )
-        viewable_file_ids = set(
-            self.get_entity_permission_resolver()
-            .accessible(kind_for("file"))
-            .filter(pk__in=[output.storage_file_id for output in outputs])
-            .values_list("pk", flat=True)
+        viewable_file_ids = self.get_entity_permission_resolver()._viewable_ids(
+            kind_for("file"), [output.storage_file_id for output in outputs]
         )
         return Response(
             SessionOutputFileSerializer(

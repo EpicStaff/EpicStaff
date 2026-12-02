@@ -44,10 +44,9 @@ from agents.models import (
     SurfacePythonTool,
     ToolMode,
 )
-from agents.services.surface_usage_service import _viewable_ids
 from django.db.models import QuerySet
 from rbac.access.entity_permissions.registry import kind_for, kind_for_model
-from rbac.access.entity_permissions.resolver import EntityPermissionResolver
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver, _shown_reference
 from tables.models import McpTool, PythonCodeTool
 
 _AGENT = kind_for("agent")
@@ -97,7 +96,12 @@ class _EntriesShown:
             self.entries.append(entry.shown)
         elif entry.holder_id not in self._named_holder_ids:
             self._named_holder_ids.add(entry.holder_id)
-            self.entries.append({"id": None, "name": entry.holder_name, "node_id": None})
+            self.entries.append(
+                {
+                    **_shown_reference(entry.holder_id, entry.holder_name, viewable=False),
+                    "node_id": None,
+                }
+            )
 
 
 class ToolNotFoundError(Exception):
@@ -201,11 +205,11 @@ def _surfaces_by_tool(
         *_task_inline_surface_entries(org_id, tool_ids, tool_class),
         *_agent_inline_surface_entries(org_id, tool_ids, tool_class),
     ]
-    viewable_agent_ids = _viewable_ids(
-        entity_permissions, _AGENT, [entry.holder_id for _, _, entry in catalog]
+    viewable_agent_ids = entity_permissions._viewable_ids(
+        _AGENT, [entry.holder_id for _, _, entry in catalog]
     )
-    viewable_flow_ids = _viewable_ids(
-        entity_permissions, _FLOW, [entry.holder_id for _, entry in inline]
+    viewable_flow_ids = entity_permissions._viewable_ids(
+        _FLOW, [entry.holder_id for _, entry in inline]
     )
 
     shown: dict[int, dict[str, _EntriesShown]] = defaultdict(

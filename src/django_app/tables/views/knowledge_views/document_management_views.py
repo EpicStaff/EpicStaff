@@ -38,6 +38,7 @@ from tables.serializers.knowledge_serializers import (
     DocumentUploadSerializer,
     ImportFromStorageSerializer,
 )
+from tables.services.delete_services.base_delete_service import _ItemDeleteRule
 from tables.services.knowledge_services.document_management_service import (
     DocumentManagementService,
 )
@@ -279,12 +280,23 @@ class DocumentManagementViewSet(OrgScopedServiceViewSetMixin, viewsets.GenericVi
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        # Ids out of reach (missing, of another org, or of a collection the caller cannot
-        # View) are ignored; every collection touched needs Edit, all or nothing.
-        documents = _DocumentsByCollection(EntityPermissionResolver.for_request(request))
-        collections = documents.collections_of_viewable(serializer.validated_data["document_ids"])
-        documents.assert_can_on_collections(collections.values(), Permission.UPDATE)
-        document_ids = list(collections)
+        # A document follows its collection: ids out of reach (missing, of another org, or
+        # of a collection the caller cannot View) are ignored, and every collection touched
+        # needs Edit, all or nothing.
+        delete_rule = _ItemDeleteRule(
+            EntityPermissionResolver.for_request(request),
+            kind_for(_KNOWLEDGE_SOURCE),
+            root_path="source_collection",
+        )
+        documents = list(
+            delete_rule.viewable(
+                DocumentMetadata.objects.filter(
+                    document_id__in=serializer.validated_data["document_ids"]
+                )
+            ).only("document_id", "source_collection_id")
+        )
+        delete_rule.assert_may_delete(documents)
+        document_ids = [document.document_id for document in documents]
 
         try:
             # Use service to handle deletion

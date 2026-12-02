@@ -15,7 +15,7 @@ from agents.services.inline_surface_service import InlineSurfaceService
 from agents.services.node_surface_service import NodeSurfaceService
 from agents.validators.surface_validator import SurfaceValidator
 from django.db import transaction
-from rbac.access.entity_permissions.resolver import EntityPermissionResolver
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver, _shown_reference
 from rbac.access.resolver import resolve_request_permissions
 from rbac.authorship import AuthorStampingSerializerMixin, LastEditFieldsSerializerMixin
 from rbac.models.enums import Permission, ResourceType
@@ -49,7 +49,7 @@ from tables.serializers.utils.mixins import (
     NestedPythonCodeMixin,
     assert_node_ref_in_graph,
 )
-from tables.serializers.utils.reference_names import ReferenceNamesSerializerMixin, _name_only
+from tables.serializers.utils.reference_names import ReferenceNamesSerializerMixin
 from tables.serializers.utils.soft_delete_fields import ExcludeSoftDeleteFieldsMixin
 from tables.services.key_value_table_service import KeyValueTableService
 from tables.services.rag_assignment_service import SearchConfigService
@@ -839,7 +839,9 @@ class SubGraphNodeSerializer(
         else:
             # Only the name of a subflow the caller cannot view; the node's own `subgraph`
             # keeps its id.
-            data["subgraph_detail"] = _name_only(instance.subgraph.name)
+            data["subgraph_detail"] = _shown_reference(
+                instance.subgraph_id, instance.subgraph.name, viewable=False
+            )
         return data
 
     def _shows_subflow_details(self, instance) -> bool:

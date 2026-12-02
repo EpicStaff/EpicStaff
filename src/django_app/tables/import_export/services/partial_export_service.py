@@ -57,7 +57,8 @@ class GraphPartialExportService:
 
     Node and edge ids come from the caller, so they are resolved inside
     ``org_id`` only: an id owned by another organisation is reported exactly
-    like an id that does not exist.
+    like an id that does not exist. With ``_graph_id`` they are resolved inside
+    that flow only, the same way: a node or edge of another flow is not found.
 
     Errors are collected rather than raised — callers should check
     ``result.has_errors`` before using ``result.data``.
@@ -73,6 +74,7 @@ class GraphPartialExportService:
         org_id: int,
         edge_ids: list[int] | None = None,
         policy: ExportAccessPolicy,
+        _graph_id: int | None = None,
     ) -> PartialExportResult:
         result = PartialExportResult()
         exclusions = ExcludedEntityRecorder(policy, org_id)
@@ -90,7 +92,11 @@ class GraphPartialExportService:
 
             # Every exportable node carries its graph; strategies take no org,
             # so ownership is checked here, where the caller's ids enter.
-            if instance is None or instance.graph.org_id != org_id:
+            if (
+                instance is None
+                or instance.graph.org_id != org_id
+                or (_graph_id is not None and instance.graph_id != _graph_id)
+            ):
                 result.errors.append(
                     {
                         "node_id": ref.node_id,
@@ -122,7 +128,10 @@ class GraphPartialExportService:
 
         # Pass 3: include explicitly requested edges
         if edge_ids:
-            edges = list(Edge.objects.filter(id__in=edge_ids, graph__org_id=org_id))
+            edges = Edge.objects.filter(id__in=edge_ids, graph__org_id=org_id)
+            if _graph_id is not None:
+                edges = edges.filter(graph_id=_graph_id)
+            edges = list(edges)
             missing = set(edge_ids) - {e.id for e in edges}
             for eid in missing:
                 result.errors.append({"edge_id": eid, "error": f"Edge with id={eid} not found."})

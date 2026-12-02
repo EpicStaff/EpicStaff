@@ -15,6 +15,7 @@ from rbac.scoping.fields import (
 )
 from rbac.serializers.entity_permission_fields import EntityActionsAllowedSerializerMixin
 from rest_framework import serializers
+from rest_framework.exceptions import APIException
 from tables.exceptions import (
     BuiltInToolModificationError,
     PythonCodeToolConfigSerializerError,
@@ -164,7 +165,8 @@ class PythonCodeSerializer(ContentHashWritableMixin, serializers.ModelSerializer
             return []
         try:
             resolver = EntityPermissionResolver.for_request(request)
-        except Exception:
+        except APIException:
+            # No active organization or no membership in it: no secret to list.
             return []
         viewable = resolver.accessible(kind_for_model(Secret))
         return sorted(viewable.values_list("name", flat=True))

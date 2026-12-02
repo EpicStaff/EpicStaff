@@ -58,8 +58,8 @@ EXPORT_RESOURCE_MAP: dict[EntityType, ResourceType] = {
     EntityType.AGENT_DEFINITION: ResourceType.AGENTS,
     EntityType.PYTHON_CODE_TOOL: ResourceType.TOOLS,
     EntityType.MCP_TOOL: ResourceType.TOOLS,
-    # A subgraph reference is gated like any other dependency (uniform rule); the
-    # flow endpoints already require flows EXPORT, so the endpoints never deny it.
+    # A subflow is bundled only with Export on it, like any other dependency; one
+    # without is left out and named in the export's exclusions.
     EntityType.GRAPH: ResourceType.FLOWS,
     EntityType.SOURCE_COLLECTION: ResourceType.KNOWLEDGE_SOURCES,
 }

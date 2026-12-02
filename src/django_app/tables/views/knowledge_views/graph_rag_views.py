@@ -1,6 +1,6 @@
 from ai_models.models import EmbeddingConfig, LLMConfig
 from drf_spectacular.utils import OpenApiResponse, extend_schema
-from rbac.access.action_map import DEFAULT_ACTION_MAP
+from rbac.access.action_map import DEFAULT_ACTION_MAP, _gated_action
 from rbac.access.gates import HasOrgPermission
 from rbac.models.enums import Permission, ResourceType
 from rbac.scoping.mixins import OrgScopedServiceViewSetMixin
@@ -64,7 +64,7 @@ class GraphRagViewSet(OrgScopedServiceViewSetMixin, viewsets.GenericViewSet):
     org_filter_path = _GRAPH_RAG_ORG_PATH
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.KNOWLEDGE_SOURCES
-    # Also the action each request needs on the collection (`_on_collection`).
+    # Also the action each request needs on the collection (`_gated_action`).
     rbac_action_map = {
         **DEFAULT_ACTION_MAP,
         "destroy": Permission.UPDATE,
@@ -91,13 +91,9 @@ class GraphRagViewSet(OrgScopedServiceViewSetMixin, viewsets.GenericViewSet):
             return GraphRag.objects.none()
         return super().get_queryset()
 
-    def _on_collection(self) -> Permission:
-        """The action this request needs on the collection: the one the gate asked for."""
-        return self.rbac_action_map[self.action]
-
     def _assert_graph_rag_in_active_org(self, pk):
         self.get_in_active_org_or_404(
-            GraphRag, int(pk), _GRAPH_RAG_ORG_PATH, entity_action=self._on_collection()
+            GraphRag, int(pk), _GRAPH_RAG_ORG_PATH, entity_action=_gated_action(self)
         )
 
     def get_serializer_class(self):
@@ -135,7 +131,7 @@ class GraphRagViewSet(OrgScopedServiceViewSetMixin, viewsets.GenericViewSet):
 
         # The collection must live in the active org and be editable by the caller.
         self.get_in_active_org_or_404(
-            SourceCollection, collection_id, entity_action=self._on_collection()
+            SourceCollection, collection_id, entity_action=_gated_action(self)
         )
 
         serializer = self.get_serializer(data=request.data)
@@ -191,7 +187,7 @@ class GraphRagViewSet(OrgScopedServiceViewSetMixin, viewsets.GenericViewSet):
             raise InvalidFieldType("collection_id", collection_id) from e
 
         self.get_in_active_org_or_404(
-            SourceCollection, collection_id, entity_action=self._on_collection()
+            SourceCollection, collection_id, entity_action=_gated_action(self)
         )
 
         graph_rag = GraphRagService.get_or_none_graph_rag_by_collection(collection_id)

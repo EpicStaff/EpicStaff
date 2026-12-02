@@ -231,8 +231,9 @@ class SourceCollectionViewSet(
             org_id=self.get_active_org_id(),
             collection_id__in=body.validated_data["collection_ids"],
         )
-        collection_ids = list(delete_rule.viewable(owned).values_list("collection_id", flat=True))
-        delete_rule.assert_may_delete(collection_ids)
+        collections = list(delete_rule.viewable(owned).only("pk"))
+        delete_rule.assert_may_delete(collections)
+        collection_ids = [collection.pk for collection in collections]
 
         result = CollectionManagementService.bulk_delete_collections(
             collection_ids, deleted_by=request.user

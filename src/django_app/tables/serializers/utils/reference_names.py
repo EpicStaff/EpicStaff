@@ -17,11 +17,6 @@ from rest_framework.fields import SkipField, get_attribute
 from rest_framework.relations import ManyRelatedField
 
 
-def _name_only(name: str) -> dict:
-    """How a referenced item the caller cannot view is rendered in place of its details."""
-    return {"id": None, "name": name}
-
-
 class _Reference(NamedTuple):
     name: str
     viewable: bool

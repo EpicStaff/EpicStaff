@@ -153,6 +153,30 @@ class EntityPermissionResolver:
         rows = self.with_actions(kind, queryset, include_binned=include_binned)
         return rows.filter(self._holding(action))
 
+    def _viewable_ids(
+        self,
+        kind: EntityPermissionKind,
+        entity_ids: Iterable[int | None],
+        *,
+        include_binned: bool = False,
+    ) -> set[int]:
+        """Return the ids among `entity_ids` of the items the principal may View, in one query.
+
+        The one place that decides which related items a response shows with their id
+        (`_shown_reference`). None and ids out of reach are left out; no ids, no query.
+
+        Args:
+            include_binned: Judge items in the recycle bin too, as if they were restored.
+        """
+        wanted = {entity_id for entity_id in entity_ids if entity_id is not None}
+        if not wanted:
+            return set()
+        return set(
+            self.accessible(kind, include_binned=include_binned)
+            .filter(pk__in=wanted)
+            .values_list("pk", flat=True)
+        )
+
     def mask_of(self, kind: EntityPermissionKind, entity: Model) -> int:
         """Return the principal's actions on `entity`; 0 for an item out of reach.
 
@@ -343,3 +367,13 @@ class EntityPermissionResolver:
     def _holding(action: Permission) -> Exact:
         """The filter for rows whose `entity_permissions_mask` holds `action`."""
         return Exact(F(_MASK_ANNOTATION).bitand(int(action)), int(action))
+
+
+def _shown_reference(entity_id: int | None, name: str | None, *, viewable: bool) -> dict:
+    """Render a reference to a related item: its name always, its id only when viewable.
+
+    The one shape of a related item in a response (names of related items are always
+    shown); whether it is viewable comes from `EntityPermissionResolver._viewable_ids`
+    or from the item's own mask. A site adds its own keys next to these two.
+    """
+    return {"id": entity_id if viewable else None, "name": name}

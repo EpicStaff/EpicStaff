@@ -245,7 +245,7 @@ class _ItemBulkDeleteToRecycleBinMixin:
             # Deletability is ownership: a shared built-in row belongs to no organization.
             owned = kind.model.objects.filter(id__in=ids, org_id=self.get_active_org_id())
             items = list(delete_rule.viewable(owned))
-            delete_rule.assert_may_delete([item.pk for item in items])
+            delete_rule.assert_may_delete(items)
             for item in items:
                 move_to_recycle_bin(item, request.user)
 

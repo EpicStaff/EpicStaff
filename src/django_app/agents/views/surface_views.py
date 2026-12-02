@@ -147,9 +147,6 @@ class SurfaceViewSet(
     def combine(self, request):
         ctx = self.get_serializer_context()
         request_serializer = SurfaceCombineRequestSerializer(data=request.data, context=ctx)
-        # A surface of an agent the caller cannot view is refused like a missing id.
-        surface_ids = request_serializer.fields["surface_ids"].child_relation
-        surface_ids.queryset = surface_ids.queryset.filter(self._unowned_or_of_viewable_owner())
         request_serializer.is_valid(raise_exception=True)
 
         validated_ids = {s.pk for s in request_serializer.validated_data["surface_ids"]}

@@ -42,15 +42,7 @@ class NodeSurfaceService:
         """
         surfaces = NodeSurfaceService._surface_dicts(node)
         owner_ids = {surface.get("owner_agent") for surface in surfaces} - {None}
-        viewable_owner_ids = (
-            set(
-                _resolver.accessible(kind_for("agent"))
-                .filter(pk__in=owner_ids)
-                .values_list("pk", flat=True)
-            )
-            if owner_ids
-            else set()
-        )
+        viewable_owner_ids = _resolver._viewable_ids(kind_for("agent"), owner_ids)
         SurfaceCombineService.combine_python_tools(
             [
                 surface

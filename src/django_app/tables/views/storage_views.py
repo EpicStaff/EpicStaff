@@ -7,7 +7,7 @@ from django.http import HttpResponse
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rbac.access.asserts import assert_org_permission
 from rbac.access.entity_permissions.registry import kind_for
-from rbac.access.entity_permissions.resolver import EntityPermissionResolver
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver, _shown_reference
 from rbac.access.gates import HasOrgPermission
 from rbac.access.resolver import PermissionResolver
 from rbac.authorship import (
@@ -292,7 +292,7 @@ class StorageAPIView(OrgScopedResolverMixin, RoleAccessActionMixin, ViewSet):
             viewable=Exists(viewable.filter(pk=OuterRef("pk")))
         ).values_list("id", "name", "viewable")
         response["graphs"] = [
-            {"id": flow_id if is_viewable else None, "name": name}
+            _shown_reference(flow_id, name, viewable=is_viewable)
             for flow_id, name, is_viewable in rows
         ]
         return Response(response)
@@ -437,18 +437,15 @@ class StorageAPIView(OrgScopedResolverMixin, RoleAccessActionMixin, ViewSet):
 
         def _named_report(entries: list[dict], kind_code: str) -> dict:
             # Names are shown to everyone; an id only of an item the caller can view.
-            viewable_ids = set(
-                entity_permissions.accessible(kind_for(kind_code))
-                .filter(pk__in=[entry["id"] for entry in entries])
-                .values_list("pk", flat=True)
+            viewable_ids = entity_permissions._viewable_ids(
+                kind_for(kind_code), [entry["id"] for entry in entries]
             )
             return {
                 "used": bool(entries),
                 "items": [
-                    {
-                        "id": entry["id"] if entry["id"] in viewable_ids else None,
-                        "name": entry["name"],
-                    }
+                    _shown_reference(
+                        entry["id"], entry["name"], viewable=entry["id"] in viewable_ids
+                    )
                     for entry in entries
                 ],
             }

@@ -334,6 +334,38 @@ def test_version_restore_needs_edit_on_the_flow(support_client, flows):
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("route", ["destroy", "bulk-delete"])
+def test_deleting_a_version_needs_edit_on_its_flow(support_client, flows, route):
+    """A version follows its flow: hidden is not found, view-only is refused, Edit deletes."""
+
+    def delete(version_id):
+        if route == "destroy":
+            return support_client.delete(f"/api/graph-versions/{version_id}/")
+        return support_client.post(
+            "/api/graph-versions/bulk-delete/", {"ids": [version_id]}, format="json"
+        )
+
+    versions = {
+        name: GraphVersion.objects.create(graph=getattr(flows, name), name="v1", snapshot={})
+        for name in ("refund_bot", "order_status", "payroll")
+    }
+
+    view_only = delete(versions["order_status"].id)
+    hidden, missing = delete(versions["payroll"].id), delete(MISSING_ID)
+    with_edit = delete(versions["refund_bot"].id)
+
+    assert view_only.status_code == 403, view_only.content
+    assert view_only.json()["denied_entities"] == denied_update_of(flows.order_status)
+    assert without_id(hidden, versions["payroll"].id) == without_id(missing, MISSING_ID)
+    assert hidden.status_code == (404 if route == "destroy" else 207), hidden.content
+    assert with_edit.status_code in (200, 204), with_edit.content
+    assert set(GraphVersion.objects.values_list("graph__name", flat=True)) == {
+        "Order status",
+        "Payroll",
+    }
+
+
+@pytest.mark.django_db
 def test_a_flow_made_from_a_version_needs_export_on_its_flow(django_user_model, acme, flows):
     """It copies the version's flow, so View and Create on flows are not enough."""
     role = make_role(acme, "Copier", **{FLOWS: int(READ | Permission.CREATE)})

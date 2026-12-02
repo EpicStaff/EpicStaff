@@ -31,3 +31,14 @@ FLOW_CONTENT_ACTION_MAP = {
     "partial_update": Permission.UPDATE,
     "destroy": Permission.UPDATE,
 }
+
+
+def _gated_action(view) -> Permission | None:
+    """Return the action the view's current DRF action needs: per-view map > default map > None.
+
+    The one reading of a view's action map: the gate asks it of the resource type, and a
+    view asks it again for the item the request reaches.
+    """
+    action_map = getattr(view, "rbac_action_map", None) or DEFAULT_ACTION_MAP
+    action_name = getattr(view, "action", None)
+    return action_map.get(action_name) if action_name else None
