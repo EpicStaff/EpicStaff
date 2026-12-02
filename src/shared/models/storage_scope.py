@@ -6,14 +6,17 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class StorageAction(StrEnum):
-    """What a run's code may do to the files attached to it (outside its own folders).
+    """What a run's code may do to files outside its own folders.
 
-    Ticked per node as a `StorageGrant`. Whoever ticks an action must hold the FILES
-    permissions behind it: READ needs FILES:READ; WRITE needs both FILES:CREATE and
-    FILES:UPDATE, because storage cannot tell creating an object from overwriting one;
-    DELETE needs FILES:DELETE.
+    LIST enumerates what is in a folder; READ reads a file's content, WRITE creates or
+    overwrites a file, DELETE deletes one. A `StorageGrant` ticks READ, WRITE and DELETE
+    per node: whoever ticks an action must hold the FILES permissions behind it (READ
+    needs FILES:READ; WRITE needs both FILES:CREATE and FILES:UPDATE, because storage
+    cannot tell creating an object from overwriting one; DELETE needs FILES:DELETE).
+    A `StorageAccessEntry` may also hold LIST.
     """
 
+    LIST = "list"
     READ = "read"
     WRITE = "write"
     DELETE = "delete"
@@ -77,6 +80,27 @@ def storage_account_key(grant: StorageGrant, graph_id: int | None) -> str:
 # What File Extractor and Audio to Text nodes run with: they carry no grant of their own
 # and only read the flow's attached files.
 FILE_NODE_STORAGE_GRANT = StorageGrant(read=True)
+
+
+class StorageAccessEntry(BaseModel):
+    """What code may do to one file or folder outside its run's own folders.
+
+    Compiled from the file access lists of the machine running the code. A folder entry
+    covers everything inside it. A denied action is refused even where another entry
+    allows it, such as an entry for a folder the file lies in.
+    """
+
+    path: str
+    """The file or folder; a folder's path ends with "/".
+
+    Org-relative, as `StorageFile.path` holds it; the credential issuer places it under
+    the organization's prefix.
+    """
+
+    allowed_actions: frozenset[StorageAction]
+    denied_actions: frozenset[StorageAction]
+
+    model_config = ConfigDict(frozen=True)
 
 
 class StorageCredentials(BaseModel):

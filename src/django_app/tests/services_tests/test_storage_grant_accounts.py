@@ -389,4 +389,8 @@ def test_the_default_account_covers_only_the_files_of_the_code_without_a_grant(
     assert not any("reports" in resource for resource in default_files)
     assert any("reports" in resource for resource in granted_files)
     assert not any("tool-files" in resource for resource in granted_files)
-    assert accounts.default.shared_actions == list(StorageAction)
+    assert accounts.default.shared_actions == [
+        StorageAction.READ,
+        StorageAction.WRITE,
+        StorageAction.DELETE,
+    ]

@@ -22,6 +22,7 @@ from django.db.models import (
 )
 from django.db.models.functions import Coalesce, Length
 from django.db.models.lookups import GreaterThan
+from src.shared.models.storage_scope import StorageAction
 
 from rbac.access.entity_permissions._file_rules import (
     _BATCH_ROOT,
@@ -392,3 +393,36 @@ class StorageEntityPermissionKind(EntityPermissionKind):
         return queryset.annotate(
             **{_MASK_ANNOTATION: rules.mask_expression(default_mask=default_mask)}
         )
+
+
+_NO_PERMISSION = Permission(0)
+
+
+@dataclass(frozen=True)
+class _FileAccessFlag:
+    """One flag of a machine's file access row, in the three vocabularies of files.
+
+    Attributes:
+        field_name: The flag's column on a file access row (`BaseSurfaceStorageItem`).
+        storage_action: What the flag lets code do, as its storage credential grants it.
+        permission: The action whoever gives the flag must hold on the file or folder.
+        permission_on_folder: What giving it on a folder also needs: putting files into
+            a folder is Create on it.
+    """
+
+    field_name: str
+    storage_action: StorageAction
+    permission: Permission
+    permission_on_folder: Permission = _NO_PERMISSION
+
+
+# The one mapping between a machine's file access flags, storage actions and the file
+# actions of a role, in the order of the flags on a row. List and View both need View.
+_FILE_ACCESS_FLAGS: tuple[_FileAccessFlag, ...] = (
+    _FileAccessFlag("can_list", StorageAction.LIST, Permission.READ),
+    _FileAccessFlag("can_view", StorageAction.READ, Permission.READ),
+    _FileAccessFlag(
+        "can_edit", StorageAction.WRITE, Permission.UPDATE, permission_on_folder=Permission.CREATE
+    ),
+    _FileAccessFlag("can_delete", StorageAction.DELETE, Permission.DELETE),
+)

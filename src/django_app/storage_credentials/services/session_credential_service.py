@@ -30,8 +30,14 @@ from django.utils import timezone
 from loguru import logger
 from rbac.models import Organization
 from src.shared.models.sessions import SessionData
-from src.shared.models.storage_scope import StorageAction, StorageCredentials
+from src.shared.models.storage_scope import (
+    StorageAccessEntry,
+    StorageAction,
+    StorageCredentials,
+    StorageGrant,
+)
 from tables.models import PythonCodeResult, RealtimeAgentChat, Session
+from tables.services.machine_file_access.compiler import CompiledFileAccess
 from tables.services.storage_service import get_storage_backend
 from tables.services.storage_service.reconciler import StorageReconciler
 
@@ -49,6 +55,9 @@ from storage_credentials.services.storage_demand_collector import (
     collect_storage_demand,
     collect_storage_grant_demand,
 )
+
+# What code with no grant of its own may do to its paths: every action a grant can tick.
+_EVERY_GRANT_ACTION = StorageGrant(read=True, write=True, delete=True).actions
 
 
 @dataclass(frozen=True)
@@ -140,7 +149,7 @@ class SessionCredentialService:
         keys_by_request: dict[_AccountRequest, list[str]] = defaultdict(list)
         # Every action for ungranted tool code is an accepted risk. See `_visit_tools` in
         # storage_demand_collector.py.
-        default_request = _AccountRequest(frozenset(StorageAction), demand.ungranted_paths)
+        default_request = _AccountRequest(_EVERY_GRANT_ACTION, demand.ungranted_paths)
         if demand.has_ungranted:
             keys_by_request[default_request] = []
         for key, (grant, paths) in sorted(demand.accounts.items()):
@@ -217,7 +226,7 @@ class SessionCredentialService:
             fk_value=realtime_agent_chat,
             owner_label=f"realtime chat {realtime_agent_chat.id}",
             own_paths=[],
-            shared_actions=frozenset(StorageAction),
+            shared_actions=_EVERY_GRANT_ACTION,
         )
 
     def _mint_and_persist(
@@ -311,8 +320,16 @@ class SessionCredentialService:
                 )
             policy = build_temporary_policy(
                 bucket=settings.STORAGE_BUCKET_NAME,
-                shared_folders=set(shared_folders),
-                shared_actions=shared_actions,
+                access=CompiledFileAccess(
+                    entries=tuple(
+                        StorageAccessEntry(
+                            path=folder,
+                            allowed_actions=shared_actions,
+                            denied_actions=frozenset(),
+                        )
+                        for folder in sorted(shared_folders)
+                    )
+                ),
                 own_folders=set(scoped_folders.own),
             )
             planned.append(

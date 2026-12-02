@@ -14,7 +14,8 @@ action appears in its own Allow policy. Only (2) actually blocks it.
 import json
 
 import pytest
-from src.shared.models.storage_scope import StorageAction
+from src.shared.models.storage_scope import StorageAccessEntry, StorageAction
+from tables.services.machine_file_access.compiler import CompiledFileAccess
 
 from storage_credentials.exceptions import (
     CredentialScopeValidationError,
@@ -40,11 +41,13 @@ def _allow_actions(policy: dict) -> set[str]:
 
 
 def _policy(*, shared=(), actions=ALL_ACTIONS, own=()) -> dict:
+    """The policy giving `actions` on every path of `shared`."""
+    entries = tuple(
+        StorageAccessEntry(path=path, allowed_actions=frozenset(actions), denied_actions=frozenset())
+        for path in sorted(shared)
+    )
     return build_temporary_policy(
-        "bucket",
-        shared_folders=set(shared),
-        shared_actions=frozenset(actions),
-        own_folders=set(own),
+        "bucket", access=CompiledFileAccess(entries=entries), own_folders=set(own)
     )
 
 
@@ -199,7 +202,7 @@ def test_a_policy_over_the_backend_size_limit_is_refused_before_the_backend_is_c
         _policy(shared=many_files, own={"org_1/sessions/5/"})
 
     assert error.value.status_code == 400
-    assert "attach a folder" in str(error.value).lower()
+    assert str(error.value) == "Too many single files — grant their folder instead"
 
 
 def test_the_policy_size_limit_is_inclusive(settings):

@@ -70,7 +70,8 @@ class GrantActor:
 
     def held_actions(self) -> frozenset[StorageAction]:
         """The grant actions the actor may hand out."""
-        return frozenset(StorageAction) - self.missing(StorageAction)
+        grant_actions = frozenset(FILES_PERMISSIONS_BY_ACTION)
+        return grant_actions - self.missing(grant_actions)
 
     def missing_permissions(self, actions: Iterable[StorageAction]) -> list[Permission]:
         """The FILES permissions behind `actions` that the actor lacks, in naming order."""

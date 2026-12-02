@@ -15,7 +15,7 @@ from django.conf import settings
 from rbac.models import Organization
 from src.shared.models.graph_nodes import EndNodeData, GraphData, PythonNodeData
 from src.shared.models.sessions import SessionData
-from src.shared.models.storage_scope import StorageAction, StorageCredentials
+from src.shared.models.storage_scope import StorageAccessEntry, StorageAction, StorageCredentials
 from src.shared.models.tools import PythonCodeData
 from storage_credentials.exceptions import (
     CredentialScopeValidationError,
@@ -24,6 +24,7 @@ from storage_credentials.exceptions import (
 from storage_credentials.models import TemporaryStorageAccount
 from storage_credentials.services.session_credential_service import session_credential_service
 from tables.models import Graph, PythonCodeResult, RealtimeAgentChat, Session
+from tables.services.machine_file_access.compiler import CompiledFileAccess
 
 
 def _make_graph(python_node_list: list[PythonNodeData] | None = None) -> GraphData:
@@ -221,13 +222,23 @@ class TestIssueForSessionWithStorage(TestCase):
 
         session_credential_service.issue_for_session(session_data=session_data, session_orm=self.session, org=self.org)
 
+        every_grant_action = frozenset({StorageAction.READ, StorageAction.WRITE, StorageAction.DELETE})
         mock_build_policy.assert_called_once_with(
             bucket=settings.STORAGE_BUCKET_NAME,
-            shared_folders={
-                f"org_{self.org.id}/path_a/",
-                f"org_{self.org.id}/path_b/",
-            },
-            shared_actions=frozenset(StorageAction),
+            access=CompiledFileAccess(
+                entries=(
+                    StorageAccessEntry(
+                        path=f"org_{self.org.id}/path_a/",
+                        allowed_actions=every_grant_action,
+                        denied_actions=frozenset(),
+                    ),
+                    StorageAccessEntry(
+                        path=f"org_{self.org.id}/path_b/",
+                        allowed_actions=every_grant_action,
+                        denied_actions=frozenset(),
+                    ),
+                )
+            ),
             own_folders={f"org_{self.org.id}/sessions/{self.session.id}/"},
         )
 
