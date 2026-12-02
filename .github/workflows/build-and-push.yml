@@ -101,13 +101,20 @@ jobs:
       # came from, not from the ref being built: a branch or tag cut before
       # .github/requirements/ existed has no such file. A ref cut before
       # scripts/envtool.py existed (v1.1.x) has no env.yaml either; its
-      # src/.env.example is what its own compose was validated against.
+      # src/.env.example is what its own compose was validated against. A still
+      # older ref (v1.0.7) has no src/.env.example and commits src/.env itself,
+      # which is then used as it is.
       - name: Generate dev env from env.yaml
         env:
           WORKFLOW_SHA: ${{ github.workflow_sha }}
         run: |
           if [ ! -f scripts/envtool.py ]; then
-            cp src/.env.example src/.env
+            if [ -f src/.env.example ]; then
+              cp src/.env.example src/.env
+            elif [ ! -f src/.env ]; then
+              echo "::error::This ref has no scripts/envtool.py, no src/.env.example and no src/.env." >&2
+              exit 1
+            fi
             exit 0
           fi
           git fetch --quiet --depth=1 origin "$WORKFLOW_SHA"
