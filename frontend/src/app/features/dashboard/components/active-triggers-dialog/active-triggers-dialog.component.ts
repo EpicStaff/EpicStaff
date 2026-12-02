@@ -1,41 +1,71 @@
-import { DIALOG_DATA } from '@angular/cdk/dialog';
 import { formatDate } from '@angular/common';
-import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
-import { AppTableCellDirective, AppTableColumnDef, AppTableComponent, TableRow } from '@shared/components';
+import { ChangeDetectionStrategy, Component, computed, inject, linkedSignal, signal } from '@angular/core';
+import { rxResource } from '@angular/core/rxjs-interop';
+import {
+    AppTableCellDirective,
+    AppTableColumnDef,
+    AppTableComponent,
+    FetchErrorStateComponent,
+    PaginationControlsComponent,
+    TableRow,
+} from '@shared/components';
 import { getRelativeTime } from '@shared/utils';
 
 import { DASHBOARD_TRIGGER_TYPES } from '../../constants/dashboard-trigger-types';
-import { DashboardActiveTrigger, DashboardLiveSession } from '../../models/dashboard-report.model';
+import { DashboardActiveTriggersPage, DashboardTriggerType } from '../../models/dashboard-report.model';
+import { DashboardApiService } from '../../services/dashboard-api.service';
 import { DashboardDialogComponent } from '../dashboard-dialog/dashboard-dialog.component';
 
-export interface ActiveTriggersDialogData {
-    triggers: DashboardActiveTrigger[];
-    waitingSessions: DashboardLiveSession[];
-}
+const PAGE_SIZE = 20;
 
-const WAITING = 'waiting';
+const TYPE_FILTER_ITEMS = Object.entries(DASHBOARD_TRIGGER_TYPES).map(([value, type]) => ({
+    name: type.label,
+    value,
+}));
 
 @Component({
     selector: 'app-active-triggers-dialog',
-    imports: [AppTableComponent, AppTableCellDirective, DashboardDialogComponent],
+    imports: [
+        AppTableComponent,
+        AppTableCellDirective,
+        DashboardDialogComponent,
+        FetchErrorStateComponent,
+        PaginationControlsComponent,
+    ],
     templateUrl: './active-triggers-dialog.component.html',
     styleUrls: ['./active-triggers-dialog.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ActiveTriggersDialogComponent {
-    private readonly data = inject<ActiveTriggersDialogData>(DIALOG_DATA);
+    private readonly api = inject(DashboardApiService);
 
-    protected readonly rows: TableRow[] = [
-        ...this.data.waitingSessions.map((session) => ({
-            id: `session-${session.session_id}`,
-            type: WAITING,
-            icon: 'ti-hourglass',
-            label: `Session #${session.session_id}`,
-            flow: session.graph_name,
-            when: `Started ${getRelativeTime(session.created_at)}`,
-            status: 'Waiting for user',
-        })),
-        ...this.data.triggers.map((trigger) => {
+    protected readonly pageSize = PAGE_SIZE;
+    protected readonly page = signal(1);
+    private readonly triggerTypes = signal<DashboardTriggerType[]>([]);
+    private readonly graphIds = signal<number[]>([]);
+
+    protected readonly resource = rxResource({
+        params: () => ({
+            limit: PAGE_SIZE,
+            offset: (this.page() - 1) * PAGE_SIZE,
+            triggerTypes: this.triggerTypes(),
+            graphIds: this.graphIds(),
+        }),
+        stream: ({ params }) => this.api.getActiveTriggers(params),
+    });
+
+    protected readonly lastPage = linkedSignal<
+        DashboardActiveTriggersPage | undefined,
+        DashboardActiveTriggersPage | null
+    >({
+        source: () => (this.resource.hasValue() ? this.resource.value() : undefined),
+        computation: (page, previous) => page ?? previous?.value ?? null,
+    });
+
+    protected readonly count = computed(() => this.lastPage()?.count ?? null);
+
+    protected readonly rows = computed<TableRow[]>(() =>
+        (this.lastPage()?.results ?? []).map((trigger) => {
             const type = DASHBOARD_TRIGGER_TYPES[trigger.trigger_type];
             return {
                 id: `${trigger.trigger_type}-${trigger.node_id}`,
@@ -48,27 +78,38 @@ export class ActiveTriggersDialogComponent {
                     : getRelativeTime(trigger.last_event_at),
                 status: type.status,
             };
-        }),
-    ];
+        })
+    );
 
-    protected readonly columns: AppTableColumnDef[] = [
-        { key: 'type', label: 'Trigger', width: 'minmax(180px, 1fr)', filterItems: TYPE_FILTER_ITEMS },
-        { key: 'flow', label: 'Flow', width: 'minmax(220px, 2fr)', filterItems: toFilterItems(this.rows, 'flow') },
-        { key: 'when', label: 'Next run / last event', width: 'minmax(180px, 1fr)' },
+    protected readonly columns = computed<AppTableColumnDef[]>(() => [
         {
-            key: 'status',
-            label: 'Status',
-            width: 'minmax(160px, 1fr)',
-            filterItems: toFilterItems(this.rows, 'status'),
+            key: 'type',
+            label: 'Trigger',
+            width: 'minmax(180px, 1fr)',
+            filterItems: TYPE_FILTER_ITEMS,
+            filterServerSide: true,
         },
-    ];
-}
+        {
+            key: 'flow',
+            label: 'Flow',
+            width: 'minmax(220px, 2fr)',
+            filterItems: (this.lastPage()?.flows ?? []).map((flow) => ({
+                name: flow.graph_name,
+                value: flow.graph_id,
+            })),
+            filterSearchable: true,
+            filterServerSide: true,
+        },
+        { key: 'when', label: 'Next run / last event', width: 'minmax(180px, 1fr)' },
+        { key: 'status', label: 'Status', width: 'minmax(160px, 1fr)' },
+    ]);
 
-const TYPE_FILTER_ITEMS = [
-    ...Object.entries(DASHBOARD_TRIGGER_TYPES).map(([value, type]) => ({ name: type.label, value })),
-    { name: 'Waiting session', value: WAITING },
-];
-
-function toFilterItems(rows: TableRow[], key: string): { name: string; value: string }[] {
-    return [...new Set(rows.map((row) => String(row[key])))].sort().map((value) => ({ name: value, value }));
+    protected onFilterChange({ key, values }: { key: string; values: unknown[] }): void {
+        if (key === 'type') {
+            this.triggerTypes.set(values as DashboardTriggerType[]);
+        } else if (key === 'flow') {
+            this.graphIds.set(values.map(Number));
+        }
+        this.page.set(1);
+    }
 }

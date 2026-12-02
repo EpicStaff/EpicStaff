@@ -5,11 +5,11 @@
             aria-hidden="true"
         ></i>
         Active triggers
-        <span class="active-triggers-card__count">{{ triggers().length }}</span>
+        <span class="active-triggers-card__count">{{ total() }}</span>
     </span>
     <div class="active-triggers-card__head-right">
         <span class="active-triggers-card__summary">{{ summary() }}</span>
-        @if (total() > previewRows) {
+        @if (total() > previewTriggers().length) {
             <button
                 type="button"
                 class="active-triggers-card__view-all"

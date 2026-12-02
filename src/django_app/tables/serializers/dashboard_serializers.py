@@ -1,3 +1,4 @@
+from django.db.models import Count
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_field
 from rbac.models import OrganizationConfig
@@ -7,9 +8,13 @@ from tables.models import (
     DashboardKnowledgeUsage,
     DashboardLiveSession,
     DashboardReport,
+    DashboardTriggerType,
 )
 from tables.services.dashboard.schedule import next_build_at
 from tables.services.dashboard.stats import PERIOD_GROUPS, RUN_TYPE_FILTERS
+
+ACTIVE_TRIGGERS_PREVIEW = 7
+ACTIVE_TRIGGER_ORDER = ("trigger_type", "graph_name", "node_name", "id")
 
 TOTAL_FIELDS = (
     "agents",
@@ -70,6 +75,7 @@ class DashboardReportSerializer(serializers.ModelSerializer):
     next_build_at = serializers.SerializerMethodField()
     totals = serializers.SerializerMethodField()
     active_triggers = serializers.SerializerMethodField()
+    active_trigger_counts = serializers.SerializerMethodField()
     live_sessions = serializers.SerializerMethodField()
     knowledge_usage = serializers.SerializerMethodField()
 
@@ -80,6 +86,7 @@ class DashboardReportSerializer(serializers.ModelSerializer):
             "next_build_at",
             "totals",
             "active_triggers",
+            "active_trigger_counts",
             "live_sessions",
             "knowledge_usage",
         )
@@ -100,9 +107,23 @@ class DashboardReportSerializer(serializers.ModelSerializer):
 
     def get_active_triggers(self, report):
         rows = DashboardActiveTrigger.objects.filter(org_id=report.org_id).order_by(
-            "trigger_type", "graph_name", "node_name"
-        )
+            *ACTIVE_TRIGGER_ORDER
+        )[:ACTIVE_TRIGGERS_PREVIEW]
         return DashboardActiveTriggerSerializer(rows, many=True).data
+
+    @extend_schema_field(
+        {"type": "object", "additionalProperties": {"type": "integer"}, "example": {"schedule": 5}}
+    )
+    def get_active_trigger_counts(self, report):
+        counts = dict.fromkeys(DashboardTriggerType.values, 0)
+        rows = (
+            DashboardActiveTrigger.objects.filter(org_id=report.org_id)
+            .values("trigger_type")
+            .annotate(count=Count("id"))
+            .order_by()
+        )
+        counts.update({row["trigger_type"]: row["count"] for row in rows})
+        return counts
 
     def get_live_sessions(self, report):
         rows = DashboardLiveSession.objects.filter(org_id=report.org_id).order_by("created_at")
@@ -125,3 +146,10 @@ class DashboardStatsQuerySerializer(serializers.Serializer):
         if data["from"] > data["to"]:
             raise serializers.ValidationError({"from": "Must not be after 'to'."})
         return data
+
+
+class DashboardActiveTriggersQuerySerializer(serializers.Serializer):
+    trigger_type = serializers.ListField(
+        child=serializers.ChoiceField(choices=DashboardTriggerType.choices), required=False
+    )
+    graph_id = serializers.ListField(child=serializers.IntegerField(), required=False)

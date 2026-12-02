@@ -9,7 +9,11 @@ from ai_models.views.model_view_sets import (
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
-from tables.views.dashboard_views import DashboardReportView, DashboardStatsView
+from tables.views.dashboard_views import (
+    DashboardActiveTriggersView,
+    DashboardReportView,
+    DashboardStatsView,
+)
 from tables.views.execution_timeout_limits_views import ExecutionTimeoutLimitsAPIView
 from tables.views.flow_assistant_views import (
     FlowAssistantAuditView,
@@ -250,6 +254,11 @@ urlpatterns = [
         "dashboard/stats/",
         DashboardStatsView.as_view({"get": "list"}),
         name="dashboard-stats",
+    ),
+    path(
+        "dashboard/active-triggers/",
+        DashboardActiveTriggersView.as_view({"get": "list"}),
+        name="dashboard-active-triggers",
     ),
     path("default-models/", DefaultModelsAPIView.as_view(), name="default_models"),
     path(

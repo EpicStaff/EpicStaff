@@ -59,6 +59,20 @@ export interface DashboardReport {
     next_build_at: string | null;
     totals: DashboardTotals;
     active_triggers: DashboardActiveTrigger[];
+    active_trigger_counts: Record<DashboardTriggerType, number>;
     live_sessions: DashboardLiveSession[];
     knowledge_usage: DashboardKnowledgeUsage[];
+}
+
+export interface DashboardActiveTriggersQuery {
+    limit: number;
+    offset: number;
+    triggerTypes: DashboardTriggerType[];
+    graphIds: number[];
+}
+
+export interface DashboardActiveTriggersPage {
+    count: number;
+    results: DashboardActiveTrigger[];
+    flows: { graph_id: number; graph_name: string }[];
 }

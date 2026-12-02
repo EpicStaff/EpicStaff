@@ -19,7 +19,7 @@ import { DashboardReportService } from '../../services/dashboard-report.service'
 import { DashboardStatsService } from '../../services/dashboard-stats.service';
 import { toOverviewCsv } from '../../utils/dashboard-overview-csv.util';
 import { toRange } from '../../utils/dashboard-range.util';
-import { sumStats } from '../../utils/dashboard-stats.util';
+import { sumStats, sumTriggerCounts } from '../../utils/dashboard-stats.util';
 
 @Component({
     selector: 'app-dashboard-overview-tab',
@@ -47,6 +47,11 @@ export class DashboardOverviewTabComponent {
     protected readonly waitingSessions = computed(() =>
         (this.report()?.live_sessions ?? []).filter((session) => session.status === GraphSessionStatus.WAITING_FOR_USER)
     );
+
+    protected readonly activeTriggersTotal = computed(() => {
+        const report = this.report();
+        return report ? sumTriggerCounts(report.active_trigger_counts) : 0;
+    });
 
     protected readonly liveNow = computed(
         () =>

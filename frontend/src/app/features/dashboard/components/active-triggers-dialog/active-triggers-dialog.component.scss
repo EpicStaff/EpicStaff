@@ -17,3 +17,10 @@
 .triggers-dialog__muted {
     color: var(--color-text-secondary);
 }
+
+.triggers-dialog__pagination {
+    display: flex;
+    justify-content: center;
+    flex-shrink: 0;
+    padding-top: 1rem;
+}

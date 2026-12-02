@@ -6,8 +6,11 @@ from rbac.scoping.mixins import OrgScopedResolverMixin
 from rest_framework import status, viewsets
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from tables.models import DashboardReport
+from tables.models import DashboardActiveTrigger, DashboardReport
 from tables.serializers.dashboard_serializers import (
+    ACTIVE_TRIGGER_ORDER,
+    DashboardActiveTriggerSerializer,
+    DashboardActiveTriggersQuerySerializer,
     DashboardReportSerializer,
     DashboardStatsQuerySerializer,
 )
@@ -17,7 +20,12 @@ from tables.services.dashboard.stats import (
     source_stats,
     trigger_stats,
 )
-from tables.swagger_schemas.dashboard_schemas import DASHBOARD_REPORT_GET, DASHBOARD_STATS_GET
+from tables.swagger_schemas.dashboard_schemas import (
+    DASHBOARD_ACTIVE_TRIGGERS_GET,
+    DASHBOARD_REPORT_GET,
+    DASHBOARD_STATS_GET,
+)
+from utils.pagination import DefaultLimitOffsetPagination
 
 
 class DashboardViewSet(OrgScopedResolverMixin, viewsets.ViewSet):
@@ -52,3 +60,28 @@ class DashboardStatsView(DashboardViewSet):
                 "sources": source_stats(*scope, run_type),
             }
         )
+
+
+class DashboardActiveTriggersView(DashboardViewSet):
+    pagination_class = DefaultLimitOffsetPagination
+
+    @extend_schema(**DASHBOARD_ACTIVE_TRIGGERS_GET)
+    def list(self, request):
+        query = DashboardActiveTriggersQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        filters = query.validated_data
+        triggers = DashboardActiveTrigger.objects.filter(org_id=self.get_active_org_id())
+        flows = list(
+            triggers.values("graph_id", "graph_name").distinct().order_by("graph_name", "graph_id")
+        )
+        if filters.get("trigger_type"):
+            triggers = triggers.filter(trigger_type__in=filters["trigger_type"])
+        if filters.get("graph_id"):
+            triggers = triggers.filter(graph_id__in=filters["graph_id"])
+        paginator = self.pagination_class()
+        page = paginator.paginate_queryset(triggers.order_by(*ACTIVE_TRIGGER_ORDER), request, self)
+        response = paginator.get_paginated_response(
+            DashboardActiveTriggerSerializer(page, many=True).data
+        )
+        response.data["flows"] = flows
+        return response

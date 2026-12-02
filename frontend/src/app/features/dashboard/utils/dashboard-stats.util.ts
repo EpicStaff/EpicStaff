@@ -1,3 +1,4 @@
+import { DashboardTriggerType } from '../models/dashboard-report.model';
 import { DashboardStats } from '../models/dashboard-stats.model';
 
 export interface DashboardStatsTotals {
@@ -15,4 +16,8 @@ export function sumStats({ periods }: DashboardStats): DashboardStatsTotals {
         }),
         { sessions: 0, errors: 0, tokens: 0 }
     );
+}
+
+export function sumTriggerCounts(counts: Record<DashboardTriggerType, number>): number {
+    return Object.values(counts).reduce((total, count) => total + count, 0);
 }

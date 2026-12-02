@@ -7,7 +7,7 @@ import { DashboardReport } from '../models/dashboard-report.model';
 import { DashboardStats } from '../models/dashboard-stats.model';
 import { sessionsByStatusSection, toUtcDateTime } from './dashboard-csv.util';
 import { DashboardRange, toIsoDate } from './dashboard-range.util';
-import { sumStats } from './dashboard-stats.util';
+import { sumStats, sumTriggerCounts } from './dashboard-stats.util';
 
 export interface DashboardOverviewCsvData {
     report: DashboardReport;
@@ -35,7 +35,7 @@ export function toOverviewCsv({
             ['Failed sessions', totals?.errors],
             ['Error rate %', totals && (totals.sessions ? ((totals.errors / totals.sessions) * 100).toFixed(1) : 0)],
             ['Tokens', totals?.tokens],
-            ['Active triggers', report.active_triggers.length],
+            ['Active triggers', sumTriggerCounts(report.active_trigger_counts)],
             ['Sessions waiting for user', waiting.length],
             ['Report built at', toUtcDateTime(report.built_at)],
         ],

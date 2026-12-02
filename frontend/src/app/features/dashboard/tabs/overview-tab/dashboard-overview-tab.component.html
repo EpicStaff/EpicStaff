@@ -34,7 +34,7 @@
         <app-kpi-card
             icon="ti-bolt"
             label="Active triggers"
-            [value]="report.active_triggers.length"
+            [value]="activeTriggersTotal()"
         >
             {{ waitingSessions().length }} {{ waitingSessions().length === 1 ? 'session' : 'sessions' }} waiting for
             user
@@ -65,6 +65,7 @@
         }
         <app-active-triggers-card
             [triggers]="report.active_triggers"
+            [counts]="report.active_trigger_counts"
             [waitingSessions]="waitingSessions()"
         />
     </div>

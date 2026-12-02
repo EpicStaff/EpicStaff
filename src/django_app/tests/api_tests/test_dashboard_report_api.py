@@ -6,7 +6,7 @@ from django.urls import reverse
 from django.utils.dateparse import parse_datetime
 from rbac.models import OrganizationConfig
 from rest_framework import status
-from tables.models import DashboardReport, Graph
+from tables.models import DashboardActiveTrigger, DashboardReport, Graph
 from tables.services.dashboard.report import build_report
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -75,3 +75,25 @@ def test_api_key_of_org_admin_gets_report(api_client, issue_api_key, admin_acme,
     response = _get(api_client, acme)
 
     assert response.status_code == status.HTTP_200_OK
+
+
+def test_report_keeps_first_active_triggers_and_counts_all(client_as, admin_acme, acme):
+    build_report(acme.id)
+    DashboardActiveTrigger.objects.bulk_create(
+        DashboardActiveTrigger(
+            org=acme,
+            trigger_type=trigger_type,
+            node_id=index,
+            node_name=f"Node {index}",
+            graph_id=1,
+            graph_name="Flow",
+        )
+        for index, trigger_type in enumerate(["webhook"] * 6 + ["schedule"] * 3)
+    )
+
+    response = _get(client_as(admin_acme), acme)
+
+    triggers = response.data["active_triggers"]
+    assert len(triggers) == 7
+    assert [row["trigger_type"] for row in triggers[:3]] == ["schedule"] * 3
+    assert response.data["active_trigger_counts"] == {"schedule": 3, "webhook": 6, "telegram": 0}

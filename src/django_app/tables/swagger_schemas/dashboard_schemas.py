@@ -2,6 +2,7 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiExample, OpenApiResponse
 
 from tables.serializers.dashboard_serializers import (
+    DashboardActiveTriggersQuerySerializer,
     DashboardReportSerializer,
     DashboardStatsQuerySerializer,
 )
@@ -11,7 +12,9 @@ DASHBOARD_REPORT_GET = {
     "summary": "Get the dashboard summary",
     "description": (
         "Returns the prepared dashboard summary of the active organization: resource "
-        "totals, active triggers, live sessions and knowledge indexing usage."
+        "totals, the first 7 active triggers and their count by type, live sessions and "
+        "knowledge indexing usage. All active triggers come page by page from "
+        "/dashboard/active-triggers/."
     ),
     "responses": {
         200: DashboardReportSerializer,
@@ -114,5 +117,49 @@ DASHBOARD_STATS_GET = {
         ),
         401: UNAUTHORIZED_401_RESPONSE,
         403: DASHBOARD_REPORT_GET["responses"][403],
+    },
+}
+
+DASHBOARD_ACTIVE_TRIGGERS_GET = {
+    "summary": "List active triggers of the dashboard page by page",
+    "description": (
+        "Active triggers from the last prepared summary of the active organization, sorted "
+        "by type, flow and node name. Repeat 'trigger_type' or 'graph_id' to filter by "
+        "several values. 'flows' lists every flow that has an active trigger, so a flow "
+        "filter can offer all of them."
+    ),
+    "parameters": [DashboardActiveTriggersQuerySerializer],
+    "responses": {
+        200: OpenApiResponse(
+            response=OpenApiTypes.OBJECT,
+            examples=[
+                OpenApiExample(
+                    "First page",
+                    value={
+                        "count": 1,
+                        "next": None,
+                        "previous": None,
+                        "results": [
+                            {
+                                "trigger_type": "schedule",
+                                "node_id": 12,
+                                "node_name": "Every morning",
+                                "graph_id": 48,
+                                "graph_name": "Weekly report digest",
+                                "next_run_at": "2026-12-03T06:00:00Z",
+                                "last_event_at": None,
+                            }
+                        ],
+                        "flows": [{"graph_id": 48, "graph_name": "Weekly report digest"}],
+                    },
+                    response_only=True,
+                ),
+            ],
+        ),
+        401: UNAUTHORIZED_401_RESPONSE,
+        403: OpenApiResponse(
+            response=OpenApiTypes.OBJECT,
+            description="The caller has no View Dashboard permission in the active organization.",
+        ),
     },
 }
