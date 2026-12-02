@@ -2,6 +2,8 @@
     title="Duration per flow"
     description="Runs, success rate and average duration of each flow in the selected period."
     [count]="count()"
+    [pageSize]="pageSize"
+    [(page)]="page"
 >
     @if (resource.error()) {
         <app-fetch-error-state
@@ -46,15 +48,5 @@
                 />
             </ng-template>
         </app-table>
-        @if ((count() ?? 0) > pageSize) {
-            <div class="flow-duration-dialog__pagination">
-                <app-pagination-controls
-                    [pageSize]="pageSize"
-                    [totalCount]="count() ?? 0"
-                    [currentPage]="page()"
-                    (pageChange)="page.set($event)"
-                />
-            </div>
-        }
     }
 </app-dashboard-dialog>

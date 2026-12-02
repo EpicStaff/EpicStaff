@@ -66,3 +66,10 @@
     min-height: 0;
     padding: 1.5rem 40px;
 }
+
+.dashboard-dialog__pagination {
+    display: flex;
+    justify-content: center;
+    flex-shrink: 0;
+    padding-top: 1rem;
+}

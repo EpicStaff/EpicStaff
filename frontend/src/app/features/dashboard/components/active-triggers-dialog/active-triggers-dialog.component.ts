@@ -6,7 +6,6 @@ import {
     AppTableColumnDef,
     AppTableComponent,
     FetchErrorStateComponent,
-    PaginationControlsComponent,
     TableRow,
 } from '@shared/components';
 import { getRelativeTime } from '@shared/utils';
@@ -25,13 +24,7 @@ const TYPE_FILTER_ITEMS = Object.entries(DASHBOARD_TRIGGER_TYPES).map(([value, t
 
 @Component({
     selector: 'app-active-triggers-dialog',
-    imports: [
-        AppTableComponent,
-        AppTableCellDirective,
-        DashboardDialogComponent,
-        FetchErrorStateComponent,
-        PaginationControlsComponent,
-    ],
+    imports: [AppTableComponent, AppTableCellDirective, DashboardDialogComponent, FetchErrorStateComponent],
     templateUrl: './active-triggers-dialog.component.html',
     styleUrls: ['./active-triggers-dialog.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,

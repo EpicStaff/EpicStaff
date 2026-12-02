@@ -6,7 +6,6 @@ import {
     AppTableColumnDef,
     AppTableComponent,
     FetchErrorStateComponent,
-    PaginationControlsComponent,
     TableRow,
 } from '@shared/components';
 
@@ -34,7 +33,6 @@ const PAGE_SIZE = 20;
         DashboardDialogComponent,
         FetchErrorStateComponent,
         FlowDurationBarComponent,
-        PaginationControlsComponent,
     ],
     templateUrl: './flow-duration-dialog.component.html',
     styleUrls: ['./flow-duration-dialog.component.scss'],

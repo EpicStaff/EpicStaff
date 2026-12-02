@@ -34,5 +34,15 @@
 
     <div class="dashboard-dialog__body">
         <ng-content />
+        @if (pageSize() && (count() ?? 0) > pageSize()!) {
+            <div class="dashboard-dialog__pagination">
+                <app-pagination-controls
+                    [pageSize]="pageSize()!"
+                    [totalCount]="count()!"
+                    [currentPage]="page()"
+                    (pageChange)="page.set($event)"
+                />
+            </div>
+        }
     </div>
 </div>
