@@ -4,9 +4,12 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { FormsModule } from '@angular/forms';
 import { By } from '@angular/platform-browser';
 import { JsonEditorComponent } from '@shared/components';
+import { ChatSendKey } from '@shared/models';
 import { MonacoEditorModule } from 'ngx-monaco-editor-v2';
 import { of, Subject, throwError } from 'rxjs';
 
+import { PLATFORM_IS_MAC } from '../../../../core/services/platform-is-mac.token';
+import { ProfileService } from '../../../../services/auth/profile.service';
 import { ToastService } from '../../../../services/notifications';
 import { ChatConversation, ChatOperatorMessage, ChatSendResult } from '../../models/chat.model';
 import { ChatApiService } from '../../services/chat-api.service';
@@ -56,6 +59,11 @@ describe('ChatThreadComposerComponent', () => {
     const readyEpoch = signal(0);
     const chatApi = { sendAsVisitor: vi.fn(), reply: vi.fn() };
     const conversationActions = { refresh: vi.fn() };
+    // The signed-in user; `chat_send_key` is the one preference the composer reads.
+    const currentUser = signal<{ id: number; preferences: { general: { chat_send_key?: ChatSendKey } } }>({
+        id: 3,
+        preferences: { general: {} },
+    });
 
     const host = (): HTMLElement => fixture.nativeElement;
     const input = (): HTMLTextAreaElement => host().querySelector('textarea') as HTMLTextAreaElement;
@@ -97,15 +105,29 @@ describe('ChatThreadComposerComponent', () => {
     }
 
     function pressEnter(): void {
-        host()
-            .querySelector('textarea')
-            ?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+        press({ key: 'Enter' });
+    }
+
+    /** A keydown in the message field; returns whether the composer kept the field from handling it. */
+    function press(init: KeyboardEventInit): boolean {
+        const event = new KeyboardEvent('keydown', { ...init, cancelable: true });
+        input().dispatchEvent(event);
+        fixture.detectChanges();
+        return event.defaultPrevented;
+    }
+
+    const shortcutHint = (): string =>
+        host().querySelector('.composer__shortcut')?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+
+    function useSendKey(sendKey: ChatSendKey): void {
+        currentUser.set({ id: 3, preferences: { general: { chat_send_key: sendKey } } });
         fixture.detectChanges();
     }
 
     beforeEach(() => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
         vi.clearAllMocks();
+        currentUser.set({ id: 3, preferences: { general: {} } });
         TestBed.configureTestingModule({
             imports: [ChatThreadComposerComponent],
             providers: [
@@ -113,6 +135,8 @@ describe('ChatThreadComposerComponent', () => {
                 { provide: ChatInboxStreamService, useValue: { readyEpoch } },
                 { provide: ToastService, useValue: { error: vi.fn() } },
                 { provide: ChatConversationActionsService, useValue: conversationActions },
+                { provide: ProfileService, useValue: { currentUserSignal: currentUser } },
+                { provide: PLATFORM_IS_MAC, useValue: false },
             ],
         });
         // Monaco does not run in jsdom: as in the editor's own spec, its host renders as an unknown element.
@@ -138,6 +162,58 @@ describe('ChatThreadComposerComponent', () => {
         pressEnter();
         expect(chatApi.sendAsVisitor).toHaveBeenCalledWith('c-1', 'vt-1', 'hello', {});
         expect(chatApi.reply).not.toHaveBeenCalled();
+    });
+
+    describe('send key', () => {
+        beforeEach(() => chatApi.sendAsVisitor.mockReturnValue(of({ message_id: 'm-1', state: 'processing' })));
+
+        it('Enter sends by default, and Shift+Enter is left to add a line', () => {
+            setInputs({ conversation: row(), visitorToken: 'vt-1' });
+            type('hello');
+
+            expect(press({ key: 'Enter', shiftKey: true })).toBe(false);
+            expect(chatApi.sendAsVisitor).not.toHaveBeenCalled();
+
+            expect(press({ key: 'Enter' })).toBe(true);
+            expect(chatApi.sendAsVisitor).toHaveBeenCalledWith('c-1', 'vt-1', 'hello', {});
+        });
+
+        it('Ctrl+Enter sends with Enter as the send key too', () => {
+            setInputs({ conversation: row(), visitorToken: 'vt-1' });
+            type('hello');
+
+            expect(press({ key: 'Enter', ctrlKey: true })).toBe(true);
+            expect(chatApi.sendAsVisitor).toHaveBeenCalledWith('c-1', 'vt-1', 'hello', {});
+        });
+
+        it('Ctrl+Enter sends and Enter adds a line when chat_send_key is ctrl_enter', () => {
+            setInputs({ conversation: row(), visitorToken: 'vt-1' });
+            useSendKey('ctrl_enter');
+            type('hello');
+
+            expect(press({ key: 'Enter' })).toBe(false);
+            expect(chatApi.sendAsVisitor).not.toHaveBeenCalled();
+
+            expect(press({ key: 'Enter', ctrlKey: true })).toBe(true);
+            expect(chatApi.sendAsVisitor).toHaveBeenCalledWith('c-1', 'vt-1', 'hello', {});
+        });
+
+        it('does not send on the Enter that confirms an IME composition', () => {
+            setInputs({ conversation: row(), visitorToken: 'vt-1' });
+            type('こんにちは');
+
+            press({ key: 'Enter', isComposing: true });
+
+            expect(chatApi.sendAsVisitor).not.toHaveBeenCalled();
+        });
+
+        it('the composer hint shows the keys in effect', () => {
+            setInputs({ conversation: row(), visitorToken: 'vt-1' });
+            expect(shortcutHint()).toBe('Shift + Enter — new line');
+
+            useSendKey('ctrl_enter');
+            expect(shortcutHint()).toBe('Ctrl + Enter — send');
+        });
     });
 
     it('sends as the operator on the operator path once claimed, and offers Take over in place of the field before that', () => {
