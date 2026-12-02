@@ -92,6 +92,7 @@ describe('forbiddenInterceptor', () => {
         'flow_with_trigger_nodes_requires_use_permission',
         'code_with_secrets_requires_secrets_use_permission',
         'agent_with_owned_surfaces_requires_surfaces_create_permission',
+        'built_in_tool_copy_requires_venv_create_permission',
     ])('passes a %s 403 to the caller with no toast, reload or navigation', async (code) => {
         const errors = send('/api/flows/1/');
 

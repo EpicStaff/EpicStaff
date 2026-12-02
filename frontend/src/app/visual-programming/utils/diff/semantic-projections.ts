@@ -481,7 +481,16 @@ function inlineSurface(surface: InlineSurface | null | undefined): Projection | 
     if (!surface) return null;
     return {
         instructions: storedText(surface.instructions ?? ''),
-        python_tools: sortByCanonicalJson(surface.python_tools),
+        // A version stores connections without their ids, so the ids are not compared.
+        python_tools: sortByCanonicalJson(
+            surface.python_tools.map((connection) => ({
+                python_tool: connection.python_tool,
+                mode: connection.mode,
+                name: connection.name ?? '',
+                description: connection.description ?? '',
+                settings: connection.settings ?? {},
+            }))
+        ),
         mcp_tools: sortByCanonicalJson(surface.mcp_tools),
     };
 }
