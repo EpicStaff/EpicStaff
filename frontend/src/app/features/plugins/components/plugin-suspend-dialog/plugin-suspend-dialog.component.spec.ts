@@ -31,7 +31,7 @@ const SUSPENDED: PluginGrant = {
     purge_after: '2026-11-20T09:00:00Z',
 };
 const ORGANIZATION_FLOWS = 'Flows of this organization that will stop';
-const DEFAULT_MODELS = "Default-model settings that use Weather's configs";
+const DEFAULT_MODELS = "Default-model settings that use Weather's model configurations";
 const BASE_HINT = 'New agents and features outside runs, such as the flow assistant, keep using these settings.';
 const REPOINT_HINT = 'Repoint them in Settings → AI Models.';
 const SETTINGS_ON_THE_PAGE: PluginDefaultModelSetting[] = ['agent_llm_config', 'agent_fcm_llm_config'];
@@ -191,7 +191,7 @@ describe('PluginSuspendDialogComponent', () => {
             'Triggers that will be refused',
             'Realtime agents that will be refused',
             'Voice channels that will be refused',
-            "Default-model settings that use Weather's configs",
+            "Default-model settings that use Weather's model configurations",
         ]);
         expect(items('What Weather owns in Acme')).toEqual([
             'Files | 1',

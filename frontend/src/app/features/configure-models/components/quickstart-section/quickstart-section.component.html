@@ -31,18 +31,18 @@
                     [attr.data-tour]="tourAnchors.quickstartApiKey"
                 >
                     <div class="quickstart-section__label">
-                        <span>API Key</span>
+                        <span>Provider key</span>
                         <app-help-tooltip
                             class="quickstart-section__tooltip-icon"
-                            text="Your secret API key from the provider's dashboard. Keep it private."
+                            text="The API key from your AI provider's dashboard. Keep it private."
                             position="right"
                         />
                     </div>
                     <app-custom-input
-                        ariaLabel="API Key"
+                        ariaLabel="Provider key"
                         formControlName="apiKey"
                         type="secret"
-                        placeholder="Enter API key"
+                        placeholder="Enter provider key"
                     />
                 </div>
 
@@ -69,7 +69,7 @@
         </div>
 
         <div class="quickstart-section__card">
-            <div class="quickstart-section__card-title">How to find your provider's API key</div>
+            <div class="quickstart-section__card-title">How to find your provider key</div>
             <ol class="quickstart-section__steps">
                 <li>
                     Go to the official website of your provider
@@ -114,8 +114,8 @@
                     </span>
                     API Keys.
                 </li>
-                <li>Create or find a key.</li>
-                <li>Copy the key and paste it here.</li>
+                <li>Create or find an API key.</li>
+                <li>Copy the API key and paste it here.</li>
             </ol>
         </div>
 

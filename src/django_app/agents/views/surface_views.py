@@ -13,7 +13,9 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from tables.services.recycle_bin.sources import RecycleBinSource
+from tables.services.secrets.secret_use_checks import check_surface_write
 from tables.views.recycle_bin_mixins import RECYCLE_BIN_ACTION_MAP, RecycleBinActionsMixin
+from tables.views.secret_use import SecretUseCheckedViewSetMixin
 from user_audit.read_only import reads_only
 
 from agents.models.surface_models import Surface
@@ -30,6 +32,7 @@ from agents.services.surface_usage_service import SurfaceUsageService
 
 class SurfaceViewSet(
     _OptionalOwnerEntityPermissionMixin,
+    SecretUseCheckedViewSetMixin,
     OrgScopedViewSetMixin,
     RecycleBinActionsMixin,
     viewsets.ModelViewSet,
@@ -53,6 +56,7 @@ class SurfaceViewSet(
         "usage": Permission.READ,
     }
     recycle_bin_resource_key = RecycleBinSource.SURFACE
+    secret_use_check = check_surface_write
     http_method_names = ["get", "post", "patch", "delete", "head", "options"]
     owner_kind = "agent"
     owner_path = "owner_agent"
@@ -119,6 +123,7 @@ class SurfaceViewSet(
             instance, data=request.data, partial=True, context=ctx
         )
         write_serializer.is_valid(raise_exception=True)
+        self.run_secret_use_check(instance, write_serializer.validated_data)
         instance = write_serializer.save()
         instance.refresh_from_db()
 

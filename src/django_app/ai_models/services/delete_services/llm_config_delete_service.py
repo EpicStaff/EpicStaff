@@ -62,7 +62,7 @@ class LLMConfigDeleteService(BaseDeleteService):
 
     @staticmethod
     def _collect_flows(bucket: BucketCollector, ids: list[int], org_id: int) -> None:
-        """The containing Flow, reached through three sources.
+        """The containing Flow, reached through four sources.
 
         The sample names the Flow, not the node, prompt or assistant row -- the
         Flow is the unit a caller recognises and holds permissions on.
@@ -72,6 +72,13 @@ class LLMConfigDeleteService(BaseDeleteService):
                 graph__org_id=org_id, default_llm_config_id__in=ids
             )
             .values_list("default_llm_config_id", "graph_id", "graph__name")
+            .distinct(),
+        )
+        bucket.add_rows(
+            ClassificationDecisionTableNode.objects.filter(
+                graph__org_id=org_id, fallback_llm_config_id__in=ids
+            )
+            .values_list("fallback_llm_config_id", "graph_id", "graph__name")
             .distinct(),
         )
         bucket.add_rows(

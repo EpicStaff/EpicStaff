@@ -45,7 +45,7 @@
                 } @else {
                     <!-- A new membership's dialog opens with the focus here, its first field. -->
                     <app-select
-                        cdkFocusInitial
+                        [autofocus]="true"
                         variant="boxed"
                         [allowCustomValue]="true"
                         [items]="userSelectItems()"

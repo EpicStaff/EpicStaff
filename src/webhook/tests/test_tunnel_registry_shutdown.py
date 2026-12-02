@@ -1,5 +1,6 @@
 import asyncio
 import threading
+import uuid
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -8,8 +9,13 @@ from app import main as main_module
 from app.core.settings import settings
 from app.main import lifespan
 from app.services.tunnel_registry import TunnelRegistry, UnregisteredWebhookPathError
-from src.shared.models import LocalhostConfigData, NgrokConfigData
+from src.shared.models import DirectConfigData, NgrokConfigData
 from transport_secrets import sealing_cryptographer, seal
+
+
+def _public_id(path: str) -> str:
+    """A distinct public id per webhook path, as every trigger has its own."""
+    return uuid.uuid5(uuid.NAMESPACE_URL, path).hex
 
 
 class _FakeTunnel:
@@ -57,7 +63,7 @@ class _ConnectBlockedUntilKilled:
 
 
 async def _register_fake(registry, tunnel, name):
-    config = LocalhostConfigData(name=name, org_id=1)
+    config = DirectConfigData(name=name, org_id=1, public_id=_public_id(name))
     with patch("app.services.tunnel_registry.get_provider", return_value=tunnel):
         await registry.register(config)
     return config
@@ -76,7 +82,7 @@ async def _published_tunnel_urls(redis_service) -> dict[str, str]:
 
 async def _is_registered(registry, path) -> bool:
     try:
-        await registry.resolve_by_path(path)
+        await registry.resolve_by_path(f"{_public_id(path)}/{path}")
     except UnregisteredWebhookPathError:
         return False
     return True
@@ -169,6 +175,7 @@ async def test_lifespan_shutdown_disconnects_every_tunnel_and_removes_working_di
             NgrokConfigData(
                 name=f"hook-{index}",
                 org_id=1,
+                public_id=_public_id(f"hook-{index}"),
                 auth_token=seal("test-token"),
             )
         )
@@ -198,7 +205,9 @@ async def test_lifespan_shutdown_is_bounded_when_the_listener_is_stuck_in_regist
 
     ngrok_environment.ngrok.connect.side_effect = connect_ignoring_kill
     registry = TunnelRegistry(sealing_cryptographer())
-    config = NgrokConfigData(name="hook", org_id=1, auth_token=seal("test-token"))
+    config = NgrokConfigData(
+        name="hook", org_id=1, public_id=_public_id("hook"), auth_token=seal("test-token")
+    )
     listener_finished = asyncio.Event()
 
     async def listener_stuck_in_register(_listener):
@@ -226,7 +235,9 @@ async def test_lifespan_shutdown_is_bounded_when_the_listener_is_stuck_in_regist
 async def test_register_cancelled_mid_connect_leaves_no_live_tunnel(ngrok_environment):
     blocked_connect = _ConnectBlockedUntilKilled(ngrok_environment)
     registry = TunnelRegistry(sealing_cryptographer())
-    config = NgrokConfigData(name="hook", org_id=1, auth_token=seal("test-token"))
+    config = NgrokConfigData(
+        name="hook", org_id=1, public_id=_public_id("hook"), auth_token=seal("test-token")
+    )
     register_task = asyncio.create_task(registry.register(config))
     assert await asyncio.to_thread(blocked_connect.started.wait, 5)
 

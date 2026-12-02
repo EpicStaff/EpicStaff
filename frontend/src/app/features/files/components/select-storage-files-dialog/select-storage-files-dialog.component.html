@@ -55,6 +55,7 @@
                     cdkFocusInitial
                     [ngModel]="searchQuery()"
                     (ngModelChange)="searchQuery.set($event)"
+                    [ngModelOptions]="{ standalone: true }"
                 />
             </div>
             @if (canCreateFiles() && canUpdateFlows()) {
@@ -64,7 +65,7 @@
                     [attr.aria-describedby]="uploadLimitsHint() ? uploadLimitsHintId : null"
                     (click)="onAddFilesToStorage()"
                 >
-                    + Add Files to Storage
+                    + Add files to Storage
                 </button>
             }
         </div>

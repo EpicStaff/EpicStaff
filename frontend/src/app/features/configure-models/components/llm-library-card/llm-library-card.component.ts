@@ -6,7 +6,7 @@ import { ActionCode, LlmLibraryModel, ResourceCode } from '@shared/models';
 
 import { ConfigCardMoreMenuComponent } from '../config-card-more-menu/config-card-more-menu.component';
 
-/** "View Details" was chosen on a card; `trigger` is the ⋮ button the details dialog should close back to. */
+/** "View details" was chosen on a card; `trigger` is the ⋮ button the details dialog should close back to. */
 export interface LlmLibraryCardViewDetailsEvent {
     model: LlmLibraryModel;
     trigger: HTMLElement;

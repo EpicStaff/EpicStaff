@@ -2,6 +2,8 @@ import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { Component, input, Type } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { ReactiveFormsModule } from '@angular/forms';
+import { CustomInputComponent, SelectComponent } from '@shared/components';
 import { HasPermissionDirective } from '@shared/directives';
 import { NodeType } from '@shared/models';
 
@@ -26,6 +28,8 @@ import { ClassificationDecisionTableNodePanelComponent } from './classification-
 import { DecisionTableNodePanelComponent } from './decision-table-node-panel/decision-table-node-panel.component';
 import { KeyValueNodePanelComponent } from './key-value-node-panel/key-value-node-panel.component';
 import { PythonNodePanelComponent } from './python-node-panel/python-node-panel.component';
+import { StorageGrantsFieldComponent } from './shared/storage-grants-field/storage-grants-field.component';
+import { WebhookTriggerCardComponent } from './shared/webhook-trigger-card/webhook-trigger-card.component';
 import { SubGraphNodePanelComponent } from './subgraph-node-panel/subgraph-node-panel.component';
 import { TaskNodePanelComponent } from './task-node-panel/task-node-panel.component';
 import { TelegramTriggerNodePanelComponent } from './telegram-trigger-node-panel/telegram-trigger-node-panel.component';
@@ -58,12 +62,17 @@ interface PanelCase {
     references: MissingReference[];
     notes: ExpectedNote[];
     inputs?: Record<string, unknown>;
+    /**
+     * Children rendered for real besides the notes: one that renders a note itself and binds to the panel's form (the
+     * trigger card) needs the form, and so every other control bound to it.
+     */
+    realImports?: Type<unknown>[];
     /** What the user does first to see the field, e.g. open a tab. */
     reveal?: (panel: unknown) => void;
 }
 
 const SECRETS_PICKER: Placement = { inside: 'app-node-secrets-field' };
-const TRIGGER_PICKER: Placement = { after: 'app-webhook-trigger-select' };
+const TRIGGER_PICKER: Placement = { inside: 'app-webhook-trigger-card' };
 const AGENT_PICKER: Placement = { beside: '[searchplaceholder="Search agent..."]' };
 const SURFACE_PICKER: Placement = { beside: '.surface-row' };
 
@@ -90,8 +99,8 @@ const PANEL_CASES: PanelCase[] = [
         notes: [
             { text: 'This version uses the secret DB_PASS; it no longer exists.', placement: SECRETS_PICKER },
             {
-                text: 'This version uses venv #31; it no longer exists.',
-                placement: { after: 'app-select[label="Venv"]' },
+                text: 'This version uses virtual environment #31; it no longer exists.',
+                placement: { after: 'app-select[label="Virtual environment"]' },
             },
         ],
     },
@@ -99,6 +108,12 @@ const PANEL_CASES: PanelCase[] = [
         panel: 'Webhook trigger',
         component: WebhookTriggerNodePanelComponent,
         type: NodeType.WEBHOOK_TRIGGER,
+        realImports: [
+            ReactiveFormsModule,
+            WebhookTriggerCardComponent,
+            CustomInputComponent,
+            StorageGrantsFieldComponent,
+        ],
         // Its venv has no field here: the canvas marker and the warnings dialog show a cleared one.
         references: [
             missingReference('webhook_trigger', 8),
@@ -178,6 +193,7 @@ const PANEL_CASES: PanelCase[] = [
         panel: 'Telegram trigger',
         component: TelegramTriggerNodePanelComponent,
         type: NodeType.TELEGRAM_TRIGGER,
+        realImports: [ReactiveFormsModule, WebhookTriggerCardComponent, CustomInputComponent, SelectComponent],
         references: [
             missingReference('telegram_bot_api_key_secret_id', 'BOT_TOKEN'),
             missingReference('webhook_trigger', 8),
@@ -246,7 +262,7 @@ function sitsAt(host: Element, placement: Placement): boolean {
     return host.parentElement?.querySelector(placement.beside) != null;
 }
 
-function openOnChangesTab({ component, type, references, inputs, reveal }: PanelCase): HTMLElement {
+function openOnChangesTab({ component, type, references, inputs, realImports = [], reveal }: PanelCase): HTMLElement {
     TestBed.configureTestingModule({
         providers: [
             provideHttpClient(),
@@ -263,6 +279,7 @@ function openOnChangesTab({ component, type, references, inputs, reveal }: Panel
         NodeSecretsFieldComponent,
         InputMapStandInComponent,
         HasPermissionDirective,
+        ...realImports,
     ]);
     const flow = buildFlowModelFromGraphDto(liveGraph);
     TestBed.inject(FlowService).setFlow(flow);

@@ -42,7 +42,7 @@ class InlineSurfacePythonToolReadSerializer(
 
     class Meta:
         model = InlineSurfacePythonTool
-        fields = ["python_tool", "mode"]
+        fields = ["id", "python_tool", "mode", "name", "description", "settings"]
         read_only_fields = fields
 
 
@@ -217,7 +217,7 @@ class AgentInlineSurfacePythonToolReadSerializer(
 
     class Meta:
         model = AgentInlineSurfacePythonTool
-        fields = ["python_tool", "mode"]
+        fields = ["id", "python_tool", "mode", "name", "description", "settings"]
         read_only_fields = fields
 
 

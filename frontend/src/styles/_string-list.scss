@@ -1,0 +1,94 @@
+// The parts of app-string-list, shared with the content a parent puts in its slots (a fixed row, an extra add
+// button), so that content looks and behaves like the list's own rows and button.
+// The frame, value surface, remove button and spacing are key-value-list's, so the two lists look alike in a form.
+// They use the same palette values it does: no semantic token names that surface yet.
+
+// One row: its value, then its remove button.
+@mixin row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+// The box a row's value sits in: the list's input, or the name of a fixed row.
+@mixin value-box {
+    flex: 1;
+    min-width: 0;
+    height: 40px;
+    padding: 12px 8px;
+    background-color: var(--graphite-750);
+    border: 1px solid var(--fog-alpha-16);
+    border-radius: 0.25rem;
+    color: var(--color-text-primary);
+    font-size: var(--text-body-size);
+    font-weight: var(--text-body-weight);
+    line-height: var(--text-body-line-height);
+}
+
+@mixin remove-button {
+    flex-shrink: 0;
+    width: 40px;
+    height: 40px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    background: none;
+    color: var(--color-text-secondary);
+    cursor: pointer;
+    border-radius: 0.5rem;
+    transition:
+        color 0.15s ease,
+        background-color 0.15s ease;
+
+    i {
+        font-size: 1rem;
+    }
+
+    &:is(:hover, :focus-visible):not(:disabled) {
+        color: var(--color-text-primary);
+        background-color: var(--white-alpha-8);
+    }
+
+    &:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+    }
+}
+
+// The dashed, full-width button that adds to the list.
+@mixin add-button {
+    width: 100%;
+    height: 40px;
+    border: 1px dashed var(--color-input-border);
+    border-radius: 0.25rem;
+    background: transparent;
+    color: var(--color-text-secondary);
+    font-size: var(--text-body-size);
+    font-weight: var(--text-body-weight);
+    line-height: var(--text-body-line-height);
+    cursor: pointer;
+    transition:
+        color 0.15s ease,
+        border-color 0.15s ease;
+
+    &:is(:hover, :focus-visible):not(:disabled) {
+        color: var(--accent-color);
+        border-color: var(--accent-color);
+    }
+
+    &:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+    }
+}
+
+// A remark under a row that is not an error: muted, and as close to its row as an error is.
+@mixin note {
+    margin: -0.5rem 0 0;
+    padding: 0 0.5rem;
+    color: var(--color-text-secondary);
+    font-size: var(--text-body-small-size);
+    font-weight: var(--text-body-small-weight);
+    line-height: var(--text-body-small-line-height);
+}

@@ -976,7 +976,7 @@ OUT_OF_SCOPE: dict[str, tuple[str, ...]] = {
         "twiliochannel-phone-numbers", "twiliochannel-detail", "twilio-configure-webhook",
         "default_models",
         "execution_timeout_limits", "quickstart", "quickstart_apply", "ai-models-models",
-        "ai-models-providers", "ai-models-schemas",
+        "ai-models-providers", "ai-models-schemas", "ai-models-favorite",
     ),
     "the system API key of the realtime service only; no role, so nothing is hidden from it": (
         "realtimeagentchat-end", "realtimechannel-lookup-by-token",
@@ -990,7 +990,8 @@ OUT_OF_SCOPE: dict[str, tuple[str, ...]] = {
         "key-value-table-entries-detail", "webhooktrigger-list", "webhooktrigger-bulk-purge",
         "webhooktrigger-bulk-restore", "webhooktrigger-recycle-bin", "webhooktrigger-detail",
         "webhooktrigger-flows-using-trigger", "webhooktrigger-purge",
-        "webhooktrigger-recycle-bin-contents", "webhooktrigger-restore", "venv-list",
+        "webhooktrigger-recycle-bin-contents", "webhooktrigger-restore",
+        "webhooktrigger-stop-legacy-url", "venv-list",
         "venv-detail", "venv-favorite", "custom-library-list", "custom-library-detail",
         "custom-library-wheel-list", "custom-library-wheel-detail",
         "custom-library-wheel-download", "transfer-jobs-list", "transfer-jobs-clear",

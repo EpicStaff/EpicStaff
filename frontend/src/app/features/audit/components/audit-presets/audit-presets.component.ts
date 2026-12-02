@@ -549,7 +549,7 @@ export class AuditPresetsComponent implements OnInit {
         return this.menuTriggers().find((trigger) => trigger.nativeElement.dataset['presetId'] === String(presetId));
     }
 
-    // An ended edit goes with its form: the focus moves to the edited card's menu button, or to New Preset.
+    // An ended edit goes with its form: the focus moves to the edited card's menu button, or to Create preset.
     private focusAfterEditor(presetId: number | null): void {
         this.focusAfterRender(
             () =>

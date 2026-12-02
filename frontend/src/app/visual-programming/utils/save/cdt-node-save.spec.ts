@@ -152,6 +152,40 @@ describe('classification decision table save: explanations', () => {
     });
 });
 
+describe('classification decision table save: fallback LLM', () => {
+    function withFallback(node: ClassificationDecisionTableNodeModel, fallbackLlmConfig: number | null) {
+        return {
+            ...node,
+            data: { ...node.data, table: { ...node.data.table, fallback_llm_config: fallbackLlmConfig } },
+        };
+    }
+
+    it.each([
+        { case: 'a config', loaded: { fallback_llm_config: 7 }, sent: 7 },
+        { case: 'none', loaded: { fallback_llm_config: null }, sent: null },
+        { case: 'no field (a server before the fallback LLM)', loaded: {}, sent: null },
+    ])('sends back the fallback LLM it loaded: $case', ({ loaded, sent }) => {
+        const node = mapClassificationDecisionTableNodeToModel({ ...DTO, ...loaded });
+
+        const [item] = payloadFor(flow([]), flow([{ ...node, backendId: null }]));
+
+        expect(item['fallback_llm_config']).toBe(sent);
+    });
+
+    it.each([
+        { case: 'set', before: null, after: 5 },
+        { case: 'changed', before: 7, after: 5 },
+        { case: 'cleared', before: 7, after: null },
+    ])('sends a node whose only change is a $case fallback LLM', ({ before, after }) => {
+        const saved = withFallback(load(), before);
+
+        const [item] = payloadFor(flow([saved]), flow([withFallback(saved, after)]));
+
+        expect(item['id']).toBe(21);
+        expect(item['fallback_llm_config']).toBe(after);
+    });
+});
+
 describe('classification decision table save: route targets from connections', () => {
     const target = (id: string, backendId: number) => ({ id, backendId }) as unknown as NodeModel;
     const connection = (sourceNodeId: string, sourcePortId: string, targetNodeId: string) =>

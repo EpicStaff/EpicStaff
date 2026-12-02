@@ -4,7 +4,7 @@
     [appEnterSubmitDisabled]="submitDisabled()"
 >
     <div class="header">
-        <span class="title">{{ isEditMode ? 'Edit Organization' : 'Create New Organization' }}</span>
+        <span class="title">{{ isEditMode ? 'Edit organization' : 'Create organization' }}</span>
 
         <div class="actions">
             <app-button
@@ -31,7 +31,7 @@
 
             <!-- The dialog opens with the focus here, its first field. -->
             <app-custom-input
-                cdkFocusInitial
+                [autofocus]="true"
                 placeholder="Enter organization name"
                 ariaLabel="Organization Name"
                 [formControl]="orgNameControl"

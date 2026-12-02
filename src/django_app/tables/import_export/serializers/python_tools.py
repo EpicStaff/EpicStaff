@@ -73,6 +73,9 @@ class PythonCodeToolImportSerializer(ExcludeSoftDeleteFieldsMixin, serializers.M
         model = PythonCodeTool
         exclude = [
             "labels",
+            # Filled by upload_tools from a built-in tool's own requirements.txt, never
+            # by a file: an imported tool is a custom one.
+            "libraries",
             "created_by",
             "created_at",
             "updated_at",

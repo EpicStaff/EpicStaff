@@ -232,7 +232,7 @@ export class ChatBindingsDialogComponent {
         { initialValue: [] }
     );
     readonly isCreating = computed(() => this.binding() === null);
-    readonly formTitle = computed(() => (this.isCreating() ? 'New desk' : 'Desk settings'));
+    readonly formTitle = computed(() => (this.isCreating() ? 'Create desk' : 'Desk settings'));
     readonly budgetTooltips = computed((): Record<BudgetField, string> => {
         const limits = this.limits();
         const describe = (field: BudgetField): string =>

@@ -82,6 +82,15 @@ class PythonCodeTool(
     python_code = models.ForeignKey("PythonCode", on_delete=models.CASCADE, null=False)
     built_in = models.BooleanField(default=False)
     use_storage = models.BooleanField(default=False)
+    libraries = models.JSONField(
+        default=list,
+        blank=True,
+        help_text=(
+            "Libraries a built-in tool's code imports, from its requirements.txt, as venv "
+            'libraries ({"name": ..., "specification": "==<version>"}). A copy of the tool '
+            "gets a venv with them. Empty for a custom tool."
+        ),
+    )
     labels = models.ManyToManyField("Label", blank=True, related_name="python_code_tools")
 
     class Meta(OrgScopedModel.Meta):

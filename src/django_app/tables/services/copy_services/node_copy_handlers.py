@@ -327,6 +327,7 @@ def copy_classification_decision_table_node(
         post_input_map=node.post_input_map,
         post_output_variable_path=node.post_output_variable_path,
         default_llm_config=node.default_llm_config,
+        fallback_llm_config=node.fallback_llm_config,
         default_next_node_id=node.default_next_node_id,
         next_error_node_id=node.next_error_node_id,
         metadata=node.metadata,
@@ -398,7 +399,9 @@ def copy_task_node(
         **get_base_node_fields(node),
     )
     new_node.surface_list.set(node.surface_list.all())
-    copy_node_inline_surface(node, new_node, InlineSurface, "task_node", INLINE_SURFACE_CONTENT)
+    copy_node_inline_surface(
+        node, new_node, InlineSurface, "task_node", INLINE_SURFACE_CONTENT, actor
+    )
     return new_node
 
 
@@ -414,7 +417,7 @@ def copy_agent_node(
     )
     new_node.surface_list.set(node.surface_list.all())
     copy_node_inline_surface(
-        node, new_node, AgentInlineSurface, "agent_node", AGENT_INLINE_SURFACE_CONTENT
+        node, new_node, AgentInlineSurface, "agent_node", AGENT_INLINE_SURFACE_CONTENT, actor
     )
     copy_agent_node_tasks(node, new_node)
     return new_node

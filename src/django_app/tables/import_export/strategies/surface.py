@@ -5,6 +5,11 @@ from rbac.authorship import resolve_author
 from tables.import_export.constants import MAX_REUSE_CANDIDATES
 from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
+from tables.import_export.serializers.inline_surface import (
+    create_python_tool_connections,
+    python_tool_connection_key,
+    remap_python_tool_connections,
+)
 from tables.import_export.serializers.surface import SurfaceImportSerializer
 from tables.import_export.serializers.surface_knowledge import (
     KNOWLEDGE_PREFETCH,
@@ -78,7 +83,13 @@ class SurfaceStrategy(EntityImportExportStrategy):
             created_by=resolve_author(kwargs.get("user")),
         )
 
-        self._create_python_tools(surface, tools, id_mapper)
+        create_python_tool_connections(
+            SurfacePythonTool,
+            {"surface": surface},
+            remap_python_tool_connections(tools.get(EntityType.PYTHON_CODE_TOOL, []), id_mapper),
+            user=kwargs.get("user"),
+            org_id=kwargs.get("org_id"),
+        )
         self._create_mcp_tools(surface, tools, id_mapper)
         create_knowledge(
             SurfaceKnowledge, {"surface": surface}, knowledge, id_mapper, kwargs.get("org_id")
@@ -116,17 +127,17 @@ class SurfaceStrategy(EntityImportExportStrategy):
         """Return the content an exported surface entry is matched on.
 
         Instructions as the import serializer stores them (the model default
-        when missing) plus the remapped python and MCP tool sets with modes and
-        the knowledge entries whose collection resolves in `org_id`;
+        when missing) plus the remapped python tool connections, the MCP tool set
+        with modes and the knowledge entries whose collection resolves in `org_id`;
         equal to `surface_content_key` of an equivalent stored surface.
         """
         tools = data.get("tools", {})
-        python_tool_pairs = self._remap_tool_set(
-            tools.get(EntityType.PYTHON_CODE_TOOL, []),
-            "python_tool_id",
-            EntityType.PYTHON_CODE_TOOL,
-            id_mapper,
-        )
+        python_tool_connections = {
+            python_tool_connection_key(connection)
+            for connection in remap_python_tool_connections(
+                tools.get(EntityType.PYTHON_CODE_TOOL, []), id_mapper
+            )
+        }
         mcp_tool_pairs = self._remap_tool_set(
             tools.get(EntityType.MCP_TOOL, []),
             "mcp_tool_id",
@@ -136,7 +147,7 @@ class SurfaceStrategy(EntityImportExportStrategy):
         instructions = compared_values(Surface, self.serializer_class, data, ("instructions",))
         return (
             instructions["instructions"],
-            frozenset(python_tool_pairs),
+            frozenset(python_tool_connections),
             frozenset(mcp_tool_pairs),
             knowledge_key_of_entries(data.get("knowledge", []), id_mapper, org_id),
         )
@@ -146,7 +157,7 @@ class SurfaceStrategy(EntityImportExportStrategy):
         """Return `entry_content_key` for a stored surface (tools and knowledge prefetched)."""
         return (
             surface.instructions,
-            frozenset((row.python_tool_id, row.mode) for row in surface.python_tools.all()),
+            frozenset(python_tool_connection_key(row) for row in surface.python_tools.all()),
             frozenset((row.mcp_tool_id, row.mode) for row in surface.mcp_tools.all()),
             knowledge_key_of_rows(surface.knowledge.all()),
         )
@@ -170,24 +181,6 @@ class SurfaceStrategy(EntityImportExportStrategy):
             remapped.add((new_id, entry["mode"]))
 
         return remapped
-
-    def _create_python_tools(self, surface: Surface, tools: dict, id_mapper: IDMapper):
-        python_tool_rows = []
-
-        for entry in tools.get(EntityType.PYTHON_CODE_TOOL, []):
-            new_id = id_mapper.get_or_none(EntityType.PYTHON_CODE_TOOL, entry["python_tool_id"])
-            if new_id is None:
-                continue
-
-            python_tool_rows.append(
-                SurfacePythonTool(
-                    surface=surface,
-                    python_tool_id=new_id,
-                    mode=entry["mode"],
-                )
-            )
-
-        SurfacePythonTool.objects.bulk_create(python_tool_rows, ignore_conflicts=True)
 
     def _create_mcp_tools(self, surface: Surface, tools: dict, id_mapper: IDMapper):
         mcp_tool_rows = []

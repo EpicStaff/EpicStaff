@@ -10,7 +10,7 @@
             type="primary"
             [disabled]="status() === 'error'"
             (click)="onAddChannel()"
-            >Add Channel</app-button
+            >Create channel</app-button
         >
     </div>
 
@@ -25,7 +25,7 @@
         />
     } @else if (channels().length === 0) {
         <div class="tab__empty-state">
-            <p>No channels configured. Click <strong>Add Channel</strong> to create one.</p>
+            <p>No channels configured. Click <strong>Create channel</strong> to create one.</p>
         </div>
     } @else {
         <div class="channel-list">
@@ -71,7 +71,7 @@
                                         (cdkMenuItemTriggered)="onViewDetails(channel, menuTriggerButton)"
                                         (keydown.escape)="onMenuItemEscape($event, menuTrigger, menuTriggerButton)"
                                     >
-                                        View Details
+                                        View details
                                     </button>
                                 </div>
                             </ng-template>
@@ -124,13 +124,31 @@
                         }
                         @if (channel.twilio?.webhook_trigger?.live_url) {
                             <div class="channel-card__meta-item">
-                                <span class="channel-card__meta-label">Tunnel</span>
-                                <span class="channel-card__meta-value">{{
-                                    channel.twilio!.webhook_trigger!.live_url
-                                }}</span>
+                                <span class="channel-card__meta-label">Webhook URL</span>
+                                <span class="channel-card__meta-value channel-card__meta-value--with-tag">
+                                    {{ channel.twilio!.webhook_trigger!.live_url }}
+                                    @if (isTriggerOffline(channel)) {
+                                        <app-webhook-trigger-offline-tag />
+                                    }
+                                </span>
+                            </div>
+                        } @else if (isTriggerOffline(channel)) {
+                            <!-- An offline ngrok trigger has no URL: its tunnel is closed. -->
+                            <div class="channel-card__meta-item">
+                                <span class="channel-card__meta-label">Webhook URL</span>
+                                <span class="channel-card__meta-value">
+                                    <app-webhook-trigger-offline-tag />
+                                </span>
                             </div>
                         }
                     </div>
+                    @if (offlineTriggerNote(channel); as note) {
+                        <p class="channel-card__note">{{ note }}</p>
+                    }
+                    <!-- Shown only: the trigger is managed under Webhook Triggers, where its old URL can be stopped. -->
+                    @if (channel.twilio?.webhook_trigger; as trigger) {
+                        <app-webhook-legacy-url [trigger]="trigger" />
+                    }
 
                     @if (getStreamUrl(channel); as url) {
                         <div class="channel-card__stream-url">

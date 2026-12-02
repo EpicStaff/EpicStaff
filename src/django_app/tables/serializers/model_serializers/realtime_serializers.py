@@ -28,7 +28,6 @@ from tables.models.realtime_models import (
 )
 from tables.models.secret_models import Secret
 from tables.models.webhook_models import (
-    LOCAL_ONLY_PROVIDERS,
     RealtimeChannel,
     TwilioChannel,
     WebhookTrigger,
@@ -47,6 +46,10 @@ from tables.services.twilio_service import (
     TwilioNoAnswerError,
     TwilioPhoneNumberClaimError,
     TwilioService,
+)
+from tables.services.webhook_reachability import (
+    TWILIO_NEEDS_PUBLIC_HTTPS,
+    trigger_has_public_https_url,
 )
 
 
@@ -350,17 +353,14 @@ class TwilioChannelSerializer(ReferenceNamesSerializerMixin, serializers.ModelSe
         attrs = super().validate(attrs)
 
         wt = attrs.get("webhook_trigger")
-        provider_type = wt.provider_type if wt else None
 
-        if provider_type and provider_type in LOCAL_ONLY_PROVIDERS:
-            raise serializers.ValidationError(
-                {
-                    "webhook_trigger": (
-                        "Localhost webhook provider is not reachable by Twilio. "
-                        "Use ngrok or a publicly accessible provider."
-                    )
-                }
-            )
+        # Only a new or changed link: a channel already on a trigger the server can no
+        # longer serve stays editable, and `configure-webhook` still refuses it.
+        links_new_trigger = wt is not None and (
+            self.instance is None or wt.pk != self.instance.webhook_trigger_id
+        )
+        if links_new_trigger and not trigger_has_public_https_url(wt):
+            raise serializers.ValidationError({"webhook_trigger": TWILIO_NEEDS_PUBLIC_HTTPS})
 
         auth = getattr(wt, "auth", None) if wt else None
         if auth is not None and auth.kind not in (WebhookTriggerAuthKind.TWILIO,):

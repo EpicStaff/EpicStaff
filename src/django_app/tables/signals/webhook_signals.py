@@ -8,7 +8,7 @@ from loguru import logger
 from tables.models.graph_models import WebhookTriggerNode
 from tables.models.secret_models import Secret
 from tables.models.webhook_models import (
-    LocalhostWebhookConfig,
+    DirectWebhookConfig,
     NgrokWebhookConfig,
     RealtimeChannel,
     TwilioChannel,
@@ -19,30 +19,20 @@ from tables.services.redis_service import RedisService
 from tables.services.webhook_trigger_service import WebhookTriggerService
 
 
-def _re_register_webhooks(model_name: str, id_: int) -> None:
-    logger.info(f"Triggered webhook re-registration for {model_name} ID: {id_}")
-    try:
-        registered = WebhookTriggerService().register_webhooks()
-        if registered:
-            logger.info("Successfully registered webhooks")
-        else:
-            logger.error("Register signal was sent but not delivered")
-    except Exception:
-        logger.exception(f"Error registering webhooks for {model_name} ID: {id_}")
+def _re_register_webhooks(sender, instance) -> None:
+    WebhookTriggerService().register_webhooks_after_commit(f"{sender.__name__} ID: {instance.pk}")
 
 
 @receiver(post_save, sender=NgrokWebhookConfig)
-@receiver(post_save, sender=LocalhostWebhookConfig)
+@receiver(post_save, sender=DirectWebhookConfig)
 def webhook_config_post_save_handler(sender, instance, **_):
-    model_name, pk = sender.__name__, instance.pk
-    transaction.on_commit(lambda: _re_register_webhooks(model_name, pk))
+    _re_register_webhooks(sender, instance)
 
 
 @receiver(post_delete, sender=NgrokWebhookConfig)
-@receiver(post_delete, sender=LocalhostWebhookConfig)
+@receiver(post_delete, sender=DirectWebhookConfig)
 def webhook_config_post_delete_handler(sender, instance, **_):
-    model_name, pk = sender.__name__, instance.pk
-    transaction.on_commit(lambda: _re_register_webhooks(model_name, pk))
+    _re_register_webhooks(sender, instance)
 
 
 @receiver(post_save, sender=WebhookTriggerAuth)
@@ -56,8 +46,7 @@ def webhook_trigger_auth_post_save_handler(sender, instance: WebhookTriggerAuth,
     `register_webhooks()` rebuilds the full config from scratch on every
     call, so firing this unconditionally is safe.
     """
-    model_name, pk = sender.__name__, instance.pk
-    transaction.on_commit(lambda: _re_register_webhooks(model_name, pk))
+    _re_register_webhooks(sender, instance)
 
 
 @receiver(post_delete, sender=WebhookTriggerAuth)
@@ -66,8 +55,7 @@ def webhook_trigger_auth_post_delete_handler(sender, instance: WebhookTriggerAut
     cascading delete of its parent `WebhookTrigger`) must not stay live in
     the `webhook` service's registry after the DB row is gone.
     """
-    model_name, pk = sender.__name__, instance.pk
-    transaction.on_commit(lambda: _re_register_webhooks(model_name, pk))
+    _re_register_webhooks(sender, instance)
 
 
 @receiver(pre_save, sender=WebhookTriggerNode)
@@ -87,8 +75,7 @@ def webhook_trigger_node_post_save_handler(
     sender, instance: WebhookTriggerNode, created: bool = False, **_
 ):
 
-    model_name, pk = sender.__name__, instance.pk
-    transaction.on_commit(lambda: _re_register_webhooks(model_name, pk))
+    _re_register_webhooks(sender, instance)
 
     old_trigger_id = getattr(instance, "_previous_webhook_trigger_id", None)
     new_trigger_id = instance.webhook_trigger_id
@@ -102,8 +89,7 @@ def webhook_trigger_node_post_delete_handler(sender, instance: WebhookTriggerNod
     `WebhookTriggerNode` must also re-push so its credentials don't stay live
     in the `webhook` service's registry after the DB row is gone.
     """
-    model_name, pk = sender.__name__, instance.pk
-    transaction.on_commit(lambda: _re_register_webhooks(model_name, pk))
+    _re_register_webhooks(sender, instance)
 
     _cleanup_orphaned_webhook_node_auth(instance.webhook_trigger_id)
 
@@ -236,8 +222,7 @@ def secret_post_save_handler(sender, instance: Secret, created: bool = False, **
     """
     if created or not _secret_feeds_tunnels(instance.pk):
         return
-    model_name, pk = sender.__name__, instance.pk
-    transaction.on_commit(lambda: _re_register_webhooks(model_name, pk))
+    _re_register_webhooks(sender, instance)
 
 
 @receiver(pre_delete, sender=Secret)
@@ -250,5 +235,4 @@ def secret_pre_delete_handler(sender, instance: Secret, **_):
 def secret_post_delete_handler(sender, instance: Secret, **_):
     if not getattr(instance, "_fed_tunnels", False):
         return
-    model_name, pk = sender.__name__, instance.pk
-    transaction.on_commit(lambda: _re_register_webhooks(model_name, pk))
+    _re_register_webhooks(sender, instance)

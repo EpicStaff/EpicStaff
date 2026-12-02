@@ -12,7 +12,7 @@ class Migration(migrations.Migration):
 
     dependencies = [
         ("rbac", "0018_role_access_compensation"),
-        ("tables", "0301_deactivate_unschedulable_schedule_triggers"),
+        ("tables", "0307_merge_20261202_1129"),
     ]
 
     operations = [

@@ -1,15 +1,26 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { HttpErrorResponse } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, DestroyRef, inject, OnInit, signal } from '@angular/core';
+import {
+    ChangeDetectionStrategy,
+    Component,
+    computed,
+    DestroyRef,
+    inject,
+    OnInit,
+    signal,
+    viewChild,
+} from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormBuilder, FormGroup, ReactiveFormsModule } from '@angular/forms';
 import { EnterSubmitDirective } from '@shared/directives';
 import { WebhookTriggerModel } from '@shared/models';
-import { extractHttpErrorMessage, isClientError } from '@shared/utils';
+import { extractHttpErrorMessage, isClientError, showTelegramRegistrationWarning } from '@shared/utils';
 
+import { ToastService } from '../../../services/notifications';
 import { WebhookTriggerService } from '../../services/webhook-trigger/webhook-trigger.service';
 import { ButtonComponent } from '../buttons';
 import { ErrorBannerComponent } from '../error-banner/error-banner.component';
+import { Issue, IssuesPanelComponent } from '../issues-panel';
 import { WebhookTriggerFieldComponent } from '../webhook-trigger-field/webhook-trigger-field.component';
 
 export interface WebhookTriggerDialogData {
@@ -26,22 +37,30 @@ export interface WebhookTriggerDialogData {
         ReactiveFormsModule,
         ButtonComponent,
         ErrorBannerComponent,
+        IssuesPanelComponent,
         WebhookTriggerFieldComponent,
         EnterSubmitDirective,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class WebhookTriggerDialogComponent implements OnInit {
+    private readonly triggerField = viewChild.required(WebhookTriggerFieldComponent);
+
     private fb = inject(FormBuilder);
     private dialogRef = inject(DialogRef<WebhookTriggerModel | null>);
     private service = inject(WebhookTriggerService);
+    private toastService = inject(ToastService);
     private destroyRef = inject(DestroyRef);
+    private readonly field = viewChild(WebhookTriggerFieldComponent);
 
     data: WebhookTriggerDialogData = inject(DIALOG_DATA);
     protected readonly isReadonly = this.data.readonly ?? false;
 
     isSubmitting = signal(false);
     errorMessage = signal<string | null>(null);
+
+    protected readonly issues = computed<Issue[]>(() => this.field()?.issues() ?? []);
+    protected readonly isIssuesPanelOpen = signal(false);
 
     form!: FormGroup;
 
@@ -61,8 +80,10 @@ export class WebhookTriggerDialogComponent implements OnInit {
             this.form.markAllAsTouched();
             return;
         }
-        const trigger = this.form.value.webhook_trigger as WebhookTriggerModel | null;
-        if (!trigger) {
+        // Built by the field, not taken from the form control: an untouched control still holds the trigger as loaded,
+        // and saving that would send its loaded state back, undoing a switch made since it was loaded.
+        const trigger = this.triggerField().currentValue();
+        if (trigger == null || typeof trigger === 'number') {
             return;
         }
 
@@ -72,7 +93,10 @@ export class WebhookTriggerDialogComponent implements OnInit {
         const request$ = trigger.id ? this.service.update(trigger.id, trigger) : this.service.create(trigger);
 
         request$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
-            next: (saved) => this.dialogRef.close(saved),
+            next: (saved) => {
+                showTelegramRegistrationWarning(this.toastService, saved);
+                this.dialogRef.close(saved);
+            },
             error: (err: HttpErrorResponse) => {
                 const fallback = 'Failed to save webhook trigger.';
                 this.errorMessage.set(isClientError(err) ? extractHttpErrorMessage(err, fallback) : fallback);
@@ -83,5 +107,17 @@ export class WebhookTriggerDialogComponent implements OnInit {
 
     onCancel(): void {
         this.dialogRef.close(null);
+    }
+
+    protected toggleIssuesPanel(): void {
+        this.isIssuesPanelOpen.update((open) => !open);
+    }
+
+    protected closeIssuesPanel(): void {
+        this.isIssuesPanelOpen.set(false);
+    }
+
+    protected onScrollToIssue(issue: Issue): void {
+        this.field()?.scrollToIssue(issue);
     }
 }

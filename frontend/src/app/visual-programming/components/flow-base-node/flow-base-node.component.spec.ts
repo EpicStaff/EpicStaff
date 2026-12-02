@@ -1,20 +1,26 @@
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { getDebugNode, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MatTooltip } from '@angular/material/tooltip';
-import { NODE_COLORS, NODE_ICONS, NodeType } from '@shared/models';
-import { LlmConfigStorageService, SystemOneConfigStorageService } from '@shared/services';
+import { NODE_COLORS, NODE_ICONS, NodeType, WebhookTriggerModel } from '@shared/models';
+import { LlmConfigStorageService, SystemOneConfigStorageService, WebhookTriggerService } from '@shared/services';
 import { of } from 'rxjs';
 
 import { AgentDefinitionsApiService } from '../../../features/agent-definitions/services/agent-definitions-api.service';
 import { GraphDto } from '../../../features/flows/models/graph.model';
 import { GraphVersionSnapshot } from '../../../features/flows/models/graph-version-preview.model';
 import { KeyValueTablesStorageService } from '../../../features/key-value-tables/services/key-value-tables-storage.service';
+import { PermissionsService } from '../../../services/auth/permissions.service';
+import { ConfigService } from '../../../services/config';
 import { KeyValueMode } from '../../core/models/key-value-node.model';
 import { NodeModel, SubGraphNodeModel } from '../../core/models/node.model';
 import { FlowService } from '../../services/flow.service';
 import { FlowDiffStateService } from '../../services/flow-diff-state.service';
 import { FlowReadOnlyService } from '../../services/flow-readonly.service';
 import { FlowSettingsService } from '../../services/flow-settings.service';
+import { SavedFlowStateService } from '../../services/saved-flow-state.service';
+import { WebhookTriggerStatesStorageService } from '../../services/webhook-trigger-states-storage.service';
 import { NodeDiffStatus } from '../../utils/diff';
 import { mapGraphDtoToFlowModel } from '../../utils/load/map-graph-dto-to-flow-model';
 import { mapDecisionTableNodeToModel } from '../../utils/load/nodes/decision-table-node.mapper';
@@ -23,9 +29,18 @@ import { mapKeyValueNodeToModel } from '../../utils/load/nodes/key-value-node.ma
 import { mapStartNodeToModel } from '../../utils/load/nodes/start-node.mapper';
 import { mapSubGraphNodeToModel } from '../../utils/load/nodes/subgraph-node.mapper';
 import { buildPreviewFlowModel } from '../../utils/load/snapshot/map-snapshot-to-graph-dto';
-import { liveDecisionTable, liveGraph, liveNote, livePython } from '../../utils/testing/live-graph.fixture';
+import {
+    LIVE_WEBHOOK_TRIGGER_ID,
+    liveDecisionTable,
+    liveGraph,
+    liveNote,
+    livePython,
+} from '../../utils/testing/live-graph.fixture';
 import { normalizedCssColor, WRONG_APPEARANCE } from '../../utils/testing/node-appearance.fixture';
 import { FlowBaseNodeComponent } from './flow-base-node.component';
+
+/** The node reads webhook trigger states through services that need HttpClient; only trigger nodes send a request. */
+const HTTP_PROVIDERS = [provideHttpClient(), provideHttpClientTesting()];
 
 const KEY_VALUE_NODE = {
     ...mapKeyValueNodeToModel({
@@ -72,6 +87,7 @@ describe('FlowBaseNodeComponent key-value summary', () => {
     function render(node: NodeModel, readOnly = false): void {
         TestBed.configureTestingModule({
             providers: [
+                ...HTTP_PROVIDERS,
                 { provide: FlowReadOnlyService, useValue: { isReadOnly: signal(readOnly) } },
                 { provide: AgentDefinitionsApiService, useValue: { definitions: signal([]) } },
                 { provide: LlmConfigStorageService, useValue: { isConfigsLoaded: signal(false), configs: signal([]) } },
@@ -229,6 +245,7 @@ describe('FlowBaseNodeComponent node number', () => {
     function render(node: NodeModel, { alwaysShow = false, otherNodes = [] as NodeModel[] } = {}): void {
         TestBed.configureTestingModule({
             providers: [
+                ...HTTP_PROVIDERS,
                 { provide: FlowReadOnlyService, useValue: { isReadOnly: signal(false) } },
                 { provide: AgentDefinitionsApiService, useValue: { definitions: signal([]) } },
                 {
@@ -391,6 +408,7 @@ describe('FlowBaseNodeComponent on a version diff canvas', () => {
     function render(node: NodeModel, state: { status: NodeDiffStatus } | null, hasMissingReferences = false): void {
         TestBed.configureTestingModule({
             providers: [
+                ...HTTP_PROVIDERS,
                 { provide: FlowReadOnlyService, useValue: { isReadOnly: signal(true) } },
                 { provide: AgentDefinitionsApiService, useValue: { definitions: signal([]) } },
                 { provide: LlmConfigStorageService, useValue: { isConfigsLoaded: signal(false), configs: signal([]) } },
@@ -524,6 +542,7 @@ describe('FlowBaseNodeComponent header', () => {
     function renderHeaderIcon(node: NodeModel): HTMLElement {
         TestBed.configureTestingModule({
             providers: [
+                ...HTTP_PROVIDERS,
                 { provide: FlowReadOnlyService, useValue: { isReadOnly: signal(false) } },
                 { provide: AgentDefinitionsApiService, useValue: { definitions: signal([]) } },
                 { provide: LlmConfigStorageService, useValue: { isConfigsLoaded: signal(false), configs: signal([]) } },
@@ -627,6 +646,7 @@ describe('FlowBaseNodeComponent subflow node whose flow was deleted', () => {
     function render(node: NodeModel): void {
         TestBed.configureTestingModule({
             providers: [
+                ...HTTP_PROVIDERS,
                 { provide: FlowReadOnlyService, useValue: { isReadOnly: signal(false) } },
                 { provide: AgentDefinitionsApiService, useValue: { definitions: signal([]) } },
                 { provide: LlmConfigStorageService, useValue: { isConfigsLoaded: signal(false), configs: signal([]) } },
@@ -680,5 +700,156 @@ describe('FlowBaseNodeComponent subflow node whose flow was deleted', () => {
         expect(element('.go-to-flow a')!.getAttribute('href')).toBe('/flows/7');
         expect(element('.blocked-badge')).toBeNull();
         expect(element('.title')!.textContent!.trim()).toBe('Invoices');
+    });
+});
+
+describe('FlowBaseNodeComponent "on" dot of a trigger node', () => {
+    const TRIGGERS_URL = '/api/webhook-triggers/';
+    const OTHER_TRIGGER_ID = LIVE_WEBHOOK_TRIGGER_ID + 1;
+    const loadedNodes = mapGraphDtoToFlowModel(liveGraph).nodes;
+
+    let http: HttpTestingController;
+
+    /** A node as a loaded flow has it. Ports are drawn through foblex directives that need a flow canvas; the dot does not depend on them. */
+    function loadedNode(type: NodeType, data: Record<string, unknown> = {}): NodeModel {
+        const node = loadedNodes.find((candidate) => candidate.type === type)!;
+        return { ...node, ports: [], data: { ...(node.data as object), ...data } } as NodeModel;
+    }
+    const webhookNode = (webhookTrigger: number | null): NodeModel =>
+        loadedNode(NodeType.WEBHOOK_TRIGGER, { webhook_trigger: webhookTrigger });
+    const telegramNode = (webhookTrigger: number | null): NodeModel =>
+        loadedNode(NodeType.TELEGRAM_TRIGGER, { webhook_trigger: webhookTrigger });
+    const scheduleNode = (isActive: boolean): NodeModel => loadedNode(NodeType.SCHEDULE_TRIGGER, { isActive });
+
+    const trigger = (id: number, isEnabled: boolean): WebhookTriggerModel => ({
+        id,
+        path: `hook-${id}`,
+        provider_type: 'direct',
+        ngrok_config: null,
+        is_enabled: isEnabled,
+    });
+
+    function setUp({ readOnly = false, canReadWebhooks = true } = {}): void {
+        TestBed.configureTestingModule({
+            providers: [
+                ...HTTP_PROVIDERS,
+                { provide: ConfigService, useValue: { apiUrl: '/api/' } },
+                { provide: PermissionsService, useValue: { can: () => canReadWebhooks } },
+                { provide: FlowReadOnlyService, useValue: { isReadOnly: signal(readOnly) } },
+                { provide: AgentDefinitionsApiService, useValue: { definitions: signal([]) } },
+                { provide: LlmConfigStorageService, useValue: { isConfigsLoaded: signal(false), configs: signal([]) } },
+                { provide: KeyValueTablesStorageService, useValue: { tables: signal([]), loadTables: () => of([]) } },
+            ],
+        });
+        http = TestBed.inject(HttpTestingController);
+        // A node is drawn inside a flow canvas, which this stands for.
+        TestBed.inject(WebhookTriggerStatesStorageService).attachCanvas();
+    }
+
+    function render(node: NodeModel): ComponentFixture<FlowBaseNodeComponent> {
+        const fixture = TestBed.createComponent(FlowBaseNodeComponent);
+        fixture.componentRef.setInput('node', node);
+        fixture.detectChanges();
+        return fixture;
+    }
+
+    function answerTriggerList(triggers: WebhookTriggerModel[]): void {
+        http.expectOne({ method: 'GET', url: TRIGGERS_URL }).flush({ results: triggers });
+    }
+
+    /** What the Online switch of a node panel does: the trigger is switched on the backend, then listed again. */
+    function switchTrigger(id: number, isEnabled: boolean): void {
+        TestBed.inject(WebhookTriggerService).setEnabled(id, isEnabled).subscribe();
+        http.expectOne({ method: 'PATCH', url: `${TRIGGERS_URL}${id}/` }).flush(trigger(id, isEnabled));
+        answerTriggerList([trigger(id, isEnabled)]);
+    }
+
+    const hasDot = (fixture: ComponentFixture<FlowBaseNodeComponent>): boolean => {
+        fixture.detectChanges();
+        return fixture.nativeElement.querySelector('.title .active-dot') !== null;
+    };
+
+    afterEach(() => http.verify());
+
+    it.each([
+        { kind: 'a webhook node whose trigger is online', node: webhookNode(LIVE_WEBHOOK_TRIGGER_ID), shown: true },
+        { kind: 'a Telegram node whose trigger is online', node: telegramNode(LIVE_WEBHOOK_TRIGGER_ID), shown: true },
+        { kind: 'a webhook node whose trigger is offline', node: webhookNode(OTHER_TRIGGER_ID), shown: false },
+        { kind: 'a Telegram node whose trigger is offline', node: telegramNode(OTHER_TRIGGER_ID), shown: false },
+        { kind: 'a webhook node with no trigger', node: webhookNode(null), shown: false },
+        { kind: 'a Telegram node with no trigger', node: telegramNode(null), shown: false },
+        // Binned or deleted: not in the list of triggers.
+        { kind: 'a webhook node whose trigger is not listed', node: webhookNode(999), shown: false },
+    ])('on a loaded flow, marks $kind with the dot: $shown', ({ node, shown }) => {
+        setUp();
+        const fixture = render(node);
+        answerTriggerList([trigger(LIVE_WEBHOOK_TRIGGER_ID, true), trigger(OTHER_TRIGGER_ID, false)]);
+
+        expect(hasDot(fixture)).toBe(shown);
+    });
+
+    it.each([true, false])('marks a schedule node with the dot only while it is active (active: %s)', (isActive) => {
+        setUp();
+
+        // No trigger list is asked for: http.verify() fails on any request.
+        expect(hasDot(render(scheduleNode(isActive)))).toBe(isActive);
+    });
+
+    it('follows a switch from the node panel, both ways, without making the flow unsaved', () => {
+        setUp();
+        const node = webhookNode(LIVE_WEBHOOK_TRIGGER_ID);
+        TestBed.inject(FlowService).setFlow({ nodes: [node], connections: [] });
+        TestBed.inject(SavedFlowStateService).setSavedFlow({ nodes: [node], connections: [] });
+        const unsaved = TestBed.inject(SavedFlowStateService).hasUnsavedChanges;
+        const fixture = render(node);
+        answerTriggerList([trigger(LIVE_WEBHOOK_TRIGGER_ID, true)]);
+        expect(hasDot(fixture)).toBe(true);
+
+        switchTrigger(LIVE_WEBHOOK_TRIGGER_ID, false);
+        expect(hasDot(fixture)).toBe(false);
+        expect(unsaved()).toBe(false);
+
+        switchTrigger(LIVE_WEBHOOK_TRIGGER_ID, true);
+        expect(hasDot(fixture)).toBe(true);
+        expect(unsaved()).toBe(false);
+    });
+
+    it('follows the trigger picked in the panel once the node holds it', () => {
+        setUp();
+        const fixture = render(webhookNode(LIVE_WEBHOOK_TRIGGER_ID));
+        answerTriggerList([trigger(LIVE_WEBHOOK_TRIGGER_ID, true), trigger(OTHER_TRIGGER_ID, false)]);
+
+        fixture.componentRef.setInput('node', webhookNode(OTHER_TRIGGER_ID));
+        expect(hasDot(fixture)).toBe(false);
+
+        fixture.componentRef.setInput('node', webhookNode(LIVE_WEBHOOK_TRIGGER_ID));
+        expect(hasDot(fixture)).toBe(true);
+    });
+
+    it('updates every node on the trigger, webhook and Telegram alike, from one list', () => {
+        setUp();
+        const webhook = render(webhookNode(LIVE_WEBHOOK_TRIGGER_ID));
+        const telegram = render(telegramNode(LIVE_WEBHOOK_TRIGGER_ID));
+        answerTriggerList([trigger(LIVE_WEBHOOK_TRIGGER_ID, true)]);
+        expect([hasDot(webhook), hasDot(telegram)]).toEqual([true, true]);
+
+        switchTrigger(LIVE_WEBHOOK_TRIGGER_ID, false);
+
+        expect([hasDot(webhook), hasDot(telegram)]).toEqual([false, false]);
+    });
+
+    it("shows the trigger's state on a read-only flow or a version preview too", () => {
+        setUp({ readOnly: true });
+        const fixture = render(webhookNode(LIVE_WEBHOOK_TRIGGER_ID));
+        answerTriggerList([trigger(LIVE_WEBHOOK_TRIGGER_ID, true)]);
+
+        expect(hasDot(fixture)).toBe(true);
+    });
+
+    it('asks for no trigger list and shows no dot to a user who may not read webhook triggers', () => {
+        setUp({ canReadWebhooks: false });
+
+        // http.verify() fails on any request.
+        expect(hasDot(render(webhookNode(LIVE_WEBHOOK_TRIGGER_ID)))).toBe(false);
     });
 });

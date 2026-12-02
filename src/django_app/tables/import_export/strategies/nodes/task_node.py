@@ -93,6 +93,7 @@ class TaskNodeStrategy(EntityImportExportStrategy):
             inline_surface_data,
             id_mapper,
             kwargs.get("org_id"),
+            kwargs.get("user"),
         )
 
         return task_node

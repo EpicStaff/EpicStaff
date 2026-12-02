@@ -82,11 +82,10 @@ class GraphStrategy(EntityImportExportStrategy):
         )
         deps[EntityType.LLM_CONFIG] = set()
         deps[EntityType.LABEL] = set(instance.labels.values_list("id", flat=True))
-        deps[EntityType.LLM_CONFIG] |= set(
-            instance.classification_decision_table_node_list.values_list(
-                "default_llm_config_id", flat=True
-            )
-        )
+        for cdt_llm_config_ids in instance.classification_decision_table_node_list.values_list(
+            "default_llm_config_id", "fallback_llm_config_id"
+        ):
+            deps[EntityType.LLM_CONFIG] |= set(cdt_llm_config_ids)
         deps[EntityType.LLM_CONFIG] |= set(
             ClassificationDecisionTablePrompt.objects.filter(cdt_node__graph=instance).values_list(
                 "llm_config_id", flat=True

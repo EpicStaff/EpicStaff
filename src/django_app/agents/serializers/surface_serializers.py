@@ -74,7 +74,7 @@ class SurfacePythonToolReadSerializer(ReferenceNamesSerializerMixin, serializers
 
     class Meta:
         model = SurfacePythonTool
-        fields = ["python_tool", "mode"]
+        fields = ["id", "python_tool", "mode", "name", "description", "settings"]
         read_only_fields = fields
 
 
@@ -197,8 +197,13 @@ class SurfaceKnowledgeReadSerializer(ReferenceNamesSerializerMixin, serializers.
 
 
 class SurfacePythonToolWriteSerializer(serializers.Serializer):
+    # Present for a connection the surface already has, absent for a new one.
+    id = serializers.IntegerField(required=False)
     python_tool = EntityPermissionRelatedField(kind="python_tool")
     mode = serializers.ChoiceField(choices=ToolMode.choices)
+    name = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+    description = serializers.CharField(required=False, allow_blank=True, default="")
+    settings = serializers.DictField(required=False, default=dict)
 
 
 class SurfaceMcpToolWriteSerializer(serializers.Serializer):

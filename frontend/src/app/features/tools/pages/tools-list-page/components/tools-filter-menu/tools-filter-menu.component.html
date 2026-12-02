@@ -9,6 +9,7 @@
         placeholder="Search item..."
         [ngModel]="searchTerm()"
         (ngModelChange)="searchTerm.set($event)"
+        [ngModelOptions]="{ standalone: true }"
     />
 
     <div class="filter-menu__list">
@@ -77,7 +78,7 @@
             type="outline-primary"
             (click)="onClear()"
         >
-            Clear Filter
+            Clear filter
         </app-button>
 
         <div class="filter-menu__footer-actions">
@@ -92,7 +93,7 @@
                 type="primary"
                 (click)="onSave()"
             >
-                Save Changes
+                Save changes
             </app-button>
         </div>
     </div>

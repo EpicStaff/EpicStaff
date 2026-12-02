@@ -22,7 +22,7 @@ export const LLM_LIBRARY_CAPABILITIES: SelectItem[] = [
     { name: SYSTEM_ONE_LABEL, value: 'system_one' },
 ];
 
-/** What "Add Model" offers: a config of one section's kind, by section key. */
+/** What "Create model" offers: a config of one section's kind, by section key. */
 export const AI_MODELS_ADD_OPTIONS: readonly { key: LibrarySectionKey; label: string }[] = [
     { key: 'llm', label: AI_MODELS_SECTION_TITLES.llm },
     { key: 'embedding', label: 'Embedding' },
