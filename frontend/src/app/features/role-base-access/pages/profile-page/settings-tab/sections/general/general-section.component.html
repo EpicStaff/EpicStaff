@@ -1,7 +1,17 @@
 <app-settings-section
     heading="General"
-    description="The timezones for the dates you see and the schedules you create."
+    description="The timezones for the dates you see and the schedules you create, and how lists open."
 >
+    <ng-container ngProjectAs="[settingsSectionActions]">
+        <!-- Hidden, not removed, while nothing differs from the defaults: the header keeps its height. -->
+        <app-button
+            type="outline-secondary"
+            [style.visibility]="hasOverrides() ? null : 'hidden'"
+            (click)="confirmReset()"
+            >Reset to defaults</app-button
+        >
+    </ng-container>
+
     <app-settings-row
         label="Display timezone"
         hint="Dates and times across the app are shown in it"
@@ -21,4 +31,6 @@
             [offerBrowserZone]="true"
         />
     </app-settings-row>
+
+    <app-lists-settings class="general-section__lists" />
 </app-settings-section>

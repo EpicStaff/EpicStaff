@@ -29,7 +29,7 @@ function userWithMyTimeouts(): GetMeResponse {
         ...user,
         preferences: {
             ...user.preferences,
-            code: { python_template: null, mcp_timeout: 120, mcp_init_timeout: 25 },
+            code: { ...user.preferences.code, mcp_timeout: 120, mcp_init_timeout: 25 },
         },
     };
 }

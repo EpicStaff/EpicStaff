@@ -10,8 +10,13 @@ export interface NumberPreference<K extends string = string> {
     readonly key: K;
     readonly label: string;
     readonly hint: string;
-    /** What applies while nothing is stored; the field shows it, and a screen reader hears it is the default. */
-    readonly appDefault: number;
+    /**
+     * What applies while nothing is stored; the field shows it, and a screen reader hears it is the default. `null`:
+     * no single value applies (each table or editor keeps its own), so the field stays empty and shows `emptyLabel`.
+     */
+    readonly appDefault: number | null;
+    /** The placeholder of an empty field whose `appDefault` is `null`, naming what applies then. */
+    readonly emptyLabel?: string;
     readonly min: number;
     /** `null`: no upper limit. */
     readonly max: number | null;
@@ -19,6 +24,8 @@ export interface NumberPreference<K extends string = string> {
     readonly allowDecimal?: boolean;
     /** The arrows' step, in the units the field shows. */
     readonly stepSize?: number;
+    /** Only multiples of it are accepted, in the units the field shows; any other value is marked, as one out of range. */
+    readonly multipleOf?: number;
     /**
      * Stored as a fraction (`appDefault`, `min` and `max` too), shown and typed as a percent, as the LLM config dialog
      * shows such a setting.
@@ -45,6 +52,9 @@ const PERCENT_SCALE = 100;
     templateUrl: './settings-number-input.component.html',
     styleUrls: ['./settings-number-input.component.scss'],
     imports: [ReactiveFormsModule, InputNumberComponent, SettingsResettableFieldComponent],
+    host: {
+        '[class.settings-number-input--named-default]': 'preference().appDefault === null',
+    },
 })
 export class SettingsNumberInputComponent {
     readonly preference = input.required<NumberPreference>();
@@ -60,19 +70,27 @@ export class SettingsNumberInputComponent {
     protected readonly shown = computed(() => {
         const { appDefault, min, max } = this.preference();
         return {
-            appDefault: this.toShown(appDefault),
+            appDefault: appDefault === null ? null : this.toShown(appDefault),
             min: this.toShown(min),
             max: max === null ? null : this.toShown(max),
         };
     });
-    /** Shown only while the field is emptied, before it gets the default back on blur. */
-    protected readonly placeholder = computed(() => String(this.shown().appDefault));
+    /**
+     * Shown only while the field is emptied, before it gets the default back on blur; with no single default, while
+     * the field is empty.
+     */
+    protected readonly placeholder = computed(() => {
+        const appDefault = this.shown().appDefault;
+        return appDefault === null ? (this.preference().emptyLabel ?? '') : String(appDefault);
+    });
     protected readonly rangeError = computed(() => {
-        const ownError = this.preference().rangeError;
+        const { rangeError: ownError, percent, multipleOf } = this.preference();
         if (ownError) return ownError;
-        const unit = this.preference().percent ? '%' : '';
+        const unit = percent ? '%' : '';
         const { min, max } = this.shown();
-        return max === null ? `Enter ${min}${unit} or more` : `Enter a value from ${min}${unit} to ${max}${unit}`;
+        const range =
+            max === null ? `Enter ${min}${unit} or more` : `Enter a value from ${min}${unit} to ${max}${unit}`;
+        return multipleOf ? `${range}, in steps of ${multipleOf}${unit}` : range;
     });
 
     /**
@@ -85,7 +103,8 @@ export class SettingsNumberInputComponent {
         untracked(() => {
             if (!this.control.valid) return;
             if (this.control.pristine || this.storedValueOf(this.control.value) !== value) {
-                this.control.setValue(this.toShown(value ?? appDefault), { emitEvent: false });
+                const inEffect = value ?? appDefault;
+                this.control.setValue(inEffect === null ? null : this.toShown(inEffect), { emitEvent: false });
             }
         });
     });
@@ -118,8 +137,11 @@ export class SettingsNumberInputComponent {
     /** Leaving an emptied field shows the default it now follows. */
     protected onFocusOut(event: FocusEvent): void {
         const host = event.currentTarget as HTMLElement;
-        if (host.contains(event.relatedTarget as Node | null) || this.control.value !== null) return;
-        this.control.setValue(this.shown().appDefault, { emitEvent: false });
+        const appDefault = this.shown().appDefault;
+        if (host.contains(event.relatedTarget as Node | null) || this.control.value !== null || appDefault === null) {
+            return;
+        }
+        this.control.setValue(appDefault, { emitEvent: false });
     }
 
     protected resetToDefault(): void {
@@ -144,7 +166,9 @@ export class SettingsNumberInputComponent {
         const value = control.value;
         if (value === null) return null;
         const { min, max } = this.shown();
-        return value < min || (max !== null && value > max) ? { range: true } : null;
+        if (value < min || (max !== null && value > max)) return { range: true };
+        const multipleOf = this.preference().multipleOf;
+        return multipleOf && value % multipleOf !== 0 ? { step: true } : null;
     }
 }
 

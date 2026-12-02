@@ -46,3 +46,13 @@
     font-weight: var(--text-body-small-weight);
     line-height: var(--text-body-small-line-height);
 }
+
+// A group under its own title, apart from what new nodes and tools start with above it.
+.code-editor-group {
+    margin-top: layout.$group-gap;
+}
+
+.code-editor-group__title {
+    @include layout.group-title;
+    margin: 0 0 layout.$group-title-gap;
+}

@@ -1,0 +1,46 @@
+<section
+    class="lists-settings"
+    [attr.aria-labelledby]="titleId"
+>
+    <h3
+        class="lists-settings__title"
+        [id]="titleId"
+    >
+        Lists
+    </h3>
+    <!-- Rows of their own: the first one then draws no divider under the title. -->
+    <div>
+        <app-settings-row
+            [label]="pageSize.label"
+            [hint]="pageSize.hint"
+        >
+            <app-settings-number-input
+                #pageSizeInput
+                [preference]="pageSize"
+                [value]="lists().page_size"
+                (valueChange)="savePageSize($event)"
+            />
+        </app-settings-row>
+
+        @for (picker of presetPickers(); track picker.key) {
+            <app-settings-row
+                [label]="picker.label"
+                [hint]="picker.hint"
+            >
+                @if (withoutPresets()[picker.key]) {
+                    <p class="lists-settings__no-presets">{{ picker.noPresetsHint }}</p>
+                } @else {
+                    <app-select
+                        [items]="presetItems()[picker.key]"
+                        [selectedValue]="shownPresets()[picker.key]"
+                        [placeholder]="noPresetLabel"
+                        [showSearch]="true"
+                        variant="boxed"
+                        panelClass="settings-select-panel"
+                        (changed)="savePreset(picker.key, $event)"
+                    />
+                }
+            </app-settings-row>
+        }
+    </div>
+</section>

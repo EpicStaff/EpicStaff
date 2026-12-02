@@ -1,10 +1,14 @@
 /** The personal settings of the signed-in user, grouped in sections. Each section is saved on its own. */
 
+export type ChatSendKey = 'enter' | 'ctrl_enter';
+
 export interface GeneralPreferences {
     /** IANA zone dates are shown in; `null` follows the browser. */
     readonly display_timezone: string | null;
     /** IANA zone new schedule triggers open with; `null` follows the browser. */
     readonly default_timezone: string | null;
+    /** `enter`: Enter sends, Shift+Enter adds a line. `ctrl_enter`: Ctrl+Enter sends, Enter adds a line. */
+    readonly chat_send_key: ChatSendKey;
 }
 
 export type FlowEdgeStyle = 'orthogonal' | 'adaptive-curve';
@@ -93,7 +97,10 @@ export interface VoiceDefaults {
     readonly stop_prompt: string | null;
 }
 
-/** What new Python nodes and new MCP tools start with. `null` means "use the app default". */
+/**
+ * What new Python nodes and new MCP tools start with, and how code editors show code. `null` means "use the app
+ * default".
+ */
 export interface CodeDefaults {
     /** The code a new Python node starts with; it calls the template's `main` function. */
     readonly python_template: string | null;
@@ -101,6 +108,21 @@ export interface CodeDefaults {
     readonly mcp_timeout: number | null;
     /** Seconds a new MCP tool waits for its server session to start. */
     readonly mcp_init_timeout: number | null;
+    /** Font size of code editors (12–18); `null` keeps the editor's default. */
+    readonly editor_font_size: number | null;
+    readonly editor_word_wrap: boolean;
+    readonly editor_minimap: boolean;
+}
+
+/** How lists open for the user. `null` means "use the app default". */
+export interface ListPreferences {
+    /** Rows per page of the audit and session tables (10–100, step 10); `null` keeps each table's own default. */
+    readonly page_size: number | null;
+    /** The filter preset each list opens with, per organization. Only the user's own presets (and shared audit ones). */
+    readonly flow_preset_id: OrgKeyedId;
+    readonly tool_preset_id: OrgKeyedId;
+    readonly audit_sessions_preset_id: OrgKeyedId;
+    readonly audit_user_actions_preset_id: OrgKeyedId;
 }
 
 /** The effective preferences: the server's defaults merged with what the user stored. */
@@ -112,6 +134,7 @@ export interface UserPreferences {
     readonly knowledge: KnowledgeDefaults;
     readonly voice: VoiceDefaults;
     readonly code: CodeDefaults;
+    readonly lists: ListPreferences;
 }
 
 export type PreferenceSection = keyof UserPreferences;
@@ -121,6 +144,7 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
     general: {
         display_timezone: null,
         default_timezone: null,
+        chat_send_key: 'enter',
     },
     flow_editor: {
         arrow_colors: true,
@@ -164,6 +188,16 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
         python_template: null,
         mcp_timeout: null,
         mcp_init_timeout: null,
+        editor_font_size: null,
+        editor_word_wrap: true,
+        editor_minimap: false,
+    },
+    lists: {
+        page_size: null,
+        flow_preset_id: {},
+        tool_preset_id: {},
+        audit_sessions_preset_id: {},
+        audit_user_actions_preset_id: {},
     },
 };
 

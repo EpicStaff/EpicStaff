@@ -28,11 +28,15 @@ const APP_DEFAULT_TEMPLATE = 'def main():\n    return\n';
 const TEMPLATE = 'Python node template';
 const REQUEST_TIMEOUT = 'MCP request timeout (seconds)';
 const CONNECTION_TIMEOUT = 'MCP connection timeout (seconds)';
+const FONT_SIZE = 'Font size';
 
 const NO_CODE_DEFAULTS: CodeDefaults = {
     python_template: null,
     mcp_timeout: null,
     mcp_init_timeout: null,
+    editor_font_size: null,
+    editor_word_wrap: true,
+    editor_minimap: false,
 };
 
 // jsdom has no ResizeObserver; the header button's collapse-on-overflow only needs it to exist.
@@ -133,6 +137,17 @@ describe('CodeSectionComponent', () => {
         fixture.detectChanges();
     }
 
+    /** The row labelled `label`. */
+    function row(label: string): HTMLElement {
+        return Array.from(element().querySelectorAll<HTMLElement>('app-settings-row')).find(
+            (candidate) => candidate.querySelector('.settings-row__label')?.textContent?.trim() === label
+        )!;
+    }
+
+    function toggle(label: string): HTMLInputElement {
+        return row(label).querySelector<HTMLInputElement>('app-toggle-switch input')!;
+    }
+
     /** The field's reset button: always there, so the row keeps its width, but hidden while the default applies. */
     function resetButton(label: string): HTMLButtonElement {
         return element().querySelector<HTMLButtonElement>(`button[aria-label="Reset ${label} to default"]`)!;
@@ -173,6 +188,14 @@ describe('CodeSectionComponent', () => {
         }
         expect(isShown(headerReset())).toBe(false);
         expect(descriptions(templateGroup())).toContain('Default');
+        expect(numberInput(FONT_SIZE).value).toBe('');
+        expect(numberInput(FONT_SIZE).placeholder).toBe('Editor default');
+        expect(row(FONT_SIZE).querySelector('.settings-row__hint')!.textContent!.trim()).toBe(
+            'The size of the text in code editors, in pixels. Empty: 14, or 12 on a Mac'
+        );
+        expect(isShown(resetButton(FONT_SIZE))).toBe(false);
+        expect(toggle('Word wrap').checked).toBe(true);
+        expect(toggle('Minimap').checked).toBe(false);
     });
 
     it.each([
@@ -252,6 +275,8 @@ describe('CodeSectionComponent', () => {
         { label: REQUEST_TIMEOUT, text: '1800', saved: { mcp_timeout: 1800 } },
         { label: CONNECTION_TIMEOUT, text: '1', saved: { mcp_init_timeout: 1 } },
         { label: CONNECTION_TIMEOUT, text: '120', saved: { mcp_init_timeout: 120 } },
+        { label: FONT_SIZE, text: '12', saved: { editor_font_size: 12 } },
+        { label: FONT_SIZE, text: '18', saved: { editor_font_size: 18 } },
     ])('$label $text is saved', ({ label, text, saved }) => {
         render();
 
@@ -266,6 +291,8 @@ describe('CodeSectionComponent', () => {
         { label: REQUEST_TIMEOUT, text: '1801', error: 'Enter a value from 1 to 1800' },
         { label: CONNECTION_TIMEOUT, text: '0', error: 'Enter a value from 1 to 120' },
         { label: CONNECTION_TIMEOUT, text: '121', error: 'Enter a value from 1 to 120' },
+        { label: FONT_SIZE, text: '11', error: 'Enter a value from 12 to 18' },
+        { label: FONT_SIZE, text: '19', error: 'Enter a value from 12 to 18' },
     ])('$label $text is marked and not saved', ({ label, text, error }) => {
         render();
 
@@ -275,17 +302,58 @@ describe('CodeSectionComponent', () => {
         expect(descriptions(numberInput(label))).toContain(error);
     });
 
+    it('the font size reset brings back the editor default', () => {
+        render({ editor_font_size: 16 });
+
+        resetButton(FONT_SIZE).click();
+        fixture.detectChanges();
+
+        expect(savedBody()).toEqual({ editor_font_size: null });
+        expect(numberInput(FONT_SIZE).value).toBe('');
+        expect(isShown(resetButton(FONT_SIZE))).toBe(false);
+    });
+
+    it.each([
+        { label: 'Word wrap', saved: { editor_word_wrap: false } },
+        { label: 'Minimap', saved: { editor_minimap: true } },
+    ])('switching $label saves $saved', ({ label, saved }) => {
+        render();
+
+        toggle(label).click();
+        fixture.detectChanges();
+
+        expect(savedBody()).toEqual(saved);
+        expect(isShown(headerReset())).toBe(true);
+    });
+
     it('"Reset to defaults" clears every setting in one save', () => {
-        render({ python_template: 'def main(): pass', mcp_timeout: 120, mcp_init_timeout: 25 });
+        render({
+            python_template: 'def main(): pass',
+            mcp_timeout: 120,
+            mcp_init_timeout: 25,
+            editor_font_size: 16,
+            editor_word_wrap: false,
+            editor_minimap: true,
+        });
         expect(isShown(headerReset())).toBe(true);
 
         headerReset().click();
         fixture.detectChanges();
 
-        expect(savedBody()).toEqual({ python_template: null, mcp_timeout: null, mcp_init_timeout: null });
+        expect(savedBody()).toEqual({
+            python_template: null,
+            mcp_timeout: null,
+            mcp_init_timeout: null,
+            editor_font_size: null,
+            editor_word_wrap: true,
+            editor_minimap: false,
+        });
         expect(shownTemplate()).toBe(APP_DEFAULT_TEMPLATE);
         expect(shownNumber(REQUEST_TIMEOUT)).toBe('30');
         expect(shownNumber(CONNECTION_TIMEOUT)).toBe('10');
+        expect(numberInput(FONT_SIZE).value).toBe('');
+        expect(toggle('Word wrap').checked).toBe(true);
+        expect(toggle('Minimap').checked).toBe(false);
         expect(isShown(headerReset())).toBe(false);
     });
 

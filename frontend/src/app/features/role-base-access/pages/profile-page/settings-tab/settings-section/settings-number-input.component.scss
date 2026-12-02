@@ -2,3 +2,9 @@
     display: block;
     width: 100%;
 }
+
+// With no single default, an empty field's placeholder names what applies ("Table default"): a value like the ones the
+// other fields show, so it takes the text colour, not the placeholder grey. Deep, as the input is the number field's.
+:host(.settings-number-input--named-default) ::ng-deep .input::placeholder {
+    color: var(--color-text-primary);
+}

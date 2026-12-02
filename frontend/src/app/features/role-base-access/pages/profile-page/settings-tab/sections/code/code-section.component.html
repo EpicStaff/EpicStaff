@@ -1,6 +1,6 @@
 <app-settings-section
     heading="Code"
-    description="What new Python nodes and new MCP tools start with. Each node and tool can still change them."
+    description="What new Python nodes and new MCP tools start with (each node and tool can still change it), and how code editors show code."
 >
     <ng-container ngProjectAs="[settingsSectionActions]">
         <!-- Hidden, not removed, while nothing differs from the defaults: the header keeps its height. -->
@@ -72,4 +72,43 @@
             />
         </app-settings-row>
     }
+
+    <section
+        class="code-editor-group"
+        [attr.aria-labelledby]="editorGroupTitleId"
+    >
+        <h3
+            class="code-editor-group__title"
+            [id]="editorGroupTitleId"
+        >
+            Code editor
+        </h3>
+        <!-- Rows of their own: the first one then draws no divider under the title. -->
+        <div>
+            <app-settings-row
+                [label]="editorFontSize.label"
+                [hint]="editorFontSize.hint"
+            >
+                <app-settings-number-input
+                    [preference]="editorFontSize"
+                    [value]="code().editor_font_size"
+                    (valueChange)="saveEditorFontSize($event)"
+                />
+            </app-settings-row>
+
+            @for (toggle of editorToggles; track toggle.key) {
+                <app-settings-row
+                    [label]="toggle.label"
+                    [hint]="toggle.hint"
+                    [labelsControl]="false"
+                >
+                    <app-toggle-switch
+                        [ariaLabel]="toggle.label"
+                        [checked]="code()[toggle.key]"
+                        (checkedChange)="setEditorToggle(toggle.key, $event)"
+                    />
+                </app-settings-row>
+            }
+        </div>
+    </section>
 </app-settings-section>

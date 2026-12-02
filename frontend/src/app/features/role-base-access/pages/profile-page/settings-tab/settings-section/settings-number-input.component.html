@@ -14,6 +14,7 @@
         [max]="shown().max"
         [allowDecimal]="preference().allowDecimal ?? false"
         [stepSize]="preference().stepSize ?? 1"
+        [invalid]="control.hasError('step')"
         [errorMessage]="rangeError()"
         (focusout)="onFocusOut($event)"
     />

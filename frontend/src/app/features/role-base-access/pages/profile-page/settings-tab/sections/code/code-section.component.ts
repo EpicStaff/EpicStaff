@@ -1,15 +1,20 @@
 import { Component, computed, DestroyRef, effect, inject, signal, untracked, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ButtonComponent, ConfirmationDialogService } from '@shared/components';
+import { ButtonComponent, ConfirmationDialogService, ToggleSwitchComponent } from '@shared/components';
 import {
     DEFAULT_MCP_INIT_TIMEOUT,
     DEFAULT_MCP_TIMEOUT,
     DEFAULT_PYTHON_NODE_CODE,
+    MAX_EDITOR_FONT_SIZE,
     MCP_INIT_TIMEOUT_MAX,
     MCP_INIT_TIMEOUT_MIN,
     MCP_TIMEOUT_MAX,
     MCP_TIMEOUT_MIN,
+    MIN_EDITOR_FONT_SIZE,
+    MONACO_DEFAULT_FONT_SIZE,
+    MONACO_DEFAULT_FONT_SIZE_MAC,
 } from '@shared/constants';
+import { DEFAULT_USER_PREFERENCES } from '@shared/models';
 
 import { UserPreferencesService } from '../../../../../../../services/auth/user-preferences.service';
 import { CodeEditorComponent } from '../../../../../../../user-settings-page/tools/custom-tool-editor/code-editor/code-editor.component';
@@ -25,9 +30,18 @@ const PYTHON_TEMPLATE_MAX_LENGTH = 20000;
 /** Tall enough for a short function and its imports; a longer template scrolls. */
 const TEMPLATE_EDITOR_HEIGHT = 240;
 
-let nextTemplateId = 0;
+let nextCodeSectionId = 0;
 
 type McpTimeoutKey = 'mcp_timeout' | 'mcp_init_timeout';
+type EditorToggleKey = 'editor_word_wrap' | 'editor_minimap';
+
+interface EditorToggle {
+    readonly key: EditorToggleKey;
+    readonly label: string;
+    readonly hint: string;
+}
+
+const CODE_DEFAULTS = DEFAULT_USER_PREFERENCES.code;
 
 const MCP_TIMEOUTS: readonly NumberPreference<McpTimeoutKey>[] = [
     {
@@ -48,9 +62,33 @@ const MCP_TIMEOUTS: readonly NumberPreference<McpTimeoutKey>[] = [
     },
 ];
 
+/** Monaco's default size differs by OS, so an empty field names it instead of showing a number; the hint gives it. */
+const EDITOR_FONT_SIZE: NumberPreference<'editor_font_size'> = {
+    key: 'editor_font_size',
+    label: 'Font size',
+    hint: `The size of the text in code editors, in pixels. Empty: ${MONACO_DEFAULT_FONT_SIZE}, or ${MONACO_DEFAULT_FONT_SIZE_MAC} on a Mac`,
+    appDefault: null,
+    emptyLabel: 'Editor default',
+    min: MIN_EDITOR_FONT_SIZE,
+    max: MAX_EDITOR_FONT_SIZE,
+};
+
+const EDITOR_TOGGLES: readonly EditorToggle[] = [
+    {
+        key: 'editor_word_wrap',
+        label: 'Word wrap',
+        hint: 'Wrap long lines instead of scrolling sideways',
+    },
+    {
+        key: 'editor_minimap',
+        label: 'Minimap',
+        hint: 'Show an overview of the code at the right edge of the editor',
+    },
+];
+
 /**
- * Settings → Code: the code new Python nodes start with, and the timeouts of new MCP tools. Its preferences are stored
- * in the `code` section; "Reset to defaults" in the header clears them all at once.
+ * Settings → Code: the code new Python nodes start with, the timeouts of new MCP tools, and how code editors show
+ * code. Its preferences are stored in the `code` section; "Reset to defaults" in the header clears them all at once.
  */
 @Component({
     selector: 'app-code-section',
@@ -63,6 +101,7 @@ const MCP_TIMEOUTS: readonly NumberPreference<McpTimeoutKey>[] = [
         SettingsResettableFieldComponent,
         SettingsRowComponent,
         SettingsSectionComponent,
+        ToggleSwitchComponent,
     ],
 })
 export class CodeSectionComponent {
@@ -77,8 +116,15 @@ export class CodeSectionComponent {
     protected readonly templateText = signal(this.code().python_template ?? DEFAULT_PYTHON_NODE_CODE);
     protected readonly templateTooLong = computed(() => this.templateText().length > PYTHON_TEMPLATE_MAX_LENGTH);
     protected readonly hasOverrides = computed(() => {
-        const { python_template, mcp_timeout, mcp_init_timeout } = this.code();
-        return python_template !== null || mcp_timeout !== null || mcp_init_timeout !== null;
+        const code = this.code();
+        return (
+            code.python_template !== null ||
+            code.mcp_timeout !== null ||
+            code.mcp_init_timeout !== null ||
+            code.editor_font_size !== null ||
+            code.editor_word_wrap !== CODE_DEFAULTS.editor_word_wrap ||
+            code.editor_minimap !== CODE_DEFAULTS.editor_minimap
+        );
     });
 
     /**
@@ -96,12 +142,15 @@ export class CodeSectionComponent {
     });
 
     protected readonly templateLabel = 'Python node template';
-    protected readonly templateLabelId = `python-template-label-${++nextTemplateId}`;
-    protected readonly templateHintId = `python-template-hint-${nextTemplateId}`;
-    protected readonly templateErrorId = `python-template-error-${nextTemplateId}`;
+    protected readonly templateLabelId = `python-template-label-${++nextCodeSectionId}`;
+    protected readonly templateHintId = `python-template-hint-${nextCodeSectionId}`;
+    protected readonly templateErrorId = `python-template-error-${nextCodeSectionId}`;
     protected readonly templateLengthError = `Enter at most ${PYTHON_TEMPLATE_MAX_LENGTH} characters`;
     protected readonly templateEditorHeight = TEMPLATE_EDITOR_HEIGHT;
     protected readonly timeouts = MCP_TIMEOUTS;
+    protected readonly editorFontSize = EDITOR_FONT_SIZE;
+    protected readonly editorToggles = EDITOR_TOGGLES;
+    protected readonly editorGroupTitleId = `code-editor-group-title-${nextCodeSectionId}`;
 
     private readonly confirmationDialog = inject(ConfirmationDialogService);
     private readonly destroyRef = inject(DestroyRef);
@@ -138,10 +187,18 @@ export class CodeSectionComponent {
         this.preferencesService.patchSection('code', { [key]: value });
     }
 
+    protected saveEditorFontSize(value: number | null): void {
+        this.preferencesService.patchSection('code', { editor_font_size: value });
+    }
+
+    protected setEditorToggle(key: EditorToggleKey, checked: boolean): void {
+        this.preferencesService.patchSection('code', { [key]: checked });
+    }
+
     protected confirmReset(): void {
         confirmResetToDefaults(
             this.confirmationDialog,
-            'New Python nodes and new MCP tools start with the app defaults again.'
+            'New Python nodes and new MCP tools start with the app defaults again, and code editors show code as the app sets it.'
         )
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe(() => this.resetToDefaults());
@@ -154,6 +211,9 @@ export class CodeSectionComponent {
             python_template: null,
             mcp_timeout: null,
             mcp_init_timeout: null,
+            editor_font_size: null,
+            editor_word_wrap: CODE_DEFAULTS.editor_word_wrap,
+            editor_minimap: CODE_DEFAULTS.editor_minimap,
         });
         // "Reset to defaults" hides now; without this the focus would drop to the top of the page.
         this.templateEditor().focus();

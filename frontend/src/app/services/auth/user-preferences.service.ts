@@ -1,7 +1,7 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { computed, DestroyRef, effect, inject, Injectable, Signal, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { DEFAULT_USER_PREFERENCES, PreferenceSection, UserPreferences } from '@shared/models';
+import { ChatSendKey, DEFAULT_USER_PREFERENCES, PreferenceSection, UserPreferences } from '@shared/models';
 import { effectiveZone, extractHttpErrorMessage, humanizeErrorMessage } from '@shared/utils';
 import { catchError, concatMap, EMPTY, groupBy, mergeMap, Observable, Subject, tap } from 'rxjs';
 
@@ -79,11 +79,19 @@ export class UserPreferencesService {
                 ...stored.code,
                 ...pendingSections.code,
             },
+            lists: {
+                ...DEFAULT_USER_PREFERENCES.lists,
+                ...stored.lists,
+                ...pendingSections.lists,
+            },
         };
     });
 
     /** The IANA zone dates are shown in: the chosen display timezone, or the browser's while none is chosen. */
     readonly displayZone: Signal<string> = computed(() => effectiveZone(this.effective().general.display_timezone));
+
+    /** The key that sends a chat message in every chat. */
+    readonly chatSendKey: Signal<ChatSendKey> = computed(() => this.effective().general.chat_send_key);
 
     /** Changes still waiting out their debounce, per section. Moved to a PATCH when the section is sent. */
     private readonly unsent = new Map<PreferenceSection, SectionValues>();

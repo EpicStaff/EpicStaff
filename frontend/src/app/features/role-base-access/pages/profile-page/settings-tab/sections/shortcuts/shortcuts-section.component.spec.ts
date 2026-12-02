@@ -7,6 +7,7 @@ import {
     activeOrgInterceptor,
     ORGANIZATION_HEADER,
 } from '../../../../../../../core/interceptors/active-org.interceptor';
+import { PLATFORM_IS_MAC } from '../../../../../../../core/services/platform-is-mac.token';
 import { ActiveOrgService } from '../../../../../../../services/auth/active-org.service';
 import { ProfileService } from '../../../../../../../services/auth/profile.service';
 import {
@@ -16,11 +17,14 @@ import {
     ORGANIZATION_B,
     PROFILE_URL,
 } from '../../../../../../../services/auth/testing/current-user-fixtures';
+import { PREFERENCES_SAVE_DEBOUNCE_MS } from '../../../../../../../services/auth/user-preferences.service';
 import { ConfigService } from '../../../../../../../services/config';
 import { ResizeObserverStub } from '../../../../../../../visual-programming/components/shortcuts-editor/testing/shortcuts-editor.fixture';
 import { ShortcutsSectionComponent } from './shortcuts-section.component';
 
 const GRAPH_LIGHT_URL = '/api/graph-light/';
+const GENERAL_URL = '/api/profile/preferences/general/';
+const SEND_WITH = 'Send message with';
 
 const SAVED_SHORTCUTS: ShortcutSettings = {
     custom: [
@@ -58,6 +62,7 @@ describe('ShortcutsSectionComponent', () => {
 
     afterEach(() => {
         http.verify();
+        vi.useRealTimers();
         localStorage.clear();
         vi.unstubAllGlobals();
     });
@@ -109,6 +114,62 @@ describe('ShortcutsSectionComponent', () => {
     function newShortcutEditor(): Element | null {
         return fixture.nativeElement.querySelector('.shortcuts__flow > app-shortcut-editor');
     }
+
+    /** The row labelled `label`. */
+    function row(label: string): HTMLElement {
+        return Array.from(
+            (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>('app-settings-row')
+        ).find((candidate) => candidate.querySelector('.settings-row__label')?.textContent?.trim() === label)!;
+    }
+
+    function sendKeyOption(label: string): HTMLButtonElement {
+        return Array.from(row(SEND_WITH).querySelectorAll<HTMLButtonElement>('.segmented__option')).find(
+            (option) => option.textContent?.trim() === label
+        )!;
+    }
+
+    function sendKeyHint(): string {
+        return row(SEND_WITH).querySelector('.settings-row__hint')!.textContent!.trim();
+    }
+
+    /** The section's header and the editor's own list settle first; the preference saves wait out their debounce. */
+    async function settleWithFakeSaveTimers(): Promise<void> {
+        await answerFlows(expectFlowsRequest(), []);
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    }
+
+    it('shows Enter as the chat send key by default, Shift+Enter adding a line', async () => {
+        await settleWithFakeSaveTimers();
+
+        expect(sendKeyOption('Enter').getAttribute('aria-pressed')).toBe('true');
+        expect(sendKeyOption('Ctrl+Enter').getAttribute('aria-pressed')).toBe('false');
+        expect(sendKeyHint()).toBe('Sends a chat message, as Ctrl+Enter does. Shift+Enter adds a new line');
+    });
+
+    it('picking Ctrl+Enter saves it in the general section and says Enter now adds a line', async () => {
+        await settleWithFakeSaveTimers();
+
+        sendKeyOption('Ctrl+Enter').click();
+        render();
+        vi.advanceTimersByTime(PREFERENCES_SAVE_DEBOUNCE_MS);
+
+        const save = http.expectOne({ method: 'PATCH', url: GENERAL_URL });
+        expect(save.request.body).toEqual({ chat_send_key: 'ctrl_enter' });
+        save.flush({ display_timezone: null, default_timezone: null, chat_send_key: 'ctrl_enter' });
+        render();
+        expect(sendKeyOption('Ctrl+Enter').getAttribute('aria-pressed')).toBe('true');
+        expect(sendKeyHint()).toBe('Sends a chat message. Enter adds a new line');
+    });
+
+    it('picking the send key already in effect saves nothing', async () => {
+        await settleWithFakeSaveTimers();
+
+        sendKeyOption('Enter').click();
+        render();
+        vi.advanceTimersByTime(PREFERENCES_SAVE_DEBOUNCE_MS);
+
+        http.expectNone({ method: 'PATCH', url: GENERAL_URL });
+    });
 
     it('opens the new-shortcut editor above the list from the header, and gives the focus back on Cancel', async () => {
         await answerFlows(expectFlowsRequest(), []);
@@ -198,5 +259,55 @@ describe('ShortcutsSectionComponent', () => {
         await settle();
 
         expect(additionalLabels()).toEqual(['Subgraph: Flow not available', 'Subgraph: Flow not available']);
+    });
+});
+
+describe('ShortcutsSectionComponent on a Mac', () => {
+    let fixture: ComponentFixture<ShortcutsSectionComponent>;
+    let http: HttpTestingController;
+
+    beforeEach(() => {
+        vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+        TestBed.configureTestingModule({
+            providers: [
+                provideHttpClient(withInterceptors([activeOrgInterceptor])),
+                provideHttpClientTesting(),
+                { provide: ConfigService, useValue: { apiUrl: API_URL } as unknown as ConfigService },
+                { provide: PLATFORM_IS_MAC, useValue: true },
+            ],
+        });
+        http = TestBed.inject(HttpTestingController);
+        TestBed.inject(ActiveOrgService).set(ORGANIZATION_A.id);
+        TestBed.inject(ProfileService).getCurrentUser().subscribe();
+        http.expectOne({ method: 'GET', url: PROFILE_URL }).flush(memberOf(ORGANIZATION_A));
+        fixture = TestBed.createComponent(ShortcutsSectionComponent);
+        fixture.detectChanges();
+        TestBed.tick();
+        http.expectOne((request) => request.method === 'GET' && request.url === GRAPH_LIGHT_URL).flush({
+            count: 0,
+            next: null,
+            previous: null,
+            results: [],
+        });
+    });
+
+    afterEach(() => {
+        http.verify();
+        localStorage.clear();
+        vi.unstubAllGlobals();
+    });
+
+    it('names Ctrl+Enter the Mac way, in the choice and in the hint', () => {
+        const row = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('app-settings-row')).find(
+            (candidate) => candidate.querySelector('.settings-row__label')?.textContent?.trim() === SEND_WITH
+        )!;
+
+        expect(Array.from(row.querySelectorAll('.segmented__option'), (option) => option.textContent?.trim())).toEqual([
+            'Enter',
+            '⌘Enter',
+        ]);
+        expect(row.querySelector('.settings-row__hint')!.textContent!.trim()).toBe(
+            'Sends a chat message, as ⌘Enter does. Shift+Enter adds a new line'
+        );
     });
 });

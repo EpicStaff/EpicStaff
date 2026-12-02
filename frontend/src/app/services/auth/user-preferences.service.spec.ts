@@ -82,7 +82,11 @@ describe('UserPreferencesService', () => {
         loadUser(userWith({ flow_editor: withoutOnOpen as FlowEditorPreferences }));
 
         expect(flowEditor()).toEqual({ ...withoutOnOpen, on_open: 'fit' });
-        expect(service.section('general')()).toEqual({ display_timezone: null, default_timezone: null });
+        expect(service.section('general')()).toEqual({
+            display_timezone: null,
+            default_timezone: null,
+            chat_send_key: 'enter',
+        });
     });
 
     it('takes the defaults for a profile without preferences', () => {
@@ -90,7 +94,11 @@ describe('UserPreferencesService', () => {
         delete withoutPreferences.preferences;
         loadUser(withoutPreferences as GetMeResponse);
 
-        expect(service.section('general')()).toEqual({ display_timezone: null, default_timezone: null });
+        expect(service.section('general')()).toEqual({
+            display_timezone: null,
+            default_timezone: null,
+            chat_send_key: 'enter',
+        });
         expect(service.section('flow_editor')().on_open).toBe('fit');
     });
 
