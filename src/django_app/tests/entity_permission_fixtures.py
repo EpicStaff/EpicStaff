@@ -4,33 +4,72 @@ Star-imported by the test modules next to `tests.rbac_cross_org_fixtures`, whose
 `client_as` and `admin_acme` the fixtures here build on.
 """
 
+import uuid
+from types import SimpleNamespace
+
 import pytest
 from agents.models import AgentDefinition
 from django.db.models import F
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from rbac.access.entity_permissions.registry import kind_for_model
 from rbac.models import Role, RolePermission
 from tables.models import (
+    DocumentContent,
+    DocumentMetadata,
     Graph,
     McpTool,
     PythonCode,
     PythonCodeTool,
     Secret,
+    Session,
     SourceCollection,
     StorageFile,
+    WebhookTrigger,
+)
+from tables.models.graph_models import (
+    AgentNode,
+    AgentNodeTask,
+    AudioTranscriptionNode,
+    ClassificationDecisionTableNode,
+    DecisionTableNode,
+    Edge,
+    EndNode,
+    FileExtractorNode,
+    GraphNote,
+    GraphSessionMessage,
+    GraphVersion,
+    KnowledgeNode,
+    PythonNode,
+    ScheduleTriggerNode,
+    StartNode,
+    SubGraphNode,
+    TaskNode,
+    TelegramTriggerNode,
+    WebhookTriggerNode,
+)
+from tables.models.knowledge_models import (
+    BaseRagType,
+    GraphRag,
+    NaiveRag,
+    NaiveRagChunk,
+    NaiveRagDocumentConfig,
 )
 from tables.services.storage_service.db_sync import StorageFileSync
 
 # Only these reach a module that star-imports this one.
 __all__ = [
+    "CHILD_ROUTES",
     "ITEM_FACTORIES",
+    "NODE_ROUTES",
     "admin_client",
     "assert_use_denied",
     "client_of",
     "give_rule",
     "make_python_tool",
     "make_role",
+    "stocked",
     "store",
 ]
 
@@ -115,4 +154,106 @@ ITEM_FACTORIES = {
     ),
     "secret": lambda org, name: Secret.objects.create(name=name, value="ciphertext", org=org),
     "file": lambda org, name: store(org, name)[0],
+}
+
+
+def stocked(org, name):
+    """A collection with a document, a naive RAG configuring and chunking it, and a graph RAG."""
+    collection = SourceCollection.objects.create(collection_name=name, org=org)
+    document = DocumentMetadata.objects.create(
+        source_collection=collection,
+        document_content=DocumentContent.objects.create(content=f"{name} text".encode()),
+        file_name=f"{name}.txt",
+        file_type="txt",
+        file_size=12,
+    )
+    naive_rag = NaiveRag.objects.create(
+        base_rag_type=BaseRagType.objects.create(
+            rag_type=BaseRagType.RagType.NAIVE, source_collection=collection
+        )
+    )
+    # A signal configures every document of the collection for a new naive RAG.
+    config = NaiveRagDocumentConfig.objects.get(naive_rag=naive_rag, document=document)
+    NaiveRagChunk.objects.create(
+        naive_rag_document_config=config, text=f"{name} chunk", chunk_index=0, token_count=2
+    )
+    graph_rag = GraphRag.objects.create(
+        base_rag_type=BaseRagType.objects.create(
+            rag_type=BaseRagType.RagType.GRAPH, source_collection=collection
+        )
+    )
+    return SimpleNamespace(
+        collection=collection,
+        document=document,
+        naive_rag=naive_rag,
+        config=config,
+        graph_rag=graph_rag,
+    )
+
+
+def _python_code():
+    return PythonCode.objects.create(code="def main(**kwargs): return None")
+
+
+def _agent_node_task(flow):
+    agent_node = AgentNode.objects.create(graph=flow, node_name="agent")
+    return AgentNodeTask.objects.create(agent_node=agent_node, name="task", order=0)
+
+
+def _webhook_trigger_node(flow):
+    trigger = WebhookTrigger.objects.create(path=f"hook-{flow.id}", org=flow.org)
+    return WebhookTriggerNode.objects.create(
+        graph=flow, node_name="hook", python_code=_python_code(), webhook_trigger=trigger
+    )
+
+
+# Every node route, with a row of it stored in a flow.
+NODE_ROUTES = {
+    "pythonnodes": lambda flow: PythonNode.objects.create(
+        graph=flow, node_name="code", python_code=_python_code()
+    ),
+    "file-extractor-nodes": lambda flow: FileExtractorNode.objects.create(
+        graph=flow, node_name="extract"
+    ),
+    "knowledge-nodes": lambda flow: KnowledgeNode.objects.create(graph=flow),
+    "audio-transcription-nodes": lambda flow: AudioTranscriptionNode.objects.create(
+        graph=flow, node_name="transcribe"
+    ),
+    "startnodes": lambda flow: StartNode.objects.create(graph=flow),
+    "endnodes": lambda flow: EndNode.objects.create(graph=flow, output_map={}),
+    "subgraph-nodes": lambda flow: SubGraphNode.objects.create(graph=flow, node_name="sub"),
+    "tasknodes": lambda flow: TaskNode.objects.create(graph=flow, node_name="task"),
+    "agentnodes": lambda flow: AgentNode.objects.create(graph=flow, node_name="agent"),
+    "agentnodetasks": _agent_node_task,
+    "edges": lambda flow: Edge.objects.create(graph=flow, start_node_id=1, end_node_id=2),
+    "decision-table-node": lambda flow: DecisionTableNode.objects.create(
+        graph=flow, node_name="decide"
+    ),
+    "classification-decision-table-node": lambda flow: (
+        ClassificationDecisionTableNode.objects.create(graph=flow, node_name="classify")
+    ),
+    "webhook-trigger-nodes": _webhook_trigger_node,
+    "telegram-trigger-nodes": lambda flow: TelegramTriggerNode.objects.create(
+        graph=flow, node_name="telegram"
+    ),
+    "graph-notes": lambda flow: GraphNote.objects.create(graph=flow, content="note"),
+    "schedule-trigger-nodes": lambda flow: ScheduleTriggerNode.objects.create(
+        graph=flow, node_name="schedule"
+    ),
+}
+
+
+def _session_message(flow):
+    session = Session.objects.create(graph=flow, status=Session.SessionStatus.END)
+    return GraphSessionMessage.objects.create(
+        session=session, created_at=timezone.now(), message_data={}, uuid=uuid.uuid4()
+    )
+
+
+# The node routes and the other rows that follow a flow, for the hidden-is-missing check.
+CHILD_ROUTES = {
+    **NODE_ROUTES,
+    "graph-session-messages": _session_message,
+    "graph-versions": lambda flow: GraphVersion.objects.create(graph=flow, name="v1", snapshot={}),
+    "sessions": lambda flow: Session.objects.create(graph=flow, status=Session.SessionStatus.END),
 }

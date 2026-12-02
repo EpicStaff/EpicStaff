@@ -1,0 +1,1187 @@
+"""Every route that names an item of the six kinds answers for a hidden item exactly as for a missing one.
+
+The custom role "Support" holds every action by default on every resource type, so no
+type-level check refuses anything. Its own rule with no actions hides one item of each
+kind, live ("payroll") and in the recycle bin ("binned-payroll"): a flow, an agent, a
+python tool, an MCP tool, a knowledge source, a secret, and the folder "payroll/" with
+the file "payroll/report.csv". A route that names a hidden item, or a child of one, must
+answer exactly as it answers once that item is deleted: the same status and the same
+body, for every method the route accepts (HEAD runs GET, so it is not sent apart). The
+hidden item must also come out of its requests unchanged.
+
+Each request is also sent for the visible twin ("open") as a control: its answer must
+differ from the missing one, or the request never reached the item (an invalid body,
+a filter the route ignores) and the comparison would prove nothing.
+
+Every route of the root URLconf is swept, allow-listed with a reason, or out of scope
+with a reason; a new route in none of the three fails `test_every_route_is_classified`.
+The sweep covers the item a route addresses (in its path, query or body). References
+from one item to another inside a write body are pinned by
+`test_entity_permission_references.py`, and the "#N" names of writes into a hidden
+name by `storage_tests/test_entity_permissions_files.py`.
+"""
+
+import re
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import patch
+from urllib.parse import urlencode
+
+import pytest
+from agents.models import Surface
+from django.contrib.auth import get_user_model
+from django.db import transaction
+from django.urls import get_resolver, reverse
+from django.urls.resolvers import URLPattern, URLResolver
+
+from rbac.identity.tickets import sse_ticket_service
+from rbac.models import Organization, OrganizationUser
+from rbac.models.enums import Permission, ResourceType
+from tables.import_export.enums import EntityType
+from tables.import_export.registry import entity_registry
+from tables.import_export.services.partial_export_service import (
+    GraphPartialExportService,
+    NodeRef,
+)
+from tables.models import PythonCode, RealtimeAgentDefinition, StorageFile
+from tables.models.flow_assistant_models import FlowAssistant, FlowAssistantConversation
+from tables.models.graph_models import (
+    GraphOrganization,
+    GraphOrganizationUser,
+    GraphStorageFile,
+    GraphVersion,
+)
+from tables.models.knowledge_models import NaiveRagChunk
+from tables.models.realtime_models import ConversationRecording, RealtimeAgentChat
+from tables.models.python_models import PythonCodeToolConfig
+from tables.services.recycle_bin.deleting import move_to_recycle_bin
+from tables.services.storage_service.db_sync import StorageFileSync
+from tables.services.storage_service.manager import StorageManager
+from tables.services.storage_service.path_utils import storage_key
+from tests.entity_permission_fixtures import (
+    CHILD_ROUTES,
+    ITEM_FACTORIES,
+    client_of,
+    give_rule,
+    make_role,
+    stocked,
+    store,
+)
+from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
+from tests.storage_tests.in_memory_backend import InMemoryStorageBackend
+
+pytestmark = pytest.mark.django_db
+
+EVERY_ACTION = int(
+    Permission.CREATE
+    | Permission.READ
+    | Permission.UPDATE
+    | Permission.DELETE
+    | Permission.EXPORT
+    | Permission.USE
+    | Permission.LIST
+)
+# The order requests are sent in: a control DELETE must not remove the item before the
+# control GET of the same route reads it.
+METHOD_ORDER = ("options", "get", "post", "put", "patch", "delete")
+_HANDLERS = ("get", "post", "put", "patch", "delete")
+_JOB_ID = r'"job_id":\s*"[0-9a-f-]{36}"'
+
+
+# ---- the route inventory ----
+
+
+def _walk(patterns, prefix=""):
+    for entry in patterns:
+        if isinstance(entry, URLResolver):
+            yield from _walk(entry.url_patterns, prefix + str(entry.pattern))
+        elif isinstance(entry, URLPattern):
+            yield prefix + str(entry.pattern), entry
+
+
+def _route_inventory() -> dict[str, URLPattern]:
+    """Every route of the root URLconf by its name; the format-suffix copies are left out."""
+    routes = {}
+    for path, pattern in _walk(get_resolver().url_patterns):
+        if "format" in pattern.pattern.regex.groupindex:
+            continue
+        routes.setdefault(pattern.name or path, pattern)
+    return routes
+
+
+def _methods_of(pattern: URLPattern) -> list[str]:
+    callback = pattern.callback
+    actions = getattr(callback, "actions", None)
+    if actions is not None:
+        accepted = set(actions) & set(callback.cls.http_method_names)
+    else:
+        view_class = callback.view_class
+        accepted = {
+            method
+            for method in _HANDLERS
+            if method in view_class.http_method_names and hasattr(view_class, method)
+        }
+    return [method for method in METHOD_ORDER if method in accepted | {"options"}]
+
+
+# ---- how a route names an item ----
+
+
+@dataclass(frozen=True)
+class _Request:
+    kwargs: dict = field(default_factory=dict)
+    query: dict = field(default_factory=dict)
+    body: Any = None
+    multipart: bool = False
+
+
+def _pk(world, root):
+    return root.pk
+
+
+@dataclass(frozen=True)
+class _Case:
+    """How one route names an item of `kind`.
+
+    `names` turns a stored root item into the value the request carries (its id, a
+    child's id, a path, or a dict of them); `ask` builds the request for a method from
+    that value, or answers None for a method that names no item (a plain list next to
+    a create). `binned` asks about roots in the recycle bin. `no_control` says why the
+    visible twin is not asked. A `stream` is an event stream: each request carries a
+    fresh one-shot SSE ticket. `remove` deletes what the value names when deleting the
+    root does not (a row the root points at).
+    """
+
+    kind: str
+    ask: Callable[[Any, str], _Request | None]
+    names: Callable[[SimpleNamespace, Any], Any] = _pk
+    binned: bool = False
+    no_control: str = ""
+    masks: tuple[str, ...] = ()
+    stream: bool = False
+    remove: Callable[[Any], None] | None = None
+
+
+def _child(route):
+    return lambda world, root: CHILD_ROUTES[route](root).pk
+
+
+def _flow_holding(route):
+    """The flow, once a row of `route` is stored in it: a list filtered by it is not empty."""
+
+    def names(world, root):
+        CHILD_ROUTES[route](root)
+        return root.pk
+
+    return names
+
+
+def _detail(kind, names=_pk, kwarg="pk", bodies=None, query=None, multipart=False, **options):
+    """A route with the item in its path.
+
+    `names` gives the value, or a dict of the path parameters (keys starting with "_"
+    are for the body only); `bodies` the body of a write method, or a function of the
+    value; `query` the query of a read.
+    """
+    bodies = bodies or {}
+
+    def ask(value, method):
+        if isinstance(value, dict):
+            kwargs = {key: item for key, item in value.items() if not key.startswith("_")}
+        else:
+            kwargs = {kwarg: value}
+        body = bodies.get(method)
+        body = body(value) if callable(body) else body
+        return _Request(kwargs, query=query or {}, body=body, multipart=multipart)
+
+    return _Case(kind, ask, names, **options)
+
+
+def _listing(kind, names=_pk, filter_by=None, create=None, **options):
+    """A list route: `filter_by` is the query parameter GET filters by, `create` the POST body."""
+
+    def ask(value, method):
+        if method in ("get", "options"):
+            return _Request(query={filter_by: value}) if filter_by else None
+        if method == "post":
+            return _Request(body=create(value)) if create else None
+        raise AssertionError(f"no request for {method}")
+
+    return _Case(kind, ask, names, **options)
+
+
+def _body(kind, build, names=_pk, **options):
+    """A route with the item in its body (or, for GET, its query)."""
+
+    def ask(value, method):
+        if method in ("get", "options"):
+            return _Request(query=build(value))
+        return _Request(body=build(value))
+
+    return _Case(kind, ask, names, **options)
+
+
+def _ids(value):
+    return {"ids": [value]}
+
+
+# Names of children, built under the root each request is about.
+def _stock(part):
+    return lambda world, root: getattr(world.stocks[root.pk], part).pk
+
+
+def _naive_rag_config(config_kwarg):
+    def names(world, root):
+        stock = world.stocks[root.pk]
+        return {"naive_rag_id": stock.naive_rag.pk, config_kwarg: stock.config.pk}
+
+    return names
+
+
+def _graph_rag_and(kwarg, value):
+    return lambda world, root: {"pk": world.stocks[root.pk].graph_rag.pk, kwarg: value}
+
+
+def _graph_rag_document(world, root):
+    stock = world.stocks[root.pk]
+    return {"pk": stock.graph_rag.pk, "document_id": stock.document.pk}
+
+
+def _graph_organization(world, root):
+    return GraphOrganization.objects.create(graph=root).pk
+
+
+def _graph_organization_user(world, root):
+    return GraphOrganizationUser.objects.create(graph=root, organization_user=world.membership).pk
+
+
+def _realtime_part(world, root):
+    return RealtimeAgentDefinition.objects.create(agent_definition=root).pk
+
+
+def _owned_surface(world, root):
+    return Surface.objects.create(name=f"Surface of {root.name}", org=root.org, owner_agent=root).pk
+
+
+def _binned_owned_surface(world, root):
+    surface = Surface.objects.create(
+        name=f"Binned surface of {root.name}", org=root.org, owner_agent=root
+    )
+    move_to_recycle_bin(surface, None)
+    return surface.pk
+
+
+def _realtime_chat(world, root):
+    part = RealtimeAgentDefinition.objects.create(agent_definition=root)
+    return RealtimeAgentChat.objects.create(
+        rt_agent_definition=part, connection_key=f"chat-{root.pk}"
+    ).pk
+
+
+def _recording(world, root):
+    return ConversationRecording.objects.create(
+        rt_agent_chat_id=_realtime_chat(world, root),
+        file="recordings/sweep.wav",
+        recording_type=ConversationRecording.RecordingType.INBOUND,
+    ).pk
+
+
+def _chat_with_a_recording(world, root):
+    return ConversationRecording.objects.get(pk=_recording(world, root)).rt_agent_chat_id
+
+
+def _tool_config(world, root):
+    return PythonCodeToolConfig.objects.create(
+        tool=root, name=f"config of {root.pk}", org=root.org
+    ).pk
+
+
+def _tool_with_a_config(world, root):
+    _tool_config(world, root)
+    return root.pk
+
+
+def _python_code_of_node(world, root):
+    return CHILD_ROUTES["pythonnodes"](root).python_code_id
+
+
+def _python_code_of_tool(world, tool):
+    return tool.python_code_id
+
+
+def _remove_python_code(code_id):
+    PythonCode.objects.filter(pk=code_id).delete()
+
+
+def _agent_node_with_a_task(world, root):
+    return CHILD_ROUTES["agentnodetasks"](root).agent_node_id
+
+
+def _session_with_a_message(world, root):
+    return CHILD_ROUTES["graph-session-messages"](root).session_id
+
+
+def _flow_and_webhook_node(world, root):
+    return {"_flow": root.pk, "_node": CHILD_ROUTES["webhook-trigger-nodes"](root).pk}
+
+
+def _flow_and_node(world, root):
+    return {"pk": root.pk, "_node": CHILD_ROUTES["pythonnodes"](root).pk}
+
+
+def _flow_and_export(world, root):
+    """The flow, and an export of one python node of the visible flow to import into it."""
+    node = CHILD_ROUTES["pythonnodes"](world.roots["flow"].visible)
+    export = GraphPartialExportService(entity_registry).export(
+        [NodeRef(entity_type=EntityType.PYTHON_NODE, node_id=node.id)],
+        org_id=world.org.id,
+        policy=UNRESTRICTED_EXPORT_POLICY,
+    )
+    return {"pk": root.pk, "_export": export.data}
+
+
+def _node_file(value):
+    return {"file": data_to_json_file(data=value["_export"], filename="nodes.json")}
+
+
+def _chunk(world, root):
+    return NaiveRagChunk.objects.get(naive_rag_document_config=world.stocks[root.pk].config).pk
+
+
+def _document_into_visible_collection(world, root):
+    target = world.roots["knowledge_source"].visible
+    return {"_document": world.stocks[root.pk].document.pk, "_target": target.pk}
+
+
+def _visible_document_into(world, root):
+    source = world.roots["knowledge_source"].visible
+    return {"_document": world.stocks[source.pk].document.pk, "_target": root.pk}
+
+
+def _document_copy(value):
+    return {"document_ids": [value["_document"]], "collection_id": value["_target"]}
+
+
+def _session(world, root):
+    return CHILD_ROUTES["sessions"](root).pk
+
+
+def _conversation(world, root):
+    assistant = FlowAssistant.objects.create(graph=root)
+    conversation = FlowAssistantConversation.objects.create(
+        flow_assistant=assistant, user=world.user
+    )
+    return {"graph_id": root.pk, "conversation_id": conversation.pk}
+
+
+def _version(world, root):
+    return GraphVersion.objects.create(graph=root, name="v1", snapshot={}).pk
+
+
+def _file(world, folder):
+    return f"{folder.path}report.csv"
+
+
+def _folder(world, folder):
+    return folder.path.rstrip("/")
+
+
+# The node routes: each node's detail route and its list route, whose POST creates a
+# node in the flow its body names. Only these list routes filter by flow.
+_NODE_LIST_FILTERS_BY_FLOW = {
+    "decisiontablenode",
+    "classificationdecisiontablenode",
+    "webhooktriggernode",
+    "scheduletriggernode",
+}
+_NODE_ROUTES = {
+    "pythonnode": ("pythonnodes", lambda flow: {
+        "graph": flow, "node_name": "code",
+        "python_code": {"code": "def main(): ...", "entrypoint": "main"},
+    }),
+    "fileextractornode": ("file-extractor-nodes", lambda flow: {"graph": flow, "node_name": "x"}),
+    "knowledgenode": ("knowledge-nodes", lambda flow: {"graph": flow, "node_name": "k"}),
+    "audiotranscriptionnode": (
+        "audio-transcription-nodes", lambda flow: {"graph": flow, "node_name": "t"}
+    ),
+    "startnode": ("startnodes", lambda flow: {"graph": flow}),
+    "endnode": ("endnodes", lambda flow: {"graph": flow, "output_map": {}}),
+    "subgraphnode": ("subgraph-nodes", lambda flow: {"graph": flow, "node_name": "sub"}),
+    "tasknode": ("tasknodes", lambda flow: {"graph": flow, "node_name": "task"}),
+    "agentnode": ("agentnodes", lambda flow: {"graph": flow, "node_name": "agent"}),
+    "edge": ("edges", lambda flow: {
+        "graph": flow, "start_node_id": 1, "end_node_id": 2, "metadata": {}
+    }),
+    "decisiontablenode": (
+        "decision-table-node", lambda flow: {"graph": flow, "node_name": "d", "condition_groups": []}
+    ),
+    "classificationdecisiontablenode": (
+        "classification-decision-table-node", lambda flow: {"graph": flow, "node_name": "c"}
+    ),
+    "webhooktriggernode": ("webhook-trigger-nodes", lambda flow: {
+        "graph": flow, "node_name": "hook",
+        "python_code": {"code": "def main(): ...", "entrypoint": "main"},
+    }),
+    "telegramtriggernode": (
+        "telegram-trigger-nodes", lambda flow: {"graph": flow, "node_name": "telegram"}
+    ),
+    "graphnote": ("graph-notes", lambda flow: {"graph": flow, "content": "note"}),
+    "scheduletriggernode": ("schedule-trigger-nodes", lambda flow: {
+        "graph": flow, "node_name": "schedule"
+    }),
+}  # fmt: skip
+
+_NO_TELEGRAM = "the visible node's webhook would be sent to Telegram"
+_NO_RUN = "the visible flow would start a run, which needs object storage"
+_NO_LLM = "the visible item would be sent to an LLM"
+
+SWEPT: dict[str, _Case | tuple[_Case, ...]] = {
+    # ---- flows ----
+    "graphs-detail": _detail("flow", bodies={"put": {"name": "x"}, "patch": {"name": "x"}}),
+    "graphs-delete-by-uuid": _detail("flow", names=lambda w, root: root.uuid, kwarg="graph_uuid"),
+    "graphs-bulk-delete": _body("flow", _ids),
+    "graphs-bulk-restore": _body("flow", _ids, binned=True),
+    "graphs-export-jobs": _body("flow", _ids, masks=(_JOB_ID,)),
+    "graphs-copy": _detail("flow", bodies={"post": {}}),
+    "graphs-partial-export-jobs": _detail(
+        "flow", names=_flow_and_node,
+        bodies={"post": lambda value: {"python_node_list": [value["_node"]]}}, masks=(_JOB_ID,),
+    ),  # fmt: skip
+    "graphs-partial-import": _detail(
+        "flow", names=_flow_and_export, bodies={"post": _node_file}, multipart=True
+    ),
+    "graphs-recycle-bin-contents": _detail("flow", binned=True),
+    "graphs-restore": _detail("flow", binned=True),
+    "graphs-role-access": _detail("flow"),
+    "graphs-save-flow": _detail("flow", bodies={"post": {"save_version": 0}}),
+    "graphs-subflow-usage": _detail("flow"),
+    "graphs-light-detail": _detail("flow"),
+    **{
+        f"{basename}-detail": _detail("flow", names=_child(route))
+        for basename, (route, _) in _NODE_ROUTES.items()
+    },
+    **{
+        f"{basename}-list": _listing(
+            "flow", names=_flow_holding(route), filter_by="graph", create=create
+        )
+        if basename in _NODE_LIST_FILTERS_BY_FLOW
+        else _listing("flow", create=create)
+        for basename, (route, create) in _NODE_ROUTES.items()
+    },
+    "tasknode-combine": _detail("flow", names=_child("tasknodes")),
+    "agentnode-combine": _detail("flow", names=_child("agentnodes")),
+    "agentnodetask-detail": _detail("flow", names=_child("agentnodetasks")),
+    "agentnodetask-list": _listing(
+        "flow", names=_agent_node_with_a_task, filter_by="agent_node",
+        create=lambda node: {"agent_node": node, "name": "task", "order": 0},
+    ),  # fmt: skip
+    "graphsessionmessage-detail": _detail("flow", names=_child("graph-session-messages")),
+    "graphsessionmessage-list": _listing(
+        "flow", names=_session_with_a_message, filter_by="session_id"
+    ),
+    "graph-versions-detail": _detail("flow", names=_version),
+    "graph-versions-list": _listing(
+        "flow", names=_flow_holding("graph-versions"), filter_by="graph_id",
+        create=lambda flow: {"graph_id": flow, "name": "v2"},
+    ),  # fmt: skip
+    "graph-versions-all": _listing(
+        "flow", names=_flow_holding("graph-versions"), filter_by="graph_id"
+    ),
+    "graph-versions-bulk-delete": _body("flow", _ids, names=_version),
+    "graph-versions-create-graph": _detail("flow", names=_version, bodies={"post": {}}),
+    "graph-versions-preview": _detail("flow", names=_version),
+    "graph-versions-restore": _detail("flow", names=_version, bodies={"post": {"save_version": 0}}),
+    "session-detail": _detail("flow", names=_session),
+    "session-get-session-warnings": _detail("flow", names=_session),
+    "session-output-files": _detail("flow", names=_session),
+    "session-list": _listing("flow", names=_flow_holding("sessions"), filter_by="graph_id"),
+    "session-bulk-delete": _body("flow", _ids, names=_session),
+    "session-export-jobs": _body("flow", _ids, names=_session, masks=(_JOB_ID,)),
+    "get-updates": _detail("flow", names=_session, kwarg="session_id"),
+    "stop-session": _detail("flow", names=_session, kwarg="session_id"),
+    "run-session-subscribe": _detail("flow", names=_session, kwarg="session_id", stream=True),
+    "session-statuses": _listing(
+        "flow", names=_flow_holding("sessions"), filter_by="graph_id"
+    ),
+    "run-session": _body("flow", lambda flow: {"graph_id": flow}, no_control=_NO_RUN),
+    "run-session-test": _body("flow", lambda value: {
+        "graph_id": value["_flow"], "node_type": "webhook-trigger", "node_id": value["_node"],
+        "payload": {},
+    }, names=_flow_and_webhook_node, no_control=_NO_RUN),  # fmt: skip
+    "run-python-code": _body(
+        "flow", lambda code: {"python_code_id": code}, names=_python_code_of_node,
+        remove=_remove_python_code,
+        no_control="the visible node's code would be sent to the sandbox",
+    ),  # fmt: skip
+    "python-node-last-session-input": _detail("flow", names=_child("pythonnodes")),
+    "telegramtriggernode-register-webhook": _detail(
+        "flow", names=_child("telegram-trigger-nodes"), bodies={"post": {}}, no_control=_NO_TELEGRAM
+    ),
+    "telegramtriggernode-webhook-info": _detail(
+        "flow", names=_child("telegram-trigger-nodes"), no_control=_NO_TELEGRAM
+    ),
+    "classificationdecisiontablenode-explain": _detail(
+        "flow", names=_child("classification-decision-table-node"), bodies={"post": {
+            "llm_config": 1, "table": {"node_name": "c"},
+            "blocks": [{"id": "b1", "block": "condition"}],
+        }}, no_control=_NO_LLM,
+    ),  # fmt: skip
+    "classificationdecisiontablenode-explanations": _detail(
+        "flow", names=_child("classification-decision-table-node"),
+        bodies={"put": {"save_version": 0, "explanations": {}}},
+    ),  # fmt: skip
+    "classificationdecisiontablenode-export-jobs": _body(
+        "flow", _ids, names=_child("classification-decision-table-node"), masks=(_JOB_ID,)
+    ),
+    "graphorganization-detail": _detail("flow", names=_graph_organization),
+    "graphorganizationuser-detail": _detail("flow", names=_graph_organization_user),
+    "flow-assistant-config": _detail("flow", kwarg="graph_id", bodies={"patch": {}}),
+    "flow-assistant-conversations": _detail("flow", kwarg="graph_id", bodies={"post": {}}),
+    "flow-assistant-conversation": _detail("flow", names=_conversation),
+    "flow-assistant-send-message": _detail(
+        "flow", names=_conversation, bodies={"post": {"message": "hi"}}, no_control=_NO_LLM
+    ),
+    "flow-assistant-cancel": _detail("flow", names=_conversation, bodies={"post": {}}),
+    "flow-assistant-stream": _detail("flow", names=_conversation, stream=True),
+    "storage-graph-files": _body("flow", lambda flow: {"graph_id": flow}),
+    "storage-add-to-graph": _body(
+        "flow", lambda flow: {"paths": ["open/report.csv"], "graph_ids": [flow]}
+    ),
+    "storage-remove-from-graph": _body(
+        "flow", lambda flow: {"paths": ["open/report.csv"], "graph_ids": [flow]},
+        no_control="a removal answers 204 whether or not there was a link",
+    ),
+    # ---- agents ----
+    "agentdefinition-detail": _detail(
+        "agent", bodies={"put": {"name": "x"}, "patch": {"name": "x"}}
+    ),
+    "agentdefinition-copy": _detail("agent", bodies={"post": {}}),
+    "agentdefinition-recycle-bin-contents": _detail("agent", binned=True),
+    "agentdefinition-restore": _detail("agent", binned=True),
+    "agentdefinition-role-access": _detail("agent"),
+    "agentdefinition-bulk-restore": _body("agent", _ids, binned=True),
+    "agentdefinition-export-jobs": _body("agent", _ids, masks=(_JOB_ID,)),
+    "realtimeagentdefinition-detail": _detail("agent", names=_realtime_part),
+    "realtimeagentdefinition-list": _listing(
+        "agent", create=lambda agent: {"agent_definition": agent}
+    ),
+    "surface-detail": _detail("agent", names=_owned_surface, bodies={"patch": {"name": "x"}}),
+    "surface-usage": _detail("agent", names=_owned_surface),
+    "surface-recycle-bin-contents": _detail("agent", names=_binned_owned_surface),
+    "surface-restore": _detail("agent", names=_binned_owned_surface),
+    "surface-bulk-restore": _body("agent", _ids, names=_binned_owned_surface),
+    "surface-combine": _body(
+        "agent", lambda surface: {"surface_ids": [surface]}, names=_owned_surface
+    ),
+    "surface-list": _listing(
+        "agent", create=lambda agent: {"name": "Owned", "owner_agent": agent}
+    ),
+    "init-realtime": _body(
+        "agent", lambda agent: {"agent_definition_id": agent},
+        no_control="the visible agent would open a realtime session",
+    ),  # fmt: skip
+    "realtimeagentchat-detail": _detail("agent", names=_realtime_chat),
+    "realtimeagentchat-list": _listing("agent", names=_realtime_part, filter_by="rt_agent_definition"),
+    "conversationrecording-list": _listing(
+        "agent", names=_chat_with_a_recording, filter_by="rt_agent_chat"
+    ),
+    "conversationrecording-detail": _detail("agent", names=_recording),
+    "realtimechannel-list": _listing(
+        "agent", names=_realtime_part, filter_by="realtime_agent_definition"
+    ),
+    # ---- python tools ----
+    "pythoncodetool-detail": _detail(
+        "python_tool", bodies={"put": {"name": "x"}, "patch": {"name": "x"}}
+    ),
+    "pythoncodetool-copy": _detail("python_tool", bodies={"post": {}}),
+    "pythoncodetool-favorite": _detail("python_tool", bodies={"post": {}}),
+    "pythoncodetool-recycle-bin-contents": _detail("python_tool", binned=True),
+    "pythoncodetool-restore": _detail("python_tool", binned=True),
+    "pythoncodetool-role-access": _detail("python_tool"),
+    "pythoncodetool-usage-detail": _detail("python_tool"),
+    "pythoncodetool-usage": _body("python_tool", _ids),
+    "pythoncodetool-bulk-delete": _body("python_tool", _ids),
+    "pythoncodetool-bulk-restore": _body("python_tool", _ids, binned=True),
+    "pythoncodetool-export-jobs": _body("python_tool", _ids, masks=(_JOB_ID,)),
+    "pythoncodetool-list": _listing(
+        "python_tool", names=_python_code_of_tool, filter_by="python_code",
+        remove=_remove_python_code,
+    ),  # fmt: skip
+    "pythoncodetoolconfig-detail": _detail("python_tool", names=_tool_config),
+    "pythoncodetoolconfig-list": _listing(
+        "python_tool", names=_tool_with_a_config, filter_by="tool",
+        create=lambda tool: {"tool": tool, "name": "c"},
+    ),  # fmt: skip
+    # ---- MCP tools ----
+    "mcptool-detail": _detail("mcp_tool", bodies={"put": {"name": "x"}, "patch": {"name": "x"}}),
+    "mcptool-copy": _detail("mcp_tool", bodies={"post": {}}),
+    "mcptool-favorite": _detail("mcp_tool", bodies={"post": {}}),
+    "mcptool-recycle-bin-contents": _detail("mcp_tool", binned=True),
+    "mcptool-restore": _detail("mcp_tool", binned=True),
+    "mcptool-role-access": _detail("mcp_tool"),
+    "mcptool-usage-detail": _detail("mcp_tool"),
+    "mcptool-usage": _body("mcp_tool", _ids),
+    "mcptool-bulk-delete": _body("mcp_tool", _ids),
+    "mcptool-bulk-restore": _body("mcp_tool", _ids, binned=True),
+    "mcptool-export-jobs": _body("mcp_tool", _ids, masks=(_JOB_ID,)),
+    # ---- knowledge sources ----
+    "sourcecollection-detail": _detail(
+        "knowledge_source",
+        bodies={"put": {"collection_name": "x"}, "patch": {"collection_name": "x"}},
+    ),
+    "sourcecollection-available-rags": _detail("knowledge_source"),
+    "sourcecollection-copy": _detail("knowledge_source", bodies={"post": {}}),
+    "sourcecollection-recycle-bin-contents": _detail("knowledge_source", binned=True),
+    "sourcecollection-restore": _detail("knowledge_source", binned=True),
+    "sourcecollection-role-access": _detail("knowledge_source"),
+    "sourcecollection-bulk-delete": _body(
+        "knowledge_source", lambda collection: {"collection_ids": [collection]}
+    ),
+    "sourcecollection-bulk-restore": _body("knowledge_source", _ids, binned=True),
+    "sourcecollection-export-jobs": _body("knowledge_source", _ids, masks=(_JOB_ID,)),
+    "collection-documents": _detail("knowledge_source", kwarg="collection_id"),
+    "document-upload": _detail("knowledge_source", kwarg="collection_id", bodies={"post": {}}),
+    "document-import-from-storage": _detail(
+        "knowledge_source", kwarg="collection_id", bodies={"post": {}}
+    ),
+    "document-detail": _detail("knowledge_source", names=_stock("document")),
+    "document-preview": _detail("knowledge_source", names=_stock("document")),
+    "document-list": _listing("knowledge_source", filter_by="collection_id"),
+    "document-download": _listing(
+        "knowledge_source", names=_stock("document"), filter_by="document_ids"
+    ),
+    "document-bulk-delete": _body(
+        "knowledge_source", lambda document: {"document_ids": [document]}, names=_stock("document")
+    ),
+    "document-copy": (
+        _body("knowledge_source", _document_copy, names=_document_into_visible_collection),
+        _body("knowledge_source", _document_copy, names=_visible_document_into),
+    ),
+    "naive-rag-collection": _detail(
+        "knowledge_source", kwarg="collection_id", bodies={"post": {}}
+    ),
+    "graph-rag-collection": _detail(
+        "knowledge_source", kwarg="collection_id", bodies={"post": {}}
+    ),
+    "naive-rag-detail": _detail("knowledge_source", names=_stock("naive_rag")),
+    "naive-rag-initialize-configs": _detail(
+        "knowledge_source", names=_stock("naive_rag"), kwarg="naive_rag_id", bodies={"post": {}}
+    ),
+    "document-config-list": _detail(
+        "knowledge_source", names=_stock("naive_rag"), kwarg="naive_rag_id"
+    ),
+    "document-config-bulk-update": _detail(
+        "knowledge_source", names=_stock("naive_rag"), kwarg="naive_rag_id", bodies={"put": {}}
+    ),
+    "document-config-bulk-delete": _detail(
+        "knowledge_source", names=_stock("naive_rag"), kwarg="naive_rag_id", bodies={"post": {}}
+    ),
+    "naiveragchunk-detail": _detail("knowledge_source", names=_chunk),
+    "naiveragchunk-list": _listing(
+        "knowledge_source", names=_stock("config"), filter_by="naive_rag_document_config"
+    ),
+    "document-config-detail": _detail(
+        "knowledge_source", names=_naive_rag_config("pk"), bodies={"put": {}}
+    ),
+    "process-document-chunking": _detail(
+        "knowledge_source", names=_naive_rag_config("document_config_id"), bodies={"post": {}}
+    ),
+    "cancel-document-chunking": _detail(
+        "knowledge_source", names=_naive_rag_config("document_config_id")
+    ),
+    "naive-rag-chunks-preview": _detail(
+        "knowledge_source", names=_naive_rag_config("document_config_id")
+    ),
+    "naive-rag-chunks-search": _detail(
+        "knowledge_source", names=_naive_rag_config("document_config_id"), query={"q": "chunk"}
+    ),
+    "naive-rag-chunks-by-ids": _detail(
+        "knowledge_source", names=_naive_rag_config("document_config_id"),
+        bodies={"post": {"preview_chunk_ids": [1]}},
+    ),  # fmt: skip
+    "cancel-rag-indexing": _detail("knowledge_source", names=lambda world, root: {
+        "rag_type": "naive", "rag_id": world.stocks[root.pk].naive_rag.pk,
+    }),  # fmt: skip
+    "graph-rag-document-delete": _detail("knowledge_source", names=_graph_rag_document),
+    "graph-rag-entity-detail": _detail(
+        "knowledge_source", names=_graph_rag_and("entity_id", "entity")
+    ),
+    "graph-rag-relationship-detail": _detail(
+        "knowledge_source", names=_graph_rag_and("relationship_id", "relationship")
+    ),
+    "graph-rag-table-data": _detail(
+        "knowledge_source", names=_graph_rag_and("table_name", "entities")
+    ),
+    "graph-rag-detail": _detail("knowledge_source", names=_stock("graph_rag")),
+    "graph-rag-index-config": _detail(
+        "knowledge_source", names=_stock("graph_rag"), bodies={"put": {}}
+    ),
+    "graph-rag-documents-bulk-delete": _detail(
+        "knowledge_source", names=_stock("graph_rag"), bodies={"post": {}}
+    ),
+    "graph-rag-documents-list": _detail("knowledge_source", names=_stock("graph_rag")),
+    "graph-rag-documents-initialize": _detail(
+        "knowledge_source", names=_stock("graph_rag"), bodies={"post": {}}
+    ),
+    "graph-rag-visualization": _detail("knowledge_source", names=_stock("graph_rag")),
+    "graph-rag-table-summary": _detail("knowledge_source", names=_stock("graph_rag")),
+    "process-rag-indexing": _body("knowledge_source", lambda rag: {
+        "rag_id": rag, "rag_type": "naive", "document_config_ids": [],
+    }, names=_stock("naive_rag")),  # fmt: skip
+    "process-rag-indexing-estimate": _body("knowledge_source", lambda rag: {
+        "rag_id": rag, "rag_type": "naive", "document_config_ids": [],
+    }, names=_stock("naive_rag")),  # fmt: skip
+    "naive-rag-suggest-search-params": _body(
+        "knowledge_source", lambda collection: {"knowledge_collection_id": collection},
+        no_control=_NO_LLM,
+    ),  # fmt: skip
+    "graph-rag-suggest-search-params": _body(
+        "knowledge_source",
+        lambda collection: {"knowledge_collection_id": collection, "search_method": "local"},
+        no_control=_NO_LLM,
+    ),
+    # ---- secrets ----
+    "secret-detail": _detail("secret"),
+    "secret-recycle-bin-contents": _detail("secret", binned=True),
+    "secret-restore": _detail("secret", binned=True),
+    "secret-role-access": _detail("secret"),
+    "secret-usage": _detail("secret"),
+    "secret-bulk-restore": _body("secret", _ids, binned=True),
+    # ---- files and folders ----
+    "storage-info": _body("file", lambda path: {"path": path}, names=_file),
+    "storage-preview": _body("file", lambda path: {"path": path}, names=_file),
+    "storage-download": _body("file", lambda path: {"path": path}, names=_file),
+    "storage-role-access": _body("file", lambda path: {"path": path}, names=_file),
+    "storage-list-files": _body("file", lambda path: {"path": path}, names=_folder),
+    "storage-tree": _body("file", lambda path: {"path": path}, names=_folder),
+    "storage-search": _body("file", lambda path: {"q": "report", "path": path}, names=_folder),
+    "storage-download-zip": _body("file", lambda path: {"paths": [path]}, names=_file),
+    "storage-usage": _body("file", lambda path: {"paths": [path]}, names=_file),
+    "storage-delete-file": _body(
+        "file", lambda path: {"paths": [path]}, names=_file,
+        no_control="a delete answers 204 for a path that is not there; the hidden one must stay",
+    ),  # fmt: skip
+    "storage-rename": _body(
+        "file", lambda path: {"from_path": path, "to_path": f"{path}.renamed"}, names=_file
+    ),
+    "storage-move": _body("file", lambda path: {"from_path": path, "to_path": "open"}, names=_file),
+    "storage-copy": _body("file", lambda path: {"from_path": path, "to_path": "open"}, names=_file),
+    "storage-files-by-ids": _body(
+        "file", lambda file_id: {"ids": str(file_id)},
+        names=lambda world, folder: StorageFile.objects.get(org=folder.org, path=_file(world, folder)).pk,
+    ),  # fmt: skip
+    "storage-recycle-bin-contents": _detail("file", kwarg="entry_id", binned=True),
+    "storage-restore": _body("file", _ids, binned=True),
+}
+
+_SUPERADMIN_ONLY = (
+    "superadmin only, refused before any lookup; a superadmin holds no role, so no item "
+    "is hidden from it"
+)
+_ARCHIVE = (
+    "takes an uploaded archive, not a stored item; which stored items an import reuses "
+    "or replaces is pinned by the import tests"
+)
+_LABELS = "labels: type-level by decision"
+_FILTER_PRESETS = "filter presets: type-level by decision"
+
+# Swept cases that answer a hidden item unlike a missing one today, each reported and
+# waiting for a decision. Strict: a case that starts to pass fails until it leaves here.
+_STORAGE_FLOW_LINKS = (
+    "storage flow links are checked on the type only (carried to Part 3 as a merge "
+    "blocker): {}"
+)
+_SURFACE_BIN = (
+    "the surface recycle bin does not follow the owner agent: a binned surface of a "
+    "hidden agent is {}, a missing one is 404"
+)
+_CHATS = (
+    "realtime chats and their recordings do not follow their agent (voice type only): {}"
+)
+OPEN_FINDINGS: dict[str, str] = {
+    "storage-graph-files[flow]": _STORAGE_FLOW_LINKS.format(
+        "a hidden flow lists its files (200 []), a missing one is 404"
+    ),
+    "storage-add-to-graph[flow]": _STORAGE_FLOW_LINKS.format(
+        "a file is attached to a hidden flow (201), a missing flow is 400"
+    ),
+    "surface-recycle-bin-contents[agent]": _SURFACE_BIN.format("listed (200)"),
+    "surface-restore[agent]": _SURFACE_BIN.format("restored (200)"),
+    "surface-bulk-restore[agent]": _SURFACE_BIN.format("restored (200)"),
+    "realtimeagentchat-detail[agent]": _CHATS.format(
+        "a chat of a hidden agent is shown (200), a missing one is 404"
+    ),
+    "realtimeagentchat-list[agent]": _CHATS.format(
+        "?rt_agent_definition= of a hidden agent is 200, a missing one 400 (choice filter)"
+    ),
+    "conversationrecording-detail[agent]": _CHATS.format(
+        "a recording of a hidden agent's chat is shown (200), a missing one is 404"
+    ),
+    "conversationrecording-list[agent]": _CHATS.format(
+        "?rt_agent_chat= of a hidden agent's chat lists its recordings, a missing one []"
+    ),
+    "realtimechannel-list[agent]": (
+        "?realtime_agent_definition= of a hidden agent is 200, a missing one 400 (choice "
+        "filter); channels are their own voice items, so a number filter alone would list "
+        "the channels of the hidden agent"
+    ),
+}
+
+# In scope, and deliberately not swept.
+ALLOW_LISTED: dict[str, str] = {
+    **dict.fromkeys(
+        [
+            "graphs-purge", "graphs-bulk-purge", "agentdefinition-purge",
+            "agentdefinition-bulk-purge", "pythoncodetool-purge", "pythoncodetool-bulk-purge",
+            "mcptool-purge", "mcptool-bulk-purge", "sourcecollection-purge",
+            "sourcecollection-bulk-purge", "secret-purge", "secret-bulk-purge", "surface-purge",
+            "surface-bulk-purge", "storage-purge",
+        ],
+        _SUPERADMIN_ONLY,
+    ),
+    **dict.fromkeys(
+        [
+            "graphs-import-entity", "graphs-inspect-import", "agentdefinition-import-entity",
+            "agentdefinition-inspect-import", "pythoncodetool-import-entity",
+            "pythoncodetool-inspect-import", "mcptool-import-entity", "mcptool-inspect-import",
+            "sourcecollection-inspect-import",
+        ],
+        _ARCHIVE,
+    ),
+    **dict.fromkeys(["label-list", "label-detail", "tool-label-list", "tool-label-detail",
+                     "agent-label-list", "agent-label-detail"], _LABELS),
+    **dict.fromkeys(["flowfilterpreset-list", "flowfilterpreset-detail", "toolfilterpreset-list",
+                     "toolfilterpreset-detail", "auditfilterpreset-list",
+                     "auditfilterpreset-detail", "auditfilterpreset-copy",
+                     "auditfilterpreset-export-jobs", "auditfilterpreset-import-presets"],
+                    _FILTER_PRESETS),
+    "python-code-result-detail": (
+        "type-level by decision: a result has no link to a flow and is read by the "
+        "unguessable execution id that run-python-code (swept) returns"
+    ),
+    "storage-mkdir": (
+        "a folder made inside a hidden name lands under a numbered name by decision, so the "
+        "answer differs from a missing name on purpose; pinned in "
+        "storage_tests/test_entity_permissions_files.py"
+    ),
+    **dict.fromkeys(
+        ["key-value-runtime-read", "key-value-runtime-write", "key-value-runtime-delete"],
+        "the system API key of the crew service only; no role, so no item is hidden from it",
+    ),
+    "run-session-subscribe-swagger": "swagger docs only: the handler does nothing",
+}  # fmt: skip
+
+# Routes that name no item of the six kinds, grouped by why.
+OUT_OF_SCOPE: dict[str, tuple[str, ...]] = {
+    "sign-in, tickets, the caller's profile and own API keys": (
+        "login", "logout", "refresh", "sse_ticket", "ws_ticket", "token_introspect",
+        "api_key_validate", "first_setup", "reset_user", "password_reset_request",
+        "password_reset_confirm", "admin_password_reset", "swagger_token", "profile",
+        "profile_avatar", "profile_tour_complete", "profile_password_change_request",
+        "profile_password_change_confirm", "profile_api_keys", "profile_api_key_detail",
+        "profile_api_key_revoke",
+    ),
+    "names a role, member, user, organization or API key": (
+        "permissions_catalog", "permissions_me", "permissions_me_orgs", "admin-memberships",
+        "admin-memberships-assignable-users", "admin-membership-detail",
+        "organization-self-settings", "admin-organization-retention",
+        "admin-role-entity-permissions", "admin-role-file-entity-permissions",
+        "admin-organization-list", "admin-organization-detail",
+        "admin-organization-deactivate", "admin-organization-reactivate", "admin-user-list",
+        "admin-user-detail", "admin-user-deactivate", "admin-user-grant-superadmin",
+        "admin-user-reactivate", "admin-user-revoke-superadmin", "admin-role-list",
+        "admin-role-detail", "admin-role-duplicate", "admin-api-key-list",
+        "admin-api-key-detail", "admin-api-key-revoke",
+    ),
+    "model providers, LLM, embedding and realtime configuration, voice settings": (
+        "provider-list", "provider-detail", "llmmodel-list", "llmmodel-detail",
+        "llmconfig-list", "llmconfig-bulk-delete", "llmconfig-detail",
+        "systemoneconfig-list", "systemoneconfig-bulk-delete", "systemoneconfig-detail",
+        "embeddingmodel-list", "embeddingmodel-detail", "embeddingconfig-list",
+        "embeddingconfig-bulk-delete", "embeddingconfig-detail", "realtimemodel-list",
+        "realtimemodel-detail", "realtimeconfig-list", "realtimeconfig-detail",
+        "realtimetranscriptionmodel-list", "realtimetranscriptionmodel-detail",
+        "realtimetranscriptionconfig-list", "realtimetranscriptionconfig-detail",
+        "openairealtimeconfig-list", "openairealtimeconfig-bulk-delete",
+        "openairealtimeconfig-detail", "elevenlabsrealtimeconfig-list",
+        "elevenlabsrealtimeconfig-bulk-delete", "elevenlabsrealtimeconfig-detail",
+        "geminirealtimeconfig-list", "geminirealtimeconfig-bulk-delete",
+        "geminirealtimeconfig-detail", "realtime-voices", "twiliochannel-list",
+        "twiliochannel-phone-numbers", "twiliochannel-detail", "twilio-configure-webhook",
+        "realtimesessionitem-list", "realtimesessionitem-detail", "default_models",
+        "execution_timeout_limits", "quickstart", "quickstart_apply", "ai-models-models",
+        "ai-models-providers", "ai-models-schemas",
+    ),
+    "a voice channel: its own item, which references an agent's realtime part": (
+        "realtimechannel-detail", "realtimechannel-bulk-purge", "realtimechannel-bulk-restore",
+        "realtimechannel-lookup-by-token", "realtimechannel-purge", "realtimechannel-recycle-bin",
+        "realtimechannel-recycle-bin-contents", "realtimechannel-restore",
+        "realtimeagentchat-end",
+    ),
+    "other resource types: key-value tables, webhook triggers, venvs, libraries, transfer jobs": (
+        "key-value-tables-list", "key-value-tables-bulk-purge", "key-value-tables-bulk-restore",
+        "key-value-tables-recycle-bin", "key-value-tables-detail",
+        "key-value-tables-lookup-entries", "key-value-tables-purge",
+        "key-value-tables-recycle-bin-contents", "key-value-tables-restore",
+        "key-value-tables-usage", "key-value-table-entries-list",
+        "key-value-table-entries-detail", "webhooktrigger-list", "webhooktrigger-bulk-purge",
+        "webhooktrigger-bulk-restore", "webhooktrigger-recycle-bin", "webhooktrigger-detail",
+        "webhooktrigger-flows-using-trigger", "webhooktrigger-purge",
+        "webhooktrigger-recycle-bin-contents", "webhooktrigger-restore", "venv-list",
+        "venv-detail", "venv-favorite", "custom-library-list", "custom-library-detail",
+        "custom-library-wheel-list", "custom-library-wheel-detail",
+        "custom-library-wheel-download", "transfer-jobs-list", "transfer-jobs-clear",
+        "transfer-jobs-detail", "transfer-jobs-download", "transfer-jobs-download-ticket",
+    ),
+    "lists and creates that name no item (each kind's list-omits-hidden test covers them)": (
+        "graphs-list", "graphs-light-list", "graphs-recycle-bin", "graphorganization-list",
+        "graphorganizationuser-list", "agentdefinition-list", "agentdefinition-recycle-bin",
+        "surface-recycle-bin", "pythoncodetool-recycle-bin", "mcptool-list",
+        "mcptool-recycle-bin", "sourcecollection-list", "sourcecollection-recycle-bin",
+        "secret-list", "secret-recycle-bin", "storage-recycle-bin", "storage-upload-limits",
+        "recycle-bin-settings", "recycle-bin-empty", "graph-rag-table-link-pairs",
+        "telegram-trigger-available-fields", "flow-assistant-audit-conversations",
+    ),
+    "service, health and documentation routes": (
+        "audit_token", "system_info", "internal-user-actions", "notify-email",
+        "health_check_home", "health_check_subset", "schema", "swagger-ui", "rapidoc-ui",
+        "api-root", "^static/(?P<path>.*)$",
+    ),
+}  # fmt: skip
+
+
+# ---- the stored world, built once for the module ----
+
+
+def _bin(kind, item):
+    if kind == "file":
+        StorageFileSync.on_soft_delete(item.org_id, item.path, user=None)
+        return StorageFile.deleted_objects.get(pk=item.pk)
+    move_to_recycle_bin(item, None)
+    return type(item)._base_manager.get(pk=item.pk)
+
+
+@pytest.fixture(scope="module")
+def world(django_db_setup, django_db_blocker):
+    """The organization, the role "Support" and its client, and a visible and a hidden
+    item of each kind, live and in the recycle bin; rolled back after the module."""
+    with django_db_blocker.unblock(), transaction.atomic():
+        org = Organization.objects.create(name="Acme-hidden-sweep")
+        role = make_role(org, "Support", **{rt.value: EVERY_ACTION for rt in ResourceType})
+        user = get_user_model().objects.create_user(
+            email="support-sweep@example.com", password="StrongPass123!"
+        )
+        membership = OrganizationUser.objects.create(user=user, org=org, role=role)
+        roots, binned, stocks = {}, {}, {}
+
+        def stocked_collection(org, name):
+            stock = stocked(org, name)
+            stocks[stock.collection.pk] = stock
+            return stock.collection
+
+        factories = {**ITEM_FACTORIES, "knowledge_source": stocked_collection}
+        for kind, make in factories.items():
+            # A file root is a folder holding "report.csv".
+            name = "{}/" if kind == "file" else "{}"
+            pair = {}
+            for twin, word in (("visible", "open"), ("hidden", "payroll")):
+                live = make(org, name.format(word))
+                gone = make(org, name.format(f"binned-{word}"))
+                if kind == "file":
+                    ITEM_FACTORIES["file"](org, f"{word}/report.csv")
+                    ITEM_FACTORIES["file"](org, f"binned-{word}/report.csv")
+                if twin == "hidden":
+                    give_rule(role, live, 0)
+                    give_rule(role, gone, 0)
+                pair[twin] = (live, gone)
+            roots[kind] = SimpleNamespace(visible=pair["visible"][0], hidden=pair["hidden"][0])
+            binned[kind] = SimpleNamespace(
+                visible=_bin(kind, pair["visible"][1]), hidden=_bin(kind, pair["hidden"][1])
+            )
+        # Both reports are attached to a flow: the usage of a file says something.
+        for path in ("open/report.csv", "payroll/report.csv"):
+            GraphStorageFile.objects.create(
+                graph=roots["flow"].visible, storage_file=StorageFile.objects.get(org=org, path=path)
+            )
+        client = client_of(user, org)
+        # A view that fails answers 500 here instead of raising: a control may fail on
+        # what this host lacks, and a 500 of the hidden or missing item fails the assertion.
+        client.raise_request_exception = False
+        yield SimpleNamespace(
+            org=org, role=role, user=user, membership=membership, roots=roots, binned=binned,
+            stocks=stocks, client=client,
+        )  # fmt: skip
+        transaction.set_rollback(True)
+
+
+_LIVE_PATHS = ("open/", "open/report.csv", "payroll/", "payroll/report.csv")
+
+
+@pytest.fixture(autouse=True)
+def storage(world):
+    """A fresh in-memory object store per test holding the live files; nothing reaches the real one."""
+    backend = InMemoryStorageBackend(organization_prefix="")
+    for path in _LIVE_PATHS:
+        if not path.endswith("/"):
+            backend.put_bytes(storage_key(world.org.id, path), f"content of {path}".encode())
+    manager = StorageManager(backend)
+    with (
+        patch("tables.views.storage_views.get_storage_manager", return_value=manager),
+        patch(
+            "tables.views.knowledge_views.document_management_views.get_storage_manager",
+            return_value=manager,
+        ),
+    ):
+        yield backend
+
+
+def _remove(world, case, root, value, backend):
+    """Delete what the request names for good: from then on it is missing."""
+    if case.remove is not None:
+        case.remove(value)
+    elif case.kind == "file":
+        StorageFile._base_manager.filter(org=world.org, path__startswith=root.path).delete()
+        backend.delete_prefix(storage_key(world.org.id, root.path))
+    else:
+        type(root)._base_manager.filter(pk=root.pk).delete()
+
+
+def _state(world, kind, root):
+    """The stored root as it is now: the whole row, or every row of a folder."""
+    if kind == "file":
+        rows = StorageFile._base_manager.filter(org=world.org, path__startswith=root.path)
+        return list(rows.order_by("path").values())
+    return type(root)._base_manager.filter(pk=root.pk).values().first()
+
+
+def _send(world, case, route, method, request: _Request):
+    url = reverse(route, kwargs=request.kwargs)
+    query = request.query
+    if case.stream:
+        query = {**query, "ticket": sse_ticket_service.issue(world.user)[0]}
+    if method == "get":
+        return world.client.get(url, query)
+    if query:
+        url = f"{url}?{urlencode(query, doseq=True)}"
+    if method == "options":
+        return world.client.options(url)
+    body_format = "multipart" if request.multipart else "json"
+    return getattr(world.client, method)(url, request.body, format=body_format)
+
+
+def _answer(response, value, masks=()):
+    """Status and body, with the values the request carried and the masked parts blanked."""
+    if response.streaming:
+        return response.status_code, "<an open event stream>"
+    body = response.content.decode(errors="replace")
+    for mask in masks:
+        body = re.sub(mask, "<masked>", body)
+    for carried in value.values() if isinstance(value, dict) else [value]:
+        if isinstance(carried, (dict, list)):
+            continue
+        body = re.sub(rf"(?<![\w/]){re.escape(str(carried))}(?![\w/])", "<item>", body)
+    return response.status_code, body
+
+
+def _cases():
+    for route, cases in SWEPT.items():
+        cases = cases if isinstance(cases, tuple) else (cases,)
+        for number, case in enumerate(cases):
+            case_id = f"{route}[{case.kind}]" if len(cases) == 1 else f"{route}[{number}]"
+            finding = OPEN_FINDINGS.get(case_id)
+            marks = [pytest.mark.xfail(strict=True, reason=finding)] if finding else []
+            yield pytest.param(route, case, id=case_id, marks=marks)
+
+
+ROUTES = _route_inventory()
+
+
+@pytest.mark.parametrize(("route", "case"), list(_cases()))
+def test_a_hidden_item_answers_exactly_like_a_missing_one(world, storage, route, case):
+    roots = (world.binned if case.binned else world.roots)[case.kind]
+    visible, hidden = case.names(world, roots.visible), case.names(world, roots.hidden)
+    methods = [
+        method for method in _methods_of(ROUTES[route]) if case.ask(hidden, method) is not None
+    ]
+    assert methods, f"{route}: no method of the route names the item"
+
+    def send_all(value, methods):
+        return {
+            method: _send(world, case, route, method, case.ask(value, method))
+            for method in methods
+        }
+
+    controls = {} if case.no_control else send_all(visible, [m for m in methods if m != "options"])
+    before = _state(world, case.kind, roots.hidden)
+    hidden_answers = send_all(hidden, methods)
+    after = _state(world, case.kind, roots.hidden)
+    _remove(world, case, roots.hidden, hidden, storage)
+    missing_answers = send_all(hidden, methods)
+
+    problems = []
+    for method in methods:
+        missing = _answer(missing_answers[method], hidden, case.masks)
+        hidden_answer = _answer(hidden_answers[method], hidden, case.masks)
+        if missing[0] >= 500:
+            problems.append((method, "the missing item fails", missing))
+        elif hidden_answer != missing:
+            problems.append((method, "hidden", hidden_answer, "missing", missing))
+        if method in controls and _answer(controls[method], visible, case.masks) == missing:
+            problems.append((method, "the visible twin answers like a missing item", missing))
+    assert not problems, problems
+    assert before == after, "a request about the hidden item changed it"
+
+
+def test_every_route_is_classified():
+    out_of_scope = {route for routes in OUT_OF_SCOPE.values() for route in routes}
+    lists = {"swept": set(SWEPT), "allow-listed": set(ALLOW_LISTED), "out of scope": out_of_scope}
+
+    unclassified = set(ROUTES) - set().union(*lists.values())
+    stale = set().union(*lists.values()) - set(ROUTES)
+    twice = {
+        route
+        for name, routes in lists.items()
+        for other, others in lists.items()
+        if name < other
+        for route in routes & others
+    }
+
+    assert not unclassified, f"sweep, allow-list or rule out: {sorted(unclassified)}"
+    assert not stale, f"no longer routes: {sorted(stale)}"
+    assert not twice, f"in two lists: {sorted(twice)}"
+    assert set(OPEN_FINDINGS) <= {param.id for param in _cases()}, "a finding names no case"
+
+
+# ---- a folder path ending with "/" and a hidden file of the same name ----
+
+_FOLDER_BEFORE_FILE = (
+    "StorageAccess resolves a path to the file of that name before the folder, also for a "
+    "path ending with '/': a hidden file 'reports' makes the viewable folder 'reports/' "
+    "answer 404 (tables/services/storage_service/access.py, _viewable_items_at); left to "
+    "the coordinator: path semantics of StorageAccess are not changed in this task"
+)
+
+
+@pytest.mark.xfail(strict=True, reason=_FOLDER_BEFORE_FILE)
+@pytest.mark.parametrize("route", ["storage-info", "storage-role-access", "storage-list-files"])
+def test_a_folder_asked_with_a_trailing_slash_answers_as_if_a_hidden_file_of_its_name_were_missing(
+    world, storage, route
+):
+    folder, _, hidden_file = store(world.org, "reports/", "reports/q1.csv", "reports")
+    for path in ("reports/q1.csv", "reports"):
+        storage.put_bytes(storage_key(world.org.id, path), b"data")
+    give_rule(world.role, hidden_file, 0)
+    url = reverse(route)
+
+    beside_a_hidden_file = world.client.get(url, {"path": "reports/"})
+    StorageFile._base_manager.filter(pk=hidden_file.pk).delete()
+    storage.delete(storage_key(world.org.id, "reports"))
+    alone = world.client.get(url, {"path": "reports/"})
+
+    assert alone.status_code == 200, alone.content
+    assert (beside_a_hidden_file.status_code, beside_a_hidden_file.content) == (
+        alone.status_code,
+        alone.content,
+    )
