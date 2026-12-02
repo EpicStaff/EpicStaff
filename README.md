@@ -223,6 +223,8 @@ cosign verify-blob \
   epicstaff-vX.Y.Z.tar.gz
 ```
 
+The `webhook` images of v1.0.7 to v1.6.1 were rebuilt without the ngrok agent. A `docker-compose.yaml` downloaded before the rebuild names a `webhook` image that no longer exists, so download the release files again and verify them as above.
+
 ### Running a verified release
 
 Each release from the one that introduced it onward carries a bundle, `epicstaff-vX.Y.Z.tar.gz`: the digest-pinned compose file, every configuration file it mounts, the setup tool that writes `src/.env`, and an `INSTALL.md`. It is a complete install; no clone is needed.

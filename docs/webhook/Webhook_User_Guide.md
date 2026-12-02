@@ -6,30 +6,29 @@ How to Set Up Your Webhook
 --------------------------
 The process involves two main steps:
 
-1. In the Graph Editor: Add and configure the `WebhookTriggerNode` and select
-   your desired Tunnel Configuration (for example, an Ngrok domain/token).
+1. In the Graph Editor: Add and configure the `WebhookTriggerNode` and choose
+   its webhook trigger.
 2. In your external service: Get the public URL and send data to it.
 
 Step 1: Add and Configure the WebhookTriggerNode
 ------------------------------------------------
 1. Open the graph you want to trigger.
 2. From the node menu, find and drag a `WebhookTriggerNode` onto your canvas.
-3. Link your Tunnel Configuration:
-   - Choose an existing Ngrok configuration (with your specific domain and
-     auth token) to associate with this webhook.
+3. Choose the node's webhook trigger, or create one: enter its path, its
+   auth, its allowed senders and the Online switch.
 4. Set the node as the entrypoint for your graph.
 5. Select the node to configure its built‑in Python code (if applicable).
 6. Connect the `WebhookTriggerNode` to the next node in your workflow.
 
 Step 2: Get Your Public Webhook URL
 -----------------------------------
-The webhook service generates a unique public URL dynamically based on the
-Ngrok configuration you linked.
+Every webhook trigger is reached on the server's own public address, and its
+URL is known as soon as the trigger exists.
 
 1. **Find your Base URL**  
-   - Because the system supports multiple tunnels concurrently, your Base URL
-     corresponds to the domain configured in your selected Ngrok configuration  
-     (for example, `https://your-custom-domain.ngrok.app`).
+   - Your Base URL is the server's public address, which the administrator sets
+     in `WEBHOOK_PUBLIC_BASE_URL` (for example, `https://epicstaff.example.com`).
+     It is the same for every webhook trigger on the server.
 
 2. **Find your Path**  
    - Requests are routed by `WebhookTrigger.path`, not by the node's numeric
@@ -64,7 +63,7 @@ a JSON body to your final URL.
 Example:
 
 ```http
-POST https://your-custom-domain.ngrok.app/webhooks/3f6c1a9e0b2d4c8e9a7f5b1d2e3c4a6b/x7k2mQ9vLp3z
+POST https://epicstaff.example.com/webhooks/3f6c1a9e0b2d4c8e9a7f5b1d2e3c4a6b/x7k2mQ9vLp3z
 Content-Type: application/json
 
 {
@@ -100,31 +99,27 @@ While a trigger is Offline:
 
 - its URL answers `404 Not Found`, on the old one-segment URL too, and no flow starts,
   not even for a request that arrived just before you switched it off;
-- an Ngrok trigger's tunnel is closed, so it shows no URL;
-- everything else about it is kept: path, trigger id, tunnel settings, secret and allowed
-  senders.
+- everything else about it is kept: path, trigger id, URL, secret and allowed senders.
 
-Switching it back Online makes it receive requests again at the same URL. One exception:
-an Ngrok tunnel without a fixed domain gets a new random address when it opens again
-(this is how the free Ngrok plan works), so give your senders the new URL.
+Switching it back Online makes it receive requests again at the same URL.
 
 Telegram: the bot is not unregistered. While the trigger is Offline, Telegram gets `404`
 for each message, and the node's webhook panel says the trigger is offline. Telegram keeps
 trying to deliver a message for a limited time, so messages sent while the trigger is
 Offline may arrive, and start flows, once it is Online again, or may be lost. Switching it
 back Online registers the bot again with Telegram, so changes made while it was Offline (a
-new secret or path, a new Ngrok address) take effect. If that registration fails, the
+new secret or path) take effect. If that registration fails, the
 trigger is still switched Online and you see a warning; register the bot again from the
 node's webhook panel.
 
 Twilio: while the trigger is Offline, phone calls to every Twilio channel that uses it are
-refused, on a direct trigger and on an Ngrok one. The caller hears Twilio's "an application
+refused. The caller hears Twilio's "an application
 error has occurred" message and the call ends. Calls are refused from the moment you switch
 the trigger Offline; at worst, if the platform misses the change, it takes up to 60 seconds.
 A call already in progress is not cut off. Switching the trigger back Online lets calls
 through again, at worst within the same 60 seconds. You can still set up a phone number's webhook while the trigger is Offline,
-as long as the trigger has a fixed address (a direct trigger, or an Ngrok trigger with a
-domain); calls to it start working once the trigger is Online.
+as long as `WEBHOOK_PUBLIC_BASE_URL` is a public https address; calls to it start working
+once the trigger is Online.
 
 A Twilio channel also has its own "Is enabled" switch. It still works and stops calls to
 that one channel only; the trigger's switch stops every channel that uses the trigger.
@@ -174,3 +169,31 @@ What the list can and cannot do:
   `192.168.0.0/16`) also lets in EpicStaff's own services, which send from those addresses.
 - The list applies to webhook requests only. Calls to a Twilio channel that uses the trigger
   are not checked against it.
+
+Upgrade from a release with ngrok triggers
+------------------------------------------
+
+Every webhook trigger is now reached on the server's own public address,
+`WEBHOOK_PUBLIC_BASE_URL`. If your webhook triggers used ngrok before the upgrade:
+
+1. Before the upgrade, set `WEBHOOK_PUBLIC_BASE_URL` to a public https address.
+2. Each trigger keeps its path and the id in its URL. Only the host of the URL can change.
+3. If the address is the old ngrok domain (you run your own tunnel to EpicStaff), no URL
+   changes.
+4. If the address is new: give each sender the new URL, press **Register** on each
+   Telegram Trigger node, and run configure webhook on each Twilio channel (saving the
+   channel in its dialog runs it only when the channel has a phone number and a webhook
+   trigger).
+5. EpicStaff ships no tunnel and no tunnel port. Only `/webhooks/` and `/voice/` need to
+   be reachable from outside. Your own tunnel or reverse proxy must forward only those two
+   paths: forwarding the whole site to nginx makes the login, API and admin of every
+   organization public. If your own Docker Compose override joined a container to
+   `webhook-network` to reach nginx's tunnel port 8083, that target is gone.
+
+   A tunnel or proxy in front of nginx must be listed in `NGINX_TRUSTED_PROXIES`, with
+   `NGINX_REAL_IP_ENABLED=true`, and must append the client address to `X-Forwarded-For`.
+   Otherwise a trigger's allowed senders see only the tunnel's address, and that address
+   must never be added to them: it would let in every internet caller. Only the tunnel may
+   reach nginx's published ports (see `docs/setup/ssl.md`).
+6. The ngrok token secrets stay in **Secrets** and are no longer used.
+7. A trigger that had no provider now answers at its URL.
