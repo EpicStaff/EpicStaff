@@ -132,9 +132,11 @@ def test_get_session_statuses_by_graph_id(auth_client, session):
 
 
 @pytest.mark.django_db
-def test_get_session_statuses_by_invalid_graph_id(auth_client, session):
+def test_get_session_statuses_of_an_unknown_graph_id_is_empty(auth_client, session):
+    """A flow that does not exist answers like one the caller cannot view: no statuses."""
     url = reverse("session-statuses")
 
-    response = auth_client.get(url, {"graph_id": 999})
+    response = auth_client.get(url, {"graph_id": 999_999})
 
-    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.data == {}

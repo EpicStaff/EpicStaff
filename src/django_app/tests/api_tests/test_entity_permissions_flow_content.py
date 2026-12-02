@@ -8,118 +8,42 @@ exactly like a missing one.
 """
 
 import re
-import uuid
 from types import SimpleNamespace
 
 import pytest
-from django.utils import timezone
 
 from rbac.access.entity_permissions.errors import EntityPermissionDeniedError
 from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
 from tables.exceptions import GraphNotFoundError, SessionNotFoundError
-from tables.models import Graph, PythonCode, Secret, Session, WebhookTrigger
+from tables.models import Graph, Secret, Session
 from tables.models.flow_assistant_models import FlowAssistant, FlowAssistantConversation
 from tables.models.graph_models import (
     AgentNode,
     AgentNodeTask,
-    AudioTranscriptionNode,
     ClassificationDecisionTableNode,
     DecisionTableNode,
     Edge,
-    EndNode,
-    FileExtractorNode,
-    GraphNote,
-    GraphSessionMessage,
     GraphVersion,
-    KnowledgeNode,
     PythonNode,
-    ScheduleTriggerNode,
-    StartNode,
-    SubGraphNode,
-    TaskNode,
-    TelegramTriggerNode,
-    WebhookTriggerNode,
 )
 from tables.services.session_access import (
     assert_graph_readable,
     get_accessible_session,
     get_runnable_graph,
 )
-from tests.entity_permission_fixtures import client_of, give_rule, make_role
+from tests.entity_permission_fixtures import (
+    CHILD_ROUTES,
+    NODE_ROUTES,
+    client_of,
+    give_rule,
+    make_role,
+)
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 READ, UPDATE, USE = Permission.READ, Permission.UPDATE, Permission.USE
 FLOWS = ResourceType.FLOWS.value
 MISSING_ID = 999_999
-
-
-def _python_code():
-    return PythonCode.objects.create(code="def main(**kwargs): return None")
-
-
-def _agent_node_task(flow):
-    agent_node = AgentNode.objects.create(graph=flow, node_name="agent")
-    return AgentNodeTask.objects.create(agent_node=agent_node, name="task", order=0)
-
-
-def _webhook_trigger_node(flow):
-    trigger = WebhookTrigger.objects.create(path=f"hook-{flow.id}", org=flow.org)
-    return WebhookTriggerNode.objects.create(
-        graph=flow, node_name="hook", python_code=_python_code(), webhook_trigger=trigger
-    )
-
-
-# Every node route, with a row of it stored in a flow.
-NODE_ROUTES = {
-    "pythonnodes": lambda flow: PythonNode.objects.create(
-        graph=flow, node_name="code", python_code=_python_code()
-    ),
-    "file-extractor-nodes": lambda flow: FileExtractorNode.objects.create(
-        graph=flow, node_name="extract"
-    ),
-    "knowledge-nodes": lambda flow: KnowledgeNode.objects.create(graph=flow),
-    "audio-transcription-nodes": lambda flow: AudioTranscriptionNode.objects.create(
-        graph=flow, node_name="transcribe"
-    ),
-    "startnodes": lambda flow: StartNode.objects.create(graph=flow),
-    "endnodes": lambda flow: EndNode.objects.create(graph=flow, output_map={}),
-    "subgraph-nodes": lambda flow: SubGraphNode.objects.create(graph=flow, node_name="sub"),
-    "tasknodes": lambda flow: TaskNode.objects.create(graph=flow, node_name="task"),
-    "agentnodes": lambda flow: AgentNode.objects.create(graph=flow, node_name="agent"),
-    "agentnodetasks": _agent_node_task,
-    "edges": lambda flow: Edge.objects.create(graph=flow, start_node_id=1, end_node_id=2),
-    "decision-table-node": lambda flow: DecisionTableNode.objects.create(
-        graph=flow, node_name="decide"
-    ),
-    "classification-decision-table-node": lambda flow: (
-        ClassificationDecisionTableNode.objects.create(graph=flow, node_name="classify")
-    ),
-    "webhook-trigger-nodes": _webhook_trigger_node,
-    "telegram-trigger-nodes": lambda flow: TelegramTriggerNode.objects.create(
-        graph=flow, node_name="telegram"
-    ),
-    "graph-notes": lambda flow: GraphNote.objects.create(graph=flow, content="note"),
-    "schedule-trigger-nodes": lambda flow: ScheduleTriggerNode.objects.create(
-        graph=flow, node_name="schedule"
-    ),
-}
-
-
-def _session_message(flow):
-    session = Session.objects.create(graph=flow, status=Session.SessionStatus.END)
-    return GraphSessionMessage.objects.create(
-        session=session, created_at=timezone.now(), message_data={}, uuid=uuid.uuid4()
-    )
-
-
-# The node routes and the other rows that follow a flow, for the hidden-is-missing check.
-CHILD_ROUTES = {
-    **NODE_ROUTES,
-    "graph-session-messages": _session_message,
-    "graph-versions": lambda flow: GraphVersion.objects.create(graph=flow, name="v1", snapshot={}),
-    "sessions": lambda flow: Session.objects.create(graph=flow, status=Session.SessionStatus.END),
-}
 
 
 @pytest.fixture

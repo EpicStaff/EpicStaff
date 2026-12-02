@@ -87,6 +87,8 @@ from tables.filters import (
     McpToolFilter,
     PythonCodeToolFilter,
     WebhookTriggerFilter,
+    _flow_id_filter,
+    _FlowContentFilterBackend,
 )
 from tables.graph_collab.notifications import GraphEditNotifier
 from tables.graph_versioning.serializers import (
@@ -1029,6 +1031,10 @@ class GraphLightViewSet(
     search_fields = ["name", "description"]
 
 
+class _GraphVersionFilter(FilterSet):
+    graph_id = _flow_id_filter()
+
+
 @extend_schema_view(
     list=extend_schema(
         description=(
@@ -1179,7 +1185,7 @@ class GraphVersionViewSet(
     }
     delete_service_class = GraphVersionDeleteService
     filter_backends = [DjangoFilterBackend]
-    filterset_fields = ["graph_id"]
+    filterset_class = _GraphVersionFilter
 
     def get_queryset(self):
         manager = GraphVersion.all_objects if self.action == "all" else GraphVersion.objects
@@ -2122,7 +2128,7 @@ class DecisionTableNodeModelViewSet(
     org_filter_path = "graph__org_id"
     queryset = DecisionTableNode.objects.prefetch_related(*authorship_prefetches())
     serializer_class = DecisionTableNodeSerializer
-    filter_backends = [DjangoFilterBackend]
+    filter_backends = [_FlowContentFilterBackend]
     filterset_fields = ["graph"]
 
     @transaction.atomic
@@ -2252,7 +2258,7 @@ class ClassificationDecisionTableNodeModelViewSet(
         *authorship_prefetches(),
     )
     serializer_class = ClassificationDecisionTableNodeSerializer
-    filter_backends = [DjangoFilterBackend]
+    filter_backends = [_FlowContentFilterBackend]
     filterset_fields = ["graph"]
     export_job_definition = export_definition(
         TransferJob.MainEntity.CLASSIFICATION_DECISION_TABLE_NODE
@@ -2549,7 +2555,7 @@ class WebhookTriggerNodeViewSet(
     )
     serializer_class = WebhookTriggerNodeSerializer
     secret_use_check = check_webhook_trigger_node_write
-    filter_backends = [DjangoFilterBackend]
+    filter_backends = [_FlowContentFilterBackend]
     filterset_fields = ["graph", "node_name", "webhook_trigger__path"]
 
     def get_serializer_class(self):
@@ -2720,7 +2726,7 @@ class ScheduleTriggerNodeViewSet(
     org_filter_path = "graph__org_id"
     queryset = ScheduleTriggerNode.objects.prefetch_related(*authorship_prefetches())
     serializer_class = ScheduleTriggerNodeSerializer
-    filter_backends = [DjangoFilterBackend]
+    filter_backends = [_FlowContentFilterBackend]
     filterset_fields = ["graph", "is_active", "run_mode"]
 
 

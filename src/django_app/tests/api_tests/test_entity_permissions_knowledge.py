@@ -17,16 +17,9 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 
 from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
-from tables.models import DocumentContent, DocumentMetadata, SourceCollection, StorageFile
-from tables.models.knowledge_models import (
-    BaseRagType,
-    GraphRag,
-    NaiveRag,
-    NaiveRagChunk,
-    NaiveRagDocumentConfig,
-)
+from tables.models import DocumentMetadata, SourceCollection, StorageFile
 from tables.services.storage_service.manager import StorageManager
-from tests.entity_permission_fixtures import client_of, give_rule, make_role
+from tests.entity_permission_fixtures import client_of, give_rule, make_role, stocked
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend, seed_file
 
@@ -65,40 +58,6 @@ def denied(collection, action):
             "action": action,
         }
     ]
-
-
-def stocked(org, name):
-    """A collection with a document, a naive RAG configuring and chunking it, and a graph RAG."""
-    collection = SourceCollection.objects.create(collection_name=name, org=org)
-    document = DocumentMetadata.objects.create(
-        source_collection=collection,
-        document_content=DocumentContent.objects.create(content=f"{name} text".encode()),
-        file_name=f"{name}.txt",
-        file_type="txt",
-        file_size=12,
-    )
-    naive_rag = NaiveRag.objects.create(
-        base_rag_type=BaseRagType.objects.create(
-            rag_type=BaseRagType.RagType.NAIVE, source_collection=collection
-        )
-    )
-    # A signal configures every document of the collection for a new naive RAG.
-    config = NaiveRagDocumentConfig.objects.get(naive_rag=naive_rag, document=document)
-    NaiveRagChunk.objects.create(
-        naive_rag_document_config=config, text=f"{name} chunk", chunk_index=0, token_count=2
-    )
-    graph_rag = GraphRag.objects.create(
-        base_rag_type=BaseRagType.objects.create(
-            rag_type=BaseRagType.RagType.GRAPH, source_collection=collection
-        )
-    )
-    return SimpleNamespace(
-        collection=collection,
-        document=document,
-        naive_rag=naive_rag,
-        config=config,
-        graph_rag=graph_rag,
-    )
 
 
 def ids_of(stock):
