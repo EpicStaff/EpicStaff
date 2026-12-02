@@ -7,7 +7,6 @@ from django.core.validators import RegexValidator
 from django.db import models
 from rbac.models.last_edit import LastEditTrackedModel
 from rbac.models.org_scoped import OrgScopedModel
-from src.shared.models import trigger_config_id
 
 from tables.models.base_models import (
     ActiveManager,
@@ -167,15 +166,6 @@ class WebhookTrigger(OrgScopedModel, LastEditTrackedModel, EnabledToggleFields, 
         (/webhooks/..., /voice/...).
         """
         return settings.WEBHOOK_PUBLIC_BASE_URL
-
-    def get_config_id(self) -> str:
-        """Return the id the webhook service serves this trigger under: `"<org_id>:<path>"`.
-
-        Built by the shared `trigger_config_id`, as is `WebhookTriggerConfigData.config_id`
-        of the config sent for this trigger: the webhook service passes the id back with
-        each event, and Django reads the organization and the path from it.
-        """
-        return trigger_config_id(self.org_id, self.path)
 
     def __str__(self):
         return self.path

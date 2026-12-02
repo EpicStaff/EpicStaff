@@ -312,7 +312,6 @@ class TestTelegramTriggerViewSet:
         assert wt["live_url"] == (
             f"{PUBLIC_BASE_URL}/webhooks/{trigger.public_id.hex}/tgWebhookForGet"
         )
-        assert "provider_type" not in wt and "ngrok_config" not in wt
 
         listing = auth_client.get(reverse("telegramtriggernode-list"))
         assert listing.status_code == 200

@@ -122,7 +122,7 @@ class TestAttachedTrigger:
         attach(trigger)
         secret = secret_service.create(text=secret_text, org=acme, name=f"rekey-{auth_kind}")
         before = _state(trigger)
-        # Attaching a Telegram node republishes the configs and registers with Telegram; only what the
+        # Attaching a Telegram node registers with Telegram and publishes configs; only what the
         # request does counts.
         republished["configs"].reset_mock()
         republished["telegram"].reset_mock()

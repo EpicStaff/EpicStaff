@@ -538,7 +538,9 @@ class TwilioService(metaclass=SingletonMeta):
         trigger_error = twilio.webhook_trigger_error()
         if trigger_error:
             logger.warning(
-                f"configure-webhook: webhook trigger check failed for channel {channel.id}: {trigger_error}"
+                "configure-webhook: webhook trigger check failed for channel {}: {}",
+                channel.id,
+                trigger_error,
             )
             raise TwilioValidationError(trigger_error)
 

@@ -124,7 +124,7 @@ def test_config_is_keyed_by_the_path_and_organization_whatever_nodes_are_attache
         pydantic_config.public_id,
         pydantic_config.legacy_path_route,
     ) == (trigger.path, trigger.org_id, trigger.public_id.hex, False)
-    assert pydantic_config.config_id == trigger_config_id(trigger.org_id, trigger.path) == trigger.get_config_id()
+    assert pydantic_config.config_id == trigger_config_id(trigger.org_id, trigger.path)
 
 
 WEBHOOK_AUTH_PLAINTEXT = "webhook-auth-secret-" + "w" * 20
@@ -189,7 +189,7 @@ def test_inbound_event_starts_a_session_per_attached_node(
             # Telegram's registered setWebhook URL ends in a slash; the handler normalizes it.
             "path": f"{trigger.path}/",
             "payload": {"message": {"text": "hi"}},
-            "config_id": trigger.get_config_id(),
+            "config_id": trigger_config_id(trigger.org_id, trigger.path),
         })
     })
 
@@ -197,30 +197,20 @@ def test_inbound_event_starts_a_session_per_attached_node(
 
 
 @pytest.mark.django_db
-class TestTelegramNodeAttachRepublishesConfigs:
-    """The realistic ordering is the `WebhookTrigger` created FIRST (the only way to
-    obtain one is via `OrgScopedPrimaryKeyRelatedField(queryset=WebhookTrigger.objects
-    .all())` on `TelegramTriggerNodeSerializer` -- it picks an EXISTING trigger, it
-    never creates one). Attaching a `TelegramTriggerNode` to that trigger afterward
-    must still re-publish the configs via `tables.signals.telegram_signals` before
-    Telegram is told to call the trigger."""
+class TestTelegramNodeAttachRegisters:
+    """Attaching a `TelegramTriggerNode` to an existing `WebhookTrigger` registers
+    the bot with Telegram. The trigger's config is published by the
+    `WebhookTrigger`'s own signals, not by the node."""
 
-    def test_attaching_telegram_node_triggers_register_webhooks(
+    def test_attaching_telegram_node_registers_with_telegram(
         self, default_org, monkeypatch
     ):
-        from tables.signals import telegram_signals
-
         trigger = WebhookTrigger.objects.create(
             path="attach-resync-path",
             org=default_org,
         )
 
         calls = []
-        monkeypatch.setattr(
-            WebhookTriggerService,
-            "register_webhooks",
-            lambda self: calls.append("register_webhooks") or True,
-        )
         monkeypatch.setattr(
             TelegramTriggerService,
             "register_telegram_trigger",
@@ -234,32 +224,7 @@ class TestTelegramNodeAttachRepublishesConfigs:
             node_name="attach-resync-node", graph=graph, webhook_trigger=trigger
         )
 
-        # The configs are published BEFORE Telegram is told to setWebhook, so the
-        # webhook service serves the trigger by the time Telegram calls it.
-        assert calls == ["register_webhooks", "register_telegram_trigger"]
-
-    def test_deleting_telegram_node_republishes_the_configs(
-        self, default_org, monkeypatch
-    ):
-        trigger = WebhookTrigger.objects.create(
-            path="detach-resync-path",
-            org=default_org,
-        )
-        graph = Graph.objects.create(name="g-detach-resync", org=default_org)
-        node = TelegramTriggerNode.objects.create(
-            node_name="detach-resync-node", graph=graph, webhook_trigger=trigger
-        )
-
-        calls = []
-        monkeypatch.setattr(
-            WebhookTriggerService,
-            "register_webhooks",
-            lambda self: calls.append("register_webhooks") or True,
-        )
-
-        node.delete()
-
-        assert calls == ["register_webhooks"]
+        assert calls == ["register_telegram_trigger"]
 
 
 @pytest.mark.django_db

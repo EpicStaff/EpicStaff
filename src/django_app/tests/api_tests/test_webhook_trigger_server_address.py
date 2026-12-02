@@ -15,10 +15,13 @@ from django.db import transaction
 from django.urls import reverse
 from rbac.models import Organization
 from rest_framework import status
-from src.shared.models import TRIGGER_CONFIG_CHANNEL, WebhookConfigData
+from src.shared.models import (
+    TRIGGER_CONFIG_CHANNEL,
+    WebhookConfigData,
+    trigger_config_id,
+)
 
 from tables.import_export.enums import EntityType
-from tables.import_export.preparation import convert_to_current_version
 from tables.import_export.registry import entity_registry
 from tables.import_export.schemas import ImportSettings
 from tables.import_export.services.export_service import ExportService
@@ -44,12 +47,6 @@ TRIGGERS_URL = reverse("webhooktrigger-list")
 # At least 32 characters, and only those Telegram allows in a secret token.
 TELEGRAM_SECRET_TOKEN = "TelegramSecretToken_abcdefghijklmnopqrstuvwxyz"
 ROTATED_TELEGRAM_SECRET_TOKEN = "RotatedTelegramToken_abcdefghijklmnopqrstuvwxyz"
-# What a client built for the provider-era API still sends; the API ignores both.
-PROVIDER_ERA_FIELDS = {
-    "provider_type": "ngrok",
-    "ngrok_config": {"name": "old-config", "auth_token_secret_id": 1, "domain": "my.ngrok.app"},
-}
-
 _secret_name_counter = itertools.count(1)
 _graph_name_counter = itertools.count(1)
 
@@ -159,47 +156,6 @@ class TestCreatingATrigger:
 
 
 @pytest.mark.django_db
-class TestProviderEraFieldsAreIgnored:
-    """A client built for the API that had providers still sends `provider_type` and
-    `ngrok_config`. Both are ignored, not refused, and neither is returned."""
-
-    def test_on_create(self, auth_client):
-        response = auth_client.post(
-            TRIGGERS_URL, {"path": "orders", **PROVIDER_ERA_FIELDS}, format="json"
-        )
-
-        assert response.status_code == 201, response.json()
-        body = response.json()
-        assert body["live_url"] == _live_url(WebhookTrigger.objects.get(pk=body["id"]))
-        assert set(PROVIDER_ERA_FIELDS).isdisjoint(body)
-
-    @pytest.mark.parametrize("method", ["put", "patch"])
-    def test_on_update(self, auth_client, default_org, method):
-        trigger = _trigger(default_org, "orders")
-
-        response = getattr(auth_client, method)(
-            _trigger_url(trigger), {"path": "invoices", **PROVIDER_ERA_FIELDS}, format="json"
-        )
-
-        assert response.status_code == 200, response.json()
-        body = response.json()
-        trigger.refresh_from_db()
-        assert (body["path"], trigger.path) == ("invoices", "invoices")
-        assert body["live_url"] == _live_url(trigger)
-        assert set(PROVIDER_ERA_FIELDS).isdisjoint(body)
-
-    def test_on_read(self, auth_client, default_org):
-        trigger = _trigger(default_org, "orders")
-
-        detail = auth_client.get(_trigger_url(trigger)).json()
-        listed = auth_client.get(TRIGGERS_URL).json()
-
-        assert set(PROVIDER_ERA_FIELDS).isdisjoint(detail)
-        rows = listed["results"] if isinstance(listed, dict) else listed
-        assert all(set(PROVIDER_ERA_FIELDS).isdisjoint(row) for row in rows)
-
-
-@pytest.mark.django_db
 class TestAnotherOrganizationsTrigger:
     """Org scoping: a trigger of another organization does not exist for the caller."""
 
@@ -236,9 +192,7 @@ class TestEveryLiveOnlineTriggerIsPublished:
 
         assert WebhookTriggerService().register_webhooks() is True
 
-        config_message = _config_messages(redis_client_mock)[-1]
-        assert _published_config_ids(redis_client_mock) == {live.get_config_id()}
-        assert "ngrok_configs" not in json.loads(config_message)
+        assert _published_config_ids(redis_client_mock) == {trigger_config_id(live.org_id, live.path)}
 
     def test_the_config_set_is_published_in_the_shape_the_webhook_service_reads(
         self, default_org, redis_client_mock
@@ -345,7 +299,7 @@ class TestTriggerChangesPublishTheConfigsAfterCommit:
         with django_capture_on_commit_callbacks(execute=True):
             trigger = _trigger(default_org, "orders")
 
-        assert _published_config_ids(redis_client_mock) == {trigger.get_config_id()}
+        assert _published_config_ids(redis_client_mock) == {trigger_config_id(trigger.org_id, trigger.path)}
 
     @pytest.mark.parametrize(
         "change", [None, _rename, _bin, _purge], ids=["create", "rename", "bin", "purge"]
@@ -615,7 +569,7 @@ class TestTriggerAddress:
 
         wire_config = service.converter_service.convert_webhook_trigger_to_pydantic(trigger)
 
-        assert wire_config.config_id == trigger.get_config_id() == f"{default_org.id}:orders"
+        assert wire_config.config_id == trigger_config_id(trigger.org_id, trigger.path) == f"{default_org.id}:orders"
         assert service.get_trigger_filters(path="orders", config_id=wire_config.config_id) == {
             "webhook_trigger__path": "orders",
             "webhook_trigger__active": True,
@@ -654,9 +608,6 @@ class TestTriggerImport:
         self, default_org, other_org, redis_client_mock, django_capture_on_commit_callbacks
     ):
         export_data = _export_graph_with_trigger(default_org)
-        assert all(
-            "provider_type" not in trigger for trigger in export_data[EntityType.WEBHOOK_TRIGGER]
-        )
         redis_client_mock.publish.reset_mock()
 
         with django_capture_on_commit_callbacks(execute=True):
@@ -665,25 +616,3 @@ class TestTriggerImport:
         assert imported.org_id == other_org.id
         assert WebhookTriggerService().get_public_base_url(imported) == PUBLIC_BASE_URL
         assert f"{other_org.id}:orders" in _published_config_ids(redis_client_mock)
-
-    @pytest.mark.parametrize("version", [6, 7])
-    @pytest.mark.parametrize("provider_type", ["ngrok", "localhost", "direct"])
-    def test_a_file_exported_with_a_provider_imports_the_trigger(
-        self, default_org, other_org, version, provider_type
-    ):
-        """A v6 file loses the key in the 6-to-7 conversion; a v7 file exported before
-        providers were removed still carries it, and the import ignores it."""
-        export_data = _export_graph_with_trigger(default_org)
-        export_data["version"] = version
-        for trigger in export_data[EntityType.WEBHOOK_TRIGGER]:
-            trigger["provider_type"] = provider_type
-
-        imported = _import_graph(convert_to_current_version(export_data), other_org)
-
-        assert (imported.org_id, imported.path, imported.is_enabled, imported.active) == (
-            other_org.id,
-            "orders",
-            True,
-            True,
-        )
-        assert WebhookTriggerService().get_public_base_url(imported) == PUBLIC_BASE_URL

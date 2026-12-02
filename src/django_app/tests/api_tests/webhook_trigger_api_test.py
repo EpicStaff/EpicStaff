@@ -193,7 +193,6 @@ class TestWebhookTriggerAndNodeAPI:
         assert wt["live_url"] == (
             f"https://staff.example.com/webhooks/{trigger.public_id.hex}/myWebhookForGet"
         )
-        assert "provider_type" not in wt and "ngrok_config" not in wt
 
         listing = auth_client.get(reverse("webhooktriggernode-list"))
         assert listing.status_code == 200

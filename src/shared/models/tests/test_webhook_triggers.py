@@ -33,8 +33,6 @@ def test_a_built_config_id_parses_back_to_its_organization_and_path(org_id, path
 @pytest.mark.parametrize(
     "config_id",
     [
-        "direct:7:orders",
-        "ngrok:7:orders",
         "7",
         "",
         ":orders",

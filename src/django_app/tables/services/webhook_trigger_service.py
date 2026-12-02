@@ -133,8 +133,8 @@ class WebhookTriggerService(metaclass=SingletonMeta):
         """Build the ORM filter kwargs selecting the trigger nodes a webhook event starts.
 
         Shared by `WebhookTriggerNode` and `TelegramTriggerNode`. `config_id` is the
-        `WebhookTriggerConfigData.config_id` (`"<org_id>:<path>"`, the same id as
-        `WebhookTrigger.get_config_id()`) of the config the `webhook` service resolved from
+        `WebhookTriggerConfigData.config_id` (`"<org_id>:<path>"`, built by
+        the shared `trigger_config_id`) of the config the `webhook` service resolved from
         the request's URL path, never from the spoofable Host header. The filter is always
         scoped to that config's organization: paths are unique only within an
         organization, so a path alone would start flows in every organization that holds it.

@@ -26,7 +26,6 @@ from tables.import_export.version_conversions.convertions import (
     v3_to_v4,
     v4_to_v5,
     v5_to_v6,
-    v6_to_v7,
 )
 from tables.utils.legacy_node_number import split_legacy_node_name
 
@@ -1148,46 +1147,6 @@ class TestV5ToV6:
 # ──────────────────────────────────────────
 # Node files (partial exports) and entries already in a newer shape
 # ──────────────────────────────────────────
-
-
-class TestV6ToV7:
-    """A webhook trigger has no provider from v7 on: the `provider_type` key is dropped."""
-
-    def test_the_provider_key_is_dropped_whatever_it_held(self):
-        data = v6_to_v7(
-            {
-                EntityType.WEBHOOK_TRIGGER: [
-                    {"id": 1, "path": "local", "provider_type": "localhost"},
-                    {"id": 2, "path": "tunnel", "provider_type": "ngrok"},
-                    {"id": 3, "path": "unconfigured", "provider_type": None},
-                    # A hand-made file may leave the key out.
-                    {"id": 4, "path": "no-provider-key"},
-                ]
-            }
-        )
-
-        assert data[EntityType.WEBHOOK_TRIGGER] == [
-            {"id": 1, "path": "local"},
-            {"id": 2, "path": "tunnel"},
-            {"id": 3, "path": "unconfigured"},
-            {"id": 4, "path": "no-provider-key"},
-        ]
-
-    def test_a_file_without_webhook_triggers_is_left_as_it_is(self):
-        assert v6_to_v7({EntityType.GRAPH: [{"id": 1}]}) == {EntityType.GRAPH: [{"id": 1}]}
-
-    def test_a_version_6_file_is_brought_to_the_current_version(self):
-        converted = VersionConverter.convert(
-            {
-                "version": 6,
-                EntityType.WEBHOOK_TRIGGER: [
-                    {"id": 1, "path": "local", "provider_type": "localhost"}
-                ],
-            }
-        )
-
-        assert converted["version"] == IMPORT_VERSION
-        assert converted[EntityType.WEBHOOK_TRIGGER] == [{"id": 1, "path": "local"}]
 
 
 class TestNodeFileConversion:

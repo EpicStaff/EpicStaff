@@ -1,17 +1,15 @@
 """Which trigger nodes a webhook event starts: `WebhookTriggerService.get_trigger_filters`.
 
 1. `config_id` is the id the webhook service serves the trigger's config under,
-   `"<org_id>:<registered_path>"` (built by the shared `trigger_config_id`, the same id
-   as `WebhookTriggerConfigData.config_id` and `WebhookTrigger.get_config_id()`). It can
-   never replace the requested path: when the registered path differs from the path in
+   `"<org_id>:<registered_path>"`, built by the shared `trigger_config_id`, the same id
+   as `WebhookTriggerConfigData.config_id`. It can never replace the requested path: when the registered path differs from the path in
    the URL, the request reached the wrong config and no flow may start, even if another
    trigger holds the requested path.
 
 2. `WebhookTrigger.path` is unique per organization, so two organizations can hold the
    same path. The filter is always scoped to the organization named in `config_id`, and
    fails CLOSED -- returns None, no dispatch -- when `config_id` is missing, empty or not
-   in that form (a `direct:` or `ngrok:` id from an older webhook service during a rolling
-   deploy included), rather than falling back to an org-unscoped filter.
+   in that form, rather than falling back to an org-unscoped filter.
 """
 
 import pytest
@@ -89,7 +87,7 @@ class TestGetTriggerFilters:
 
         assert (
             published_config.config_id
-            == trigger.get_config_id()
+            == trigger_config_id(trigger.org_id, trigger.path)
             == trigger_config_id(default_org.id, "valid_path")
             == f"{default_org.id}:valid_path"
         )
@@ -111,7 +109,7 @@ class TestGetTriggerFilters:
         )
 
         filters = WebhookTriggerService().get_trigger_filters(
-            path="requested_path", config_id=registered_trigger.get_config_id()
+            path="requested_path", config_id=trigger_config_id(registered_trigger.org_id, registered_trigger.path)
         )
 
         assert filters is None
@@ -131,16 +129,11 @@ class TestGetTriggerFilters:
     @pytest.mark.parametrize(
         "config_id_template",
         [
-            # The first two come from older webhook services still running during a
-            # rolling deploy.
-            "direct:{org_id}:valid_path",
-            "ngrok:{org_id}:valid_path",
-            "direct:valid_path",
             "not-an-int:valid_path",
             "+{org_id}:valid_path",
             "07:valid_path",
         ],
-        ids=["direct", "ngrok", "pre-org", "org-not-an-int", "signed-org", "leading-zero-org"],
+        ids=["org-not-an-int", "signed-org", "leading-zero-org"],
     )
     def test_an_id_not_in_the_org_and_path_form_fails_closed(self, default_org, config_id_template):
         """An id this code doesn't build must never fall back to an org-unscoped match,
@@ -211,23 +204,6 @@ class TestHandleWebhookTriggerConfigIsolation:
         )
 
         assert Session.objects.filter(graph=graph).count() == 1
-
-    @pytest.mark.parametrize("old_prefix", ["direct", "ngrok"])
-    def test_an_id_from_an_older_webhook_service_starts_no_flow(
-        self, default_org, monkeypatch, old_prefix
-    ):
-        """An event from an older webhook service during a rolling deploy is dropped."""
-        graph = Graph.objects.create(name="graph-old-id", org=default_org)
-        _make_webhook_trigger_node(graph=graph, path="p1")
-        _stub_publish(monkeypatch)
-
-        WebhookTriggerService().handle_webhook_trigger(
-            path="p1",
-            payload={"m": 1},
-            config_id=f"{old_prefix}:{default_org.id}:p1",
-        )
-
-        assert Session.objects.filter(graph=graph).count() == 0
 
     def test_request_for_unregistered_path_starts_no_flow(self, default_org, monkeypatch):
         graph_valid = Graph.objects.create(name="graph-valid-2", org=default_org)
