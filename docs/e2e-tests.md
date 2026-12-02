@@ -223,8 +223,8 @@ journey checks.
   rows, options) are narrowed with `.filter(has_text=<user data>)`.
 - **Assertions.** Use `expect(...)`, which waits; never `time.sleep` or `wait_for_timeout`.
 - **Let a page finish loading before the next `goto`.** Each load refreshes the login token,
-  and refresh tokens are single-use: a `goto` that aborts that refresh logs the user out (an
-  open product issue, see `docs/e2e-coverage.md`). Wait for something the page shows first.
+  and refresh tokens are single-use: a `goto` that aborts that refresh logs the user out.
+  Wait for something the page shows first.
 - **Never wait for a toast.** Toasts disappear after a few seconds and a slow step misses
   them. Wait for what stays: the server state through the API (`helpers.polling.poll`), a
   status on the page, a button that becomes enabled. Then check the page.

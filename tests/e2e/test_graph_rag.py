@@ -137,7 +137,7 @@ def graph_search_flow_payload(graph_id: int, save_version: int, collection_id: i
                 "input_map": {"question": "variables.question"},
                 "output_variable_path": "variables.answer",
                 # Graph search settings reach the run only through a per-method row; with
-                # `search_method` alone the node runs without any (see docs/e2e-coverage.md).
+                # `search_method` alone the node runs without any.
                 "search_configs": {"graph": {"search_method": "basic", "basic": {"k": 10}}},
                 "metadata": {"position": {"x": 400, "y": 0}},
             }
