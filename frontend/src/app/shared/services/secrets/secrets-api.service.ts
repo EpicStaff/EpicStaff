@@ -55,6 +55,10 @@ export class SecretsApiService {
         return this.http.get<SecretUsageResponse>(this.apiUrl + id + '/usage/');
     }
 
+    updateSecretValue(id: number, value: string): Observable<Secret> {
+        return this.http.put<Secret>(this.apiUrl + id + '/value/', { value });
+    }
+
     deleteSecret(id: number): Observable<void> {
         return this.http.delete<void>(this.apiUrl + id + '/');
     }

@@ -29,6 +29,7 @@
                 <!-- The tooltip repeats the aria-label, so it adds no second description. -->
                 <span
                     class="trigger-card__status-dot"
+                    data-test="webhook-trigger-status"
                     role="img"
                     [class.trigger-card__status-dot--offline]="isOffline()"
                     [attr.aria-label]="statusLabel()"
@@ -61,6 +62,7 @@
                 @if (url(); as liveUrl) {
                     <app-copy-button
                         class="trigger-card__copy"
+                        data-test="webhook-trigger-copy-url-button"
                         iconSize="0.75rem"
                         [text]="liveUrl"
                         [ariaLabel]="copyUrlLabel()"

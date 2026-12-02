@@ -9,6 +9,10 @@ duplicating the recreation logic across the two node types.
 
 from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
+from tables.import_export.serializers.inline_surface import (
+    create_python_tool_connections,
+    remap_python_tool_connections,
+)
 from tables.import_export.serializers.surface_knowledge import create_knowledge
 from tables.models import AgentNode, AgentNodeTask
 
@@ -23,6 +27,7 @@ def create_inline_surface(
     inline_surface_data: dict | None,
     id_mapper: IDMapper,
     org_id: int | None,
+    user,
 ) -> None:
     if not inline_surface_data:
         return
@@ -34,21 +39,13 @@ def create_inline_surface(
 
     tools = inline_surface_data.get("tools", {})
 
-    python_rows = []
-    for entry in tools.get(EntityType.PYTHON_CODE_TOOL, []):
-        new_id = id_mapper.get_or_none(EntityType.PYTHON_CODE_TOOL, entry["python_tool_id"])
-        if new_id is None:
-            continue
-
-        python_rows.append(
-            python_tool_model(
-                **{tool_fk_name: inline_surface},
-                python_tool_id=new_id,
-                mode=entry["mode"],
-            )
-        )
-
-    python_tool_model.objects.bulk_create(python_rows, ignore_conflicts=True)
+    create_python_tool_connections(
+        python_tool_model,
+        {tool_fk_name: inline_surface},
+        remap_python_tool_connections(tools.get(EntityType.PYTHON_CODE_TOOL, []), id_mapper),
+        user=user,
+        org_id=org_id,
+    )
 
     mcp_rows = []
     for entry in tools.get(EntityType.MCP_TOOL, []):

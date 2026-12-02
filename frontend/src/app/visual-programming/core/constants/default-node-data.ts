@@ -142,6 +142,7 @@ export const DEFAULT_NODE_DATA: Partial<Record<NodeType, () => unknown>> = {
         query: '',
         search_method: null,
         search_configs: null,
+        continue_on_search_error: false,
     }),
     [NodeType.KEY_VALUE]: (): KeyValueNodeData => ({
         key_value_table: null,

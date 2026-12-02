@@ -24,7 +24,7 @@ FROM python:3.12.10-slim@sha256:fd95fa221297a88e1cf49c55ec1828edd7c5a428187e67b5
 # Wheels only (UV_NO_BUILD=1): no sdist build backend runs. epicstaff-plugin (src/plugin_sdk) is
 # the first-party path dependency without a wheel, the one audited exception, as in
 # django_app's image. UV_PYTHON_DOWNLOADS=never keeps the digest-pinned interpreter in use.
-RUN pip install --no-cache-dir uv==0.11.21
+RUN pip install --no-cache-dir uv==0.13.8
 
 ENV UV_NO_BUILD=1 \
     UV_NO_BINARY_PACKAGE=epicstaff-plugin \
