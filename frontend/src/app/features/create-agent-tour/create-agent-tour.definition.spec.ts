@@ -74,7 +74,7 @@ describe('Create Agent tour definition', () => {
     }
 
     /**
-     * The draft Add Agent opens, as the page renders it: only a draft marks its name field; the model, instructions
+     * The draft Create agent opens, as the page renders it: only a draft marks its name field; the model, instructions
      * and Surfaces fields are marked as in any agent's editor.
      */
     function appendDraft(): HTMLElement[] {
@@ -163,7 +163,7 @@ describe('Create Agent tour definition', () => {
     });
 
     describe('Open Agents', () => {
-        it('points at the Agents item as step 1 of 6; clicking it opens the Agents page, then points at Add Agent', async () => {
+        it('points at the Agents item as step 1 of 6; clicking it opens the Agents page, then points at Create agent', async () => {
             const agentsItem = testbed.appendAnchor(CREATE_AGENT_TOUR_ANCHORS.sidenavAgents);
             await router.navigateByUrl('/flows');
             await testbed.service.start(CREATE_AGENT_TOUR_KEY);
@@ -180,7 +180,7 @@ describe('Create Agent tour definition', () => {
             await domObserved();
 
             expect(router.url).toBe(AGENTS_URL);
-            expect(view().content.title).toBe('Add an agent');
+            expect(view().content.title).toBe('Create an agent');
             expect(view().target).toBe(addAgentButton);
         });
 
@@ -197,12 +197,12 @@ describe('Create Agent tour definition', () => {
             press('next');
             await routerSettled();
             expect(router.url).toBe(AGENTS_URL);
-            expect(view().content.title).toBe('Add an agent');
+            expect(view().content.title).toBe('Create an agent');
         });
     });
 
-    it('points at Add Agent without Next, and moves on when it is clicked', async () => {
-        await walkTo('Add an agent');
+    it('points at Create agent without Next, and moves on when it is clicked', async () => {
+        await walkTo('Create an agent');
         expect(view().target).toBe(document.querySelector(tourAnchorSelector(CREATE_AGENT_TOUR_ANCHORS.addAgent)));
         expect(view().buttons.next).toBe(false);
         expect(view().progress).toEqual({ current: 2, total: 6 });
@@ -215,7 +215,7 @@ describe('Create Agent tour definition', () => {
     });
 
     it('stays on the draft name, without Next or Back, until the created agent replaces the draft', async () => {
-        await walkTo('Add an agent');
+        await walkTo('Create an agent');
         clickAnchor(CREATE_AGENT_TOUR_ANCHORS.addAgent);
         const draft = appendDraft();
         await domObserved();
@@ -266,7 +266,7 @@ describe('Create Agent tour definition', () => {
     });
 
     it.each([
-        'Add an agent',
+        'Create an agent',
         'Name it',
         'Pick a model',
         'Tell it how to work',

@@ -1,0 +1,127 @@
+@use '../../../../../../styles/diff-value-mark';
+@use '../../../../../../styles/one-line-scroll';
+
+// The label, the card, and under it the switch's error and the missing-reference note.
+:host {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+// Boxed like the inputs around it (the Secrets field below it): their border, background and radius.
+.trigger-card {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    border: 1px solid var(--color-input-border);
+    border-radius: 4px;
+    background-color: var(--color-input-background);
+    transition: border-color 0.2s ease;
+
+    // The trigger field's own hover and focus colour, on the card that is its box: only while the field can be used,
+    // and kept while its list is open (focus is then in the list's overlay, outside the card). `:where` adds no
+    // specificity, so the diff mark below still wins.
+    &:where(:not(.trigger-card--non-interactive)):has(
+            .trigger-card__select-row:hover,
+            .trigger-card__select-row:focus-within
+        ),
+    &--open {
+        border-color: var(--accent-color);
+    }
+
+    // Version diff (Changes tab of a version preview): the trigger field's mark (`diff-value-marked` on row 1) is
+    // drawn on the card, the field's box, as every marked field is on its own box: the yellow border, the pen badge
+    // on the top-right corner and the focus ring of the focused mark. Not on row 1, which has no box of its own: a
+    // box there would sit inside the card's. Below the hover rule, whose specificity it matches, so it wins.
+    &:has(> .trigger-card__select-row.diff-value-marked) {
+        position: relative;
+        border-color: var(--color-diff-changed);
+        @include diff-value-mark.corner-badge;
+    }
+
+    &:has(> .trigger-card__select-row.diff-value-marked:focus-visible) {
+        outline: 2px solid var(--accent-color);
+        outline-offset: 2px;
+    }
+
+    &__select-row {
+        display: block;
+        min-width: 0;
+    }
+
+    // Online / Offline, as on the trigger card under Settings > Webhook Triggers, in the session status colours.
+    &__status-dot {
+        flex-shrink: 0;
+        width: 8px;
+        height: 8px;
+        margin-right: 8px;
+        border-radius: 50%;
+        background: var(--color-ks-status-new);
+
+        &--offline {
+            background: var(--color-ks-status-failed);
+        }
+    }
+
+    // The URL row takes the URL's text style, so `1lh` is its text line. Above the line the same space as the room
+    // for the scrollbar under it (the slot's, or the no-URL text's): the text is centred whatever bar the browser
+    // draws, or none, and the row is about 40px high, as the row above.
+    &__url-row {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        padding: one-line-scroll.$bar-room 8px 0 12px;
+        border-top: 1px solid var(--color-input-border);
+        font-size: var(--text-body-small-size);
+        font-weight: var(--text-body-small-weight);
+        line-height: var(--text-body-small-line-height);
+    }
+
+    // One line that scrolls sideways, never cut; its scrollbar sits in the slot's room under it, the row's bottom space.
+    &__url-slot {
+        @include one-line-scroll.one-line-scroll-slot;
+    }
+
+    &__url {
+        @include one-line-scroll.one-line-scroll;
+        color: var(--accent-color);
+    }
+
+    // Keeps the same room under it as the URL's slot, so a row without a URL is as balanced as one with it.
+    &__no-url {
+        flex: 1;
+        min-width: 0;
+        padding-bottom: one-line-scroll.$bar-room;
+        color: var(--color-text-secondary);
+        overflow-wrap: anywhere;
+    }
+
+    // The copy button, the divider and the switch, pinned right of the scrolling URL, centred on its text line.
+    &__url-actions {
+        @include one-line-scroll.beside-one-line-scroll;
+    }
+
+    // app-copy-button floats invisibly over its container by default; here it sits inline after the URL.
+    &__copy {
+        position: static;
+        flex-shrink: 0;
+        opacity: 1;
+        --copy-btn-size: 24px;
+    }
+
+    &__divider {
+        flex-shrink: 0;
+        width: 1px;
+        height: 20px;
+        background-color: var(--color-input-border);
+    }
+
+    &__error {
+        margin: 4px 0 0;
+        font-size: var(--text-body-small-size);
+        font-weight: var(--text-body-small-weight);
+        line-height: var(--text-body-small-line-height);
+        color: var(--color-error);
+        word-break: break-word;
+    }
+}

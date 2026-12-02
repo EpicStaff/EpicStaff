@@ -25,7 +25,7 @@ from tables.models.webhook_models import (
 from tables.services.secrets import secret_service
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
-#: WebhookTriggerService.AUTH_SECRET_MIN_LENGTH -- the plaintext must clear this.
+#: trigger_auth_secret_validator.AUTH_SECRET_MIN_LENGTH -- the plaintext must clear this.
 _LONG_ENOUGH = "x" * 40
 
 
@@ -89,7 +89,7 @@ def other_secret(default_org):
 
 @pytest.fixture
 def trigger(default_org, secret) -> WebhookTrigger:
-    # provider_type=ngrok (with its own config row) rather than localhost, purely so
+    # provider_type=ngrok (with its own config row) rather than direct, purely so
     # `to_representation` (run after every successful PATCH) has something to read at
     # `instance.ngrok` -- this fixture's provider is otherwise unrelated to the
     # `auth_secret_id` field under test, which lives on the trigger's separate `auth`

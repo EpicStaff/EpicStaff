@@ -88,7 +88,7 @@ describe('ExtractedChunksMessageComponent', () => {
         expect(texts(element, '.chunk-text')).toEqual(['first', 'second']);
     });
 
-    it('links a naive chunk to its place in Knowledge Sources in a new tab', () => {
+    it('links a naive chunk to its place in Knowledge in a new tab', () => {
         const element = render({
             rag_type: 'naive',
             collection_id: 4,
@@ -183,6 +183,30 @@ describe('ExtractedChunksMessageComponent', () => {
         expect(element.querySelector('.chunk-empty')).not.toBeNull();
         expect(element.querySelector('.chunk-text')).toBeNull();
         expect(element.querySelector('app-copy-button')).toBeNull();
+    });
+
+    it.each([
+        { ragType: 'naive' as const, typeChip: 'Naive RAG' },
+        { ragType: 'graph' as const, typeChip: 'Graph RAG' },
+    ])('marks a failed $ragType search and shows its error instead of results', ({ ragType, typeChip }) => {
+        const element = render({
+            rag_type: ragType,
+            answer: null,
+            error: 'Knowledge search failed (reference: 1a2b3c4d5e6f)',
+        });
+
+        expect(texts(element, '.chip')).toEqual([typeChip, 'Search failed']);
+        expect(texts(element, '.chunk-order')).toEqual(['Error']);
+        expect(texts(element, '.chunk-text')).toEqual(['Knowledge search failed (reference: 1a2b3c4d5e6f)']);
+        expect(element.querySelector('.chunk-card app-copy-button')).not.toBeNull();
+        expect(element.querySelector('.chunk-empty')).toBeNull();
+    });
+
+    it('shows a successful search that found nothing as 0 chunks, not as a failure', () => {
+        const element = render({ rag_type: 'naive', answer: null });
+
+        expect(texts(element, '.chip')).toEqual(['Naive RAG', '0 chunks']);
+        expect(element.querySelector('.chunk-card')).toBeNull();
     });
 
     it('shows chunks with only the retrieved stat and no type label when the type is unknown', () => {

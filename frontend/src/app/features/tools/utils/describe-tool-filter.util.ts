@@ -19,7 +19,7 @@ const SORT_ORDER_LABELS: Record<ToolSortOrder, string> = {
 const USAGE_BUCKET_LABELS: Record<UsageBucket, string> = {
     agent_surface: 'Agent',
     shared_surface: 'Shared',
-    inline_surface: 'Inline',
+    inline_surface: 'Local',
 };
 
 function describeConditionValue(condition: { op: string; value: string }): string {

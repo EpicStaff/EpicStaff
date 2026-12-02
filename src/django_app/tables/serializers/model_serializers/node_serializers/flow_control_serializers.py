@@ -267,6 +267,9 @@ class ClassificationDecisionTableNodeSerializer(
     default_llm_config = OrgScopedPrimaryKeyRelatedField(
         queryset=LLMConfig.objects.all(), required=False, allow_null=True
     )
+    fallback_llm_config = OrgScopedPrimaryKeyRelatedField(
+        queryset=LLMConfig.objects.all(), required=False, allow_null=True
+    )
 
     class Meta:
         model = ClassificationDecisionTableNode
@@ -289,6 +292,7 @@ class ClassificationDecisionTableNodeSerializer(
             "post_storage_grant_write",
             "post_storage_grant_delete",
             "default_llm_config",
+            "fallback_llm_config",
             "default_next_node_id",
             "next_error_node_id",
             "created_by",

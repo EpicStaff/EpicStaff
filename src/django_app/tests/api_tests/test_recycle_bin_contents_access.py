@@ -46,7 +46,7 @@ WEBHOOK_REGISTER = "tables.signals.webhook_signals.WebhookTriggerService.registe
 READ = Permission.READ
 # Related paths that are the binned item's own data, not another item's name: a voice
 # channel's Twilio settings and a webhook trigger's tunnel config are one-to-one parts of it.
-OWN_RELATED_PATHS = frozenset({"twilio__phone_number", "twilio__account_sid", "ngrok__domain", "localhost__domain"})
+OWN_RELATED_PATHS = frozenset({"twilio__phone_number", "twilio__account_sid", "ngrok__domain"})
 
 
 @pytest.fixture
@@ -263,7 +263,7 @@ class TestWebhookTriggerNotices:
         with patch(WEBHOOK_REGISTER, return_value=True):
             graph = Graph.objects.create(org=acme, name="Hooked flow")
             triggers = [
-                WebhookTrigger.objects.create(org=acme, path=path, provider_type="localhost") for path in paths
+                WebhookTrigger.objects.create(org=acme, path=path, provider_type="direct") for path in paths
             ]
             for trigger in triggers:
                 WebhookTriggerNode.objects.create(

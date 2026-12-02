@@ -43,7 +43,7 @@ describe('describeToolFilter', () => {
 
     it('produces a Usage chip with bucket labels', () => {
         const chips = describeToolFilter(makeState({ usageBuckets: ['agent_surface', 'inline_surface'] }));
-        expect(chips).toEqual([{ label: 'Usage', value: 'Agent, Inline' }]);
+        expect(chips).toEqual([{ label: 'Usage', value: 'Agent, Local' }]);
     });
 
     it('produces a Sort chip for non-default sort', () => {

@@ -1,4 +1,3 @@
-import { Clipboard, ClipboardModule } from '@angular/cdk/clipboard';
 import { NgTemplateOutlet } from '@angular/common';
 import {
     ChangeDetectionStrategy,
@@ -21,9 +20,9 @@ import {
     ExecutionTimeoutFormField,
     HintMessageComponent,
     ValidationErrorsComponent,
-    WebhookTriggerSelectComponent,
+    WebhookLegacyUrlComponent,
 } from '@shared/components';
-import { ResourceCode, toSecretIds, WebhookTriggerModel } from '@shared/models';
+import { ActionCode, ResourceCode, toSecretIds, WebhookTriggerModel } from '@shared/models';
 import { ExecutionTimeoutLimitsStorageService, SecretsStorageService } from '@shared/services';
 import { codeSuggestionKeyLabel, SECRET_CODE_NEEDS_USE_MESSAGE } from '@shared/utils';
 
@@ -41,10 +40,8 @@ import { codeChangeFor } from '../../../utils/diff';
 import { describeTestRunBlocker, formatTestPayload } from '../../../utils/test-run';
 import { CodeDiffViewComponent } from '../../code-diff-view/code-diff-view.component';
 import { DiffFieldMarkComponent } from '../../diff-field-mark/diff-field-mark.component';
-import { MissingReferenceNoteComponent } from '../../missing-reference-note/missing-reference-note.component';
 import { NodeSecretsFieldComponent } from '../../node-secrets-field/node-secrets-field.component';
 import { PythonTerminalComponent } from '../python-node-panel/python-terminal/python-terminal.component';
-import { webhookTriggerNameFormat } from '../shared/diff/webhook-trigger-name-format';
 import { PythonCodeTestRun } from '../shared/python-code-test-run/python-code-test-run';
 import {
     PYTHON_CODE_RUNNING_MESSAGE,
@@ -60,6 +57,7 @@ import { RunTestPayloadButtonComponent } from '../shared/run-test-payload-button
 import { StorageGrantsFieldComponent } from '../shared/storage-grants-field/storage-grants-field.component';
 import { TestPayloadSectionComponent } from '../shared/test-payload-section/test-payload-section.component';
 import { TriggerTestPayloadState, withTestPayload } from '../shared/test-payload-section/trigger-test-payload.state';
+import { WebhookTriggerCardComponent } from '../shared/webhook-trigger-card/webhook-trigger-card.component';
 
 /** The editor shown in the big right-hand pane of the expanded panel; the other one moves to the left column. */
 type WebhookExpandedPane = 'code' | 'payload';
@@ -72,9 +70,7 @@ export const RUN_PYTHON_CODE_LABEL = 'Run python code';
         ReactiveFormsModule,
         CustomInputComponent,
         CodeEditorComponent,
-        ClipboardModule,
         NodeSecretsFieldComponent,
-        WebhookTriggerSelectComponent,
         ColumnResizeDividerComponent,
         ValidationErrorsComponent,
         TestPayloadSectionComponent,
@@ -82,18 +78,18 @@ export const RUN_PYTHON_CODE_LABEL = 'Run python code';
         PythonTerminalComponent,
         NgTemplateOutlet,
         ExecutionTimeoutFieldComponent,
-        MissingReferenceNoteComponent,
         DiffFieldMarkComponent,
         CodeDiffViewComponent,
         HintMessageComponent,
         StorageGrantsFieldComponent,
+        WebhookLegacyUrlComponent,
+        WebhookTriggerCardComponent,
     ],
     templateUrl: 'webhook-trigger-node-panel.component.html',
     styleUrls: ['webhook-trigger-node-panel.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class WebhookTriggerNodePanelComponent extends BaseSidePanel<WebhookTriggerNodeModel> {
-    private readonly clipboard = inject(Clipboard);
     private readonly secretsStorageService = inject(SecretsStorageService);
     private readonly permissionsService = inject(PermissionsService);
     private readonly sidePanelService = inject(SidePanelService);
@@ -107,7 +103,6 @@ export class WebhookTriggerNodePanelComponent extends BaseSidePanel<WebhookTrigg
 
     /** Rendered by the panel shell in its header. */
     public readonly headerActionsTemplate = viewChild<TemplateRef<unknown>>('headerActionsTpl');
-    private readonly triggerSelect = viewChild(WebhookTriggerSelectComponent);
 
     public readonly isFormCollapsed = signal<boolean>(false);
     protected readonly expandedPane = signal<WebhookExpandedPane>('code');
@@ -119,9 +114,6 @@ export class WebhookTriggerNodePanelComponent extends BaseSidePanel<WebhookTrigg
         this.isExpanded() ? codeChangeFor(this.panelDiff(), 'python_code.code') : null
     );
     protected readonly codeDiffHint = CODE_DIFF_HINT_EXPAND_EDITOR;
-    /** The triggers the select listed name a changed trigger in the mark's tooltip; one not listed: `trigger #id`. */
-    // Reads `triggerSelect` while the fields are set up, so that query must stay declared above this field.
-    protected readonly triggerNameFormat = webhookTriggerNameFormat(this.triggerSelect);
     /** Set by the first run: the terminal then stays under the code (it has its own hide toggle). */
     private readonly isCodeTerminalShown = signal(false);
     /** Height in px of an editor shown as a card (small panel, or the left column of the expanded one). */
@@ -218,13 +210,19 @@ export class WebhookTriggerNodePanelComponent extends BaseSidePanel<WebhookTrigg
             : (this.node().data.python_code.secret_names ?? [])
     );
 
-    copied = signal<boolean>(false);
+    /** The picked trigger, as the trigger card resolves it and keeps it current. */
     selectedTrigger = signal<WebhookTriggerModel | null>(null);
-    fullUrl = computed<string | null>(() => this.selectedTrigger()?.live_url ?? null);
-    webhookInvalid = computed<boolean>(() => {
-        const t = this.selectedTrigger();
-        return !!t && !t.live_url;
-    });
+    /**
+     * Stopping the trigger's old URL changes the trigger: Webhooks:Update, and, as it decides whether this node gets
+     * deliveries, a trigger node the user may change (Flows:Update and Flows:Use, outside a preview; the backend
+     * requires Flows:Use for a trigger with nodes attached). A storage grant lock does not count: it concerns the
+     * node's file access, not its trigger.
+     */
+    protected readonly canStopLegacyUrl = computed(
+        () =>
+            this.flowReadOnly.canEditTriggerNodes() &&
+            this.permissionsService.can(ResourceCode.Webhooks, ActionCode.Update)
+    );
 
     constructor() {
         super();
@@ -239,8 +237,14 @@ export class WebhookTriggerNodePanelComponent extends BaseSidePanel<WebhookTrigg
         });
     }
 
-    onTriggerResolved(trigger: WebhookTriggerModel | null): void {
-        this.selectedTrigger.set(trigger);
+    /**
+     * The picked trigger's old URL was stopped on the backend: shown at once, before the select's list reloads. Not an
+     * edit of this node, so the flow stays as it was, saved or not. An answer after another trigger was picked is not
+     * shown: it would replace the new pick.
+     */
+    protected onLegacyUrlStopped(updated: WebhookTriggerModel): void {
+        if (updated.id !== this.selectedTrigger()?.id) return;
+        this.selectedTrigger.set(updated);
     }
 
     // Fixed to the accent purple regardless of the node's own (green) identity color --
@@ -379,14 +383,6 @@ export class WebhookTriggerNodePanelComponent extends BaseSidePanel<WebhookTrigg
         if (updatedNode) {
             this.sidePanelService.requestSaveNode(updatedNode);
         }
-    }
-
-    copyWebhookUrl(): void {
-        const url = this.fullUrl();
-        if (!url) return;
-
-        this.clipboard.copy(url);
-        this.copied.set(true);
     }
 
     /** The code, secrets or execution timeout in the panel are not the ones the backend has stored. */

@@ -1249,7 +1249,7 @@ describe('FlowVisualProgrammingComponent', () => {
             expect(command).toContain('"topic": "pricing"');
             expect(command).toContain('/api/run-session/');
             expect(toast['success']).toHaveBeenCalledWith(
-                'cURL command copied! Keep only one auth header: access token or API key.'
+                'cURL command copied! Replace <YOUR_API_KEY> with your API key.'
             );
         });
 
@@ -1829,7 +1829,7 @@ describe('FlowVisualProgrammingComponent', () => {
             });
             fixture.detectChanges();
 
-            expect(toast['info']).toHaveBeenCalledWith('Graph was saved by Weather (plugin)', 4000, 'bottom-right');
+            expect(toast['info']).toHaveBeenCalledWith('Flow was saved by Weather (plugin)', 4000, 'bottom-right');
             expect(showsRemoteSave()).toBe(true);
         });
 
@@ -2026,7 +2026,7 @@ describe('FlowVisualProgrammingComponent', () => {
             component.onGraphSave(flowService.getFlowState());
 
             expect(saveErrors.fieldMessages(canvasTask().id, 'instructions', SENT)).toEqual([REFUSED]);
-            expect(toast['error']).toHaveBeenCalledWith('Failed to save graph — fix the refused fields in "Task #2".');
+            expect(toast['error']).toHaveBeenCalledWith('Failed to save flow — fix the refused fields in "Task #2".');
             expect(canvasTask().data.instructions).toBe(SENT);
             expect(component.hasUnsavedChanges()).toBe(true);
         });
@@ -2069,7 +2069,7 @@ describe('FlowVisualProgrammingComponent', () => {
 
             component.onGraphSave(flowService.getFlowState());
 
-            expect(toast['error']).toHaveBeenCalledWith(expect.stringMatching(/^Failed to save graph: /));
+            expect(toast['error']).toHaveBeenCalledWith(expect.stringMatching(/^Failed to save flow: /));
             expect(saveErrors.errors().size).toBe(0);
         });
 
@@ -2083,7 +2083,7 @@ describe('FlowVisualProgrammingComponent', () => {
             component.onGraphSave(flowService.getFlowState());
 
             expect(toast['error']).toHaveBeenCalledWith(
-                'Failed to save graph — fix the refused fields in "Task #2".' +
+                'Failed to save flow — fix the refused fields in "Task #2".' +
                     ' Also: Edge references node IDs not found in this graph: [9]'
             );
         });
@@ -2614,7 +2614,7 @@ describe('FlowVisualProgrammingComponent', () => {
                 expect(bulkDelete).toHaveBeenCalledWith([SUBFLOW_ID]);
                 expect(confirm).not.toHaveBeenCalled();
                 expect(toast['success']).toHaveBeenCalledWith(
-                    'Unpacked "Sub" into the current graph and deleted the subflow'
+                    'Unpacked "Sub" into the current flow and deleted the subflow'
                 );
             });
 
@@ -2655,7 +2655,7 @@ describe('FlowVisualProgrammingComponent', () => {
                 ]);
                 expect(bulkDelete).toHaveBeenCalledWith([SUBFLOW_ID]);
                 expect(toast['success']).toHaveBeenCalledWith(
-                    'Unpacked "Sub" into the current graph and deleted the subflow'
+                    'Unpacked "Sub" into the current flow and deleted the subflow'
                 );
             });
 
@@ -2667,7 +2667,7 @@ describe('FlowVisualProgrammingComponent', () => {
                 expect(confirmWithOptions).toHaveBeenCalledOnce();
                 expect(savedPayload()['webhook_trigger_node_list']).toHaveLength(1);
                 expect(bulkDelete).not.toHaveBeenCalled();
-                expect(toast['success']).toHaveBeenCalledWith('Unpacked "Sub" into the current graph');
+                expect(toast['success']).toHaveBeenCalledWith('Unpacked "Sub" into the current flow');
             });
         });
 
@@ -2914,7 +2914,7 @@ describe('FlowVisualProgrammingComponent', () => {
 
             expect(flowsApi['bulkSaveGraph']).not.toHaveBeenCalled();
             expect(toast['error']).toHaveBeenCalledExactlyOnceWith(
-                `Cannot save flow — fix the following node(s) first: "${livePython.node_name}" needs an execution timeout of at least ${TEST_EXECUTION_TIMEOUT_LIMITS.minSeconds} seconds.`
+                `Cannot save flow — fix the following node(s) first: "${livePython.node_name}" needs a code timeout of at least ${TEST_EXECUTION_TIMEOUT_LIMITS.minSeconds} seconds.`
             );
         });
 
@@ -3426,7 +3426,7 @@ describe('FlowVisualProgrammingComponent', () => {
 
                 otherFlowIsShownUntouched();
                 expect(component.isSaving()).toBe(false);
-                expect(toast['success']).not.toHaveBeenCalledWith('Graph saved successfully');
+                expect(toast['success']).not.toHaveBeenCalledWith('Flow saved successfully');
             });
 
             it('drops an explanation save queued for the flow that was shown', () => {

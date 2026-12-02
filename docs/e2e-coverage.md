@@ -1,0 +1,168 @@
+# E2E coverage
+
+What the end-to-end suite in `tests/e2e/` covers, by behaviour.
+
+✅ covered · ◐ partly covered (the cell says which part) · — not covered
+
+111 behaviours: ✅ 28 · ◐ 24 · — 59.
+
+## 1. Auth, organizations, RBAC
+
+| # | Behaviour | Covered by |
+|---|---|---|
+| 1.1 | First-setup creates superadmin + org, then closes (409) | ✅ test_auth_rbac |
+| 1.2 | Login → access token; refresh via HttpOnly cookie | ◐ test_auth_rbac, test_ui_login (login page) |
+| 1.3 | Password change revokes existing sessions/tokens | — |
+| 1.4 | Sign-up, forgot / reset password (mail) | — |
+| 1.5 | Onboarding / unassigned user (no org) | — |
+| 1.6 | Org switching (JWT + `X-Organization-Id`) | ✅ test_rbac_negative, test_ui_login |
+| 1.7 | Cross-org access → 404 (graphs, sessions, run, secrets) | ✅ test_rbac_negative, test_sse |
+| 1.8 | Custom role permissions enforced (viewer can't create) | ◐ test_rbac_negative (graphs only) |
+| 1.9 | `flows:use` gates running and trigger-node writes | — |
+| 1.10 | Secrets USE checked on write (400) | ◐ test_rbac_negative (cross-org only) |
+| 1.11 | API keys: create, validate, act in own org, refused on JWT-only/admin | ✅ test_auth_rbac, test_rbac_negative |
+| 1.12 | Personal API keys scoped to one org: a key acts only in its org, an org's admin lists only its keys | ◐ test_rbac_negative |
+| 1.13 | Workspace admin: organizations, users, roles CRUD | ◐ test_ui_workspace (superadmin: deactivate/reactivate a user; create/edit/delete a role; create/deactivate/delete an org) |
+| 1.14 | Hard delete of user / org | ◐ test_ui_workspace (org, typed confirmation) |
+| 1.15 | Profile page, own API keys UI | — |
+
+## 2. Models, providers, secrets
+
+| # | Behaviour | Covered by |
+|---|---|---|
+| 2.1 | Quickstart creates secret-backed LLM + embedding bundle | ✅ test_llm_config, test_ui_settings |
+| 2.2 | Model catalog: providers, built-in models, custom model rows | ◐ test_llm_config |
+| 2.3 | LLM config: `parameters` validated against catalog, `connection` fields, 400 on removed flat fields | ◐ test_llm_config |
+| 2.4 | `needs_review` / `review_reasons` after catalog drift; a run of a config whose settings the model rejects is refused | — |
+| 2.5 | Embedding configs | ◐ (quickstart only) |
+| 2.6 | Extra headers, token prices per config | — |
+| 2.7 | Secrets CRUD; value never returned | ◐ test_ui_settings (add, delete; value never on the page) |
+| 2.8 | AI models settings page | ◐ test_ui_settings (add, rename, delete an LLM config) |
+| 2.9 | Default models | — |
+
+## 3. Agents, tools, surfaces
+
+| # | Behaviour | Covered by |
+|---|---|---|
+| 3.1 | Agent definition CRUD on an LLM config | ✅ test_agent, test_ui_agents |
+| 3.2 | Surface exposes a collection (RAG tool) | ✅ test_agent |
+| 3.3 | Surface with python tool → agent calls it → sandbox runs it | — |
+| 3.4 | Custom python tools CRUD + configs | ◐ test_ui_tools (create, delete) |
+| 3.5 | MCP tools: add server, describe (sanitized), agent call | — |
+| 3.6 | Tool / agent labels, filter presets | — |
+| 3.7 | Copy agent (re-link vs clone, `#N` names) | ◐ test_ui_agents (duplicate from the tree) |
+| 3.8 | Staff page | — |
+
+## 4. Flows — editor and persistence
+
+| # | Behaviour | Covered by |
+|---|---|---|
+| 4.1 | Create flow, bulk save nodes + edges | ✅ test_flow_python, test_flow_agent_rag |
+| 4.2 | `save_version` lock: concurrent save → conflict, reload | — |
+| 4.3 | Node numbers issued by server (`node_number_seq`) | ◐ (runtime names) |
+| 4.4 | Flow list: create, rename, delete; my / templates, labels, filter presets | ◐ test_ui_flows (create, rename, delete) |
+| 4.5 | Open flow in editor, add node from menu, connect ports, save, reload shows same graph | ✅ test_ui_flows, test_ui_flow_editor |
+| 4.6 | Port rules refuse invalid connections | — |
+| 4.7 | Undo / redo, keyboard shortcuts | — |
+| 4.8 | Extract to subgraph / unpack | — |
+| 4.9 | Notes / note zones, preview mode read-only | — |
+| 4.10 | Read-only editor without `flows:update`; trigger-node gate | ◐ test_ui_flows (Viewer: no Save, no Run) |
+| 4.11 | Flow versions | — |
+| 4.12 | Copy flow | — |
+| 4.13 | Flow assistant | — |
+| 4.14 | Canvas routing / auto-arrange / visuals | — |
+
+## 5. Flow execution — node types
+
+| # | Behaviour | Covered by |
+|---|---|---|
+| 5.1 | Start → Python → End: run, final state, messages | ✅ test_flow_python |
+| 5.2 | Knowledge node retrieval | ✅ test_flow_agent_rag |
+| 5.3 | Task node with agent + RAG tool | ✅ test_flow_agent_rag |
+| 5.4 | Decision table node (branching) | — |
+| 5.5 | Classification decision table | — |
+| 5.6 | Key-value node + key-value tables | — |
+| 5.7 | File extractor node | — |
+| 5.8 | Audio transcription node | — |
+| 5.9 | Subgraph node (child session) | — |
+| 5.10 | Plugin node (`es_plugins`) | — |
+| 5.11 | Python node using a custom venv / custom libraries | — |
+| 5.12 | Python node reads/writes storage (temp creds) | — |
+| 5.13 | Persistent variables across runs | — |
+| 5.14 | Run admission: a deactivated org or a suspended plugin's run → 409 before any session is written; triggers only log the refusal | — |
+| 5.15 | Session timeout (`time_to_live`) ends run | — |
+| 5.16 | Stop a running session | — |
+| 5.17 | Error in a node → `error` status, sanitized message | — |
+| 5.18 | Parallel runs | ✅ test_concurrency |
+| 5.19 | Run flow from editor, watch live progress | ✅ test_ui_flows |
+
+## 6. Sessions, SSE, history
+
+| # | Behaviour | Covered by |
+|---|---|---|
+| 6.1 | SSE ticket: short-lived, one use, required | ✅ test_sse |
+| 6.2 | Live delivery in run order, replay after end | ✅ test_sse |
+| 6.3 | Session list / filter / delete | ◐ test_ui_sessions (list, status, delete) |
+| 6.4 | Session page (`graph/:id/session/:id`) renders messages | ✅ test_ui_sessions |
+| 6.5 | Sessions follow their flow into the recycle bin: hidden (404) while binned, back on restore, deleted on purge | — |
+| 6.6 | Session export / import | — |
+| 6.7 | Nightly retention purge | — |
+
+## 7. Knowledge and storage
+
+| # | Behaviour | Covered by |
+|---|---|---|
+| 7.1 | Collection, upload, naive RAG, character chunker, indexing, chunks | ✅ test_rag |
+| 7.2 | Other chunkers + chunk preview, param validation | — |
+| 7.3 | Indexing estimate (tokens/cost) and actual usage | — |
+| 7.4 | Import from storage into a collection | — |
+| 7.5 | GraphRAG | ✅ test_graph_rag (index through mock-llm, basic search from a flow) |
+| 7.6 | Knowledge sources UI: create, upload, index, status polling | ✅ test_ui_knowledge |
+| 7.7 | Storage: streamed upload, list, info, download | ✅ test_storage, test_ui_storage |
+| 7.8 | Storage: folders, move/rename, delete → storage bin, restore | ◐ test_ui_storage (folder on upload, rename, delete, restore) |
+| 7.9 | Per-org quota enforced | — |
+| 7.10 | Download needs `files:export`; path safety (`//`, `..`) | — |
+| 7.11 | Transfer jobs | — |
+
+## 8. Triggers and integrations
+
+| # | Behaviour | Covered by |
+|---|---|---|
+| 8.1 | Webhook trigger: config, POST → run starts | ✅ test_webhook_trigger |
+| 8.2 | Webhook fail-closed 401/404/409, 503 when Django down | ◐ test_webhook_trigger (401 wrong/missing key, 404 unknown path) |
+| 8.3 | Schedule trigger fires | ✅ test_schedule_trigger |
+| 8.4 | Telegram trigger | ◐ test_telegram_trigger (test run: an update's selected fields reach the flow; a missing field is empty; an unselected field is refused) |
+| 8.5 | Editor test run of a trigger (`test_payload`) | ✅ test_ui_webhooks |
+| 8.6 | Webhook triggers settings page | ◐ test_ui_webhooks (trigger listed with its live URL) |
+
+## 9. Chat and voice
+
+| # | Behaviour | Covered by |
+|---|---|---|
+| 9.1 | Chat bindings / desks CRUD | ◐ test_chat (a desk is created; opt-in: `run_e2e.py --with-chat`) |
+| 9.2 | Visitor public API: message → flow run → reply; stop | ✅ test_chat (opt-in: `--with-chat`) |
+| 9.3 | Operator inbox SSE | — |
+| 9.4 | EpicChat widget embed | — |
+| 9.5 | Realtime voice (`/chats`), Twilio | — |
+| 9.6 | Realtime configs CRUD | — |
+
+## 10. Import / export, recycle bin, audit, plugins, misc
+
+| # | Behaviour | Covered by |
+|---|---|---|
+| 10.1 | Export flow → import into another org: ids remapped, runs | ✅ test_import_export, test_ui_import_export |
+| 10.2 | Export excludes dependencies without permission (`X-Export-Excluded`) | — |
+| 10.3 | Re-import reuses existing entities | ◐ test_import_export, test_ui_import_export (flows are never reused: a second import is "<name> #2") |
+| 10.4 | Partial (copy-paste) node bundles | — |
+| 10.5 | Tools / audit presets export-import | — |
+| 10.6 | Delete → recycle bin → restore (with renaming) | ✅ test_ui_recycle_bin, test_ui_storage |
+| 10.7 | Purge: superadmin only, API keys refused | ◐ test_ui_recycle_bin (no purge button for a non-superadmin) |
+| 10.8 | Audit trail: run → events searchable, export | ✅ test_audit_trail (opt-in: `run_e2e.py --with-audit`) |
+| 10.9 | Audit presets own/shared, `audit:read/export` | — |
+| 10.10 | Plugins: install, grant, Apps sidebar, gateway check | — |
+| 10.11 | Plugin activity page | — |
+| 10.12 | Virtual environments page (`/venvs`) | — |
+| 10.13 | Guided tours auto-start once, replay from Help | — |
+| 10.14 | About dialog / system info endpoint | — |
+| 10.15 | Graph visualization / entity tables | — |
+| 10.16 | Swagger docs grouping | — |

@@ -90,6 +90,11 @@
     color: var(--accent-color);
 }
 
+.chip--failed {
+    background: var(--color-status-error-subtle);
+    color: var(--color-status-error);
+}
+
 .content-wrapper {
     display: grid;
     grid-template-rows: 1fr;
@@ -175,6 +180,10 @@
 .chunk-order {
     font-weight: 500;
     color: var(--indigo-450);
+
+    &--failed {
+        color: var(--color-status-error);
+    }
 
     &--link {
         text-decoration: none;

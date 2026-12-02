@@ -42,7 +42,7 @@ export const DEFAULT_NODE_DATA: Partial<Record<NodeType, () => unknown>> = {
         tasks: [],
     }),
     [NodeType.PYTHON]: () => ({
-        name: 'Python Code Node',
+        name: 'Python Node',
         code: 'def main():\n    return\n',
         entrypoint: 'main',
     }),
@@ -144,6 +144,7 @@ export const DEFAULT_NODE_DATA: Partial<Record<NodeType, () => unknown>> = {
         query: '',
         search_method: null,
         search_configs: null,
+        continue_on_search_error: false,
     }),
     [NodeType.KEY_VALUE]: (): KeyValueNodeData => ({
         key_value_table: null,

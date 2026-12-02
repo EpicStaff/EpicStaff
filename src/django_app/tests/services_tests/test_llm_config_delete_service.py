@@ -105,6 +105,20 @@ def test_flow_reached_through_a_node_and_an_assistant_is_one_flow(org_a):
 
 
 @pytest.mark.django_db
+def test_config_used_only_as_a_classification_fallback_is_in_use(org_a):
+    config = _config(org_a)
+    graph = _graph(org_a, "support")
+    ClassificationDecisionTableNode.objects.create(graph=graph, fallback_llm_config=config)
+
+    result = LLMConfigDeleteService(
+        org_id=org_a.id, effective=_can_read(*_ALL_BUCKETS), user=None
+    ).preview([config.id])
+
+    flows = _bucket(result, config.id, ResourceType.FLOWS)
+    assert [(ref.id, ref.name) for ref in flows.visible_refs] == [(graph.id, "support")]
+
+
+@pytest.mark.django_db
 def test_graph_rag_reports_its_collection(org_a):
     config = _config(org_a)
     collection = SourceCollection.objects.create(org=org_a, collection_name="Docs")
@@ -157,7 +171,7 @@ def test_unreferenced_configs_are_removed_on_the_queryset_path(org_a):
 
 @pytest.mark.django_db
 def test_another_orgs_references_are_not_usage(org_a, org_b):
-    """Every one of the 6 source queries filters the referencing row by org.
+    """Every one of the 7 source queries filters the referencing row by org.
 
     Each source below lives in org B and points at org A's config. Cross-org
     FKs cannot be created through the API, but the guard must not depend on
@@ -170,7 +184,7 @@ def test_another_orgs_references_are_not_usage(org_a, org_b):
     )
     graph = _graph(org_b, "foreign")
     node = ClassificationDecisionTableNode.objects.create(
-        graph=graph, default_llm_config=config
+        graph=graph, default_llm_config=config, fallback_llm_config=config
     )
     ClassificationDecisionTablePrompt.objects.create(
         cdt_node=node, prompt_key="p", llm_config=config

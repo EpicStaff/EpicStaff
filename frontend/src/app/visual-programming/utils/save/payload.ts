@@ -244,6 +244,7 @@ function buildCdtNodePayload(
                 }) satisfies CreatePromptConfigRequest
         ),
         default_llm_config: tableData.default_llm_config ?? null,
+        fallback_llm_config: tableData.fallback_llm_config ?? null,
         ...(defaultRef.backendId != null ? { default_next_node_id: defaultRef.backendId } : {}),
         ...(defaultRef.tempId != null ? { default_next_node_temp_id: defaultRef.tempId } : {}),
         ...(errorRef.backendId != null ? { next_error_node_id: errorRef.backendId } : {}),
@@ -496,6 +497,7 @@ export function buildBulkSavePayload(
             query: n.data?.query ?? '',
             search_method: n.data?.search_method ?? null,
             search_configs: n.data?.search_configs ?? null,
+            continue_on_search_error: n.data?.continue_on_search_error ?? false,
             metadata: toNodeMetadata(n),
         })),
         key_value_node_list: nodeItems(nodeDiff.keyValueNodes, (n) => ({

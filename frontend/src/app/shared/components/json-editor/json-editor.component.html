@@ -127,6 +127,7 @@
         <ngx-monaco-editor
             [options]="editorOptions"
             [(ngModel)]="jsonData"
+            [ngModelOptions]="{ standalone: true }"
             (ngModelChange)="onJsonChange($event)"
             (onInit)="onEditorInit($event)"
             class="monaco-editor"

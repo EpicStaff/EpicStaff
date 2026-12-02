@@ -40,7 +40,7 @@ export interface SecretUsageFlowCategory {
 }
 
 export interface SecretUsageSimpleCategory {
-    key: 'tools' | 'llm_configs';
+    key: 'tools' | 'llm_configs' | 'channels';
     label: string;
     icon: SecretUsageCategoryIcon;
     items: SecretUsageResourceItem[];
@@ -57,7 +57,8 @@ export interface SecretUsageSummary {
 const CATEGORY_DISPLAY: Record<SecretUsageCategoryDto['key'], { label: string; icon: SecretUsageCategoryIcon }> = {
     flows: { label: 'Flows', icon: { kind: 'svg', value: 'flows' } },
     tools: { label: 'Tools', icon: { kind: 'svg', value: 'tools' } },
-    llm_configs: { label: 'LLM Configs', icon: { kind: 'tabler', value: 'ti ti-robot' } },
+    llm_configs: { label: 'Model Configurations', icon: { kind: 'tabler', value: 'ti ti-robot' } },
+    channels: { label: 'Channels', icon: { kind: 'tabler', value: 'ti ti-phone' } },
 };
 
 /**

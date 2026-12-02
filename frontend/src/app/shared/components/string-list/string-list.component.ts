@@ -45,8 +45,14 @@ let nextListId = 0;
  * value is the trimmed, non-empty rows; an empty value shows one empty row to type in.
  *
  * Optional rules: `splitPattern` turns separated text (pasted, typed or autofilled) into one row per piece;
- * `itemError` words what is wrong with one value; `maxItems` caps the filled rows. Both rules make the control invalid.
+ * `itemError` words what is wrong with one value; `maxItems` caps the filled rows, or with `itemKey` the distinct values.
+ * Both rules make the control invalid.
  * `itemError` and `maxItems` are read when the value is validated, so a change to them applies from the next edit.
+ * `itemNote` remarks on a value without making the control invalid.
+ *
+ * Two slots put the parent's own content inside the list's frame: `[stringListExtraRows]` after the rows, and
+ * `[stringListExtraActions]` after the add button. That content is styled by its parent, with the mixins of
+ * `styles/_string-list.scss` for the look of a row or an add button.
  */
 @Component({
     selector: 'app-string-list',
@@ -77,8 +83,15 @@ export class StringListComponent implements ControlValueAccessor, Validator {
     readonly splitPattern = input<RegExp | null>(null);
     /** Why one trimmed, non-empty value is invalid, or null when it is valid. */
     readonly itemError = input<((value: string) => string | null) | null>(null);
-    /** The most filled rows allowed; null for no cap. */
+    /**
+     * A remark on one trimmed, non-empty value that leaves the control valid, or null for none. It gets the filled
+     * values of the rows above, trimmed; a row with an error shows the error instead.
+     */
+    readonly itemNote = input<((value: string, valuesAbove: readonly string[]) => string | null) | null>(null);
+    /** The most filled rows allowed (distinct values, with `itemKey`); null for no cap. */
     readonly maxItems = input<number | null>(null);
+    /** Values with the same key count once against `maxItems`; null counts every filled row. */
+    readonly itemKey = input<((value: string) => string) | null>(null);
     /** Said on the disabled add button at the cap, and under the list above it. */
     readonly maxItemsText = input<string>('');
 
@@ -87,7 +100,7 @@ export class StringListComponent implements ControlValueAccessor, Validator {
 
     protected readonly rows = signal<StringListRow[]>([]);
     protected readonly isDisabled = signal(false);
-    // A row's error shows once it lost focus, or once the control is touched (a save attempt touches it), but never in
+    // A row's error or note shows once it lost focus, or once the control is touched (a save attempt touches it), but never in
     // the row being typed for the first time.
     private readonly blurredRowIds = signal<ReadonlySet<number>>(new Set());
     private readonly focusedRowId = signal<number | null>(null);
@@ -100,7 +113,24 @@ export class StringListComponent implements ControlValueAccessor, Validator {
             return value && itemError ? itemError(value) : null;
         });
     });
-    private readonly filledCount = computed(() => this.rows().filter((row) => row.value.trim() !== '').length);
+    private readonly rowNotes = computed(() => {
+        const itemNote = this.itemNote();
+        const valuesAbove: string[] = [];
+        return this.rows().map((row) => {
+            const value = row.value.trim();
+            if (!value) return null;
+            const note = itemNote ? itemNote(value, [...valuesAbove]) : null;
+            valuesAbove.push(value);
+            return note;
+        });
+    });
+    private readonly filledCount = computed(() =>
+        this.countedValues(
+            this.rows()
+                .map((row) => row.value.trim())
+                .filter((value) => value !== '')
+        )
+    );
     protected readonly isAtLimit = computed(() => {
         const max = this.maxItems();
         return max !== null && this.filledCount() >= max;
@@ -109,16 +139,24 @@ export class StringListComponent implements ControlValueAccessor, Validator {
         const max = this.maxItems();
         return max !== null && this.filledCount() > max;
     });
-    protected readonly shownRowErrors = computed(() => {
+    private readonly isRowMessageShown = computed(() => {
         const blurred = this.blurredRowIds();
         const focused = this.focusedRowId();
         const touched = this.isControlTouched();
-        return this.rows().map((row, index) => {
+        return this.rows().map((row) => {
             const isFreshlyTyped = row.id === focused && !blurred.has(row.id);
-            const isShown = blurred.has(row.id) || (touched && !isFreshlyTyped);
-            return isShown ? this.rowErrors()[index] : null;
+            return blurred.has(row.id) || (touched && !isFreshlyTyped);
         });
     });
+    protected readonly shownRowErrors = computed(() =>
+        this.isRowMessageShown().map((isShown, index) => (isShown ? this.rowErrors()[index] : null))
+    );
+    /** Shown on the same terms as an error, and never next to one. */
+    protected readonly shownRowNotes = computed(() =>
+        this.isRowMessageShown().map((isShown, index) =>
+            isShown && !this.rowErrors()[index] ? this.rowNotes()[index] : null
+        )
+    );
 
     // Unique per list: the error messages' ids, which the rows and the group point at.
     protected readonly idPrefix = `string-list-${nextListId++}`;
@@ -149,7 +187,7 @@ export class StringListComponent implements ControlValueAccessor, Validator {
         this.isDisabled.set(isDisabled);
     }
 
-    /** Invalid when a value breaks `itemError`, or when there are more values than `maxItems`. */
+    /** Invalid when a value breaks `itemError`, or when there are more values (distinct, with `itemKey`) than `maxItems`. */
     validate(control: AbstractControl<string[] | null>): ValidationErrors | null {
         this.followTouched(control);
         const values = control.value ?? [];
@@ -157,8 +195,15 @@ export class StringListComponent implements ControlValueAccessor, Validator {
         const max = this.maxItems();
         const errors: ValidationErrors = {};
         if (itemError && values.some((value) => itemError(value) !== null)) errors['stringListItem'] = true;
-        if (max !== null && values.length > max) errors['stringListMaxItems'] = { max, actual: values.length };
+        const count = this.countedValues(values);
+        if (max !== null && count > max) errors['stringListMaxItems'] = { max, actual: count };
         return Object.keys(errors).length ? errors : null;
+    }
+
+    /** Puts the focus on the add button, or on the last row while the button is disabled at the cap. */
+    focusAddButtonOrLastRow(): void {
+        const target = this.isAtLimit() ? this.rowInputs().at(-1) : this.addButton();
+        target?.nativeElement.focus();
     }
 
     protected updateRow(id: number, value: string): void {
@@ -283,8 +328,15 @@ export class StringListComponent implements ControlValueAccessor, Validator {
         return `Remove ${this.rowLabel().toLowerCase()}, row ${index + 1}`;
     }
 
-    protected rowErrorId(id: number): string {
-        return `${this.idPrefix}-error-${id}`;
+    /** The id of the row's error or note, whichever it shows. */
+    protected rowMessageId(id: number): string {
+        return `${this.idPrefix}-message-${id}`;
+    }
+
+    /** How many values count against `maxItems`: all of them, or the distinct ones with `itemKey`. */
+    private countedValues(values: readonly string[]): number {
+        const itemKey = this.itemKey();
+        return itemKey ? new Set(values.map(itemKey)).size : values.length;
     }
 
     private newRow(value: string): StringListRow {
