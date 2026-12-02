@@ -335,10 +335,14 @@ def test_bulk_save_unknown_group_prompt_key_unlinks_prompt(
 
 
 def _assert_item_rejected_and_rolled_back(resp, graph, version_before, node, *, index, error):
+    """`error` is the item's own message, or the messages of its fields by dotted path."""
     assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
-    assert details_by_attr(resp.data) == {
-        f"classification_decision_table_node_list.{index}": [error]
-    }
+    item = f"classification_decision_table_node_list.{index}"
+    if isinstance(error, str):
+        expected = {item: [error]}
+    else:
+        expected = {f"{item}.{field}": messages for field, messages in error.items()}
+    assert details_by_attr(resp.data) == expected
     # The whole save rolls back: the node, its group and the version are untouched.
     node.refresh_from_db()
     assert node.node_name == "cdt_prompt"
@@ -489,12 +493,8 @@ def test_bulk_save_group_value_of_wrong_type_rejected_per_item(
         node,
         index=1,
         error={
-            "condition_groups": [
-                {
-                    "order": ["A valid integer is required."],
-                    "dock_visible": ["Must be a valid boolean."],
-                }
-            ]
+            "condition_groups.0.order": ["A valid integer is required."],
+            "condition_groups.0.dock_visible": ["Must be a valid boolean."],
         },
     )
     group = ClassificationConditionGroup.objects.get(classification_decision_table_node=node)

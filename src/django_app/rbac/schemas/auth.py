@@ -1,6 +1,10 @@
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiExample, OpenApiResponse
-from tables.swagger_schemas.common_schemas import UNAUTHORIZED_401_RESPONSE, error_example
+from tables.swagger_schemas.common_schemas import (
+    UNAUTHORIZED_401_RESPONSE,
+    error_example,
+    errors_example,
+)
 
 from rbac.serializers.auth import (
     FirstSetupRequestSerializer,
@@ -89,45 +93,23 @@ FIRST_SETUP_POST = {
             examples=[
                 OpenApiExample(
                     "Missing fields",
-                    value={
-                        "type": "client_error",
-                        "errors": [
-                            {
-                                "code": "invalid",
-                                "detail": "This field is required.",
-                                "attr": "email",
-                                "context": None,
-                            },
-                            {
-                                "code": "invalid",
-                                "detail": "This field is required.",
-                                "attr": "password",
-                                "context": None,
-                            },
-                        ],
-                    },
+                    value=errors_example(
+                        ("invalid", "This field is required.", "email"),
+                        ("invalid", "This field is required.", "password"),
+                    ),
                     response_only=True,
                     status_codes=["400"],
                 ),
                 OpenApiExample(
                     "Invalid email / weak password",
-                    value={
-                        "type": "client_error",
-                        "errors": [
-                            {
-                                "code": "invalid",
-                                "detail": "Enter a valid email address.",
-                                "attr": "email",
-                                "context": None,
-                            },
-                            {
-                                "code": "invalid",
-                                "detail": "This password is too short. It must contain at least 8 characters.",
-                                "attr": "password",
-                                "context": None,
-                            },
-                        ],
-                    },
+                    value=errors_example(
+                        ("invalid", "Enter a valid email address.", "email"),
+                        (
+                            "invalid",
+                            "This password is too short. It must contain at least 8 characters.",
+                            "password",
+                        ),
+                    ),
                     response_only=True,
                     status_codes=["400"],
                 ),
@@ -149,17 +131,11 @@ FIRST_SETUP_POST = {
             examples=[
                 OpenApiExample(
                     "Setup already completed",
-                    value={
-                        "type": "client_error",
-                        "errors": [
-                            {
-                                "code": "setup_already_completed",
-                                "detail": "Setup has already been completed",
-                                "attr": None,
-                                "context": None,
-                            }
-                        ],
-                    },
+                    value=error_example(
+                        "setup_already_completed",
+                        "Setup has already been completed",
+                        status_code=409,
+                    ),
                     response_only=True,
                     status_codes=["409"],
                 ),
@@ -187,17 +163,7 @@ TOKEN_INTROSPECT_POST = {
             examples=[
                 OpenApiExample(
                     "Missing token field",
-                    value={
-                        "type": "client_error",
-                        "errors": [
-                            {
-                                "code": "required",
-                                "detail": "This field is required.",
-                                "attr": "token",
-                                "context": None,
-                            }
-                        ],
-                    },
+                    value=error_example("required", "This field is required.", "token"),
                     response_only=True,
                     status_codes=["400"],
                 ),
@@ -245,23 +211,10 @@ LOGIN_POST = {
             examples=[
                 OpenApiExample(
                     "Missing fields",
-                    value={
-                        "type": "client_error",
-                        "errors": [
-                            {
-                                "code": "invalid",
-                                "detail": "This field is required.",
-                                "attr": "email",
-                                "context": None,
-                            },
-                            {
-                                "code": "invalid",
-                                "detail": "This field is required.",
-                                "attr": "password",
-                                "context": None,
-                            },
-                        ],
-                    },
+                    value=errors_example(
+                        ("invalid", "This field is required.", "email"),
+                        ("invalid", "This field is required.", "password"),
+                    ),
                     response_only=True,
                     status_codes=["400"],
                 ),
@@ -299,17 +252,10 @@ LOGOUT_POST = {
             examples=[
                 OpenApiExample(
                     "Invalid or expired refresh token",
-                    value={
-                        "type": "client_error",
-                        "errors": [
-                            {
-                                "code": "invalid_or_expired_refresh",
-                                "detail": "Refresh token is invalid, expired, or already revoked.",
-                                "attr": None,
-                                "context": None,
-                            }
-                        ],
-                    },
+                    value=error_example(
+                        "invalid_or_expired_refresh",
+                        "Refresh token is invalid, expired, or already revoked.",
+                    ),
                     response_only=True,
                     status_codes=["400"],
                 ),
@@ -374,23 +320,10 @@ RESET_USER_POST = {
             examples=[
                 OpenApiExample(
                     "Missing fields",
-                    value={
-                        "type": "client_error",
-                        "errors": [
-                            {
-                                "code": "invalid",
-                                "detail": "This field is required.",
-                                "attr": "email",
-                                "context": None,
-                            },
-                            {
-                                "code": "invalid",
-                                "detail": "This field is required.",
-                                "attr": "password",
-                                "context": None,
-                            },
-                        ],
-                    },
+                    value=errors_example(
+                        ("invalid", "This field is required.", "email"),
+                        ("invalid", "This field is required.", "password"),
+                    ),
                     response_only=True,
                     status_codes=["400"],
                 ),
@@ -446,17 +379,9 @@ SWAGGER_TOKEN_POST = {
             examples=[
                 OpenApiExample(
                     "Invalid credentials",
-                    value={
-                        "type": "client_error",
-                        "errors": [
-                            {
-                                "code": "invalid_credentials",
-                                "detail": "Invalid credentials",
-                                "attr": None,
-                                "context": None,
-                            }
-                        ],
-                    },
+                    value=error_example(
+                        "invalid_credentials", "Invalid credentials", status_code=401
+                    ),
                     response_only=True,
                     status_codes=["401"],
                 ),

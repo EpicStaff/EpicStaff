@@ -464,58 +464,38 @@ DOCUMENTS_IMPORT_FROM_STORAGE_POST = {
             examples=[
                 OpenApiExample(
                     name="Nothing importable",
-                    value={
-                        "type": "client_error",
-                        "errors": [
-                            {
-                                "code": NothingToImportException.default_code,
-                                "detail": NothingToImportException.default_detail,
-                                "attr": None,
-                                "context": {
-                                    "skipped": [
-                                        {
-                                            "storage_file_id": 42,
-                                            "path": "reports/data.xlsx",
-                                            "reason": "unsupported_type",
-                                        },
-                                    ]
+                    value=error_example(
+                        NothingToImportException.default_code,
+                        NothingToImportException.default_detail,
+                        context={
+                            "skipped": [
+                                {
+                                    "storage_file_id": 42,
+                                    "path": "reports/data.xlsx",
+                                    "reason": "unsupported_type",
                                 },
-                            }
-                        ],
-                    },
+                            ]
+                        },
+                    ),
                     response_only=True,
                     status_codes=["400"],
                 ),
                 OpenApiExample(
                     name="Limit exceeded",
-                    value={
-                        "type": "client_error",
-                        "errors": [
-                            {
-                                "code": StorageImportLimitExceededException.default_code,
-                                "detail": "Cannot import 2500 files at once; the limit is 2000",
-                                "attr": None,
-                                "context": None,
-                            }
-                        ],
-                    },
+                    value=error_example(
+                        StorageImportLimitExceededException.default_code,
+                        "Cannot import 2500 files at once; the limit is 2000",
+                    ),
                     response_only=True,
                     status_codes=["400"],
                 ),
                 OpenApiExample(
                     name="Files rejected by upload validation",
-                    value={
-                        "type": "client_error",
-                        "errors": [
-                            {
-                                "code": UploadRejectedException.default_code,
-                                "detail": "Upload rejected. Archive 'report.docx' expands to more than "
-                                "52428800 bytes",
-                                "attr": None,
-                                "context": None,
-                            }
-                        ],
-                    },
+                    value=error_example(
+                        UploadRejectedException.default_code,
+                        "Upload rejected. Archive 'report.docx' expands to more than "
+                        "52428800 bytes",
+                    ),
                     response_only=True,
                     status_codes=["400"],
                 ),
@@ -535,17 +515,7 @@ DOCUMENTS_IMPORT_FROM_STORAGE_POST = {
             examples=[
                 OpenApiExample(
                     name="Not found",
-                    value={
-                        "type": "client_error",
-                        "errors": [
-                            {
-                                "code": "not_found",
-                                "detail": "Not found.",
-                                "attr": None,
-                                "context": None,
-                            }
-                        ],
-                    },
+                    value=error_example("not_found", "Not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 )

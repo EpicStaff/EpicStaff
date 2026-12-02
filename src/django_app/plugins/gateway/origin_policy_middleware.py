@@ -23,9 +23,9 @@ does nothing while the platform is off.
 
 from asgiref.sync import iscoroutinefunction, markcoroutinefunction
 from django.conf import settings
-from django.http import HttpResponse, JsonResponse
+from django.http import HttpResponse
 from django.utils.cache import patch_vary_headers
-from utils.exception_handler import render_api_exception
+from utils.exception_handler import api_exception_response
 
 from plugins.audit import log_origin_refused
 from plugins.exceptions import PluginOriginRefusedError
@@ -124,7 +124,7 @@ def _touches_refresh_cookie(request) -> bool:
 
 def _refused(request, origin: str) -> _Verdict:
     log_origin_refused(origin=origin, method=request.method, path=request.path_info)
-    return _Verdict(response=_refusal())
+    return _Verdict(response=api_exception_response(PluginOriginRefusedError()))
 
 
 def _is_token_preflight(request) -> bool:
@@ -146,11 +146,6 @@ def _preflight_response(origin: str) -> HttpResponse:
     response["Access-Control-Max-Age"] = str(PREFLIGHT_MAX_AGE_SECONDS)
     patch_vary_headers(response, ("Origin",))
     return response
-
-
-def _refusal() -> JsonResponse:
-    error = PluginOriginRefusedError()
-    return JsonResponse(render_api_exception(error), status=error.status_code)
 
 
 def _drop_cors_headers(response: HttpResponse) -> None:

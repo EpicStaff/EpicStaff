@@ -86,17 +86,11 @@ RUN_SESSION_POST = {
             examples=[
                 OpenApiExample(
                     "Permission denied",
-                    value={
-                        "type": "client_error",
-                        "errors": [
-                            {
-                                "code": "permission_denied",
-                                "detail": "You do not have permission to perform this action.",
-                                "attr": None,
-                                "context": None,
-                            }
-                        ],
-                    },
+                    value=error_example(
+                        "permission_denied",
+                        "You do not have permission to perform this action.",
+                        status_code=403,
+                    ),
                     response_only=True,
                     status_codes=["403"],
                 ),
@@ -111,17 +105,9 @@ RUN_SESSION_POST = {
             examples=[
                 OpenApiExample(
                     "Graph not found",
-                    value={
-                        "type": "client_error",
-                        "errors": [
-                            {
-                                "code": "graph_not_found",
-                                "detail": "Provided graph does not exist",
-                                "attr": None,
-                                "context": None,
-                            }
-                        ],
-                    },
+                    value=error_example(
+                        "graph_not_found", "Provided graph does not exist", status_code=404
+                    ),
                     response_only=True,
                     status_codes=["404"],
                 ),
@@ -191,33 +177,19 @@ RUN_SESSION_TEST_POST = {
             examples=[
                 OpenApiExample(
                     "Payload is not an object",
-                    value={
-                        "type": "client_error",
-                        "errors": [
-                            {
-                                "code": "invalid",
-                                "detail": "Test payload must be a JSON object.",
-                                "attr": "payload",
-                                "context": None,
-                            }
-                        ],
-                    },
+                    value=error_example(
+                        "invalid", "Test payload must be a JSON object.", "payload"
+                    ),
                     response_only=True,
                     status_codes=["400"],
                 ),
                 OpenApiExample(
                     "Payload does not fit the Telegram node",
-                    value={
-                        "type": "client_error",
-                        "errors": [
-                            {
-                                "code": "test_run_payload_invalid",
-                                "detail": "'message.photo': field not selected on this node",
-                                "attr": "payload",
-                                "context": None,
-                            }
-                        ],
-                    },
+                    value=error_example(
+                        "test_run_payload_invalid",
+                        "'message.photo': field not selected on this node",
+                        "payload",
+                    ),
                     response_only=True,
                     status_codes=["400"],
                 ),
@@ -230,17 +202,11 @@ RUN_SESSION_TEST_POST = {
             examples=[
                 OpenApiExample(
                     "Permission denied",
-                    value={
-                        "type": "client_error",
-                        "errors": [
-                            {
-                                "code": "permission_denied",
-                                "detail": "You do not have permission to perform this action.",
-                                "attr": None,
-                                "context": None,
-                            }
-                        ],
-                    },
+                    value=error_example(
+                        "permission_denied",
+                        "You do not have permission to perform this action.",
+                        status_code=403,
+                    ),
                     response_only=True,
                     status_codes=["403"],
                 ),
@@ -255,17 +221,7 @@ RUN_SESSION_TEST_POST = {
             examples=[
                 OpenApiExample(
                     "Node not found",
-                    value={
-                        "type": "client_error",
-                        "errors": [
-                            {
-                                "code": "not_found",
-                                "detail": "Not found.",
-                                "attr": None,
-                                "context": None,
-                            }
-                        ],
-                    },
+                    value=error_example("not_found", "Not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 ),
@@ -697,17 +653,11 @@ STOP_SESSION_POST = {
             examples=[
                 OpenApiExample(
                     "Permission denied",
-                    value={
-                        "type": "client_error",
-                        "errors": [
-                            {
-                                "code": "permission_denied",
-                                "detail": "You do not have permission to perform this action.",
-                                "attr": None,
-                                "context": None,
-                            }
-                        ],
-                    },
+                    value=error_example(
+                        "permission_denied",
+                        "You do not have permission to perform this action.",
+                        status_code=403,
+                    ),
                     response_only=True,
                     status_codes=["403"],
                 ),
@@ -722,17 +672,7 @@ STOP_SESSION_POST = {
             examples=[
                 OpenApiExample(
                     "Session not found",
-                    value={
-                        "type": "client_error",
-                        "errors": [
-                            {
-                                "code": "session_not_found",
-                                "detail": "Session not found.",
-                                "attr": None,
-                                "context": None,
-                            }
-                        ],
-                    },
+                    value=error_example("session_not_found", "Session not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 ),
@@ -767,17 +707,7 @@ GET_UPDATES_GET = {
             examples=[
                 OpenApiExample(
                     "Session not found",
-                    value={
-                        "type": "client_error",
-                        "errors": [
-                            {
-                                "code": "session_not_found",
-                                "detail": "Session not found.",
-                                "attr": None,
-                                "context": None,
-                            }
-                        ],
-                    },
+                    value=error_example("session_not_found", "Session not found.", status_code=404),
                     response_only=True,
                     status_codes=["404"],
                 ),

@@ -373,6 +373,7 @@ def test_init_realtime_refuses_an_agent_without_a_usable_realtime_config(
     assert [item["attr"] for item in response.json()["errors"]] == ["agent_definition_id"]
 
 
+@pytest.mark.django_db
 def test_init_realtime_refuses_an_llm_config_whose_settings_the_model_does_not_accept(
     rt_agent_definition, auth_client, redis_client_mock, llm_config
 ):

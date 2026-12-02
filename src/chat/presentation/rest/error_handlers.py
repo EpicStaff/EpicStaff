@@ -1,9 +1,10 @@
 """Handlers for the chat service's own errors, registered with foundation's registry.
 
 Importing this module registers them. Litestar's refusals and request validation come
-from foundation, and `get_error_handlers` swaps foundation's 500 catch-all for chat's,
-which answers the same body but keeps database text out of the log, so every answer has
-the one shared error shape.
+from foundation. `get_error_handlers` swaps in two of chat's own: Litestar's other 400s
+(a body it cannot decode) keep chat's `validation_error` code, which the desk dialogs
+branch on, and the 500 catch-all answers the same body as foundation's but keeps
+database text out of the log. Every answer has the one shared error shape.
 """
 
 from collections.abc import Callable
@@ -13,6 +14,7 @@ from domain.errors import ChatError
 from foundation.schemas import INTERNAL_ERROR_DETAIL, UNKNOWN_ERROR_CODE, ErrorDetailSchema
 from foundation.utils.litestar import error_handler
 from litestar import Request, Response, status_codes
+from litestar.exceptions import HTTPException
 from loguru import logger
 
 __all__ = ["get_error_handlers", "handle_chat_error", "handle_recursion_error"]
@@ -52,6 +54,20 @@ def handle_recursion_error(request: Request, error: RecursionError) -> Response:
     )
 
 
+def handle_http_exception(request: Request, error: HTTPException) -> Response:
+    """Answer Litestar's own 400s with chat's `validation_error` code; others as foundation does.
+
+    A body Litestar cannot decode (an unpaired surrogate escape, malformed JSON) raises a
+    plain 400, not a `ValidationException`, so foundation would answer it `bad_request`.
+    """
+    if error.status_code != status_codes.HTTP_400_BAD_REQUEST:
+        return error_handler.foundation_handle_http_exception(request, error)
+    return error_handler.create_response(
+        status_code=error.status_code,
+        errors=[ErrorDetailSchema(code="validation_error", detail=error.detail)],
+    )
+
+
 def handle_unexpected(request: Request, error: Exception) -> Response:
     """Answer any error no other handler claims with foundation's fixed 500.
 
@@ -71,5 +87,9 @@ def handle_unexpected(request: Request, error: Exception) -> Response:
 
 
 def get_error_handlers() -> dict[type[Exception], Callable[[Request, Exception], Response]]:
-    """Return foundation's registered handlers with chat's catch-all in place of its own."""
-    return {**error_handler.get_handlers(), Exception: handle_unexpected}
+    """Return foundation's registered handlers with chat's two replacements in place."""
+    return {
+        **error_handler.get_handlers(),
+        HTTPException: handle_http_exception,
+        Exception: handle_unexpected,
+    }

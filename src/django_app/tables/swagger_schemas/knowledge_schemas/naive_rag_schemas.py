@@ -967,17 +967,7 @@ PROCESS_RAG_INDEXING_POST = {
                 ),
                 OpenApiExample(
                     name="RAG not ready",
-                    value={
-                        "type": "client_error",
-                        "errors": [
-                            {
-                                "code": "rag_error",
-                                "detail": "<detail>",
-                                "attr": None,
-                                "context": None,
-                            }
-                        ],
-                    },
+                    value=error_example("rag_error", "<detail>"),
                     response_only=True,
                     status_codes=["400"],
                 ),
@@ -990,17 +980,9 @@ PROCESS_RAG_INDEXING_POST = {
             examples=[
                 OpenApiExample(
                     name="NaiveRag not found",
-                    value={
-                        "type": "client_error",
-                        "errors": [
-                            {
-                                "code": "rag_error",
-                                "detail": "NaiveRag with id 1 not found",
-                                "attr": None,
-                                "context": None,
-                            }
-                        ],
-                    },
+                    value=error_example(
+                        "rag_error", "NaiveRag with id 1 not found", status_code=404
+                    ),
                     response_only=True,
                     status_codes=["404"],
                 )

@@ -439,14 +439,10 @@ def test_agent_session_rows():
             "",
             id="error-item",
         ),
-        pytest.param({"error": "Variable 'x' is not defined"}, "Variable 'x' is not defined", "", id="plain-error"),
-        pytest.param({"details": "The flow failed."}, "The flow failed.", "", id="string-details"),
-        pytest.param({"error": "", "details": "The flow failed."}, "The flow failed.", "", id="empty-error-string-details"),
-        pytest.param({"details": {"raw": "x"}}, "", '{"details": {"raw": "x"}}', id="object-details"),
         pytest.param({"error": None}, "", "", id="null-error"),
     ],
 )
-def test_error_card_text_is_read_from_every_saved_shape(message_data, expected_error, expected_details):
+def test_error_card_text_is_read_from_the_error_item(message_data, expected_error, expected_details):
     message = _message(90, "2026-10-07T13:00:00.000000Z", "node #1", 0, {"message_type": "error", **message_data})
 
     rows = _rows_by_message_id([message])

@@ -7,6 +7,7 @@ the documented body cannot drift from what the gate returns.
 
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiExample, OpenApiResponse
+from tables.swagger_schemas.common_schemas import error_example
 
 from rbac.access.gates import RestrictApiKeyToUserKeyReads
 
@@ -15,12 +16,7 @@ def permission_denied_example(name: str, message: str) -> OpenApiExample:
     """Return a 403 `permission_denied` envelope example carrying `message`."""
     return OpenApiExample(
         name,
-        value={
-            "type": "client_error",
-            "errors": [
-                {"code": "permission_denied", "detail": message, "attr": None, "context": None}
-            ],
-        },
+        value=error_example("permission_denied", message, status_code=403),
         response_only=True,
         status_codes=["403"],
     )

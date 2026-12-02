@@ -38,7 +38,7 @@ from utils.exceptions import DatabasePoolExhaustedError
 from utils.logger import logger
 
 # Keys DRF generates itself for an error of the whole request or object, not of a field.
-_UNLABELLED_KEYS = frozenset({api_settings.NON_FIELD_ERRORS_KEY, "detail"})
+UNLABELLED_ERROR_KEYS = frozenset({api_settings.NON_FIELD_ERRORS_KEY, "detail"})
 
 # Enough of an upstream body to tell what went wrong from the log, not a whole HTML page.
 _LOGGED_UPSTREAM_BODY_LIMIT = 2000
@@ -57,11 +57,19 @@ def render_api_exception(exc: APIException) -> dict:
     """Return the response body the exception handler would answer `exc` with.
 
     Only the body: the caller sets the status (`exc.status_code`) and any headers the
-    handler would add, such as `Retry-After` or `WWW-Authenticate`. For code that builds
-    its own response instead of raising: a middleware, a streaming view, or a view that
-    must also change the response (clear a cookie).
+    handler would add, such as `Retry-After` or `WWW-Authenticate`. For a DRF view that
+    must also change the response (clear a cookie) instead of raising.
     """
     return render_error(exc.status_code, _api_exception_items(exc))
+
+
+def api_exception_response(exc: APIException) -> JsonResponse:
+    """Return the JSON answer to `exc` for code that runs outside DRF.
+
+    A middleware or a streaming view answers without DRF, so the exception handler never
+    sees what it raises. Headers the handler would add, such as `Retry-After`, are not set.
+    """
+    return JsonResponse(render_api_exception(exc), status=exc.status_code)
 
 
 def _join_attr(prefix: str | None, key) -> str:
@@ -87,7 +95,7 @@ def _error_items(
                 value,
                 context,
                 default_code=default_code,
-                attr=attr if key in _UNLABELLED_KEYS else _join_attr(attr, key),
+                attr=attr if key in UNLABELLED_ERROR_KEYS else _join_attr(attr, key),
             )
         ]
 
@@ -178,10 +186,6 @@ def client_error_as_api_exception(exc: ClientError) -> APIException:
     service unavailable, which tells the caller the request is worth retrying. What is
     left - a timeout, an upstream 5xx, a response with no status at all - is this
     gateway's dependency failing, and is reported as a bad gateway.
-
-    Only a 4xx hands on the upstream's words: they describe what was wrong with the
-    caller's request. A bad gateway's body describes the upstream service itself, so
-    the caller gets a fixed message and the body goes to the server log.
     """
     upstream = _upstream_envelope(exc)
     if upstream is not None:
@@ -320,7 +324,7 @@ def custom_exception_handler(exc, context):
     response = exception_handler(exc, context)
 
     if isinstance(exc, APIException):
-        response.data = render_error(exc.status_code, _api_exception_items(exc))
+        response.data = render_api_exception(exc)
         for name, value in getattr(exc, "headers", {}).items():
             response[name] = value
         return response

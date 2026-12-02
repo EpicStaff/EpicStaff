@@ -5,6 +5,7 @@ from tables.serializers.search_config_serializers import (
     NaiveRagSuggestInputSerializer,
     SuggestOutputSerializer,
 )
+from tables.swagger_schemas.common_schemas import error_example
 
 NAIVE_RAG_SUGGEST_409_RESPONSE = OpenApiResponse(
     response=OpenApiTypes.STR,
@@ -15,18 +16,12 @@ NAIVE_RAG_SUGGEST_409_RESPONSE = OpenApiResponse(
     examples=[
         OpenApiExample(
             "Index not ready",
-            value={
-                "type": "client_error",
-                "errors": [
-                    {
-                        "code": "rag_index_not_ready",
-                        "detail": "NaiveRAG index for collection 1 not ready. "
-                        "Run indexing and wait for rag_status='completed'.",
-                        "attr": None,
-                        "context": None,
-                    }
-                ],
-            },
+            value=error_example(
+                "rag_index_not_ready",
+                "NaiveRAG index for collection 1 not ready. "
+                "Run indexing and wait for rag_status='completed'.",
+                status_code=409,
+            ),
             response_only=True,
             status_codes=["409"],
         ),
@@ -47,84 +42,52 @@ GRAPH_RAG_SUGGEST_409_RESPONSE = OpenApiResponse(
     examples=[
         OpenApiExample(
             "LLM not configured",
-            value={
-                "type": "client_error",
-                "errors": [
-                    {
-                        "code": "graph_rag_llm_not_configured",
-                        "detail": "GraphRag for collection 1 has no LLM config.",
-                        "attr": None,
-                        "context": None,
-                    }
-                ],
-            },
+            value=error_example(
+                "graph_rag_llm_not_configured",
+                "GraphRag for collection 1 has no LLM config.",
+                status_code=409,
+            ),
             response_only=True,
             status_codes=["409"],
         ),
         OpenApiExample(
             "Embedder not configured",
-            value={
-                "type": "client_error",
-                "errors": [
-                    {
-                        "code": "graph_rag_embedder_not_configured",
-                        "detail": "GraphRag for collection 1 has no embedder config.",
-                        "attr": None,
-                        "context": None,
-                    }
-                ],
-            },
+            value=error_example(
+                "graph_rag_embedder_not_configured",
+                "GraphRag for collection 1 has no embedder config.",
+                status_code=409,
+            ),
             response_only=True,
             status_codes=["409"],
         ),
         OpenApiExample(
             "LLM and embedder not configured",
-            value={
-                "type": "client_error",
-                "errors": [
-                    {
-                        "code": "graph_rag_llm_and_embedder_not_configured",
-                        "detail": (
-                            "GraphRag for collection 1 has no LLM config and no embedder config."
-                        ),
-                        "attr": None,
-                        "context": None,
-                    }
-                ],
-            },
+            value=error_example(
+                "graph_rag_llm_and_embedder_not_configured",
+                "GraphRag for collection 1 has no LLM config and no embedder config.",
+                status_code=409,
+            ),
             response_only=True,
             status_codes=["409"],
         ),
         OpenApiExample(
             "Index not ready",
-            value={
-                "type": "client_error",
-                "errors": [
-                    {
-                        "code": "rag_index_not_ready",
-                        "detail": "GraphRAG index for collection 1 not ready. "
-                        "Run indexing and wait for rag_status='completed'.",
-                        "attr": None,
-                        "context": None,
-                    }
-                ],
-            },
+            value=error_example(
+                "rag_index_not_ready",
+                "GraphRAG index for collection 1 not ready. "
+                "Run indexing and wait for rag_status='completed'.",
+                status_code=409,
+            ),
             response_only=True,
             status_codes=["409"],
         ),
         OpenApiExample(
             "Metrics temporarily unavailable",
-            value={
-                "type": "client_error",
-                "errors": [
-                    {
-                        "code": "rag_error",
-                        "detail": "GraphRAG metrics for collection 1 are temporarily unavailable. Retry shortly.",
-                        "attr": None,
-                        "context": None,
-                    }
-                ],
-            },
+            value=error_example(
+                "rag_error",
+                "GraphRAG metrics for collection 1 are temporarily unavailable. Retry shortly.",
+                status_code=409,
+            ),
             response_only=True,
             status_codes=["409"],
         ),

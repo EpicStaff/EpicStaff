@@ -32,32 +32,7 @@ def _only_item(response) -> dict:
     return item
 
 
-def test_an_upstream_conflict_in_the_envelope_is_passed_through_as_it_is():
-    body = _envelope(
-        {
-            "code": "conflict",
-            "detail": "CustomLibrary(id=3) is still used by a venv.",
-            "attr": None,
-        }
-    )
-
-    response = custom_exception_handler(_status_error(errors.ClientConflictError, 409, body), {})
-
-    assert response.status_code == 409
-    assert response.data == {
-        "type": "client_error",
-        "errors": [
-            {
-                "code": "conflict",
-                "detail": "CustomLibrary(id=3) is still used by a venv.",
-                "attr": None,
-                "context": None,
-            }
-        ],
-    }
-
-
-def test_every_upstream_item_keeps_its_code_and_attr_and_the_status_is_kept():
+def test_an_upstream_refusal_in_the_envelope_is_passed_through_with_its_status():
     body = _envelope(
         {"code": "string_too_short", "detail": "must not be empty", "attr": "name"},
         {"code": "list_type", "detail": "must be a list", "attr": "libs", "context": {"max": 3}},
@@ -66,10 +41,13 @@ def test_every_upstream_item_keeps_its_code_and_attr_and_the_status_is_kept():
     response = custom_exception_handler(_status_error(errors.ClientValidationError, 422, body), {})
 
     assert response.status_code == 422
-    assert [(item["code"], item["attr"], item["context"]) for item in response.data["errors"]] == [
-        ("string_too_short", "name", None),
-        ("list_type", "libs", {"max": 3}),
-    ]
+    assert response.data == {
+        "type": "client_error",
+        "errors": [
+            {"code": "string_too_short", "detail": "must not be empty", "attr": "name", "context": None},
+            {"code": "list_type", "detail": "must be a list", "attr": "libs", "context": {"max": 3}},
+        ],
+    }
 
 
 @pytest.mark.parametrize(

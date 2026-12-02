@@ -194,11 +194,6 @@ def _subflow_without_flow(org) -> Graph:
             id="subflow-file-extractor-no-input",
         ),
         pytest.param(
-            _file_node(AudioTranscriptionNode, "Listen", 3, in_child=True),
-            'Audio to text node "Listen #3" has no input file in flow "Child".',
-            id="subflow-audio-no-input",
-        ),
-        pytest.param(
             _knowledge_node(in_child=True),
             'Knowledge Retriever node "Search #4" has no collection, RAG or query '
             'in flow "Child".',

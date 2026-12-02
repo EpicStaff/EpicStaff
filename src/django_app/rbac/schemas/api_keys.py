@@ -6,7 +6,7 @@ docs/rbac/api_keys.md.
 
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiExample, OpenApiParameter, OpenApiResponse
-from tables.swagger_schemas.common_schemas import UNAUTHORIZED_401_RESPONSE
+from tables.swagger_schemas.common_schemas import UNAUTHORIZED_401_RESPONSE, error_example
 
 from rbac.access.gates import DenyApiKeyAuth
 from rbac.schemas.admin_surface import (
@@ -53,17 +53,7 @@ _NOT_FOUND_404_RESPONSE = OpenApiResponse(
     examples=[
         OpenApiExample(
             "Unknown key",
-            value={
-                "type": "client_error",
-                "errors": [
-                    {
-                        "code": "api_key_not_found",
-                        "detail": "API key not found.",
-                        "attr": None,
-                        "context": None,
-                    }
-                ],
-            },
+            value=error_example("api_key_not_found", "API key not found.", status_code=404),
             response_only=True,
             status_codes=["404"],
         ),
@@ -102,35 +92,18 @@ PROFILE_API_KEYS_POST = {
             examples=[
                 OpenApiExample(
                     "Key limit reached",
-                    value={
-                        "type": "client_error",
-                        "errors": [
-                            {
-                                "code": "api_key_limit_exceeded",
-                                "detail": "ApiKeyLimitExceededError: Maximum number of active API keys "
-                                "in this organization reached (5). Revoke or delete an existing "
-                                "key first.",
-                                "attr": None,
-                                "context": None,
-                            }
-                        ],
-                    },
+                    value=error_example(
+                        "api_key_limit_exceeded",
+                        "ApiKeyLimitExceededError: Maximum number of active API keys "
+                        "in this organization reached (5). Revoke or delete an existing "
+                        "key first.",
+                    ),
                     response_only=True,
                     status_codes=["400"],
                 ),
                 OpenApiExample(
                     "Validation error",
-                    value={
-                        "type": "client_error",
-                        "errors": [
-                            {
-                                "code": "invalid",
-                                "detail": "Organization is required.",
-                                "attr": "org_id",
-                                "context": None,
-                            }
-                        ],
-                    },
+                    value=error_example("invalid", "Organization is required.", "org_id"),
                     response_only=True,
                     status_codes=["400"],
                 ),
@@ -148,33 +121,21 @@ PROFILE_API_KEYS_POST = {
                 _API_KEY_ON_JWT_ONLY_ENDPOINT_EXAMPLE,
                 OpenApiExample(
                     "Not a member of the organization",
-                    value={
-                        "type": "client_error",
-                        "errors": [
-                            {
-                                "code": "org_membership_required",
-                                "detail": "You are not a member of this organization.",
-                                "attr": None,
-                                "context": None,
-                            }
-                        ],
-                    },
+                    value=error_example(
+                        "org_membership_required",
+                        "You are not a member of this organization.",
+                        status_code=403,
+                    ),
                     response_only=True,
                     status_codes=["403"],
                 ),
                 OpenApiExample(
                     "Organization deactivated",
-                    value={
-                        "type": "client_error",
-                        "errors": [
-                            {
-                                "code": "organization_deactivated",
-                                "detail": "This organization has been deactivated.",
-                                "attr": None,
-                                "context": None,
-                            }
-                        ],
-                    },
+                    value=error_example(
+                        "organization_deactivated",
+                        "This organization has been deactivated.",
+                        status_code=403,
+                    ),
                     response_only=True,
                     status_codes=["403"],
                 ),
@@ -186,17 +147,9 @@ PROFILE_API_KEYS_POST = {
             examples=[
                 OpenApiExample(
                     "Unknown organization",
-                    value={
-                        "type": "client_error",
-                        "errors": [
-                            {
-                                "code": "organization_not_found",
-                                "detail": "Organization not found.",
-                                "attr": None,
-                                "context": None,
-                            }
-                        ],
-                    },
+                    value=error_example(
+                        "organization_not_found", "Organization not found.", status_code=404
+                    ),
                     response_only=True,
                     status_codes=["404"],
                 ),

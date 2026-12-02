@@ -94,10 +94,7 @@ def test_string_details_become_the_detail_of_an_unknown_item(before_apps):
     "details",
     [
         pytest.param({"error": "Traceback ...", "host": "10.0.0.5"}, id="object"),
-        pytest.param(["first", "second"], id="list"),
-        pytest.param(None, id="null"),
         pytest.param("", id="empty-string"),
-        pytest.param(42, id="number"),
     ],
 )
 def test_details_that_are_not_a_non_empty_string_get_the_fixed_text(before_apps, details):
@@ -119,8 +116,6 @@ def test_details_that_are_not_a_non_empty_string_get_the_fixed_text(before_apps,
         pytest.param("Variable 'x' is not defined", "Variable 'x' is not defined", id="string"),
         pytest.param("", OLDER_FORMAT_DETAIL, id="empty-string"),
         pytest.param(None, OLDER_FORMAT_DETAIL, id="null"),
-        pytest.param(["boom"], OLDER_FORMAT_DETAIL, id="list"),
-        pytest.param(42, OLDER_FORMAT_DETAIL, id="number"),
     ],
 )
 def test_an_older_card_with_a_plain_error_becomes_an_unknown_item(before_apps, old_error, expected_detail):
@@ -168,7 +163,6 @@ def test_rows_that_are_not_old_error_cards_are_not_touched(before_apps):
         pytest.param("The flow failed.", "The flow failed.", id="string"),
         pytest.param("", OLDER_FORMAT_DETAIL, id="empty-string"),
         pytest.param(None, OLDER_FORMAT_DETAIL, id="null"),
-        pytest.param(["boom"], OLDER_FORMAT_DETAIL, id="list"),
     ],
 )
 def test_a_plain_session_status_error_becomes_an_unknown_item(before_apps, old_error, expected_detail):

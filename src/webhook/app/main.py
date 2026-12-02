@@ -4,7 +4,6 @@ from http import HTTPStatus
 
 from fastapi import FastAPI, Request
 from fastapi.concurrency import asynccontextmanager
-from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from foundation.cryptographer import FernetRotatedCryptographer
@@ -28,10 +27,6 @@ from app.services.tunnel_registry import TunnelRegistry
 # connections before this budget (listener stop plus tunnel unregistering) starts.
 TUNNEL_SHUTDOWN_TIMEOUT_SECONDS = 8
 
-# The first `loc` entry of a request validation error names the part of the request the
-# value came from, not a field, so it never belongs in `attr`.
-_REQUEST_PARTS = frozenset({"body", "query", "path", "header", "cookie"})
-
 
 def _error_response(
     status_code: int,
@@ -43,17 +38,6 @@ def _error_response(
         content=ErrorResponseSchema.for_status(status_code, errors).model_dump(mode="json"),
         headers=headers,
     )
-
-
-def _validation_error_attr(error: dict) -> str | None:
-    # An unparseable body reports the character offset where parsing stopped; that is
-    # not a field of the request.
-    if error["type"] == "json_invalid":
-        return None
-    location = error["loc"]
-    if location and location[0] in _REQUEST_PARTS:
-        location = location[1:]
-    return ".".join(str(part) for part in location) or None
 
 
 def register_exception_handlers(app: FastAPI) -> None:
@@ -76,21 +60,6 @@ def register_exception_handlers(app: FastAPI) -> None:
             exc.status_code,
             [ErrorDetailSchema(code=code, detail=exc.detail)],
             headers=exc.headers,
-        )
-
-    @app.exception_handler(RequestValidationError)
-    async def _request_validation_error_handler(
-        request: Request, exc: RequestValidationError
-    ) -> JSONResponse:
-        # Built from `type`, `msg` and `loc` only: `input` would echo the sender's value.
-        return _error_response(
-            422,
-            [
-                ErrorDetailSchema(
-                    code=error["type"], detail=error["msg"], attr=_validation_error_attr(error)
-                )
-                for error in exc.errors()
-            ],
         )
 
 

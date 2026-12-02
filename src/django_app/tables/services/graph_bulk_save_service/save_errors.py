@@ -50,9 +50,6 @@ class BulkSaveErrors:
     def __init__(self):
         self._detail: dict[str, dict] = {}
 
-    def __bool__(self) -> bool:
-        return bool(self._detail)
-
     def add_item(self, section: str, index: int, problems) -> None:
         """Record the problems of the item at `index` of `section`, merged with any it has."""
         items = self._detail.setdefault(section, {})
@@ -62,10 +59,7 @@ class BulkSaveErrors:
         """Record problems of `section` as a whole."""
         _merge(self._detail.setdefault(section, {}), {NON_FIELD_ERRORS_KEY: list(messages)})
 
-    def as_exception(self) -> BulkSaveValidationError:
-        return BulkSaveValidationError(self._detail)
-
     def raise_if_any(self) -> None:
         """Raise `BulkSaveValidationError` with every recorded problem, if there is one."""
         if self._detail:
-            raise self.as_exception()
+            raise BulkSaveValidationError(self._detail)

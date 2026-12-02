@@ -302,7 +302,7 @@ def test_collection_without_rag_returns_rag_not_found(
         (
             GRAPH_URL,
             {"knowledge_collection_id": 1, "search_method": "no-such-method"},
-            [("search_method", "enum")],
+            [("search_method", "literal_error")],
         ),
     ],
     ids=["naive-bad-fields", "naive-missing-field", "graph-unknown-method"],

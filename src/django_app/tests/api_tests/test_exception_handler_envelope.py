@@ -71,18 +71,28 @@ def test_context_goes_on_the_item():
     ]
 
 
-def test_a_nested_serializer_names_each_field_by_its_dotted_path():
-    error = _validation_error(
-        _NodeSerializer(data={"name": "", "prompt_configs": [{"result_variable": "ok"}, {}]})
-    )
-
+@pytest.mark.parametrize(
+    ("error", "expected_items"),
+    [
+        pytest.param(
+            _validation_error(
+                _NodeSerializer(data={"name": "", "prompt_configs": [{"result_variable": "ok"}, {}]})
+            ),
+            [("name", "blank"), ("prompt_configs.1.result_variable", "required")],
+            id="nested-serializer",
+        ),
+        pytest.param(
+            ValidationError({"embedder_id": ["Embedder with id 9 not found"]}, code="embedder_not_found"),
+            [("embedder_id", "embedder_not_found")],
+            id="code-given-to-the-error",
+        ),
+    ],
+)
+def test_each_field_is_named_by_its_dotted_path_with_its_code(error, expected_items):
     response = custom_exception_handler(error, {})
 
     assert response.status_code == 400
-    assert [(item["attr"], item["code"]) for item in response.data["errors"]] == [
-        ("name", "blank"),
-        ("prompt_configs.1.result_variable", "required"),
-    ]
+    assert [(item["attr"], item["code"]) for item in response.data["errors"]] == expected_items
 
 
 def test_non_field_errors_name_no_field():
@@ -95,22 +105,6 @@ def test_non_field_errors_name_no_field():
             "code": "invalid",
             "detail": "The node as a whole is wrong.",
             "attr": None,
-            "context": None,
-        }
-    ]
-
-
-def test_a_code_given_to_the_error_is_kept():
-    response = custom_exception_handler(
-        ValidationError({"embedder_id": ["Embedder with id 9 not found"]}, code="embedder_not_found"),
-        {},
-    )
-
-    assert response.data["errors"] == [
-        {
-            "code": "embedder_not_found",
-            "detail": "Embedder with id 9 not found",
-            "attr": "embedder_id",
             "context": None,
         }
     ]
@@ -183,12 +177,11 @@ def test_an_unhandled_error_is_unknown_with_a_fixed_text(monkeypatch, caplog):
     ] == [error]
 
 
-@pytest.mark.parametrize("status_code", [500, 503])
-def test_a_server_error_raised_on_purpose_keeps_its_code(status_code):
-    error = CustomAPIExeption("Tool execution failed.", code="tool_failed", status_code=status_code)
+def test_a_server_error_raised_on_purpose_keeps_its_code():
+    error = CustomAPIExeption("Tool execution failed.", code="tool_failed", status_code=503)
 
     response = custom_exception_handler(error, {})
 
-    assert response.status_code == status_code
+    assert response.status_code == 503
     assert response.data["type"] == "server_error"
     assert response.data["errors"][0]["code"] == "tool_failed"

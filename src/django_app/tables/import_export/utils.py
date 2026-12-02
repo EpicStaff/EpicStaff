@@ -7,15 +7,12 @@ from django.db.models import Case, IntegerField, Q, QuerySet, Value, When
 from proxies.sandbox.models import SandboxVenvBinding
 from rbac.models import Organization
 from rest_framework.exceptions import ValidationError
-from rest_framework.settings import api_settings
+from utils.exception_handler import UNLABELLED_ERROR_KEYS
 
 from tables.import_export.constants import OWNED_SURFACE_ENTRIES_KEY
 from tables.import_export.enums import EntityType, NodeType
 from tables.import_export.id_mapper import IDMapper
 from tables.models.label_models import Label
-
-# Keys DRF generates itself; naming them back at the reader adds no information.
-_UNLABELLED_ERROR_KEYS = frozenset({api_settings.NON_FIELD_ERRORS_KEY, "detail"})
 
 
 def flatten_error_detail(detail) -> str:
@@ -27,7 +24,7 @@ def flatten_error_detail(detail) -> str:
     if isinstance(detail, dict):
         return "; ".join(
             flatten_error_detail(value)
-            if key in _UNLABELLED_ERROR_KEYS
+            if key in UNLABELLED_ERROR_KEYS
             else f"{key}: {flatten_error_detail(value)}"
             for key, value in detail.items()
         )
