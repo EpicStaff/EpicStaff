@@ -217,6 +217,22 @@ jobs:
           echo "tags=${TAGS}" >> "$GITHUB_OUTPUT"
           echo ">> tags: ${TAGS}"
 
+      # A release tag cut while the webhook service still opened ngrok tunnels installs the
+      # ngrok agent in its Dockerfile, and EpicStaff may not distribute that agent. The
+      # script is read from the commit this workflow file came from: an old tag does not
+      # have it. On a ref whose Dockerfile has no ngrok install the step changes nothing.
+      - name: Remove the ngrok install from the webhook Dockerfile
+        if: ${{ matrix.service == 'webhook' }}
+        shell: bash
+        env:
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+          DOCKERFILE: ${{ matrix.dockerfile }}
+        run: |
+          set -euo pipefail
+          git fetch --quiet --depth=1 origin "$WORKFLOW_SHA"
+          git show FETCH_HEAD:.github/scripts/strip_ngrok_install.py > "$RUNNER_TEMP/strip_ngrok_install.py"
+          python3 "$RUNNER_TEMP/strip_ngrok_install.py" "$DOCKERFILE"
+
       - name: Build & push
         id: build
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2

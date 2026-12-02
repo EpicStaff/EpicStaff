@@ -400,6 +400,9 @@ jobs:
           python -m pip install --quiet --require-hashes -r .github/requirements/requests.txt
           python3 .github/scripts/test_ghcr_cleanup.py
 
+      - name: Test the removal of the ngrok install from old webhook Dockerfiles
+        run: python3 .github/scripts/test_strip_ngrok_install.py
+
       - name: Test the release bundle builder
         run: |
           python -m pip install --quiet --require-hashes -r .github/requirements/ruamel-yaml.txt -r .github/requirements/pyyaml.txt
