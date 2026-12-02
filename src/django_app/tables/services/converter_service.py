@@ -22,6 +22,7 @@ from src.shared.models import (
     ConditionData,
     ConditionGroupData,
     DecisionTableNodeData,
+    DirectConfigData,
     EdgeData,
     EmbedderConfigData,
     EmbedderData,
@@ -32,7 +33,6 @@ from src.shared.models import (
     KnowledgeNodeData,
     LLMConfigData,
     LLMData,
-    LocalhostConfigData,
     McpToolData,
     NaiveRagSearchConfig,
     NgrokConfigData,
@@ -58,7 +58,7 @@ from storage_credentials.exceptions import (
 )
 from storage_credentials.resource_names import org_storage_prefix
 from storage_credentials.services.session_credential_service import session_credential_service
-from tables.exceptions import ConfigProviderMissingError
+from tables.exceptions import ConfigNeedsReviewError, ConfigProviderMissingError
 from tables.models import PythonCode, PythonCodeTool, Secret
 from tables.models.graph_models import (
     AudioTranscriptionNode,
@@ -89,7 +89,7 @@ from tables.models.realtime_models import (
     RealtimeAgentChat,
 )
 from tables.models.webhook_models import (
-    LocalhostWebhookConfig,
+    DirectWebhookConfig,
     NgrokWebhookConfig,
     WebhookTrigger,
     WebhookTriggerAuth,
@@ -97,9 +97,14 @@ from tables.models.webhook_models import (
 from tables.services.rag_assignment_service import SearchConfigService
 from tables.services.rag_registry import resolve_rag_in_collection
 from tables.services.realtime_surface_service import RealtimeSurfaceService
-from tables.services.secrets import assert_tool_secrets_declared, secret_resolver
+from tables.services.secrets import (
+    SecretResolutionError,
+    assert_tool_secrets_declared,
+    secret_resolver,
+)
 from tables.services.secrets.declaration_validator import binned_secret_names
 from tables.services.storage_grants.flags import storage_grant_of
+from tables.services.webhook_allowed_senders import published_allowed_senders
 from utils.graph_utils import (
     SINGLE_LOOKUP_RESOLVER,
     NodeNameResolver,
@@ -680,6 +685,58 @@ class ConverterService(metaclass=SingletonMeta):
             config=self.convert_llm_config_data(config),
         )
 
+    def convert_fallback_llm_config(
+        self, config: LLMConfig | None, *, org_id: int | None, owner: str
+    ) -> tuple[LLMData | None, str | None]:
+        """Convert a fallback LLM config, or skip it when it cannot be used.
+
+        A broken fallback must not stop a run that works without it, unlike the primary.
+        It is dropped when it has no model, its model lost its provider, its settings need
+        review or a secret it references cannot be resolved in `org_id`: its API key, or
+        an `epicstaff_secret(<name>)` marker in its extra headers or connection. The
+        secrets are only probed here: the payload keeps the secret id and the markers, and
+        `redis_service` resolves them when the run is published.
+
+        Args:
+            org_id: Organization the secrets must belong to: the agent's or the graph's org.
+            owner: The fallback's owner for the logs, e.g. "AgentDefinition 12".
+
+        Returns:
+            The fallback payload and no warning, or no payload and a warning naming the
+            config and the error class. The warning never carries the error text, which
+            may quote provider or secret details.
+        """
+        if config is None:
+            return None, None
+
+        try:
+            fallback_llm = self.convert_llm_config_to_pydantic(config)
+            if fallback_llm is None:
+                logger.warning(
+                    "Fallback LLM config {} of {} has no model, skipping it.", config.pk, owner
+                )
+                return None, (
+                    f'Fallback LLM config "{config.custom_name}" is unavailable (no model)'
+                    " and was skipped."
+                )
+            # Resolves every secret slot exactly as the run's publish will, on a copy.
+            secret_resolver.resolve_payload(payload=fallback_llm, org_id=org_id)
+        except (ConfigProviderMissingError, ConfigNeedsReviewError, SecretResolutionError) as error:
+            error_name = type(error).__name__
+            logger.warning(
+                "Fallback LLM config {} of {} is unavailable ({}), skipping it.",
+                config.pk,
+                owner,
+                error_name,
+            )
+            warning = (
+                f'Fallback LLM config "{config.custom_name}" is unavailable ({error_name})'
+                " and was skipped."
+            )
+            return None, warning
+
+        return fallback_llm, None
+
     def convert_system_one_config_to_pydantic(self, config: SystemOneConfig) -> SystemOneConfigData:
         """Convert a System One config into the payload sent to crew.
 
@@ -932,6 +989,12 @@ class ConverterService(metaclass=SingletonMeta):
                 attached_storage_paths=attached_storage_paths,
             )
 
+        fallback_llm, fallback_llm_warning = self.convert_fallback_llm_config(
+            node.fallback_llm_config,
+            org_id=org_id if org_id is not None else node.graph.org_id,
+            owner=f"ClassificationDecisionTableNode {node.pk}",
+        )
+
         return ClassificationDecisionTableNodeData(
             node_name=resolver(node.id),
             pre_python_code=pre_python_code_data,
@@ -944,6 +1007,9 @@ class ConverterService(metaclass=SingletonMeta):
             prompts=prompts_dict,
             default_next_node=resolver(node.default_next_node_id),
             next_error_node=resolver(node.next_error_node_id),
+            fallback_llm_config_id=node.fallback_llm_config_id,
+            fallback_llm=fallback_llm,
+            fallback_llm_warning=fallback_llm_warning,
         )
 
     def convert_decision_table_node_to_pydantic(
@@ -1168,24 +1234,39 @@ class ConverterService(metaclass=SingletonMeta):
         )
         auth = self._convert_trigger_auth(ngrok_webhook_config.trigger)
 
+        trigger = ngrok_webhook_config.trigger
+        source_mode, allowed_source_cidrs = published_allowed_senders(
+            trigger.id, trigger.source_mode, trigger.allowed_source_cidrs
+        )
         return NgrokConfigData(
-            name=ngrok_webhook_config.trigger.path,
-            org_id=ngrok_webhook_config.trigger.org_id,
+            name=trigger.path,
+            org_id=trigger.org_id,
+            public_id=trigger.public_id.hex,
+            legacy_path_route=trigger.legacy_path_route,
+            source_mode=source_mode,
+            allowed_source_cidrs=allowed_source_cidrs,
             auth_token=auth_token,
             domain=ngrok_webhook_config.domain,
             region=ngrok_webhook_config.region,
             auth=auth,
         )
 
-    def convert_localhost_webhook_config_to_pydantic(
-        self, localhost_webhook_config: LocalhostWebhookConfig
-    ) -> LocalhostConfigData:
-        auth = self._convert_trigger_auth(localhost_webhook_config.trigger)
+    def convert_direct_webhook_config_to_pydantic(
+        self, direct_webhook_config: DirectWebhookConfig
+    ) -> DirectConfigData:
+        auth = self._convert_trigger_auth(direct_webhook_config.trigger)
 
-        return LocalhostConfigData(
-            name=localhost_webhook_config.trigger.path,
-            org_id=localhost_webhook_config.trigger.org_id,
-            domain=localhost_webhook_config.domain,
+        trigger = direct_webhook_config.trigger
+        source_mode, allowed_source_cidrs = published_allowed_senders(
+            trigger.id, trigger.source_mode, trigger.allowed_source_cidrs
+        )
+        return DirectConfigData(
+            name=trigger.path,
+            org_id=trigger.org_id,
+            public_id=trigger.public_id.hex,
+            legacy_path_route=trigger.legacy_path_route,
+            source_mode=source_mode,
+            allowed_source_cidrs=allowed_source_cidrs,
             auth=auth,
         )
 

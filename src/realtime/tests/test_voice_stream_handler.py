@@ -195,6 +195,71 @@ async def test_stream_token_is_single_use(channel_with_agent, unreachable_django
     second.close.assert_awaited_once_with(code=1008)
 
 
+def _channel_on_trigger(webhook_trigger: dict | None) -> dict:
+    """The parts of Django's channel lookup the stream route reads."""
+    return {"realtime_agent_definition": 42, "twilio": {"webhook_trigger": webhook_trigger}}
+
+
+@pytest.fixture
+def resolve_channel(monkeypatch):
+    """Django's channel lookup is external; each test sets the channel it returns."""
+
+    def _set(channel: dict):
+        async def resolve(channel_token):
+            return channel["realtime_agent_definition"], channel
+
+        monkeypatch.setattr("api.main._resolve_channel_agent", resolve)
+
+    return _set
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "offline_trigger",
+    [{"id": 1, "is_enabled": False}, {"id": 1}],
+    ids=["switched offline", "state missing from the lookup"],
+)
+async def test_a_stream_token_minted_before_the_trigger_went_offline_opens_no_session(
+    resolve_channel, offline_trigger
+):
+    """The voice webhook answered while the trigger was Online; the trigger went Offline
+    before Twilio opened the stream. Refused like a channel with no agent: before accept.
+    A trigger whose state the lookup does not give counts as Offline."""
+    from api.main import stream_token_repository, voice_stream_channel
+
+    token = stream_token_repository.mint(bound_key="chan-1")
+    resolve_channel(_channel_on_trigger(offline_trigger))
+    ws = _make_ws(receive_payloads=[_start_event(stream_token=token)])
+
+    with patch("api.main.httpx.AsyncClient") as django_client:
+        await voice_stream_channel("chan-1", ws, stream_token=None)
+
+    ws.accept.assert_not_awaited()
+    ws.close.assert_awaited_once_with(code=1008)
+    django_client.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "webhook_trigger",
+    [{"id": 1, "is_enabled": True}, None],
+    ids=["online-trigger", "no-webhook-trigger"],
+)
+async def test_a_stream_of_a_channel_whose_trigger_is_not_offline_passes_the_gate(
+    resolve_channel, unreachable_django, webhook_trigger
+):
+    from api.main import stream_token_repository, voice_stream_channel
+
+    token = stream_token_repository.mint(bound_key="chan-1")
+    resolve_channel(_channel_on_trigger(webhook_trigger))
+    ws = _make_ws(receive_payloads=[_start_event(stream_token=token)])
+
+    await voice_stream_channel("chan-1", ws, stream_token=None)
+
+    ws.accept.assert_awaited_once()
+    _assert_not_auth_rejected(ws)
+
+
 # ---------------------------------------------------------------------------
 # Legacy `realtime_agent` alone has no usable destination — Django's
 # `InitRealtimeSerializer` dropped `agent_id` entirely, so a channel still

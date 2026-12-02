@@ -26,6 +26,7 @@ TABLES_RESOURCE_NAMES: dict[str, str] = {
     # user cascade
     "tables.PythonCodeToolFavorite": "tool_favorites",
     "tables.McpToolFavorite": "tool_favorites",
+    "ai_models.LLMModelFavorite": "llm_model_favorites",
     "tables.FlowAssistantConversation": "assistant_conversations",
     "tables.FlowAssistantMessage": "assistant_conversations",
     # org cascade -- direct
@@ -163,7 +164,7 @@ TABLES_EXCLUDED_RESOURCE_LABELS: frozenset[str] = frozenset(
         # Webhook sub-detail, implied by "webhook_triggers":
         "tables.WebhookTriggerAuth",
         "tables.NgrokWebhookConfig",
-        "tables.LocalhostWebhookConfig",
+        "tables.DirectWebhookConfig",
         # RealtimeChannel sub-detail, implied by "realtime_channels":
         "tables.TwilioChannel",
         # Key-Value table rows, implied by "key_value_tables":

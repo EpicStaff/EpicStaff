@@ -230,10 +230,9 @@ services:
       SANDBOX_MAX_EXECUTION_TIMEOUT: ${SANDBOX_MAX_EXECUTION_TIMEOUT:?}
       SANDBOX_DEFAULT_EXECUTION_TIMEOUT: ${SANDBOX_DEFAULT_EXECUTION_TIMEOUT:?}
 
-      WEBHOOK_USE_TUNNEL: ${WEBHOOK_USE_TUNNEL:?}
-      WEBHOOK_TUNNEL: ${WEBHOOK_TUNNEL:?}
       WEBHOOK_PORT: ${WEBHOOK_PORT:?}
       WEBHOOK_HOST: ${WEBHOOK_HOST:?}
+      WEBHOOK_PUBLIC_BASE_URL: ${WEBHOOK_PUBLIC_BASE_URL:?}
 
       SANDBOX_HOST: ${SANDBOX_HOST:?}
       SANDBOX_PORT: ${SANDBOX_PORT:?}
@@ -729,22 +728,25 @@ services:
       WEBHOOK_HOST: ${WEBHOOK_HOST:?}
       WEBHOOK_PORT: ${WEBHOOK_PORT:?}
 
-      WEBHOOK_NGROK_DOMAIN: ${WEBHOOK_NGROK_DOMAIN:?}
-
-      WEBHOOK_TUNNEL: ${WEBHOOK_TUNNEL:?}
-      USE_TUNNEL: ${WEBHOOK_USE_TUNNEL:?}
       WEBHOOK_LOG_LEVEL: ${WEBHOOK_LOG_LEVEL:?}
       WEBHOOK_EMPTY_JSON_PATHS: ${WEBHOOK_EMPTY_JSON_PATHS:?}
+      # Not from .env: the only peer whose X-Real-IP names a webhook's sender is nginx, by
+      # webhook-proxy, its alias on webhook-network alone (defined in epicstaff-nginx below),
+      # where nginx's requests to the service come from.
+      WEBHOOK_TRUSTED_PROXY_HOST: webhook-proxy
       DJANGO_CORS_ALLOWED_ORIGINS: ${DJANGO_CORS_ALLOWED_ORIGINS:?}
-    ports:
-      - "${WEBHOOK_PORT:?}:${WEBHOOK_PORT:?}"
     depends_on:
       redis:
         condition: service_healthy
       django_app:
         condition: service_healthy
     networks:
-      - backend-network
+      backend-network: {}
+      # nginx proxies /webhooks/ to the service here, as webhook-upstream, and the ngrok agent
+      # reaches nginx's tunnel listener here, as webhook-proxy (default NGROK_TARGET_HOST).
+      webhook-network:
+        aliases:
+          - webhook-upstream
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:${WEBHOOK_PORT:?}/')\""]
       interval: 30s
@@ -770,6 +772,8 @@ services:
       NGINX_HSTS_ENABLED: ${NGINX_HSTS_ENABLED:?}
       # The load balancer whose X-Forwarded-Proto nginx passes on, or none.
       NGINX_TRUSTED_PROXIES: ${NGINX_TRUSTED_PROXIES:?}
+      # Client addresses from that load balancer's X-Forwarded-For.
+      NGINX_REAL_IP_ENABLED: ${NGINX_REAL_IP_ENABLED:?}
       DJANGO_HOST: ${DJANGO_HOST:?}
       DJANGO_PORT: ${DJANGO_PORT:?}
       # django_app's server count: one upstream server per server's own port, DJANGO_PORT + 1 up.
@@ -778,7 +782,11 @@ services:
       FRONTEND_PORT: ${FRONTEND_PORT:?}
       REALTIME_HOST: ${REALTIME_HOST:?}
       REALTIME_PORT: ${REALTIME_PORT:?}
-      WEBHOOK_HOST: ${WEBHOOK_HOST:?}
+      # Not ${WEBHOOK_HOST}: the webhook service's name on webhook-network alone, so nginx always
+      # reaches it from its own address there, the one the webhook service's
+      # WEBHOOK_TRUSTED_PROXY_HOST (webhook-proxy) names. Its service name is on backend-network
+      # too, and Docker may answer with either.
+      WEBHOOK_HOST: webhook-upstream
       WEBHOOK_PORT: ${WEBHOOK_PORT:?}
       AUDITOR_HOST: ${AUDITOR_HOST:?}
       AUDITOR_PORT: ${AUDITOR_PORT:?}
@@ -876,6 +884,13 @@ services:
       plugins-network:
         aliases:
           - epicstaff-api
+      # The webhook tunnel listener (8083) listens here alone and trusts the X-Forwarded-For of
+      # this network alone (18-check-trusted-proxies.envsh finds it by this name, which no other
+      # network has). The webhook service names nginx by it twice: the ngrok agent's target
+      # (NGROK_TARGET_HOST) and the proxy whose X-Real-IP it believes (WEBHOOK_TRUSTED_PROXY_HOST).
+      webhook-network:
+        aliases:
+          - webhook-proxy
     depends_on:
       django_app:
         condition: service_healthy
@@ -1581,6 +1596,12 @@ networks:
     ipam:
       config:
         - subnet: ${PLUGINS_NETWORK_SUBNET:?}
+  # nginx and the webhook service only: anything on it can name any webhook sender to nginx's
+  # tunnel listener, which believes this network's X-Forwarded-For, the ngrok agent's (in the
+  # webhook container). No outside access: the agent reaches ngrok through backend-network.
+  webhook-network:
+    driver: bridge
+    internal: true
   # plugins_db and the plugin node only: nginx and the egress proxy cannot reach the database.
   plugins-db-network:
     driver: bridge

@@ -209,7 +209,7 @@ export class MyFlowsComponent implements AfterViewChecked {
                         });
                     },
                     error: () => {
-                        this.toastService.error('Failed to load graph');
+                        this.toastService.error('Failed to load flow');
                     },
                 });
 

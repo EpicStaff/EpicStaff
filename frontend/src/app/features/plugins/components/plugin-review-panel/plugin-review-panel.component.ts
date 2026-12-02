@@ -189,7 +189,7 @@ export class PluginReviewPanelComponent {
     protected defaultRoles(defaults: PluginBuiltInRoleDefaults): string {
         const roles = [
             defaults.org_admin ? 'Org Admin' : null,
-            defaults.member ? 'Member' : null,
+            defaults.member ? 'Editor' : null,
             defaults.viewer ? 'Viewer' : null,
         ].filter((role): role is string => role !== null);
         return roles.length > 0 ? roles.join(', ') : 'No built-in role';

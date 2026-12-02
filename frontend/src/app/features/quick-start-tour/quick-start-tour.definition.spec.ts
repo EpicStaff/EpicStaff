@@ -238,7 +238,7 @@ describe('Quick Start tour definition', () => {
         expect(view().buttons).toEqual({ next: false, back: false, skip: false, close: true });
 
         clickAnchor(QUICK_START_TOUR_ANCHORS.quickstartProviderList);
-        expect(view().content.title).toBe('Add your API key');
+        expect(view().content.title).toBe('Add your provider key');
 
         press('back');
         expect(view().content.title).toBe('Pick a provider');

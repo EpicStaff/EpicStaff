@@ -14,7 +14,7 @@ import django_app.yasg
 # proper test-database setup.
 pytestmark = pytest.mark.django_db
 
-DOC_PATHS = ("/api/schema/", "/swagger/", "/redoc/")
+DOC_PATHS = ("/api/schema/", "/swagger/", "/rapidoc/")
 RUN_SESSION_STREAM_DOC_PATH = "/api/run-session/subscribe/1/swagger/"
 SWAGGER_TOKEN_PATH = "/api/auth/swagger-token/"
 WRONG_CREDENTIALS = {"username": "nobody@example.com", "password": "wrong-password"}

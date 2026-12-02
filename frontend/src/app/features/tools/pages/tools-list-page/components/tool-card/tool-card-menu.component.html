@@ -27,7 +27,7 @@
         aria-haspopup="menu"
         (click)="$event.stopPropagation(); ld.openAt(panel, labelsPositions)"
     >
-        <span class="label">Manage Labels</span>
+        <span class="label">Manage labels</span>
     </button>
     <button
         *appHasPermission="[ResourceCode.Tools, ActionCode.Export]"
@@ -44,7 +44,7 @@
         role="menuitem"
         (click)="onSelect('show_used_places')"
     >
-        <span class="label">Show Used Places</span>
+        <span class="label">Show used places</span>
     </button>
     @if (!isBuiltIn()) {
         <!-- Read-only: anyone who sees the tool may see who authored it. Built-in tools have no author. -->
@@ -54,7 +54,7 @@
             role="menuitem"
             (click)="onSelect('view_details')"
         >
-            <span class="label">View Details</span>
+            <span class="label">View details</span>
         </button>
         <button
             *appHasPermission="[ResourceCode.Tools, ActionCode.Delete]"

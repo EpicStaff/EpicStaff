@@ -181,7 +181,7 @@ describe('SystemOneConfigFormComponent', () => {
 
         choose(fixture, 'gpt-judge');
 
-        expect(pickerTrigger(fixture).textContent).toContain('Existing LLM configs:');
+        expect(pickerTrigger(fixture).textContent).toContain('Existing LLM configurations:');
         expect(selectFor(fixture, 'api_key_secret_id')).toBeNull();
         expect(host(fixture).textContent).toContain(LLM_HINT);
     });
@@ -189,13 +189,13 @@ describe('SystemOneConfigFormComponent', () => {
     it('tells the user to add an LLM config first when there are none to pick', () => {
         const { fixture } = render(null, []);
 
-        expect(openPicker(fixture)).toContain('No LLM configs yet.');
+        expect(openPicker(fixture)).toContain('No LLM configurations yet.');
     });
 
     it('does not show that hint while LLM configs exist', () => {
         const { fixture } = render();
 
-        expect(openPicker(fixture)).not.toContain('No LLM configs yet.');
+        expect(openPicker(fixture)).not.toContain('No LLM configurations yet.');
     });
 
     it('creates a TypeSafe config with the picked Jev version and the chosen secret', () => {

@@ -63,21 +63,36 @@
     flex-direction: column;
     gap: 10px;
 
+    // The action row keeps its width and stays on the first line; the name row takes the rest. Aligned to the top,
+    // so the actions stay level with the name when the badges wrap below it.
     &__header {
         display: flex;
-        align-items: center;
+        align-items: flex-start;
         justify-content: space-between;
         gap: 12px;
     }
 
+    // The badges wrap below the name before the name is cut: it only truncates once it has a line to itself.
     &__name-row {
+        display: flex;
+        flex: 1 1 auto;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 10px;
+        min-width: 0;
+    }
+
+    // As tall as the action buttons, so the name lines up with them.
+    &__title {
         display: flex;
         align-items: center;
         gap: 10px;
         min-width: 0;
+        min-height: 28px;
     }
 
     &__name {
+        min-width: 0;
         font-size: 0.9375rem;
         font-weight: 500;
         color: var(--fog-200);
@@ -101,11 +116,38 @@
         color: var(--accent-color);
     }
 
+    // Online / Offline, as the RBAC status badge's dot, in the session status colours.
+    &__status-dot {
+        flex-shrink: 0;
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--color-ks-status-new);
+
+        &--offline {
+            background: var(--color-ks-status-failed);
+        }
+    }
+
     &__actions {
         display: flex;
         align-items: center;
         gap: 4px;
         flex-shrink: 0;
+    }
+
+    // Set apart from the round buttons, which it is not one of.
+    &__switch {
+        margin-right: 8px;
+    }
+
+    &__error {
+        margin: 0;
+        font-size: var(--text-body-small-size);
+        font-weight: var(--text-body-small-weight);
+        line-height: var(--text-body-small-line-height);
+        color: var(--color-error);
+        word-break: break-word;
     }
 
     &__action {
@@ -178,10 +220,27 @@
         letter-spacing: 0.05em;
     }
 
+    &__meta-value-row {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+    }
+
     &__meta-value {
+        min-width: 0;
         font-size: 0.8125rem;
         color: var(--fog-alpha-80);
         word-break: break-all;
+    }
+
+    // app-copy-button floats invisibly over a card by default; here it sits inline after the URL. The negative block
+    // margin keeps its 24px hit area from making the URL line taller.
+    &__copy {
+        position: static;
+        flex-shrink: 0;
+        opacity: 1;
+        margin-block: -6px;
+        --copy-btn-size: 24px;
     }
 }
 

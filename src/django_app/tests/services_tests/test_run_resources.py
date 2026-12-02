@@ -229,11 +229,7 @@ class World:
                 auth_token_secret=self.secret(),
             )
         else:
-            self.make(
-                "tables.LocalhostWebhookConfig",
-                name=self.name("localhost"),
-                trigger=trigger,
-            )
+            self.make("tables.DirectWebhookConfig", trigger=trigger)
         return trigger
 
     def flow(self, *, subflow=None, copies: int = 1):
@@ -272,7 +268,7 @@ class World:
             "tables.TelegramTriggerNode",
             graph=graph,
             node_name=self.name("bot"),
-            webhook_trigger=self.webhook_trigger(tunnel="localhost", auth_kind="telegram"),
+            webhook_trigger=self.webhook_trigger(tunnel="direct", auth_kind="telegram"),
             telegram_bot_api_key_secret=self.secret(),
         )
         self.make(
@@ -287,6 +283,7 @@ class World:
             graph=graph,
             node_name=self.name("classify"),
             default_llm_config=self.llm_config(),
+            fallback_llm_config=self.llm_config(),
             pre_python_code=self.python_code(),
             post_python_code=self.python_code(),
         )
@@ -487,6 +484,19 @@ def test_a_flow_run_follows_the_fallback_llm_of_its_agent(world):
     reached = _collect(RunKind.FLOW, flow).refs
 
     assert {ref(agent.fallback_llm_config), ref(agent.fallback_llm_config.api_key_secret)} <= reached
+
+
+@pytest.mark.django_db
+def test_a_flow_run_follows_the_fallback_llm_of_its_classification_table(world):
+    flow = world.make("tables.Graph", name="fallback-table", org=world.org)
+    fallback = world.llm_config()
+    world.make(
+        "tables.ClassificationDecisionTableNode", graph=flow, fallback_llm_config=fallback
+    )
+
+    reached = _collect(RunKind.FLOW, flow).refs
+
+    assert {ref(fallback), ref(fallback.api_key_secret)} <= reached
 
 
 @pytest.mark.django_db
