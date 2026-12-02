@@ -10,7 +10,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("tables", "0306_webhook_trigger_is_enabled"),
+        ("tables", "0307_merge_20261202_1129"),
     ]
 
     operations = [
