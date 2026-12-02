@@ -1,6 +1,5 @@
 from collections import defaultdict, deque
 
-from django.db import transaction
 from loguru import logger
 from proxies.sandbox.services import VenvService
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
@@ -90,7 +89,7 @@ class ImportService:
         created_graph_rag_ids: list[int] = []
 
         try:
-            with transaction.atomic():
+            with id_mapper._writing():
                 ordered_types = self._resolve_import_order(export_data)
 
                 for entity_type in ordered_types:
@@ -126,7 +125,6 @@ class ImportService:
                             **strategy_kwargs,
                         )
 
-                id_mapper._assert_may_reference_noted()
                 if denied_resources:
                     names = ", ".join(sorted(r.value for r in denied_resources))
                     raise PermissionDenied(

@@ -15,6 +15,8 @@ from rbac.access.entity_permissions.reference_guard import EntityReferenceGuard
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
+from tables.import_export.enums import EntityType
+from tables.import_export.id_mapper import IDMapper
 from tables.models import Graph
 from tests.entity_permission_fixtures import give_rule, make_role
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
@@ -85,3 +87,24 @@ def test_references_the_item_already_holds_need_nothing_and_cost_one_query_per_k
             },
             already_referenced={"flow": [items.hidden_flow.id], "agent": [items.hidden_agent.id]},
         )
+
+
+@pytest.mark.django_db
+def test_an_importer_writes_only_where_its_references_are_checked_before_commit(guard, items, acme):
+    """An importer's mapper refuses to note a reference outside `_writing`, so no import or
+    restore can write rows whose references are never checked; inside it, a refused
+    reference rolls the whole write back."""
+    id_mapper = IDMapper._for_importer(guard._resolver)
+    flow_reference = {EntityType.GRAPH: [items.view_only_flow.id]}
+
+    with pytest.raises(RuntimeError):
+        id_mapper._note_references(flow_reference)
+    with pytest.raises(EntityPermissionDeniedError) as refusal:
+        with id_mapper._writing():
+            Graph.objects.create(name="Imported flow", org=acme)
+            id_mapper._note_references(flow_reference)
+
+    assert refusal.value.extra_response_data["denied_entities"] == [
+        {"entity_type": "flow", "id": items.view_only_flow.id, "name": "Order status", "action": "use"}
+    ]
+    assert not Graph.objects.filter(name="Imported flow").exists()

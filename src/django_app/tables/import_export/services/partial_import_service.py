@@ -116,7 +116,7 @@ class PartialImportService:
         created_venv_ids: list[int] = []
 
         try:
-            with transaction.atomic():
+            with id_mapper._writing():
                 # Step 1: import non-node dependencies (LLM configs, crews, etc.)
                 # into the active org, enforcing per-resource CREATE permission.
                 created_dependencies = self._import_dependencies(
@@ -152,7 +152,6 @@ class PartialImportService:
                         # every pasted node gets a fresh uuid.
                         keep_node_uuids=False,
                     )
-                    id_mapper._assert_may_reference_noted()
                     content = self._serialize_content(
                         graph,
                         set(node_mapper.get_new_ids(NODE_MAPPING_KEY)),

@@ -148,11 +148,7 @@ class _VersionReferences:
             new_ids = set(available.get(type_value) or ()) - self._already[type_value]
             if not new_ids:
                 continue
-            viewable = set(
-                self._resolver.accessible(kind_for(kind_code))
-                .filter(pk__in=new_ids)
-                .values_list("pk", flat=True)
-            )
+            viewable = self._resolver._viewable_ids(kind_for(kind_code), new_ids)
             hidden = new_ids - viewable
             available[type_value] = [i for i in available[type_value] if i not in hidden]
             missing[type_value] = [*(missing.get(type_value) or ()), *sorted(hidden)]
@@ -325,18 +321,17 @@ class GraphVersioningService:
         )
 
         graph_name = prepared.converted_snapshot.get("name", "Flow")
-        id_mapper = None if references is None else references._id_mapper()
-        new_graph, node_mapper = self._manager.create_graph_from_snapshot(
-            prepared.filtered_snapshot,
-            prepared.available_dependencies,
-            graph_name=graph_name,
-            version_name=version.name,
-            org_id=source_graph.org_id,
-            user=user,
-            _id_mapper=id_mapper,
-        )
-        if id_mapper is not None:
-            id_mapper._assert_may_reference_noted()
+        id_mapper = IDMapper() if references is None else references._id_mapper()
+        with id_mapper._writing():
+            new_graph, node_mapper = self._manager.create_graph_from_snapshot(
+                prepared.filtered_snapshot,
+                prepared.available_dependencies,
+                graph_name=graph_name,
+                version_name=version.name,
+                org_id=source_graph.org_id,
+                user=user,
+                _id_mapper=id_mapper,
+            )
 
         # Copy labels from source graph
         new_graph.labels.set(source_graph.labels.filter(scope=Label.Scope.FLOW))
@@ -512,16 +507,15 @@ class GraphVersioningService:
             )
             auto_backup_id = backup_version.id
 
-        id_mapper = None if references is None else references._id_mapper()
-        node_mapper = self._manager.apply_snapshot_to_graph(
-            graph,
-            prepared.filtered_snapshot,
-            prepared.available_dependencies,
-            user=user,
-            _id_mapper=id_mapper,
-        )
-        if id_mapper is not None:
-            id_mapper._assert_may_reference_noted()
+        id_mapper = IDMapper() if references is None else references._id_mapper()
+        with id_mapper._writing():
+            node_mapper = self._manager.apply_snapshot_to_graph(
+                graph,
+                prepared.filtered_snapshot,
+                prepared.available_dependencies,
+                user=user,
+                _id_mapper=id_mapper,
+            )
         self._manager.restore_node_authorship(
             graph=graph,
             recorded_authorship=prepared.converted_snapshot.get("node_authorship"),

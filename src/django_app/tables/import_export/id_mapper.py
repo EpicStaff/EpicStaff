@@ -1,8 +1,10 @@
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from types import MappingProxyType
 
+from django.db import transaction
 from django.db.models import Model, QuerySet
 from rbac.access.entity_permissions.reference_guard import EntityReferenceGuard
 from rbac.access.entity_permissions.registry import kind_for_model
@@ -37,6 +39,8 @@ class IDMapper:
         self._secret_actors: dict[tuple[object, int | None], SecretActor | None] = {}
         # Ids the written rows will reference, by entity type; see `_note_references`.
         self._noted_references: dict[str, set[int]] = defaultdict(set)
+        # True inside `_writing`, the only place an importer's rows may be written.
+        self._is_writing = False
 
     @classmethod
     def _for_importer(
@@ -81,15 +85,43 @@ class IDMapper:
             self._entity_permissions._viewable_or_among(held)
         )
 
+    @contextmanager
+    def _writing(self) -> Iterator["IDMapper"]:
+        """Open the transaction an importer writes in; its references are checked before it commits.
+
+        Every import and version restore writes inside this block. On a clean exit the
+        references noted inside it are checked all at once (`_assert_may_reference_noted`)
+        while the transaction is still open, so a refusal rolls everything back. A
+        mapper of an importer refuses to note a reference outside the block
+        (`_note_references`), so no write can skip the check.
+
+        Raises:
+            EntityPermissionDeniedError: Some noted reference is refused.
+        """
+        with transaction.atomic():
+            was_writing, self._is_writing = self._is_writing, True
+            try:
+                yield self
+                self._assert_may_reference_noted()
+            finally:
+                self._is_writing = was_writing
+
     def _note_references(self, targets: Mapping[str, Iterable[int | None]]) -> None:
         """Remember the existing items a written row will reference, by entity type.
 
-        Checked all at once by `_assert_may_reference_noted`, which every import and
-        version restore that writes with this mapper calls before its transaction ends.
-        A trusted internal import notes nothing.
+        Checked all at once when `_writing` ends. A trusted internal import notes nothing.
+
+        Raises:
+            RuntimeError: The mapper is an importer's and no `_writing` block is open, so
+                the references would never be checked.
         """
         if self._entity_permissions is None:
             return
+        if not self._is_writing:
+            raise RuntimeError(
+                "An importer's rows are written inside IDMapper._writing(), which checks "
+                "the references they hold before the transaction commits."
+            )
         for entity_type, entity_ids in targets.items():
             self._noted_references[entity_type].update(entity_ids)
 
