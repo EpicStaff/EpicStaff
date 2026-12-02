@@ -78,6 +78,8 @@ class TestImportPermissionEnforcement:
                 ResourceType.LLM_CONFIGS: int(Permission.CREATE | Permission.READ),
                 ResourceType.AGENTS: int(Permission.CREATE | Permission.READ),
                 ResourceType.SURFACES: int(Permission.CREATE | Permission.READ),
+                # The agent's tool is reused only when the importer can view it.
+                ResourceType.TOOLS: int(Permission.READ),
             }
         )
 
@@ -101,7 +103,14 @@ class TestImportPermissionEnforcement:
             [exportable_graph_with_agent_node.id],
             policy=UNRESTRICTED_EXPORT_POLICY,
         ).data
-        ep = _ep({ResourceType.FLOWS: int(Permission.CREATE | Permission.READ)})
+        # The agent and its tool are reused only when the importer can view them.
+        ep = _ep(
+            {
+                ResourceType.FLOWS: int(Permission.CREATE | Permission.READ),
+                ResourceType.AGENTS: int(Permission.READ),
+                ResourceType.TOOLS: int(Permission.READ),
+            }
+        )
 
         graphs_before = Graph.objects.count()
         ImportService(entity_registry).import_data(

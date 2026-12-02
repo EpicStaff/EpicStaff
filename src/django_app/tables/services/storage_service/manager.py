@@ -42,6 +42,8 @@ from tables.services.storage_service.recycle_bin import StorageRecycleBinService
 from user_audit.recorder import record_user_action
 from utils.logger import logger
 
+# A search counts its matches up to here; past it the total says "more than this".
+_SEARCH_COUNT_CAP = 1000
 # Digits capped: int() refuses strings past 4300 digits, which would surface as a 500.
 _BYTE_RANGE = re.compile(r"bytes=(\d{1,18})-(\d{0,18})")
 
@@ -1010,14 +1012,16 @@ class StorageManager:
     ) -> tuple[list[dict], int]:
         """Substring search on filename within an org, with each result's author and last edit.
 
-        Only files `access` can view are found and counted."""
+        Only files `access` can view are found and counted. The count stops past
+        `_SEARCH_COUNT_CAP`: a total above it means "more than the cap"."""
         qs = StorageFile.objects.filter(org_id=org_id, name__icontains=q, item_type="file")
-        qs = access.viewable(qs)
+        qs = access._viewable_stored(qs)
 
         if path:
             qs = qs.filter(path__startswith=path.rstrip("/") + "/")
 
-        total = qs.count()
+        # Each match is masked to be counted, so the count reads no further than it must.
+        total = qs.order_by()[: _SEARCH_COUNT_CAP + 1].count()
         rows = (
             _with_last_edit(qs)
             .order_by("path")

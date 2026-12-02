@@ -508,19 +508,30 @@ class FlowNodesExportDefinition(ExportJobDefinition):
         """Refuse nodes and edges of any other flow: they follow their own flow, not this one.
 
         One query per list of nodes and one for the edges. A node of another flow is
-        answered like a missing one, whether the creator may export that flow or not.
+        answered like a missing one, whether the creator may export that flow or not,
+        in the words the export itself has for missing ids (`_partial_export_errors`):
+        every missing node in the order asked, then, when some node was found, every
+        missing edge.
 
         Raises:
             TransferJobError: A node or edge is not one of `flow`'s.
         """
-        requested = [
-            (getattr(flow, list_key), node_ids) for list_key, node_ids in request["nodes"].items()
-        ]
-        if request["edge_list"]:
-            requested.append((flow.edge_list, request["edge_list"]))
-        for rows_of_the_flow, row_ids in requested:
-            if rows_of_the_flow.filter(pk__in=row_ids).count() != len(set(row_ids)):
-                raise TransferJobError("not_found", "Some of the requested items do not exist.")
+        errors = []
+        some_node_found = False
+        for list_key, node_ids in request["nodes"].items():
+            found = set(
+                getattr(flow, list_key).filter(pk__in=node_ids).values_list("pk", flat=True)
+            )
+            some_node_found = some_node_found or bool(found)
+            errors += [
+                f"Node with id={node_id} not found." for node_id in node_ids if node_id not in found
+            ]
+        edge_ids = request["edge_list"]
+        if edge_ids and some_node_found:
+            found = set(flow.edge_list.filter(pk__in=edge_ids).values_list("pk", flat=True))
+            errors += [f"Edge with id={edge_id} not found." for edge_id in set(edge_ids) - found]
+        if errors:
+            raise TransferJobError("not_found", " ".join(errors))
 
 
 def _partial_export_errors(errors: list[dict]) -> str:

@@ -49,6 +49,7 @@ from tables.exceptions import (
 from tables.filters import SessionFilter
 from tables.models import (
     PythonCode,
+    PythonCodeTool,
     Session,
     SessionStorageFile,
     SessionWarningMessage,
@@ -683,6 +684,17 @@ class RunPythonCodeAPIView(APIView):
             self._python_code_visible_q(org_id), pk=python_code.pk
         ).exists():
             raise not_found
+        # A tool's code runs with the tool's secrets: it needs Edit on the tool, and the
+        # code of a tool the caller cannot view is answered like code that does not exist.
+        resolver = EntityPermissionResolver.for_user(request.user, org_id)
+        resolver.assert_can(
+            kind_for("python_tool"),
+            PythonCodeTool.objects.filter(python_code_id=python_code.pk).values_list(
+                "pk", flat=True
+            ),
+            Permission.UPDATE,
+            not_found=not_found,
+        )
         # Code a node holds needs Edit on that node's flow, and code a trigger node holds
         # also Run, asked in one check; code of a flow the caller cannot view is answered
         # like code that does not exist, before anything about Run. A tool's code has no
@@ -690,9 +702,8 @@ class RunPythonCodeAPIView(APIView):
         required = Permission.UPDATE
         if trigger_node_owns_python_code(python_code.pk, org_id):
             required |= Permission.USE
-        self._assert_on_flows(
-            request.user,
-            org_id,
+        resolver.assert_can(
+            kind_for("flow"),
             _flow_ids_holding_python_code(python_code.pk),
             required,
             not_found=not_found,

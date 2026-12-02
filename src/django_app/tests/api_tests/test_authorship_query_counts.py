@@ -248,16 +248,8 @@ LIST_CASES = [
             created_by=factory.author(index),
         ),
     ),
-    ListCase(
-        "graphs",
-        _owned(Graph, "name", "query-count-graph"),
-        unrelated_per_row="labels and the deferred metadata column",
-    ),
-    ListCase(
-        "graphs-light",
-        _owned(Graph, "name", "query-count-light-graph"),
-        unrelated_per_row="labels and the columns outside only()",
-    ),
+    ListCase("graphs", _owned(Graph, "name", "query-count-graph")),
+    ListCase("graphs-light", _owned(Graph, "name", "query-count-light-graph")),
     ListCase(
         "pythonnode",
         lambda factory, index: factory.node(

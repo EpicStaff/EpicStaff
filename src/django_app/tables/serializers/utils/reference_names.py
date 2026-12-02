@@ -48,7 +48,8 @@ class _RequestReferences:
     def load(self, kind_code: str, entity_ids: Iterable[int]) -> None:
         """Read, in one query, the items of these ids not read yet in this request."""
         known = self._known.setdefault(kind_code, {})
-        unread = set(entity_ids) - set(known)
+        # A dict's keys are a set view already: no copy of what is known per call.
+        unread = set(entity_ids) - known.keys()
         if not unread:
             return
         kind = kind_for(kind_code)

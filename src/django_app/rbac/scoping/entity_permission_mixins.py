@@ -30,8 +30,8 @@ class EntityPermissionQuerysetMixin:
     missing one, and the parent's Edit is required before saving. A child viewset
     that breaks either rule raises `ImproperlyConfigured` where it is defined. A child
     row with an organization of its own (no `org_filter_path`) is not checked on save
-    by the org scoping mixin: its view calls `_assert_entity_action_through_parent`
-    itself before saving.
+    by the org scoping mixin, so this mixin checks the parent it is created under, or
+    moved to, itself.
 
     An action that reaches rows without `get_object()` asks for the action itself: with
     `check_object_permissions` on a row it has loaded, or with `assert_entity_action`
@@ -106,6 +106,24 @@ class EntityPermissionQuerysetMixin:
         serializer = super().get_serializer(*args, **kwargs)
         self._narrow_parent_field(serializer)
         return serializer
+
+    def perform_create(self, serializer):
+        self._assert_on_own_parent(serializer)
+        super().perform_create(serializer)
+
+    def perform_update(self, serializer):
+        # The lookup already checked the current parent; a parent moved to is checked here.
+        self._assert_on_own_parent(serializer)
+        super().perform_update(serializer)
+
+    def _assert_on_own_parent(self, serializer) -> None:
+        """Require the request's action through the parent a child row names, when the org
+        scoping mixin does not: a child with an organization of its own."""
+        if self.entity_permission_root_path is None or getattr(self, "org_filter_path", None):
+            return
+        parent_field = self.entity_permission_root_path.split("__")[0]
+        if parent_field in serializer.validated_data:
+            self._assert_entity_action_through_parent(serializer, parent_field)
 
     def _narrow_parent_field(self, serializer) -> None:
         """Let the parent field of a child view accept only parents of items the caller may View.
@@ -239,12 +257,8 @@ class _OptionalOwnerEntityPermissionMixin:
         return EntityPermissionResolver.for_request(self.request)
 
     def _unowned_or_of_viewable_owner(self, *, include_binned: bool = False) -> Q:
-        viewable = self._owner_resolver().accessible(
-            kind_for(self.owner_kind), include_binned=include_binned
-        )
-        link = self.owner_path.split("__")[0]
-        return Q(**{f"{link}__isnull": True}) | Q(
-            **{f"{self.owner_path}__in": viewable.values("pk")}
+        return _unowned_or_of_viewable_owner(
+            self._owner_resolver(), self.owner_kind, self.owner_path, include_binned=include_binned
         )
 
     def _owner_id_of(self, row: Model) -> int | None:
@@ -267,3 +281,20 @@ class _OptionalOwnerEntityPermissionMixin:
             not_found=NotFound(),
             include_binned=include_binned,
         )
+
+
+def _unowned_or_of_viewable_owner(
+    resolver: EntityPermissionResolver,
+    owner_kind: str,
+    owner_path: str,
+    *,
+    include_binned: bool = False,
+) -> Q:
+    """The filter for rows without an item, or of an item the principal may View.
+
+    `owner_path` leads from a row to its item ("owner_agent"); an empty first link is a
+    row without an item. One subquery.
+    """
+    viewable = resolver.accessible(kind_for(owner_kind), include_binned=include_binned)
+    link = owner_path.split("__")[0]
+    return Q(**{f"{link}__isnull": True}) | Q(**{f"{owner_path}__in": viewable.values("pk")})

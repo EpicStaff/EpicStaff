@@ -77,17 +77,17 @@ def _assert_row_entity_action(
 ) -> None:
     """Assert `user` holds `action` on one item of `kind`, owned by `owner_org_id`.
 
-    `assert_row_org_permission` for an item that takes per-item rules: after the
-    resource-type gate, the item itself is asked. An item the caller cannot view is
-    `not_found`, like a missing one or one of another org.
+    `assert_row_org_permission` for an item that takes per-item rules: the item itself
+    is asked, first, so an item the caller cannot view is `not_found`, like a missing
+    one or one of another org, whatever the caller holds on the resource type. No
+    resource-type gate is asked apart: the item's actions already say what the role
+    holds on it.
 
     Raises:
         not_found: The caller is not a member of `owner_org_id`, or cannot view the item.
-        PermissionDenied (403): The caller's role lacks `action` on the resource type.
         EntityPermissionDeniedError (403): The caller can view the item and lacks `action` on it.
     """
     effective = _effective_in_row_org(user, owner_org_id, not_found, api_key_org_id)
-    _assert_on_row_type(effective, kind.resource_type, action)
     EntityPermissionResolver(effective, owner_org_id).assert_can(
         kind, [entity_id], action, not_found=not_found
     )

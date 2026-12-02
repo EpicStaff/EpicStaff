@@ -91,6 +91,10 @@ class StorageAccess:
     ) -> dict[str, StorageFile]:
         """Return the stored item at each path the caller can view, requiring `action` on all of them.
 
+        A path without a final "/" names the file at it, else the folder; of the two, the
+        one the caller can view. The operation must then act on the returned row's own
+        `path`, so it reaches the item that was checked.
+
         All or nothing: one refusal names every viewable item that lacks the action. A
         path with nothing stored at it, or with an item the caller cannot view, is left
         out of the result and refused nowhere, so the endpoint answers it as it answers
@@ -209,6 +213,20 @@ class StorageAccess:
         """
         return self._resolver.accessible(self._kind, Permission.READ, rows, include_binned=True)
 
+    # NOTE: private until its public name is approved; the storage bin counts with it.
+    def _marked_viewable(self, rows: QuerySet) -> QuerySet:
+        """`rows` each with `viewable`: whether `viewable` keeps the row, judged alike."""
+        read = int(Permission.READ)
+        return self._resolver.with_actions(self._kind, rows, include_binned=True).annotate(
+            viewable=Exact(F(_MASK_ANNOTATION).bitand(read), read)
+        )
+
+    # NOTE: private until its public name is approved; search and files by id ask it.
+    def _viewable_stored(self, rows: QuerySet) -> QuerySet:
+        """`viewable` for rows outside the recycle bin: no row is judged as if restored, so
+        no batch is looked up for any of them."""
+        return self._resolver.accessible(self._kind, Permission.READ, rows)
+
     def purgeable(self, entries: QuerySet) -> QuerySet:
         """Narrow top-level storage bin `entries` to those the caller may purge, in the database.
 
@@ -310,14 +328,22 @@ class StorageAccess:
         found = {}
         for path, name in names.items():
             # A path ending with "/" names the folder only; any other path the file at it,
-            # else the folder, as the storage manager reads a path.
-            if path.endswith("/"):
-                row = stored.get(f"{name}/")
-            else:
-                row = stored.get(name) or stored.get(f"{name}/")
-            if row is not None and self._holds(
-                self._resolver.mask_of(self._kind, row), Permission.READ
-            ):
+            # else the folder, as the storage manager reads a path. A form the caller
+            # cannot view is passed over as if nothing were stored there, so a hidden file
+            # never stands in front of a viewable folder of its name.
+            forms = [f"{name}/"] if path.endswith("/") else [name, f"{name}/"]
+            row = next(
+                (
+                    stored[form]
+                    for form in forms
+                    if form in stored
+                    and self._holds(
+                        self._resolver.mask_of(self._kind, stored[form]), Permission.READ
+                    )
+                ),
+                None,
+            )
+            if row is not None:
                 found[path] = row
         return found
 
@@ -325,21 +351,25 @@ class StorageAccess:
         self, folder: StorageFile, action: Permission
     ) -> tuple[list[DeniedEntity], int, int]:
         """Return the refusals of the viewable items inside `folder` that lack `action`,
-        how many items inside lack it, and how many of those the caller cannot view."""
-        holds_everywhere, lacking_count = self._resolver.all_inside_have(folder.path, action)
-        if holds_everywhere:
-            return [], 0, 0
+        how many items inside lack it, and how many of those the caller cannot view.
+
+        One query: the items inside that lack the action, each with the caller's actions.
+        """
         inside = StorageFile.objects.filter(path__startswith=_folder_form(folder.path)).exclude(
             pk=folder.pk
         )
-        holding = self._resolver.accessible(self._kind, action, inside).values("pk")
-        viewable_lacking = list(
-            self._resolver.accessible(self._kind, Permission.READ, inside)
-            .exclude(pk__in=holding)
+        lacking = list(
+            self._resolver.with_actions(self._kind, inside)
+            .exclude(Exact(F(_MASK_ANNOTATION).bitand(int(action)), int(action)))
             .order_by("path")
         )
+        viewable_lacking = [
+            row
+            for row in lacking
+            if self._holds(self._resolver.mask_of(self._kind, row), Permission.READ)
+        ]
         denied = [entry for row in viewable_lacking for entry in self._denied(row, action)]
-        return denied, lacking_count, lacking_count - len(viewable_lacking)
+        return denied, len(lacking), len(lacking) - len(viewable_lacking)
 
     def _denied(self, row: StorageFile, action: Permission) -> list[DeniedEntity]:
         missing = int(action) & ~self._resolver.mask_of(self._kind, row)

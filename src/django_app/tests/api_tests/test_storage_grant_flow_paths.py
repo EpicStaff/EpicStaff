@@ -48,7 +48,15 @@ from tests.services_tests.test_run_code_storage_credentials import (
     FakeStorageGateway,
 )
 
-ALL_PERMISSIONS = Permission.CREATE | Permission.READ | Permission.UPDATE | Permission.DELETE | Permission.USE
+# Export: a copy, and a flow made from a version, need it on the source flow.
+ALL_PERMISSIONS = (
+    Permission.CREATE
+    | Permission.READ
+    | Permission.UPDATE
+    | Permission.DELETE
+    | Permission.EXPORT
+    | Permission.USE
+)
 ALL_THREE_MESSAGE = (
     "This code runs with Files: Read, Files: Create, Files: Update, Files: Delete, which you don't have. "
     "Contact an admin to change it."

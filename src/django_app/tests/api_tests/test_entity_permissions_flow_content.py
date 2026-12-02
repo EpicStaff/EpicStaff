@@ -188,6 +188,29 @@ def test_creating_a_node_in_a_hidden_flow_fails_like_a_foreign_flow(
     assert hidden == refusal_under(foreign_flow) == refusal_under(None)
 
 
+@pytest.mark.django_db
+@pytest.mark.parametrize("route", ["subgraph-nodes", "agentnodes", "pythonnodes"])
+def test_a_node_stays_in_its_flow_when_a_patch_names_another(
+    support_client, support_user, flows, acme, route
+):
+    """As in the bulk save, a changed flow is ignored: nothing the node references is
+    carried into a flow it was never checked on, even one the caller may edit."""
+    other_editable = Graph.objects.create(name="Refund bot copy", org=acme)
+    give_rule(
+        OrganizationUser.objects.get(user=support_user).role, other_editable, READ | UPDATE | USE
+    )
+    node = NODE_ROUTES[route](flows.refund_bot)
+
+    response = support_client.patch(
+        f"/api/{route}/{node.pk}/", {"graph": other_editable.id}, format="json"
+    )
+
+    assert response.status_code == 200, response.content
+    assert response.json()["graph"] == flows.refund_bot.id
+    node.refresh_from_db()
+    assert node.graph_id == flows.refund_bot.id
+
+
 # ---- running, stopping and following a run ----
 
 
@@ -306,6 +329,25 @@ def test_version_restore_needs_edit_on_the_flow(support_client, flows):
     assert refused.json()["denied_entities"] == denied_update_of(flows.order_status)
     assert hidden_response.status_code == 404, hidden_response.content
     assert hidden_response.json() == missing_response.json()
+
+
+@pytest.mark.django_db
+def test_a_flow_made_from_a_version_needs_export_on_its_flow(django_user_model, acme, flows):
+    """It copies the version's flow, so View and Create on flows are not enough."""
+    role = make_role(acme, "Copier", **{FLOWS: int(READ | Permission.CREATE)})
+    user = django_user_model.objects.create_user(
+        email="copier@example.com", password="StrongPass123!"
+    )
+    OrganizationUser.objects.create(user=user, org=acme, role=role)
+    version = GraphVersion.objects.create(graph=flows.order_status, name="v1", snapshot={})
+
+    response = client_of(user, acme).post(f"/api/graph-versions/{version.id}/create-graph/")
+
+    assert response.status_code == 403, response.content
+    assert response.json()["denied_entities"] == [
+        {"entity_type": "flow", "id": flows.order_status.id, "name": "Order status", "action": "export"}
+    ]
+    assert Graph.objects.filter(org=acme).count() == 3
 
 
 # ---- sessions ----

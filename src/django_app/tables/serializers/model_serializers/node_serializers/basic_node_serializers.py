@@ -17,7 +17,10 @@ from django.db import transaction
 from rbac.access.resolver import resolve_request_permissions
 from rbac.authorship import AuthorStampingSerializerMixin, LastEditFieldsSerializerMixin
 from rbac.models.enums import Permission, ResourceType
-from rbac.scoping.entity_permission_fields import EntityPermissionRelatedField
+from rbac.scoping.entity_permission_fields import (
+    EntityPermissionRelatedField,
+    _OwnerFollowingRelatedField,
+)
 from rbac.scoping.fields import OrgScopedPrimaryKeyRelatedField
 from rest_framework import serializers
 from tables.models.graph_models import (
@@ -396,8 +399,14 @@ class TaskNodeSerializer(
     _preloaded_reference_paths = _INLINE_SURFACE_REFERENCE_PATHS
 
     agent_definition = EntityPermissionRelatedField(kind="agent", required=False, allow_null=True)
-    surface_list = OrgScopedPrimaryKeyRelatedField(
-        queryset=Surface.objects.all(), many=True, required=False
+    # A surface follows its owner agent: one of an agent the caller cannot view is refused
+    # like a missing one.
+    surface_list = _OwnerFollowingRelatedField(
+        queryset=Surface.objects.all(),
+        owner_kind="agent",
+        owner_path="owner_agent",
+        many=True,
+        required=False,
     )
     graph = OrgScopedPrimaryKeyRelatedField(queryset=Graph.objects.all())
 
@@ -517,8 +526,14 @@ class AgentNodeSerializer(
     _preloaded_reference_paths = _INLINE_SURFACE_REFERENCE_PATHS
 
     agent_definition = EntityPermissionRelatedField(kind="agent", required=False, allow_null=True)
-    surface_list = OrgScopedPrimaryKeyRelatedField(
-        queryset=Surface.objects.all(), many=True, required=False
+    # A surface follows its owner agent: one of an agent the caller cannot view is refused
+    # like a missing one.
+    surface_list = _OwnerFollowingRelatedField(
+        queryset=Surface.objects.all(),
+        owner_kind="agent",
+        owner_path="owner_agent",
+        many=True,
+        required=False,
     )
     graph = OrgScopedPrimaryKeyRelatedField(queryset=Graph.objects.all())
 

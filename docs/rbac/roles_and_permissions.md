@@ -1193,6 +1193,7 @@ Referencing another item needs the action that referencing that kind of item req
 | Write or read | Needed before | Needs now |
 |---|---|---|
 | Delete a flow's session or version | Delete on flows | Edit on flows |
+| Save a version of a flow | Create on flows | Edit on that flow |
 | Create or delete the realtime part of an agent | Create / Delete on agents | Edit on agents |
 | Create or delete a tool configuration | Create / Delete on tools | Edit on tools |
 | Add documents (upload, import), create or update a RAG, initialize its configurations, delete any of them | Create / Delete on knowledge sources | Edit on knowledge sources |
@@ -1223,7 +1224,7 @@ To keep every custom role able to do what it could do before, migration
 
 | A custom role that holds | Gains |
 |---|---|
-| Delete on flows | Edit on flows |
+| Delete or Create on flows | Edit on flows |
 | Create or Delete on agents, tools or knowledge sources | Edit on that type |
 | Create on flows, agents, tools or knowledge sources | Export on that type |
 | Edit on files | Export and Create on files |

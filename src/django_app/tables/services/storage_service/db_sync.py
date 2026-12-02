@@ -338,9 +338,9 @@ class StorageFileSync:
         Sync a move/rename to `dst`, the ACTUAL backend destination: a file path, or a
         folder base path ending in "/".
 
-        A `dst` without "/" first tries a single-row file update; otherwise (src was a
-        folder) every row under `src` gets the `dst` prefix and a recomputed name and
-        parent_path. The moved entry's own row is last edited by `user` and keeps its
+        A `src` and `dst` without "/" first try a single-row file update; otherwise (src
+        was a folder) every row under `src` gets the `dst` prefix and a recomputed name
+        and parent_path. A `src` ending with "/" names the folder only. The moved entry's own row is last edited by `user` and keeps its
         author, or the lack of one; rows beneath a moved folder keep their authors and last
         edits.
 
@@ -351,7 +351,7 @@ class StorageFileSync:
         with transaction.atomic():
             updated = 0
 
-            if not dst.endswith("/"):
+            if not dst.endswith("/") and not src.endswith("/"):
                 updated = StorageFile.objects.filter(org_id=org_id, path=src).update(
                     path=dst,
                     name=_name_of(dst),

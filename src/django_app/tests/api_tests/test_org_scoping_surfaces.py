@@ -150,15 +150,14 @@ def test_combining_another_orgs_surface_is_400(client_a, org_a, org_b):
 
 
 @pytest.mark.parametrize("model", [TaskNode, AgentNode], ids=["tasknode", "agentnode"])
-def test_moving_a_node_into_another_orgs_graph_is_400(client_a, org_a, org_b, model):
+def test_a_node_never_moves_into_another_orgs_graph(client_a, org_a, org_b, model):
     node = model.objects.create(graph=Graph.objects.create(name="A", org=org_a), node_name="n")
     url = "/api/tasknodes/" if model is TaskNode else "/api/agentnodes/"
 
     resp = client_a.patch(f"{url}{node.id}/", {"graph": Graph.objects.create(name="B", org=org_b).id}, format="json")
 
-    # `graph` is an OrgScopedPrimaryKeyRelatedField: a cross-org pk fails field validation.
-    assert resp.status_code == 400
-    assert "does not exist" in str(resp.data)
+    # A node stays in its flow, as in the bulk save: a changed `graph` is ignored.
+    assert resp.status_code == 200
     node.refresh_from_db()
     assert node.graph.org_id == org_a.id
 

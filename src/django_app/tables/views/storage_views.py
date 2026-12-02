@@ -215,14 +215,19 @@ class StorageAPIView(OrgScopedResolverMixin, RoleAccessActionMixin, ViewSet):
 
     def _listed_folder(self, org_id: int, path: str, not_found: Exception):
         """Return the info of the folder at `path` the caller may list: one they can view,
-        pass through on the way to something they can view, or upload into."""
-        try:
-            info = self.manager.info(org_id, path)
-        except FileNotFoundError as e:
-            raise not_found from e
-        if not self._access.appearance(info.path).shown:
-            raise not_found
-        return info
+        pass through on the way to something they can view, or upload into.
+
+        The folder is asked first, then `path` as the manager reads it; the first one shown
+        to the caller answers, so a hidden item never stands in for a shown one of its name.
+        """
+        for form in dict.fromkeys([f"{path.rstrip('/')}/", path]):
+            try:
+                info = self.manager.info(org_id, form)
+            except FileNotFoundError:
+                continue
+            if self._access.appearance(info.path).shown:
+                return info
+        raise not_found
 
     def _assert_cross_org_superadmin(self, request, src_org_id) -> bool:
         """True when this is a cross-org transfer; such transfers require
@@ -265,19 +270,17 @@ class StorageAPIView(OrgScopedResolverMixin, RoleAccessActionMixin, ViewSet):
         params.is_valid(raise_exception=True)
         path = params.validated_data["path"]
         not_found = NotFound({"path": f"File does not exist: {path}"})
-        self._item_at(path, not_found=not_found)
+        item = self._item_at(path, not_found=not_found)
 
         try:
-            data = self.manager.info(org_id, path)
+            data = self.manager.info(org_id, item.path)
         except FileNotFoundError as e:
             raise not_found from e
 
         response = data.to_dict()
         _replace_user_ids_with_summaries([response], request)
 
-        graph_path = path
-        if isinstance(data, FolderInfo) and not graph_path.endswith("/"):
-            graph_path = graph_path + "/"
+        graph_path = item.path
 
         # Names of related flows are always shown; the id only of a flow the caller may view.
         attached_flows = Graph.objects.filter(
@@ -310,10 +313,10 @@ class StorageAPIView(OrgScopedResolverMixin, RoleAccessActionMixin, ViewSet):
         params.is_valid(raise_exception=True)
         path = params.validated_data["path"]
         not_found = NotFound({"path": f"File does not exist: {path}"})
-        self._item_at(path, not_found=not_found)
+        item = self._item_at(path, not_found=not_found)
 
         try:
-            download = self.manager.download(org_id, path, request.headers.get("Range"))
+            download = self.manager.download(org_id, item.path, request.headers.get("Range"))
         except FileNotFoundError as e:
             raise not_found from e
 
@@ -407,7 +410,7 @@ class StorageAPIView(OrgScopedResolverMixin, RoleAccessActionMixin, ViewSet):
 
         for path in [path for path in paths if path in deletable]:
             try:
-                self.manager.delete(org_id, path, user=request.user)
+                self.manager.delete(org_id, deletable[path].path, user=request.user)
             except ValueError as e:
                 raise ValidationError({"detail": str(e)}) from e
 
@@ -425,7 +428,9 @@ class StorageAPIView(OrgScopedResolverMixin, RoleAccessActionMixin, ViewSet):
         paths = serializer.validated_data["paths"]
         # A path the caller cannot view is used by nothing, like a path with nothing at it.
         viewable = self._access.items(paths, Permission.READ)
-        usage = find_storage_usage(org_id, [path for path in paths if path in viewable])
+        usage = find_storage_usage(
+            org_id, [viewable[path].path for path in paths if path in viewable]
+        )
         effective_permissions = PermissionResolver().resolve(user=request.user, org_id=org_id)
         can_read_surfaces = effective_permissions.can(ResourceType.SURFACES, Permission.READ)
         entity_permissions = EntityPermissionResolver.for_request(request)
@@ -486,7 +491,7 @@ class StorageAPIView(OrgScopedResolverMixin, RoleAccessActionMixin, ViewSet):
             self._access.require_create_in(to_path.rpartition("/")[0])
 
         try:
-            self.manager.rename(org_id, from_path, to_path, user=request.user)
+            self.manager.rename(org_id, source.path, to_path, user=request.user)
         except FileNotFoundError as e:
             raise ValidationError({"from": f"Source path does not exist: {from_path}"}) from e
         except FileExistsError as e:
@@ -522,7 +527,7 @@ class StorageAPIView(OrgScopedResolverMixin, RoleAccessActionMixin, ViewSet):
                 recycle_bin_purged = bin_access.render(purged)
             else:
                 # All or nothing: the item and everything inside it, then the destination.
-                self._item_at(
+                source = self._item_at(
                     from_path,
                     not_found=ValidationError({"from": f"Source path does not exist: {from_path}"}),
                     with_contents=True,
@@ -530,7 +535,7 @@ class StorageAPIView(OrgScopedResolverMixin, RoleAccessActionMixin, ViewSet):
                 to_path = self._access.clear_path(to_path, is_folder=True, into=True)
                 self._access.require_create_in(to_path)
                 # Within one org a move adds no bytes, so it never purges.
-                self.manager.move(org_id, from_path, to_path, user=request.user)
+                self.manager.move(org_id, source.path, to_path, user=request.user)
         except FileNotFoundError as e:
             raise ValidationError({"from": f"Source path does not exist: {from_path}"}) from e
         except ValueError as e:
@@ -561,7 +566,7 @@ class StorageAPIView(OrgScopedResolverMixin, RoleAccessActionMixin, ViewSet):
                     bin_purge=bin_access.grant,
                 )
             else:
-                self._item_at(
+                source = self._item_at(
                     from_path,
                     not_found=ValidationError({"from": f"Source path does not exist: {from_path}"}),
                 )
@@ -571,7 +576,7 @@ class StorageAPIView(OrgScopedResolverMixin, RoleAccessActionMixin, ViewSet):
                 # A folder is copied with what the caller may Export inside it.
                 purged = self.manager.copy(
                     org_id,
-                    from_path,
+                    source.path,
                     to_path,
                     user=request.user,
                     bin_purge=bin_access.grant,
@@ -709,7 +714,7 @@ class StorageAPIView(OrgScopedResolverMixin, RoleAccessActionMixin, ViewSet):
         params = StorageFilesByIdsQuerySerializer(data=request.query_params)
         params.is_valid(raise_exception=True)
         # An id the caller cannot view is left out, like an id with nothing stored at it.
-        qs = self._access.viewable(
+        qs = self._access._viewable_stored(
             StorageFile.objects.filter(org_id=org_id, id__in=params.validated_data["ids"])
         ).prefetch_related(*authorship_prefetches())
         return Response(StorageFileSerializer(qs, many=True, context={"request": request}).data)

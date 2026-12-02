@@ -5,6 +5,7 @@ import uuid
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import models
 from django.db.models import F
+from django.db.models.functions import Length
 from loguru import logger
 from rbac.models.last_edit import LastEditTrackedModel
 from rbac.models.org_scoped import OrgScopedModel
@@ -71,8 +72,8 @@ class GraphManager(ActiveManager):
 
         return self.filter(id__in=subgraph_ids).prefetch_related("tags")
 
-    def _transitive_subflow_links(self, graph_id) -> list[tuple[int, int]]:
-        """Return every (flow, subflow) link reachable from `graph_id`, each once, in one query."""
+    def _transitive_subflow_links(self, graph_ids: list[int]) -> list[tuple[int, int]]:
+        """Return every (flow, subflow) link reachable from any of `graph_ids`, each once, in one query."""
         from django.db import connection
 
         with connection.cursor() as cursor:
@@ -81,7 +82,7 @@ class GraphManager(ActiveManager):
                 WITH RECURSIVE subgraph_links AS (
                     SELECT sn.graph_id, sn.subgraph_id
                     FROM tables_subgraphnode sn
-                    WHERE sn.graph_id = %s AND sn.active = true AND sn.subgraph_id IS NOT NULL
+                    WHERE sn.graph_id = ANY(%s) AND sn.active = true AND sn.subgraph_id IS NOT NULL
                     UNION
                     SELECT sn.graph_id, sn.subgraph_id
                     FROM tables_subgraphnode sn
@@ -90,7 +91,7 @@ class GraphManager(ActiveManager):
                 )
                 SELECT graph_id, subgraph_id FROM subgraph_links
                 """,
-                [graph_id],
+                [list(graph_ids)],
             )
             return [tuple(row) for row in cursor.fetchall()]
 
@@ -1192,6 +1193,23 @@ class StorageFile(OrgScopedModel, LastEditTrackedModel, SoftDeleteFields):
             *OrgScopedModel.Meta.indexes,
             models.Index(fields=["org", "path"]),
             models.Index(fields=["org", "parent_path"]),
+            # The top-level item a binned row comes back with: the shortest path of its
+            # batch at or above it, asked once per binned row by the permission checks.
+            models.Index(
+                F("org"),
+                F("soft_delete_batch"),
+                Length("path"),
+                condition=models.Q(soft_delete_batch__isnull=False),
+                name="storage_file_batch_root",
+            ),
+            # What lies inside a folder (`path LIKE 'folder/%'`): the index above cannot
+            # serve a prefix match under the database's collation, this one can.
+            models.Index(
+                fields=["org", "path"],
+                opclasses=["int8_ops", "varchar_pattern_ops"],
+                condition=models.Q(active=True),
+                name="storage_file_live_path_prefix",
+            ),
         ]
 
 

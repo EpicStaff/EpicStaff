@@ -251,6 +251,11 @@ class _AccessDiffWriter:
         )
         removed_ids = [change.entity_id for change in changes if change.after is None]
         if removed_ids:
-            kind.rule_model.objects.filter(
+            removed = kind.rule_model.objects.filter(
                 role=self._role, **{f"{item_id}__in": removed_ids}
-            ).delete()
+            )
+            # One DELETE that names the items, nothing read first. A plain `delete()` would
+            # read every rule to send `post_delete`, whose recompute of the computed mask
+            # this editor already does itself; nothing points at a rule, so no cascade is
+            # skipped either.
+            removed._raw_delete(removed.db)

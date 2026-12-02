@@ -176,6 +176,43 @@ def test_attaching_a_visible_agent_passes(support_client, items, reference):
 
 
 @pytest.mark.django_db
+def test_a_surface_of_a_hidden_agent_answers_like_a_missing_one(support_client, items, acme):
+    """A surface follows its owner agent: neither attached nor combined for a caller who
+    cannot view that agent, and no message names the agent."""
+    hidden_agents_surface = Surface.objects.create(
+        name="Payroll surface", org=acme, owner_agent=items.hidden_agent
+    )
+    SurfaceMcpTool.objects.create(
+        surface=hidden_agents_surface, mcp_tool=items.mcp_tool, mode="allow"
+    )
+
+    def attach(surface_id):
+        return support_client.post(
+            "/api/tasknodes/",
+            {
+                "graph": items.flow.id,
+                "node_name": "triage",
+                "agent_definition": items.agent.id,
+                "surface_list": [surface_id],
+            },
+            format="json",
+        )
+
+    hidden, missing = attach(hidden_agents_surface.id), attach(MISSING_ID)
+    node = TaskNode.objects.create(
+        graph=items.flow, node_name="held", agent_definition=items.hidden_agent
+    )
+    node.surface_list.add(hidden_agents_surface)
+    combined = support_client.get(f"/api/tasknodes/{node.id}/combine/")
+
+    assert hidden.status_code == 400, hidden.content
+    assert without_digits(hidden) == without_digits(missing)
+    assert not TaskNode.objects.filter(node_name="triage").exists()
+    assert combined.status_code == 200, combined.content
+    assert combined.json()["mcp_tools"] == []
+
+
+@pytest.mark.django_db
 def test_saving_a_node_whose_agent_became_hidden_keeps_working(support_client, items):
     node = TaskNode.objects.create(
         graph=items.flow, node_name="triage", agent_definition=items.hidden_agent
@@ -449,7 +486,11 @@ def _bring_back(client, version, route):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("route", ["restore", "create-graph"])
-def test_restore_refuses_a_subflow_the_restorer_cannot_run(support_client, items, route):
+def test_restore_refuses_a_subflow_the_restorer_cannot_run(
+    support_client, support_role, items, route
+):
+    # A flow made from a version copies the flow, which needs Export on it.
+    give_rule(support_role, items.flow, READ | CREATE | UPDATE | Permission.EXPORT)
     version = _version_using(items.flow, items.view_only_subflow)
 
     response = _bring_back(support_client, version, route)

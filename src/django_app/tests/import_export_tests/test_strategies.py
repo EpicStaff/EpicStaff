@@ -8,7 +8,7 @@ from rest_framework.exceptions import ValidationError
 
 from rbac.models import Organization
 from rbac.models.enums import Permission, ResourceType
-from tables.models import AgentNode, Graph, McpTool, PythonCodeTool, WebhookTrigger
+from tables.models import AgentNode, Graph, McpTool, PythonCodeTool, Secret, WebhookTrigger
 from ai_models.models import LLMConfig, LLMModel
 from agents.models import (
     AgentDefaultSurface,
@@ -1140,6 +1140,8 @@ class TestEmbeddingConfigExtraHeaders:
     def test_import_keeps_the_header_markers(
         self, embedding_config, export_service, default_org, secrets_use_user
     ):
+        # The marker names a secret of the organization, as it does where it was exported.
+        Secret.objects.create(name="GATEWAY_TOKEN", value="ciphertext", org=default_org)
         embedding_config.extra_headers = self.HEADERS
         embedding_config.save(update_fields=["extra_headers"])
         export_data = export_service.export_entities(
@@ -1307,6 +1309,8 @@ class TestConfigImportExtraHeaders:
     def test_markers_with_secrets_use_are_imported(
         self, request, export_service, default_org, secrets_use_user, entity_type, config_fixture
     ):
+        # The marker names a secret of the organization, as it does where it was exported.
+        Secret.objects.create(name="GATEWAY_TOKEN", value="ciphertext", org=default_org)
         new_config = self._create(
             request, export_service, entity_type, config_fixture, self.MARKERS,
             org_id=default_org.id, user=secrets_use_user,

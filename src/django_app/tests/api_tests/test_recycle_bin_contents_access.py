@@ -306,7 +306,7 @@ class TestWebhookTriggerNotices:
 
         assert "until its webhook trigger is restored" in without["Comes back"]
         assert "calls-path" not in without["Comes back"]
-        # An agent is always named.
+        # Both callers read agents, so both see the agent's name.
         assert without["Agent"] == "Phone agent"
         assert 'until its webhook trigger "calls-path" is restored' in with_read["Comes back"]
         assert with_read["Agent"] == "Phone agent"

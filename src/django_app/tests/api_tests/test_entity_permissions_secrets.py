@@ -390,20 +390,29 @@ def test_changing_the_destination_needs_use_on_the_secret_it_carries(
 @pytest.mark.django_db
 @pytest.mark.parametrize(("declared", "status"), [("usable", 201), ("view_only", 403), ("hidden", 403)])
 def test_copying_code_needs_use_on_each_secret_it_declares(
-    support_client, acme, secrets, declared, status
+    support_client, support_role, acme, secrets, declared, status
 ):
     code = PythonCode.objects.create(code="def main(**kwargs):\n    return 1\n", entrypoint="main")
     code.secrets.set([secrets.usable, getattr(secrets, declared)])
     tool = PythonCodeTool.objects.create(
         name="Refund helper", description="", python_code=code, org=acme
     )
+    # A copy needs Export on its source.
+    give_rule(support_role, tool, READ | Permission.EXPORT)
 
     copied = support_client.post(f"{PYTHON_TOOLS_URL}{tool.id}/copy/", {}, format="json")
 
     assert copied.status_code == status, copied.content
     if status == 403:
-        assert copied.json()["code"] == "code_with_secrets_requires_secrets_use_permission"
-        assert "Payroll" not in copied.content.decode()
+        assert copied.json()["code"] == "entity_permission_denied"
+        refused = getattr(secrets, declared)
+        # A hidden secret is named, its id is not (names of related items are always shown),
+        # and it lacks View as well as Use.
+        refused_id, lacking = (None, ["read", "use"]) if declared == "hidden" else (refused.id, ["use"])
+        assert copied.json()["denied_entities"] == [
+            {"entity_type": "secret", "id": refused_id, "name": refused.name, "action": action}
+            for action in lacking
+        ]
     assert PythonCodeTool.objects.filter(org=acme).count() == (2 if status == 201 else 1)
 
 

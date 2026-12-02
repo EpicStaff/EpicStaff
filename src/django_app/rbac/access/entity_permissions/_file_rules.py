@@ -458,10 +458,15 @@ class _RoleFileRules:
         return Q(active=True) | (Q(active=False) & _top_level_item_strictly_below(rule.path))
 
     def _branches_of(self, rule: _OwnRule, reached: Q) -> list[When]:
+        # The organization and path come first: Postgres evaluates the conditions of a
+        # branch in order and stops at the first false one, and `reached` may read the
+        # row's batch root through a subquery, which then runs only for the rows the
+        # rule's path reaches.
         if not rule.reaches_inside:
-            return [When(reached, org_id=rule.org_id, path=rule.path, then=Value(rule.mask))]
+            on_the_item = Q(org_id=rule.org_id, path=rule.path) & reached
+            return [When(on_the_item, then=Value(rule.mask))]
         # The folder's own row starts with its path too.
-        folder_and_inside = reached & Q(org_id=rule.org_id, path__startswith=rule.path)
+        folder_and_inside = Q(org_id=rule.org_id, path__startswith=rule.path) & reached
         onto_files = self._mask_inside(rule, onto_folder=False)
         folders_first = (
             [When(folder_and_inside & Q(item_type=_FOLDER), then=Value(rule.mask))]
@@ -494,12 +499,16 @@ class _RoleFileRules:
             return restored
         item = self._kind.link_field
         row_is_binned = Q(Exact(OuterRef("active"), Value(False)))
+        # Only the rules on binned folders can narrow, so the subquery reads those alone,
+        # not every rule of the role, for each binned row.
+        binned_folder_paths = sorted({path for _, path in self._binned_folder_rules})
         # A folder of the row's own batch lies at or below its top-level item, so the
         # length test below leaves it out.
         narrowing = (
             self._rules_on_the_row_or_above()
             .filter(
                 row_is_binned
+                & Q(**{f"{item}__path__in": binned_folder_paths})
                 & Q(**{f"{item}__active": False, f"{item}__item_type": _FOLDER})
                 & Q(GreaterThan(Length(_root_of_the_outer_row()), Length(f"{item}__path")))
             )

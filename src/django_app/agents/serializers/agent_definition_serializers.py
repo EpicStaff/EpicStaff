@@ -3,6 +3,7 @@ from __future__ import annotations
 from ai_models.models import LLMConfig
 from django.db import IntegrityError
 from rbac.authorship import AuthorStampingSerializerMixin, LastEditFieldsSerializerMixin
+from rbac.scoping.entity_permission_fields import _OwnerFollowingRelatedField
 from rbac.scoping.fields import OrgScopedPrimaryKeyRelatedField, OrgScopedUniqueValidator
 from rbac.serializers.entity_permission_fields import EntityActionsAllowedSerializerMixin
 from rest_framework import serializers
@@ -46,7 +47,11 @@ class AgentDefaultSurfaceReadSerializer(serializers.ModelSerializer):
 
 
 class AgentDefaultSurfaceWriteSerializer(serializers.Serializer):
-    surface = OrgScopedPrimaryKeyRelatedField(queryset=Surface.objects.all())
+    # A surface follows its owner agent: one of an agent the caller cannot view is refused
+    # like a missing one.
+    surface = _OwnerFollowingRelatedField(
+        queryset=Surface.objects.all(), owner_kind="agent", owner_path="owner_agent"
+    )
     place = serializers.ChoiceField(choices=SurfacePlace.choices)
 
 

@@ -93,11 +93,13 @@ def _graphless_session(org):
         # Another org's session looks exactly like a missing one.
         ("member_a", "org_b", lambda org: _session(org).pk, SessionNotFoundError),
         ("member_a", "org_a", _missing_session, SessionNotFoundError),
-        ("no_permissions_a", "org_a", lambda org: _session(org).pk, PermissionDenied),
+        # A caller who cannot view the session's flow is told nothing about it: no View
+        # on flows anywhere answers like a missing session, not with a 403.
+        ("no_permissions_a", "org_a", lambda org: _session(org).pk, SessionNotFoundError),
         ("superadmin", "org_b", lambda org: _session(org).pk, "granted"),
         ("superadmin", "org_b", _graphless_session, SessionNotFoundError),
     ],
-    ids=["own-org", "other-org", "missing", "no-flows-read", "superadmin-any-org", "no-graph"],
+    ids=["own-org", "other-org", "missing", "no-flows-view", "superadmin-any-org", "no-graph"],
 )
 def test_get_accessible_session(request, caller, target_org, make_session, outcome):
     user = request.getfixturevalue(caller)
@@ -128,10 +130,10 @@ def test_accessible_session_loads_only_id_and_status(member_a, org_a):
         ("member_a", "org_a", "granted"),
         ("member_a", "org_b", GraphNotFoundError),
         ("member_a", None, GraphNotFoundError),
-        ("no_permissions_a", "org_a", PermissionDenied),
+        ("no_permissions_a", "org_a", GraphNotFoundError),
         ("superadmin", "org_b", "granted"),
     ],
-    ids=["own-org", "other-org", "missing", "no-flows-read", "superadmin-any-org"],
+    ids=["own-org", "other-org", "missing", "no-flows-view", "superadmin-any-org"],
 )
 def test_get_runnable_graph(request, lookup, caller, target_org, outcome):
     user = request.getfixturevalue(caller)
@@ -250,7 +252,7 @@ def _graph_of_deactivated_a(org_a, org_b):
         # Another org's graph looks exactly like a missing one.
         ("viewer_a", _graph_of_b, GraphNotFoundError),
         ("viewer_a", _graph_of_deactivated_a, GraphNotFoundError),
-        ("member_a_without_flows", _graph_of_a, PermissionDenied),
+        ("member_a_without_flows", _graph_of_a, GraphNotFoundError),
         ("superadmin", _graph_of_b, "granted"),
     ],
     ids=[
@@ -259,7 +261,7 @@ def _graph_of_deactivated_a(org_a, org_b):
         "recycle-binned",
         "other-org",
         "inactive-org",
-        "no-flows-read",
+        "no-flows-view",
         "superadmin-without-membership",
     ],
 )

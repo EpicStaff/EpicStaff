@@ -1248,8 +1248,9 @@ class TestOwnedSurfaceCreatePermission:
         import_service.import_data(
             json.loads(export_file),
             EntityType.GRAPH,
+            # Tools too: the surface's tool is reused only when the importer can view it.
             effective_permissions=_effective_permissions(
-                ResourceType.FLOWS, ResourceType.AGENTS, ResourceType.SURFACES
+                ResourceType.FLOWS, ResourceType.AGENTS, ResourceType.SURFACES, ResourceType.TOOLS
             ),
         )
 

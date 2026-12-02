@@ -14,6 +14,7 @@ from rbac.models.enums import Permission, ResourceType
 from tables.models.webhook_models import RealtimeChannel, TwilioChannel
 from tables.services.secrets import secret_service
 from tests.api_tests.role_grant_clients import FULL_CRUD, client_with_grants
+from tests.entity_permission_fixtures import assert_use_denied
 from tests.rbac_cross_org_fixtures import beta  # noqa: F401
 
 TWILIO_CHANNELS_URL = "/api/twilio-channels/"
@@ -131,7 +132,7 @@ def test_upsert_requires_update_permission_denied(no_update_client, existing_cha
 
 
 @pytest.mark.django_db
-def test_swapping_the_secret_without_use_is_a_400(
+def test_swapping_the_secret_without_use_is_refused(
     no_secret_use_client, existing_channel, other_secret
 ):
     # Control for the ordering test below: holding voice:UPDATE, the very same
@@ -140,7 +141,7 @@ def test_swapping_the_secret_without_use_is_a_400(
         no_secret_use_client, existing_channel.channel_id, other_secret.pk, "AC_overwritten"
     )
 
-    assert response.status_code == 400, response.json()
+    assert_use_denied(response, other_secret)
     existing_channel.refresh_from_db()
     assert existing_channel.account_sid == "AC_original"
 

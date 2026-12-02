@@ -13,7 +13,9 @@ class SurfaceValidator:
     # enforced at the serializer layer (OrgScoped/OrgVisible
     # PrimaryKeyRelatedField) — a cross-org pk is rejected there before it ever
     # reaches these validators, so they only enforce what the field layer cannot:
-    # duplicate ids and the surface↔owner_agent ownership binding.
+    # duplicate ids and the surface↔owner_agent ownership binding. A surface the row
+    # already holds may be owned by an agent the caller cannot view, so a message
+    # never names the owner agent.
 
     @staticmethod
     def _find_duplicate_ids(ids: list) -> list:
@@ -179,7 +181,7 @@ class SurfaceValidator:
                 agent_definition is None or surface.owner_agent_id != agent_definition.pk
             ):
                 errors.append(
-                    f"Surface {surface.pk} is owned by agent {surface.owner_agent_id} "
+                    f"Surface {surface.pk} is owned by another agent "
                     f"and cannot be attached to this agent definition."
                 )
 
@@ -210,7 +212,7 @@ class SurfaceValidator:
                 agent_definition is None or surface.owner_agent_id != agent_definition.pk
             ):
                 errors.append(
-                    f"Surface {surface.pk} is owned by agent {surface.owner_agent_id} "
+                    f"Surface {surface.pk} is owned by another agent "
                     f"and cannot be attached to this task node."
                 )
 
@@ -241,7 +243,7 @@ class SurfaceValidator:
                 agent_definition is None or surface.owner_agent_id != agent_definition.pk
             ):
                 errors.append(
-                    f"Surface {surface.pk} is owned by agent {surface.owner_agent_id} "
+                    f"Surface {surface.pk} is owned by another agent "
                     f"and cannot be attached to this agent node."
                 )
 

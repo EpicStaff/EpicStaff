@@ -312,7 +312,7 @@ class StorageRecycleBinService:
         """What each binned folder, as (batch, path), brings back: the rows of its batch
         below its path, at most `limit` of them named.
 
-        A row `access` cannot view is counted by its type, never named. Three queries
+        A row `access` cannot view is counted by its type, never named. Two queries
         for all the folders together, so a page of folders costs no query per row (each
         reading the caller's file rules would cost a query per folder). Scoped to the
         org as well as the batch: a batch id never crosses orgs, but nothing here
@@ -340,8 +340,12 @@ class StorageRecycleBinService:
         )
         viewable = access.viewable(rows)
         grouped = ("soft_delete_batch", "folder", "item_type")
-        totals = rows.values(*grouped).annotate(count=Count("pk")).values_list(*grouped, "count")
-        shown = viewable.values(*grouped).annotate(count=Count("pk")).values_list(*grouped, "count")
+        counts = (
+            access._marked_viewable(rows)
+            .values(*grouped)
+            .annotate(count=Count("pk"), shown=Count("pk", filter=Q(viewable=True)))
+            .values_list(*grouped, "count", "shown")
+        )
         named = (
             viewable.annotate(
                 position=Window(
@@ -359,11 +363,9 @@ class StorageRecycleBinService:
         hidden_by_folder: dict[tuple[uuid.UUID, str], dict[str, int]] = defaultdict(
             lambda: dict.fromkeys(_ITEM_TYPES, 0)
         )
-        for batch, folder, item_type, count in totals:
+        for batch, folder, item_type, count, shown in counts:
             total_by_folder[batch, folder] += count
-            hidden_by_folder[batch, folder][item_type] += count
-        for batch, folder, item_type, count in shown:
-            hidden_by_folder[batch, folder][item_type] -= count
+            hidden_by_folder[batch, folder][item_type] += count - shown
         named_by_folder: dict[tuple[uuid.UUID, str], list[BinContent]] = defaultdict(list)
         for batch, folder, path, item_type in named:
             named_by_folder[batch, folder].append(

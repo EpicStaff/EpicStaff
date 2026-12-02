@@ -103,10 +103,11 @@ def restore_latest_schema():
 @pytest.mark.parametrize(
     "held, expected",
     [
-        # Copying a flow needs Export on it and what its references need; no Edit.
+        # Saving a version needs Edit on the flow; copying it, Export on it and what its
+        # references need.
         (
             {"flows": VIEW | CREATE},
-            {"flows": VIEW | CREATE | EXPORT | RUN, **VIEW_REFERENCED_BY_FLOWS},
+            {"flows": VIEW | CREATE | EDIT | EXPORT | RUN, **VIEW_REFERENCED_BY_FLOWS},
         ),
         # Editing a flow references subflows (Run) and agents, tools, sources, files.
         ({"flows": VIEW | EDIT}, {"flows": VIEW | EDIT | RUN, **VIEW_REFERENCED_BY_FLOWS}),

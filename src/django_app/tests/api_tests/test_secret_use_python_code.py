@@ -12,6 +12,7 @@ from django.test.utils import CaptureQueriesContext
 from proxies.sandbox.models import SandboxVenvBinding
 from rest_framework.test import APIClient
 
+from rbac.access.entity_permissions.errors import EntityPermissionDeniedError
 from rbac.models import OrganizationUser, Role, RolePermission
 from rbac.models.enums import Permission, ResourceType
 from tables.models import PythonCode, PythonCodeTool
@@ -32,7 +33,6 @@ from tests.entity_permission_fixtures import assert_use_denied
 from tables.services.secrets.secret_use_service import SecretActor
 from tests.rbac_cross_org_fixtures import acme  # noqa: F401  -- fixture
 
-REFUSAL_CODE = CodeWithSecretsRequiresSecretsUsePermissionError.default_code
 CODE = 'def main(**kwargs):\n    return get_secret("PY_KEY")\n'
 OTHER_CODE = 'def main(**kwargs):\n    return get_secret("PY_KEY") + "!"\n'
 WRITE = int(Permission.CREATE | Permission.READ | Permission.UPDATE)
@@ -41,10 +41,11 @@ WRITE = int(Permission.CREATE | Permission.READ | Permission.UPDATE)
 def _client(*, org, django_user_model, email, secrets_bitmask, flows_bitmask=WRITE):
     """An APIClient for a new user of `org`; the user is on `client.user`."""
     role = Role.objects.create(name=f"role-{email}", org=org, is_built_in=False)
+    # Export on flows and tools: copying one needs it on the source.
     for resource_type, bitmask in (
         (ResourceType.SECRETS, secrets_bitmask),
-        (ResourceType.FLOWS, flows_bitmask),
-        (ResourceType.TOOLS, WRITE),
+        (ResourceType.FLOWS, flows_bitmask | Permission.EXPORT),
+        (ResourceType.TOOLS, WRITE | Permission.EXPORT),
     ):
         RolePermission.objects.create(
             role=role, resource_type=resource_type.value, permissions=bitmask
@@ -349,15 +350,14 @@ class TestBulkSavingDeclaringCode:
 @pytest.mark.django_db
 class TestCopyingDeclaringCode:
     def test_a_tool_copy_without_use_is_refused_and_writes_nothing(
-        self, no_use_client, declaring_tool
+        self, no_use_client, declaring_tool, secret
     ):
         tools_before = PythonCodeTool.objects.count()
         codes_before = PythonCode.objects.count()
 
         response = no_use_client.post(f"/api/python-code-tool/{declaring_tool.id}/copy/")
 
-        assert response.status_code == 403, response.json()
-        assert response.json()["code"] == REFUSAL_CODE
+        assert_use_denied(response, secret)
         assert PythonCodeTool.objects.count() == tools_before
         assert PythonCode.objects.count() == codes_before
 
@@ -371,7 +371,7 @@ class TestCopyingDeclaringCode:
         assert list(copied.python_code.secrets.values_list("pk", flat=True)) == [secret.pk]
 
     def test_a_flow_copy_without_use_is_refused_and_leaves_nothing_behind(
-        self, no_use_client, graph, declaring_node
+        self, no_use_client, graph, declaring_node, secret
     ):
         """One declaring node refuses the whole copy: no graph, node or code is left."""
         PythonNode.objects.create(
@@ -385,8 +385,7 @@ class TestCopyingDeclaringCode:
 
         response = no_use_client.post(f"/api/graphs/{graph.id}/copy/")
 
-        assert response.status_code == 403, response.json()
-        assert response.json()["code"] == REFUSAL_CODE
+        assert_use_denied(response, secret)
         assert set(Graph.all_objects.values_list("pk", flat=True)) == graphs_before
         assert PythonNode.objects.count() == nodes_before
         assert PythonCode.objects.count() == codes_before
@@ -426,11 +425,11 @@ class TestCopyingDeclaringCode:
         assert PythonCode.objects.count() == codes_before
 
     def test_the_graph_copy_service_rolls_itself_back(self, no_use_client, graph, declaring_node):
-        """Called without the endpoint's pre-check, the copy refuses at the node and owns its rollback."""
+        """Called without the endpoint's pre-check, the copy refuses the secret reference and owns its rollback."""
         graphs_before = set(Graph.all_objects.values_list("pk", flat=True))
         codes_before = PythonCode.objects.count()
 
-        with pytest.raises(CodeWithSecretsRequiresSecretsUsePermissionError):
+        with pytest.raises(EntityPermissionDeniedError):
             GraphCopyService().copy(graph, user=no_use_client.user)
 
         assert set(Graph.all_objects.values_list("pk", flat=True)) == graphs_before
@@ -465,8 +464,7 @@ class TestCopyingDeclaringCode:
 
         response = runner_no_use_client.post(f"/api/graphs/{graph.id}/copy/")
 
-        assert response.status_code == 403, response.json()
-        assert response.json()["code"] == REFUSAL_CODE
+        assert_use_denied(response, secret)
         assert set(Graph.all_objects.values_list("pk", flat=True)) == graphs_before
         assert PythonCode.objects.count() == codes_before
 

@@ -141,11 +141,13 @@ def test_queries_do_not_grow_with_the_number_of_sessions(
     many_queries = _exported_queries(exporter, acme, many, export_format)
 
     assert many_queries == few_queries
-    # Starting the job (6); running it (9: claim, reload, two permission re-checks of two
-    # queries each, selection count, finish, older-archive rotation); reading the sessions
-    # (6: root ids, three levels of sub-sessions, the sessions, the message cursor); and the
-    # test's reload of the finished job (1).
-    assert few_queries <= 22
+    # Starting the job (10: among them the creator's permissions and Export on the flows of
+    # the selected sessions, two each); running it (19: claim, reload, selection count,
+    # finish, older-archive rotation, the creator's permissions resolved five times, 10, and
+    # Export on the selected sessions' flows checked twice, 4); reading the sessions (8: root
+    # ids, three levels of sub-sessions, View on the sub-sessions' flows, 2, the sessions,
+    # the message cursor); and the test's reload of the finished job (1).
+    assert few_queries <= 38
 
 
 def test_json_export_holds_every_sub_session_after_its_parent_tree(exporter, acme, flow, subflow):

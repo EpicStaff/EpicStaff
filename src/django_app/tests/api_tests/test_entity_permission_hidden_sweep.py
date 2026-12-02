@@ -31,6 +31,7 @@ from urllib.parse import urlencode
 
 import pytest
 from agents.models import Surface
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import CASCADE
@@ -560,10 +561,17 @@ SWEPT: dict[str, _Case | tuple[_Case, ...]] = {
         "graph_id": value["_flow"], "node_type": "webhook-trigger", "node_id": value["_node"],
         "payload": {},
     }, names=_flow_and_webhook_node, no_control=_NO_RUN),  # fmt: skip
-    "run-python-code": _body(
-        "flow", lambda code: {"python_code_id": code}, names=_python_code_of_node,
-        remove=_remove_python_code,
-        no_control="the visible node's code would be sent to the sandbox",
+    "run-python-code": (
+        _body(
+            "flow", lambda code: {"python_code_id": code}, names=_python_code_of_node,
+            remove=_remove_python_code,
+            no_control="the visible node's code would be sent to the sandbox",
+        ),
+        _body(
+            "python_tool", lambda code: {"python_code_id": code}, names=_python_code_of_tool,
+            remove=_remove_python_code,
+            no_control="the visible tool's code would be sent to the sandbox",
+        ),
     ),  # fmt: skip
     "python-node-last-session-input": _detail("flow", names=_child("pythonnodes")),
     "telegramtriggernode-register-webhook": _detail(
@@ -922,6 +930,11 @@ ALLOW_LISTED: dict[str, str] = {
         "the system API key of the crew service only; no role, so no item is hidden from it",
     ),
     "run-session-subscribe-swagger": "swagger docs only: the handler does nothing",
+    **dict.fromkeys(
+        ["realtimesessionitem-list", "realtimesessionitem-detail"],
+        "the Conversations inbox data: spec section 2 item 8 keeps the audit pages and the "
+        "Conversations inbox org-wide until their follow-up",
+    ),
 }  # fmt: skip
 
 # Routes that name no item of the six kinds, grouped by why.
@@ -965,9 +978,6 @@ OUT_OF_SCOPE: dict[str, tuple[str, ...]] = {
         "execution_timeout_limits", "quickstart", "quickstart_apply", "ai-models-models",
         "ai-models-providers", "ai-models-schemas",
     ),
-    "a voice item with no link to an item of the six kinds": (
-        "realtimesessionitem-list", "realtimesessionitem-detail",
-    ),
     "the system API key of the realtime service only; no role, so nothing is hidden from it": (
         "realtimeagentchat-end", "realtimechannel-lookup-by-token",
     ),
@@ -1001,6 +1011,43 @@ OUT_OF_SCOPE: dict[str, tuple[str, ...]] = {
         "api-root", "^static/(?P<path>.*)$",
     ),
 }  # fmt: skip
+
+
+# The plugin platform's routes exist only while it is on (`PLUGINS_ENABLED`). None names an
+# item of the six kinds: they name plugins, their packages, grants and activity, and the
+# plugin runtime, gateway and nodes (machines that run plugins, not flow nodes).
+_PLUGIN_ROUTES: dict[str, tuple[str, ...]] = {
+    "plugin administration: plugins, packages, grants, upgrades and backups, and what a "
+    "role may do in a plugin": (
+        "admin-plugins", "admin-plugin-packages", "admin-plugin-package-upload-permission",
+        "admin-plugin-package-review", "admin-plugin-package-approve",
+        "admin-plugin-package-reject", "admin-plugin-detail", "admin-plugin-grants",
+        "admin-plugin-uninstall", "admin-plugin-reinstall", "admin-plugin-purge-preview",
+        "admin-plugin-retry-removal", "admin-plugin-upgrade-cancel",
+        "admin-plugin-upgrade-retry", "admin-plugin-backups", "admin-plugin-backup-restore",
+        "admin-plugin-grant-detail", "admin-plugin-grant-purge-preview",
+        "admin-plugin-org-removed-jobs", "admin-plugin-org-removed-job-retry",
+        "admin-plugin-org-removed-job-skip", "admin-plugin-grant-retry-hook",
+        "admin-plugin-grant-suspend-preview", "admin-plugin-grant-suspend",
+        "admin-plugin-grant-resume", "admin-plugin-activity", "admin-plugin-settings",
+        "admin-plugin-limits", "admin-plugin-runtime", "admin-plugin-restart",
+        "admin-plugin-development", "admin-plugin-development-runtime-file",
+        "admin-plugin-role-permission-rows", "admin-plugin-role-permissions",
+    ),
+    "the plugin platform: available plugins, activity, login, public config, gateway, "
+    "plugin nodes and the plugin runtime": (
+        "plugins-available", "plugin-activity-list", "plugin-activity-detail",
+        "plugin-service-accounts", "plugin-login-organizations", "plugin-authorize",
+        "plugin-token", "plugin-public-jwks", "plugin-public-config", "plugin-public-icon",
+        "plugin-public-navigation-icon", "plugin-gateway-check", "plugin-gateway-instance",
+        "plugin-gateway-development-spa", "plugin-node-desired-state", "plugin-node-package",
+        "plugin-node-runtime-credentials", "plugin-node-reports", "plugin-node-hook-job-claim",
+        "plugin-node-hook-job-result", "plugin-node-upgrade-advance", "plugin-runtime-me",
+        "plugin-runtime-people-lookup", "plugin-runtime-person",
+    ),
+}  # fmt: skip
+if settings.PLUGINS_ENABLED:
+    OUT_OF_SCOPE.update(_PLUGIN_ROUTES)
 
 
 # ---- the stored world, built once for the module ----
@@ -1282,3 +1329,62 @@ def test_a_folder_asked_with_a_trailing_slash_answers_as_if_a_hidden_file_of_its
         alone.status_code,
         alone.content,
     )
+
+
+# ---- a path without "/" naming a file and a folder of the same name ----
+
+
+def _file_and_folder_of_one_name(world, storage, hidden_form):
+    """The file "reports" and the folder "reports/" holding "reports/q1.csv"; the one in
+    `hidden_form` hidden. Returns the hidden and the visible row."""
+    folder, _, file = store(world.org, "reports/", "reports/q1.csv", "reports")
+    for path in ("reports/q1.csv", "reports"):
+        storage.put_bytes(storage_key(world.org.id, path), b"data")
+    hidden, visible = (file, folder) if hidden_form == "reports" else (folder, file)
+    give_rule(world.role, hidden, 0)
+    return hidden, visible
+
+
+_EITHER_FORM_HIDDEN = pytest.mark.parametrize(
+    "hidden_form", ["reports", "reports/"], ids=["hidden file", "hidden folder"]
+)
+
+
+@_EITHER_FORM_HIDDEN
+@pytest.mark.parametrize(
+    "route", ["storage-info", "storage-role-access", "storage-list-files", "storage-tree"]
+)
+def test_a_path_without_a_slash_answers_for_the_form_the_caller_can_view(
+    world, storage, route, hidden_form
+):
+    """Asked without "/", the file or the folder of that name the caller can view answers,
+    exactly as if the hidden one were missing."""
+    hidden, _ = _file_and_folder_of_one_name(world, storage, hidden_form)
+    url = reverse(route)
+
+    beside_the_hidden_one = world.client.get(url, {"path": "reports"})
+    gone = StorageFile._base_manager.filter(org=world.org, path__startswith=hidden.path)
+    # A folder goes with what it holds; a file of the folder's name goes alone.
+    (gone if hidden.path.endswith("/") else gone.filter(pk=hidden.pk)).delete()
+    alone = world.client.get(url, {"path": "reports"})
+
+    assert alone.status_code != 404, alone.content
+    assert (beside_the_hidden_one.status_code, beside_the_hidden_one.content) == (
+        alone.status_code,
+        alone.content,
+    )
+
+
+@_EITHER_FORM_HIDDEN
+def test_deleting_a_path_without_a_slash_bins_the_form_the_caller_can_view(
+    world, storage, hidden_form
+):
+    hidden, visible = _file_and_folder_of_one_name(world, storage, hidden_form)
+
+    response = world.client.delete(
+        reverse("storage-delete-file"), {"paths": ["reports"]}, format="json"
+    )
+
+    assert response.status_code == 204, response.content
+    assert StorageFile.objects.filter(pk=hidden.pk).exists()
+    assert not StorageFile.objects.filter(pk=visible.pk).exists()

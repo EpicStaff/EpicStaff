@@ -6,7 +6,7 @@ from rbac.access.effective import EffectivePermissions
 from rbac.access.entity_permissions.registry import kind_for_model
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.access.gates import DenyApiKeyAuth, IsSuperadmin
-from rbac.access.resolver import PermissionResolver
+from rbac.access.resolver import resolve_request_permissions
 from rbac.models.api_key import ApiKey
 from rbac.models.enums import Permission
 from rest_framework import status
@@ -113,7 +113,7 @@ class RecycleBinActionsMixin:
 
     def _bin_viewer(self) -> EffectivePermissions:
         """The request user's permissions in the active org: what the bin may name for them."""
-        return PermissionResolver().resolve(user=self.request.user, org_id=self.get_active_org_id())
+        return resolve_request_permissions(self.request)
 
     def _binned(self) -> QuerySet:
         """The org's bin entries of this resource the caller may see and act on.

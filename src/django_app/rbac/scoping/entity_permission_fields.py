@@ -14,7 +14,8 @@ from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION
 from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models.enums import Permission
-from rbac.scoping.fields import _warn_missing_request
+from rbac.scoping.entity_permission_mixins import _unowned_or_of_viewable_owner
+from rbac.scoping.fields import OrgScopedPrimaryKeyRelatedField, _warn_missing_request
 
 
 def _persisted_ids(holder, hops: Sequence[str]) -> frozenset:
@@ -36,7 +37,8 @@ def _persisted_ids(holder, hops: Sequence[str]) -> frozenset:
             model_field = holder._meta.get_field(hop)
         except FieldDoesNotExist:
             model_field = None
-        if model_field is not None and model_field.concrete and model_field.is_relation:
+        # A many-to-many field is concrete too, but its attribute is a manager: read below.
+        if model_field is not None and (model_field.many_to_one or model_field.one_to_one):
             linked_id = getattr(holder, model_field.attname)
             return frozenset() if linked_id is None else frozenset({linked_id})
     # Read as DRF reads a field's source: a mapping by key, a missing related row as None.
@@ -104,16 +106,56 @@ class EntityPermissionRelatedField(serializers.PrimaryKeyRelatedField):
     @cached_property
     def _referenced_now(self) -> frozenset:
         """The pks the saved row links to through this field; read once per field."""
-        # Climb to the serializer holding the saved row, collecting the source of
-        # every field on the way. A child of a list holds no source of its own: it
-        # stands for each row of the list.
-        hops: list[str] = []
-        node = self
-        while node.parent is not None:
-            if not isinstance(node.parent, (ManyRelatedField, serializers.ListSerializer)):
-                hops[:0] = node.source_attrs
-            node = node.parent
-        instance = getattr(node, "instance", None)
-        if not isinstance(instance, Model):
-            return frozenset()
-        return _persisted_ids(instance, hops)
+        return _referenced_now_by(self)
+
+
+def _referenced_now_by(field) -> frozenset:
+    """Return the pks the saved row links to through `field`, as stored now.
+
+    Read from the root serializer's instance through the sources of the fields on the
+    way, so a nested serializer needs no hook.
+    """
+    # Climb to the serializer holding the saved row, collecting the source of every
+    # field on the way. A child of a list holds no source of its own: it stands for
+    # each row of the list.
+    hops: list[str] = []
+    node = field
+    while node.parent is not None:
+        if not isinstance(node.parent, (ManyRelatedField, serializers.ListSerializer)):
+            hops[:0] = node.source_attrs
+        node = node.parent
+    instance = getattr(node, "instance", None)
+    if not isinstance(instance, Model):
+        return frozenset()
+    return _persisted_ids(instance, hops)
+
+
+# NOTE: private until its public name is approved; the surface references of nodes and
+# of an agent's default surfaces use it.
+class _OwnerFollowingRelatedField(OrgScopedPrimaryKeyRelatedField):
+    """A reference to a row that may belong to an item, such as a surface its agent owns.
+
+    A row without an item is accepted as any row of the organization; a row of an item is
+    accepted when the caller may View that item. A row of a hidden item is refused in the
+    field's words for an id that does not exist, like a missing one. The value the saved
+    row holds now is accepted as it is (an unchanged reference).
+
+    Args:
+        owner_kind: Code of the kind of the item (`EntityPermissionKind.code`).
+        owner_path: ORM path from a referenced row to its item, e.g. "owner_agent".
+    """
+
+    def __init__(self, *, owner_kind: str, owner_path: str, **kwargs):
+        self._owner_kind = owner_kind
+        self._owner_path = owner_path
+        super().__init__(**kwargs)
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        request = self.context.get("request")
+        if request is None:
+            return queryset
+        unowned_or_of_viewable_owner = _unowned_or_of_viewable_owner(
+            EntityPermissionResolver.for_request(request), self._owner_kind, self._owner_path
+        )
+        return queryset.filter(unowned_or_of_viewable_owner | Q(pk__in=_referenced_now_by(self)))
