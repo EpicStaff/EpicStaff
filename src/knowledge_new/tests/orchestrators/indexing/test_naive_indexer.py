@@ -8,7 +8,6 @@ from application.orchestrators.indexing.strategies.naive_indexer import NaiveInd
 from domain.enums import (
     ChunkStrategyEnum,
     DocumentStatusEnum,
-    EmbedderProviderEnum,
     IndexStatusEnum,
 )
 from domain.errors import (
@@ -32,7 +31,7 @@ from tests.orchestrators.conftest import CRYPTOGRAPHER, seal, sealed_marker
 
 VECTOR = [0.1, 0.2]
 DEFAULT_EMBEDDING_CONFIG = EmbeddingConfig(
-    provider=EmbedderProviderEnum.OPENAI, model="text-embedding-3-small"
+    provider="openai", model="text-embedding-3-small"
 )
 
 
@@ -456,6 +455,19 @@ async def test_request_settings_and_connection_reach_the_embedding_provider(
     request = embedding_api.await_args.kwargs
     assert request["api_base"] == "http://gateway/v1"
     assert request["dimensions"] == 256
+
+
+async def test_the_main_secret_argument_names_the_key_sent_to_the_embedding_provider(
+    embedding_api, monkeypatch
+):
+    monkeypatch.setattr(litellm_embedder.settings, "CUSTOM_EMBED_BASE_URL", None)
+    repo = FakeNaiveRagRepo(documents=[_document()], rag=_new_rag())
+
+    await _index(repo, 7, embedding_main_secret_argument="oci_key")
+
+    request = embedding_api.await_args.kwargs
+    assert "oci_key" in request
+    assert "api_key" not in request
 
 
 async def test_sealed_header_markers_reach_the_embedding_provider_decrypted(

@@ -4,7 +4,6 @@ import pytest
 from application.commands import RunSearch
 from application.orchestrators.searching.strategies import naive_search
 from application.orchestrators.searching.strategies.naive_search import NaiveSearchOrchestrator
-from domain.enums import EmbedderProviderEnum
 from domain.errors import SecretDecryptError
 from domain.models import (
     EmbeddingConfig,
@@ -67,7 +66,7 @@ def embedding_api():
 
 
 _EMBEDDING_CONFIG = EmbeddingConfig(
-    provider=EmbedderProviderEnum.OPENAI,
+    provider="openai",
     api_key="test-key",
     model="text-embedding-3-small",
 )
@@ -145,6 +144,21 @@ async def test_request_connection_and_settings_reach_the_embedding_provider(
 
     assert embedding_api.await_args.kwargs["api_base"] == "http://gateway/v1"
     assert embedding_api.await_args.kwargs["dimensions"] == 256
+
+
+async def test_the_main_secret_argument_names_the_key_sent_to_the_embedding_provider(
+    embedding_api, monkeypatch
+):
+    monkeypatch.setattr(litellm_embedder.settings, "CUSTOM_EMBED_BASE_URL", None)
+    repo = FakeNaiveRagRepo(embedding_config=_EMBEDDING_CONFIG, found_chunks=[])
+
+    await NaiveSearchOrchestrator(FakeUoW(repo), CRYPTOGRAPHER).execute(
+        _make_command(embedding_main_secret_argument="oci_key")
+    )
+
+    request = embedding_api.await_args.kwargs
+    assert "oci_key" in request
+    assert "api_key" not in request
 
 
 async def test_sealed_header_markers_reach_the_embedding_provider_decrypted(

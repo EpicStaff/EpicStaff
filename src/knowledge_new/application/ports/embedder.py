@@ -23,7 +23,12 @@ class AbstractEmbedder(abc.ABC):
         try:
             return await self._embed(text)
         except Exception as e:
-            raise EmbeddingError(embedder=type(self).__name__) from e
+            # Provider and model only: the cause can carry the key or connection values.
+            raise EmbeddingError(
+                embedder=type(self).__name__,
+                provider=self.config.provider,
+                model=self.config.model,
+            ) from e
 
     @abc.abstractmethod
     async def _embed(self, text: str) -> Embedding:

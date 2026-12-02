@@ -42,6 +42,9 @@ class KnowledgeNodeData(BaseModel):
     embedder_parameters: dict[str, Any] | None = None
     llm_connection: dict[str, str] | None = None
     llm_parameters: dict[str, Any] | None = None
+    # The LiteLLM argument each API key is sent as (`oci_key` for OCI).
+    embedder_main_secret_argument: str = "api_key"
+    llm_main_secret_argument: str = "api_key"
 
     model_config = ConfigDict(from_attributes=True)
 

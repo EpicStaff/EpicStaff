@@ -4,7 +4,6 @@ from typing import Any
 
 from domain.enums import (
     DocumentStatusEnum,
-    EmbedderProviderEnum,
     IndexStatusEnum,
     SlotEnum,
 )
@@ -137,15 +136,17 @@ class Document(Entity):
 class EmbeddingConfig(ValueObject):
     """Configuration for an embedding provider client.
 
-    `parameters` (dimensions, task_type...), `connection` and `extra_headers` come with each
-    request: the settings the model catalog allows, and the resolved connection and headers,
-    which can hold secrets and stay out of repr.
+    `parameters` (dimensions, task_type...), `connection`, `main_secret_argument` and
+    `extra_headers` come with each request: the settings the model catalog allows, the
+    resolved connection and headers, which can hold secrets and stay out of repr, and the
+    LiteLLM argument the API key is sent as.
     """
 
-    provider: EmbedderProviderEnum
+    provider: str
     model: str
     parameters: dict[str, Any] = Field(default_factory=dict)
     connection: dict[str, str] = Field(default_factory=dict, repr=False)
+    main_secret_argument: str = "api_key"
     extra_headers: dict[str, str] = Field(default_factory=dict, repr=False)
     extra: dict = Field(default_factory=dict)
 

@@ -15,6 +15,9 @@ class IndexInputSchema(BaseSchema):
     embedding_connection: dict[str, str] = Field(default_factory=dict)
     embedding_parameters: dict[str, Any] = Field(default_factory=dict)
     llm_connection: dict[str, str] = Field(default_factory=dict)
+    # The LiteLLM argument each key is sent as (`oci_key` for OCI); not a secret.
+    embedding_main_secret_argument: str = "api_key"
+    llm_main_secret_argument: str = "api_key"
     llm_parameters: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -39,6 +42,9 @@ class SearchInputSchema(BaseSchema):
     embedding_connection: dict[str, str] = Field(default_factory=dict)
     embedding_parameters: dict[str, Any] = Field(default_factory=dict)
     llm_connection: dict[str, str] = Field(default_factory=dict)
+    # The LiteLLM argument each key is sent as (`oci_key` for OCI); not a secret.
+    embedding_main_secret_argument: str = "api_key"
+    llm_main_secret_argument: str = "api_key"
     llm_parameters: dict[str, Any] = Field(default_factory=dict)
 
 

@@ -117,6 +117,8 @@ class RagController(Controller):
             embedding_connection=data.embedding_connection,
             embedding_parameters=data.embedding_parameters,
             llm_connection=data.llm_connection,
+            embedding_main_secret_argument=data.embedding_main_secret_argument,
+            llm_main_secret_argument=data.llm_main_secret_argument,
             llm_parameters=data.llm_parameters,
         )
         orchestrator = build_indexer(strategy, uow, cryptographer)
@@ -149,6 +151,8 @@ class RagController(Controller):
             embedding_connection=data.embedding_connection,
             embedding_parameters=data.embedding_parameters,
             llm_connection=data.llm_connection,
+            embedding_main_secret_argument=data.embedding_main_secret_argument,
+            llm_main_secret_argument=data.llm_main_secret_argument,
             llm_parameters=data.llm_parameters,
         )
         orchestrator = build_search(strategy, uow, cryptographer)

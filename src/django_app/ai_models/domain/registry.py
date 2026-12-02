@@ -5,7 +5,14 @@ from pathlib import Path
 
 import yaml
 
-from ai_models.domain.specs import ConnectionFieldSpec, ModelKind, ParameterSpec, ProviderSpec
+from ai_models.domain.specs import (
+    DEFAULT_MAIN_SECRET_HELP_TEXT,
+    DEFAULT_MAIN_SECRET_LABEL,
+    ConnectionFieldSpec,
+    ModelKind,
+    ParameterSpec,
+    ProviderSpec,
+)
 from ai_models.domain.value_types import ValueTypeRegistry
 
 _TOP_LEVEL_KEYS = frozenset(
@@ -34,7 +41,14 @@ _PROVIDER_OPTIONAL = {
     "common_parameters": {},
     "aliases": [],
     "main_secret_argument": "api_key",
+    "main_secret_label": DEFAULT_MAIN_SECRET_LABEL,
+    "main_secret_help_text": DEFAULT_MAIN_SECRET_HELP_TEXT,
 }
+
+# LiteLLM call arguments EpicStaff fills itself; the main secret may not be sent as one.
+_RESERVED_CALL_ARGUMENTS = frozenset(
+    {"model", "api_base", "api_version", "extra_headers", "input", "messages"}
+)
 
 _CONNECTION_FIELD_REQUIRED = frozenset({"label", "litellm_argument"})
 _CONNECTION_FIELD_OPTIONAL = {
@@ -201,6 +215,14 @@ def _provider(name: str, value: object, parameters: Mapping[str, ParameterSpec])
         )
         _check_type_and_control(field, field_where)
         connection_fields.append(ConnectionFieldSpec(name=field_name, **field))
+    # The secret is written after the connection fields, so a shared name would replace
+    # a field or put the secret into an endpoint.
+    taken = _RESERVED_CALL_ARGUMENTS | {field.litellm_argument for field in connection_fields}
+    if fields["main_secret_argument"] in taken:
+        raise ValueError(
+            f"{where}.main_secret_argument: {fields['main_secret_argument']} is already a "
+            "connection field's or a reserved LiteLLM call argument"
+        )
     common_parameters = {}
     for kind, names in _mapping(fields["common_parameters"], f"{where}.common_parameters").items():
         kind_where = f"{where}.common_parameters.{kind}"
@@ -216,6 +238,8 @@ def _provider(name: str, value: object, parameters: Mapping[str, ParameterSpec])
         common_parameters=common_parameters,
         aliases=tuple(fields["aliases"]),
         main_secret_argument=fields["main_secret_argument"],
+        main_secret_label=fields["main_secret_label"],
+        main_secret_help_text=fields["main_secret_help_text"],
     )
 
 

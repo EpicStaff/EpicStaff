@@ -49,6 +49,9 @@ class RunIndex(Command):
     embedding_parameters: dict[str, Any] = field(default_factory=dict)
     llm_connection: dict[str, str] = field(default_factory=dict, repr=False)
     llm_parameters: dict[str, Any] = field(default_factory=dict)
+    # The LiteLLM argument each API key is sent as (`oci_key` for OCI).
+    embedding_main_secret_argument: str = "api_key"
+    llm_main_secret_argument: str = "api_key"
 
 
 @dataclass(frozen=True)
@@ -67,6 +70,9 @@ class RunSearch(Command):
     embedding_parameters: dict[str, Any] = field(default_factory=dict)
     llm_connection: dict[str, str] = field(default_factory=dict, repr=False)
     llm_parameters: dict[str, Any] = field(default_factory=dict)
+    # The LiteLLM argument each API key is sent as (`oci_key` for OCI).
+    embedding_main_secret_argument: str = "api_key"
+    llm_main_secret_argument: str = "api_key"
 
 
 @dataclass(frozen=True)

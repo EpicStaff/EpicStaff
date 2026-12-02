@@ -2,6 +2,8 @@ import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { MatTooltip } from '@angular/material/tooltip';
+import { By } from '@angular/platform-browser';
 import {
     CatalogModel,
     CatalogProvider,
@@ -17,7 +19,24 @@ import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
 import { ModelConfigDialogComponent, ModelConfigDialogData } from './model-config-dialog.component';
 
-const OPENAI: CatalogProvider = { name: 'openai', label: 'OpenAI', recommended: true, custom_models: true };
+const PROVIDER_KEY_HELP = 'The stored secret that holds the provider key: the API key from your AI provider';
+const OPENAI: CatalogProvider = {
+    name: 'openai',
+    label: 'OpenAI',
+    recommended: true,
+    custom_models: true,
+    main_secret_label: 'Provider key',
+    main_secret_help_text: PROVIDER_KEY_HELP,
+};
+/** Its main secret is a PEM private key, not an API key. */
+const OCI: CatalogProvider = {
+    name: 'oci',
+    label: 'Oracle Cloud',
+    recommended: false,
+    custom_models: true,
+    main_secret_label: 'Private key',
+    main_secret_help_text: 'The stored secret that holds your OCI API signing key: the full PEM private key',
+};
 
 const LARGE_MODEL: CatalogModel = {
     name: 'gpt-large',
@@ -45,7 +64,14 @@ const TEAM_MODEL: CatalogModel = {
     is_favorite: false,
 };
 
-const OTHER: CatalogProvider = { name: 'other', label: 'Other', recommended: false, custom_models: false };
+const OTHER: CatalogProvider = {
+    name: 'other',
+    label: 'Other',
+    recommended: false,
+    custom_models: false,
+    main_secret_label: 'Provider key',
+    main_secret_help_text: PROVIDER_KEY_HELP,
+};
 const PROD_KEY = { id: 3, name: 'prod-key', tail: 'abcd' } as Secret;
 
 const NO_CONNECTION: ModelSchemas['connection'] = { type: 'object', properties: {}, additionalProperties: false };
@@ -648,6 +674,58 @@ describe('ModelConfigDialogComponent', () => {
 
         const body = save(rendered, '/api/llm-configs/', 'POST');
         expect(body['connection']).toEqual({ aws_access_key_id: 'epicstaff_secret(prod-key)' });
+    });
+
+    describe('the main secret field', () => {
+        const OCI_TEXT = { label: 'Private key', help: OCI.main_secret_help_text };
+
+        /** The field's label and the text of its help tooltip. */
+        function mainSecret(fixture: ComponentFixture<ModelConfigDialogComponent>): { label: string; help: string } {
+            const field = fixture.debugElement.query(By.css('[formcontrolname="api_key_secret_id"]'));
+            return {
+                label: field.query(By.css('.tooltip-label-text')).nativeElement.textContent.trim(),
+                help: field.query(By.directive(MatTooltip)).injector.get(MatTooltip).message,
+            };
+        }
+
+        /** The stored OCI config, its model list and its model's settings, up to the shown Connection section. */
+        function answerOciConfig(rendered: Rendered): void {
+            answer(rendered, '/api/llm-configs/3/', { ...STORED_CONFIG, provider: 'oci' });
+            answer(rendered, '/api/ai-models/models/', [LARGE_MODEL], { provider: 'oci' });
+            answer(rendered, '/api/ai-models/schemas/', LARGE_SCHEMAS, { model: 'gpt-large' });
+        }
+
+        it.each([
+            { provider: OCI, text: OCI_TEXT },
+            { provider: OPENAI, text: { label: 'Provider key', help: PROVIDER_KEY_HELP } },
+        ])('is named as the catalog names it for a new $provider.label config', ({ provider, text }) => {
+            const rendered = render({ kind: 'llm' });
+            answer(rendered, '/api/ai-models/providers/', [OPENAI, OCI]);
+            choose(rendered.fixture, '.dialog__provider', provider.label);
+            answer(rendered, '/api/ai-models/models/', [LARGE_MODEL], { provider: provider.name, search: '' });
+            choose(rendered.fixture, '.dialog__model', 'gpt-large');
+            answer(rendered, '/api/ai-models/schemas/', LARGE_SCHEMAS, { model: 'gpt-large' });
+
+            expect(mainSecret(rendered.fixture)).toEqual(text);
+        });
+
+        it('is named for OCI in a stored OCI config, the providers having arrived first', () => {
+            const rendered = render({ kind: 'llm', configId: STORED_CONFIG.id });
+            answer(rendered, '/api/ai-models/providers/', [OPENAI, OCI]);
+            answerOciConfig(rendered);
+
+            expect(mainSecret(rendered.fixture)).toEqual(OCI_TEXT);
+        });
+
+        it('is renamed for OCI in a stored OCI config once the providers arrive after the config', () => {
+            const rendered = render({ kind: 'llm', configId: STORED_CONFIG.id });
+            answerOciConfig(rendered);
+            expect(mainSecret(rendered.fixture)).toEqual({ label: 'Provider key', help: PROVIDER_KEY_HELP });
+
+            answer(rendered, '/api/ai-models/providers/', [OPENAI, OCI]);
+
+            expect(mainSecret(rendered.fixture)).toEqual(OCI_TEXT);
+        });
     });
 
     describe('a refused save', () => {

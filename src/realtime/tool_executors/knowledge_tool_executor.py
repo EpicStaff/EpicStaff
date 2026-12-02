@@ -36,6 +36,8 @@ class KnowledgeSearchToolExecutor(BaseToolExecutor):
         rag_embedder_parameters: dict[str, Any] | None = None,
         rag_llm_connection: dict[str, str] | None = None,
         rag_llm_parameters: dict[str, Any] | None = None,
+        rag_embedder_main_secret_argument: str = "api_key",
+        rag_llm_main_secret_argument: str = "api_key",
     ):
         super().__init__(tool_name="knowledge_tool")
         self.rag_embedder_api_key = rag_embedder_api_key
@@ -46,6 +48,8 @@ class KnowledgeSearchToolExecutor(BaseToolExecutor):
         self.rag_embedder_parameters = rag_embedder_parameters
         self.rag_llm_connection = rag_llm_connection
         self.rag_llm_parameters = rag_llm_parameters
+        self.rag_embedder_main_secret_argument = rag_embedder_main_secret_argument
+        self.rag_llm_main_secret_argument = rag_llm_main_secret_argument
         self.knowledge_collection_id = knowledge_collection_id
         self.knowledge_client = knowledge_client
         self._realtime_model = self._gen_knowledge_realtime_tool_model()
@@ -70,6 +74,8 @@ class KnowledgeSearchToolExecutor(BaseToolExecutor):
             embedder_parameters=self.rag_embedder_parameters,
             llm_connection=self.rag_llm_connection,
             llm_parameters=self.rag_llm_parameters,
+            embedder_main_secret_argument=self.rag_embedder_main_secret_argument,
+            llm_main_secret_argument=self.rag_llm_main_secret_argument,
         )
 
         try:

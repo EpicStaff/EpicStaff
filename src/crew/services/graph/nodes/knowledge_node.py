@@ -35,6 +35,8 @@ class KnowledgeNode(BaseNode):
         embedder_parameters: dict[str, Any] | None = None,
         llm_connection: dict[str, str] | None = None,
         llm_parameters: dict[str, Any] | None = None,
+        embedder_main_secret_argument: str = "api_key",
+        llm_main_secret_argument: str = "api_key",
         custom_session_message_writer: CustomSessionMessageWriter | None = None,
     ):
         super().__init__(
@@ -58,6 +60,8 @@ class KnowledgeNode(BaseNode):
         self.embedder_parameters = embedder_parameters
         self.llm_connection = llm_connection
         self.llm_parameters = llm_parameters
+        self.embedder_main_secret_argument = embedder_main_secret_argument
+        self.llm_main_secret_argument = llm_main_secret_argument
 
     def _build_query(self, input_: Any) -> str:
         """Interpolate mapped variables into the template (`{name}`, `{name[key]}`).
@@ -118,6 +122,8 @@ class KnowledgeNode(BaseNode):
                 rag_embedder_parameters=self.embedder_parameters,
                 rag_llm_connection=self.llm_connection,
                 rag_llm_parameters=self.llm_parameters,
+                rag_embedder_main_secret_argument=self.embedder_main_secret_argument,
+                rag_llm_main_secret_argument=self.llm_main_secret_argument,
                 writer=writer,
                 session_id=self.session_id,
                 node_name=self.node_name,

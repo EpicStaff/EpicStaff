@@ -44,6 +44,8 @@ class KnowledgeClient(AsyncClient):
         embedding_parameters: dict[str, Any] | None = None,
         llm_connection: dict[str, str] | None = None,
         llm_parameters: dict[str, Any] | None = None,
+        embedding_main_secret_argument: str = "api_key",
+        llm_main_secret_argument: str = "api_key",
     ) -> SearchOutcome:
         """Search a RAG, returning its result with the embedding usage knowledge_new reports.
 
@@ -65,6 +67,8 @@ class KnowledgeClient(AsyncClient):
                 "embedding_parameters": embedding_parameters or {},
                 "llm_connection": llm_connection or {},
                 "llm_parameters": llm_parameters or {},
+                "embedding_main_secret_argument": embedding_main_secret_argument,
+                "llm_main_secret_argument": llm_main_secret_argument,
             },
             timeout=timeout,
         )
