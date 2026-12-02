@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from rbac.access.effective import EffectivePermissions
+from rbac.access.entity_permissions import _file_rules
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models import OrganizationUser, Role, RolePermission
 from rbac.models.enums import Permission, ResourceType
@@ -280,6 +281,14 @@ def test_binned_file_under_a_hidden_folder_is_not_listed(member_of, acme):
     assert hidden_restore.json() == missing_restore.json()
 
 
+@pytest.fixture(params=["listed-rules", "nearest-rule-subquery"])
+def file_rule_expression(request, monkeypatch):
+    """Judge files by each of the two expressions: the CASE over the role's rules, and the
+    subquery used past the rule ceiling."""
+    if request.param == "nearest-rule-subquery":
+        monkeypatch.setattr(_file_rules, "_CASE_RULE_CEILING", 0)
+
+
 def bin_purgeable_by(role, org):
     """The paths of the storage bin entries a quota purge may take for a holder of `role`."""
     effective = EffectivePermissions.from_role(Role.objects.get(pk=role.pk))
@@ -288,6 +297,7 @@ def bin_purgeable_by(role, org):
     return sorted(entries.values_list("path", flat=True))
 
 
+@pytest.mark.usefixtures("file_rule_expression")
 def test_a_binned_folder_does_not_take_the_rule_of_a_new_folder_at_its_path(member_of, acme):
     """The role sees no files by default; its own rule lets it view and delete a new "reports"
     folder made after the old one was binned. The old one comes back as "reports #2"."""
@@ -316,6 +326,7 @@ def test_a_binned_folder_does_not_take_the_rule_of_a_new_folder_at_its_path(memb
     assert StorageFile.deleted_objects.filter(org=acme, path="reports/").exists()
 
 
+@pytest.mark.usefixtures("file_rule_expression")
 def test_a_binned_folder_rule_does_not_reach_another_batch_at_its_path(member_of, acme):
     """"team" was binned with the role's View rule on it, made again and binned again
     without one: only the first comes back viewable, so only it is listed."""
@@ -366,3 +377,34 @@ def test_quota_purge_keeps_a_folder_holding_a_file_the_caller_cannot_delete(acme
         StorageFileSync.on_soft_delete(acme.id, path, user=None)
 
     assert bin_purgeable_by(role, acme) == ["old.txt"]
+
+
+@pytest.mark.parametrize(
+    "new_folder_view_rule",
+    [pytest.param(False, id="no-stored-folder"), pytest.param(True, id="new-folder-that-views")],
+)
+@pytest.mark.usefixtures("file_rule_expression")
+def test_a_file_binned_before_its_hidden_folder_stays_hidden(member_of, acme, new_folder_view_rule):
+    """The role may view, create and delete files by default; its own rule 0 hides "secret".
+    "secret/a.txt" was binned on its own, then "secret" itself, its rule going with it. With
+    a new "secret" the role may view, both folder rules count above "a.txt", strictly."""
+    secret_folder, a_file = store(acme, "secret/", "secret/a.txt")
+    role = make_role(acme, "Files keeper", **{FILES: int(READ | CREATE | DELETE)})
+    give_rule(role, secret_folder, 0)
+    StorageFileSync.on_soft_delete(acme.id, "secret/a.txt", user=None)
+    StorageFileSync.on_soft_delete(acme.id, "secret/", user=None)
+    if new_folder_view_rule:
+        (new_secret,) = store(acme, "secret/")
+        give_rule(role, new_secret, READ | DELETE)
+    client = member_of(role)
+
+    listed = client.get(STORAGE_BIN_URL)
+    restore = client.post(f"{STORAGE_BIN_URL}restore/", {"ids": [a_file.id]}, format="json")
+    missing_restore = client.post(
+        f"{STORAGE_BIN_URL}restore/", {"ids": [MISSING_ID]}, format="json"
+    )
+
+    assert bin_names(listed) == []
+    assert restore.status_code == 404, restore.content
+    assert restore.json() == missing_restore.json()
+    assert bin_purgeable_by(role, acme) == []
