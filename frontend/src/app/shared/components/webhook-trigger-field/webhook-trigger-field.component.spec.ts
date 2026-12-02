@@ -1047,10 +1047,11 @@ describe('WebhookTriggerFieldComponent issues panel', () => {
     });
 
     it('scrollToIssue focuses the Webhook Path input', () => {
-        // jsdom has no scrollIntoView; the helper calls it before moving focus.
-        const originalScrollIntoView = (HTMLElement.prototype as unknown as { scrollIntoView?: () => void })
-            .scrollIntoView;
-        (HTMLElement.prototype as unknown as { scrollIntoView: () => void }).scrollIntoView = () => {};
+        // jsdom has no scrollIntoView; the helper calls it before moving focus. Stub on
+        // Element.prototype (not HTMLElement.prototype) so we don't leave a shadowing
+        // `undefined` on HTMLElement.prototype that would break later specs which stub
+        // scrollIntoView on Element.prototype itself.
+        Element.prototype.scrollIntoView = (): void => {};
         try {
             const { field, fixture } = render(null, { pathRequired: true });
 
@@ -1062,8 +1063,7 @@ describe('WebhookTriggerFieldComponent issues panel', () => {
             );
             expect(document.activeElement).toBe(pathInput);
         } finally {
-            (HTMLElement.prototype as unknown as { scrollIntoView?: () => void }).scrollIntoView =
-                originalScrollIntoView;
+            delete (Element.prototype as Partial<Element>).scrollIntoView;
         }
     });
 });
