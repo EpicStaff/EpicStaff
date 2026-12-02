@@ -78,6 +78,13 @@ class RoleAccessActionMixin:
             return [RestrictApiKeyToUserKeyReads(), *permissions]
         return permissions
 
+    def filter_queryset(self, queryset):
+        queryset = super().filter_queryset(queryset)
+        if self.action == _ROLE_ACCESS_ACTION:
+            # The report reads the item alone, not what the viewset prefetches for its payload.
+            return queryset.prefetch_related(None)
+        return queryset
+
     @extend_schema(
         summary="Who has access to the item", description=_DESCRIPTION, responses=_RESPONSES
     )

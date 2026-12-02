@@ -6,10 +6,9 @@ recycle bin and one of another organization all answer like a missing one.
 """
 
 import json
+from types import SimpleNamespace
 
 import pytest
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
 from rest_framework import status
 from rest_framework.test import APIClient
 
@@ -18,7 +17,14 @@ from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
 from tables.models import Graph
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
-from tests.entity_permission_fixtures import ITEM_FACTORIES, client_of, give_rule, make_role, store
+from tests.entity_permission_fixtures import (
+    ITEM_FACTORIES,
+    client_of,
+    give_rule,
+    make_python_tool,
+    make_role,
+    store,
+)
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 READ, CREATE, UPDATE, DELETE, EXPORT = (
@@ -195,9 +201,11 @@ def test_binned_or_foreign_item_answers_like_a_missing_one(admin_in_acme, acme, 
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("kind_code", ["flow", "file"])
+# The same count with one role or four: the request, the item, the roles, the rules. The
+# flow's own payload prefetches are left out.
+@pytest.mark.parametrize(("kind_code", "query_count"), [("flow", 6), ("file", 6)])
 def test_uses_a_constant_number_of_queries(
-    django_assert_num_queries, admin_in_acme, acme, kind_code
+    django_assert_num_queries, admin_in_acme, acme, kind_code, query_count
 ):
     resource_type = resource_type_of(kind_code)
     if kind_code == "file":
@@ -205,7 +213,7 @@ def test_uses_a_constant_number_of_queries(
     else:
         folder, item = None, ITEM_FACTORIES[kind_code](acme, "Refund bot")
     make_role(acme, "Role 0", **{resource_type: int(READ)})
-    with CaptureQueriesContext(connection) as with_one_role:
+    with django_assert_num_queries(query_count):
         assert role_access(admin_in_acme, kind_code, item).status_code == status.HTTP_200_OK
 
     for number in range(1, 4):
@@ -213,22 +221,64 @@ def test_uses_a_constant_number_of_queries(
         give_rule(role, item, READ | DELETE)
         if folder is not None:
             give_rule(role, folder, READ)
-    with django_assert_num_queries(len(with_one_role.captured_queries)):
+    with django_assert_num_queries(query_count):
         response = role_access(admin_in_acme, kind_code, item)
 
     assert len(custom_rows(response)) == 4
 
 
 @pytest.mark.django_db
-def test_api_keys_are_held_as_on_the_role_endpoints(issue_api_key, admin_acme, acme):
+def test_shared_built_in_tool_reports_no_delete(admin_in_acme, acme, role_org_admin):
+    tool = make_python_tool("Built-in search", built_in=True)
+    make_role(acme, "Support", **{ResourceType.TOOLS.value: int(READ | DELETE)})
+
+    response = role_access(admin_in_acme, "python_tool", tool)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    actions = {entry["role_name"]: entry["actions"] for entry in response.json()}
+    # Org Admin and Support hold Delete on tools by default; no one deletes a shared tool.
+    assert actions[role_org_admin.name] == ["read", "update", "export"]
+    assert actions["Support"] == ["read"]
+    assert not any("delete" in held for held in actions.values())
+
+
+def key_client(raw_key, org):
+    client = APIClient()
+    client.credentials(HTTP_X_API_KEY=raw_key, HTTP_X_ORGANIZATION_ID=str(org.id))
+    return client
+
+
+def plugin_credential_client(user, org):
+    """A client whose credential is a plugin's: what `is_plugin_credential` recognises."""
+    client = client_of(user, org)
+    client.force_authenticate(user=user, token=SimpleNamespace(is_plugin_credential=True))
+    return client
+
+
+CREDENTIALS = {
+    "user_key": lambda issue_api_key, user, org: key_client(
+        issue_api_key(user=user, org=org)[0], org
+    ),
+    "system_key": lambda issue_api_key, user, org: key_client(issue_api_key()[0], org),
+    "plugin_credential": lambda issue_api_key, user, org: plugin_credential_client(user, org),
+}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("credential", "expected_status"),
+    [
+        ("user_key", status.HTTP_200_OK),
+        ("system_key", status.HTTP_403_FORBIDDEN),
+        ("plugin_credential", status.HTTP_403_FORBIDDEN),
+    ],
+)
+def test_credentials_are_held_as_on_the_role_endpoints(
+    issue_api_key, admin_acme, acme, credential, expected_status
+):
     flow = Graph.objects.create(name="Refund bot", org=acme)
-    user_key, _ = issue_api_key(user=admin_acme, org=acme)
-    system_key, _ = issue_api_key()
+    client = CREDENTIALS[credential](issue_api_key, admin_acme, acme)
 
-    def answer_with(raw_key):
-        client = APIClient()
-        client.credentials(HTTP_X_API_KEY=raw_key, HTTP_X_ORGANIZATION_ID=str(acme.id))
-        return role_access(client, "flow", flow)
+    response = role_access(client, "flow", flow)
 
-    assert answer_with(user_key).status_code == status.HTTP_200_OK
-    assert answer_with(system_key).status_code == status.HTTP_403_FORBIDDEN
+    assert response.status_code == expected_status, response.content
