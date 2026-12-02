@@ -19,11 +19,13 @@ the file index (`_reconcile_granted_folders`).
 
 import asyncio
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import timedelta
 
 from django.conf import settings
+from django.db import connection
 from django.db.models import F
 from django.db.models.functions import Coalesce
 from django.utils import timezone
@@ -51,6 +53,31 @@ from storage_credentials.services.storage_demand_collector import (
     collect_storage_demand,
     collect_storage_grant_demand,
 )
+
+# First key of the session-level advisory lock that lets one revocation of an organization
+# run at a time; the second key is the organization's id. No other advisory lock uses it.
+ORGANIZATION_REVOCATION_LOCK_NAMESPACE = 1_380_275_787
+
+
+@contextmanager
+def _organization_revocation_lock(org_id: int) -> Iterator[bool]:
+    """Try to take the organization's revocation lock without waiting; yield whether it was
+    taken. Session-level, not tied to a transaction: the revocation calls the storage admin
+    API and must not hold a transaction open meanwhile."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT pg_try_advisory_lock(%s, %s)", [ORGANIZATION_REVOCATION_LOCK_NAMESPACE, org_id]
+        )
+        acquired = cursor.fetchone()[0]
+    try:
+        yield acquired
+    finally:
+        if acquired:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT pg_advisory_unlock(%s, %s)",
+                    [ORGANIZATION_REVOCATION_LOCK_NAMESPACE, org_id],
+                )
 
 
 @dataclass(frozen=True)
@@ -556,17 +583,29 @@ class SessionCredentialService:
         it. Their own end-of-run revocation finds no account left and does nothing. Best-effort, like
         `revoke_for_session`: an account the backend fails to revoke keeps its row, for the
         run's own revocation or the manager's cleanup job to retry.
+
+        One revocation of an organization runs at a time, across every process: a burst of
+        bucket notifications or a check running alongside them would otherwise revoke and
+        reconcile the same accounts over and over at once. A call finding one in progress
+        returns at once without revoking; the one in progress revokes the accounts.
         """
-        for org_id_path in (
-            "session__graph__org_id",
-            "python_code_result__org_id",
-            "realtime_agent_chat__rt_agent_definition__agent_definition__org_id",
-        ):
-            self._revoke_and_delete(
-                owner_filter={org_id_path: org_id},
-                org_id_path=org_id_path,
-                owner_label=f"runs of org {org_id}",
-            )
+        with _organization_revocation_lock(org_id) as acquired:
+            if not acquired:
+                logger.info(
+                    "Revocation of the runs' storage accounts of org {} already in progress",
+                    org_id,
+                )
+                return
+            for org_id_path in (
+                "session__graph__org_id",
+                "python_code_result__org_id",
+                "realtime_agent_chat__rt_agent_definition__agent_definition__org_id",
+            ):
+                self._revoke_and_delete(
+                    owner_filter={org_id_path: org_id},
+                    org_id_path=org_id_path,
+                    owner_label=f"runs of org {org_id}",
+                )
 
     def organizations_with_accounts(self) -> list[int]:
         """Ids of the organizations owning a temporary storage account not yet revoked, through
