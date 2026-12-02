@@ -279,7 +279,7 @@ describe('ReviewSessionStore', () => {
             ]);
         });
 
-        it.each([
+        it.each<{ case: string; config: Partial<ModelConfigReviewItem>; warning: string | null }>([
             {
                 case: 'a base URL and secrets',
                 config: {},
