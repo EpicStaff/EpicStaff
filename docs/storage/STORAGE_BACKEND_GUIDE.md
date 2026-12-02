@@ -414,9 +414,9 @@ Minting itself (`_mint_and_persist()`):
   `CheckConstraint`. `secret_key` is never persisted — it only ever travels
   in the in-memory/Redis payload for that one execution.
 - Nothing is minted for an organization over its storage quota
-  (`is_over_quota`, used bytes plus the parts of its incomplete multipart
-  uploads strictly above `ORG_STORAGE_QUOTA`; a failure to list the uploads
-  fails the mint like any storage error): run code
+  (`is_over_quota`, used bytes plus `org_incomplete_upload_bytes` strictly
+  above `ORG_STORAGE_QUOTA`; a failure to list the uploads fails the mint like
+  any storage error): run code
   writes straight to the store, past the upload quota check, so the credential
   is the gate. The caller gets `409 organization_storage_full`
   (`OrganizationStorageFullError`, a run admission refusal): a session is
@@ -456,7 +456,10 @@ started.
 `revoke_for_organization()` revokes every account of an organization's live
 runs at once. The bucket notifications call it when an organization is over
 its quota (see below), so a run that fills the store is cut off while it runs.
-Each run's own end-of-life revocation then finds nothing left to do.
+Each run's own end-of-life revocation then finds nothing left to do. One
+revocation of an organization runs at a time, across processes (a session-level
+Postgres advisory lock, `ORGANIZATION_REVOCATION_LOCK_NAMESPACE` and the org
+id): a call finding one in progress returns without revoking.
 
 ### Bucket notifications: indexing what run code writes
 
@@ -492,21 +495,43 @@ learns about those writes from the store itself. `storage` sends every
   4–5 s after the write, so the quota can be overshot by what a run writes in
   that time.
 
-The end-of-run reconcile of the run's granted folders still runs as before; it
-is the fallback for anything a notification missed.
+The bucket notifications are the source of truth for the rows they touch. The
+end-of-run reconcile of the run's granted folders (and the one after
+`revoke_for_organization`) only creates the rows of paths that have none
+(`update_existing_rows=False`): its listing is a snapshot, and updating a row
+from it could overwrite a newer size a notification wrote meanwhile. It is the
+fallback for a file whose notification was missed; an overwrite whose
+notification was missed keeps the old size until a full reconcile.
 
 Parts of a multipart upload never completed send no notification, and the store
 can neither refuse multipart uploads to a temporary account nor say who started
-one. Every five minutes manager asks django (a `storage_multipart_check` entry
-on the `recycle_bin.purge_requests` stream) to sum the parts under `org_<id>/`
-of each organization with a temporary account
-(`storage_service/incomplete_upload_check.py`). An organization whose indexed
-bytes plus those parts are over its quota is listed again, and if it is still
-over counting only the uploads seen both times (one completed in between is
-already indexed), it loses every temporary account (`revoke_for_organization`),
-which stops its runs adding parts or completing an upload. The mint refuses by
-the same rule, so a revoked organization gets no new account. A storage outage
-stops that check run.
+one. Every five minutes manager adds a request to the
+`storage.incomplete_upload_check_requests` stream
+(`src/manager/services/incomplete_upload_check_service.py`), a stream of its
+own so these requests never push the daily purge request out of the capped
+purge stream. django's `run_incomplete_upload_check` consumer, started by the
+container entrypoint next to the purge consumer, then checks each organization
+with a temporary account (`storage_service/incomplete_upload_check.py`). The
+parts under `org_<id>/` count in full (`org_incomplete_upload_bytes`), except
+those of an upload the app itself started: django records the upload id of
+each multipart upload `upload_chunks` starts in its Redis
+(`storage:app_multipart_upload:<upload id>`, expiring after
+`DJANGO_UPLOAD_MAX_DURATION`) and forgets it once the upload is completed or
+aborted (`storage_service/app_multipart_uploads.py`). Such an upload counts
+only beyond the live row at its path: it writes its row before it completes,
+and a replace keeps the old row until then. Run code's uploads are never
+netted, so parts parked under the key of a file it wrote still count; run code
+cannot reach django's Redis (`sandbox_worker` is not on Redis's network). Redis
+failing never undercounts: an upload that could not be recorded, or a check
+that could not read the records, counts in full. `upload_stream` (archive
+members, transfer archives) is not recorded, since boto hides the upload id;
+it never writes over a key with a live row while it runs. The uploads are
+listed before the records and the rows are read, so a row written in between
+is netted against its parts. An organization whose
+indexed bytes plus those bytes are over its quota loses every temporary
+account (`revoke_for_organization`), which stops its runs adding parts or
+completing an upload. The mint refuses by the same rule, so a revoked
+organization gets no new account. A storage outage stops that check run.
 
 ### Deny Statement Verification
 
