@@ -221,6 +221,7 @@ from tables.serializers.model_serializers import (
     RealtimeTranscriptionModelSerializer,
     ScheduleTriggerNodeSerializer,
     SecretSerializer,
+    SecretValueSerializer,
     StartNodeSerializer,
     SubGraphNodeSerializer,
     TaskNodeSerializer,
@@ -284,7 +285,8 @@ from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tables.services.recycle_bin.sources import RecycleBinSource
 from tables.services.redis_service import RedisService
 from tables.services.run_admission import RunKind, RunSubject, assert_run_admitted
-from tables.services.secrets import secret_resolver, secret_usage_service
+from tables.services.secrets import secret_resolver, secret_service, secret_usage_service
+from tables.services.secrets.request_actor import actor_from_request
 from tables.services.secrets.secret_code_inspector import (
     SecretCodeInspector,
     secret_code_access,
@@ -343,7 +345,7 @@ from tables.swagger_schemas.knowledge_schemas.graph_bulk_save_schemas import (
     SAVE_FLOW_SWAGGER as _SAVE_FLOW_SWAGGER,
 )
 from tables.swagger_schemas.partial_import_schemas import PARTIAL_IMPORT_SWAGGER
-from tables.swagger_schemas.secret_schemas import SECRET_USAGE_GET
+from tables.swagger_schemas.secret_schemas import SECRET_USAGE_GET, SECRET_VALUE_PUT
 from tables.swagger_schemas.tools_schemas import (
     MCP_TOOL_BULK_DELETE_POST,
     MCP_TOOL_COPY_POST,
@@ -2788,7 +2790,7 @@ class SecretViewSet(
     mixins.DestroyModelMixin,
     viewsets.GenericViewSet,
 ):
-    """Create / read / delete only — a Secret's name and value are immutable.
+    """Create / read / delete, and change a value in place — a Secret's name is immutable.
 
     Closed to USER and SYSTEM API keys; a plugin service account passes when its
     declared access grants the action. No caller ever reads a value back.
@@ -2796,7 +2798,12 @@ class SecretViewSet(
 
     permission_classes = [IsAuthenticated, DenyPersonalAndSystemApiKeys, HasOrgPermission]
     rbac_resource_type = ResourceType.SECRETS
-    rbac_action_map = {**DEFAULT_ACTION_MAP, **RECYCLE_BIN_ACTION_MAP, "usage": Permission.READ}
+    rbac_action_map = {
+        **DEFAULT_ACTION_MAP,
+        **RECYCLE_BIN_ACTION_MAP,
+        "usage": Permission.READ,
+        "value": Permission.UPDATE,
+    }
     recycle_bin_resource_key = RecycleBinSource.SECRET
     # system=True rows (e.g. org-level MinIO credentials) are internal to
     # storage_credentials and must never be visible through this API — not
@@ -2812,6 +2819,20 @@ class SecretViewSet(
         secret = self.get_object()
         effective = PermissionResolver().resolve(user=request.user, org_id=self.get_active_org_id())
         return Response(secret_usage_service.summary(secret=secret, effective=effective))
+
+    @extend_schema(**SECRET_VALUE_PUT)
+    @action(detail=True, methods=["put"], url_path="value")
+    def value(self, request, pk=None):
+        """Change this secret's value; its id and name, and so every binding, stay."""
+        secret = self.get_object()
+        serializer = SecretValueSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        secret_service.change_value(
+            secret=secret,
+            text=serializer.validated_data["value"],
+            actor=actor_from_request(request),
+        )
+        return Response(self.get_serializer(secret).data)
 
 
 @extend_schema(**AUDIT_FILTER_PRESET_DOMAIN)
