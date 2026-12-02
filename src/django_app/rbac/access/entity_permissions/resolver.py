@@ -72,7 +72,8 @@ class EntityPermissionResolver:
     first takes the rule of the nearest folder above it that has one. Access never
     comes from who created the item. Every answer stays inside one organization: an
     item of another organization, an item in the recycle bin and a row the model keeps
-    internal have no actions, exactly like an item that does not exist.
+    internal have no actions, exactly like an item that does not exist. The recycle bin
+    alone asks about its items (`include_binned`).
 
     The `file_*` methods, `pass_through_folder_paths` and `all_inside_have` speak about
     storage paths. A path is written as `StorageFile.path` holds it: from the
@@ -107,7 +108,11 @@ class EntityPermissionResolver:
         return cls(PermissionResolver().resolve(user=user, org_id=org_id), org_id)
 
     def with_actions(
-        self, kind: EntityPermissionKind, queryset: QuerySet | None = None
+        self,
+        kind: EntityPermissionKind,
+        queryset: QuerySet | None = None,
+        *,
+        include_binned: bool = False,
     ) -> QuerySet:
         """Return the organization's rows of the kind, each with `entity_permissions_mask`.
 
@@ -116,26 +121,37 @@ class EntityPermissionResolver:
 
         Args:
             queryset: Rows of `kind.model` to narrow. Defaults to the rows outside the
-                recycle bin.
+                recycle bin, or to every row with `include_binned`.
+            include_binned: Answer for the rows in the recycle bin as if nothing were in
+                the bin: what the principal could do on each were it restored. Only the
+                recycle bin asks this; every other check leaves binned rows out.
         """
-        rows = self._rows_in_scope(kind, queryset)
+        rows = self._rows_in_scope(kind, queryset, include_binned=include_binned)
         default_mask = self._default_mask(kind)
         if not self._effective.has_entity_rules:
             default = Value(default_mask, output_field=IntegerField())
             return rows.annotate(**{_MASK_ANNOTATION: kind._on_shared_items(default)})
-        return kind.with_actions(rows, role=self._effective.role, default_mask=default_mask)
+        return kind.with_actions(
+            rows,
+            role=self._effective.role,
+            default_mask=default_mask,
+            include_binned=include_binned,
+        )
 
     def accessible(
         self,
         kind: EntityPermissionKind,
         action: Permission = Permission.READ,
         queryset: QuerySet | None = None,
+        *,
+        include_binned: bool = False,
     ) -> QuerySet:
-        """Return `with_actions(kind, queryset)` narrowed to the rows the action reaches."""
+        """Return `with_actions(kind, queryset, include_binned=...)` narrowed to the rows the action reaches."""
         # NOTE: the mask is computed in WHERE and again in SELECT, so a flat kind costs
         # two probes of the rule table's unique index per row. Joining the rule table
         # instead would make it one, should a list ever get large enough to matter.
-        return self.with_actions(kind, queryset).filter(self._holding(action))
+        rows = self.with_actions(kind, queryset, include_binned=include_binned)
+        return rows.filter(self._holding(action))
 
     def mask_of(self, kind: EntityPermissionKind, entity: Model) -> int:
         """Return the principal's actions on `entity`; 0 for an item out of reach.
@@ -286,10 +302,16 @@ class EntityPermissionResolver:
         return _RoleFileRules(self._file_kind, role)
 
     def _rows_in_scope(
-        self, kind: EntityPermissionKind, queryset: QuerySet | None = None
+        self,
+        kind: EntityPermissionKind,
+        queryset: QuerySet | None = None,
+        *,
+        include_binned: bool = False,
     ) -> QuerySet:
-        rows = kind.model._default_manager.all() if queryset is None else queryset
-        return rows.filter(kind.org_scope_q(self._org_id))
+        if queryset is None:
+            manager = kind.model._base_manager if include_binned else kind.model._default_manager
+            queryset = manager.all()
+        return queryset.filter(kind.org_scope_q(self._org_id))
 
     def _default_mask(self, kind: EntityPermissionKind) -> int:
         """The principal's actions on an item of the kind that no rule decides."""

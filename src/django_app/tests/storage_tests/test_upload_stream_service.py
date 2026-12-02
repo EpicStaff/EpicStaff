@@ -213,7 +213,7 @@ async def test_a_failed_commit_after_a_quota_purge_warns_and_the_entries_stay_pu
                 async_chunks(b"y" * 20),
                 20,
                 backend=backend,
-                bin_purge=BinPurgeGrant(actor="user 7"), access=StorageAccess._unrestricted(org.id),
+                bin_purge=BinPurgeGrant(actor="user 7", purgeable=lambda entries: entries), access=StorageAccess._unrestricted(org.id),
             )
     finally:
         logger.remove(sink_id)

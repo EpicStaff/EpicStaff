@@ -272,8 +272,10 @@ class BulkIdsSerializer(BulkIdListSerializer):
 
 
 class UsageRefSerializer(serializers.Serializer):
+    """One referencing item. A hidden one is named, without an id, and blocks the delete."""
+
     resource_type = serializers.ChoiceField(choices=ResourceType.choices)
-    id = serializers.IntegerField()
+    id = serializers.IntegerField(allow_null=True)
     name = serializers.CharField(allow_null=True)
 
 

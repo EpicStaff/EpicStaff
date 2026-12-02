@@ -1,7 +1,7 @@
 from functools import partial
 
 from django.apps import AppConfig
-from django.db.models.signals import post_save
+from django.db.models.signals import post_delete, post_save
 
 
 def _write_rules_of_new_entity(writer, kind, instance, created, **kwargs):
@@ -14,6 +14,7 @@ class RbacConfig(AppConfig):
     name = "rbac"
 
     def ready(self):
+        from rbac.access.entity_permissions._rule_deletions import _recompute_after_rule_deleted
         from rbac.access.entity_permissions.ceiling import EntityPermissionRoleAssignmentCheck
         from rbac.access.entity_permissions.new_entity_writer import NewEntityPermissionWriter
         from rbac.access.entity_permissions.registry import ENTITY_PERMISSION_KINDS
@@ -29,6 +30,14 @@ class RbacConfig(AppConfig):
         # and is covered by the managers of those models (tables.models.base_models).
         writer = NewEntityPermissionWriter()
         for kind in ENTITY_PERMISSION_KINDS.values():
+            # A rule deleted with its item (a purge) leaves the role's computed mask
+            # wider than its rules until it is recomputed.
+            post_delete.connect(
+                _recompute_after_rule_deleted,
+                sender=kind.rule_model,
+                weak=False,
+                dispatch_uid=f"rbac.entity_permission_rule_deleted.{kind.code}",
+            )
             if kind.supports_auto_grant:
                 post_save.connect(
                     partial(_write_rules_of_new_entity, writer, kind),

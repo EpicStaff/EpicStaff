@@ -115,19 +115,26 @@ class TriggerNodeAccess:
 
         Call it on the binned row, before restoring it. A restore that brings no
         trigger node back or live (`TriggerNodeInspector.restore_brings_back_any`)
-        resolves nothing and always passes. A flow asks Run on itself; any other root
-        asks `assert_user_may_recreate`.
+        resolves nothing and always passes. A flow asks Run on itself; a webhook
+        trigger reconnects the live trigger nodes of the flows using it, so it asks
+        Run on every one of them, all or nothing, the flows the caller cannot view
+        included; any other root asks `assert_user_may_recreate`.
 
         Raises:
             FlowWithTriggerNodesRequiresUsePermissionError (403): the restore brings
-                trigger nodes back and the role lacks Run on the flow, or by default.
+                trigger nodes back or live and the role lacks Run on a flow they are
+                in, or by default.
         """
         if not TriggerNodeInspector.restore_brings_back_any(root):
             return
-        if not isinstance(root, Graph):
+        if isinstance(root, Graph):
+            self._assert_may_recreate_into(self._entity_resolver(user, org_id), root)
+        elif isinstance(root, WebhookTrigger):
+            reconnected = TriggerNodeInspector.graphs_attached_to_webhook_trigger(root)
+            if self._flows_without_run(self._entity_resolver(user, org_id), reconnected):
+                raise FlowWithTriggerNodesRequiresUsePermissionError()
+        else:
             self.assert_user_may_recreate(user, org_id)
-            return
-        self._assert_may_recreate_into(self._entity_resolver(user, org_id), root)
 
     # NOTE: private until a public name is approved (proposed: `assert_may_recreate_into`);
     # version restore, the replacing import and the partial import ask it.

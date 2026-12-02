@@ -1,7 +1,10 @@
 """Recycle-bin actions for every viewset whose items can be restored."""
 
+from django.db.models import QuerySet
 from drf_spectacular.utils import extend_schema
 from rbac.access.effective import EffectivePermissions
+from rbac.access.entity_permissions.registry import kind_for_model
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.access.gates import DenyApiKeyAuth, IsSuperadmin
 from rbac.access.resolver import PermissionResolver
 from rbac.models.api_key import ApiKey
@@ -73,8 +76,9 @@ class RecycleBinActionsMixin:
     The viewset sets `recycle_bin_resource_key` (a key of `bin_resources()` and
     `bin_presentations()`), merges RECYCLE_BIN_ACTION_MAP into its `rbac_action_map`,
     and has `get_active_org_id()` (every OrgScoped* mixin provides it). Every action
-    starts from RecycleBinService.binned(), so a row of another org, a live
-    row, or a row the list hides is a 404.
+    starts from `_binned()`, so a row of another org, a live row, or a row the list
+    hides (an item the caller could not View were it restored) is a 404. A restore
+    asks that View plus Create on the type, which the viewset's gate checks.
 
     Both purges are superadmin-only and refuse API keys (403), as emptying the
     whole bin does: a purge can't be undone, so neither an org admin nor a leaked
@@ -111,10 +115,23 @@ class RecycleBinActionsMixin:
         """The request user's permissions in the active org: what the bin may name for them."""
         return PermissionResolver().resolve(user=self.request.user, org_id=self.get_active_org_id())
 
+    def _binned(self) -> QuerySet:
+        """The org's bin entries of this resource the caller may see and act on.
+
+        An item that takes per-item rules is one only if the caller could View it were
+        it restored (its own rule, else the Default Actions); every other action of the
+        bin starts here, so a hidden entry answers like a missing one.
+        """
+        binned = RecycleBinService.binned(self._bin_resource(), self.get_active_org_id())
+        kind = kind_for_model(self._bin_resource().model)
+        if kind is None:
+            return binned
+        resolver = EntityPermissionResolver.for_request(self.request)
+        return resolver.accessible(kind, queryset=binned, include_binned=True)
+
     def _get_binned_or_404(self, pk):
         # DRF's get_object_or_404 turns a non-numeric pk into a 404, not a 500.
-        binned = RecycleBinService.binned(self._bin_resource(), self.get_active_org_id())
-        return get_object_or_404(binned, pk=pk)
+        return get_object_or_404(self._binned(), pk=pk)
 
     @extend_schema(**RECYCLE_BIN_LIST_GET)
     @action(detail=False, methods=["get"], url_path="recycle-bin")
@@ -127,7 +144,7 @@ class RecycleBinActionsMixin:
         rows = BinContentsService.entry_rows(
             resource,
             presentation,
-            org_id,
+            self._binned(),
             search=request.query_params.get("search", "").strip(),
             ordering=request.query_params.get("ordering", DEFAULT_ENTRY_ORDERING),
             contents=request.query_params.get("contents", ""),
@@ -180,7 +197,7 @@ class RecycleBinActionsMixin:
         """Restore the selected items, or the whole bin with `all: true`. Failures are reported per item."""
         ids = self._bulk_ids(request)
         result = RecycleBinBulkService.restore_many(
-            self._bin_resource(), self.get_active_org_id(), ids, request.user
+            self._bin_resource(), self.get_active_org_id(), ids, request.user, binned=self._binned()
         )
         resource = self._bin_resource()
         return Response(

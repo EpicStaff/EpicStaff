@@ -16,8 +16,8 @@ Adding a resource to the recycle bin, and the test that fails if a step is misse
    test_recycle_bin_api.py::test_every_bin_resource_has_a_presentation. Each
    ContentSource gives its rows' ResourceType, a DetailField naming an item of
    another type sets `names`, and an extra-details builder asks
-   `DetailContext.can_read` before naming one: the bin names an item only to a
-   user with READ on its type. A text DetailField whose path crosses a relation
+   `DetailContext.can_read` before naming one (`presentation.may_read` says when
+   the bin may). A text DetailField whose path crosses a relation
    without `names` fails
    test_recycle_bin_contents_access.py::test_every_related_detail_line_says_what_it_names
    unless it's the item's own data in OWN_RELATED_PATHS there.
@@ -56,7 +56,9 @@ class BinResource:
     Attributes:
         name_field: The column a restore renames when the name is taken.
         org_field: The FK to the owning organization.
-        resource_type: The RBAC resource the bin actions are checked against.
+        resource_type: The RBAC resource the bin actions are checked against. When
+            `model` takes per-item rules, the bin also lists and restores a row only
+            for a caller who could View it were it restored (RecycleBinActionsMixin).
         also_taken: Rows outside the org whose names count as taken on restore
             (built-in tools are visible to every org).
         case_insensitive_names: Names are unique regardless of case ("Report"

@@ -199,8 +199,8 @@ def test_hidden_usage_blocks_without_disclosing_it(org_a):
     ).preview([child.id])
     bucket = preview.usage[child.id].buckets[0]
     assert preview.usage[child.id].blocked is True
-    assert bucket.visible_count == 0
-    assert bucket.visible_sample == []
+    # The parent the caller cannot view is named, without its id (names are always shown).
+    assert [(ref.id, ref.name) for ref in bucket.visible_sample] == [(None, parent.name)]
 
 
 @pytest.mark.django_db

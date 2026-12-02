@@ -137,4 +137,4 @@ async def test_a_service_account_never_purges_the_bin(key_for, acme):
 
     access = await _access()
 
-    assert (access.grant, access.names_visible) == (None, False)
+    assert access.grant is None

@@ -160,11 +160,11 @@ def test_bulk_delete_knowledge_sources_bucket_hidden_blocked(django_user_model, 
     assert EmbeddingConfig.objects.filter(id=config.id).exists()
     usage = _preview_usage(deleter, config.id)
     assert usage["blocked"] is True
-    # Nothing about the hidden collection reaches the wire -- not its name, not a count.
+    # The hidden collection is named, and nothing else about it reaches the wire: no id.
     assert by_type(usage, "knowledge_sources") == {
         "resource_type": "knowledge_sources",
-        "visible_count": 0,
-        "visible_sample": [],
+        "visible_count": 1,
+        "visible_sample": [{"resource_type": "knowledge_sources", "id": None, "name": "Docs"}],
         "truncated": False,
     }
 

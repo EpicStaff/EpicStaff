@@ -105,7 +105,7 @@ def test_bulk_delete_another_orgs_config_is_not_found(
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("config_model,route,fk", PROVIDERS)
-def test_dry_run_does_not_disclose_an_agent_the_caller_cannot_see(
+def test_dry_run_names_an_agent_the_caller_cannot_see_and_nothing_else(
     django_user_model, org_a, config_model, route, fk
 ):
     client = custom_role_client(
@@ -129,8 +129,8 @@ def test_dry_run_does_not_disclose_an_agent_the_caller_cannot_see(
         "by_resource_type": [
             {
                 "resource_type": "agents",
-                "visible_count": 0,
-                "visible_sample": [],
+                "visible_count": 1,
+                "visible_sample": [{"resource_type": "agents", "id": None, "name": "secret agent"}],
                 "truncated": False,
             }
         ],

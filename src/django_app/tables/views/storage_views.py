@@ -25,6 +25,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ViewSet
 from src.shared.models import UserAction
+from tables.exceptions import NotInRecycleBinError
 from tables.models import GraphStorageFile, StorageFile
 from tables.models.graph_models import Graph
 from tables.serializers.recycle_bin_serializers import (
@@ -747,15 +748,16 @@ class StorageAPIView(OrgScopedResolverMixin, ViewSet):
     def recycle_bin(self, request):
         # Paged: loose deleted files can be thousands.
         paginator = RecycleBinPagination()
+        org_id = self.get_active_org_id()
         rows = StorageRecycleBinService.entry_rows(
-            self.get_active_org_id(),
+            org_id,
             search=request.query_params.get("search", "").strip(),
             ordering=request.query_params.get("ordering", "-deleted_at"),
             item_type=request.query_params.get("item_type", ""),
-        )
+        ).filter(pk__in=self._viewable_bin_entries(org_id).values("pk"))
         page = paginator.paginate_queryset(rows, request, view=self)
         entries = StorageRecycleBinService.to_entries(
-            self.get_active_org_id(), page, request=request
+            org_id, page, access=self._access, request=request
         )
         return paginator.get_paginated_response(
             StorageRecycleBinEntrySerializer(entries, many=True).data
@@ -764,12 +766,16 @@ class StorageAPIView(OrgScopedResolverMixin, ViewSet):
     @extend_schema(**STORAGE_RECYCLE_BIN_CONTENTS_SWAGGER)
     @action(detail=False, methods=["get"], url_path=r"recycle-bin/(?P<entry_id>\d+)/contents")
     def recycle_bin_contents(self, request, entry_id=None):
-        contents, total = StorageRecycleBinService.contents_of(
-            self.get_active_org_id(), int(entry_id)
+        contents = StorageRecycleBinService.contents_of(
+            self.get_active_org_id(), int(entry_id), access=self._access
         )
         return Response(
             RecycleBinContentsSerializer(
-                {"contents": contents, "hidden_contents": [], "contents_total": total}
+                {
+                    "contents": contents.named,
+                    "hidden_contents": contents.hidden,
+                    "contents_total": contents.total,
+                }
             ).data
         )
 
@@ -778,10 +784,15 @@ class StorageAPIView(OrgScopedResolverMixin, ViewSet):
     )
     @action(detail=False, methods=["post"], url_path="recycle-bin/restore")
     def restore(self, request):
-        """Restore the selected ids, or the whole bin with `all: true`. Failures are reported per item."""
-        result = StorageRecycleBinService(self.manager).restore_many(
-            self.get_active_org_id(), self._bulk_ids(request)
-        )
+        """Restore the selected ids, or the whole bin with `all: true`. Failures are reported per item.
+
+        An entry is restored only for a caller who could view it were it restored, and
+        who may create in the folder it comes back to: an id they cannot view is not in
+        the bin to them, and a missing Create refuses the whole request.
+        """
+        org_id = self.get_active_org_id()
+        entry_ids = self._restorable_entry_ids(org_id, self._bulk_ids(request))
+        result = StorageRecycleBinService(self.manager).restore_many(org_id, entry_ids)
         return Response(
             RecycleBinBulkRestoreResponseSerializer(
                 {
@@ -826,3 +837,27 @@ class StorageAPIView(OrgScopedResolverMixin, ViewSet):
         serializer = RecycleBinBulkRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         return None if serializer.validated_data["all"] else serializer.validated_data["ids"]
+
+    def _viewable_bin_entries(self, org_id: int):
+        """The org's top-level storage bin entries the caller could view were they restored."""
+        return self._access.viewable(StorageRecycleBinService.top_level(org_id))
+
+    def _restorable_entry_ids(self, org_id: int, entry_ids: list[int] | None) -> list[int]:
+        """The bin entries to restore: the ids asked for, or every viewable entry for None.
+
+        Raises:
+            NotInRecycleBinError: an id isn't an entry of the org's bin the caller can view.
+            EntityPermissionDeniedError: the caller may not create in a folder an entry
+                comes back to; nothing is restored.
+        """
+        viewable = self._viewable_bin_entries(org_id)
+        if entry_ids is not None:
+            viewable = viewable.filter(pk__in=entry_ids)
+        entries = list(
+            viewable.order_by("-soft_deleted_at", "path", "pk").values_list("pk", "parent_path")
+        )
+        if entry_ids is not None and len(entries) != len(set(entry_ids)):
+            raise NotInRecycleBinError()
+        for parent_path in sorted({parent_path or "" for _, parent_path in entries}):
+            self._access.require_create_in(parent_path)
+        return [entry_id for entry_id, _ in entries] if entry_ids is None else entry_ids

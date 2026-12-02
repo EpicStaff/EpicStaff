@@ -51,6 +51,7 @@ from tables.models.graph_models import KeyValueNode
 from tables.models.knowledge_models import GraphRag
 from tables.services.key_value_table_service import KeyValueTableService
 from tables.services.recycle_bin.bin_contents_service import CONTENTS_LIMIT, BinContentsService
+from tables.services.recycle_bin.bin_service import RecycleBinService
 from tables.services.recycle_bin.presentation import (
     FLOW_BIN_NODE_TYPES,
     BinDetail,
@@ -699,7 +700,7 @@ def test_extra_details_show_without_detail_fields(acme):
     )
 
     resource = bin_resources()["flow"]
-    rows = BinContentsService.entry_rows(resource, presentation, acme.id)
+    rows = BinContentsService.entry_rows(resource, presentation, RecycleBinService.binned(resource, acme.id))
     entries = BinContentsService.to_entries(
         resource, presentation, acme.id, rows, viewer=EffectivePermissions(is_superadmin=True, role=None)
     )

@@ -124,7 +124,8 @@ class EntityPermissionKind(ABC):
         """Return the rows whose own rules the escalation ceiling compares, of every organization.
 
         The rows in the recycle bin are among them: a rule stays with its item there
-        and applies again once the item is restored.
+        and applies again once the item is restored. For files and folders that includes
+        what a binned folder's rule reaches inside it.
         """
         return self.model._base_manager.all()
 
@@ -143,7 +144,9 @@ class EntityPermissionKind(ABC):
         """
 
     @abstractmethod
-    def with_actions(self, queryset: QuerySet, *, role: Role, default_mask: int) -> QuerySet:
+    def with_actions(
+        self, queryset: QuerySet, *, role: Role, default_mask: int, include_binned: bool = False
+    ) -> QuerySet:
         """Annotate each row with `entity_permissions_mask`, the role's actions on it.
 
         Args:
@@ -151,6 +154,9 @@ class EntityPermissionKind(ABC):
             role: The role whose own rules apply.
             default_mask: The role's default actions for `resource_type`, used for a
                 row no rule decides.
+            include_binned: Answer a row in the recycle bin as if nothing were in the
+                bin: the rules of binned items count for the binned rows they reach.
+                Rows outside the bin are answered alike either way.
         """
 
 
@@ -163,9 +169,12 @@ class FlatEntityPermissionKind(EntityPermissionKind):
         holdable = self._holdable(default_mask)
         return lambda item: rules.get(item, default_mask) & holdable
 
-    def with_actions(self, queryset: QuerySet, *, role: Role, default_mask: int) -> QuerySet:
+    def with_actions(
+        self, queryset: QuerySet, *, role: Role, default_mask: int, include_binned: bool = False
+    ) -> QuerySet:
         # An own rule replaces the default even when it holds no actions (0). A role has
-        # at most one rule per item (unique constraint), so the subquery is scalar.
+        # at most one rule per item (unique constraint), so the subquery is scalar. The
+        # rule is the item's own, so a binned row is answered by it either way.
         own_rule_mask = self.rule_model.objects.filter(
             role=role, **{self.link_field: OuterRef("pk")}
         ).values("permissions")
@@ -209,28 +218,26 @@ class StorageEntityPermissionKind(EntityPermissionKind):
     def _actions_a_rule_may_hold(self) -> Permission:
         return self._rule_actions(on_folder=True)
 
-    def _rule_point_rows(self) -> QuerySet:
-        # TODO: count the rules of files and folders in the recycle bin too. A binned
-        # folder's rule reaches what is restored with it, and a new item may have taken
-        # its path, so that needs a second folder tree, "everything restored", next to
-        # the stored one. Until then only stored items are compared.
-        return self.model._default_manager.all()
-
     def _actions_by_rules(
         self, rules: Mapping[Model, int], *, default_mask: int
     ) -> Callable[[Model], int]:
+        # A binned folder's rule reaches what is restored with it; a stored item never
+        # takes it, though a new one may have its path (see `_RoleFileRules`).
         file_rules = _RoleFileRules(
             self,
             None,
             rule_rows=[
-                (item.org_id, item.path, item.item_type, mask) for item, mask in rules.items()
+                (item.org_id, item.path, item.item_type, item.active, mask)
+                for item, mask in rules.items()
             ],
         )
         return lambda item: file_rules.mask_for_path(
-            item.org_id, item.path, default_mask=default_mask
+            item.org_id, item.path, default_mask=default_mask, binned=not item.active
         )
 
-    def with_actions(self, queryset: QuerySet, *, role: Role, default_mask: int) -> QuerySet:
+    def with_actions(
+        self, queryset: QuerySet, *, role: Role, default_mask: int, include_binned: bool = False
+    ) -> QuerySet:
         # What a rule gives depends on the item: a folder rule may hold Create, a file
         # never takes it. So the flat formula does not apply and `_RoleFileRules` decides.
         # NOTE: the role's rules are read here on every call, one small query before the
@@ -238,7 +245,7 @@ class StorageEntityPermissionKind(EntityPermissionKind):
         # read for its path methods. Follow-up: let a kind hand out the rules of a role as
         # an object the resolver keeps for the request; that needs a new public method
         # on the kind, whose name is waiting for approval.
-        rules = _RoleFileRules(self, role)
+        rules = _RoleFileRules(self, role, include_binned=include_binned)
         return queryset.annotate(
             **{_MASK_ANNOTATION: rules.mask_expression(default_mask=default_mask)}
         )

@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:
+    from django.db.models import QuerySet
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,10 +81,13 @@ class BinPurgeGrant:
 
     The view grants it from the request (see StorageBinPurgeAccess); a write without one
     fails with 413 and purges nothing. `actor` names who caused the purge in its log: the
-    user, and the API key if one was used.
+    user, and the API key if one was used. `purgeable` narrows the org's top-level bin
+    entries (a StorageFile queryset) to the ones the write may purge: an entry outside it
+    is neither purged nor counted as room.
     """
 
     actor: str
+    purgeable: Callable[[QuerySet], QuerySet]
 
 
 @dataclass(frozen=True, slots=True)

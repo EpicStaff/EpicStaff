@@ -196,8 +196,13 @@ class StorageAccess:
         return appearance
 
     def viewable(self, rows: QuerySet) -> QuerySet:
-        """Narrow `rows` of `StorageFile` to the ones the caller can view, inside the database."""
-        return self._resolver.accessible(self._kind, Permission.READ, rows)
+        """Narrow `rows` of `StorageFile` to the ones the caller can view, inside the database.
+
+        A row in the recycle bin is judged as if nothing were in the bin: by its own
+        rule, else the nearest folder rule above it (a binned folder's too), else the
+        Default Actions. A stored row is judged as everywhere else.
+        """
+        return self._resolver.accessible(self._kind, Permission.READ, rows, include_binned=True)
 
     def _appearance_of(self, path: str) -> _Appearance:
         mask = self._resolver.file_mask_for_path(path)

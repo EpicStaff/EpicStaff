@@ -141,8 +141,9 @@ class _RulePoints:
     never the number of items.
 
     Only what the organization can reach is read. An item in the recycle bin is
-    among it where the kind compares such items (`_rule_point_rows`): its rules apply
-    again once it is restored, so they are held to the ceiling now. Each point carries
+    among it (`_rule_point_rows`): its rules apply again once it is restored, so they
+    are held to the ceiling now; a binned folder's rule reaches what was binned under
+    it, never a stored item that took its path. Each point carries
     the stored rule of the role and of the actor's role. A built-in role, a superadmin
     and a principal without a role cannot have rules: no rule table is read for them.
     """

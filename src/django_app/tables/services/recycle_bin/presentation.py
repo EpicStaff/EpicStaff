@@ -12,6 +12,7 @@ from functools import cache
 
 from django.db.models import F, Model
 from rbac.access.effective import EffectivePermissions
+from rbac.access.entity_permissions.registry import PER_ENTITY_RESOURCE_TYPES
 from rbac.models.enums import Permission, ResourceType
 from tables.models.graph_models import (
     AgentNode,
@@ -35,16 +36,24 @@ NO_ACCESS = "No access"
 
 
 def may_read(viewer: EffectivePermissions, resource_type: ResourceType) -> bool:
-    """Whether the bin may name an item of `resource_type` to `viewer`: READ on that type."""
-    return viewer.can(resource_type.value, Permission.READ)
+    """Whether the bin may name an item of `resource_type` to `viewer`.
+
+    An item of a type that takes per-item rules (a flow, an agent, a tool, a knowledge
+    source, a secret, a file) is always named: the name of a related item is shown to
+    whoever sees the item holding it, and nothing else about it is. An item of any
+    other type is named only with READ on that type.
+    """
+    return resource_type.value in PER_ENTITY_RESOURCE_TYPES or viewer.can(
+        resource_type.value, Permission.READ
+    )
 
 
 @dataclass(frozen=True)
 class ContentSource:
     """Rows of `model` that belong to a bin entry through `parent_field`, named by `name_field`.
 
-    `resource_type` is the RBAC resource the rows are: a user without READ on it gets
-    only how many there are (the entry's `hidden_contents`), never their names.
+    `resource_type` is the RBAC resource the rows are: a user the bin may not name
+    them to (`may_read`) gets only how many there are (the entry's `hidden_contents`).
     """
 
     model: type[Model]
@@ -74,6 +83,7 @@ class DetailContext:
     viewer: EffectivePermissions
 
     def can_read(self, resource_type: ResourceType) -> bool:
+        """Whether a line may name an item of `resource_type`; see `may_read`."""
         return may_read(self.viewer, resource_type)
 
 
@@ -84,7 +94,7 @@ class DetailField:
     `to_text` turns a stored value into its text first, for a field that isn't plain text;
     `label_for` names the line from that stored value, when one label doesn't fit every row.
     `names` is the RBAC resource of the item the line names (a surface's owner agent): a
-    user without READ on it gets NO_ACCESS instead of the name.
+    user the bin may not name it to (`may_read`) gets NO_ACCESS instead of the name.
     """
 
     label: str

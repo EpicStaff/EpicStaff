@@ -2,8 +2,9 @@
 agent's own surfaces, a surface's tools and sources, a collection's documents.
 
 The machinery only: what each resource shows is its BinPresentation, in presentation.py.
-Contents and detail lines name an item only to a user who may read its resource type;
-the rest are counted (`hidden_contents`) or say NO_ACCESS.
+Contents and detail lines name an item when `presentation.may_read` allows it: always
+for a type that takes per-item rules, else with READ on the type; the rest are counted
+(`hidden_contents`) or say NO_ACCESS.
 """
 
 import operator
@@ -95,19 +96,20 @@ class BinContentsService:
         cls,
         resource: BinResource,
         presentation: BinPresentation,
-        org_id: int,
+        binned: QuerySet,
         *,
         search: str = "",
         ordering: str = DEFAULT_ENTRY_ORDERING,
         contents: str = "",
     ) -> QuerySet:
-        """The org's bin rows for `resource`, filtered and sorted; pass a page of it to to_entries.
+        """The rows of `binned` filtered and sorted; pass a page of it to to_entries.
 
-        `contents` is "some" or "none" to keep only the rows whose restore brings back
-        something, or nothing (the count to_entries sends as `contents_total`); anything
-        else keeps every row. `search` and `ordering` are RecycleBinService.entry_rows'.
+        `binned` is RecycleBinService.binned() for `resource`, or the part of it the
+        caller may see. `contents` is "some" or "none" to keep only the rows whose
+        restore brings back something, or nothing (the count to_entries sends as
+        `contents_total`); anything else keeps every row. `search` and `ordering` are
+        RecycleBinService.entry_rows'.
         """
-        binned = RecycleBinService.binned(resource, org_id)
         if contents in CONTENTS_FILTERS:
             binned = binned.annotate(
                 contents_count=cls._contents_count(presentation.content_sources)

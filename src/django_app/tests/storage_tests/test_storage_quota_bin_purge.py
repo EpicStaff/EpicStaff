@@ -1,6 +1,7 @@
 """A write that doesn't fit the org's storage quota purges the org's oldest storage
 recycle bin entries first, just enough of them, and reports them -- but only for a
-caller the view grants it to: a user session holding FILES:DELETE in the org.
+caller the view grants it to: a user session holding FILES:DELETE in the org, and then
+only the entries that user may view and delete.
 
 Real InMemoryStorageBackend, real StorageManager, recycle bin service, quota module, DB.
 """
@@ -33,12 +34,14 @@ from tables.services.storage_service.upload import archive_upload
 from tables.services.storage_service.upload.file_upload import _undo_file_row, _write_file_row
 from tables.validators.file_upload_validator import FileValidator
 from tables.views import storage_views
+from tests.entity_permission_fixtures import give_rule
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend, seed_file, zip_bytes
 
 pytestmark = pytest.mark.django_db
 
-GRANT = BinPurgeGrant(actor="user 7")
+# A grant that may purge every entry, as one from a role that holds Delete on all files.
+GRANT = BinPurgeGrant(actor="user 7", purgeable=lambda entries: entries)
 
 
 @pytest.fixture
@@ -278,7 +281,7 @@ class TestMakeRoom:
         quota(17)
 
         with django_capture_on_commit_callbacks(execute=True):
-            _record(org, recycle_bin, "upload.bin", 17, bin_purge=BinPurgeGrant("user 7 via API key 3"))
+            _record(org, recycle_bin, "upload.bin", 17, bin_purge=BinPurgeGrant("user 7 via API key 3", GRANT.purgeable))
 
         purge_lines = [line for line in log_lines if "reason: storage quota" in line]
         assert len(purge_lines) == 2
@@ -313,8 +316,8 @@ class TestConcurrentPurges:
         _bin_file(manager, org, "second.txt", 10, days_ago=2)
         pick = StorageRecycleBinService._oldest_entries_freeing
 
-        def _pick_then_lose_the_first(org_id, needed_bytes, skipped):
-            chosen = pick(org_id, needed_bytes, skipped)
+        def _pick_then_lose_the_first(org_id, needed_bytes, skipped, purgeable):
+            chosen = pick(org_id, needed_bytes, skipped, purgeable)
             # A user or retention purge takes first.txt between the pick and the lock.
             StorageFile.all_objects.filter(org_id=org_id, path="first.txt").delete()
             return chosen
@@ -339,10 +342,10 @@ class TestConcurrentPurges:
         quota(30)
         pick = StorageRecycleBinService._oldest_entries_freeing
 
-        def _pick_too_few(org_id, needed_bytes, skipped):
+        def _pick_too_few(org_id, needed_bytes, skipped, purgeable):
             # Stands in for an agent write landing after the shortfall was measured: what
             # the pick frees no longer covers this write.
-            return pick(org_id, needed_bytes, skipped)[:1]
+            return pick(org_id, needed_bytes, skipped, purgeable)[:1]
 
         monkeypatch.setattr(
             StorageRecycleBinService, "_oldest_entries_freeing", staticmethod(_pick_too_few)
@@ -588,16 +591,23 @@ class TestCopyApi:
         assert response.status_code == 413, response.content
         assert _binned_paths(acme) == {"old.txt"}
 
-    def test_a_caller_without_files_read_gets_the_sizes_but_no_names(
+    def test_an_entry_the_caller_cannot_view_is_never_purged_for_their_write(
         self, client_in_acme, user_with_files_bits, acme
     ):
-        writer = user_with_files_bits(Permission.UPDATE | Permission.DELETE)
+        """The role holds every action on files by default; its own rule hides the binned
+        old.txt. Purging it would act on, and name, an item the caller cannot see."""
+        writer = user_with_files_bits(
+            Permission.READ | Permission.CREATE | Permission.UPDATE | Permission.DELETE | Permission.EXPORT
+        )
+        role = OrganizationUser.objects.get(user=writer, org=acme).role
+        give_rule(role, StorageFile.deleted_objects.get(org=acme, path="old.txt"), 0)
 
         response = _copy(client_in_acme(writer))
 
-        assert response.status_code == 200, response.content
-        assert response.json()["recycle_bin_purged"] == [{"name": None, "size": 10}]
-        assert _binned_paths(acme) == set()
+        assert response.status_code == 413, response.content
+        assert response.json()["code"] == "storage_quota_exceeded"
+        assert _binned_paths(acme) == {"old.txt"}
+        assert _live_paths(acme) == {"a.txt"}
 
     def test_the_purge_log_names_the_user_who_caused_it(
         self, client_in_acme, admin_acme, django_capture_on_commit_callbacks, log_lines

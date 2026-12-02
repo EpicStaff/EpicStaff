@@ -60,9 +60,14 @@ def _dry_run_example(bucket_types: tuple[ResourceType, ...]) -> OpenApiExample:
         "usage": {"1": {"blocked": False, "by_resource_type": buckets}},
     }
     if bucket_types:
-        # A caller who cannot see the reference learns only that id 2 is blocked.
+        # A caller who cannot view the referencing item learns its name only.
+        hidden_ref = {"resource_type": bucket_types[0].value, "id": None, "name": "Payroll"}
+        blocked_buckets = [
+            {**buckets[0], "visible_count": 1, "visible_sample": [hidden_ref]},
+            *buckets[1:],
+        ]
         value["skipped"] = [{"id": 2, "reason": "in_use_restricted"}]
-        value["usage"]["2"] = {"blocked": True, "by_resource_type": buckets}
+        value["usage"]["2"] = {"blocked": True, "by_resource_type": blocked_buckets}
     return OpenApiExample(
         "Dry run with a blocked id" if bucket_types else "Dry run with an unknown id",
         value=value,
@@ -107,8 +112,10 @@ def _bulk_delete_post_schema(
             "failing the request. An id is **not found** when it does not "
             "exist, belongs to another org, or is not deletable — the three are "
             "indistinguishable by design. An id is **skipped** with "
-            "`in_use_restricted` when something the caller cannot see "
-            "references it; usage the caller *can* see does not block. "
+            "`in_use_restricted` when something the caller cannot view "
+            "references it; usage the caller *can* view does not block. Every "
+            "referencing item is named in the usage sample; one the caller cannot "
+            "view has a null `id`. "
             "A real delete responds 200 when every id went as requested and 207 "
             "when any id was not found or skipped; a dry run always responds 200. "
             "`usage` is populated only on a dry run; "

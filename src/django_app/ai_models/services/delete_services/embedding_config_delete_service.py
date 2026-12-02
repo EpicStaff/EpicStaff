@@ -30,7 +30,9 @@ class EmbeddingConfigDeleteService(BaseDeleteService):
 
     def collect_usage(self, ids: list[int]) -> dict[int, UsageReport]:
         """Collections referencing each config."""
-        collections = BucketCollector.for_resource(ResourceType.KNOWLEDGE_SOURCES, self.effective)
+        collections = BucketCollector.for_resource(
+            ResourceType.KNOWLEDGE_SOURCES, self._entity_permissions
+        )
 
         if ids:
             for rag_model in self.rag_models:

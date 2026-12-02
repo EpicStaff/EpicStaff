@@ -1086,19 +1086,29 @@ def test_assigning_a_role_compares_files_along_the_folder_tree(ceiling, acme):
 
 
 @pytest.mark.django_db
-def test_rule_on_a_folder_in_the_recycle_bin_is_not_counted_yet(editor, acme):
-    """Pins what is still open for files: a rule on a binned folder plays no part, although
-    restoring the folder brings the rule back."""
-    (finance,) = store(acme, "finance/")
+def test_rule_on_a_folder_in_the_recycle_bin_is_counted_and_never_named(editor, ceiling, acme):
+    """Restored, the folder "finance" brings the saver's rule back: inside it the saver only
+    views, so widening the default to edit, or handing out a role that edits there, is refused.
+    A new stored "finance" folder takes the path but not the binned folder's rule."""
+    (finance,) = store(acme, "finance/", "finance/report.csv")[:1]
     saver = custom_role(
         acme, "Role manager", {"files": READ | UPDATE}, rules=[(FILE, finance, READ)]
     )
     support = custom_role(acme, "Support", {"files": READ})
     StorageFileSync.on_soft_delete(acme.id, "finance/", user=None)
+    store(acme, "finance/")
+    edits_files = custom_role(acme, "Editor", {"files": READ | UPDATE})
 
-    editor.apply(role=support, changes=access({"files": READ | UPDATE}), actor=acting_with(saver))
+    with pytest.raises(PermissionEscalationError) as raised:
+        editor.apply(
+            role=support, changes=access({"files": READ | UPDATE}), actor=acting_with(saver)
+        )
+    with pytest.raises(PermissionEscalationError):
+        ceiling.assert_role_within(actor=acting_with(saver), org_id=acme.id, role=edits_files)
 
-    assert default_actions_of(support) == {"files": READ | UPDATE}
+    assert refused_items(raised) == ([], 1)
+    assert "finance" not in str(raised.value.detail)
+    assert default_actions_of(support) == {"files": READ}
 
 
 # ---- cost ----

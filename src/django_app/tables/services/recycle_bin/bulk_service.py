@@ -2,6 +2,7 @@
 
 import time
 
+from django.db.models import QuerySet
 from rest_framework.exceptions import APIException
 from tables.exceptions import NotInRecycleBinError
 from tables.services.recycle_bin.bin_service import RecycleBinService
@@ -26,20 +27,24 @@ class RecycleBinBulkService:
 
     @classmethod
     def restore_many(
-        cls, resource: BinResource, org_id: int, ids: list[int] | None, user
+        cls, resource: BinResource, org_id: int, ids: list[int] | None, user, *, binned: QuerySet
     ) -> BulkRestoreResult:
-        """Restore `ids` in order, or every item of the org's bin when `ids` is None.
+        """Restore `ids` in order, or every item of `binned` when `ids` is None.
 
         An item `user` may not restore (it brings trigger nodes back without flows:USE,
         or code declaring secrets without secrets:USE) is reported as failed with that
         refusal; the others are still restored.
 
+        Args:
+            binned: The org's bin entries `user` may restore: RecycleBinService.binned()
+                for `resource`, narrowed to the items the user could View.
+
         Raises:
-            NotInRecycleBinError: an id isn't in this org's bin; nothing is restored.
+            NotInRecycleBinError: an id isn't in `binned`; nothing is restored.
         """
         mark_request_handled()
         result = BulkRestoreResult()
-        for root in cls._roots(resource, org_id, ids):
+        for root in cls._roots(binned, ids):
             try:
                 trigger_node_access.assert_user_may_restore(user, org_id, root)
                 secret_code_access.assert_user_may_restore(user, org_id, root)
@@ -68,7 +73,7 @@ class RecycleBinBulkService:
         """
         mark_request_handled()
         result = BulkPurgeResult()
-        for root in cls._roots(resource, org_id, ids):
+        for root in cls._roots(RecycleBinService.binned(resource, org_id), ids):
             pk = root.pk
             try:
                 PurgeService.purge(root, actor=actor)
@@ -80,9 +85,8 @@ class RecycleBinBulkService:
         return result
 
     @staticmethod
-    def _roots(resource: BinResource, org_id: int, ids: list[int] | None):
+    def _roots(binned: QuerySet, ids: list[int] | None):
         """The binned rows to act on, re-read one by one: an earlier item may have taken a later one along."""
-        binned = RecycleBinService.binned(resource, org_id)
         if ids is None:
             target_ids = list(
                 binned.order_by("-soft_deleted_at", "-pk").values_list("pk", flat=True)
