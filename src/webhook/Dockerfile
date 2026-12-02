@@ -18,7 +18,7 @@ WORKDIR /app/src/webhook
 # that dependency out of the final image. As a consequence, uv itself is never
 # discarded and remains in the final image. The multi-stage services don't
 # have this property, since their builder stage (and uv with it) is discarded.
-RUN pip install --no-cache-dir uv==0.11.21
+RUN pip install --no-cache-dir uv==0.13.8
 
 ENV UV_NO_BUILD=1 \
     UV_NO_BINARY_PACKAGE=foundation \
