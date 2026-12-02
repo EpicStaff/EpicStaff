@@ -12,8 +12,8 @@ launched with broken or unscoped access.
 
 import json
 
+from common.failure_codes import SandboxFailureCode
 from loguru import logger
-from src.shared.sandbox_errors import SANDBOX_SERVER_ERROR_MESSAGE
 
 from worker.application.context import ExecutionContext
 
@@ -35,7 +35,7 @@ class ConfigureStorageStep:
                 "Job {} asks for storage without storage_org_prefix; refusing to execute it.",
                 job.execution_id,
             )
-            context.fail("storage_scope_missing", SANDBOX_SERVER_ERROR_MESSAGE)
+            context.fail(SandboxFailureCode.STORAGE_SCOPE_MISSING)
             return
 
         credentials = job.storage_credentials
@@ -44,7 +44,7 @@ class ConfigureStorageStep:
                 "Job {} asks for storage without storage_credentials; refusing to execute it.",
                 job.execution_id,
             )
-            context.fail("storage_scope_missing", SANDBOX_SERVER_ERROR_MESSAGE)
+            context.fail(SandboxFailureCode.STORAGE_SCOPE_MISSING)
             return
 
         context.storage_mutations_path = context.exec_dir / "storage_mutations.json"

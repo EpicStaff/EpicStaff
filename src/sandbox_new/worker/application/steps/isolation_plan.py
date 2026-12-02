@@ -8,9 +8,10 @@ fails the context so the pipeline stops before anything is launched -- the error
 returned, never raised.
 """
 
+from common.failure_codes import SandboxFailureCode
 from loguru import logger
 
-from worker.application.context import UNSAFE_TO_RUN_MESSAGE, ExecutionContext
+from worker.application.context import ExecutionContext
 from worker.application.ports.isolation_probe import AbstractIsolationProbe
 from worker.domain.enums import (
     FilesystemIsolationPolicy,
@@ -57,7 +58,7 @@ class BuildIsolationPlan:
                 "{}. Set SANDBOX_REQUIRE_ISOLATION=false to run without it.",
                 execution_id,
             )
-            context.fail("isolation_unavailable", UNSAFE_TO_RUN_MESSAGE)
+            context.fail(SandboxFailureCode.ISOLATION_UNAVAILABLE)
             return
         if filesystem is FilesystemIsolationPolicy.UNCONFINED:
             logger.warning(
@@ -75,7 +76,7 @@ class BuildIsolationPlan:
                 abi,
                 execution_id,
             )
-            context.fail("isolation_unavailable", UNSAFE_TO_RUN_MESSAGE)
+            context.fail(SandboxFailureCode.ISOLATION_UNAVAILABLE)
             return
         if signal is SignalIsolationPolicy.UNISOLATED:
             logger.warning(
@@ -98,7 +99,7 @@ class BuildIsolationPlan:
                 abi,
                 execution_id,
             )
-            context.fail("isolation_unavailable", UNSAFE_TO_RUN_MESSAGE)
+            context.fail(SandboxFailureCode.ISOLATION_UNAVAILABLE)
             return
 
         jail = None

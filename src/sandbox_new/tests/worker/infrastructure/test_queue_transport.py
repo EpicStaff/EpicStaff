@@ -8,7 +8,6 @@ back into an ``ExecutionResultMessage``.
 import asyncio
 
 import pytest
-from foundation.schemas import ErrorDetailSchema
 
 from common.contracts import (
     ExecutionJobMessage,
@@ -16,6 +15,7 @@ from common.contracts import (
     StorageCredentialsMessage,
 )
 from worker.application.ports import UndecodableJobError
+from common.failure_codes import SandboxFailureCode
 from worker.domain.models import ExecutionResult, StorageMutations
 from worker.infrastructure.transport.queue_job_source import QueueJobSource
 from worker.infrastructure.transport.queue_result_sink import QueueResultSink
@@ -101,19 +101,17 @@ async def test_a_result_without_mutations_encodes_onto_the_wire():
     assert message.returncode == 0
     assert message.session_id == 7
     assert message.mutations is None
-    assert message.not_run_reason is None
-    assert message.error is None
+    assert message.failure_code is None
 
 
-async def test_a_worker_error_is_carried_onto_the_wire():
+async def test_a_worker_failure_is_carried_onto_the_wire_as_its_code():
     queue: asyncio.Queue[ExecutionResultMessage] = asyncio.Queue()
-    error = ErrorDetailSchema(code="overloaded", detail="The server was too busy.")
 
-    await QueueResultSink(queue).send(ExecutionResult(execution_id="exec-1", returncode=1, error=error))
-
-    assert queue.get_nowait().error == ErrorDetailSchema(
-        code="overloaded", detail="The server was too busy."
+    await QueueResultSink(queue).send(
+        ExecutionResult(execution_id="exec-1", returncode=1, failure=SandboxFailureCode.OVERLOADED)
     )
+
+    assert queue.get_nowait().failure_code == "overloaded"
 
 
 async def test_mutations_are_carried_onto_the_wire():

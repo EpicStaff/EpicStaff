@@ -6,16 +6,15 @@ services, and either records the plan or fails the context. A refusal must leave
 """
 
 import pytest
-from foundation.schemas import ErrorDetailSchema
 from loguru import logger
 
 from worker.application.steps import BuildIsolationPlan
 from worker.domain.enums import NetworkPolicy
+from common.failure_codes import SandboxFailureCode
 from tests.builders import make_context, make_worker_job
 from tests.fakes import FakeIsolationProbe
 
 STORAGE_PORT = 9000
-UNSAFE = "This server can't run code safely right now, so the code wasn't run."
 
 
 def build_step(abi: int, **flags) -> BuildIsolationPlan:
@@ -71,9 +70,7 @@ async def test_a_kernel_without_landlock_refuses_when_isolation_is_required(cont
     assert context.isolation is None
     assert context.completed is True
     assert context.returncode == 1
-    assert context.error == ErrorDetailSchema(
-        code="isolation_unavailable", detail=UNSAFE
-    )
+    assert context.failure is SandboxFailureCode.ISOLATION_UNAVAILABLE
     assert context.stderr == ""
     assert "SANDBOX_REQUIRE_ISOLATION" in "".join(logged)
 
@@ -92,9 +89,7 @@ async def test_required_signal_isolation_on_an_old_kernel_refuses(context, logge
 
     assert context.isolation is None
     assert context.completed is True
-    assert context.error == ErrorDetailSchema(
-        code="isolation_unavailable", detail=UNSAFE
-    )
+    assert context.failure is SandboxFailureCode.ISOLATION_UNAVAILABLE
     assert context.stderr == ""
     assert "SANDBOX_REQUIRE_SIGNAL_ISOLATION=false" in "".join(logged)
 
@@ -106,9 +101,7 @@ async def test_storage_on_a_kernel_too_old_for_the_port_carve_out_refuses(contex
 
     assert context.isolation is None
     assert context.completed is True
-    assert context.error == ErrorDetailSchema(
-        code="isolation_unavailable", detail=UNSAFE
-    )
+    assert context.failure is SandboxFailureCode.ISOLATION_UNAVAILABLE
     assert context.stderr == ""
     assert "SANDBOX_BLOCK_NETWORK=false" in "".join(logged)
 

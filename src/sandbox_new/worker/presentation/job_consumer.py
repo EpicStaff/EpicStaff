@@ -15,17 +15,15 @@ import asyncio
 import time
 from collections.abc import Callable
 
+from common.failure_codes import SandboxFailureCode
 from loguru import logger
 from src.shared.bench_log import BENCH_LEVEL
-from src.shared.sandbox_errors import SANDBOX_SERVER_ERROR_MESSAGE
 
 from worker.application.orchestrator import ExecutionOrchestrator
 from worker.application.ports import AbstractAdmissionGate, AbstractJobSource, UndecodableJobError
 from worker.domain.models import Job
 
 __all__ = ["JobConsumer"]
-
-_EXPIRED_MESSAGE = "The server was too busy to run the code in time."
 
 
 class JobConsumer:
@@ -94,7 +92,7 @@ class JobConsumer:
                 logger.error("Job {} could not be decoded; failing it", error.execution_id)
                 await self._orchestrator.fail(
                     error.execution_id,
-                    SANDBOX_SERVER_ERROR_MESSAGE,
+                    SandboxFailureCode.SERVER_ERROR,
                     session_id=error.session_id,
                     reply_to_crew_channel=error.reply_to_crew_channel,
                 )
@@ -123,7 +121,7 @@ class JobConsumer:
             try:
                 await self._orchestrator.fail(
                     job.execution_id,
-                    SANDBOX_SERVER_ERROR_MESSAGE,
+                    SandboxFailureCode.SERVER_ERROR,
                     session_id=job.session_id,
                     reply_to_crew_channel=job.reply_to_crew_channel,
                 )
@@ -158,8 +156,7 @@ class JobConsumer:
         )
         await self._orchestrator.fail(
             job.execution_id,
-            _EXPIRED_MESSAGE,
+            SandboxFailureCode.OVERLOADED,
             session_id=job.session_id,
             reply_to_crew_channel=job.reply_to_crew_channel,
-            not_run_reason="overloaded",
         )

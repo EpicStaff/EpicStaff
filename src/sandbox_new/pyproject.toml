@@ -96,7 +96,7 @@ source_modules = ["common"]
 forbidden_modules = ["manager", "worker"]
 unmatched_ignore_imports_alerting = "none"
 
-# They share only the message contracts in common.contracts.
+# They share only what lives in common (wire contracts, failure codes, runner, settings).
 [[tool.importlinter.contracts]]
 name = "manager and worker do not import each other"
 type = "independence"

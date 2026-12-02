@@ -5,14 +5,14 @@ async ``__call__`` or a plain async function. Steps mutate the shared
 ``ExecutionContext`` instead of returning values. Running stops at the first step
 that marks the context complete (a refusal or the final capture) and a raised
 exception is caught and turned into a failure outcome, honoring the rule that the
-worker returns errors rather than crashing on them. The exception is logged; the user
-gets a fixed text, never the exception's own.
+worker returns errors rather than crashing on them. The exception is logged; the run
+is failed as a server error, which never carries the exception's text.
 """
 
 from typing import Protocol, runtime_checkable
 
+from common.failure_codes import SandboxFailureCode
 from loguru import logger
-from src.shared.sandbox_errors import SANDBOX_SERVER_ERROR_MESSAGE
 
 from worker.application.context import ExecutionContext
 
@@ -40,14 +40,14 @@ class Pipeline:
                 logger.opt(exception=error).error(
                     "Step {} of execution {} failed", _step_name(step), context.job.execution_id
                 )
-                context.fail("server_error", SANDBOX_SERVER_ERROR_MESSAGE)
+                context.fail(SandboxFailureCode.SERVER_ERROR)
                 break
             if context.completed:
                 break
 
         if not context.completed:
             logger.error("Execution pipeline produced no result for {}", context.job.execution_id)
-            context.fail("server_error", SANDBOX_SERVER_ERROR_MESSAGE)
+            context.fail(SandboxFailureCode.SERVER_ERROR)
 
         return context
 

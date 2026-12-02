@@ -12,7 +12,7 @@ from common.contracts import (
     ExecutionResultMessage,
     StorageCredentialsMessage,
 )
-from foundation.schemas import ErrorDetailSchema
+from common.failure_codes import SandboxFailureCode
 
 from manager.domain.models import StorageCredentials
 from manager.infrastructure.transport.queue_job_dispatcher import QueueJobDispatcher
@@ -84,21 +84,19 @@ async def test_the_failure_sink_produces_a_failed_result_message():
 
     await QueueJobFailureSink(queue).fail(
         "exec-9",
-        "the venv failed to build",
+        SandboxFailureCode.VENV_FAILED,
         session_id=11,
-        not_run_reason="venv_failed",
         reply_to_crew_channel=False,
     )
 
     message = queue.get_nowait()
     assert message.execution_id == "exec-9"
-    assert message.error == ErrorDetailSchema(code="venv_failed", detail="the venv failed to build")
+    assert message.failure_code == "venv_failed"
     assert message.stderr == ""
     assert message.returncode == 1
     assert message.result is None
     assert message.ran is False
     assert message.session_id == 11
-    assert message.not_run_reason == "venv_failed"
 
 
 async def test_exec_queued_reports_the_queue_depth_the_job_joined_at(checkpoints):
@@ -127,9 +125,8 @@ async def test_a_job_that_never_ran_keeps_the_crew_reply_flag_on_its_failed_resu
 
     await QueueJobFailureSink(queue).fail(
         "exec-9",
-        "the venv failed to build",
+        SandboxFailureCode.VENV_FAILED,
         session_id=11,
-        not_run_reason="venv_failed",
         reply_to_crew_channel=True,
     )
 

@@ -16,9 +16,9 @@ def test_an_unknown_venv_is_a_client_error(client):
     assert response.status_code == status_codes.HTTP_404_NOT_FOUND
     body = response.json()
     assert body["type"] == "client_error"
-    assert [error["code"] for error in body["errors"]] == ["not_found"]
+    assert [error["code"] for error in body["errors"]] == ["venv_not_found"]
     assert body["errors"][0]["attr"] is None
-    assert "404" in body["errors"][0]["detail"]
+    assert "404" not in body["errors"][0]["detail"]
 
 
 def test_a_bad_field_in_the_body_names_that_field(client):

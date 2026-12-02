@@ -11,12 +11,26 @@ to the given plan; only code that runs after that point -- the untrusted job
 code -- is confined.
 
 Invoked by file path, not as a module: the launch step spawns
-`python <this file> <plan-json> <venv-python> <code-path>`, which puts this
-file's directory first on ``sys.path`` so its ``landlock``/``seccomp`` siblings
+`python <this file> <status-fd> <plan-json> <venv-python> <code-path>`, which puts
+this file's directory first on ``sys.path`` so its ``landlock``/``seccomp`` siblings
 import without the package being reachable. That keeps the sandbox source off the
 child's import path entirely.
 
-argv: [launcher.py, <plan-json>, <venv-python>, <code-path>]
+argv: [launcher.py, <status-fd>, <plan-json>, <venv-python>, <code-path>]
+
+<status-fd> is the write end of a pipe only the launch step reads. Anything that stops
+the launcher before the job's code runs -- a restriction that cannot be applied, a
+plan it cannot read, an ``execv`` that fails -- is reported there as the stage it
+failed in and the name of the error, and nothing else; the launcher then exits without
+running the job's code. The descriptor is close-on-exec, so the kernel closes it the
+moment the job's code takes over: its exit code, its stderr and the files in its
+workspace are all its own to write, but a refusal of its own run is not something it
+can fake. That rests on the job's code also being unable to reach the launch step's
+read end: it runs as another user than the worker, and with Landlock inside a jail. A
+worker without privilege drop whose kernel lacks Landlock (seccomp alone, or local
+development) cannot rule out the job's code reopening the pipe through ``/proc``.
+Nothing user-facing is printed; what the user reads for a refusal is chosen by the
+sandbox's result publisher.
 
 <plan-json> is:
     {
@@ -48,50 +62,55 @@ import sys
 import landlock
 import seccomp
 
-# Kept here, not imported: this file runs as a script with only its own directory on
-# sys.path. Matches the isolation-plan step's refusal, which fails the same way earlier.
-_REFUSED = "This server can't run code safely right now, so the code wasn't run."
-
 
 def main() -> None:
-    plan_json, venv_python, code_path = sys.argv[1], sys.argv[2], sys.argv[3]
-    plan = json.loads(plan_json)
+    status_fd = int(sys.argv[1])
+    # Close-on-exec: a successful execv closes the pipe atomically, so the job's code
+    # never holds it, while a failed one leaves it open to report on.
+    os.set_inheritable(status_fd, False)
 
-    # Any failure here must produce exactly one fixed stderr line, not a raw
-    # ctypes traceback: this process's stderr becomes CodeResultData.stderr and
-    # is shown to the user or handed to an LLM as a tool observation. It must
-    # also fail closed -- never execv into the untrusted job code when a
-    # requested restriction could not be applied.
+    stage = "setup"
+    try:
+        plan = json.loads(sys.argv[2])
+        venv_python, code_path = sys.argv[3], sys.argv[4]
+        stage = "isolation"
+        _confine(plan)
+        stage = "exec"
+        os.execv(venv_python, [venv_python, code_path])
+    # Broad on purpose: this is the last trusted code before the job's, so whatever goes
+    # wrong must fail closed and reach the launch step on the pipe -- never as a raw
+    # traceback on the stderr the user reads, never as a run of the job's code.
+    except Exception as error:
+        _refuse(status_fd, stage, error)
+
+
+def _confine(plan: dict) -> None:
     network = plan["network"]
     mode = network["mode"]
     allowed_tcp_ports = tuple(network["ports"]) if mode == "allow_ports" else None
 
-    try:
-        jail = plan["jail"]
-        if jail is not None:
-            landlock.apply(
-                rw_paths=jail["read_write"],
-                ro_paths=jail["read_only"],
-                roexec_paths=jail["read_exec"],
-                allowed_tcp_ports=allowed_tcp_ports,
-                isolate_signals=plan["isolate_signals"],
-            )
-    except (
-        landlock.LandlockUnavailableError,
-        landlock.LandlockNetworkUnavailableError,
-        landlock.LandlockSignalIsolationUnavailableError,
-    ):
-        print(_REFUSED, file=sys.stderr)
-        sys.exit(1)
+    jail = plan["jail"]
+    if jail is not None:
+        landlock.apply(
+            rw_paths=jail["read_write"],
+            ro_paths=jail["read_only"],
+            roexec_paths=jail["read_exec"],
+            allowed_tcp_ports=allowed_tcp_ports,
+            isolate_signals=plan["isolate_signals"],
+        )
+    if mode == "block_all":
+        seccomp.block_network()
 
-    try:
-        if mode == "block_all":
-            seccomp.block_network()
-    except seccomp.SeccompUnavailableError:
-        print(_REFUSED, file=sys.stderr)
-        sys.exit(1)
 
-    os.execv(venv_python, [venv_python, code_path])
+def _refuse(status_fd: int, stage: str, error: Exception) -> None:
+    """Report where the launcher stopped and stop before the job's code.
+
+    The stage and the error's class name only: its message can quote kernel detail
+    that is the operator's to read, and the launch step logs what it is told.
+    """
+    os.write(status_fd, f"{stage} {type(error).__name__}".encode())
+    os.close(status_fd)
+    sys.exit(1)
 
 
 if __name__ == "__main__":

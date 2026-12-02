@@ -14,7 +14,7 @@ import fakeredis.aioredis
 import pytest
 
 from common.contracts import ExecutionResultMessage, StorageMutationsMessage
-from foundation.schemas import ErrorDetailSchema
+from common.failure_codes import SandboxFailureCode
 from manager.infrastructure.transport.queue_job_failure_sink import QueueJobFailureSink
 from manager.infrastructure.transport.redis_result_publisher import RedisResultPublisher
 
@@ -80,17 +80,22 @@ async def test_the_result_payload_uses_the_keys_consumers_already_read(redis, pu
 
 
 @pytest.mark.parametrize(
-    ("returncode", "not_run_reason", "outcome"),
+    ("returncode", "failure_code", "outcome"),
     [
         (0, None, "ok"),
         (3, None, "failed"),
+        # A failure that ran, or one with no BENCH label of its own, is just failed.
+        (1, "server_error", "failed"),
+        (1, "result_too_large", "failed"),
         (1, "venv_failed", "venv_failed"),
         (1, "dispatch_failed", "dispatch_failed"),
         (1, "hold_timeout", "hold_timeout"),
+        (1, "worker_lost", "worker_lost"),
+        (1, "overloaded", "overloaded"),
     ],
 )
 async def test_exec_published_reports_the_outcome_and_keeps_it_off_the_payload(
-    redis, publisher, checkpoints, returncode, not_run_reason, outcome
+    redis, publisher, checkpoints, returncode, failure_code, outcome
 ):
     pubsub = await subscribe(redis, RESULT_CHANNEL)
 
@@ -99,7 +104,7 @@ async def test_exec_published_reports_the_outcome_and_keeps_it_off_the_payload(
             execution_id="exec-1",
             returncode=returncode,
             session_id=7,
-            not_run_reason=not_run_reason,
+            failure_code=failure_code,
         )
     )
 
@@ -212,53 +217,88 @@ async def test_a_crew_result_still_reports_its_mutations_on_the_mutation_channel
     }
 
 
-@pytest.mark.parametrize(
-    ("not_run_reason", "message"),
-    [
-        ("venv_failed", "Couldn't install the libraries."),
-        ("dispatch_failed", "The code couldn't run because of a server error."),
-        ("hold_timeout", "The libraries are still being installed."),
-        ("worker_lost", "Sandbox worker was lost; the job may not have finished."),
-        ("overloaded", "The server was too busy to run the code in time."),
-    ],
-)
-async def test_a_job_the_sandbox_failed_is_published_with_its_error_and_an_empty_stderr(
-    redis, publisher, not_run_reason, message
+SERVER_ERROR = "The code couldn't run because of a server error."
+
+
+async def test_a_job_the_manager_failed_is_published_with_its_error_and_an_empty_stderr(
+    redis, publisher
 ):
     pubsub = await subscribe(redis, RESULT_CHANNEL)
     result_queue: asyncio.Queue[ExecutionResultMessage] = asyncio.Queue()
     await QueueJobFailureSink(result_queue).fail(
         "exec-1",
-        message,
+        SandboxFailureCode.VENV_FAILED,
         session_id=7,
-        not_run_reason=not_run_reason,
         reply_to_crew_channel=False,
     )
 
     await publisher.publish(result_queue.get_nowait())
 
     payload = await next_payload(pubsub)
-    assert payload["error"] == {"code": not_run_reason, "detail": message}
+    assert payload["error"] == {"code": "venv_failed", "detail": "Couldn't install the libraries."}
     assert payload["stderr"] == ""
     assert payload["returncode"] == 1
 
 
-async def test_a_worker_error_is_published_as_code_and_detail_only(redis, publisher):
+@pytest.mark.parametrize(
+    ("failure_code", "detail"),
+    [
+        ("timed_out", "The code ran longer than its time limit and was stopped."),
+        # A code from a worker newer than this manager is still answered, as a server error.
+        ("a_code_this_manager_does_not_know", SERVER_ERROR),
+    ],
+)
+async def test_a_worker_failure_is_published_as_its_code_and_the_text_for_it(
+    redis, publisher, failure_code, detail
+):
     pubsub = await subscribe(redis, CREW_RESULT_CHANNEL)
 
     await publisher.publish(
         ExecutionResultMessage(
             execution_id="exec-1",
             returncode=1,
-            error=ErrorDetailSchema(
-                code="server_error", detail="The code couldn't run because of a server error."
-            ),
+            failure_code=failure_code,
             reply_to_crew_channel=True,
         )
     )
 
     payload = await next_payload(pubsub)
-    assert payload["error"] == {
-        "code": "server_error",
-        "detail": "The code couldn't run because of a server error.",
+    assert payload["error"] == {"code": failure_code, "detail": detail}
+
+
+async def test_only_the_failures_a_user_can_do_nothing_about_read_as_a_server_error(
+    redis, publisher
+):
+    """A new code gets a text of its own, or is added here on purpose."""
+    pubsub = await subscribe(redis, RESULT_CHANNEL)
+    generic = set()
+    for code in SandboxFailureCode:
+        await publisher.publish(
+            ExecutionResultMessage(execution_id="exec-1", returncode=1, failure_code=code)
+        )
+        error = (await next_payload(pubsub))["error"]
+        assert error["code"] == code
+        if error["detail"] == SERVER_ERROR:
+            generic.add(code)
+
+    assert generic == {
+        SandboxFailureCode.SERVER_ERROR,
+        SandboxFailureCode.STORAGE_SCOPE_MISSING,
+        SandboxFailureCode.VENV_MISSING,
+        SandboxFailureCode.UNSAFE_CONTROL_FILE,
+        SandboxFailureCode.DISPATCH_FAILED,
     }
+
+
+async def test_a_result_the_sandbox_did_not_fail_is_published_without_an_error(
+    redis, publisher
+):
+    pubsub = await subscribe(redis, RESULT_CHANNEL)
+
+    await publisher.publish(
+        ExecutionResultMessage(execution_id="exec-1", returncode=1, stderr="Traceback ...")
+    )
+
+    payload = await next_payload(pubsub)
+    assert payload["error"] is None
+    assert payload["stderr"] == "Traceback ..."

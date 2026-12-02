@@ -3,6 +3,7 @@
 import pytest
 from pydantic import ValidationError
 
+from manager.domain import errors
 from manager.domain.enums import VenvStatus
 from manager.domain.models import Library, Venv
 from tests.builders import make_library, make_venv
@@ -250,11 +251,47 @@ def test_venv_mark_as_completed_clears_the_error():
     assert venv.error is None
 
 
-def test_venv_mark_as_failed_records_the_exception_text():
+@pytest.mark.parametrize(
+    ("failure", "expected_code", "expected_text"),
+    [
+        pytest.param(
+            RuntimeError("/var/lib/sandbox/venv-7: permission denied"),
+            "server_error",
+            None,
+            id="not-a-domain-error",
+        ),
+        pytest.param(
+            errors.CustomLibraryNotFoundError(custom_library_id=5),
+            "custom_library_not_found",
+            None,
+            id="domain-error-naming-an-id",
+        ),
+        pytest.param(
+            errors.UVPackageNotFoundError(package="ghost"),
+            "package_not_found",
+            "Package 'ghost' does not exist.",
+            id="uv-package-not-found",
+        ),
+    ],
+)
+def test_venv_mark_as_failed_records_the_code_and_keeps_only_the_users_own_words(
+    failure, expected_code, expected_text
+):
     venv = make_venv(status=VenvStatus.PROCESSING)
-    venv.mark_as_failed(RuntimeError("uv pip sync failed"))
+
+    venv.mark_as_failed(failure)
+
     assert venv.status is VenvStatus.FAILED
-    assert venv.error == "uv pip sync failed"
+    assert (venv.error_code, venv.error) == (expected_code, expected_text)
+
+
+def test_venv_set_libs_clears_the_failure_code_with_the_text():
+    venv = make_venv()
+    venv.mark_as_failed(errors.UVPackageNotFoundError(package="ghost"))
+
+    venv.set_libs([make_library(name="pandas")])
+
+    assert (venv.error_code, venv.error) == (None, None)
 
 
 def test_venv_id_cannot_be_reassigned():

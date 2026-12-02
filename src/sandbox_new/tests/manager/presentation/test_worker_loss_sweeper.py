@@ -12,9 +12,9 @@ import asyncio
 import pytest
 
 from common.contracts import ExecutionJobMessage
+from common.failure_codes import SandboxFailureCode
 from manager.application.registry import ExecutionRegistry
 from manager.application.worker_contact import WorkerContact
-from manager.application.worker_loss import WORKER_LOST_MESSAGE
 from manager.presentation.worker_loss_sweeper import HEARTBEAT_SILENCE_SECONDS, WorkerLossSweeper
 
 QUEUED_JOB = ExecutionJobMessage(
@@ -66,9 +66,8 @@ async def test_a_silent_workers_job_is_failed_with_the_worker_lost_result(
 
     failure = failure_sink.failures[0]
     assert failure.execution_id == "exec-1"
-    assert failure.message == WORKER_LOST_MESSAGE
     assert failure.session_id == 7
-    assert failure.not_run_reason == "worker_lost"
+    assert failure.failure is SandboxFailureCode.WORKER_LOST
     assert failure.reply_to_crew_channel is True
 
 
@@ -86,9 +85,8 @@ async def test_with_no_live_worker_the_backlog_is_drained_and_failed(
 
     failure = failure_sink.failures[0]
     assert failure.execution_id == "exec-queued"
-    assert failure.message == WORKER_LOST_MESSAGE
     assert failure.session_id == 9
-    assert failure.not_run_reason == "worker_lost"
+    assert failure.failure is SandboxFailureCode.WORKER_LOST
     assert failure.reply_to_crew_channel is True
     assert job_queue.qsize() == 0
 
@@ -192,8 +190,7 @@ async def test_a_queued_job_past_its_deadline_is_failed_as_overloaded(
 
     failure = failure_sink.failures[0]
     assert failure.execution_id == "exec-queued"
-    assert failure.message == "The server was too busy to run the code in time."
-    assert failure.not_run_reason == "overloaded"
+    assert failure.failure is SandboxFailureCode.OVERLOADED
     assert failure.session_id == 9
     assert failure.reply_to_crew_channel is True
     assert job_queue.get_nowait().execution_id == "exec-fresh"

@@ -167,6 +167,8 @@ def test_a_syntax_error_names_the_line_of_the_users_code(tmp_path, code, message
     assert message in result.stderr
     assert f'File "<code>", line {line}' in result.stderr
     assert code.split("\n")[line - 1] in result.stderr
+    assert str(tmp_path) not in result.stderr
+    assert "/tmp" not in result.stderr
 
 
 @pytest.mark.parametrize(
@@ -247,15 +249,6 @@ def test_a_future_import_at_the_top_of_the_code_works(tmp_path):
 
     assert result.returncode == 0, result.stderr
     assert (tmp_path / "output.txt").read_text() == "1"
-
-
-def test_a_syntax_error_names_the_line_in_the_user_code_and_no_server_path(tmp_path):
-    completed = run_wrapped(tmp_path, 'def main(value):\n    x = 1\n    print("x"\n')
-
-    assert completed.returncode == 1
-    assert 'File "<code>", line 3' in completed.stderr
-    assert str(tmp_path) not in completed.stderr
-    assert "/tmp" not in completed.stderr
 
 
 def test_the_user_functions_source_can_be_read_back_with_inspect(tmp_path):

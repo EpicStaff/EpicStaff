@@ -15,12 +15,12 @@ import asyncio
 import contextlib
 
 import pytest
-from foundation.schemas import ErrorDetailSchema
 
 from worker.application.orchestrator import ExecutionOrchestrator
 from worker.application.pipeline import Pipeline
 from worker.application.ports import UndecodableJobError
 from worker.application.resource_gate import ResourceAdmissionGate
+from common.failure_codes import SandboxFailureCode
 from worker.presentation.job_consumer import JobConsumer
 from tests.builders import make_worker_job
 from tests.fakes import FakeHostMetrics, FakeJobSource
@@ -136,9 +136,7 @@ async def test_an_expired_job_is_failed_not_run_and_the_slot_is_reused(
     await runtime.run_until(lambda: len(result_sink.sent) == 2)
 
     result = runtime.results()["exec-1"]
-    assert result.error == ErrorDetailSchema(
-        code="overloaded", detail="The server was too busy to run the code in time."
-    )
+    assert result.failure is SandboxFailureCode.OVERLOADED
     assert result.stderr == ""
     assert result.returncode == 1
     assert result.ran is False
@@ -177,14 +175,11 @@ async def test_a_run_that_raises_is_failed_and_frees_its_slot(result_sink, clock
     await runtime.run_until(lambda: len(result_sink.sent) == 2)
 
     results = runtime.results()
-    assert results["exec-1"].error == ErrorDetailSchema(
-        code="server_error", detail="The code couldn't run because of a server error."
-    )
+    assert results["exec-1"].failure is SandboxFailureCode.SERVER_ERROR
     assert results["exec-1"].stderr == ""
     assert results["exec-1"].returncode == 1
     assert results["exec-1"].ran is False
-    # A plain failed run, not an overload: no reason, so it is published as "failed".
-    assert (results["exec-1"].session_id, results["exec-1"].not_run_reason) == (3, None)
+    assert results["exec-1"].session_id == 3
     assert results["exec-2"].ran is True
 
 
@@ -199,13 +194,11 @@ async def test_an_undecodable_job_is_failed_and_the_loop_goes_on(result_sink, cl
 
     results = runtime.results()
     assert results["exec-bad"].returncode == 1
-    assert results["exec-bad"].error == ErrorDetailSchema(
-        code="server_error", detail="The code couldn't run because of a server error."
-    )
+    assert results["exec-bad"].failure is SandboxFailureCode.SERVER_ERROR
     assert results["exec-bad"].stderr == ""
     assert results["exec-bad"].ran is False
     assert results["exec-bad"].reply_to_crew_channel is True
-    assert (results["exec-bad"].session_id, results["exec-bad"].not_run_reason) == (5, None)
+    assert results["exec-bad"].session_id == 5
     assert runtime.executed == ["exec-2"]
 
 

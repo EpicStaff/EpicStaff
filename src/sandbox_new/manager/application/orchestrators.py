@@ -13,12 +13,12 @@ from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from common.failure_codes import SandboxFailureCode
 from foundation.cryptographer import AbstractCryptographer, CryptographerError
 from litestar.datastructures import UploadFile
 from loguru import logger
 from packaging.utils import InvalidWheelFilename, parse_wheel_filename
 from src.shared.bench_log import BENCH_LEVEL
-from src.shared.sandbox_errors import SANDBOX_SERVER_ERROR_MESSAGE
 
 from manager import settings
 from manager.application.holding import JobHoldingRegistry
@@ -72,14 +72,9 @@ from manager.domain.models import (
     Wheel,
 )
 from manager.domain.services import offer_wheels, order_by_version
-from manager.domain.types import NotRunReason
 
-# The build's own error stays on the venv row: uv's output is raw text, not a fact for the user.
-_VENV_BUILD_FAILED_MESSAGE = "Couldn't install the libraries."
 # Read in pieces so that an upload is never held in memory whole.
 _UPLOAD_CHUNK_SIZE = 1024 * 1024
-
-_HOLD_TIMED_OUT_MESSAGE = "The libraries are still being installed."
 
 __all__ = [
     "CustomLibraryCRUDOrchestrator",
@@ -246,7 +241,8 @@ class VenvBuildOrchestrator:
         except BaseError as error:
             venv.mark_as_failed(error)
             await self._update(venv)
-            logger.warning("Venv {} cannot be built: {}", venv.id, error)
+            # The row keeps only the code; the ids and names the error is about stay here.
+            logger.bind(**error.fields).warning("Venv {} cannot be built: {}", venv.id, error)
             return
 
         venv.mark_as_processing()
@@ -538,7 +534,7 @@ class JobOrchestrator:
 
         if venv.status is VenvStatus.FAILED:
             logger.warning("Execution {} rejected: venv {} failed to build", execution_id, venv.id)
-            await self._fail(job, _VENV_BUILD_FAILED_MESSAGE, not_run_reason="venv_failed")
+            await self._fail(job, SandboxFailureCode.VENV_FAILED)
         elif venv.status is VenvStatus.COMPLETED:
             await self._dispatch(job)
         else:
@@ -569,7 +565,7 @@ class JobOrchestrator:
         """
         for job in self.holding.release_overdue(self.clock()):
             logger.warning("Execution {} held past its hold deadline; not run", job.execution_id)
-            await self._fail(job, _HOLD_TIMED_OUT_MESSAGE, not_run_reason="hold_timeout")
+            await self._fail(job, SandboxFailureCode.HOLD_TIMEOUT)
 
         for venv_id in self.holding.pending_venv_ids():
             async with self.uow:
@@ -577,7 +573,7 @@ class JobOrchestrator:
 
             if venv is None or venv.status is VenvStatus.FAILED:
                 for job in self.holding.release(venv_id):
-                    await self._fail(job, _VENV_BUILD_FAILED_MESSAGE, not_run_reason="venv_failed")
+                    await self._fail(job, SandboxFailureCode.VENV_FAILED)
                 continue
 
             if venv.status is VenvStatus.COMPLETED:
@@ -603,7 +599,7 @@ class JobOrchestrator:
         except Exception as error:
             # Type only: a validation error's text would quote the job's secrets.
             logger.error("Failed to dispatch job {}: {}", job.execution_id, type(error).__name__)
-            await self._fail(job, SANDBOX_SERVER_ERROR_MESSAGE, not_run_reason="dispatch_failed")
+            await self._fail(job, SandboxFailureCode.DISPATCH_FAILED)
 
     def _open_secrets(self, execution_id: str, secrets: dict[str, Any]) -> dict[str, str]:
         opened: dict[str, str] = {}
@@ -621,12 +617,11 @@ class JobOrchestrator:
                 raise SecretNotDecryptableError(name=name) from None
         return opened
 
-    async def _fail(self, job: Job, message: str, *, not_run_reason: NotRunReason) -> None:
+    async def _fail(self, job: Job, failure: SandboxFailureCode) -> None:
         await self.failure_sink.fail(
             job.execution_id,
-            message,
+            failure,
             session_id=job.session_id,
-            not_run_reason=not_run_reason,
             reply_to_crew_channel=job.reply_to_crew_channel,
         )
 
@@ -721,7 +716,7 @@ class CustomLibraryCRUDOrchestrator:
         try:
             name, _, _, _ = parse_wheel_filename(filename)
         except InvalidWheelFilename as error:
-            raise UnsupportedUploadError(str(error)) from error
+            raise UnsupportedUploadError(str(error), filename=filename) from error
         return await self.create(str(name), scope)
 
     async def update(self, id: int, scope: str) -> CustomLibrary:
@@ -916,7 +911,7 @@ class WheelCRUDOrchestrator:
             try:
                 name, version, _, _ = parse_wheel_filename(filename)
             except InvalidWheelFilename as error:
-                raise UnsupportedUploadError(str(error)) from error
+                raise UnsupportedUploadError(str(error), filename=filename) from error
             obj = Wheel(
                 library_id=library.id,
                 wheel_filename=filename,

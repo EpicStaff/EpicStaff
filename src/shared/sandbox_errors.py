@@ -41,8 +41,7 @@ class SandboxOverloadedError(SandboxError):
 
     code = "overloaded"
 
-    def __init__(self, queue_timeout: float) -> None:
-        self.queue_timeout = queue_timeout
+    def __init__(self) -> None:
         super().__init__("The server was too busy to run the code in time.")
 
 
@@ -72,6 +71,5 @@ class SandboxResultTimeoutError(SandboxError):
 
     code = "result_timeout"
 
-    def __init__(self, backstop: float) -> None:
-        self.backstop = backstop
+    def __init__(self) -> None:
         super().__init__("The code's result didn't arrive in time.")

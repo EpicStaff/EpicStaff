@@ -10,20 +10,17 @@ the context -- so a result is always produced and sent.
 import asyncio
 import shutil
 
-from foundation.schemas import ErrorDetailSchema
+from common.failure_codes import SandboxFailureCode
 from loguru import logger
 from src.shared.bench_log import BENCH_LEVEL
 
-from worker.application.context import ExecutionContext, RunFailureCode
+from worker.application.context import ExecutionContext
 from worker.application.pipeline import Pipeline
 from worker.application.ports.result_sink import AbstractResultSink
 from worker.application.secret_scrubber import scrub
-from worker.domain.models import ExecutionResult, Job, NotRunReason
+from worker.domain.models import ExecutionResult, Job
 
 __all__ = ["ExecutionOrchestrator"]
-
-# The code of a job failed without running for no reason the manager reports itself.
-_SERVER_ERROR_CODE: RunFailureCode = "server_error"
 
 
 class ExecutionOrchestrator:
@@ -59,38 +56,32 @@ class ExecutionOrchestrator:
     async def fail(
         self,
         execution_id: str,
-        message: str,
+        failure: SandboxFailureCode,
         *,
         session_id: int | None,
         reply_to_crew_channel: bool,
-        not_run_reason: NotRunReason | None = None,
     ) -> None:
         """Send a failed result for a job without running it.
 
         Used when the job cannot or must not run -- it expired in the queue, or the
         worker failed around it -- so its producer still gets an outcome. The result is
-        marked as not run, so it does not count as a completed execution. It carries the
-        failure as its error, coded with ``not_run_reason`` or else ``server_error``.
+        marked as not run, so it does not count as a completed execution.
 
         Args:
-            message: Shown to the user as the error's detail. A fixed text, never one
-                built from an exception, which could quote the job's secrets.
+            failure: Why the job was failed; the code of the result's error.
             session_id: The job's session, when known; names it in the manager's BENCH
                 checkpoint.
             reply_to_crew_channel: Echoed from the job, so the result goes to the
                 channel its producer listens on.
-            not_run_reason: Reported as the outcome of the manager's BENCH checkpoint;
-                None reports the result as an ordinary failed run.
         """
         await self._result_sink.send(
             ExecutionResult(
                 execution_id=execution_id,
                 returncode=1,
-                error=ErrorDetailSchema(code=not_run_reason or _SERVER_ERROR_CODE, detail=message),
+                failure=failure,
                 reply_to_crew_channel=reply_to_crew_channel,
                 ran=False,
                 session_id=session_id,
-                not_run_reason=not_run_reason,
             )
         )
 
@@ -117,7 +108,7 @@ class ExecutionOrchestrator:
             stdout=stdout,
             stderr=stderr,
             returncode=context.returncode if context.returncode is not None else 1,
-            error=context.error,
+            failure=context.failure,
             reply_to_crew_channel=context.job.reply_to_crew_channel,
             ran=True,
             session_id=context.job.session_id,

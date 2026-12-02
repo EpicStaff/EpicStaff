@@ -17,7 +17,8 @@ import pytest
 from litestar import status_codes
 
 from manager.domain.enums import WheelStatus
-from manager.domain.models import CustomLibrary
+from manager.domain.errors import UVBuildError
+from manager.domain.models import CustomLibrary, Wheel
 
 WHEEL_NAME = "my_library-1.0.0-py3-none-any.whl"
 ARCHIVE_NAME = "my-library-2.0.0.tar.gz"
@@ -107,7 +108,7 @@ def test_upload_answers_400_for_a_wheel_built_for_another_distribution(client, p
     )
 
     assert response.status_code == status_codes.HTTP_400_BAD_REQUEST
-    assert response.json()["errors"][0]["code"] == "bad_request"
+    assert response.json()["errors"][0]["code"] == "wheel_name_mismatch"
 
 
 def test_upload_answers_404_for_a_library_that_is_not_there(client):
@@ -161,6 +162,35 @@ def test_retrieve_answers_200(client, path):
     assert response.json()["id"] == created["id"]
 
 
+def failed_version(uow, library, failure: Exception) -> Wheel:
+    wheel = Wheel(library_id=library.id, source_filename=ARCHIVE_NAME, upload_sha256="f" * 64)
+    wheel.mark_as_failed(failure)
+    return uow.wheel_repo.seed(wheel)[0]
+
+
+def test_retrieve_of_a_version_whose_store_failed_reads_as_the_generic_text(
+    client, path, uow, library
+):
+    """The object store's own words name buckets and keys: they stay in the log."""
+    stored = failed_version(
+        uow, library, RuntimeError("PutObject to sandbox-custom-libraries/4711 failed")
+    )
+
+    response = client.get(f"{path}/{stored.id}")
+
+    assert response.json()["error"] == "The build failed because of a server error."
+    assert "4711" not in response.text
+
+
+def test_retrieve_of_a_version_whose_build_failed_reads_as_the_build_output(
+    client, path, uow, library
+):
+    failure = "Could not build a wheel from this source: No module named 'setuptools'"
+    stored = failed_version(uow, library, UVBuildError(failure))
+
+    assert client.get(f"{path}/{stored.id}").json()["error"] == failure
+
+
 def test_retrieve_answers_404_for_a_version_that_is_not_there(client, path):
     assert client.get(f"{path}/404").status_code == status_codes.HTTP_404_NOT_FOUND
 
@@ -195,7 +225,7 @@ def test_download_answers_409_for_a_version_that_has_no_wheel_yet(client, path):
     response = client.get(f"{path}/{created['id']}/file")
 
     assert response.status_code == status_codes.HTTP_409_CONFLICT
-    assert response.json()["errors"][0]["code"] == "conflict"
+    assert response.json()["errors"][0]["code"] == "wheel_not_built"
 
 
 def test_remove_answers_204_and_the_version_stops_answering(client, path):
@@ -236,4 +266,4 @@ def test_remove_answers_409_for_a_version_a_venv_installed(client, uow, path, li
     response = client.delete(f"{path}/{created['id']}")
 
     assert response.status_code == status_codes.HTTP_409_CONFLICT
-    assert response.json()["errors"][0]["code"] == "conflict"
+    assert response.json()["errors"][0]["code"] == "wheel_in_use"
