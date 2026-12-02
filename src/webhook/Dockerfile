@@ -13,7 +13,7 @@ WORKDIR /app/src/webhook
 # UV_PYTHON_DOWNLOADS=never is load-bearing: without it uv may fetch its own
 # interpreter instead of using the digest-pinned base image above, silently
 # defeating that pin.
-RUN pip install --no-cache-dir uv==0.11.21
+RUN pip install --no-cache-dir uv==0.13.8
 
 ENV UV_NO_BUILD=1 \
     UV_NO_BINARY_PACKAGE=foundation \

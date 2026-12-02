@@ -3923,9 +3923,9 @@ The cycle-removal helper in the same component follows [Douglas Crockford's cycl
 
 <!-- BEGIN GENERATED: backend -->
 <!-- AUTO-GENERATED — do not edit by hand -->
-<!-- generated: 2026-12-02T09:48:30Z UTC -->
-<!-- commit: 1ed09dcdb94b5f62289230db321f859611e4a8af -->
-<!-- lock-hashes: agent:fc6db491b10362f7, auditor:4841e321a589ae7d, chat:fb358a7c21109217, crew:d70ae5876449fdea, django_app:a46a1a072518e92d, es_plugins:dbaccc6cdbe28892, foundation:eb9639484fc6d726, knowledge_new:52b034c6d59b3142, manager:513718c9414fe824, plugin_sdk:2f2809aa77721c49, plugins_egress:9a5691273399ac26, realtime:eacb693cf9accb5e, sandbox:117c57af453053a0, sandbox_new:a43e19009b028dcd, shared:65c1a59f70ec0dc0, webhook:61f6c555c70983d9 -->
+<!-- generated: 2026-12-02T19:25:34Z UTC -->
+<!-- commit: 1395f41cf9aa0c00705141d40474d5d1ed1a14c8 -->
+<!-- lock-hashes: agent:d9982077562f806f, auditor:e230400ab10719a5, chat:fb358a7c21109217, crew:c5669110eb1b8080, django_app:e2517075911c8821, es_plugins:dbaccc6cdbe28892, foundation:eb9639484fc6d726, knowledge_new:82855cdecb71af7d, manager:513718c9414fe824, plugin_sdk:2f2809aa77721c49, plugins_egress:9a5691273399ac26, realtime:eacb693cf9accb5e, sandbox:b74415d33bd6d42c, sandbox_new:a43e19009b028dcd, shared:65c1a59f70ec0dc0, webhook:61f6c555c70983d9 -->
 
 ## Backend (Python)
 
@@ -3975,7 +3975,7 @@ This section lists third-party Python packages bundled into EpicStaff backend mi
 | `aiofile` | 3.12.3 | Apache-2.0 | Copyright [yyyy] [name of copyright owner] |
 | `aiofiles` | 25.1.0 | Apache Software License | copyright notice that is included in or attached to the work |
 | `aiohappyeyeballs` | 2.7.1 | Python Software Foundation License | Copyright (c) 1991 - 1995, Stichting Mathematisch Centrum Amsterdam, |
-| `aiohttp` | 3.14.3 | Apache-2.0 AND MIT | copyright notice that is included in or attached to the work |
+| `aiohttp` | 3.14.5 | Apache-2.0 AND MIT | copyright notice that is included in or attached to the work |
 | `aiohttp-retry` | 2.9.1 | MIT License | Copyright (c) 2020 aiohttp_retry Authors |
 | `aiosignal` | 1.4.0 | Apache Software License | copyright notice that is included in or attached to the work |
 | `alembic` | 1.20.0 | MIT | Copyright 2009-2026 Michael Bayer. |
@@ -4165,7 +4165,7 @@ This section lists third-party Python packages bundled into EpicStaff backend mi
 | `openapi-pydantic` | 0.6.0 | MIT License | Copyright (c) 2023 mike-oakley |
 | `opensearch-protobufs` | 1.2.0 | Apache Software License | copyright notice that is included in or attached to the work |
 | `opensearch-py` | 3.2.0 | Apache Software License | copyright notice that is included in or attached to the work |
-| `opentelemetry-api` | 1.44.0 | Apache-2.0 | copyright notice that is included in or attached to the work |
+| `opentelemetry-api` | 1.45.2 | Apache-2.0 | copyright notice that is included in or attached to the work |
 | `orjson` | 3.12.0 | MPL-2.0 AND (Apache-2.0 OR MIT) | copyright notice that is included in or attached to the work |
 | `ormsgpack` | 1.12.2 | Apache-2.0 OR MIT | copyright notice that is included in or attached to the work |
 | `packaging` | 24.0 | Apache-2.0 OR BSD-2-Clause | Copyright (c) Donald Stufft <donald@stufft.io> |
@@ -4276,7 +4276,7 @@ This section lists third-party Python packages bundled into EpicStaff backend mi
 | `wrapt` | 2.3.0 | BSD-2-Clause | Copyright (c) 2013-2026, Graham Dumpleton |
 | `xxhash` | 3.8.1 | BSD-2-Clause | Copyright (c) 2014-2024, Yue Du |
 | `xxhash` | 4.0.1 | BSD-2-Clause | Copyright (c) 2014-2026, Yue Du |
-| `yarl` | 1.24.5 | Apache-2.0 | copyright notice that is included in or attached to the work |
+| `yarl` | 1.25.1 | Apache-2.0 | copyright notice that is included in or attached to the work |
 | `zipp` | 4.1.0 | MIT | Copyright (c) 2026 <copyright holders> |
 | `zstandard` | 0.25.0 | BSD-3-Clause | Copyright (c) 2016, Gregory Szorc |
 
@@ -5217,7 +5217,7 @@ PERFORMANCE OF THIS SOFTWARE.
 
 > No NOTICE file shipped by upstream.
 
-#### aiohttp@3.14.3
+#### aiohttp@3.14.5
 
 - **License:** Apache-2.0 AND MIT
 - **Author:** UNKNOWN
@@ -24432,7 +24432,7 @@ Foundation (http://www.apache.org/).
 
 </details>
 
-#### opentelemetry-api@1.44.0
+#### opentelemetry-api@1.45.2
 
 - **License:** Apache-2.0
 - **Author:** OpenTelemetry Authors <cncf-opentelemetry-contributors@lists.cncf.io>
@@ -43424,7 +43424,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 > No NOTICE file shipped by upstream.
 
-#### yarl@1.24.5
+#### yarl@1.25.1
 
 - **License:** Apache-2.0
 - **Author:** Andrew Svetlov
