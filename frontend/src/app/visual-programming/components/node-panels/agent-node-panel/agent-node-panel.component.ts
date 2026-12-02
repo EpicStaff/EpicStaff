@@ -153,7 +153,12 @@ export class AgentNodePanelComponent extends BaseSidePanel<AgentNodeModel> {
     public readonly outputSchemaExampleHint = OUTPUT_SCHEMA_EXAMPLE_HINT;
 
     public readonly agentItems = computed<SelectDropdownListItem<number>[]>(() =>
-        this.agentDefinitions().map((agent) => ({ name: agent.name, value: agent.id }))
+        this.agentDefinitions().map((agent) => ({
+            name: agent.name,
+            value: agent.id,
+            trailingActionIcon: 'arrow-up-right',
+            trailingActionLabel: 'Open agent in new tab',
+        }))
     );
 
     public readonly selectedAgentValue = computed<number[]>(() => {
@@ -389,6 +394,10 @@ export class AgentNodePanelComponent extends BaseSidePanel<AgentNodeModel> {
 
         this.sidePanelService.triggerAutosave();
         this.notifyExternalChange();
+    }
+
+    onOpenAgent(item: SelectDropdownListItem): void {
+        window.open(`/agents?agentId=${encodeURIComponent(String(item.value))}`, '_blank', 'noopener');
     }
 
     onSurfacesChange(values: unknown[]): void {
