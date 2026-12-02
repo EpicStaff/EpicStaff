@@ -43,7 +43,7 @@
                 <label class="label">Organization <span class="required">*</span></label>
                 <!-- A new role's dialog opens with the focus here, its first field. -->
                 <app-select
-                    cdkFocusInitial
+                    [autofocus]="true"
                     data-test="role-dialog-organization-select"
                     placeholder="Select organization..."
                     [items]="orgOptions()"
@@ -57,7 +57,7 @@
             <label class="label">Role Name <span class="required">*</span></label>
             <!-- The edit dialog opens with the focus here: the organization is fixed, so this is its first field. -->
             <app-custom-input
-                [attr.cdkFocusInitial]="isEditMode() ? '' : null"
+                [autofocus]="isEditMode()"
                 data-test="role-dialog-name-input"
                 placeholder="Enter the name..."
                 ariaLabel="Role Name"

@@ -101,6 +101,7 @@
                                 aria-label="Search folder"
                                 [ngModel]="searchQuery()"
                                 (ngModelChange)="searchQuery.set($event)"
+                                [ngModelOptions]="{ standalone: true }"
                                 (keydown.enter)="$event.preventDefault()"
                             />
                         </div>
@@ -212,6 +213,7 @@
                     aria-label="Organize into folder"
                     [ngModel]="folderName()"
                     (ngModelChange)="folderName.set($event)"
+                    [ngModelOptions]="{ standalone: true }"
                 />
             </div>
         </div>

@@ -91,7 +91,11 @@ uv-lock-predefined:
 # src/sandbox_new/manager/domain/models.py), one file per venv in
 # src/sandbox_new/system-venv-requirements/; Dockerfile.manager downloads exactly these
 # into the image, so the manager builds those venvs at startup without the internet.
+# The builtin_tools venv's libraries are first merged from the built-in tools'
+# requirements.txt into builtin_tools.in.
 uv-lock-system-venvs:
+	@echo "--- Collecting the built-in tools' libraries ---"
+	@cd src/sandbox_new && $(VENV_PY) ../../scripts/collect_builtin_tool_requirements.py
 	@echo "--- Locking src/sandbox_new/system-venv-requirements/ ---"
 	@cd src/sandbox_new && $(VENV_PY) system_venv_wheelhouse.py lock
 

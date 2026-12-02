@@ -100,7 +100,7 @@
                     } @else {
                         <!-- A new tool's dialog opens with the focus here, its first field. -->
                         <app-custom-input
-                            cdkFocusInitial
+                            [autofocus]="true"
                             data-test="custom-tool-name-input"
                             label="Name"
                             [required]="true"
@@ -138,7 +138,6 @@
                         <app-textarea
                             class="description-textarea"
                             data-test="custom-tool-description-input"
-                            [disabled]="isBuiltIn()"
                             formControlName="description"
                             placeholder="Enter tool description..."
                             [rows]="3"

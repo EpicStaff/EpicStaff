@@ -29,6 +29,7 @@
         [attr.aria-label]="placeholder() || null"
         [matTooltip]="placeholder()"
         [(ngModel)]="inputValue"
+        [ngModelOptions]="{ standalone: true }"
         (keydown.enter)="addInput()"
         (keydown.tab)="completeOnTab()"
         (keydown.arrowDown)="highlightNext()"

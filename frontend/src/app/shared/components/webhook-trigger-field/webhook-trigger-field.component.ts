@@ -47,6 +47,7 @@ import { WebhookTriggerService } from '../../services/webhook-trigger/webhook-tr
 import { BinnedSecretNoteComponent } from '../binned-secret-note/binned-secret-note.component';
 import { ToggleSwitchComponent } from '../form-controls/toggle-switch/toggle-switch.component';
 import { CustomInputComponent } from '../form-input/form-input.component';
+import { collectControlIssues, Issue, scrollAndFocusControl } from '../issues-panel';
 import { RadioButtonComponent } from '../radio-button/radio-button.component';
 import { SelectComponent, SelectItem } from '../select/select.component';
 import { StringListComponent } from '../string-list/string-list.component';
@@ -79,6 +80,30 @@ export const WEBHOOK_AUTH_KIND_ITEMS: SelectItem[] = [
     { name: 'Telegram Node', value: 'telegram' },
     { name: 'Twilio', value: 'twilio' },
 ];
+
+/** The label the issues panel shows for each form control, matching each field's own visible label. */
+const CONTROL_LABELS: Record<string, string> = {
+    path: 'Path',
+    provider_type: 'Provider',
+    ngrok_name: 'Ngrok Name',
+    ngrok_auth_token_secret_id: 'Ngrok Auth Token',
+    auth_kind: 'Auth Strategy',
+    auth_secret_id: 'Auth Secret',
+    allowed_source_addresses: 'Allowed Senders',
+};
+
+/**
+ * Validation-error messages surfaced in the issues panel. The field's `validate()` also returns
+ * `ngrokNameRequired` / `ngrokAuthTokenRequired` / `authKindRequired`, but those sit on the parent
+ * composite control; the panel reads the per-leaf `required` from each inner control instead.
+ */
+const ERROR_MESSAGES: Record<string, (error: unknown) => string> = {
+    required: () => 'This field is required.',
+    pattern: () => 'Only letters, digits, and `-._~/` are allowed.',
+    allowedSendersRequired: () => 'Add at least one allowed sender, or switch to Any sender.',
+    allowedSendersTooMany: () => 'Too many rows: reduce the list to fit the row limit.',
+    allowedSendersInvalid: () => 'One or more allowed-sender entries are invalid.',
+};
 
 interface SourceModeOption {
     value: WebhookSourceMode;
@@ -131,6 +156,7 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
     private service = inject(WebhookTriggerService);
     private secretsStorageService = inject(SecretsStorageService);
     private destroyRef = inject(DestroyRef);
+    private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
 
     /** Allow choosing an existing trigger (reference by id). Off for the management create/edit dialog. */
     allowPickExisting = input<boolean>(true);
@@ -157,6 +183,15 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
 
     mode = signal<Mode>('new');
     providerType = signal<WebhookProviderType | null>(null);
+    /** The current path value, mirrored into a signal so computed signals (e.g. `providerRequired`) recompute. */
+    private readonly pathValue = signal<string>('');
+    /**
+     * Provider is only truly required when a trigger will actually be built — i.e. `pathRequired` is on, or the user
+     * typed a path. Matches `validate()`, so the UI `*` and the issues panel stay in sync.
+     */
+    protected readonly providerRequired = computed<boolean>(
+        () => this.pathRequired() || this.pathValue().trim().length > 0
+    );
     authKindValue = signal<WebhookTriggerAuthKind | null>(null);
     protected readonly authSecretIdValue = signal<number | null>(null);
     private readonly ngrokTokenSecretIdValue = signal<number | null>(null);
@@ -170,6 +205,8 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
     private loadedIsEnabled: boolean | null = null;
     protected readonly disabled = signal(false);
     existingAuth = signal<WebhookTriggerAuth | null>(null);
+    /** Re-runs the `issues` computation on every form event (value, status, touched). */
+    private readonly formTick = signal(0);
     protected readonly sourceModeValue = signal<WebhookSourceMode>('any');
     private readonly senderAddresses = signal<string[]>([]);
     protected readonly hasTelegramPreset = signal(false);
@@ -221,6 +258,63 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
     private readonly sourceModeOption = computed<SourceModeOption>(
         () => SOURCE_MODE_OPTION_BY_VALUE[this.sourceModeValue()]
     );
+    /**
+     * The issues the panel shows. Walks every leaf control with the shared helper, drops rows that
+     * the current mode hides (no `path` required, locked or hidden `auth_kind`), then appends the
+     * cross-field errors `validate()` returns — the path pattern and the senders checks.
+     */
+    readonly issues = computed<Issue[]>(() => {
+        this.formTick();
+        if (this.mode() === 'existing') return [];
+
+        const leafIssues = collectControlIssues(this.form, CONTROL_LABELS, ERROR_MESSAGES).filter((issue) => {
+            if (issue.path === 'path') return this.pathRequired();
+            if (issue.path === 'auth_kind') return this.showAuth() && !this.authKindLocked();
+            if (issue.path === 'provider_type') return true;
+            if (issue.path === 'ngrok_name' || issue.path === 'ngrok_auth_token_secret_id') {
+                return this.providerType() === 'ngrok';
+            }
+            return false;
+        });
+        const out: Issue[] = [...leafIssues];
+        const push = (name: keyof typeof this.form.controls, errorKey: string): void => {
+            const formatter = ERROR_MESSAGES[errorKey];
+            out.push({
+                id: `error:${name}:${errorKey}`,
+                type: 'error',
+                label: CONTROL_LABELS[name] ?? name,
+                title: formatter ? formatter(true) : `${errorKey} is invalid.`,
+                path: name,
+            });
+        };
+
+        // Cross-field errors from `validate()`, attached to the most informative control.
+        const path = this.pathValue().trim();
+        if (path && !WEBHOOK_NAME_PATTERN.test(path)) {
+            // Replace a plain `required` already queued against `path` with the pattern message.
+            const existing = out.findIndex((issue) => issue.path === 'path');
+            if (existing >= 0) out.splice(existing, 1);
+            push('path', 'pattern');
+        }
+        if ((this.pathRequired() || path) && !this.providerType()) {
+            if (!out.some((issue) => issue.path === 'provider_type')) {
+                push('provider_type', 'providerRequired');
+            }
+        }
+
+        // Allowed-senders errors from `validate()` — surfaced against the list control.
+        if (this.sourceModeValue() === 'list') {
+            if (this.isSenderListEmpty()) {
+                push('allowed_source_addresses', 'allowedSendersRequired');
+            } else if (this.hasTooManySenderRows()) {
+                push('allowed_source_addresses', 'allowedSendersTooMany');
+            } else if (this.form.controls.allowed_source_addresses.invalid) {
+                push('allowed_source_addresses', 'allowedSendersInvalid');
+            }
+        }
+
+        return out;
+    });
 
     readonly providerItems = WEBHOOK_PROVIDER_ITEMS;
     /** The same two choices for every provider: switching it never touches the senders. */
@@ -352,12 +446,18 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
         });
         this.form.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
             this.providerType.set((this.form.value.provider_type as WebhookProviderType | null) ?? null);
+            this.pathValue.set(this.form.value.path ?? '');
             this.authKindValue.set((this.form.value.auth_kind as WebhookTriggerAuthKind | null) ?? null);
             this.authSecretIdValue.set(this.form.value.auth_secret_id ?? null);
             this.ngrokTokenSecretIdValue.set(this.form.value.ngrok_auth_token_secret_id ?? null);
             this.syncSenderSignals();
             this.isEnabledValue.set(this.form.getRawValue().is_enabled ?? true);
             if (this.mode() === 'new') this.emit();
+        });
+        // `form.events` fires on value, status AND touched changes — plain valueChanges misses
+        // `markAllAsTouched`, so we subscribe to events for the issues-panel refresh.
+        this.form.events.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
+            this.formTick.update((tick) => tick + 1);
         });
         this.service.changed$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
             if (this.triggersLoaded()) this.loadTriggers();
@@ -411,6 +511,14 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
     currentValue(): WebhookTriggerWrite | null {
         if (this.mode() === 'existing') return this.selectedExistingId();
         return this.buildNew();
+    }
+
+    scrollToIssue(issue: Issue): void {
+        if (!issue.path) return;
+        const element = this.host.nativeElement;
+        const target = element.querySelector<HTMLElement>(`[formcontrolname="${CSS.escape(issue.path)}"]`);
+        if (!target) return;
+        scrollAndFocusControl(target);
     }
 
     /** Adds the preset and, once it is drawn, puts the focus on its remove button, which takes the button's place. */
@@ -587,6 +695,7 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
             this.keepsStoredSenders.set(!isWebhookSourceMode(value.source_mode));
             this.isEnabledValue.set(value.is_enabled);
             this.providerType.set(value.provider_type ?? null);
+            this.pathValue.set(value.path ?? '');
             this.authKindValue.set(existingKind);
             this.authSecretIdValue.set(existingSecretId);
             this.ngrokTokenSecretIdValue.set(value.ngrok_config?.auth_token_secret_id ?? null);
@@ -613,6 +722,7 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
         this.keepsStoredSenders.set(false);
         this.isEnabledValue.set(true);
         this.providerType.set(null);
+        this.pathValue.set('');
         this.authKindValue.set(null);
         this.authSecretIdValue.set(null);
         this.ngrokTokenSecretIdValue.set(null);

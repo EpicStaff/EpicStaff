@@ -33,7 +33,7 @@
 
             <!-- The dialog opens with the focus here, its first field. -->
             <app-custom-input
-                cdkFocusInitial
+                [autofocus]="true"
                 data-test="organization-dialog-name-input"
                 placeholder="Enter organization name"
                 ariaLabel="Organization Name"

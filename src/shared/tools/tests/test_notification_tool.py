@@ -69,6 +69,27 @@ class TestNotificationToolEmail:
 
         assert result.startswith("Notification email sent to ops@example.com")
 
+    def test_email_sends_the_secret_an_api_key_marker_names(self, monkeypatch):
+        import json as _json
+
+        from epicstaff_secrets import clear_cache
+
+        monkeypatch.setenv("EPICSTAFF_SECRETS", _json.dumps({"ops_api_key": "secret-key"}))
+        clear_cache()
+        notify_module.api_key = "epicstaff_secret(ops_api_key)"
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            assert request.headers["X-Api-Key"] == "secret-key"
+            return httpx.Response(200, json={"sent": True})
+
+        _mock_httpx_client(monkeypatch, handler)
+        try:
+            result = notify_main(message="Build done", channel="email", target="ops@example.com")
+        finally:
+            clear_cache()
+
+        assert result.startswith("Notification email sent to ops@example.com")
+
     def test_email_missing_api_key_returns_error(self):
         result = notify_main(
             message="Build done", channel="email", target="ops@example.com"

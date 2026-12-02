@@ -49,7 +49,7 @@
             label="Webhook Path"
             formControlName="path"
             placeholder="e.g. my-webhook"
-            [required]="true"
+            [required]="pathRequired()"
             [activeColor]="activeColor()"
             [readonly]="readonly()"
         ></app-custom-input>
@@ -58,7 +58,7 @@
             label="Provider"
             tooltipText="How requests reach this webhook: through an ngrok tunnel, or directly on this server's public address."
             formControlName="provider_type"
-            [required]="true"
+            [required]="providerRequired()"
             [items]="providerItems"
             [readonly]="readonly()"
         />
@@ -114,7 +114,7 @@
                 tooltipText="Fixed authentication strategy for inbound requests to this trigger: Webhook Node sends the EPICSTAFF_API_KEY header, Telegram Node sends the X-Telegram-Bot-Api-Secret-Token header, and Twilio is verified via its own X-Twilio-Signature header."
                 formControlName="auth_kind"
                 [items]="authKindItems"
-                [disabled]="authKindLocked()"
+                [locked]="authKindLocked()"
                 [readonly]="readonly()"
             />
             @if (authKindLocked() && !readonly()) {

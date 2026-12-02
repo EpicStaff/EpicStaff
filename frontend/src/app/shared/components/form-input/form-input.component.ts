@@ -25,7 +25,7 @@ let nextInputId = 0;
         <div class="form-group">
             @if (label) {
                 <div class="label-container">
-                    <label [for]="id">{{ label }}</label>
+                    <label [for]="controlId">{{ label }}</label>
                     @if (required) {
                         <span class="required">*</span>
                     }
@@ -51,7 +51,7 @@ let nextInputId = 0;
                     <input
                         #inputEl
                         [type]="effectiveType"
-                        [id]="id"
+                        [id]="controlId"
                         [name]="name"
                         [attr.autocomplete]="effectiveAutocomplete"
                         [attr.spellcheck]="spellcheck"
@@ -275,6 +275,12 @@ export class CustomInputComponent implements ControlValueAccessor, AfterViewInit
 
     passwordVisible: boolean = false;
     protected composing = false;
+
+    protected get controlId(): string {
+        return this.id || this.autoId;
+    }
+
+    private readonly autoId = `app-custom-input-${++nextInputId}`;
 
     private readonly supportsTextSecurity: boolean =
         typeof CSS !== 'undefined' &&

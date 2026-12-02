@@ -227,7 +227,7 @@
                         <div class="table__col">
                             @if (canUpdateKnowledges()) {
                                 <app-select
-                                    [disabled]="!canUpdateKnowledges()"
+                                    [locked]="!canUpdateKnowledges()"
                                     mod="small"
                                     tooltip="Chunk strategy"
                                     [items]="chunkStrategySelectItems"

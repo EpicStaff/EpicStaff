@@ -9,6 +9,7 @@
         placeholder="Search item..."
         [ngModel]="searchTerm()"
         (ngModelChange)="searchTerm.set($event)"
+        [ngModelOptions]="{ standalone: true }"
     />
 
     <div class="filter-menu__list">
