@@ -1,5 +1,4 @@
 @use 'settings-layout' as layout;
-@use '../../../../../../../styles/reset-icon-button' as reset-button;
 
 // The field, then the reset button. Top-aligned, as an error under the field makes it taller.
 :host {
@@ -17,11 +16,13 @@
 }
 
 .settings-resettable-field__reset {
-    // As tall as the field beside it.
-    @include reset-button.reset-icon-button(layout.$reset-button-size);
-}
+    display: flex;
+    flex: 0 0 auto;
 
-// Out of sight and out of the tab order, but still taking its room.
-.settings-resettable-field__reset--hidden {
-    visibility: hidden;
+    // As tall as the field beside it, as the AI Models form sizes it beside a stepper.
+    ::ng-deep .activate-btn {
+        width: layout.$reset-button-size;
+        height: layout.$reset-button-size;
+        border-radius: var(--radius-lg);
+    }
 }

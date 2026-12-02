@@ -6,6 +6,7 @@
         <!-- Hidden, not removed, while nothing differs from the defaults: the header keeps its height. -->
         <app-button
             type="outline-secondary"
+            leftIcon="refresh"
             [style.visibility]="hasOverrides() ? null : 'hidden'"
             (click)="confirmReset()"
             >Reset to defaults</app-button
@@ -19,6 +20,7 @@
         <app-timezone-selector
             [formControl]="form.controls.display_timezone"
             [offerBrowserZone]="true"
+            panelClass="settings-select-panel"
         />
     </app-settings-row>
 
@@ -29,6 +31,7 @@
         <app-timezone-selector
             [formControl]="form.controls.default_timezone"
             [offerBrowserZone]="true"
+            panelClass="settings-select-panel"
         />
     </app-settings-row>
 

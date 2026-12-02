@@ -14,8 +14,8 @@ class ResizeObserverStub {
 }
 
 const ITEMS: SideSectionNavItem[] = [
-    { route: 'general', label: 'General', icon: 'ti-settings' },
-    { route: 'shortcuts', label: 'Shortcuts', icon: 'ti-keyboard' },
+    { route: 'general', label: 'General', icon: 'settings' },
+    { route: 'shortcuts', label: 'Shortcuts', icon: 'shortcut' },
 ];
 
 @Component({

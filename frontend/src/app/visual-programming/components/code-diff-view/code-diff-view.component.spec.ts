@@ -136,9 +136,9 @@ describe('CodeDiffViewComponent', () => {
         expect(firstEditor.layout).not.toHaveBeenCalled();
     });
 
-    it("gives each built editor the user's font size, word wrap and minimap", () => {
+    it("gives each built editor the user's font size and word wrap", () => {
         fakeResizeObservers();
-        currentUser.set({ id: 1, preferences: { code: { editor_font_size: 18, editor_minimap: true } } });
+        currentUser.set({ id: 1, preferences: { code: { editor_font_size: 18 } } });
         render();
         const options: MonacoEditor.IDiffEditorOptions = {};
         const editor = {
@@ -149,7 +149,7 @@ describe('CodeDiffViewComponent', () => {
 
         diffEditor().onInit.emit(editor as unknown as MonacoEditor.IStandaloneDiffEditor);
 
-        expect(options).toMatchObject({ fontSize: 18, wordWrap: 'on', minimap: { enabled: true } });
+        expect(options).toMatchObject({ fontSize: 18, wordWrap: 'on' });
     });
 
     it('stops watching its size when it is removed', () => {

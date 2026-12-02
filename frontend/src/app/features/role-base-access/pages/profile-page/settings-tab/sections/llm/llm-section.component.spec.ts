@@ -128,9 +128,13 @@ describe('LlmSectionComponent', () => {
         return ids.map((id) => document.getElementById(id)?.textContent?.trim()).join(' ') || undefined;
     }
 
-    /** The field's reset button: always there, so the row keeps its width, but hidden while the default applies. */
+    /** The field's reset button: always there, so the row keeps its width, but disabled while the default applies. */
     function resetButton(label: string): HTMLButtonElement {
         return numberField(label).querySelector<HTMLButtonElement>(`button[aria-label="Reset ${label} to default"]`)!;
+    }
+
+    function isEnabled(button: HTMLButtonElement): boolean {
+        return !button.disabled;
     }
 
     /** The header's "Reset to defaults": always there, so the header keeps its height, but hidden at times. */
@@ -176,20 +180,39 @@ describe('LlmSectionComponent', () => {
         expect(isShown(headerReset())).toBe(true);
     });
 
-    it.each([
-        { picker: MAIN, key: 'agent_llm_config_id', emptyOption: 'Org default' },
-        { picker: FALLBACK, key: 'agent_fallback_llm_config_id', emptyOption: 'None' },
-    ] as const)("clear removes only the active org's $key entry", ({ picker, key, emptyOption }) => {
-        render({ [key]: { [ORGANIZATION_A.id]: 4, [ORGANIZATION_B.id]: 9 } });
+    it("Clear brings the org default back, removing only the active org's agent_llm_config_id entry", () => {
+        render({ agent_llm_config_id: { [ORGANIZATION_A.id]: 4, [ORGANIZATION_B.id]: 9 } }, 4);
 
-        pickLlm(picker, emptyOption);
+        pickerTrigger(MAIN).click();
+        fixture.detectChanges();
+        expect(document.querySelector('.empty-option')).toBeNull();
+        Array.from(document.querySelectorAll<HTMLButtonElement>('.dropdown-footer button'))
+            .find((button) => button.textContent?.trim() === 'Clear')!
+            .click();
+        fixture.detectChanges();
 
-        expect(savedBody()).toEqual({ [key]: { [ORGANIZATION_A.id]: null } });
+        expect(savedBody()).toEqual({ agent_llm_config_id: { [ORGANIZATION_A.id]: null } });
+        expect(pickerTrigger(MAIN).textContent?.trim()).toBe('Org default · gpt-large (Team)');
+    });
+
+    it('Clear removes only the active org\'s fallback, from under the list that offers no "None"', () => {
+        render({ agent_fallback_llm_config_id: { [ORGANIZATION_A.id]: 4, [ORGANIZATION_B.id]: 9 } });
+
+        pickerTrigger(FALLBACK).click();
+        fixture.detectChanges();
+        expect(document.querySelector('.empty-option')).toBeNull();
+        Array.from(document.querySelectorAll<HTMLButtonElement>('.dropdown-footer button'))
+            .find((button) => button.textContent?.trim() === 'Clear')!
+            .click();
+        fixture.detectChanges();
+
+        expect(savedBody()).toEqual({ agent_fallback_llm_config_id: { [ORGANIZATION_A.id]: null } });
+        expect(pickerTrigger(FALLBACK).textContent?.trim()).toBe('None');
     });
 
     it.each([
         { orgDefault: 4, shown: 'Org default · gpt-large (Team)' },
-        { orgDefault: null, shown: 'Org default · none' },
+        { orgDefault: null, shown: 'None' },
     ])('the LLM picker names the org default config: $shown', ({ orgDefault, shown }) => {
         render({}, orgDefault);
 
@@ -201,21 +224,21 @@ describe('LlmSectionComponent', () => {
 
         expect(numberInput('Temperature').value).toBe('0.7');
         expect(description('Temperature')).toBe('Default');
-        expect(isShown(resetButton('Temperature'))).toBe(false);
+        expect(isEnabled(resetButton('Temperature'))).toBe(false);
 
         type('Temperature', '0.3');
         expect(savedBody()).toEqual({ temperature: 0.3 });
         expect(description('Temperature')).toBeUndefined();
-        expect(isShown(resetButton('Temperature'))).toBe(true);
+        expect(isEnabled(resetButton('Temperature'))).toBe(true);
 
         resetButton('Temperature').click();
         expect(savedBody()).toEqual({ temperature: null });
         expect(numberInput('Temperature').value).toBe('0.7');
         expect(description('Temperature')).toBe('Default');
-        expect(isShown(resetButton('Temperature'))).toBe(false);
+        expect(isEnabled(resetButton('Temperature'))).toBe(false);
     });
 
-    it('moves the focus to the field after a reset, as its reset button hides', () => {
+    it('moves the focus to the field after a reset, as its reset button is disabled', () => {
         render({ temperature: 1 });
 
         resetButton('Temperature').focus();

@@ -160,25 +160,22 @@ export class ListsSettingsComponent {
         { equal: (previous, next) => previous.orgId === next.orgId && previous.pickers === next.pickers }
     );
 
-    /** "None" first: the list then opens with no preset applied. */
+    /** Each list's presets. "Clear" under the list, not an option, opens the list with no preset applied. */
     protected readonly presetItems = computed(() => {
-        const items = {} as Record<PresetKey, SelectItem<number | null>[]>;
+        const items = {} as Record<PresetKey, SelectItem<number>[]>;
         for (const key of PRESET_KEYS) {
-            items[key] = [
-                { name: this.noPresetLabel, value: null },
-                ...(this.presets()[key] ?? []).map((preset) => ({
-                    name: preset.name,
-                    value: preset.id,
-                    tip: preset.sharedBy ? `Shared by ${preset.sharedBy}` : undefined,
-                })),
-            ];
+            items[key] = (this.presets()[key] ?? []).map((preset) => ({
+                name: preset.name,
+                value: preset.id,
+                tip: preset.sharedBy ? `Shared by ${preset.sharedBy}` : undefined,
+            }));
         }
         return items;
     });
 
     /**
-     * The pickers with nothing to offer but "None": their list loaded and holds no preset. A list still loading, or
-     * one that failed to load (a toast says so), keeps its picker.
+     * The pickers with nothing to offer: their list loaded and holds no preset. A list still loading, or one that
+     * failed to load (a toast says so), keeps its picker.
      */
     protected readonly withoutPresets = computed(() => {
         const empty = {} as Record<PresetKey, boolean>;
@@ -186,7 +183,7 @@ export class ListsSettingsComponent {
         return empty;
     });
 
-    /** The user's preset per list in the active org while they may still pick it; any other shows as "None". */
+    /** The user's preset per list in the active org while they may still pick it; any other shows as no preset. */
     protected readonly shownPresets = computed(() => {
         const orgId = this.activeOrgService.activeOrgId();
         const shown = {} as Record<PresetKey, number | null>;
@@ -230,7 +227,7 @@ export class ListsSettingsComponent {
 
     /**
      * Clears every setting of the group in one save; of the presets only the active org's ones of the shown pickers, as
-     * "None" does. A list the user may not read keeps its preset, for the day they may read it again.
+     * "Clear" does. A list the user may not read keeps its preset, for the day they may read it again.
      */
     resetToDefaults(): void {
         const orgId = this.activeOrgService.activeOrgId();
@@ -249,7 +246,7 @@ export class ListsSettingsComponent {
         this.preferencesService.patchSection('lists', { page_size: value });
     }
 
-    /** Only the active org's entry is sent: the server keeps the other orgs' ones. "None" clears it. */
+    /** Only the active org's entry is sent: the server keeps the other orgs' ones. "Clear" (`null`) clears it. */
     protected savePreset(key: PresetKey, value: unknown): void {
         const orgId = this.activeOrgService.activeOrgId();
         const presetId = typeof value === 'number' ? value : null;

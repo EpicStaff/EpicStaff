@@ -190,24 +190,24 @@ describe('ProfilePageComponent with the API keys tab open', () => {
         expect(renderedStatuses(harness)).toEqual(['Revoked']);
     });
 
-    it('shows a Settings tab that opens the settings with their section menu', async () => {
+    it('shows a Preferences tab that opens the settings with their section menu', async () => {
         getMyApiKeys.mockReturnValueOnce(of([]));
         const harness = await openApiKeysTab();
         const element: HTMLElement = harness.fixture.nativeElement;
         const settingsTab = Array.from(element.querySelectorAll<HTMLAnchorElement>('a.route-tab')).find(
-            (tab) => tab.textContent?.trim() === 'Settings'
+            (tab) => tab.textContent?.trim() === 'Preferences'
         )!;
 
         settingsTab.click();
         await harness.fixture.whenStable();
         harness.detectChanges();
 
-        expect(texts(harness, 'a.route-tab.active')).toEqual(['Settings']);
+        expect(texts(harness, 'a.route-tab.active')).toEqual(['Preferences']);
         expect(texts(harness, 'app-settings-tab app-side-section-nav a')).toEqual([
             'General',
             'Flow editor',
             'Shortcuts',
-            'LLM',
+            'Default LLM config',
             'Agents',
             'Knowledge',
             'Voice',

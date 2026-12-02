@@ -87,7 +87,7 @@
 
 <div class="shortcut-editor__actions">
     <app-button
-        type="secondary"
+        [type]="cancelType()"
         [mod]="buttonMod()"
         (click)="closed.emit()"
         >Cancel</app-button

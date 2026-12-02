@@ -27,10 +27,24 @@ import { SettingsTextInputComponent, TextPreference } from '../../settings-secti
 /** The providers whose voice is picked from the list the server offers; an ElevenLabs voice is typed as its ID. */
 type ListedVoiceProvider = Exclude<VoiceProvider, 'elevenlabs'>;
 
-/** A provider's voice row: a picker of the provider's voices, or a field the voice ID is typed in. */
+/**
+ * A provider's voice in the one Voice row, named by the provider: a picker of the provider's voices, or a field the voice ID
+ * is typed in. The field's own name (`fieldLabel`, the typed preference's `label`) says it is the provider's voice,
+ * for its reset button and a screen reader.
+ */
 type VoiceRow =
-    | { readonly kind: 'listed'; readonly provider: ListedVoiceProvider; readonly label: string; readonly hint: string }
-    | { readonly kind: 'typed'; readonly provider: 'elevenlabs'; readonly preference: TextPreference };
+    | {
+          readonly kind: 'listed';
+          readonly provider: ListedVoiceProvider;
+          readonly label: string;
+          readonly fieldLabel: string;
+      }
+    | {
+          readonly kind: 'typed';
+          readonly provider: 'elevenlabs';
+          readonly label: string;
+          readonly preference: TextPreference;
+      };
 
 /** The longest voice and stop word a realtime agent takes. */
 const VOICE_MAX_LENGTH = 100;
@@ -40,17 +54,16 @@ const VOICE_ROWS: readonly VoiceRow[] = [
     {
         kind: 'listed',
         provider: 'openai',
-        label: 'OpenAI voice',
-        hint: 'The voice a new voice agent speaks with on OpenAI',
+        label: 'OpenAI',
+        fieldLabel: 'OpenAI voice',
     },
     {
         kind: 'typed',
         provider: 'elevenlabs',
+        label: 'ElevenLabs',
         preference: {
             key: 'elevenlabs',
             label: 'ElevenLabs voice ID',
-            // The example ID lives in the hint: the field is too narrow to show it in full.
-            hint: 'The voice a new voice agent speaks with on ElevenLabs, e.g. 21m00Tcm4TlvDq8ikWAM',
             appDefault: null,
             maxLength: VOICE_MAX_LENGTH,
             placeholder: 'Voice ID',
@@ -59,8 +72,8 @@ const VOICE_ROWS: readonly VoiceRow[] = [
     {
         kind: 'listed',
         provider: 'gemini',
-        label: 'Gemini voice',
-        hint: 'The voice a new voice agent speaks with on Gemini',
+        label: 'Gemini',
+        fieldLabel: 'Gemini voice',
     },
 ];
 
@@ -169,7 +182,7 @@ export class VoiceSectionComponent {
 
     protected resetVoice(provider: ListedVoiceProvider, picker: SelectComponent): void {
         this.saveVoice(provider, null);
-        // The reset button hides now; without this the focus would drop to the top of the page.
+        // The reset button is disabled now; without this the focus would drop to the top of the page.
         picker.triggerBtn.nativeElement.focus();
     }
 

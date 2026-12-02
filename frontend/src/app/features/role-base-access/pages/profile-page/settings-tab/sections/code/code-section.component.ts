@@ -1,6 +1,23 @@
-import { Component, computed, DestroyRef, effect, inject, signal, untracked, viewChild } from '@angular/core';
+import {
+    Component,
+    computed,
+    DestroyRef,
+    effect,
+    ElementRef,
+    inject,
+    signal,
+    untracked,
+    viewChild,
+} from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ButtonComponent, ConfirmationDialogService, ToggleSwitchComponent } from '@shared/components';
+import {
+    ActivateButtonComponent,
+    ButtonComponent,
+    ColumnResizeDividerComponent,
+    ConfirmationDialogService,
+    createColumnWidthState,
+    ToggleSwitchComponent,
+} from '@shared/components';
 import {
     DEFAULT_MCP_INIT_TIMEOUT,
     DEFAULT_MCP_TIMEOUT,
@@ -20,20 +37,22 @@ import { UserPreferencesService } from '../../../../../../../services/auth/user-
 import { CodeEditorComponent } from '../../../../../../../user-settings-page/tools/custom-tool-editor/code-editor/code-editor.component';
 import { confirmResetToDefaults } from '../../settings-section/confirm-reset-to-defaults';
 import { NumberPreference, SettingsNumberInputComponent } from '../../settings-section/settings-number-input.component';
-import { SettingsResettableFieldComponent } from '../../settings-section/settings-resettable-field.component';
 import { SettingsRowComponent } from '../../settings-section/settings-row.component';
 import { SettingsSectionComponent } from '../../settings-section/settings-section.component';
 
 /** The longest Python node template the server accepts. */
 const PYTHON_TEMPLATE_MAX_LENGTH = 20000;
 
-/** Tall enough for a short function and its imports; a longer template scrolls. */
+/** Tall enough for a short function and its imports; a longer template scrolls, or the editor is expanded. */
 const TEMPLATE_EDITOR_HEIGHT = 240;
+
+/** Where this browser keeps whether the template's editor was left expanded, to open it the same way next time. */
+const TEMPLATE_EXPANDED_STORAGE_KEY = 'settings-code-template-expanded';
 
 let nextCodeSectionId = 0;
 
 type McpTimeoutKey = 'mcp_timeout' | 'mcp_init_timeout';
-type EditorToggleKey = 'editor_word_wrap' | 'editor_minimap';
+type EditorToggleKey = 'editor_word_wrap';
 
 interface EditorToggle {
     readonly key: EditorToggleKey;
@@ -79,11 +98,6 @@ const EDITOR_TOGGLES: readonly EditorToggle[] = [
         label: 'Word wrap',
         hint: 'Wrap long lines instead of scrolling sideways',
     },
-    {
-        key: 'editor_minimap',
-        label: 'Minimap',
-        hint: 'Show an overview of the code at the right edge of the editor',
-    },
 ];
 
 /**
@@ -92,13 +106,19 @@ const EDITOR_TOGGLES: readonly EditorToggle[] = [
  */
 @Component({
     selector: 'app-code-section',
+    host: {
+        '[class.code-section--expanded]': 'isTemplateExpanded()',
+        // Expanded, the settings keep to the width the divider gives them; the editor takes the rest.
+        '[style.--settings-column-width.px]': 'isTemplateExpanded() ? settingsColumnWidth.width() : null',
+    },
     templateUrl: './code-section.component.html',
     styleUrls: ['./code-section.component.scss'],
     imports: [
+        ActivateButtonComponent,
         ButtonComponent,
+        ColumnResizeDividerComponent,
         CodeEditorComponent,
         SettingsNumberInputComponent,
-        SettingsResettableFieldComponent,
         SettingsRowComponent,
         SettingsSectionComponent,
         ToggleSwitchComponent,
@@ -110,11 +130,21 @@ export class CodeSectionComponent {
     // Declared first: the fields below read it as they are created.
     private readonly preferencesService = inject(UserPreferencesService);
 
+    /** This section's own box: beside the expanded editor it is the column the divider resizes. */
+    protected readonly hostElement = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+    /**
+     * Width of the settings beside the expanded editor, kept in this browser as the node panels keep theirs. Double
+     * click on the divider brings the default back.
+     */
+    protected readonly settingsColumnWidth = createColumnWidthState('settings-code-template', 520);
+
     protected readonly code = this.preferencesService.section('code');
 
     /** The template the editor shows: the stored one or the app default, or the text the user is still editing. */
     protected readonly templateText = signal(this.code().python_template ?? DEFAULT_PYTHON_NODE_CODE);
     protected readonly templateTooLong = computed(() => this.templateText().length > PYTHON_TEMPLATE_MAX_LENGTH);
+    /** Whether the template's editor takes the right half of the page at its full height. */
+    protected readonly isTemplateExpanded = signal(readTemplateExpanded());
     protected readonly hasOverrides = computed(() => {
         const code = this.code();
         return (
@@ -122,8 +152,7 @@ export class CodeSectionComponent {
             code.mcp_timeout !== null ||
             code.mcp_init_timeout !== null ||
             code.editor_font_size !== null ||
-            code.editor_word_wrap !== CODE_DEFAULTS.editor_word_wrap ||
-            code.editor_minimap !== CODE_DEFAULTS.editor_minimap
+            code.editor_word_wrap !== CODE_DEFAULTS.editor_word_wrap
         );
     });
 
@@ -142,29 +171,31 @@ export class CodeSectionComponent {
     });
 
     protected readonly templateLabel = 'Python node template';
+    protected readonly templateHint = 'Your template needs a main function — new Python nodes call it.';
     protected readonly templateLabelId = `python-template-label-${++nextCodeSectionId}`;
     protected readonly templateHintId = `python-template-hint-${nextCodeSectionId}`;
     protected readonly templateErrorId = `python-template-error-${nextCodeSectionId}`;
+    protected readonly templateDefaultNoteId = `python-template-default-${nextCodeSectionId}`;
     protected readonly templateLengthError = `Enter at most ${PYTHON_TEMPLATE_MAX_LENGTH} characters`;
     protected readonly templateEditorHeight = TEMPLATE_EDITOR_HEIGHT;
     protected readonly timeouts = MCP_TIMEOUTS;
     protected readonly editorFontSize = EDITOR_FONT_SIZE;
     protected readonly editorToggles = EDITOR_TOGGLES;
-    protected readonly editorGroupTitleId = `code-editor-group-title-${nextCodeSectionId}`;
+    protected readonly mcpGroupTitleId = `mcp-group-title-${nextCodeSectionId}`;
 
     private readonly confirmationDialog = inject(ConfirmationDialogService);
     private readonly destroyRef = inject(DestroyRef);
 
     /** The hint, the "Default" note while the app default applies, and the error while the template is too long. */
-    protected templateDescribedBy(defaultNoteId: string): string {
-        return [
+    protected readonly templateDescribedBy = computed(() =>
+        [
             this.templateHintId,
-            this.code().python_template === null ? defaultNoteId : null,
+            this.code().python_template === null ? this.templateDefaultNoteId : null,
             this.templateTooLong() ? this.templateErrorId : null,
         ]
             .filter((id) => id !== null)
-            .join(' ');
-    }
+            .join(' ')
+    );
 
     /** Saves each edit (the preferences debounce the saves); a template too long is marked and not saved. */
     protected editTemplate(text: string): void {
@@ -176,10 +207,20 @@ export class CodeSectionComponent {
         }
     }
 
+    protected toggleTemplateExpanded(): void {
+        const expanded = !this.isTemplateExpanded();
+        this.isTemplateExpanded.set(expanded);
+        try {
+            localStorage.setItem(TEMPLATE_EXPANDED_STORAGE_KEY, String(expanded));
+        } catch {
+            // localStorage unavailable (quota exceeded, private mode): the editor still expands, until a reload.
+        }
+    }
+
     protected resetTemplate(): void {
         this.templateText.set(DEFAULT_PYTHON_NODE_CODE);
         this.preferencesService.patchSection('code', { python_template: null });
-        // The reset button hides now; without this the focus would drop to the top of the page.
+        // The reset button is disabled now; without this the focus would drop to the top of the page.
         this.templateEditor().focus();
     }
 
@@ -213,10 +254,18 @@ export class CodeSectionComponent {
             mcp_init_timeout: null,
             editor_font_size: null,
             editor_word_wrap: CODE_DEFAULTS.editor_word_wrap,
-            editor_minimap: CODE_DEFAULTS.editor_minimap,
         });
         // "Reset to defaults" hides now; without this the focus would drop to the top of the page.
         this.templateEditor().focus();
+    }
+}
+
+/** The editor was left expanded in this browser; collapsed when nothing is kept or storage cannot be read. */
+function readTemplateExpanded(): boolean {
+    try {
+        return localStorage.getItem(TEMPLATE_EXPANDED_STORAGE_KEY) === 'true';
+    } catch {
+        return false;
     }
 }
 

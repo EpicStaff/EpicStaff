@@ -1,12 +1,10 @@
 // The metrics of a settings page: the profile's Settings tab and every editor shown on it (the flow editor's
 // shortcuts editor in its `page` layout), so a section built by another module reads the same as the tab's own rows.
 
-// One column for every settings section, the same cap as a plugin's settings form.
-$column-max-width: 720px;
 // The width of every control on the right of a row (a picker, the segmented choice, a number field with its reset
-// button), so their edges line up: the width the app's other pickers and filters take, and the LLM picker's own
-// dropdown minimum. A number field is `$control-width - $reset-button-gap - $reset-button-size` wide (232px).
-$control-width: 280px;
+// button), so their edges line up. A field with a reset button is `$control-width - $reset-button-gap -
+// $reset-button-size` wide (352px).
+$control-width: 400px;
 // Room for a 40px control (a picker, the segmented choice), so a toggle row is as tall as a picker row.
 $control-min-height: 40px;
 // A number field's reset button: as tall as the field, and square, after a small gap.

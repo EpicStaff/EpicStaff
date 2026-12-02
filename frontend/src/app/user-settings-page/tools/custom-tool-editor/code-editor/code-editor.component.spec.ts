@@ -81,6 +81,23 @@ describe('CodeEditorComponent', () => {
         expect(query('button.action-icon')).toBeNull();
     });
 
+    it('leaves Copy and Expand to a host that draws its own header buttons', () => {
+        fixture.componentRef.setInput('allowExpand', true);
+        fixture.componentRef.setInput('ownHeaderActions', false);
+        fixture.detectChanges();
+
+        expect(query('app-icon-button[icon="copy"]')).toBeNull();
+        expect(query('app-icon-button[icon="editor-expand"]')).toBeNull();
+    });
+
+    it('titles the default header as the host asks, without the entrypoint', () => {
+        fixture.componentRef.setInput('headerTitle', 'Python node template');
+        fixture.detectChanges();
+
+        expect(query('.editor-title')?.textContent?.trim()).toBe('Python node template');
+        expect(query('.entrypoint-main')).toBeNull();
+    });
+
     describe('compact header', () => {
         function actionButtons(): HTMLButtonElement[] {
             return fixture.debugElement
@@ -322,15 +339,16 @@ describe('CodeEditorComponent', () => {
 
         afterEach(() => vi.unstubAllGlobals());
 
-        it('code editor uses my font size, word wrap and minimap over its own', () => {
+        it('code editor uses my font size and word wrap over its own', () => {
             currentUser.set({
                 id: 1,
-                preferences: { code: { editor_font_size: 18, editor_word_wrap: false, editor_minimap: true } },
+                preferences: { code: { editor_font_size: 18, editor_word_wrap: false } },
             });
 
             const options = startEditor();
 
-            expect(options).toMatchObject({ fontSize: 18, wordWrap: 'off', minimap: { enabled: true } });
+            expect(options).toMatchObject({ fontSize: 18, wordWrap: 'off' });
+            expect(options).not.toHaveProperty('minimap');
             expect(options.readOnly).toBe(false);
         });
 

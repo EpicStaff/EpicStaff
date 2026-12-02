@@ -105,10 +105,13 @@ export class LlmSectionComponent {
             LLM_NUMBER_PREFERENCES.some(({ key }) => this.ai()[key] !== null)
     );
 
-    /** What a new agent gets with no LLM of mine: the org's default agent LLM, named as the picker names a config. */
+    /**
+     * What a new agent gets with no LLM of mine: the org's default agent LLM, named as the picker names a config; with
+     * none, "None", as the fallback picker says it.
+     */
     protected readonly orgDefaultLabel = computed(() => {
         const configId = this.newAgentDefaults.orgLlmConfig();
-        if (configId === null) return 'Org default · none';
+        if (configId === null) return this.noLlmLabel;
         const config = this.fullLlmConfigService.fullLLMConfigs().find((candidate) => candidate.id === configId);
         if (!config) return 'Org default';
         const modelName = config.modelDetails?.name || 'Unknown Model';
@@ -128,7 +131,7 @@ export class LlmSectionComponent {
     protected readonly agentLlmConfig = new FormControl<number | null>(null);
     protected readonly agentFallbackLlmConfig = new FormControl<number | null>(null);
     protected readonly numberPreferences = LLM_NUMBER_PREFERENCES;
-    protected readonly noFallbackLabel = 'None';
+    protected readonly noLlmLabel = 'None';
 
     constructor() {
         this.agentLlmConfig.valueChanges

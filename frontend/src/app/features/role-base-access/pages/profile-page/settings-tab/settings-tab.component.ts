@@ -4,7 +4,7 @@ import { SideSectionNavComponent } from '@shared/components';
 
 import { SETTINGS_SECTIONS } from './settings-sections';
 
-/** The profile's Settings tab: a menu of sections on the left, the open section on the right. */
+/** The profile's Preferences tab: a menu of sections on the left, the open section on the right. */
 @Component({
     selector: 'app-settings-tab',
     templateUrl: './settings-tab.component.html',

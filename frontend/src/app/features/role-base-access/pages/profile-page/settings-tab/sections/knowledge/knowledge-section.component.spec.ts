@@ -107,6 +107,14 @@ describe('KnowledgeSectionComponent', () => {
         fixture.detectChanges();
     }
 
+    /** "Clear" under the open list: the picker offers no empty option of its own. */
+    function clearEmbedder(): void {
+        embedderTrigger().click();
+        fixture.detectChanges();
+        document.querySelector<HTMLButtonElement>('.selector__footer button')!.click();
+        fixture.detectChanges();
+    }
+
     function strategy(label: string): HTMLButtonElement {
         return Array.from(element().querySelectorAll<HTMLButtonElement>('.segmented__option')).find(
             (option) => option.textContent?.trim() === label
@@ -132,9 +140,13 @@ describe('KnowledgeSectionComponent', () => {
         return numberField(label).querySelector('.input__message')?.textContent?.trim();
     }
 
-    /** The field's reset button: always there, so the row keeps its width, but hidden while the default applies. */
+    /** The field's reset button: always there, so the row keeps its width, but disabled while the default applies. */
     function resetButton(label: string): HTMLButtonElement {
         return numberField(label).querySelector<HTMLButtonElement>(`button[aria-label="Reset ${label} to default"]`)!;
+    }
+
+    function isEnabled(button: HTMLButtonElement): boolean {
+        return !button.disabled;
     }
 
     /** The header's "Reset to defaults": always there, so the header keeps its height, but hidden at times. */
@@ -182,14 +194,27 @@ describe('KnowledgeSectionComponent', () => {
         expect(isShown(headerReset())).toBe(true);
     });
 
-    it("None clears only the active org's embedder", () => {
+    it("Clear clears only the active org's embedder", () => {
         render({ embedder_id: { [ORGANIZATION_A.id]: 5, [ORGANIZATION_B.id]: 9 } });
 
         expect(embedderTrigger().textContent?.trim()).toBe('Small');
 
-        pickEmbedder('None');
+        clearEmbedder();
 
         expect(savedBody()).toEqual({ embedder_id: { [ORGANIZATION_A.id]: null } });
+        expect(embedderTrigger().textContent?.trim()).toBe('None');
+    });
+
+    it('offers the embedders only, with no "None" among them', () => {
+        render();
+
+        embedderTrigger().click();
+        fixture.detectChanges();
+
+        expect(
+            Array.from(document.querySelectorAll('.selector__option'), (option) => option.textContent?.trim())
+        ).not.toContain('None');
+        expect(document.querySelector('.selector__footer button')!.textContent!.trim()).toBe('Clear');
     });
 
     it.each([
@@ -237,7 +262,7 @@ describe('KnowledgeSectionComponent', () => {
 
             expect(savedBody()).toEqual({ [key]: null });
             expect(shown(label)).toBe(appDefault);
-            expect(isShown(resetButton(label))).toBe(false);
+            expect(isEnabled(resetButton(label))).toBe(false);
         }
     );
 
@@ -311,7 +336,7 @@ describe('KnowledgeSectionComponent', () => {
 
         expectNoSave();
         expect(fieldError('Chunk size')).toBe('Enter a value from 2000 to 8000, at least twice the chunk overlap');
-        expect(isShown(resetButton('Chunk size'))).toBe(true);
+        expect(isEnabled(resetButton('Chunk size'))).toBe(true);
     });
 
     it('"Reset to defaults" clears every setting and only the active org\'s embedder, in one save', () => {

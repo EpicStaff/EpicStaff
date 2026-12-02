@@ -2,27 +2,24 @@
 
 :host {
     display: block;
-    max-width: layout.$column-max-width;
 }
 
-// The title and description on the left; a section's own actions, if it projects any, on the right, centred against
-// them.
+// The title with a section's own actions, if it projects any, on its line at the right; the description under them
+// across the whole width, so the actions (kept in place, hidden at times) take no room from it.
 .settings-section__header {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+        'title actions'
+        'description description';
     align-items: center;
-    gap: layout.$row-gap;
+    column-gap: layout.$row-gap;
+    row-gap: 4px;
     margin-bottom: 16px;
 }
 
-.settings-section__heading {
-    display: flex;
-    flex: 1 1 auto;
-    flex-direction: column;
-    gap: 4px;
-    min-width: 0;
-}
-
 .settings-section__actions {
+    grid-area: actions;
     display: flex;
     flex: 0 0 auto;
     align-items: center;
@@ -36,6 +33,7 @@
 
 // As tall as a menu row, with the text centred in it, so the title sits on the same line as the first menu row.
 .settings-section__title {
+    grid-area: title;
     display: flex;
     align-items: center;
     min-height: layout.$menu-row-height;
@@ -44,6 +42,7 @@
 }
 
 .settings-section__description {
+    grid-area: description;
     margin: 0;
     color: var(--color-text-secondary);
 }

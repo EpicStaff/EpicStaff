@@ -6,6 +6,7 @@
         <!-- Hidden, not removed, while nothing differs from the defaults: the header keeps its height. -->
         <app-button
             type="outline-secondary"
+            leftIcon="refresh"
             [style.visibility]="hasOverrides() ? null : 'hidden'"
             (click)="confirmReset()"
             >Reset to defaults</app-button
@@ -13,14 +14,13 @@
     </ng-container>
 
     <app-settings-row
-        label="LLM for new agents"
+        label="Default LLM config"
         hint="Preselected when you create an agent in this organization"
     >
         <app-llm-model-selector
             #llmPicker
             [formControl]="agentLlmConfig"
             [placeholder]="orgDefaultLabel()"
-            [emptyOptionLabel]="orgDefaultLabel()"
         />
     </app-settings-row>
 
@@ -30,8 +30,7 @@
     >
         <app-llm-model-selector
             [formControl]="agentFallbackLlmConfig"
-            [placeholder]="noFallbackLabel"
-            [emptyOptionLabel]="noFallbackLabel"
+            [placeholder]="noLlmLabel"
             [excludedConfigId]="effectiveLlmConfigId()"
         />
     </app-settings-row>

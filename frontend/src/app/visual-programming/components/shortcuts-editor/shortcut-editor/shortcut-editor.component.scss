@@ -1,5 +1,3 @@
-@use '../../../../../styles/settings-layout' as layout;
-
 :host {
     display: flex;
     flex-direction: column;
@@ -115,23 +113,25 @@
     gap: 8px;
 }
 
-// On the settings page the fields read like the page's own controls: 14px text in 40px fields, the field names as
-// row labels.
+// In the settings page's dialog the fields read like a form dialog's (model-config-dialog with app-custom-input):
+// 14px secondary labels 8px above 40px fields, 16px between fields, and Cancel and Save as the dialog footer, 36px
+// below the last field as the dialog body's bottom padding plus the footer's top one.
 :host(.shortcut-editor--page) {
     gap: 16px;
-    padding: 16px;
-    margin: layout.$row-padding-block 0;
 
     .shortcut-editor__field {
         gap: 8px;
     }
 
     .shortcut-editor__label {
-        @include layout.row-label;
+        font-size: var(--text-body-size);
+        font-weight: var(--text-body-weight);
+        line-height: var(--text-body-line-height);
+        color: var(--color-text-secondary);
     }
 
     .shortcut-editor__recorder {
-        height: layout.$control-min-height;
+        height: 40px;
         padding: 0 12px;
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
@@ -146,8 +146,12 @@
     }
 
     .shortcut-editor__feedback {
-        font-size: var(--text-body-size);
-        font-weight: var(--text-body-weight);
-        line-height: var(--text-body-line-height);
+        font-size: var(--text-body-small-size);
+        font-weight: var(--text-body-small-weight);
+        line-height: var(--text-body-small-line-height);
+    }
+
+    .shortcut-editor__actions {
+        margin-top: 20px;
     }
 }

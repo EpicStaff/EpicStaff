@@ -111,8 +111,15 @@ describe('ShortcutsSectionComponent', () => {
         return getComputedStyle(button).visibility !== 'hidden';
     }
 
-    function newShortcutEditor(): Element | null {
-        return fixture.nativeElement.querySelector('.shortcuts__flow > app-shortcut-editor');
+    /** The editor dialog, rendered in an overlay outside the section. */
+    function editorDialog(): HTMLElement | null {
+        return document.querySelector('app-shortcut-editor-dialog');
+    }
+
+    function buttonIn(container: Element, name: string): HTMLButtonElement {
+        return Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
+            (button) => (button.getAttribute('aria-label') ?? button.textContent ?? '').trim() === name
+        )!;
     }
 
     /** The row labelled `label`. */
@@ -171,26 +178,56 @@ describe('ShortcutsSectionComponent', () => {
         http.expectNone({ method: 'PATCH', url: GENERAL_URL });
     });
 
-    it('opens the new-shortcut editor above the list from the header, and gives the focus back on Cancel', async () => {
+    it('opens the new-shortcut editor in a dialog from the header, and gives the focus back on Cancel', async () => {
         await answerFlows(expectFlowsRequest(), []);
-        expect(newShortcutEditor()).toBeNull();
+        expect(editorDialog()).toBeNull();
 
         headerButton('Add shortcut')!.click();
         render();
 
-        const editor = newShortcutEditor()!;
-        expect(editor).not.toBeNull();
-        // Above the first group, where the user is looking, not after the list.
-        expect(fixture.nativeElement.querySelector('.shortcuts__flow').firstElementChild).toBe(editor);
+        const dialog = editorDialog()!;
+        expect(dialog.querySelector('.shortcut-editor-dialog__title')!.textContent!.trim()).toBe('Add shortcut');
+        // The list keeps its place: no editor opens inside it.
+        expect(fixture.nativeElement.querySelector('app-shortcut-editor')).toBeNull();
 
-        const cancel = Array.from(editor.querySelectorAll('button')).find(
-            (button) => (button.textContent ?? '').trim() === 'Cancel'
-        )!;
-        cancel.click();
+        buttonIn(dialog, 'Cancel').click();
         render();
 
-        expect(newShortcutEditor()).toBeNull();
+        expect(editorDialog()).toBeNull();
         expect(document.activeElement).toBe(headerButton('Add shortcut'));
+    });
+
+    it("edits an additional shortcut in a dialog, and gives the focus back to the row's Edit on close", async () => {
+        await answerFlows(expectFlowsRequest(), [
+            { id: 12, name: 'Billing' },
+            { id: 34, name: 'Support' },
+        ]);
+        const edit = buttonIn(fixture.nativeElement, 'Edit Subgraph: Billing shortcut');
+
+        edit.click();
+        render();
+
+        const dialog = editorDialog()!;
+        expect(dialog.querySelector('.shortcut-editor-dialog__title')!.textContent!.trim()).toBe('Edit shortcut');
+        expect(fixture.nativeElement.querySelector('app-shortcut-editor')).toBeNull();
+
+        buttonIn(dialog, 'Close dialog').click();
+        render();
+
+        expect(editorDialog()).toBeNull();
+        expect(document.activeElement).toBe(buttonIn(fixture.nativeElement, 'Edit Subgraph: Billing shortcut'));
+    });
+
+    it('offers the reset of every editable key, disabled while the key is the default', async () => {
+        await answerFlows(expectFlowsRequest(), []);
+        const resets = Array.from(
+            (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('.shortcuts__reset-key button')
+        );
+        const changed = resets.filter((button) => !button.disabled).map((button) => button.getAttribute('aria-label'));
+
+        expect(resets.length).toBeGreaterThan(1);
+        // Only the Python node's key differs from its default.
+        expect(changed).toEqual(['Reset Python Node key']);
     });
 
     it('resets every key to its default from the header, after the confirmation', async () => {

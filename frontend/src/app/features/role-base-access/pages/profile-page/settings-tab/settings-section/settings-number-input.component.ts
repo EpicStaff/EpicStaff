@@ -148,7 +148,7 @@ export class SettingsNumberInputComponent {
         this.control.setValue(this.shown().appDefault, { emitEvent: false });
         this.control.markAsPristine();
         this.valueChange.emit(null);
-        // The reset button hides now; without this the focus would drop to the top of the page.
+        // The reset button is disabled now; without this the focus would drop to the top of the page.
         this.focus();
     }
 

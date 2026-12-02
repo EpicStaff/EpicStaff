@@ -90,7 +90,6 @@ CODE_DEFAULTS = {
     "mcp_init_timeout": None,
     "editor_font_size": None,
     "editor_word_wrap": True,
-    "editor_minimap": False,
 }
 
 LISTS_DEFAULTS = {
@@ -1009,7 +1008,6 @@ def test_voice_by_provider_is_replaced_as_a_whole(member_client, member_only, bo
         ("editor_font_size", 11, False),
         ("editor_font_size", 19, False),
         ("editor_word_wrap", False, True),
-        ("editor_minimap", True, True),
     ],
     ids=[
         "template-kept-as-written",
@@ -1034,7 +1032,6 @@ def test_voice_by_provider_is_replaced_as_a_whole(member_client, member_only, bo
         "font-below-min",
         "font-over-max",
         "word-wrap-off",
-        "minimap-on",
     ],
 )
 def test_code_preference_values(member_client, member_only, key, value, accepted):

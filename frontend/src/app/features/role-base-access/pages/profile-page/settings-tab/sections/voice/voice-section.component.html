@@ -6,6 +6,7 @@
         <!-- Hidden, not removed, while nothing differs from the defaults: the header keeps its height. -->
         <app-button
             type="outline-secondary"
+            leftIcon="refresh"
             [style.visibility]="hasOverrides() ? null : 'hidden'"
             (click)="confirmReset()"
             >Reset to defaults</app-button
@@ -25,45 +26,60 @@
         />
     </app-settings-row>
 
-    @for (row of voiceRows; track row.provider) {
-        @if (row.kind === 'typed') {
-            <app-settings-row
-                [label]="row.preference.label"
-                [hint]="row.preference.hint"
-            >
-                <app-settings-text-input
-                    [preference]="row.preference"
-                    [value]="ownVoices()[row.provider] ?? null"
-                    (valueChange)="saveVoice(row.provider, $event)"
-                />
-            </app-settings-row>
-        } @else {
-            <app-settings-row
-                [label]="row.label"
-                [hint]="row.hint"
-            >
-                <app-settings-resettable-field
-                    #resettable
-                    [label]="row.label"
-                    [followsDefault]="!ownVoices()[row.provider]"
-                    (reset)="resetVoice(row.provider, voicePicker)"
+    <!-- One row for every provider's voice: the label and hint, then under them each provider's name and its field. -->
+    <app-settings-row
+        label="Voice"
+        hint="The voice a new voice agent speaks with on each provider. ElevenLabs takes a voice ID, e.g. 21m00Tcm4TlvDq8ikWAM"
+        [labelsControl]="false"
+        [stacked]="true"
+        #voiceRow
+    >
+        <div class="voice-defaults">
+            @for (row of voiceRows; track row.provider) {
+                <div
+                    class="voice-default"
+                    role="group"
+                    [attr.aria-labelledby]="'voice-default-' + row.provider"
+                    [attr.aria-describedby]="voiceRow.hintId"
                 >
-                    <!-- Until the voices load, or if they fail to, the voice in effect shows by its ID. -->
-                    <app-select
-                        #voicePicker
-                        [items]="voiceItems()[row.provider]"
-                        [selectedValue]="shownVoices()[row.provider]"
-                        [placeholder]="shownVoices()[row.provider]"
-                        [showSearch]="true"
-                        variant="boxed"
-                        panelClass="settings-select-panel"
-                        [ariaDescribedby]="ownVoices()[row.provider] ? null : resettable.defaultNoteId"
-                        (changed)="pickVoice(row.provider, $event)"
-                    />
-                </app-settings-resettable-field>
-            </app-settings-row>
-        }
-    }
+                    <span
+                        class="voice-default__name"
+                        [id]="'voice-default-' + row.provider"
+                        >{{ row.label }}</span
+                    >
+                    @if (row.kind === 'typed') {
+                        <app-settings-text-input
+                            class="voice-default__field"
+                            [preference]="row.preference"
+                            [value]="ownVoices()[row.provider] ?? null"
+                            (valueChange)="saveVoice(row.provider, $event)"
+                        />
+                    } @else {
+                        <app-settings-resettable-field
+                            #resettable
+                            class="voice-default__field"
+                            [label]="row.fieldLabel"
+                            [followsDefault]="!ownVoices()[row.provider]"
+                            (reset)="resetVoice(row.provider, voicePicker)"
+                        >
+                            <!-- Until the voices load, or if they fail to, the voice in effect shows by its ID. -->
+                            <app-select
+                                #voicePicker
+                                [items]="voiceItems()[row.provider]"
+                                [selectedValue]="shownVoices()[row.provider]"
+                                [placeholder]="shownVoices()[row.provider]"
+                                [showSearch]="true"
+                                variant="boxed"
+                                panelClass="settings-select-panel"
+                                [ariaDescribedby]="ownVoices()[row.provider] ? null : resettable.defaultNoteId"
+                                (changed)="pickVoice(row.provider, $event)"
+                            />
+                        </app-settings-resettable-field>
+                    }
+                </div>
+            }
+        </div>
+    </app-settings-row>
 
     <app-settings-row
         label="Language"

@@ -92,9 +92,13 @@ describe('VoiceSectionComponent', () => {
     }
 
     /** The control box of the row labelled `label`. */
+    /** A settings row by its label, or a provider's voice in the Voice row by the provider's name. */
     function row(label: string): HTMLElement {
-        return Array.from(element().querySelectorAll<HTMLElement>('app-settings-row')).find(
-            (candidate) => candidate.querySelector('.settings-row__label')?.textContent?.trim() === label
+        return Array.from(element().querySelectorAll<HTMLElement>('app-settings-row, .voice-default')).find(
+            (candidate) =>
+                candidate
+                    .querySelector(':scope > .settings-row__text .settings-row__label, :scope > .voice-default__name')
+                    ?.textContent?.trim() === label
         )!;
     }
 
@@ -134,16 +138,20 @@ describe('VoiceSectionComponent', () => {
 
     /** The voice a voice row shows: the picked option, or the typed ElevenLabs voice ID. */
     function shownVoice(label: string): string {
-        return label === 'ElevenLabs voice ID' ? textInput(label).value : picked(label);
+        return label === 'ElevenLabs' ? textInput(label).value : picked(label);
     }
 
     function fieldError(label: string): string | undefined {
         return row(label).querySelector('.error-message')?.textContent?.trim();
     }
 
-    /** The field's reset button: always there, so the row keeps its width, but hidden while the default applies. */
+    /** The field's reset button: always there, so the row keeps its width, but disabled while the default applies. */
     function resetButton(label: string): HTMLButtonElement {
-        return row(label).querySelector<HTMLButtonElement>(`button[aria-label="Reset ${label} to default"]`)!;
+        return row(label).querySelector<HTMLButtonElement>('.settings-resettable-field__reset button')!;
+    }
+
+    function isEnabled(button: HTMLButtonElement): boolean {
+        return !button.disabled;
     }
 
     /** The header's "Reset to defaults": always there, so the header keeps its height, but hidden at times. */
@@ -175,15 +183,28 @@ describe('VoiceSectionComponent', () => {
         render();
 
         expect(provider('OpenAI').getAttribute('aria-pressed')).toBe('true');
-        expect(picked('OpenAI voice')).toBe('Alloy');
-        expect(textInput('ElevenLabs voice ID').value).toBe('');
-        expect(picked('Gemini voice')).toBe('Puck');
+        expect(picked('OpenAI')).toBe('Alloy');
+        expect(textInput('ElevenLabs').value).toBe('');
+        expect(picked('Gemini')).toBe('Puck');
         expect(picked('Language')).toBe('Auto');
         expect(textInput('Stop word').value).toBe('stop');
-        for (const label of ['OpenAI voice', 'ElevenLabs voice ID', 'Gemini voice', 'Stop word']) {
-            expect(isShown(resetButton(label))).toBe(false);
+        for (const label of ['OpenAI', 'ElevenLabs', 'Gemini', 'Stop word']) {
+            expect(isEnabled(resetButton(label))).toBe(false);
         }
         expect(isShown(headerReset())).toBe(false);
+    });
+
+    // A row is labelled with the provider alone; its field and reset button say whose voice they are.
+    it('names each voice field after its provider, all in the one Voice row', () => {
+        render();
+
+        expect(row('Voice').querySelectorAll('.voice-default').length).toBe(3);
+        expect(pickerTrigger('OpenAI')).not.toBeNull();
+        expect(textInput('ElevenLabs').getAttribute('aria-label')).toBe('ElevenLabs voice ID');
+        expect(pickerTrigger('Gemini')).not.toBeNull();
+        expect(resetButton('OpenAI').getAttribute('aria-label')).toBe('Reset OpenAI voice to default');
+        expect(resetButton('ElevenLabs').getAttribute('aria-label')).toBe('Reset ElevenLabs voice ID to default');
+        expect(resetButton('Gemini').getAttribute('aria-label')).toBe('Reset Gemini voice to default');
     });
 
     it.each([
@@ -202,19 +223,19 @@ describe('VoiceSectionComponent', () => {
     it.each([
         {
             stored: { gemini: 'Kore' },
-            label: 'OpenAI voice',
+            label: 'OpenAI',
             option: 'Echo',
             saved: { gemini: 'Kore', openai: 'echo' },
         },
         {
             stored: { openai: 'echo', gemini: 'Kore' },
-            label: 'OpenAI voice',
+            label: 'OpenAI',
             option: 'Alloy',
             saved: { gemini: 'Kore' },
         },
         {
             stored: { openai: 'echo', gemini: 'Kore' },
-            label: 'Gemini voice',
+            label: 'Gemini',
             option: 'Puck',
             saved: { openai: 'echo' },
         },
@@ -233,7 +254,7 @@ describe('VoiceSectionComponent', () => {
     it('picking the voice already in effect saves nothing', () => {
         render();
 
-        pick('OpenAI voice', 'Alloy');
+        pick('OpenAI', 'Alloy');
 
         expectNoSave();
     });
@@ -241,16 +262,16 @@ describe('VoiceSectionComponent', () => {
     it('saves a typed ElevenLabs voice ID without the spaces around it, keeping the other voices', () => {
         render({ voice_by_provider: { openai: 'echo' } });
 
-        type('ElevenLabs voice ID', '  21m00Tcm4TlvDq8ikWAM ');
+        type('ElevenLabs', '  21m00Tcm4TlvDq8ikWAM ');
 
         expect(savedBody()).toEqual({ voice_by_provider: { openai: 'echo', elevenlabs: '21m00Tcm4TlvDq8ikWAM' } });
-        expect(isShown(resetButton('ElevenLabs voice ID'))).toBe(true);
+        expect(isEnabled(resetButton('ElevenLabs'))).toBe(true);
     });
 
     it.each([
-        { label: 'OpenAI voice', saved: { elevenlabs: 'voice-id', gemini: 'Kore' }, shows: 'Alloy' },
-        { label: 'ElevenLabs voice ID', saved: { openai: 'echo', gemini: 'Kore' }, shows: '' },
-        { label: 'Gemini voice', saved: { openai: 'echo', elevenlabs: 'voice-id' }, shows: 'Puck' },
+        { label: 'OpenAI', saved: { elevenlabs: 'voice-id', gemini: 'Kore' }, shows: 'Alloy' },
+        { label: 'ElevenLabs', saved: { openai: 'echo', gemini: 'Kore' }, shows: '' },
+        { label: 'Gemini', saved: { openai: 'echo', elevenlabs: 'voice-id' }, shows: 'Puck' },
     ])(
         "the $label reset sends every other voice, without that provider's, and shows $shows",
         ({ label, saved, shows }) => {
@@ -261,7 +282,7 @@ describe('VoiceSectionComponent', () => {
 
             expect(savedBody()).toEqual({ voice_by_provider: saved });
             expect(shownVoice(label)).toBe(shows);
-            expect(isShown(resetButton(label))).toBe(false);
+            expect(isEnabled(resetButton(label))).toBe(false);
         }
     );
 
@@ -316,7 +337,7 @@ describe('VoiceSectionComponent', () => {
 
     it.each([
         { label: 'Stop word', length: 256, error: 'Enter at most 255 characters' },
-        { label: 'ElevenLabs voice ID', length: 101, error: 'Enter at most 100 characters' },
+        { label: 'ElevenLabs', length: 101, error: 'Enter at most 100 characters' },
     ])('a $label of $length characters is marked and not saved', ({ label, length, error }) => {
         render();
 
@@ -329,7 +350,7 @@ describe('VoiceSectionComponent', () => {
 
     it.each([
         { label: 'Stop word', length: 255 },
-        { label: 'ElevenLabs voice ID', length: 100 },
+        { label: 'ElevenLabs', length: 100 },
     ])('a $label of $length characters is saved', ({ label, length }) => {
         render();
 
@@ -353,7 +374,7 @@ describe('VoiceSectionComponent', () => {
 
         expect(savedBody()).toEqual({ provider: null, voice_by_provider: {}, language: null, stop_prompt: null });
         expect(document.activeElement).toBe(provider('OpenAI'));
-        expect(picked('OpenAI voice')).toBe('Alloy');
+        expect(picked('OpenAI')).toBe('Alloy');
         expect(picked('Language')).toBe('Auto');
         expect(textInput('Stop word').value).toBe('stop');
         expect(isShown(headerReset())).toBe(false);

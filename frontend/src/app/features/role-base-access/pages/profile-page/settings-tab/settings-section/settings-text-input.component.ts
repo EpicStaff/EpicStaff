@@ -9,7 +9,8 @@ import { SettingsResettableFieldComponent } from './settings-resettable-field.co
 export interface TextPreference<K extends string = string> {
     readonly key: K;
     readonly label: string;
-    readonly hint: string;
+    /** The row's hint; a field shown in a row of several (a provider's voice) leaves it to that row. */
+    readonly hint?: string;
     /** What applies while nothing is stored, and the field shows; `null` when the app sets nothing, so it stays empty. */
     readonly appDefault: string | null;
     readonly maxLength: number;
@@ -87,7 +88,7 @@ export class SettingsTextInputComponent {
         this.control.setValue(this.preference().appDefault ?? '', { emitEvent: false });
         this.control.markAsPristine();
         this.valueChange.emit(null);
-        // The reset button hides now; without this the focus would drop to the top of the page.
+        // The reset button is disabled now; without this the focus would drop to the top of the page.
         this.focus();
     }
 

@@ -118,13 +118,12 @@ export class KnowledgeSectionComponent {
 
     protected readonly knowledge = this.preferencesService.section('knowledge');
 
-    /** The org's embedders, after "None": a new RAG then starts with no embedder picked. */
-    protected readonly embedderItems = computed<SelectItem<number | null>[]>(() => [
-        { name: this.noEmbedderLabel, value: null },
-        ...this.embeddingConfigStorage.configs().map((config) => ({ name: config.custom_name, value: config.id })),
-    ]);
+    /** The org's embedders. "Clear" under the list, not an option, leaves a new RAG with no embedder picked. */
+    protected readonly embedderItems = computed<SelectItem<number>[]>(() =>
+        this.embeddingConfigStorage.configs().map((config) => ({ name: config.custom_name, value: config.id }))
+    );
 
-    /** The user's embedder for the active org while the org still has it; one it no longer has shows as "None". */
+    /** The user's embedder for the active org while the org still has it; one it no longer has shows as no embedder. */
     private readonly ownEmbedder = computed(() =>
         this.knowledgeDefaults.embedderAmong(this.embeddingConfigStorage.configs().map((config) => config.id))
     );
@@ -217,7 +216,7 @@ export class KnowledgeSectionComponent {
             .subscribe(() => this.resetToDefaults());
     }
 
-    /** Clears every setting in one save; of the embedders only the active org's one, as picking "None" does. */
+    /** Clears every setting in one save; of the embedders only the active org's one, as "Clear" does. */
     private resetToDefaults(): void {
         const orgId = this.activeOrgService.activeOrgId();
         const change: { -readonly [K in keyof KnowledgeDefaults]?: KnowledgeDefaults[K] } = { chunk_strategy: null };

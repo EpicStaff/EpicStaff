@@ -6,6 +6,7 @@
         <!-- Hidden, not removed, while nothing differs from the defaults: the header keeps its height. -->
         <app-button
             type="outline-secondary"
+            leftIcon="refresh"
             [style.visibility]="editor.canResetToDefaults() ? null : 'hidden'"
             (click)="editor.confirmReset()"
             >Reset to defaults</app-button

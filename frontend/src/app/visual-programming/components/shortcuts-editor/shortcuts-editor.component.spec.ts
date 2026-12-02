@@ -486,6 +486,24 @@ describe('ShortcutsEditorComponent', () => {
                 custom_shortcuts: { overrides: {}, custom: [{ action: 'node.task', keys: 'Alt+KeyK' }] },
             });
             patch.succeed();
+            // The focus stays in the list, on the next shortcut, so the page does not jump to Add shortcut.
+            expect(document.activeElement).toBe(buttonNamed('Edit Task Node shortcut'));
+        });
+
+        it('moves the focus to the previous shortcut after deleting the last row, and to Add shortcut when none is left', () => {
+            setUp();
+            loadUser([
+                { action: 'node.agent', keys: 'Shift+KeyP' },
+                { action: 'node.task', keys: 'Alt+KeyK' },
+            ]);
+            openEditor();
+
+            click(buttonNamed('Delete Task Node shortcut'));
+            nextPatch().succeed();
+            expect(document.activeElement).toBe(buttonNamed('Edit Agent Node shortcut'));
+
+            click(buttonNamed('Delete Agent Node shortcut'));
+            nextPatch().succeed();
             expect(document.activeElement).toBe(buttonNamed('Add shortcut'));
         });
     });

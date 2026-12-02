@@ -12,11 +12,12 @@
             matTooltipPosition="right"
             appTooltipOnOverflow=".row__label"
         >
-            <i
-                class="row__icon ti"
-                [class]="item.icon"
+            <app-svg-icon
+                class="row__icon"
+                [icon]="item.icon"
+                [size]="item.iconSize ?? '1rem'"
                 aria-hidden="true"
-            ></i>
+            />
             <span class="row__label">{{ item.label }}</span>
         </a>
     }

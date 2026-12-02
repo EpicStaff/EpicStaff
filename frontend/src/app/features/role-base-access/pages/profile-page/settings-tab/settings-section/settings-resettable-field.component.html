@@ -8,17 +8,12 @@
         >Default</span
     >
 }
-<!-- Hidden, not removed, while the default applies: the fields of every row keep one width. -->
-<button
-    type="button"
+<!-- Disabled, not removed, while the default applies: the fields of every row keep one width. -->
+<!-- The same reset button as the AI Models settings form (schema-form). -->
+<app-activate-button
     class="settings-resettable-field__reset"
-    [class.settings-resettable-field__reset--hidden]="followsDefault()"
-    matTooltip="Reset to default"
-    [attr.aria-label]="'Reset ' + label() + ' to default'"
-    (click)="reset.emit()"
->
-    <app-svg-icon
-        icon="arrow-back-up"
-        size="18px"
-    />
-</button>
+    icon="refresh"
+    [disabled]="followsDefault()"
+    [tooltip]="'Reset ' + label() + ' to default'"
+    (triggered)="reset.emit()"
+/>

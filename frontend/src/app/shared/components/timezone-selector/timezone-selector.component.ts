@@ -125,6 +125,8 @@ export class TimezoneSelectorComponent implements ControlValueAccessor {
      * place. Left out (`null`), the list is as `offerBrowserZone` makes it.
      */
     readonly offerDefaultZone = input<string | null>(null);
+    /** A class for the dropdown's overlay pane, for a page that styles its pickers' panels alike. */
+    readonly panelClass = input<string | string[]>('');
 
     open = signal(false);
     isDisabled = signal(false);
@@ -190,6 +192,7 @@ export class TimezoneSelectorComponent implements ControlValueAccessor {
                 scrollStrategy: this.overlay.scrollStrategies.reposition(),
                 hasBackdrop: true,
                 backdropClass: 'transparent-backdrop',
+                panelClass: this.panelClass() || undefined,
                 width: this.triggerBtn.nativeElement.offsetWidth,
             });
 

@@ -1,9 +1,13 @@
 // The menu's row geometry, for pages that line their content up with it.
 
-// The height of a menu row, the same as an agents page explorer row (tree-node .row).
-$row-height: 28px;
-// The row's inner left padding: the route tabs' padding, so a menu icon sits under the tab icon above it when the
-// menu starts at the tab row's left edge.
-$row-padding-inline: 8px;
+// The same rows as the flows page label sidebar (`label-sidebar` .tree-item): 0.45rem above and below a 14px line
+// of 1.5, so a row is as tall as a label row.
+$row-padding-block: 0.45rem;
+// A page whose menu starts left of where its rows' text should (at its own edge) sets `--side-section-nav-inset-start`,
+// so a highlighted row still reaches that edge.
+$row-padding-start: calc(var(--side-section-nav-inset-start, 0px) + 1rem);
+$row-padding-end: 0.75rem;
+$row-line-height: 1.5;
+$row-height: calc(2 * #{$row-padding-block} + var(--text-body-size) * #{$row-line-height});
 // The icon's box, as wide as a route tab icon (18px); the glyph is centred in it.
 $icon-box-size: 1.125rem;

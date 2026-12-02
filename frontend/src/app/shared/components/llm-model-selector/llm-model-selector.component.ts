@@ -160,19 +160,6 @@ const PANEL_MIN_WIDTH_PX = 280;
 
                         <!-- Models List -->
                         <div class="models-list">
-                            @if (emptyOptionLabel(); as emptyLabel) {
-                                <button
-                                    type="button"
-                                    class="empty-option"
-                                    [class.selected]="!selectedConfig()"
-                                    [attr.aria-pressed]="!selectedConfig()"
-                                    appTooltipOnOverflow=".empty-option__label"
-                                    [matTooltip]="emptyLabel"
-                                    (click)="deselectConfig()"
-                                >
-                                    <span class="empty-option__label">{{ emptyLabel }}</span>
-                                </button>
-                            }
                             @if (filteredConfigs().length === 0) {
                                 <div class="no-results">No matching models found</div>
                             }
@@ -196,16 +183,14 @@ const PANEL_MIN_WIDTH_PX = 280;
                             }
                         </div>
 
-                        @if (!emptyOptionLabel()) {
-                            <div class="dropdown-footer">
-                                <app-button
-                                    type="outline-primary"
-                                    [disabled]="!selectedConfig()"
-                                    (click)="deselectConfig()"
-                                    >Clear</app-button
-                                >
-                            </div>
-                        }
+                        <div class="dropdown-footer">
+                            <app-button
+                                type="outline-primary"
+                                [disabled]="!selectedConfig()"
+                                (click)="deselectConfig()"
+                                >Clear</app-button
+                            >
+                        </div>
                     </div>
                 </ng-template>
             }
@@ -457,42 +442,6 @@ const PANEL_MIN_WIDTH_PX = 280;
                 background-color: var(--color-modals-background);
             }
 
-            .empty-option {
-                display: flex;
-                align-items: center;
-                flex-shrink: 0;
-                width: 100%;
-                height: 40px;
-                padding: 0.25rem 1rem;
-                border: 1px solid var(--color-divider-subtle);
-                border-radius: 4px;
-                background-color: var(--color-ks-line);
-                color: var(--color-text-primary);
-                font-size: var(--text-body-size);
-                font-weight: var(--text-body-weight);
-                line-height: var(--text-body-line-height);
-                text-align: left;
-                cursor: pointer;
-                transition:
-                    border-color 0.15s ease,
-                    background-color 0.15s ease;
-            }
-
-            .empty-option__label {
-                min-width: 0;
-                overflow: hidden;
-                text-overflow: ellipsis;
-                white-space: nowrap;
-            }
-
-            .empty-option:is(:hover, :focus-visible) {
-                background-color: var(--color-ks-hover-row);
-            }
-
-            .empty-option.selected {
-                border-color: var(--accent-color);
-            }
-
             .no-results {
                 padding: 12px;
                 text-align: center;
@@ -518,12 +467,6 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
     // A config id left out of the dropdown options (e.g. the primary model, when picking a fallback).
     // It is not hidden from the trigger if it is already the selected value.
     readonly excludedConfigId = input<number | null>(null);
-
-    /**
-     * When set, the list starts with an option of this label that picks no config (e.g. "Use the org default"), in
-     * place of the footer's Clear button.
-     */
-    readonly emptyOptionLabel = input<string | null>(null);
 
     @Output() modelSelected = new EventEmitter<number>();
 

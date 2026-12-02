@@ -36,7 +36,6 @@ const NO_CODE_DEFAULTS: CodeDefaults = {
     mcp_init_timeout: null,
     editor_font_size: null,
     editor_word_wrap: true,
-    editor_minimap: false,
 };
 
 // jsdom has no ResizeObserver; the header button's collapse-on-overflow only needs it to exist.
@@ -79,6 +78,7 @@ describe('CodeSectionComponent', () => {
         http.verify();
         vi.useRealTimers();
         vi.unstubAllGlobals();
+        vi.restoreAllMocks();
         localStorage.clear();
     });
 
@@ -148,9 +148,13 @@ describe('CodeSectionComponent', () => {
         return row(label).querySelector<HTMLInputElement>('app-toggle-switch input')!;
     }
 
-    /** The field's reset button: always there, so the row keeps its width, but hidden while the default applies. */
+    /** The field's reset button: always there, so the row keeps its width, but disabled while the default applies. */
     function resetButton(label: string): HTMLButtonElement {
         return element().querySelector<HTMLButtonElement>(`button[aria-label="Reset ${label} to default"]`)!;
+    }
+
+    function isEnabled(button: HTMLButtonElement): boolean {
+        return !button.disabled;
     }
 
     /** The header's "Reset to defaults": always there, so the header keeps its height, but hidden at times. */
@@ -184,7 +188,7 @@ describe('CodeSectionComponent', () => {
         expect(shownNumber(REQUEST_TIMEOUT)).toBe('30');
         expect(shownNumber(CONNECTION_TIMEOUT)).toBe('10');
         for (const label of [TEMPLATE, REQUEST_TIMEOUT, CONNECTION_TIMEOUT]) {
-            expect(isShown(resetButton(label))).toBe(false);
+            expect(isEnabled(resetButton(label))).toBe(false);
         }
         expect(isShown(headerReset())).toBe(false);
         expect(descriptions(templateGroup())).toContain('Default');
@@ -193,9 +197,8 @@ describe('CodeSectionComponent', () => {
         expect(row(FONT_SIZE).querySelector('.settings-row__hint')!.textContent!.trim()).toBe(
             'The size of the text in code editors, in pixels. Empty: 14, or 12 on a Mac'
         );
-        expect(isShown(resetButton(FONT_SIZE))).toBe(false);
+        expect(isEnabled(resetButton(FONT_SIZE))).toBe(false);
         expect(toggle('Word wrap').checked).toBe(true);
-        expect(toggle('Minimap').checked).toBe(false);
     });
 
     it.each([
@@ -260,14 +263,101 @@ describe('CodeSectionComponent', () => {
     it('the template reset brings back the app default', () => {
         render({ python_template: 'def main(): pass' });
         expect(shownTemplate()).toBe('def main(): pass');
-        expect(isShown(resetButton(TEMPLATE))).toBe(true);
+        expect(isEnabled(resetButton(TEMPLATE))).toBe(true);
 
         resetButton(TEMPLATE).click();
         fixture.detectChanges();
 
         expect(savedBody()).toEqual({ python_template: null });
         expect(shownTemplate()).toBe(APP_DEFAULT_TEMPLATE);
-        expect(isShown(resetButton(TEMPLATE))).toBe(false);
+        expect(isEnabled(resetButton(TEMPLATE))).toBe(false);
+    });
+
+    describe('the template editor', () => {
+        /** The key this browser keeps the editor's expanded state under. */
+        const EXPANDED_KEY = 'settings-code-template-expanded';
+
+        /** The header's Expand or Collapse button: the page draws it, with Copy and Reset, as the same button. */
+        function expandButton(): HTMLButtonElement {
+            return element().querySelector<HTMLButtonElement>(
+                'app-code-editor button[aria-label="Expand editor"], app-code-editor button[aria-label="Collapse editor"]'
+            )!;
+        }
+
+        function clickExpand(): void {
+            expandButton().click();
+            fixture.detectChanges();
+        }
+
+        function isExpanded(): boolean {
+            return element()
+                .querySelector('.code-section__layout')!
+                .classList.contains('code-section__layout--expanded');
+        }
+
+        it('offers Copy, Expand and Reset in the editor header, in that order', () => {
+            render();
+
+            const names = Array.from(element().querySelectorAll('app-code-editor .right-section button')).map(
+                (button) => button.getAttribute('aria-label')
+            );
+            expect(names).toEqual(['Copy code', 'Expand editor', `Reset ${TEMPLATE} to default`]);
+        });
+
+        it('is titled as the template, not as a tool entrypoint', () => {
+            render();
+
+            const group = element().querySelector('.python-template__field')!;
+            const label = document.getElementById(group.getAttribute('aria-labelledby')!)!;
+            expect(label.closest('app-code-editor .editor-title')).not.toBeNull();
+            expect(label.textContent!.trim()).toBe(TEMPLATE);
+            expect(descriptions(group)).toContain('Your template needs a main function — new Python nodes call it.');
+        });
+
+        it('expands to the full height beside the settings, collapses back, and remembers each in the browser', () => {
+            render();
+            expect(isExpanded()).toBe(false);
+            expect(expandButton().getAttribute('aria-label')).toBe('Expand editor');
+
+            clickExpand();
+
+            expect(isExpanded()).toBe(true);
+            expect(expandButton().getAttribute('aria-label')).toBe('Collapse editor');
+            expect(element().querySelector('app-column-resize-divider')).not.toBeNull();
+            expect(templateEditor().editorHeight()).toBeNull();
+            expect(localStorage.getItem(EXPANDED_KEY)).toBe('true');
+
+            clickExpand();
+
+            expect(isExpanded()).toBe(false);
+            expect(templateEditor().editorHeight()).toBe(240);
+            expect(element().querySelector('app-column-resize-divider')).toBeNull();
+            expect(localStorage.getItem(EXPANDED_KEY)).toBe('false');
+        });
+
+        it.each([
+            { kept: 'true', expanded: true },
+            { kept: 'false', expanded: false },
+            { kept: null, expanded: false },
+        ])('opens expanded: $expanded, when the browser kept $kept', ({ kept, expanded }) => {
+            if (kept !== null) localStorage.setItem(EXPANDED_KEY, kept);
+
+            render();
+
+            expect(isExpanded()).toBe(expanded);
+        });
+
+        it('still opens, collapsed, when the browser storage cannot be read', () => {
+            const getItem = Storage.prototype.getItem;
+            vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (this: Storage, key: string) {
+                if (key === EXPANDED_KEY) throw new Error('storage disabled');
+                return getItem.call(this, key);
+            });
+
+            render();
+
+            expect(isExpanded()).toBe(false);
+        });
     });
 
     it.each([
@@ -310,19 +400,17 @@ describe('CodeSectionComponent', () => {
 
         expect(savedBody()).toEqual({ editor_font_size: null });
         expect(numberInput(FONT_SIZE).value).toBe('');
-        expect(isShown(resetButton(FONT_SIZE))).toBe(false);
+        expect(isEnabled(resetButton(FONT_SIZE))).toBe(false);
     });
 
-    it.each([
-        { label: 'Word wrap', saved: { editor_word_wrap: false } },
-        { label: 'Minimap', saved: { editor_minimap: true } },
-    ])('switching $label saves $saved', ({ label, saved }) => {
+    it('switching Word wrap saves it, and the code editors offer no minimap setting', () => {
         render();
 
-        toggle(label).click();
+        toggle('Word wrap').click();
         fixture.detectChanges();
 
-        expect(savedBody()).toEqual(saved);
+        expect(savedBody()).toEqual({ editor_word_wrap: false });
+        expect(element().textContent).not.toContain('Minimap');
         expect(isShown(headerReset())).toBe(true);
     });
 
@@ -333,7 +421,6 @@ describe('CodeSectionComponent', () => {
             mcp_init_timeout: 25,
             editor_font_size: 16,
             editor_word_wrap: false,
-            editor_minimap: true,
         });
         expect(isShown(headerReset())).toBe(true);
 
@@ -346,14 +433,12 @@ describe('CodeSectionComponent', () => {
             mcp_init_timeout: null,
             editor_font_size: null,
             editor_word_wrap: true,
-            editor_minimap: false,
         });
         expect(shownTemplate()).toBe(APP_DEFAULT_TEMPLATE);
         expect(shownNumber(REQUEST_TIMEOUT)).toBe('30');
         expect(shownNumber(CONNECTION_TIMEOUT)).toBe('10');
         expect(numberInput(FONT_SIZE).value).toBe('');
         expect(toggle('Word wrap').checked).toBe(true);
-        expect(toggle('Minimap').checked).toBe(false);
         expect(isShown(headerReset())).toBe(false);
     });
 

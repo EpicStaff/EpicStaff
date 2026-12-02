@@ -291,9 +291,21 @@ describe('GeneralSectionComponent', () => {
         fixture.detectChanges();
     }
 
-    /** The field's reset button: always there, so the row keeps its width, but hidden while the default applies. */
+    /** "Clear" under the open list: the picker offers no "None" option of its own. */
+    function clearPreset(label: string): void {
+        presetTrigger(label)!.click();
+        fixture.detectChanges();
+        document.querySelector<HTMLButtonElement>('.selector__footer button')!.click();
+        fixture.detectChanges();
+    }
+
+    /** The field's reset button: always there, so the row keeps its width, but disabled while the default applies. */
     function resetButton(label: string): HTMLButtonElement {
         return row(label).querySelector<HTMLButtonElement>(`button[aria-label="Reset ${label} to default"]`)!;
+    }
+
+    function isEnabled(button: HTMLButtonElement): boolean {
+        return !button.disabled;
     }
 
     /** The header's "Reset to defaults": always there, so the header keeps its height, but hidden at times. */
@@ -404,7 +416,7 @@ describe('GeneralSectionComponent', () => {
             for (const label of ['Flows preset', 'Tools preset', 'Audit sessions preset', 'Audit actions preset']) {
                 expect(pickedPreset(label)).toBe('None');
             }
-            expect(isShown(resetButton(ROWS_PER_PAGE))).toBe(false);
+            expect(isEnabled(resetButton(ROWS_PER_PAGE))).toBe(false);
             expect(isShown(headerReset())).toBe(false);
         });
 
@@ -415,7 +427,7 @@ describe('GeneralSectionComponent', () => {
 
             expect(numberInput(ROWS_PER_PAGE).getAttribute('aria-invalid')).toBe('false');
             expect(savedBody(LISTS_URL)).toEqual({ page_size: Number(text) });
-            expect(isShown(resetButton(ROWS_PER_PAGE))).toBe(true);
+            expect(isEnabled(resetButton(ROWS_PER_PAGE))).toBe(true);
             expect(isShown(headerReset())).toBe(true);
         });
 
@@ -454,7 +466,7 @@ describe('GeneralSectionComponent', () => {
 
             expect(savedBody(LISTS_URL)).toEqual({ page_size: null });
             expect(numberInput(ROWS_PER_PAGE).value).toBe('');
-            expect(isShown(resetButton(ROWS_PER_PAGE))).toBe(false);
+            expect(isEnabled(resetButton(ROWS_PER_PAGE))).toBe(false);
         });
 
         it.each([
@@ -480,11 +492,11 @@ describe('GeneralSectionComponent', () => {
             expect(isShown(headerReset())).toBe(true);
         });
 
-        it('picking "None" clears the active org\'s preset', () => {
+        it("Clear clears the active org's preset", () => {
             render({ lists: { flow_preset_id: { [ORGANIZATION_A.id]: 4, [ORGANIZATION_B.id]: 40 } } });
             expect(pickedPreset('Flows preset')).toBe('My running flows');
 
-            pickPreset('Flows preset', 'None');
+            clearPreset('Flows preset');
 
             expect(savedBody(LISTS_URL)).toEqual({ flow_preset_id: { [ORGANIZATION_A.id]: null } });
             expect(pickedPreset('Flows preset')).toBe('None');
@@ -494,7 +506,6 @@ describe('GeneralSectionComponent', () => {
             render();
 
             expect(openPresetPicker('Audit sessions preset')).toEqual([
-                'None',
                 'My sessions',
                 'Team sessions Shared by John Roe',
             ]);
@@ -528,7 +539,7 @@ describe('GeneralSectionComponent', () => {
                 empty: { auditActions: [] },
                 hint: 'No saved presets yet. Save a filter as a preset on the Audit page, User Actions tab, to pick it here',
             },
-        ])('says where to save a preset instead of offering only "None" for the $label', ({ label, empty, hint }) => {
+        ])('says where to save a preset instead of an empty picker for the $label', ({ label, empty, hint }) => {
             render({}, empty);
 
             expect(presetTrigger(label)).toBeNull();
@@ -540,10 +551,10 @@ describe('GeneralSectionComponent', () => {
             for (const other of others) expect(presetTrigger(other)).not.toBeNull();
         });
 
-        it('keeps the picker, offering only "None", when a list fails to load', () => {
+        it('keeps the picker, with no preset to offer, when a list fails to load', () => {
             render({}, { flows: 'fails', tools: [], auditSessions: [], auditActions: [] });
 
-            expect(openPresetPicker('Flows preset')).toEqual(['None']);
+            expect(openPresetPicker('Flows preset')).toEqual([]);
             expect(row('Flows preset').textContent).not.toContain('No saved presets yet');
         });
 
@@ -607,13 +618,13 @@ describe('GeneralSectionComponent', () => {
             fixture.detectChanges();
 
             // Org A's presets are gone while org B's load: a pick now would be stored under org B.
-            expect(openPresetPicker('Flows preset')).toEqual(['None']);
-            document.querySelector<HTMLButtonElement>('.selector__option')!.click();
+            expect(openPresetPicker('Flows preset')).toEqual([]);
+            document.querySelector<HTMLElement>('.cdk-overlay-backdrop')!.click();
             fixture.detectChanges();
 
             answerPresetLists({ ...PRESETS, flows: [{ id: 40, name: 'Org B flows' }] });
 
-            expect(openPresetPicker('Flows preset')).toEqual(['None', 'Org B flows']);
+            expect(openPresetPicker('Flows preset')).toEqual(['Org B flows']);
         });
     });
 

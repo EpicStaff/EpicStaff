@@ -1,11 +1,10 @@
 import { Component, input, output } from '@angular/core';
-import { MatTooltipModule } from '@angular/material/tooltip';
-import { AppSvgIconComponent } from '@shared/components';
+import { ActivateButtonComponent } from '@shared/components';
 import { generateUuid } from '@shared/utils';
 
 /**
  * A preference's field (projected) with the button that brings its default back beside it. While the default applies,
- * the button is hidden, and a visually hidden "Default" note is there for the field to point its `aria-describedby`
+ * the button is disabled, and a visually hidden "Default" note is there for the field to point its `aria-describedby`
  * at (`defaultNoteId`), so a screen reader says the value is the default. The section decides what a reset does and
  * where the focus goes after it.
  */
@@ -13,7 +12,7 @@ import { generateUuid } from '@shared/utils';
     selector: 'app-settings-resettable-field',
     templateUrl: './settings-resettable-field.component.html',
     styleUrls: ['./settings-resettable-field.component.scss'],
-    imports: [AppSvgIconComponent, MatTooltipModule],
+    imports: [ActivateButtonComponent],
 })
 export class SettingsResettableFieldComponent {
     /** The preference's name, for the reset button's accessible name. */
