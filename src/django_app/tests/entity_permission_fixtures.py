@@ -4,6 +4,7 @@ Star-imported by the test modules next to `tests.rbac_cross_org_fixtures`, whose
 `client_as` and `admin_acme` the fixtures here build on.
 """
 
+import re
 import uuid
 from types import SimpleNamespace
 
@@ -13,8 +14,11 @@ from django.db.models import F
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from rbac.access.effective import EffectivePermissions
 from rbac.access.entity_permissions.registry import kind_for_model
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models import Role, RolePermission
+from tables.services.storage_service.access import StorageAccess
 from tables.models import (
     DocumentContent,
     DocumentMetadata,
@@ -257,3 +261,34 @@ CHILD_ROUTES = {
     "graph-versions": lambda flow: GraphVersion.objects.create(graph=flow, name="v1", snapshot={}),
     "sessions": lambda flow: Session.objects.create(graph=flow, status=Session.SessionStatus.END),
 }
+
+
+def unrestricted_storage_access(org_id: int) -> StorageAccess:
+    """The storage access of code acting for the organization itself: every action, everywhere."""
+    return StorageAccess(
+        EntityPermissionResolver(EffectivePermissions(is_superadmin=True, role=None), org_id)
+    )
+
+
+def rows_of(response):
+    """The rows of a list response, paginated or not."""
+    body = response.json()
+    return body["results"] if isinstance(body, dict) and "results" in body else body
+
+
+def without_digits(response):
+    """Status and body with every digit blanked, for answers that repeat the id they were asked about."""
+    return response.status_code, re.sub(r"\d", "", response.content.decode())
+
+
+def denied(item, action):
+    """The `denied_entities` of a refusal of `action` on `item`, which the caller can view."""
+    kind = kind_for_model(type(item))
+    return [
+        {
+            "entity_type": kind.code,
+            "id": item.pk,
+            "name": getattr(item, kind.name_field),
+            "action": action,
+        }
+    ]

@@ -1238,21 +1238,9 @@ class PythonNodeLastTestInputView(OrgScopedServiceViewSetMixin, APIView):
 
     @extend_schema(**_LAST_TEST_INPUT_SWAGGER)
     def get(self, request, pk):
-        assert_org_permission(
-            request.user,
-            self.get_active_org_id(),
-            ResourceType.FLOWS,
-            Permission.READ,
-        )
-
+        # A node of a flow the caller cannot view is not found, like a missing one.
         python_node = self.get_in_active_org_or_404(
-            PythonNode,
-            pk,
-            org_path=self._PYTHONNODE_ORG_PATH,
-            # A node of a flow the caller cannot view is not found, like a missing one.
-            graph__in=EntityPermissionResolver.for_request(request)
-            .accessible(kind_for("flow"))
-            .values("pk"),
+            PythonNode, pk, org_path=self._PYTHONNODE_ORG_PATH, entity_action=Permission.READ
         )
 
         python_node_name = runtime_node_name(

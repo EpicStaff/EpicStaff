@@ -54,6 +54,7 @@ from tests.entity_permission_fixtures import (
     make_python_tool,
     make_role,
     store,
+    without_digits,
 )
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
@@ -69,10 +70,6 @@ READ, CREATE, UPDATE, EXPORT, USE = (
 MISSING_ID = 999_999
 
 pytestmark = pytest.mark.django_db
-
-
-def without_digits(response):
-    return response.status_code, re.sub(r"\d", "", response.content.decode())
 
 
 @pytest.fixture(autouse=True)

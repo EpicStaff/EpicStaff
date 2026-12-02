@@ -27,9 +27,12 @@ from tables.models.graph_models import TaskNode
 from tests.entity_permission_fixtures import (
     ITEM_FACTORIES,
     client_of,
+    denied,
     give_rule,
     make_python_tool,
     make_role,
+    rows_of,
+    without_digits,
 )
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -46,20 +49,6 @@ MODELS = {"python_tool": PythonCodeTool, "mcp_tool": McpTool}
 CONFIGS_URL = "/api/python-code-tool-configs/"
 TOOL_NAMES = {"Order lookup", "Refund helper", "Payroll export", "Web search"}
 MISSING_ID = 999_999
-
-
-def rows_of(response):
-    body = response.json()
-    return body["results"] if isinstance(body, dict) else body
-
-
-def denied(kind, tool, action):
-    return [{"entity_type": kind, "id": tool.id, "name": tool.name, "action": action}]
-
-
-def without_digits(response):
-    """The body with ids blanked, for answers that repeat the id they were asked about."""
-    return re.sub(r"\d", "", response.content.decode())
 
 
 def is_live(tool):
@@ -141,7 +130,7 @@ def test_tool_without_the_action_is_403(support_client, kind, tools, method, act
     )
 
     assert response.status_code == 403, response.content
-    assert response.json()["denied_entities"] == denied(kind, tools.view_only, action)
+    assert response.json()["denied_entities"] == denied(tools.view_only, action)
     assert MODELS[kind].objects.filter(pk=tools.view_only.pk, name="Order lookup").exists()
 
 
@@ -190,7 +179,7 @@ def test_bulk_delete_mixed_ids_is_all_or_nothing(support_client, kind, tools):
     )
 
     assert with_view_only.status_code == 403, with_view_only.content
-    assert with_view_only.json()["denied_entities"] == denied(kind, tools.view_only, "delete")
+    assert with_view_only.json()["denied_entities"] == denied(tools.view_only, "delete")
     # A hidden id is left out like a missing one; the rest is deleted.
     assert with_hidden.status_code == 200, with_hidden.content
     assert with_hidden.json() == {"deleted": 1, "ids": [tools.editable.id, tools.hidden.id]}
@@ -315,7 +304,7 @@ def test_built_in_tool_stays_visible_and_is_never_deleted_for_a_role_with_rules(
     # labels and configurations.
     assert renamed.status_code == 400, renamed.content
     assert deleted.status_code == 403, deleted.content
-    assert deleted.json()["denied_entities"] == denied("python_tool", built_in, "delete")
+    assert deleted.json()["denied_entities"] == denied(built_in, "delete")
     assert bulk_deleted.json()["deleted"] == 0
     assert PythonCodeTool.objects.filter(pk=built_in.pk, name="Web search").exists()
 
@@ -370,7 +359,7 @@ def test_tool_config_follows_its_tool(support_client, acme, support_role):
     assert without_digits(create_hidden) == without_digits(create_missing)
     for refused in (create_view_only, change_view_only, move_to_view_only, delete_view_only):
         assert refused.status_code == 403, refused.content
-        assert refused.json()["denied_entities"] == denied("python_tool", tools.view_only, "update")
+        assert refused.json()["denied_entities"] == denied(tools.view_only, "update")
     assert create_editable.status_code == 201, create_editable.content
     assert set(PythonCodeToolConfig.objects.values_list("tool_id", "name")) == {
         (tools.view_only.id, "view_only config"),
@@ -414,8 +403,7 @@ def test_python_and_mcp_rules_are_independent(django_user_model, acme):
     assert mcp_read.status_code == 200, mcp_read.content
     for refused in (python_delete, python_bulk_delete):
         assert refused.status_code == 403, refused.content
-        assert refused.json()["denied_entities"] == denied(
-            "python_tool", other_python_tool, "delete"
+        assert refused.json()["denied_entities"] == denied(other_python_tool, "delete"
         )
     assert mcp_delete.status_code == 204, mcp_delete.content
     assert not is_live(mcp_tool)

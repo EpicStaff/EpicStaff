@@ -9,13 +9,13 @@ the old name is refused.
 import pytest
 
 from src.shared.epicstaff_storage.path_safety import sanitize_storage_path
-from tables.services.storage_service.access import StorageAccess
 from tables.models import StorageFile
 from tables.services.storage_service.dataclasses import FileInfo
 from tables.services.storage_service.manager import StorageManager
 from tables.services.storage_service.path_utils import check_new_name, storage_key, trash_storage_key
 from tables.services.storage_service.recycle_bin import StorageRecycleBinService
 from tests.storage_tests.storage_writes import store_object
+from tests.entity_permission_fixtures import unrestricted_storage_access
 
 LEGACY_NAME = "quarterly\x07report.txt"
 LEGACY_PATH = f"docs/{LEGACY_NAME}"
@@ -78,14 +78,14 @@ class TestLegacyEntriesStayOperable:
         _seed_legacy_file(manager, fake_backend, org)
         store_object(fake_backend, org.id, "docs/clean.txt", b"clean")
 
-        items = manager.list_(org.id, "docs", access=StorageAccess._unrestricted(org.id))
+        items = manager.list_(org.id, "docs", access=unrestricted_storage_access(org.id))
 
         assert {item.name for item in items} == {LEGACY_NAME, "clean.txt"}
 
     def test_searching_finds_it_by_the_readable_part_of_its_name(self, manager, fake_backend, org):
         _seed_legacy_file(manager, fake_backend, org)
 
-        results, total = manager.search(org.id, "report", access=StorageAccess._unrestricted(org.id))
+        results, total = manager.search(org.id, "report", access=unrestricted_storage_access(org.id))
 
         assert total == 1
         assert [result["path"] for result in results] == [LEGACY_PATH]
@@ -227,7 +227,7 @@ class TestOperationsInsideALegacyFolderAreRejectedByDesign:
         store_object(fake_backend, org.id, "clean.txt", b"copied")
 
         with pytest.raises(ValueError, match="control character"):
-            manager.copy(org.id, "clean.txt", LEGACY_FOLDER, user=org_user.user, access=StorageAccess._unrestricted(org.id))
+            manager.copy(org.id, "clean.txt", LEGACY_FOLDER, user=org_user.user, access=unrestricted_storage_access(org.id))
 
         assert not StorageFile.objects.filter(org=org, path=f"{LEGACY_FOLDER}/clean.txt").exists()
 
@@ -273,6 +273,6 @@ class TestOperationsInsideALegacyFolderAreRejectedByDesign:
         store_object(fake_backend, org.id, LEGACY_PATH, b"legacy")
 
         with pytest.raises(ValueError, match="control character"):
-            manager.copy(org.id, LEGACY_PATH, "clean", user=org_user.user, access=StorageAccess._unrestricted(org.id))
+            manager.copy(org.id, LEGACY_PATH, "clean", user=org_user.user, access=unrestricted_storage_access(org.id))
 
         assert not StorageFile.objects.filter(org=org, path=f"clean/{LEGACY_NAME}").exists()

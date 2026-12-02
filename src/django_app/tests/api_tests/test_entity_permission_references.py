@@ -10,7 +10,7 @@ knowledge source "Payroll docs", the secret "Payroll key" and the file
 
 import re
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from agents.models import (
@@ -21,10 +21,11 @@ from agents.models import (
     SurfaceKnowledge,
     SurfaceMcpTool,
 )
+from asgiref.sync import async_to_sync
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
-from ai_models.models import LLMConfig
+from ai_models.models import LLMConfig, LLMModel, Provider
 from rbac.access.entity_permissions.reference_guard import EntityReferenceGuard
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.access.resolver import PermissionResolver
@@ -41,7 +42,14 @@ from tables.import_export.services.partial_export_service import (
 )
 from tables.graph_versioning.services import GraphVersioningService
 from tables.models.graph_models import AgentNode, KnowledgeNode, SubGraphNode, TaskNode
+from tables.models.flow_assistant_models import (
+    FlowAssistant,
+    FlowAssistantConversation,
+    FlowAssistantMessage,
+)
+from tables.services.flow_assistant import FlowAssistantService
 from tables.services.flow_assistant.tools import _TOOL_CALLABLES
+from tables.services.llm_clients.base import DoneEvent, TokenEvent, ToolCallEvent
 from tests.entity_permission_fixtures import (
     ITEM_FACTORIES,
     client_of,
@@ -49,17 +57,13 @@ from tests.entity_permission_fixtures import (
     make_python_tool,
     make_role,
     store,
+    without_digits,
 )
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 READ, CREATE, UPDATE, USE = Permission.READ, Permission.CREATE, Permission.UPDATE, Permission.USE
 MISSING_ID = 999_999
-
-
-def without_digits(response):
-    """Status and body with ids blanked, for answers that repeat the id they were asked about."""
-    return response.status_code, re.sub(r"\d", "", response.content.decode())
 
 
 @pytest.fixture
@@ -446,6 +450,63 @@ def test_flow_assistant_tools_show_what_the_owner_cannot_view_by_name_only(
     assert overview["subflows"] == [hidden_subflow]
     assert subflow == {**hidden_subflow, "subgraph_graph_id": None}
     assert "error" in by_flow_id
+
+
+# Transactional: the stream closes stale database connections, which a test transaction forbids.
+@pytest.mark.django_db(transaction=True)
+def test_a_flow_assistant_conversation_stores_no_detail_of_an_agent_its_owner_cannot_view(
+    support_user, support_client, acme, items
+):
+    """Through the stream: the stored tool result, read back by the owner, names the agent only."""
+    items.hidden_agent.instruction_list = [{"name": "ledger", "content": "Read the payroll ledger"}]
+    items.hidden_agent.save(update_fields=["instruction_list"])
+    node = TaskNode.objects.create(
+        graph=items.flow, node_name="pay", agent_definition=items.hidden_agent
+    )
+    model = LLMModel.objects.create(
+        name="gpt-4o", llm_provider=Provider.objects.get_or_create(name="openai")[0]
+    )
+    assistant = FlowAssistant.objects.create(
+        graph=items.flow,
+        llm_config=LLMConfig.objects.create(custom_name="Assistant", model=model, org=acme),
+    )
+    conversation = FlowAssistantConversation.objects.create(
+        flow_assistant=assistant, user=support_user
+    )
+    FlowAssistantMessage.objects.create(
+        conversation=conversation, message_index=0, role="user", content="Explain node pay"
+    )
+    turns = iter(
+        [
+            [ToolCallEvent(id="call_1", name="get_node", args={"node_id": str(node.pk)}), DoneEvent()],
+            [TokenEvent(content="It pays."), DoneEvent()],
+        ]
+    )
+
+    async def stream_completion(messages, tools):
+        for event in next(turns):
+            yield event
+
+    async def reply():
+        return [
+            event
+            async for event in FlowAssistantService().stream_reply(
+                conversation, "Explain node pay"
+            )
+        ]
+
+    llm_client = MagicMock(stream_completion=stream_completion)
+    with patch("tables.services.flow_assistant.service.get_llm_client", return_value=llm_client):
+        async_to_sync(reply)()
+    read_back = support_client.get(
+        f"/api/flow-assistants/{items.flow.id}/conversations/{conversation.id}/"
+    )
+
+    assert read_back.status_code == 200, read_back.content
+    stored = read_back.content.decode()
+    assert "Payroll agent" in stored
+    assert "Read the payroll ledger" not in stored
+    assert FlowAssistantMessage.objects.filter(conversation=conversation, role="tool").exists()
 
 
 # ---- carried over from the secrets and files tasks ----

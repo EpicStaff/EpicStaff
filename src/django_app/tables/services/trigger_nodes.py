@@ -33,6 +33,7 @@ from tables.services.graph_bulk_save_service.registry import (
     TRIGGER_NODE_LIST_KEYS,
     TRIGGER_NODE_MODELS,
 )
+from tables.services.recycle_bin.registry import bin_resource_for
 
 # The trigger node types as an export file or a version snapshot names them, in a
 # node's `node_type` (full flow export, snapshot) or as a top-level key (partial export).
@@ -115,10 +116,11 @@ class TriggerNodeAccess:
 
         Call it on the binned row, before restoring it. A restore that brings no
         trigger node back or live (`TriggerNodeInspector.restore_brings_back_any`)
-        resolves nothing and always passes. A flow asks Run on itself; a webhook
-        trigger reconnects the live trigger nodes of the flows using it, as editing it
-        does, so it asks what an edit asks (`assert_may_edit_shared_webhook`); any other
-        root asks `assert_user_may_recreate`.
+        resolves nothing and always passes. What it asks otherwise is the root's
+        bin resource's (`BinResource._assert_may_restore_trigger_nodes`): a flow asks
+        Run on itself; a webhook trigger reconnects the live trigger nodes of the flows
+        using it, as editing it does, so it asks what an edit asks
+        (`assert_may_edit_shared_webhook`); any other root asks `assert_user_may_recreate`.
 
         Raises:
             FlowWithTriggerNodesRequiresUsePermissionError (403): the restore brings
@@ -129,14 +131,21 @@ class TriggerNodeAccess:
         """
         if not TriggerNodeInspector.restore_brings_back_any(root):
             return
-        if isinstance(root, Graph):
-            self._assert_may_recreate_into(self._entity_resolver(user, org_id), root)
-        elif isinstance(root, WebhookTrigger):
-            self._assert_run_on_every(
-                user, org_id, TriggerNodeInspector.graphs_attached_to_webhook_trigger(root)
-            )
-        else:
+        resource_check = bin_resource_for(type(root))._assert_may_restore_trigger_nodes
+        if resource_check is None:
             self.assert_user_may_recreate(user, org_id)
+        else:
+            resource_check(user, org_id, root)
+
+    def _assert_may_restore_flow(self, user, org_id: int, flow: Graph) -> None:
+        self._assert_may_recreate_into(self._entity_resolver(user, org_id), flow)
+
+    def _assert_may_restore_webhook_trigger(
+        self, user, org_id: int, webhook_trigger: WebhookTrigger
+    ) -> None:
+        self._assert_run_on_every(
+            user, org_id, TriggerNodeInspector.graphs_attached_to_webhook_trigger(webhook_trigger)
+        )
 
     # NOTE: private until a public name is approved (proposed: `assert_may_recreate_into`);
     # version restore, the replacing import and the partial import ask it.

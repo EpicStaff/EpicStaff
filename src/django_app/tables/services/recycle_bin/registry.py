@@ -81,6 +81,11 @@ class BinResource:
         before_purge: Deletes, in bounded batches, rows the purge's one cascade
             would load all at once (a flow's sessions). Called with the root inside
             the purge's transaction, before the root is purged.
+        _assert_may_restore_trigger_nodes: What a restore that brings trigger nodes
+            back or live asks of the caller, called with the user, the org id and the
+            root; None asks what copying a flow with trigger nodes asks
+            (`TriggerNodeAccess.assert_user_may_recreate`). Private until a public
+            name is approved.
     """
 
     model: type[Model]
@@ -95,6 +100,9 @@ class BinResource:
     before_restore: Callable[[Model, uuid.UUID], None] | None = field(default=None)
     after_restore: Callable[[Model], None] | None = field(default=None)
     before_purge: Callable[[Model], None] | None = field(default=None)
+    _assert_may_restore_trigger_nodes: Callable[[object, int, Model], None] | None = field(
+        default=None
+    )
 
     @property
     def keeps_references(self) -> bool:
@@ -122,10 +130,16 @@ def bin_resources() -> dict[RecycleBinSource, BinResource]:
         end_old_url_unless_still_its_own,
         register_telegram_bots,
     )
+    from tables.services.trigger_nodes import trigger_node_access
 
     return {
         RecycleBinSource.FLOW: BinResource(
-            Graph, "name", "org", ResourceType.FLOWS, before_purge=delete_flow_sessions
+            Graph,
+            "name",
+            "org",
+            ResourceType.FLOWS,
+            before_purge=delete_flow_sessions,
+            _assert_may_restore_trigger_nodes=trigger_node_access._assert_may_restore_flow,
         ),
         RecycleBinSource.PYTHON_TOOL: BinResource(
             PythonCodeTool, "name", "org", ResourceType.TOOLS, also_taken=Q(built_in=True)
@@ -161,6 +175,9 @@ def bin_resources() -> dict[RecycleBinSource, BinResource]:
             slug_names=True,
             before_restore=end_old_url_unless_still_its_own,
             after_restore=register_telegram_bots,
+            _assert_may_restore_trigger_nodes=(
+                trigger_node_access._assert_may_restore_webhook_trigger
+            ),
         ),
     }
 

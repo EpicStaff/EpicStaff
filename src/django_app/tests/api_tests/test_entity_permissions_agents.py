@@ -29,7 +29,14 @@ from tables.models.realtime_models import (
 from tables.models.webhook_models import RealtimeChannel
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tables.views import views as realtime_views
-from tests.entity_permission_fixtures import client_of, give_rule, make_role
+from tests.entity_permission_fixtures import (
+    client_of,
+    denied,
+    give_rule,
+    make_role,
+    rows_of,
+    without_digits,
+)
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 READ, CREATE, UPDATE, DELETE = (
@@ -44,20 +51,6 @@ REALTIME_URL = "/api/realtime-agent-definitions/"
 SURFACES_URL = "/api/surfaces/"
 INIT_REALTIME_URL = "/api/init-realtime/"
 MISSING_ID = 999_999
-
-
-def rows_of(response):
-    body = response.json()
-    return body["results"] if isinstance(body, dict) else body
-
-
-def denied(agent, action):
-    return [{"entity_type": "agent", "id": agent.id, "name": agent.name, "action": action}]
-
-
-def without_digits(response):
-    """The body with ids blanked, for answers that repeat the id they were asked about."""
-    return re.sub(r"\d", "", response.content.decode())
 
 
 @pytest.fixture
@@ -503,6 +496,23 @@ def test_whole_surface_bin_restores_with_an_owner_agent_in_the_bin(
 
     assert response.status_code == 200, response.content
     assert {entry["name"] for entry in response.json()["restored"]} == {"Shared", "Refund notes"}
+
+
+@pytest.mark.django_db
+def test_whole_surface_bin_reports_a_surface_of_a_view_only_owner_and_restores_the_rest(
+    support_client, surfaces
+):
+    for surface in (surfaces.of_order_desk, surfaces.of_refund_agent):
+        move_to_recycle_bin(surface, None)
+
+    response = support_client.post(
+        f"{SURFACES_URL}recycle-bin/restore/", {"all": True}, format="json"
+    )
+
+    assert response.status_code == 200, response.content
+    assert [entry["id"] for entry in response.json()["restored"]] == [surfaces.of_refund_agent.id]
+    assert [entry["id"] for entry in response.json()["failed"]] == [surfaces.of_order_desk.id]
+    assert not Surface.objects.filter(pk=surfaces.of_order_desk.pk).exists()
 
 
 # ---- chats, recordings and voice channels follow the agent of their realtime part ----

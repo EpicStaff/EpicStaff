@@ -1,6 +1,7 @@
 """Restore or purge several recycle-bin items at once: selected ones, or a whole bin."""
 
 import time
+from collections.abc import Callable
 
 from django.db.models import QuerySet
 from rest_framework.exceptions import APIException
@@ -27,7 +28,14 @@ class RecycleBinBulkService:
 
     @classmethod
     def restore_many(
-        cls, resource: BinResource, org_id: int, ids: list[int] | None, user, *, binned: QuerySet
+        cls,
+        resource: BinResource,
+        org_id: int,
+        ids: list[int] | None,
+        user,
+        *,
+        binned: QuerySet,
+        _assert_may_restore: Callable[[list], None] | None = None,
     ) -> BulkRestoreResult:
         """Restore `ids` in order, or every item of `binned` when `ids` is None.
 
@@ -38,6 +46,8 @@ class RecycleBinBulkService:
         Args:
             binned: The org's bin entries `user` may restore: RecycleBinService.binned()
                 for `resource`, narrowed to the items the user could View.
+            _assert_may_restore: The viewset's own check of one item (its owner's Edit),
+                asked of each item in turn; a refusal fails that item alone.
 
         Raises:
             NotInRecycleBinError: an id isn't in `binned`; nothing is restored.
@@ -46,6 +56,8 @@ class RecycleBinBulkService:
         result = BulkRestoreResult()
         for root in cls._roots(binned, ids):
             try:
+                if _assert_may_restore is not None:
+                    _assert_may_restore([root])
                 trigger_node_access.assert_user_may_restore(user, org_id, root)
                 secret_code_access.assert_user_may_restore(user, org_id, root)
                 result.restored.append(RestoreService.restore(root))

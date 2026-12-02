@@ -204,9 +204,17 @@ class RecycleBinActionsMixin:
         """Restore the selected items, or the whole bin with `all: true`. Failures are reported per item."""
         ids = self._bulk_ids(request)
         binned = self._binned()
-        self._assert_may_restore(binned if ids is None else binned.filter(pk__in=ids))
+        # Items named by id are refused all or nothing; the whole bin (`all: true`) is
+        # judged item by item, so one refused item does not keep the rest in the bin.
+        if ids is not None:
+            self._assert_may_restore(binned.filter(pk__in=ids))
         result = RecycleBinBulkService.restore_many(
-            self._bin_resource(), self.get_active_org_id(), ids, request.user, binned=binned
+            self._bin_resource(),
+            self.get_active_org_id(),
+            ids,
+            request.user,
+            binned=binned,
+            _assert_may_restore=self._assert_may_restore if ids is None else None,
         )
         resource = self._bin_resource()
         return Response(

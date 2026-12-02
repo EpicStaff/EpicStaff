@@ -19,7 +19,15 @@ from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
 from tables.models import DocumentMetadata, SourceCollection, StorageFile
 from tables.services.storage_service.manager import StorageManager
-from tests.entity_permission_fixtures import client_of, give_rule, make_role, stocked
+from tests.entity_permission_fixtures import (
+    client_of,
+    denied,
+    give_rule,
+    make_role,
+    rows_of,
+    stocked,
+    without_digits,
+)
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend, seed_file
 
@@ -37,27 +45,6 @@ MISSING = SimpleNamespace(
     graph_rag=MISSING_ID,
 )  # fmt: skip
 _VIEW_STORAGE_MANAGER = "tables.views.knowledge_views.document_management_views.get_storage_manager"
-
-
-def rows_of(response):
-    body = response.json()
-    return body["results"] if isinstance(body, dict) and "results" in body else body
-
-
-def without_digits(response):
-    """The body with ids blanked, for answers that repeat the id they were asked about."""
-    return re.sub(r"\d", "", response.content.decode())
-
-
-def denied(collection, action):
-    return [
-        {
-            "entity_type": "knowledge_source",
-            "id": collection.collection_id,
-            "name": collection.collection_name,
-            "action": action,
-        }
-    ]
 
 
 def ids_of(stock):

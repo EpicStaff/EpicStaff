@@ -1,6 +1,9 @@
-from django.db.models import Q, QuerySet
+from django.db.models import Model, Q, QuerySet
+from rbac.access.entity_permissions.errors import EntityPermissionDeniedError, _denied_entities
+from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION
 from rbac.access.entity_permissions.registry import kind_for_model
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
+from rbac.models.enums import Permission
 from rbac.scoping.fields import OrgScopedPrimaryKeyRelatedField
 from rest_framework import serializers
 from tables.models.base_models import SOFT_DELETE_FIELD_NAMES, without_internal_rows
@@ -45,12 +48,58 @@ class KeptLinkPrimaryKeyRelatedField(OrgScopedPrimaryKeyRelatedField):
     "What the row links to now" comes from `current_linked_ids`, so a nested serializer
     resolves it through its hooks (`parent_attribute`, `get_current_secret_reference`).
     Works as a single FK and as the child of `many=True`.
+
+    A single link to an item the caller cannot view is theirs to keep, not to change:
+    the read shows it as null, so null (an echo of that read) keeps the link, and any
+    other value is refused, naming the item without its id.
     """
 
     def __init__(self, *args, queryset=None, **kwargs):
         if queryset is not None:
             queryset = without_internal_rows(queryset.model.all_objects.all())
         super().__init__(*args, queryset=queryset, **kwargs)
+
+    def validate_empty_values(self, data):
+        if data is None:
+            hidden = self._hidden_current_link()
+            if hidden is not None:
+                return True, hidden
+        return super().validate_empty_values(data)
+
+    def to_internal_value(self, data):
+        row = super().to_internal_value(data)
+        hidden = self._hidden_current_link()
+        if hidden is not None and row.pk != hidden.pk:
+            kind = kind_for_model(self.queryset.model)
+            name = getattr(hidden, kind.name_field)
+            raise EntityPermissionDeniedError(
+                denied=_denied_entities(kind, hidden.pk, name, int(Permission.READ))
+            )
+        return row
+
+    def _hidden_current_link(self) -> Model | None:
+        """The item this single field links to now, when the caller may not view it; else None.
+
+        An item in the recycle bin is judged as if restored, as the read judges it. A row
+        the model keeps internal, or a field that is the child of `many=True`, has none.
+        """
+        request = self.context.get("request")
+        kind = kind_for_model(self.queryset.model) if self.queryset is not None else None
+        if request is None or kind is None or isinstance(self.parent, serializers.ManyRelatedField):
+            return None
+        owner, source = self._owner()
+        linked_ids = current_linked_ids(serializer=owner, source=source) if owner else frozenset()
+        if not linked_ids:
+            return None
+        linked = (
+            EntityPermissionResolver.for_request(request)
+            .with_actions(kind, self.queryset.model._base_manager.all(), include_binned=True)
+            .filter(pk__in=linked_ids)
+            .first()
+        )
+        if linked is None or getattr(linked, _MASK_ANNOTATION) & Permission.READ:
+            return None
+        return linked
 
     def get_queryset(self):
         queryset = super().get_queryset()

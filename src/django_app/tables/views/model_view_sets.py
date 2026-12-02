@@ -2364,32 +2364,26 @@ class ClassificationDecisionTableNodeModelViewSet(
 
     @transaction.atomic
     def create(self, request, *args, **kwargs):
-        node, _ = self._node_service.create_or_update(
-            data=request.data, request=request, **self._parent_checks()
-        )
+        node = self._create_or_update(request)
         return Response(self.get_serializer(node).data, status=status.HTTP_201_CREATED)
 
     @transaction.atomic
     def update(self, request, *args, **kwargs):
         partial = kwargs.pop("partial", False)
-        instance = self.get_object()
-        node, _ = self._node_service.create_or_update(
-            data=request.data,
-            instance=instance,
-            partial=partial,
-            request=request,
-            **self._parent_checks(),
-        )
+        node = self._create_or_update(request, self.get_object(), partial=partial)
         return Response(self.get_serializer(node).data, status=status.HTTP_200_OK)
 
-    def _parent_checks(self) -> dict:
-        """The service builds its own serializer, so it is handed the view's parent checks:
-        a flow the caller cannot view fails at the `graph` field like a missing one, and
-        the flow the node goes into needs Edit."""
-        return {
-            "narrow_parent": self._narrow_parent_field,
-            "check_parent": self._assert_parent_in_active_org,
-        }
+    def _create_or_update(self, request, instance=None, *, partial: bool = False):
+        # `get_serializer` narrows the `graph` field: a flow the caller cannot view fails
+        # there like a missing one. The flow the node goes into needs Edit.
+        node_data, children = self._node_service._split_children(request.data)
+        serializer = self.get_serializer(instance, data=node_data, partial=partial)
+        serializer.is_valid(raise_exception=True)
+        self._assert_parent_in_active_org(serializer)
+        node, _ = self._node_service.create_or_update(
+            serializer, children, partial=partial, request=request
+        )
+        return node
 
     @extend_schema(
         request=CdtExplainRequestSerializer,

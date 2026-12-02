@@ -26,28 +26,8 @@ _SIX_TYPES = {"FLOWS", "AGENTS", "TOOLS", "KNOWLEDGE_SOURCES", "SECRETS", "FILES
 _ITEM_ACTIONS = {"READ", "UPDATE", "DELETE", "EXPORT", "USE"}
 _CHECKS = {"can", "can_by_default", "assert_org_permission", "assert_row_org_permission"}
 
-_GATE_THEN_FLOW = "type gate first, then View on the flow (`_get_graph_in_org_or_404`)"
-
 # (file, function, check, resource type, action) -> why it stays on the type.
 ALLOWED = {
-    ("tables/views/flow_assistant_views.py", "FlowAssistantConfigView.get",
-     "assert_org_permission", "FLOWS", "READ"): _GATE_THEN_FLOW,
-    ("tables/views/flow_assistant_views.py", "FlowAssistantConfigView.patch",
-     "assert_org_permission", "FLOWS", "UPDATE"):
-        "type gate first, then Edit on the flow (`_get_graph_in_org_or_404`)",
-    ("tables/views/flow_assistant_views.py", "FlowAssistantConversationsView.get",
-     "assert_org_permission", "FLOWS", "READ"): _GATE_THEN_FLOW,
-    ("tables/views/flow_assistant_views.py", "FlowAssistantConversationsView.post",
-     "assert_org_permission", "FLOWS", "READ"): _GATE_THEN_FLOW,
-    ("tables/views/flow_assistant_views.py", "FlowAssistantConversationView.get",
-     "assert_org_permission", "FLOWS", "READ"): _GATE_THEN_FLOW,
-    ("tables/views/flow_assistant_views.py", "FlowAssistantConversationView.delete",
-     "assert_org_permission", "FLOWS", "READ"): _GATE_THEN_FLOW,
-    ("tables/views/flow_assistant_views.py", "FlowAssistantSendMessageView.post",
-     "assert_org_permission", "FLOWS", "READ"): _GATE_THEN_FLOW,
-    ("tables/views/flow_assistant_views.py", "FlowAssistantCancelView.post",
-     "assert_org_permission", "FLOWS", "READ"):
-        "type gate first, then the conversation is looked up among viewable flows",
     ("tables/views/model_view_sets.py", "GraphViewSet.import_entity",
      "assert_org_permission", "FLOWS", "UPDATE"):
         "type gate of a replacing import; Edit on each replaced flow, and Run when its entry "
@@ -55,9 +35,6 @@ ALLOWED = {
     ("tables/views/views.py", "InitRealtimeAPIView.post",
      "assert_org_permission", "AGENTS", "READ"):
         "type gate first, then View on the agent (`assert_can`)",
-    ("tables/views/views.py", "PythonNodeLastTestInputView.get",
-     "assert_org_permission", "FLOWS", "READ"):
-        "type gate first, then the node is looked up among viewable flows",
     ("tables/views/storage_bin_purge_access.py", "StorageBinPurgeAccess.for_request",
      "can", "FILES", "DELETE"):
         "type gate first, then each binned entry is judged by `StorageAccess.purgeable`",

@@ -15,6 +15,7 @@ import pytest
 from django.urls import reverse
 from rest_framework import status
 
+from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
 from tables.graph_versioning.services import GraphVersioningService
 from tables.exceptions import FlowWithTriggerNodesRequiresUsePermissionError
@@ -36,6 +37,7 @@ from tables.models.graph_models import (
 )
 from tables.services.soft_delete import DeleteService
 from tests.custom_role_fixtures import *  # noqa: F401,F403
+from tests.entity_permission_fixtures import client_of, give_rule, make_role
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -412,6 +414,37 @@ class TestImport:
         assert {model.__name__: after[model.__name__] for model in TRIGGER_MODELS} == {
             model.__name__: before[model.__name__] + 1 for model in TRIGGER_MODELS
         }
+
+
+@pytest.mark.django_db
+def test_replacing_a_flow_while_creating_one_with_triggers_needs_run_by_default(
+    django_user_model, acme
+):
+    """Run on the replaced flow does not carry over: the new flow takes the Default Actions."""
+    child = _flow_with_triggers(acme, name="Child flow")
+    parent = _plain_flow(acme, name="Parent flow")
+    SubGraphNode.objects.create(graph=parent, node_name="child", subgraph=child)
+    export_data = _export(parent)
+    # Gone for good: the import creates the child anew, with its trigger nodes.
+    Graph._base_manager.filter(pk=child.pk).delete()
+    role = make_role(acme, "Replacer", **{
+        resource_type.value: int(actions) for resource_type, actions in _grants(FLOWS_EDITOR).items()
+    })  # fmt: skip
+    give_rule(role, parent, Permission.READ | Permission.UPDATE | Permission.USE)
+    user = django_user_model.objects.create_user(email="replacer@example.com", password="x")
+    OrganizationUser.objects.create(user=user, org=acme, role=role)
+    parent.refresh_from_db()
+    save_version_before = parent.save_version
+    before = _row_counts()
+
+    response = _import(
+        client_of(user, acme), export_data, preserve_uuids=True, replace_existing=True
+    )
+
+    _assert_refused(response)
+    assert _row_counts() == before
+    parent.refresh_from_db()
+    assert parent.save_version == save_version_before
 
 
 # ── POST /api/graphs/<id>/partial-import/ ────────────────────────────────────

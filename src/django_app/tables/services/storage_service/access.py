@@ -5,7 +5,6 @@ from typing import NamedTuple
 
 from django.db.models import Exists, F, OuterRef, QuerySet
 from django.db.models.lookups import Exact
-from rbac.access.effective import EffectivePermissions
 from rbac.access.entity_permissions.errors import (
     DeniedEntity,
     EntityPermissionDeniedError,
@@ -76,15 +75,6 @@ class StorageAccess:
         self._kind = kind_for("file")
         self._appearance_by_path: dict[str, _Appearance] = {}
         self._pass_through_by_folder: dict[str, set[str]] = {}
-
-    # NOTE: there is no default access. Code that works on storage for nobody in
-    # particular (an agent run, a reconciler, a test) says so by asking for this one.
-    @classmethod
-    def _unrestricted(cls, org_id: int) -> "StorageAccess":
-        """Return the access of code acting for the organization itself: every action, everywhere."""
-        return cls(
-            EntityPermissionResolver(EffectivePermissions(is_superadmin=True, role=None), org_id)
-        )
 
     def items(
         self, paths: Iterable[str], action: Permission, *, with_contents: bool = False
