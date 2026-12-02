@@ -545,7 +545,7 @@ describe('AgentDetailComponent LLM defaults arriving after the user picked', () 
 
         orgDefaultArrives(fixture, 3);
 
-        expect(shown(fixture)).toEqual({ primary: 'Select LLM model', fallback: 'No fallback' });
+        expect(shown(fixture)).toEqual({ primary: 'Select AI model', fallback: 'No fallback' });
     });
 
     it('a fallback the user picked does not also become the LLM when my default changes', () => {

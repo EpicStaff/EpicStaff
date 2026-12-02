@@ -132,7 +132,7 @@ describe('AgentAdditionalSettingsDialogComponent voice defaults', () => {
     /** The voice the dialog saves with. */
     function savedVoice(): string | undefined {
         Array.from(element().querySelectorAll<HTMLButtonElement>('.actions button'))
-            .find((button) => button.textContent?.includes('Save Changes'))!
+            .find((button) => button.textContent?.includes('Save changes'))!
             .click();
         return closedWith.at(-1)?.voice;
     }
