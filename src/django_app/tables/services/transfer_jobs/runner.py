@@ -9,13 +9,14 @@ from django.conf import settings
 from django.utils import timezone
 from foundation.transport.http.errors import ClientValidationError as ProxiedServiceValidationError
 from rbac.access.asserts import assert_org_permission
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models.enums import Permission
 from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 from tables.clients.errors import ClientError, ClientValidationError
 from tables.exceptions import CustomAPIExeption, TransferJobArchiveRemovedError
 from tables.import_export.archive import temporary_archive
 from tables.import_export.enums import EntityType
-from tables.import_export.permissions import ENTITY_RESOURCE_MAP
+from tables.import_export.permissions import ENTITY_RESOURCE_MAP, ExportAccessPolicy
 from tables.import_export.schemas import ImportSettings
 from tables.models import TransferJob
 from tables.services.import_export_service import ViewSetImportExportService
@@ -181,15 +182,22 @@ class TransferJobRunner:
         resource_type = definition.resource_type_for(job.request)
         not_found = TransferJobError("not_found", "Some of the requested items do not exist.")
         # Checked again here: the creator's rights may have changed since the job was queued.
-        assert_org_permission(user, org_id, resource_type, definition.permission)
+        # Read once for every check before the archive is stored, and once again after.
+        effective = assert_org_permission(user, org_id, resource_type, definition.permission)
         entity_ids = job.request["ids"]
         selected = definition.selected_items(user=user, org_id=org_id, request=job.request)
         if not entity_ids or selected.count() != len(set(entity_ids)):
             raise not_found
         # And on every item, by the creator's own rules.
-        definition._assert_may_export(selected, user=user, org_id=org_id, not_found=not_found)
+        definition._assert_may_export(
+            selected,
+            entity_permissions=EntityPermissionResolver(effective, org_id),
+            not_found=not_found,
+        )
 
-        artifact = definition.write_archive(job, selected, user=user, org_id=org_id)
+        artifact = definition.write_archive(
+            job, selected, policy=ExportAccessPolicy(effective, org_id), org_id=org_id
+        )
         try:
             # The cap bounds what one job may leave in the shared bucket. It is the
             # import jobs' upload cap too, so a flow, agent or collection archive past
@@ -206,8 +214,12 @@ class TransferJobRunner:
             # completes, and its download is refused like one whose right was revoked
             # after completion. The items are read again: one deleted meanwhile is no
             # longer asked about, as on download.
-            assert_org_permission(user, org_id, resource_type, definition.permission)
-            definition._assert_may_export(selected, user=user, org_id=org_id, not_found=not_found)
+            effective = assert_org_permission(user, org_id, resource_type, definition.permission)
+            definition._assert_may_export(
+                selected,
+                entity_permissions=EntityPermissionResolver(effective, org_id),
+                not_found=not_found,
+            )
             with open(artifact.path, "rb") as archive:
                 job.archive_key = self._store.upload_file(job.id, EXPORT_ARCHIVE_NAME, archive)
         finally:

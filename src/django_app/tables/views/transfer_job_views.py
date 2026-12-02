@@ -8,6 +8,7 @@ from django.utils.http import content_disposition_header
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rbac.access.asserts import assert_row_org_permission
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.access.principals import user_api_key_org_id
 from rbac.authorship import resolve_author
 from rbac.identity.tickets import (
@@ -264,8 +265,7 @@ def _assert_downloadable(job: TransferJob, user, api_key_org_id: int | None) -> 
     # The job is the caller's own, so its items are no secret: a hidden one is refused.
     definition._assert_may_export(
         definition.selected_items(user=user, org_id=job.org_id, request=job.request),
-        user=user,
-        org_id=job.org_id,
+        entity_permissions=EntityPermissionResolver.for_user(user, job.org_id),
         not_found=PermissionDenied(_EXPORT_REVOKED),
     )
     # Checked after the right, so only a caller still allowed to export learns of it.

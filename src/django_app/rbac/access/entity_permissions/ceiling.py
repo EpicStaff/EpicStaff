@@ -4,7 +4,7 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, S
 from dataclasses import dataclass
 from types import MappingProxyType
 
-from django.db.models import IntegerField, Model, OuterRef, Q, Subquery, Value
+from django.db.models import IntegerField, Model, OuterRef, Subquery, Value
 from django.db.models.expressions import Expression
 
 from rbac.access.effective import EffectivePermissions
@@ -13,7 +13,7 @@ from rbac.access.entity_permissions.errors import (
     _DenialWording,
     _denied_entities,
 )
-from rbac.access.entity_permissions.kinds import EntityPermissionKind
+from rbac.access.entity_permissions.kinds import _NARROWED_ROW_COUNT, EntityPermissionKind
 from rbac.access.entity_permissions.registry import ENTITY_PERMISSION_KINDS, _has_auto_grant
 from rbac.exceptions import PermissionEscalationError
 from rbac.models import Role, RolePermission
@@ -144,8 +144,9 @@ class _RulePoints:
     nearest of these points above it gives. One exception: a binned row of another
     batch below a binned folder point is narrowed by that folder's rule, so every such
     row is read too and compared like a point (`kind._rows_narrowed_below`, one more
-    query, only when there are binned folder points). So the cost follows the number of
-    rules, and of the rows binned below binned folders, never the number of items.
+    query, only when there are binned folder points; rows answered alike are read as one
+    group). So the cost follows the number of rules, and of the folders holding rows
+    binned below binned folders, never the number of items.
 
     Only what the organization can reach is read. An item in the recycle bin is
     among it (`_rule_point_rows`): its rules apply again once it is restored, so they
@@ -173,9 +174,14 @@ class _RulePoints:
         ruled_item_ids = kind.rule_model.objects.filter(role__in=roles_with_rules).values(
             f"{kind.link_field}_id"
         )
+        # One id list in one subquery, so the items are found by their primary key. An
+        # OR of the two would keep Postgres from a semi-join and read every item of the
+        # organization; an empty side drops out of the union.
+        named_items = kind.model._base_manager.filter(pk__in=named_item_ids).values("pk")
+        point_ids = ruled_item_ids.union(named_items, all=True)
         items = kind._rule_point_rows().filter(kind.org_scope_q(self._org_id))
         return list(
-            items.filter(Q(pk__in=ruled_item_ids) | Q(pk__in=named_item_ids))
+            items.filter(pk__in=point_ids)
             .annotate(
                 **{
                     _ROLE_RULE: self._stored_rule(kind, self._role),
@@ -199,16 +205,20 @@ class _Excess:
     """Actions a role would gain on one item beyond what the actor holds on it.
 
     Attributes:
+        entity_id: None for a group of rows binned below a binned folder.
         name: The item's name; None for an item that could not be read.
         viewable: Whether the actor can view the item. An item the actor cannot view,
             and any item in the recycle bin, is only ever counted, never named.
+        count: How many items this stands for: a group of rows binned below a binned
+            folder, which every rule answers alike, is one excess (`_NARROWED_ROW_COUNT`).
     """
 
     kind: EntityPermissionKind
-    entity_id: int
+    entity_id: int | None
     name: str | None
     actions: int
     viewable: bool
+    count: int = 1
 
 
 class _ItemActionsRule:
@@ -243,6 +253,7 @@ class _ItemActionsRule:
                     name=getattr(point, kind.name_field),
                     actions=beyond,
                     viewable=point.active and bool(held_by_actor(point) & Permission.READ),
+                    count=getattr(point, _NARROWED_ROW_COUNT, 1),
                 )
         # A named item that is not there to compare is refused, not passed over.
         for entity_id in named_item_ids - {point.pk for point in points}:
@@ -317,7 +328,7 @@ def _escalation(excesses: Sequence[_Excess] = ()) -> PermissionEscalationError:
         if excess.viewable
         for entry in _denied_entities(excess.kind, excess.entity_id, excess.name, excess.actions)
     ]
-    hidden_count = sum(not excess.viewable for excess in excesses)
+    hidden_count = sum(excess.count for excess in excesses if not excess.viewable)
     sentences = [
         PermissionEscalationError.default_detail,
         _DenialWording(denied, hidden_count).text(),

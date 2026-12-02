@@ -2,6 +2,8 @@
 on an item that they do not hold on that item themselves."""
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from rbac.access.effective import EffectivePermissions
 from rbac.access.entity_permissions import ENTITY_PERMISSION_KINDS, kind_for
@@ -1225,6 +1227,54 @@ def test_rows_of_a_batch_binned_at_a_binned_folders_path_are_counted_once(editor
         )
 
     assert refused_items(raised) == ([], 2)
+
+
+@pytest.mark.django_db
+def test_every_row_binned_below_a_binned_folder_is_counted_at_a_cost_that_ignores_them(
+    ceiling, acme, beta
+):
+    """"secret/sub" was binned with its files, then "secret" with the role's rule 0 on it,
+    then another "secret" with the actor's rule hiding it. Widening the role's rule to View
+    gives it View on the binned "sub" and on each file in it: each is counted, and four
+    times the files cost no more queries than one."""
+
+    def widen_with_files_below(org, file_count):
+        file_paths = [f"secret/sub/{number}.txt" for number in range(file_count)]
+        hidden_folder, *_ = store(org, "secret/", "secret/sub/", *file_paths)
+        StorageFileSync.on_soft_delete(org.id, "secret/sub/", user=None)
+        StorageFileSync.on_soft_delete(org.id, "secret/", user=None)
+        (other_folder,) = store(org, "secret/")
+        StorageFileSync.on_soft_delete(org.id, "secret/", user=None)
+        support = custom_role(org, "Support", {"files": READ}, rules=[(FILE, hidden_folder, 0)])
+        saver = custom_role(org, "Role manager", {"files": READ}, rules=[(FILE, other_folder, 0)])
+
+        def access_with(rule_mask):
+            return RoleAccessSnapshot(
+                default_actions={"files": READ},
+                auto_grant_new_entities={},
+                entity_rules={(FILE, hidden_folder.pk): rule_mask},
+            )
+
+        actor = acting_with(saver)
+        with (
+            CaptureQueriesContext(connection) as queries,
+            pytest.raises(PermissionEscalationError) as raised,
+        ):
+            ceiling.assert_save_within(
+                actor=actor,
+                org_id=org.id,
+                role=support,
+                before=access_with(0),
+                after=access_with(READ),
+            )
+        return refused_items(raised), len(queries)
+
+    one_file, one_file_queries = widen_with_files_below(acme, 1)
+    four_files, four_files_queries = widen_with_files_below(beta, 4)
+
+    assert one_file == ([], 2)
+    assert four_files == ([], 5)
+    assert four_files_queries == one_file_queries
 
 
 # ---- cost ----

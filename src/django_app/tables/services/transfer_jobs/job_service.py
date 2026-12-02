@@ -9,6 +9,7 @@ from functools import partial
 
 from django.db import close_old_connections, transaction
 from django.db.models import Count, Q, QuerySet
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models import ApiKey, Organization
 from rest_framework.exceptions import NotFound
 from src.shared.models import UserAction
@@ -79,7 +80,9 @@ class TransferJobService:
         if selected.count() != len(request["ids"]):
             raise ExportEntitiesNotFoundError()
         definition._assert_may_export(
-            selected, user=user, org_id=org_id, not_found=ExportEntitiesNotFoundError()
+            selected,
+            entity_permissions=EntityPermissionResolver.for_user(user, org_id),
+            not_found=ExportEntitiesNotFoundError(),
         )
         display_name = definition.display_name(selected, request)
 

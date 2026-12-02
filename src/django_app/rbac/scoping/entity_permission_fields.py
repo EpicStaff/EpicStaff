@@ -81,9 +81,8 @@ class EntityPermissionRelatedField(serializers.PrimaryKeyRelatedField):
             _warn_missing_request(self)
             return queryset.none()
         resolver = EntityPermissionResolver.for_request(request)
-        viewable = resolver.accessible(self._kind).values("pk")
         return resolver.with_actions(self._kind, queryset).filter(
-            Q(pk__in=viewable) | Q(pk__in=self._referenced_now)
+            resolver._viewable_or_among(self._referenced_now)
         )
 
     def to_internal_value(self, data):

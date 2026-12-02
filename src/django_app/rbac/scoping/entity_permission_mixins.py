@@ -3,7 +3,7 @@
 from collections.abc import Iterable, Sequence
 
 from django.core.exceptions import ImproperlyConfigured
-from django.db.models import Model, Q
+from django.db.models import Exists, Model, OuterRef, Q
 from rest_framework.exceptions import NotFound
 from rest_framework.relations import PrimaryKeyRelatedField
 
@@ -293,8 +293,13 @@ def _unowned_or_of_viewable_owner(
     """The filter for rows without an item, or of an item the principal may View.
 
     `owner_path` leads from a row to its item ("owner_agent"); an empty first link is a
-    row without an item. One subquery.
+    row without an item. Every step after the first is a link whose primary key is the
+    next row's, so the first link holds the item's id.
+
+    One subquery, asked about the row's own item: a lookup by id computes that item's
+    actions alone. `owner__in=<the viewable items>` would not: next to the OR it is no
+    semi-join, so it computed the actions on every item of the organization.
     """
     viewable = resolver.accessible(kind_for(owner_kind), include_binned=include_binned)
     link = owner_path.split("__")[0]
-    return Q(**{f"{link}__isnull": True}) | Q(**{f"{owner_path}__in": viewable.values("pk")})
+    return Q(**{f"{link}__isnull": True}) | Exists(viewable.filter(pk=OuterRef(link)))

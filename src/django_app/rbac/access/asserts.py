@@ -10,8 +10,13 @@ from rbac.models.enums import Permission
 _resolver = PermissionResolver()
 
 
-def assert_org_permission(user, org_id: int, resource_type, action: Permission) -> None:
+def assert_org_permission(
+    user, org_id: int, resource_type, action: Permission
+) -> EffectivePermissions:
     """Assert `user` has `action` on `resource_type` within `org_id`.
+
+    Returns the permissions it read, so the further checks of the same step read
+    them once.
 
     For non-ViewSet surfaces (plain APIViews) that have no DRF `action` and so
     cannot use HasOrgPermission. Resolve the active org first (e.g. via
@@ -28,6 +33,7 @@ def assert_org_permission(user, org_id: int, resource_type, action: Permission) 
     effective = _resolver.resolve(user=user, org_id=org_id)
     if not effective.can(resource_type, action):
         raise PermissionDenied("You do not have permission to perform this action.")
+    return effective
 
 
 def assert_row_org_permission(

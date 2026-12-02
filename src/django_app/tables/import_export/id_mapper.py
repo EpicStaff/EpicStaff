@@ -3,7 +3,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
-from django.db.models import Model, Q, QuerySet
+from django.db.models import Model, QuerySet
 from rbac.access.entity_permissions.registry import kind_for_model
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models.enums import Permission
@@ -72,9 +72,10 @@ class IDMapper:
         kind = kind_for_model(queryset.model)
         if self._entity_permissions is None or kind is None:
             return queryset
-        viewable = self._entity_permissions.accessible(kind).values("pk")
         held = self._already_referenced.get(kind.code, frozenset())
-        return queryset.filter(Q(pk__in=viewable) | Q(pk__in=held))
+        return self._entity_permissions.with_actions(kind, queryset).filter(
+            self._entity_permissions._viewable_or_among(held)
+        )
 
     def _secret_actor_of(self, user, org_id: int | None) -> "SecretActor | None":
         """Return the importer as the actor whose secret references are checked; None without a user.

@@ -143,16 +143,23 @@ class ExportJobDefinition(ABC):
         return self.scoped_queryset(user=user, org_id=org_id).filter(pk__in=request["ids"])
 
     def _assert_may_export(
-        self, selected: QuerySet, *, user: User, org_id: int, not_found: Exception
+        self,
+        selected: QuerySet,
+        *,
+        entity_permissions: EntityPermissionResolver,
+        not_found: Exception,
     ) -> None:
-        """Require `permission` on every item the selected rows export, by `user`'s own rules.
+        """Require `permission` on every item the selected rows export, by the caller's own rules.
 
-        A query for the items' ids, the role's and the check's: none per item. An item
-        `user` cannot view answers like a missing one, before anything else. A shared
+        A query for the items' ids and one for the check: none per item. An item the
+        caller cannot view answers like a missing one, before anything else. A shared
         built-in item takes no rule: the resource-type gate the job passed decides for it.
 
+        Args:
+            entity_permissions: The caller's, in the job's organization.
+
         Raises:
-            not_found: An item is one `user` cannot view.
+            not_found: An item is one the caller cannot view.
             EntityPermissionDeniedError: Every item is viewable and some lack `permission`.
         """
         if self._entity_permission_kind is None:
@@ -165,7 +172,7 @@ class ExportJobDefinition(ABC):
             .values_list(path, flat=True)
             .distinct()
         )
-        EntityPermissionResolver.for_user(user, org_id).assert_can(
+        entity_permissions.assert_can(
             kind_for(self._entity_permission_kind),
             list(item_ids),
             self.permission,
@@ -193,12 +200,13 @@ class ExportJobDefinition(ABC):
 
     @abstractmethod
     def write_archive(
-        self, job: TransferJob, selected: QuerySet, *, user: User, org_id: int
+        self, job: TransferJob, selected: QuerySet, *, policy: ExportAccessPolicy, org_id: int
     ) -> ExportArtifact:
         """Write the job's archive into a temporary zip.
 
         Args:
             selected: The requested items, already checked to all be found.
+            policy: What the job's creator may bundle, read once for the job's checks.
 
         Raises:
             TransferJobError: Something requested can no longer be exported.
@@ -263,13 +271,13 @@ class EnvelopeExportDefinition(ExportJobDefinition):
         return str(strategy.get_preview_data(instance)["name"])
 
     def write_archive(
-        self, job: TransferJob, selected: QuerySet, *, user: User, org_id: int
+        self, job: TransferJob, selected: QuerySet, *, policy: ExportAccessPolicy, org_id: int
     ) -> ExportArtifact:
         result = ExportService(entity_registry).export_entities(
             self.entity_type,
             list(job.request["ids"]),
             org_id=org_id,
-            policy=ExportAccessPolicy.for_user(user, org_id),
+            policy=policy,
             include_knowledge=job.request.get("include_knowledge", False),
         )
         return ExportArtifact(
@@ -346,13 +354,13 @@ class SessionExportDefinition(ExportJobDefinition):
         return str(ids[0]) if len(ids) == 1 else f"bulk_{len(ids)}"
 
     def write_archive(
-        self, job: TransferJob, selected: QuerySet, *, user: User, org_id: int
+        self, job: TransferJob, selected: QuerySet, *, policy: ExportAccessPolicy, org_id: int
     ) -> ExportArtifact:
         # Written one session at a time: a job of thousands of sessions with all their
         # messages must not be held in the memory the web workers share. A session's
         # only dependencies are its own sub-sessions, each of which follows its own
         # flow: one of a flow the creator may not export is left out, named by its flow.
-        exclusions = ExcludedEntityRecorder(ExportAccessPolicy.for_user(user, org_id), org_id)
+        exclusions = ExcludedEntityRecorder(policy, org_id)
         sessions = ExportedSessions.collect(
             selected,
             job.request["ids"],
@@ -414,7 +422,7 @@ class ClassificationDecisionTableExportDefinition(ExportJobDefinition):
         return instance.node_name
 
     def write_archive(
-        self, job: TransferJob, selected: QuerySet, *, user: User, org_id: int
+        self, job: TransferJob, selected: QuerySet, *, policy: ExportAccessPolicy, org_id: int
     ) -> ExportArtifact:
         if job.request["export_format"] == "csv":
             node = selected.select_related(
@@ -432,7 +440,7 @@ class ClassificationDecisionTableExportDefinition(ExportJobDefinition):
         result = GraphPartialExportService(entity_registry).export(
             [NodeRef(entity_type=EntityType.CLASSIFICATION_DECISION_TABLE_NODE, node_id=node.pk)],
             org_id=org_id,
-            policy=ExportAccessPolicy.for_user(user, org_id),
+            policy=policy,
         )
         if result.has_errors:
             raise TransferJobError("not_found", _partial_export_errors(result.errors))
@@ -481,7 +489,7 @@ class FlowNodesExportDefinition(ExportJobDefinition):
         return f"nodes_{selected.get().name}"
 
     def write_archive(
-        self, job: TransferJob, selected: QuerySet, *, user: User, org_id: int
+        self, job: TransferJob, selected: QuerySet, *, policy: ExportAccessPolicy, org_id: int
     ) -> ExportArtifact:
         self._assert_nodes_of(selected.get(), job.request)
         node_refs = [
@@ -493,7 +501,7 @@ class FlowNodesExportDefinition(ExportJobDefinition):
             node_refs,
             org_id=org_id,
             edge_ids=job.request["edge_list"],
-            policy=ExportAccessPolicy.for_user(user, org_id),
+            policy=policy,
         )
         if result.has_errors:
             raise TransferJobError("not_found", _partial_export_errors(result.errors))

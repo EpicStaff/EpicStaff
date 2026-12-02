@@ -1,4 +1,4 @@
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 from rbac.access.entity_permissions.registry import kind_for_model
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.scoping.fields import OrgScopedPrimaryKeyRelatedField
@@ -63,26 +63,30 @@ class KeptLinkPrimaryKeyRelatedField(OrgScopedPrimaryKeyRelatedField):
             if owner is not None
             else frozenset()
         )
-        return queryset.filter(Q(pk__in=self._linkable_rows(queryset, owner)) | Q(pk__in=kept_ids))
+        return self._linkable_or_kept(queryset, owner, kept_ids)
 
-    def _linkable_rows(self, queryset, owner) -> Q:
-        """The live rows a new link may name: of an item kind, the items the caller may view.
+    def _linkable_or_kept(self, queryset, owner, kept_ids: frozenset) -> QuerySet:
+        """`queryset` narrowed to the live rows a new link may name, and to `kept_ids`.
 
-        A hidden item is then refused here like a missing one, before any other check
-        of the write can answer. One the row already links to in another field of the
-        same kind is let through: moving it between fields that send it to the same
-        place is no new reference, and only `SecretUseService` knows which fields those
-        are. It decides that, and Use, for every write of a secret reference.
+        Of an item kind, a new link may name the items the caller may view. A hidden
+        item is then refused here like a missing one, before any other check of the
+        write can answer. One the row already links to in another field of the same
+        kind is let through: moving it between fields that send it to the same place
+        is no new reference, and only `SecretUseService` knows which fields those are.
+        It decides that, and Use, for every write of a secret reference.
+
+        One query per lookup, deciding on the looked-up row's own columns and actions.
         """
-        live_rows = queryset.filter(active=True)
+        live = Q(active=True)
+        kept = Q(pk__in=kept_ids)
         kind = kind_for_model(queryset.model)
         if kind is None:
-            return live_rows.values("pk")
+            return queryset.filter(live | kept)
         resolver = EntityPermissionResolver.for_request(self.context["request"])
         linked_by_the_row = self._linked_by_the_row(owner, queryset.model)
-        return live_rows.filter(
-            Q(pk__in=resolver.accessible(kind).values("pk")) | Q(pk__in=linked_by_the_row)
-        ).values("pk")
+        return resolver.with_actions(kind, queryset).filter(
+            (live & resolver._viewable_or_among(linked_by_the_row)) | kept
+        )
 
     @staticmethod
     def _linked_by_the_row(owner, model) -> frozenset:

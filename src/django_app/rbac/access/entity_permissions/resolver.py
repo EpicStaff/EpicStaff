@@ -6,7 +6,7 @@ from itertools import starmap
 from typing import NamedTuple
 
 from django.db import connection
-from django.db.models import F, IntegerField, Model, QuerySet, Value
+from django.db.models import F, IntegerField, Model, Q, QuerySet, Value
 from django.db.models.lookups import Exact
 from rest_framework.exceptions import APIException
 
@@ -323,6 +323,17 @@ class EntityPermissionResolver:
         if self._effective.is_superadmin:
             return holdable
         return self._effective.default_mask(kind.resource_type) & holdable
+
+    def _viewable_or_among(self, entity_ids: Iterable[int]) -> Q:
+        """The filter, on rows from `with_actions`, for the rows the principal can view
+        and the rows among `entity_ids` whatever their actions.
+
+        View is read off each row's own mask, so a lookup by id computes the masks of
+        the rows it asks for alone. `pk__in=accessible(...)` next to the ids would not:
+        an OR keeps Postgres from turning that subquery into a semi-join, and it would
+        compute the mask of every item of the organization.
+        """
+        return Q(self._holding(Permission.READ)) | Q(pk__in=entity_ids)
 
     @staticmethod
     def _holds(mask: int, action: Permission) -> bool:

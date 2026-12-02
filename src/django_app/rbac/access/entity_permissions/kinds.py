@@ -8,8 +8,10 @@ from typing import ClassVar
 from django.apps import apps
 from django.db.models import (
     Case,
+    Count,
     Expression,
     IntegerField,
+    Min,
     Model,
     OuterRef,
     Q,
@@ -35,6 +37,9 @@ from rbac.models.enums import Permission, ResourceType
 
 # The name under which a row carries a principal's actions on it (`with_actions`).
 _MASK_ANNOTATION = "entity_permissions_mask"
+
+# How many binned rows one row of `_rows_narrowed_below` stands for.
+_NARROWED_ROW_COUNT = "narrowed_row_count"
 
 # What no organization may do on a shared built-in item: delete what every organization shares.
 _WITHHELD_ON_SHARED_ITEMS = int(Permission.DELETE)
@@ -144,8 +149,9 @@ class EntityPermissionKind(ABC):
         compare too.
 
         Items the points' rules decide for in a way no point stands for; read in one
-        query, in the shape of the points. None for a flat kind: there a rule decides
-        for its own item only.
+        query, in the shape of the points. Items that every rule answers alike come as
+        one unsaved row, which carries how many it stands for in `_NARROWED_ROW_COUNT`.
+        None for a flat kind: there a rule decides for its own item only.
         """
         return []
 
@@ -288,14 +294,33 @@ class StorageEntityPermissionKind(EntityPermissionKind):
                 for folder in binned_folders
             ),
         )
-        return list(
+        # Such a row has no rule of its own (it is no point), so what it gets depends on
+        # its folder, its batch and that batch's top-level item, and on whether it is a
+        # folder: the rows alike in these are answered alike and read as one group, so
+        # the cost follows the folders below the binned ones, not the rows in them.
+        groups = (
             self._rule_point_rows()
             .filter(narrowed_by_a_binned_folder, active=False)
             .filter(self.org_scope_q(org_id))
             .exclude(pk__in=[point.pk for point in points])
-            .only("org", "active", self.name_field, *self._rule_item_fields)
-            .order_by("pk")
+            .values("org_id", "parent_path", "item_type", "soft_delete_batch", _BATCH_ROOT)
+            .annotate(sample_path=Min("path"), row_count=Count("pk"))
+            .order_by("org_id", "parent_path", "item_type", "soft_delete_batch")
         )
+        return [self._narrowed_group_row(group) for group in groups]
+
+    def _narrowed_group_row(self, group: Mapping) -> Model:
+        """Return an unsaved binned row standing for one group of `_rows_narrowed_below`."""
+        row = self.model(
+            org_id=group["org_id"],
+            path=group["sample_path"],
+            item_type=group["item_type"],
+            active=False,
+            soft_delete_batch=group["soft_delete_batch"],
+        )
+        setattr(row, _BATCH_ROOT, group[_BATCH_ROOT])
+        setattr(row, _NARROWED_ROW_COUNT, group["row_count"])
+        return row
 
     def _rules_deciding_for(self, item: Model) -> Q:
         # The item's own rule and the rules of the stored folders above it.
