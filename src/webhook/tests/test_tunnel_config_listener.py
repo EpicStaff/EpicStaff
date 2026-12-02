@@ -14,7 +14,6 @@ from loguru import logger
 from redis.exceptions import ConnectionError as RedisConnectionError
 from src.shared.models import (
     DirectConfigData,
-    NgrokConfigData,
     WebhookConfigData,
     WebhookTriggerAuthData,
 )
@@ -289,31 +288,6 @@ async def test_sync_requests_back_off_while_django_does_not_answer(
     assert 2 <= django.requests_received <= 8
 
 
-async def test_tunnel_urls_lost_with_a_redis_restart_are_written_again(
-    fake_server, redis_service, django, start_listener, tunnel_registry, ngrok_environment
-):
-    # An ngrok tunnel: a direct webhook publishes no URL, so it has none to lose.
-    config = _ngrok_hook(seal("token"), "secret")
-    django.configs = WebhookConfigData(ngrok_configs=[config])
-    django.start()
-    start_listener()
-    await _wait_for_routes(tunnel_registry, {"hook": "secret"})
-    published_url = await redis_service.client.hget(settings.TUNNEL_URLS_HASH_KEY, config.unique_id)
-    assert published_url
-
-    _stop_redis(fake_server)
-    await asyncio.sleep(OUTAGE_SECONDS)
-    fake_server.connected = True
-
-    async def url_written_again():
-        return (
-            await redis_service.client.hget(settings.TUNNEL_URLS_HASH_KEY, config.unique_id)
-            == published_url
-        )
-
-    await _wait_until(url_written_again)
-
-
 async def test_unexpected_error_is_logged_and_the_listener_recovers(
     django, start_listener, tunnel_registry, monkeypatch
 ):
@@ -378,15 +352,8 @@ async def test_cancellation_stops_the_listener(fake_server, django, start_listen
         await asyncio.wait_for(task, timeout=1)
 
 
-def _ngrok_hook(auth_token: str, secret: str, path: str = "hook") -> NgrokConfigData:
-    auth = WebhookTriggerAuthData(kind="webhook", header_name="X-Key", secret=seal(secret))
-    return NgrokConfigData(
-        name=path, org_id=1, public_id=_public_id(path), auth_token=auth_token, auth=auth
-    )
-
-
 async def test_a_config_that_fails_to_register_is_retried_without_making_the_listener_unhealthy(
-    redis_service, django, start_listener, tunnel_registry, ngrok_environment, monkeypatch
+    redis_service, django, start_listener, tunnel_registry, tunnel_providers, monkeypatch
 ):
     """One organization's broken config must not flip the health of the whole service; the
     set is requested again until the config registers, and no longer once it has."""
@@ -394,21 +361,16 @@ async def test_a_config_that_fails_to_register_is_retried_without_making_the_lis
     # Retries must not stop while this test waits for them; the cap has its own tests.
     monkeypatch.setattr(listener_module, "MAX_CONSECUTIVE_SETS_WITH_FAILURES", 1000)
     django.configs = WebhookConfigData(
-        ngrok_configs=[_ngrok_hook(seal("old-token"), "old-secret")],
-        direct_configs=[_hook("rotated", "old-secret"), _hook("deleted")],
+        direct_configs=[_hook("rotated", "old-secret"), _hook("deleted")]
     )
     django.start()
     listener, task = start_listener()
-    await _wait_for_routes(
-        tunnel_registry, {"hook": "old-secret", "rotated": "old-secret", "deleted": "secret"}
-    )
+    await _wait_for_routes(tunnel_registry, {"rotated": "old-secret", "deleted": "secret"})
     await _wait_until(_is_healthy(listener))
 
-    # The rotated ngrok token cannot be used, so the tunnel fails to restart.
-    django.configs = WebhookConfigData(
-        ngrok_configs=[_ngrok_hook("gAAAAAforged-ngrok-token", "new-secret")],
-        direct_configs=[_hook("rotated", "new-secret")],
-    )
+    failing = _hook("hook", "new-secret")
+    tunnel_providers.fail(failing.unique_id)
+    django.configs = WebhookConfigData(direct_configs=[failing, _hook("rotated", "new-secret")])
     await redis_service.client.publish(
         settings.REDIS_TUNNEL_CONFIG_CHANNEL, django.configs.model_dump_json()
     )
@@ -425,10 +387,7 @@ async def test_a_config_that_fails_to_register_is_retried_without_making_the_lis
     await asyncio.sleep(0.1)
     assert listener.is_healthy()
 
-    django.configs = WebhookConfigData(
-        ngrok_configs=[_ngrok_hook(seal("new-token"), "new-secret")],
-        direct_configs=[_hook("rotated", "new-secret")],
-    )
+    tunnel_providers.succeed(failing.unique_id)
 
     await _wait_for_routes(tunnel_registry, {"hook": "new-secret", "rotated": "new-secret"})
     # A request already sent may still be answered; after that, no more are sent.
@@ -440,16 +399,16 @@ async def test_a_config_that_fails_to_register_is_retried_without_making_the_lis
 
 
 async def test_configs_that_keep_failing_are_retried_with_backoff(
-    django, start_listener, tunnel_registry, ngrok_environment, monkeypatch
+    django, start_listener, tunnel_providers, monkeypatch
 ):
     monkeypatch.setattr(listener_module, "INITIAL_SYNC_REQUEST_RETRY_SECONDS", 0.02)
     monkeypatch.setattr(listener_module, "MAX_SYNC_REQUEST_RETRY_SECONDS", 10.0)
     monkeypatch.setattr(listener_module, "MESSAGE_POLL_SECONDS", 0.005)
     # A cap of 5 would bound a fixed interval too; this test is about the interval.
     monkeypatch.setattr(listener_module, "MAX_CONSECUTIVE_SETS_WITH_FAILURES", 1000)
-    django.configs = WebhookConfigData(
-        ngrok_configs=[_ngrok_hook("gAAAAAforged-ngrok-token", "secret")]
-    )
+    failing = _hook("hook")
+    tunnel_providers.fail(failing.unique_id)
+    django.configs = WebhookConfigData(direct_configs=[failing])
     django.start()
 
     start_listener()
@@ -460,12 +419,13 @@ async def test_configs_that_keep_failing_are_retried_with_backoff(
 
 
 async def test_requests_for_a_config_that_keeps_failing_stop_after_five_sets_in_a_row(
-    django, start_listener, tunnel_registry, ngrok_environment
+    django, start_listener, tunnel_registry, tunnel_providers
 ):
     """A config only a change in Django can heal must not make the listener ask Django for
     the full set forever; the stop is logged once, naming the config."""
-    failing = _ngrok_hook("gAAAAAforged-ngrok-token", "secret")
-    django.configs = WebhookConfigData(ngrok_configs=[failing])
+    failing = _hook("hook")
+    tunnel_providers.fail(failing.unique_id)
+    django.configs = WebhookConfigData(direct_configs=[failing])
     logged = []
     sink_id = logger.add(logged.append, level="ERROR", format="{message}")
     try:
@@ -490,11 +450,11 @@ async def test_requests_for_a_config_that_keeps_failing_stop_after_five_sets_in_
 
 
 async def test_a_change_django_publishes_after_retries_stopped_starts_them_over(
-    redis_service, django, start_listener, tunnel_registry, ngrok_environment
+    redis_service, django, start_listener, tunnel_registry, tunnel_providers
 ):
-    django.configs = WebhookConfigData(
-        ngrok_configs=[_ngrok_hook("gAAAAAforged-ngrok-token", "secret")]
-    )
+    failing = _hook("hook")
+    tunnel_providers.fail(failing.unique_id)
+    django.configs = WebhookConfigData(direct_configs=[failing])
     django.start()
     start_listener()
 
@@ -506,9 +466,7 @@ async def test_a_change_django_publishes_after_retries_stopped_starts_them_over(
     assert django.requests_received == 5
 
     # Django publishes a change of the config, which still cannot register.
-    django.configs = WebhookConfigData(
-        ngrok_configs=[_ngrok_hook("gAAAAAforged-ngrok-token", "changed-secret")]
-    )
+    django.configs = WebhookConfigData(direct_configs=[_hook("hook", "changed-secret")])
     await redis_service.client.publish(
         settings.REDIS_TUNNEL_CONFIG_CHANNEL, django.configs.model_dump_json()
     )
@@ -518,47 +476,32 @@ async def test_a_change_django_publishes_after_retries_stopped_starts_them_over(
 
     await _wait_until(asked_again)
 
-    # Fixed in Django without a publish: one of the resumed retries registers it.
-    django.configs = WebhookConfigData(
-        ngrok_configs=[_ngrok_hook(seal("token"), "changed-secret")]
-    )
+    # The cause goes away without a publish: one of the resumed retries registers it.
+    tunnel_providers.succeed(failing.unique_id)
     await _wait_for_routes(tunnel_registry, {"hook": "changed-secret"})
 
 
-async def test_tunnel_urls_lost_with_a_redis_restart_come_back_while_another_config_fails(
-    fake_server, redis_service, django, start_listener, tunnel_registry, ngrok_environment,
-    monkeypatch,
+async def test_a_config_that_keeps_failing_does_not_keep_the_resubscribed_listener_unhealthy(
+    fake_server, django, start_listener, tunnel_registry, tunnel_providers, monkeypatch
 ):
-    """The tunnel URLs Django hands out must not stay lost for every organization because
-    one organization's config keeps failing to register, and that config does not make
-    the resubscribed listener unhealthy."""
+    """After a Redis restart the listener resyncs: the working configs are served again and
+    one organization's failing config does not make the resubscribed listener unhealthy."""
     monkeypatch.setattr(listener_module, "UNHEALTHY_AFTER_UNSYNCED_SECONDS", 0.1)
-    working = _ngrok_hook(seal("token"), "secret", path="working")
-    django.configs = WebhookConfigData(
-        ngrok_configs=[_ngrok_hook("gAAAAAforged-ngrok-token", "secret"), working],
-    )
+    failing = _hook("hook")
+    tunnel_providers.fail(failing.unique_id)
+    django.configs = WebhookConfigData(direct_configs=[failing, _hook("working")])
     django.start()
     listener, _ = start_listener()
     await _wait_for_routes(tunnel_registry, {"hook": UNAVAILABLE, "working": "secret"})
-    published_url = await redis_service.client.hget(
-        settings.TUNNEL_URLS_HASH_KEY, working.unique_id
-    )
-    assert published_url
 
     _stop_redis(fake_server)
     await asyncio.sleep(OUTAGE_SECONDS)
     fake_server.connected = True
+    django.configs = WebhookConfigData(direct_configs=[failing, _hook("working", "new-secret")])
 
-    async def url_written_again():
-        return (
-            await redis_service.client.hget(settings.TUNNEL_URLS_HASH_KEY, working.unique_id)
-            == published_url
-        )
-
-    await _wait_until(url_written_again)
+    await _wait_for_routes(tunnel_registry, {"hook": UNAVAILABLE, "working": "new-secret"})
     await asyncio.sleep(0.15)
     assert listener.is_healthy()
-    assert await _secret_for(tunnel_registry, "hook") == UNAVAILABLE
 
 
 class _SilenceablePubSub:

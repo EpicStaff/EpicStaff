@@ -20,11 +20,10 @@ _PUBLIC_ID_PATTERN = re.compile(r"[0-9a-f]{32}")
 class AmbiguousWebhookPathError(Exception):
     """Raised when a requested route matches more than one registered tunnel config.
 
-    Public ids are unique and Django allows one live legacy trigger per path, so this only
-    happens when a config set was read across a concurrent change: Django reads the ngrok
-    and direct configs in separate queries, so a trigger switching provider in between is
-    in both lists. The next set resolves it. Routing to either could check the request
-    against a superseded config, so the request is refused.
+    Public ids are unique and Django allows one live legacy trigger per path, so a config
+    set never holds two configs on one route. Should one arrive anyway, routing to either
+    could check the request against the wrong config, so the request is refused until a
+    later set resolves it.
     """
 
     def __init__(self, path: str, matched_ids: list[str]):
@@ -88,27 +87,16 @@ def _opened(sealed: str, cryptographer: AbstractCryptographer) -> object:
         return object()
 
 
-def _connection_fingerprint(
-    config: BaseTunnelConfigData, cryptographer: AbstractCryptographer
-) -> dict:
-    """Fields that identify the tunnel's OWN connection parameters (name,
-    auth token, domain, region, ...) -- as opposed to the inbound-request
-    auth strategy (`auth`), the routes it answers on (`public_id`,
+def _connection_fingerprint(config: BaseTunnelConfigData) -> dict:
+    """Fields that identify the tunnel's OWN connection parameters -- as opposed to the
+    inbound-request auth strategy (`auth`), the routes it answers on (`public_id`,
     `legacy_path_route`) and the senders it accepts (`source_mode`, `allowed_source_cidrs`),
     which can change without needing to restart the tunnel itself (see
     `TunnelRegistry._apply_without_restarts`).
-
-    A sealed `auth_token` is compared as plaintext: Django seals it afresh on every
-    publish, so its ciphertext changes even when the token does not. An undecryptable
-    token always counts as changed, so its config takes the restart path and its
-    registration reports the failure.
     """
-    fingerprint = config.model_dump(
+    return config.model_dump(
         exclude={"auth", "public_id", "legacy_path_route", *_SENDER_RULE_FIELDS}
     )
-    if fingerprint.get("auth_token"):
-        fingerprint["auth_token"] = _opened(fingerprint["auth_token"], cryptographer)
-    return fingerprint
 
 
 def _auth_fingerprint(
@@ -176,17 +164,15 @@ class TunnelRegistry:
     `register_many` swapped the new config into for the duration of the restart.
     """
 
-    def __init__(self, cryptographer: AbstractCryptographer, redis_service=None):
+    def __init__(self, cryptographer: AbstractCryptographer):
         """Create an empty registry.
 
         Args:
-            cryptographer: Opens the transport-sealed secrets of the configs: the ngrok
-                auth token a tunnel starts with, and the values the fingerprints compare.
+            cryptographer: Opens the transport-sealed auth secrets the fingerprints compare.
         """
         self._tunnel_pool: dict[str, tuple[AbstractTunnelProvider, BaseTunnelConfigData]] = {}
         self._lock = asyncio.Lock()
         self._cryptographer = cryptographer
-        self._redis_service = redis_service
         self._has_full_config_set = False
         # Routes of the configs that failed to register: those of the last applied set,
         # plus those that failed so far in the set being applied.
@@ -205,20 +191,13 @@ class TunnelRegistry:
         return self._has_full_config_set
 
     async def register(self, config: BaseTunnelConfigData):
-        tunnel = get_provider(config, self._cryptographer)
-
-        if self._redis_service:
-
-            async def _on_url_set(url: str):
-                await self._redis_service.set_tunnel_url(config.unique_id, url)
-
-            tunnel._on_url_set = _on_url_set
+        tunnel = get_provider(config)
 
         try:
             await tunnel.connect()
         except BaseException:
             # The new tunnel is not in the pool yet, so nothing else would ever disconnect it,
-            # and a failed ngrok start can leave its process and working directory behind.
+            # and a failed start can leave behind what the attempt opened.
             await asyncio.shield(tunnel.disconnect())
             raise
 
@@ -246,15 +225,7 @@ class TunnelRegistry:
         await self._shut_down(unique_id, tunnel)
 
     async def _shut_down(self, unique_id: str, tunnel: AbstractTunnelProvider) -> None:
-        """Delete the URL of a tunnel already popped from the pool, then disconnect it."""
-        # Before the disconnect: the tunnel is unroutable once popped, and a cancelled
-        # disconnect (shutdown deadline) must not leave its URL behind.
-        if self._redis_service:
-            try:
-                await self._redis_service.delete_tunnel_url(unique_id)
-            except Exception as e:
-                logger.error(f"Error deleting tunnel URL from Redis for {unique_id}: {e}")
-
+        """Disconnect a tunnel already popped from the pool."""
         try:
             # Shielded for the same reason as the replaced tunnel in register().
             await asyncio.shield(tunnel.disconnect())
@@ -291,11 +262,9 @@ class TunnelRegistry:
             ConfigsFailedToRegisterError: Some configs failed to register; everything else
                 of the set was applied.
         """
-        all_configs = [
-            *webhook_config_data.ngrok_configs,
-            *webhook_config_data.direct_configs,
-        ]
-        expected_configs = {config.unique_id: config for config in all_configs}
+        expected_configs = {
+            config.unique_id: config for config in webhook_config_data.direct_configs
+        }
 
         removed, to_start = await self._apply_without_restarts(expected_configs)
         for unique_id, tunnel in removed:
@@ -333,11 +302,11 @@ class TunnelRegistry:
     ) -> tuple[list[tuple[str, AbstractTunnelProvider]], list[BaseTunnelConfigData]]:
         """Serve every config of the set from now on, except the tunnels still to start.
 
-        Done in one lock acquisition, before any tunnel starts: starting one (pyngrok) can
-        take tens of seconds, and until then requests must not be checked against a
-        secret, or answered on a path, that the set has already replaced. So configs
-        missing from the set leave the pool, an auth-only change is swapped in, and a
-        config whose tunnel must restart is swapped into its running tunnel's pool entry.
+        Done in one lock acquisition, before any tunnel starts: a start can be slow, and
+        until it finishes requests must not be checked against a secret, or answered on a
+        path, that the set has already replaced. So configs missing from the set leave the
+        pool, an auth-only change is swapped in, and a config whose tunnel must restart is
+        swapped into its running tunnel's pool entry.
         Changed routes (`public_id`, `legacy_path_route`) and allowed senders are swapped
         in like an auth change: they only change which requests the config accepts, not
         the tunnel.
@@ -365,9 +334,9 @@ class TunnelRegistry:
                     to_start.append(expected_config)
                     continue
                 tunnel, active_config = pooled
-                if _connection_fingerprint(
-                    active_config, self._cryptographer
-                ) != _connection_fingerprint(expected_config, self._cryptographer):
+                if _connection_fingerprint(active_config) != _connection_fingerprint(
+                    expected_config
+                ):
                     logger.info("Config for {} changed. Restarting...", unique_id)
                     self._tunnel_pool[unique_id] = (tunnel, expected_config)
                     to_start.append(expected_config)
@@ -390,10 +359,10 @@ class TunnelRegistry:
         """Fail closed on a config that failed to register.
 
         Its pool entry, if any, is the tunnel it was meant to replace, serving it until the
-        restart finished; that tunnel runs with the superseded connection settings (a
-        revoked ngrok token, say), so the entry leaves the pool. Its routes turn unavailable
-        in the same lock acquisition: the rest of the set may take seconds to register, and
-        in between they must answer as unavailable, not as unknown.
+        restart finished; that tunnel runs with the superseded connection settings, so the
+        entry leaves the pool. Its routes turn unavailable in the same lock acquisition: the
+        rest of the set may take seconds to register, and in between they must answer as
+        unavailable, not as unknown.
         """
         async with self._lock:
             superseded = self._tunnel_pool.pop(unique_id, None)
@@ -410,24 +379,6 @@ class TunnelRegistry:
             logger.warning(
                 "Registering {} failed again (attempt {}): {}", unique_id, attempt, error
             )
-
-    async def republish_tunnel_urls(self) -> None:
-        """Write the public URL of every connected tunnel to Redis again.
-
-        A tunnel writes its URL only when it connects, and `register_many` leaves an
-        unchanged tunnel running, so URLs lost with a Redis restart stay lost until this
-        runs.
-        """
-        if not self._redis_service:
-            return
-        async with self._lock:
-            urls = {
-                unique_id: tunnel.public_url
-                for unique_id, (tunnel, _) in self._tunnel_pool.items()
-                if tunnel.public_url
-            }
-        for unique_id, url in urls.items():
-            await self._redis_service.set_tunnel_url(unique_id, url)
 
     async def resolve_by_path(self, path: str) -> tuple[str, BaseTunnelConfigData]:
         """Resolve the URL path after /webhooks/ to the unique_id and config serving it.

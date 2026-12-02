@@ -1,33 +1,17 @@
-from foundation.cryptographer import AbstractCryptographer
-from src.shared.models import BaseTunnelConfigData, DirectConfigData, NgrokConfigData
-
-from app.core.settings import settings
+from src.shared.models import BaseTunnelConfigData, DirectConfigData
 
 from .tunnels.base import AbstractTunnelProvider
 from .tunnels.direct_tunnel import DirectTunnel
-from .tunnels.ngrok_tunnel import NgrokTunnel
 
 
 class ProviderNotFoundError(ValueError):
     """Raised when the requested tunnel provider is not in the registry."""
 
 
-def get_provider(
-    config: BaseTunnelConfigData, cryptographer: AbstractCryptographer
-) -> AbstractTunnelProvider:
+def get_provider(config: BaseTunnelConfigData) -> AbstractTunnelProvider:
     """
     Factory function to get an instance of a tunnel provider.
     """
-    if isinstance(config, NgrokConfigData):
-        return NgrokTunnel(
-            port=settings.NGROK_TARGET_PORT,
-            host=settings.NGROK_TARGET_HOST,
-            auth_token=config.auth_token,
-            domain=config.domain,
-            region=config.region,
-            cryptographer=cryptographer,
-        )
-    elif isinstance(config, DirectConfigData):
+    if isinstance(config, DirectConfigData):
         return DirectTunnel()
-    else:
-        raise ProviderNotFoundError(f"No tunnel provider for type {type(config)}")
+    raise ProviderNotFoundError(f"No tunnel provider for type {type(config)}")

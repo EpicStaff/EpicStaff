@@ -3923,9 +3923,9 @@ The cycle-removal helper in the same component follows [Douglas Crockford's cycl
 
 <!-- BEGIN GENERATED: backend -->
 <!-- AUTO-GENERATED — do not edit by hand -->
-<!-- generated: 2026-11-27T11:11:24Z UTC -->
-<!-- commit: 2c173b690de0cb9e3799912850acbd2d8e6f7048 -->
-<!-- lock-hashes: agent:fc6db491b10362f7, auditor:4841e321a589ae7d, chat:fb358a7c21109217, crew:d70ae5876449fdea, django_app:a46a1a072518e92d, es_plugins:dbaccc6cdbe28892, foundation:eb9639484fc6d726, knowledge_new:52b034c6d59b3142, manager:513718c9414fe824, plugin_sdk:2f2809aa77721c49, plugins_egress:9a5691273399ac26, realtime:eacb693cf9accb5e, sandbox:117c57af453053a0, sandbox_new:a43e19009b028dcd, shared:65c1a59f70ec0dc0, webhook:be4edcbb5252064a -->
+<!-- generated: 2026-12-02T09:48:30Z UTC -->
+<!-- commit: 1ed09dcdb94b5f62289230db321f859611e4a8af -->
+<!-- lock-hashes: agent:fc6db491b10362f7, auditor:4841e321a589ae7d, chat:fb358a7c21109217, crew:d70ae5876449fdea, django_app:a46a1a072518e92d, es_plugins:dbaccc6cdbe28892, foundation:eb9639484fc6d726, knowledge_new:52b034c6d59b3142, manager:513718c9414fe824, plugin_sdk:2f2809aa77721c49, plugins_egress:9a5691273399ac26, realtime:eacb693cf9accb5e, sandbox:117c57af453053a0, sandbox_new:a43e19009b028dcd, shared:65c1a59f70ec0dc0, webhook:61f6c555c70983d9 -->
 
 ## Backend (Python)
 
@@ -3936,7 +3936,7 @@ This section lists third-party Python packages bundled into EpicStaff backend mi
 | License | Packages |
 |---|---|
 | MIT License | 75 |
-| MIT | 74 |
+| MIT | 73 |
 | BSD-3-Clause | 55 |
 | Apache Software License | 27 |
 | Apache-2.0 | 25 |
@@ -3966,7 +3966,7 @@ This section lists third-party Python packages bundled into EpicStaff backend mi
 | MPL-2.0 AND MIT | 1 |
 | PSF-2.0 | 1 |
 | The Unlicense (Unlicense) | 1 |
-| **Total** | **308** |
+| **Total** | **307** |
 
 ### Python package index
 
@@ -4206,7 +4206,6 @@ This section lists third-party Python packages bundled into EpicStaff backend mi
 | `Pygments` | 2.20.0 | BSD-2-Clause | Copyright (c) 2006-2022 by the respective authors (see AUTHORS file). |
 | `Pygments` | 2.21.0 | BSD-2-Clause | Copyright (c) 2006-2022 by the respective authors (see AUTHORS file). |
 | `PyJWT` | 2.15.1 | MIT | Copyright (c) 2015-2022 José Padilla |
-| `pyngrok` | 7.4.1 | MIT | Copyright (c) 2018-2025 Alex Laird |
 | `pypdfium2` | 5.12.1 | (Apache-2.0 OR BSD-3-Clause) AND BSD-3-Clause AND Apache-2.0 AND MIT AND BSD-2-Clause AND Zlib AND libpng-2.0 AND libtiff AND FTL AND IJG AND Unicode-3.0 | copyright notice that is included in or attached to the work |
 | `pyperclip` | 1.11.0 | BSD-3-Clause | Copyright (c) 2014, Al Sweigart |
 | `python-dateutil` | 2.9.0.post0 | Apache-2.0 AND BSD-3-Clause | Copyright 2017- Paul Ganssle <paul@ganssle.io> |
@@ -34493,41 +34492,6 @@ Authors
 Originally written and maintained by `Jeff Lindsay &lt;https://github.com/progrium&gt;`_.
 
 A full list of contributors can be found on GitHub’s `overview &lt;https://github.com/jpadilla/pyjwt/graphs/contributors&gt;`_.
-</pre>
-
-</details>
-
-> No NOTICE file shipped by upstream.
-
-#### pyngrok@7.4.1
-
-- **License:** MIT
-- **Author:** Alex Laird <contact@alexlaird.com>
-
-<details><summary>License text</summary>
-
-<pre>
-MIT License
-
-Copyright (c) 2018-2025 Alex Laird
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
 </pre>
 
 </details>

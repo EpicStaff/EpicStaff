@@ -22,12 +22,10 @@ MAX_RECONNECT_DELAY_SECONDS = 30.0
 INITIAL_SYNC_REQUEST_RETRY_SECONDS = 2.0
 MAX_SYNC_REQUEST_RETRY_SECONDS = 30.0
 # How many config sets in a row may still have configs that failed to register before the
-# listener stops requesting the set again. A config that keeps failing mostly has an ngrok
-# token that is missing, undecryptable or rejected by ngrok, which only a change in Django
-# heals, and Django publishes that change by itself; one failing because ngrok is
-# unreachable is retried by the periodic full sync below. Five sets span about 30s of the
-# backoff above, longer than a brief Redis failure that keeps a tunnel's URL from
-# being published, which fails its registration.
+# listener stops requesting the set again. A config that keeps failing mostly fails on its
+# own data, which only a change in Django heals, and Django publishes that change by
+# itself; a transient failure is retried by the periodic full sync below. Five sets span
+# about 30s of the backoff above.
 MAX_CONSECUTIVE_SETS_WITH_FAILURES = 5
 # How long one read waits for a message. Bounds how late a subscription whose socket was
 # closed is noticed when no message is arriving to fail on. A half-open connection (the
@@ -253,16 +251,11 @@ class TunnelConfigListener:
             # replaces whatever it would have carried.
             logger.error("Skipping malformed webhook config message: {}", error)
             return None
-        failed_ids: list[str] = []
         try:
             await self._tunnel_registry.register_many(webhook_config_data=webhook_config_data)
         except ConfigsFailedToRegisterError as error:
-            failed_ids = error.failed_ids
-        # After every applied set, failed configs or not: Redis may have restarted and lost
-        # the URLs, while the set left every unchanged tunnel running without writing its
-        # URL again.
-        await self._tunnel_registry.republish_tunnel_urls()
-        return failed_ids
+            return error.failed_ids
+        return []
 
 
 class _SubscriptionWatchdog:

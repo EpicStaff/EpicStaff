@@ -7,7 +7,6 @@ from foundation.cryptographer import FernetRotatedCryptographer
 from loguru import logger
 from src.shared.models import (
     DirectConfigData,
-    NgrokConfigData,
     WebhookConfigData,
     WebhookTriggerAuthData,
 )
@@ -373,26 +372,18 @@ async def test_listing_the_url_path_with_the_trigger_id_is_not_an_empty_json_pat
     "url", [f"/webhooks/{TRIGGER_ID}/orders", "/webhooks/orders/"], ids=["trigger-id", "legacy"]
 )
 async def test_a_route_two_configs_answer_on_is_refused_with_a_retry(
-    client, tunnel_registry, received_events, ngrok_environment, url
+    client, tunnel_registry, received_events, url
 ):
-    """A config set Django read while a trigger switched provider can hold the trigger as
-    both its old ngrok and its new direct config, which answer on the same routes; routing
-    to either could check the request against the superseded one."""
+    """Django never sends two configs on one route; should a set hold them anyway, routing
+    to either could check the request against the wrong one."""
     auth = _auth("webhook", "secret")
-    trigger_as_ngrok = NgrokConfigData(
-        name="orders",
-        org_id=1,
-        public_id=TRIGGER_ID,
-        legacy_path_route=True,
-        auth_token=seal("ngrok-token"),
-        auth=auth,
+    one, other = (
+        DirectConfigData(
+            name="orders", org_id=org_id, public_id=TRIGGER_ID, legacy_path_route=True, auth=auth
+        )
+        for org_id in (1, 2)
     )
-    trigger_as_direct = DirectConfigData(
-        name="orders", org_id=1, public_id=TRIGGER_ID, legacy_path_route=True, auth=auth
-    )
-    await tunnel_registry.register_many(
-        WebhookConfigData(ngrok_configs=[trigger_as_ngrok], direct_configs=[trigger_as_direct])
-    )
+    await tunnel_registry.register_many(WebhookConfigData(direct_configs=[one, other]))
 
     response = await client.post(url, json={"a": 1}, headers={"EPICSTAFF_API_KEY": "secret"})
 
@@ -533,27 +524,20 @@ async def test_health_check_fails_once_the_config_listener_is_unsynced_too_long(
     assert response.status_code == 503
 
 
-async def test_webhook_whose_restart_failed_answers_503_and_rejects_its_old_secret(
-    client, tunnel_registry, received_events, ngrok_environment
+async def test_a_webhook_whose_registration_failed_answers_503(
+    client, tunnel_registry, received_events, tunnel_providers
 ):
-    """The old tunnel is gone, so its old secret no longer gets an event through; the
-    sender is asked to retry because the webhook still exists in Django."""
-    hook = NgrokConfigData(
-        name="hook",
-        org_id=1,
-        public_id=TRIGGER_ID,
-        auth_token=seal("old-token"),
-        auth=_auth("webhook", "old-secret"),
+    """The webhook still exists in Django, so the sender is asked to retry rather than to
+    drop the URL, and no event gets through."""
+    hook = DirectConfigData(
+        name="hook", org_id=1, public_id=TRIGGER_ID, auth=_auth("webhook", "secret")
     )
-    await tunnel_registry.register_many(WebhookConfigData(ngrok_configs=[hook]))
-    unusable_hook = hook.model_copy(
-        update={"auth_token": "gAAAAAforged-ngrok-token", "auth": _auth("webhook", "new-secret")}
-    )
+    tunnel_providers.fail(hook.unique_id)
     with pytest.raises(ConfigsFailedToRegisterError):
-        await tunnel_registry.register_many(WebhookConfigData(ngrok_configs=[unusable_hook]))
+        await tunnel_registry.register_many(WebhookConfigData(direct_configs=[hook]))
 
     response = await client.post(
-        f"/webhooks/{TRIGGER_ID}/hook", json={"a": 1}, headers={"EPICSTAFF_API_KEY": "old-secret"}
+        f"/webhooks/{TRIGGER_ID}/hook", json={"a": 1}, headers={"EPICSTAFF_API_KEY": "secret"}
     )
 
     assert response.status_code == 503

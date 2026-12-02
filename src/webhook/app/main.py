@@ -5,10 +5,10 @@ from fastapi.concurrency import asynccontextmanager
 from fastapi.middleware.cors import CORSMiddleware
 from foundation.cryptographer import FernetRotatedCryptographer
 from loguru import logger
+from redis.exceptions import RedisError
 
 from app.controllers import webhook_routes
 from app.core.settings import settings
-from app.providers.tunnels.ngrok_working_directory import remove_stale_working_directories
 from app.services.redis_service import close_redis_connection, get_redis_service
 from app.services.sender_check import TrustedProxyResolver
 from app.services.tunnel_config_listener import TunnelConfigListener
@@ -17,6 +17,9 @@ from app.services.tunnel_registry import TunnelRegistry
 # Kept short: Docker kills the container 10s after SIGTERM by default, and uvicorn drains
 # connections before this budget (listener stop plus tunnel unregistering) starts.
 TUNNEL_SHUTDOWN_TIMEOUT_SECONDS = 8
+# The Redis hash where tunnels that had a public URL of their own once published it for
+# Django to read. No tunnel publishes one any more, so its entries are stale.
+STALE_TUNNEL_URLS_HASH_KEY = "tunnel_urls"
 
 
 @asynccontextmanager
@@ -24,15 +27,19 @@ async def lifespan(app: FastAPI):
     # --- STARTUP ---
     logger.info("Application starting up...")
 
-    # Before the Redis listener starts, so no tunnel of this run exists yet. Best effort:
-    # leftover directories must not keep the service from starting.
-    try:
-        await asyncio.to_thread(remove_stale_working_directories)
-    except Exception:
-        logger.exception("Sweeping stale ngrok working directories failed; continuing startup.")
-
     redis_service = await get_redis_service()
-    tunnel_registry = TunnelRegistry(app.state.cryptographer, redis_service=redis_service)
+    # A migration cannot reach Redis, so this service deletes the stale hash on every
+    # startup; once it is gone the delete does nothing. Best effort: a Redis that is not up
+    # yet must not keep the service from starting, and nothing reads the hash any more, so
+    # leaving it costs only memory.
+    try:
+        await redis_service.client.delete(STALE_TUNNEL_URLS_HASH_KEY)
+    except RedisError as error:
+        logger.warning(
+            "Could not delete the stale Redis hash {}: {}", STALE_TUNNEL_URLS_HASH_KEY, error
+        )
+
+    tunnel_registry = TunnelRegistry(app.state.cryptographer)
     app.state.tunnel_registry = tunnel_registry
 
     # The listener requests the initial config set itself, and again after every reconnect.
@@ -47,8 +54,7 @@ async def lifespan(app: FastAPI):
     # One deadline covers stopping the listener and unregistering the tunnels: a register()
     # the listener was in the middle of disconnects its new tunnel before it stops, which
     # can take as long as a tunnel disconnect. The listener stops first so it starts no
-    # new registrations; all of this runs before Redis closes, because unregistering
-    # deletes each tunnel URL from Redis.
+    # new registrations.
     try:
         async with asyncio.timeout(TUNNEL_SHUTDOWN_TIMEOUT_SECONDS):
             redis_listener_task.cancel()

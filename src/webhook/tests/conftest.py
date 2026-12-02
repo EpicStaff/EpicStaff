@@ -1,10 +1,8 @@
 import asyncio
 import json
 import os
-import stat
-import tempfile
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from collections import Counter
+from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
@@ -32,6 +30,8 @@ for _variable, _value in {
 
 from app.core.settings import settings
 from app.main import create_app
+from app.providers.provider_factory import get_provider
+from app.providers.tunnels.base import AbstractTunnelProvider
 from app.services.redis_service import RedisService, get_redis_service
 from app.services.tunnel_config_listener import TunnelConfigListener, get_tunnel_config_listener
 from app.services.tunnel_registry import TunnelRegistry, get_tunnel_registry
@@ -84,8 +84,8 @@ async def received_events(redis_service):
 
 
 @pytest.fixture
-def tunnel_registry(redis_service):
-    return TunnelRegistry(sealing_cryptographer(), redis_service=redis_service)
+def tunnel_registry():
+    return TunnelRegistry(sealing_cryptographer())
 
 
 @pytest.fixture
@@ -118,117 +118,101 @@ async def client(unsynced_client, tunnel_registry):
 
 
 @pytest.fixture
-def lifespan_dependencies():
-    """Stub Redis, the listener and the startup sweep for running `lifespan` directly.
+def lifespan_dependencies(redis_service):
+    """Hand `lifespan` the in-memory `redis_service` and stub the listener, for running
+    `lifespan` directly.
 
-    Yields the `close_redis_connection` mock.
+    Yields the `close_redis_connection` mock: the `redis_service` fixture closes the fake Redis.
     """
-    redis_service = AsyncMock()
-    redis_service.client.publish = AsyncMock(return_value=1)
     close_redis_connection = AsyncMock()
     with (
         patch("app.main.get_redis_service", new=AsyncMock(return_value=redis_service)),
         patch("app.main.close_redis_connection", new=close_redis_connection),
         patch("app.main.TunnelConfigListener.run", new=AsyncMock()),
-        patch("app.main.remove_stale_working_directories"),
     ):
         yield close_redis_connection
 
 
-class _ReportedStatus:
-    """Stat result with chosen permission bits, file type or owner; every other field,
-    including the timestamps and inode, is real."""
+class _ControlledTunnel(AbstractTunnelProvider):
+    """A tunnel whose start fails or hangs when the test says so."""
 
-    def __init__(self, status, permissions=None, file_type=None, uid=None):
-        self._status = status
-        file_type = stat.S_IFMT(status.st_mode) if file_type is None else file_type
-        permissions = stat.S_IMODE(status.st_mode) if permissions is None else permissions
-        self.st_mode = file_type | permissions
-        self.st_uid = status.st_uid if uid is None else uid
+    def __init__(self, failure: Exception | None, hold: tuple[asyncio.Event, asyncio.Event] | None):
+        super().__init__()
+        self._failure = failure
+        self._hold = hold
 
-    def __getattr__(self, name):
-        return getattr(self._status, name)
+    async def connect(self):
+        if self._hold is not None:
+            started, release = self._hold
+            started.set()
+            await release.wait()
+        if self._failure is not None:
+            raise self._failure
+        self._is_running = True
+
+    async def disconnect(self):
+        self._is_running = False
 
 
-@pytest.fixture
-def reported_status(monkeypatch):
-    """Make os.stat and os.lstat report chosen permission bits, file type or owner.
+class TunnelProviders:
+    """Stands in for the provider factory, keyed by config id.
 
-    Returns `report(matches, *, permissions=None, file_type=None, uid=None)`, where
-    `matches` takes the path as a string. The latest matching rule wins; every other path
-    keeps its real status. Used to present POSIX modes and owners on Windows, and states a
-    test cannot create for real (another user's directory, a world-writable parent).
+    A config gets its real provider unless the test made its starts fail (`fail`) or hang
+    until released (`hold`). Counts every start and every disconnect per config id, so a
+    test can tell a tunnel that kept running from one that was restarted.
     """
-    rules = []
 
-    def reporting(real_function):
-        def patched(path, *args, **kwargs):
-            status = real_function(path, *args, **kwargs)
-            path_string = os.fspath(path)
-            for matches, overrides in reversed(rules):
-                if matches(path_string):
-                    return _ReportedStatus(status, **overrides)
-            return status
+    def __init__(self):
+        self.starts: Counter[str] = Counter()
+        self.disconnects: Counter[str] = Counter()
+        self._failing: set[str] = set()
+        self._held: dict[str, tuple[asyncio.Event, asyncio.Event]] = {}
 
-        return patched
+    def fail(self, unique_id: str) -> None:
+        """From now on, starting this config's tunnel raises."""
+        self._failing.add(unique_id)
 
-    monkeypatch.setattr(os, "stat", reporting(os.stat))
-    monkeypatch.setattr(os, "lstat", reporting(os.lstat))
+    def succeed(self, unique_id: str) -> None:
+        """From now on, this config's tunnel starts again."""
+        self._failing.discard(unique_id)
 
-    def report(matches, **overrides):
-        rules.append((matches, overrides))
+    def hold(self, unique_id: str) -> tuple[asyncio.Event, asyncio.Event]:
+        """From now on, starting this config's tunnel hangs until the returned `release`
+        is set; `started` is set once it hangs."""
+        self._held[unique_id] = (asyncio.Event(), asyncio.Event())
+        return self._held[unique_id]
 
-    return report
+    def release_all(self) -> None:
+        for _, release in self._held.values():
+            release.set()
+
+    def __call__(self, config):
+        unique_id = config.unique_id
+        self.starts[unique_id] += 1
+        failure = (
+            RuntimeError(f"tunnel for {unique_id} failed to start")
+            if unique_id in self._failing
+            else None
+        )
+        hold = self._held.get(unique_id)
+        if failure is None and hold is None:
+            tunnel = get_provider(config)
+        else:
+            tunnel = _ControlledTunnel(failure, hold)
+        disconnect = tunnel.disconnect
+
+        async def counted_disconnect():
+            self.disconnects[unique_id] += 1
+            await disconnect()
+
+        tunnel.disconnect = counted_disconnect
+        return tunnel
 
 
 @pytest.fixture
-def temp_root_status(ngrok_environment, reported_status):
-    """Make the resolved temp root report `mode` (file type bits included) and `uid`."""
-    resolved_temp_root = os.path.realpath(ngrok_environment.temp_root)
-
-    def report(mode: int, uid: int):
-        reported_status(
-            lambda path: path == resolved_temp_root,
-            file_type=stat.S_IFMT(mode),
-            permissions=stat.S_IMODE(mode),
-            uid=uid,
-        )
-
-    return report
-
-
-@pytest.fixture
-def ngrok_environment(tmp_path, monkeypatch):
-    """Mocked pyngrok with a fake source binary and a private temp root for working
-    directories, so NgrokTunnel runs its real file handling."""
-    source_binary = tmp_path / "source" / "ngrok"
-    source_binary.parent.mkdir()
-    binary_content = b"fake-ngrok-binary"
-    source_binary.write_bytes(binary_content)
-    temp_root = tmp_path / "temp"
-    temp_root.mkdir()
-    # Set explicitly: under a 002 umask mkdir makes it group-writable, which the temp root
-    # safety check rightly refuses.
-    os.chmod(temp_root, 0o755)
-
-    # os.access is only used to detect a system ngrok; disabling it forces the
-    # pyngrok default binary, pointed here at the fake source.
-    monkeypatch.setattr(os, "access", lambda *args, **kwargs: False)
-    monkeypatch.setattr(tempfile, "tempdir", str(temp_root))
-
-    with (
-        patch("app.providers.tunnels.ngrok_tunnel.ngrok") as mock_ngrok,
-        patch("app.providers.tunnels.ngrok_tunnel.pyngrok.process") as mock_process,
-        patch("app.providers.tunnels.ngrok_tunnel.conf") as mock_conf,
-    ):
-        mock_conf.get_default.return_value.ngrok_path = str(source_binary)
-        mock_tunnel = MagicMock()
-        mock_tunnel.public_url = "https://real-ngrok-url.com"
-        mock_ngrok.connect.return_value = mock_tunnel
-        yield SimpleNamespace(
-            ngrok=mock_ngrok,
-            process=mock_process,
-            source_binary=source_binary,
-            binary_content=binary_content,
-            temp_root=temp_root,
-        )
+def tunnel_providers():
+    """The provider factory every registry in the test uses; see `TunnelProviders`."""
+    providers = TunnelProviders()
+    with patch("app.services.tunnel_registry.get_provider", new=providers):
+        yield providers
+    providers.release_all()

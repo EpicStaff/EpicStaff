@@ -19,7 +19,6 @@ from app.services.tunnel_config_listener import get_tunnel_config_listener
 from app.services.tunnel_registry import get_tunnel_registry
 from src.shared.models import (
     DirectConfigData,
-    NgrokConfigData,
     WebhookConfigData,
     WebhookTriggerAuthData,
 )
@@ -276,27 +275,20 @@ async def test_without_a_resolvable_trusted_proxy_an_any_trigger_still_accepts(
     assert len(await received_events()) == 1
 
 
-async def test_changing_only_the_allowed_senders_keeps_the_ngrok_tunnel_and_applies_them(
-    client_from, tunnel_registry, received_events, ngrok_environment
+async def test_changing_only_the_allowed_senders_keeps_the_tunnel_and_applies_them(
+    client_from, tunnel_registry, received_events, tunnel_providers
 ):
-    def ngrok_config(source_mode: str, allowed_source_cidrs: list[str]) -> NgrokConfigData:
-        return NgrokConfigData(
-            **_config(source_mode, allowed_source_cidrs).model_dump(),
-            auth_token=seal("ngrok-token"),
-        )
-
-    await tunnel_registry.register_many(
-        WebhookConfigData(ngrok_configs=[ngrok_config("any", [])])
-    )
+    config = _config("any", [])
+    await tunnel_registry.register_many(WebhookConfigData(direct_configs=[config]))
     http_client = client_from(NGINX)
     assert (await _post(http_client, real_ip="192.0.2.1")).status_code == 200
 
     await tunnel_registry.register_many(
-        WebhookConfigData(ngrok_configs=[ngrok_config("list", ["203.0.113.0/24"])])
+        WebhookConfigData(direct_configs=[_config("list", ["203.0.113.0/24"])])
     )
 
-    assert ngrok_environment.ngrok.connect.call_count == 1
-    ngrok_environment.ngrok.disconnect.assert_not_called()
+    assert tunnel_providers.starts[config.unique_id] == 1
+    assert tunnel_providers.disconnects[config.unique_id] == 0
     _assert_refused(await _post(http_client, real_ip="192.0.2.1"))
     assert (await _post(http_client, real_ip="203.0.113.9")).status_code == 200
 
