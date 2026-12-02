@@ -3,13 +3,14 @@
     make e2e                                   # whole suite, images tagged `developer`
     make e2e-ui                                # browser journeys only
     make e2e ARGS="--build frontend -- -k flows"
+    make e2e ARGS="--from-checkout"           # every image built from this checkout (a release branch)
 
 or directly, from the repository root:
 
     uv run --project tests/e2e python tests/e2e/scripts/run_e2e.py [options] [-- pytest args]
 
-Steps: remove the previous e2e stack and its volumes, pull the images, build the services
-named with --build from this checkout, start the stack, wait for it, run pytest, save the
+Steps: remove the previous e2e stack and its volumes, pull the images (or, with
+--from-checkout, build them all from this checkout), build the services named with --build, start the stack, wait for it, run pytest, save the
 container logs when a test failed, and remove the stack again (keep it with --keep).
 
 The stack runs under its own compose project (`epicstaff-e2e`) with its own volumes, so the
@@ -51,6 +52,9 @@ PYYAML_REQUIREMENTS = ".github/requirements/pyyaml.txt"
 LOGS_DIRECTORY = Path(SUITE_DIRECTORY) / ".logs"
 # The whole stack runs at once; with less, a run can stall or the machine run out of memory.
 RECOMMENDED_DOCKER_MEMORY_GIGABYTES = 8
+# --from-checkout tags what it builds with this, so the pulled images (developer, latest) stay as
+# they were and the next normal run does not pick up a branch's build by accident.
+CHECKOUT_IMAGE_TAG = "e2e-checkout"
 # Outside pytest's own exit codes (0-5).
 STACK_START_FAILED = 10
 # Optional parts of the stack, each off in e2e.env and turned on for one run by its flag: the
@@ -91,9 +95,15 @@ def parse_arguments() -> tuple[argparse.Namespace, list[str]]:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
         "--image-tag",
-        default=os.environ.get("IMAGE_TAG", "developer"),
+        default=None,
         help="tag of the ghcr.io/epicstaff images to pull: developer, latest, a release or branch tag "
-        "(default: $IMAGE_TAG or developer)",
+        f"(default: $IMAGE_TAG or developer; with --from-checkout, {CHECKOUT_IMAGE_TAG})",
+    )
+    parser.add_argument(
+        "--from-checkout",
+        action="store_true",
+        help="test this checkout as it is (a release or fix branch, any commit): build every EpicStaff "
+        "image from it instead of pulling; the first build takes a while, later ones use the cache",
     )
     parser.add_argument(
         "--build",
@@ -117,6 +127,10 @@ def parse_arguments() -> tuple[argparse.Namespace, list[str]]:
         help="also start the chat service (chat + chatdb, about 1.5 GB more) so the chat tests run",
     )
     arguments, pytest_arguments = parser.parse_known_args()
+    if arguments.image_tag is None:
+        arguments.image_tag = (
+            CHECKOUT_IMAGE_TAG if arguments.from_checkout else os.environ.get("IMAGE_TAG", "developer")
+        )
     if pytest_arguments[:1] == ["--"]:
         pytest_arguments = pytest_arguments[1:]
     if arguments.ui_only:
@@ -235,7 +249,10 @@ def run_suite(arguments: argparse.Namespace, pytest_arguments: list[str], enviro
     ensure_network(environment)
     run([*COMPOSE_COMMAND, "down", "-v", "--remove-orphans"], environment)
     check_ports_free()
-    if not arguments.no_pull:
+    if arguments.from_checkout:
+        # Every service with a build section; `up` pulls the third-party images it lacks.
+        run([*COMPOSE_COMMAND, "build"], environment)
+    elif not arguments.no_pull:
         # Everything is pulled; services named with --build are then rebuilt over their pulled image.
         if run([*COMPOSE_COMMAND, "pull", "--quiet"], environment, check=False) != 0:
             raise RunnerError(f"could not pull the images tagged {arguments.image_tag!r}; try another --image-tag")

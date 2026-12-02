@@ -12,7 +12,7 @@ a row may describe what the code does rather than what the product should do. Co
 | **Target** | **API** = API e2e (pytest, httpx) · **UI** = Playwright journey · **API+UI** = both · **Manual** = keep manual, reason given · **Unit** = belongs in unit/integration tests, not e2e |
 | **P** | **P1** = breaks runs, data or tenant isolation; automate first · **P2** = core feature, automate next · **P3** = nice to have |
 
-Totals in this draft: 111 rows · ✅ 27 · ◐ 24 · — 60 · P1 41 · P2 40 · P3 28.
+Totals in this draft: 111 rows · ✅ 28 · ◐ 24 · — 59 · P1 41 · P2 41 · P3 27.
 
 ---
 
@@ -126,7 +126,7 @@ Totals in this draft: 111 rows · ✅ 27 · ◐ 24 · — 60 · P1 41 · P2 40 �
 | 7.2 | Other chunkers + chunk preview, param validation | — | API | P2 | |
 | 7.3 | Indexing estimate (tokens/cost) and actual usage | — | API | P2 | |
 | 7.4 | Import from storage into a collection | — | API+UI | P2 | |
-| 7.5 | GraphRAG | — | Manual | P3 | AVX2-gated, heavy, LLM-driven |
+| 7.5 | GraphRAG | ✅ test_graph_rag (index through mock-llm, basic search from a flow) | API | P2 | Local, global and DRIFT search and the graph views in the UI not tested. Docker images use an AVX2-free LanceDB build, so no AVX2 is needed |
 | 7.6 | Knowledge sources UI: create, upload, index, status polling | ✅ test_ui_knowledge | UI | P1 | Whole create dialog (naive RAG, quickstart embedder); the server holds the uploaded text in its chunks |
 | 7.7 | Storage: streamed upload, list, info, download | ✅ test_storage, test_ui_storage | API+UI | P1 | UI: upload through the dialog, download matches byte for byte |
 | 7.8 | Storage: folders, move/rename, delete → storage bin, restore | ◐ test_ui_storage (folder on upload, rename, delete, restore) | API+UI | P2 | Move (drag and drop) not tested |
@@ -203,6 +203,7 @@ Defects the browser journeys ran into. Fixed ones are in this branch; the rest n
 | Auth: navigating while a page's startup token refresh is in flight logs the user out (the aborted refresh already rotated the single-use token server-side; the browser never got the new cookie; next refresh → 401). Seen in a trace: `POST /api/auth/refresh/` ERR_ABORTED, then 401 | **Open** — e.g. a short reuse grace for the previous refresh token, or one shared in-flight refresh |
 | Workspace admin dialogs: Create User's per-organization role pickers and its "Role for selected" picker have no accessible name; the Create Role "Organization" picker has none; the "Organization", "Role Name" and "Organization Name" labels have no `for` (the inputs are reached through `aria-label`). Admin tables have no row roles, so rows are found by searching down to one | **Open**, low — same root as the `app-tooltip` finding for the pickers |
 | Storage (RustFS) restarted with no error logged while ten flow runs started at once; 7 run starts got 500 `temporary_credential_issue_error` (Django: connection refused to storage:9000). Its peak memory sits at its 256 MiB cap even under light load | **Suspected** out-of-memory kill under the per-service caps — confirm with `docker inspect` (`OOMKilled`) on a repro of `test_concurrency.py` |
+| GraphRAG knowledge node saved through the API with `search_configs.graph.search_method` but no per-method settings (`basic`, `local`, ...) runs with no search settings at all, and crew fails with a bare `KeyError: 'search_params'` (`knowledge_search_service.py` `RagSearchConfigFactory.build`) instead of using basic defaults or a clear error | **Open**, minor — the UI may always send the settings; default to basic in `build_rag_search_config`, or refuse the save |
 | Quickstart page: "Update default models" is offered for the previous bundle while a new activation is still in flight; `POST /api/quickstart/apply/` takes no body and applies the last bundle the server knows, so confirming early makes the older bundle the default (seen in a trace) | **Open**, minor — disable the action until the activation answers, or send the bundle name |
 | Agent page: text typed into "About this Agent" right after picking an LLM was not saved once (the LLM save's answer may refresh the form) | **Suspected**, seen once — needs its own check |
 | `django_app` sits at its 1.5 GB memory cap during an e2e run (`docker stats`) | Not a defect: 1.5 GB is its documented budget for one worker (512 MiB × workers + 1 GiB), and the figure includes file cache |

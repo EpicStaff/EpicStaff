@@ -95,11 +95,14 @@
    Example: make e2e
    Example: make e2e ARGS="--image-tag latest"
    Example: make e2e ARGS="--build frontend -- -k flows"
+   Example: make e2e ARGS="--from-checkout"  (test a release or
+   fix branch: every image built from this checkout, not pulled)
  make e2e-ui ARGS="<options> [-- <pytest-args>]"
    Browser journeys only (same as make e2e ARGS="--ui-only ...").
    Example: make e2e-ui ARGS="--build frontend -- -k flows"
    Options: --image-tag <tag> (default developer), --build
-   <service...>, --no-pull, --keep (leave the stack running)
+   <service...>, --from-checkout, --no-pull, --keep (leave the
+   stack running)
  make e2e ARGS="--with-audit -- -m audit"
    Audit trail tests: also starts OpenSearch (at half its default
    memory) and the auditor; the first start can take minutes.

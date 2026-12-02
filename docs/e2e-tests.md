@@ -31,7 +31,9 @@ host; nothing from the suite is shipped in a service image.
 - **Mock LLM.** The override adds `mock-llm` (`tests/e2e/mock_llm/server.py`, stdlib only, run
   from the pinned `python:3.12.10-slim` image). It answers OpenAI-compatible chat completions
   and embeddings deterministically: an agent with a `search_*` tool calls it once, then answers
-  `ANSWER: <tool result>`; embeddings are a fixed vector. Its call log is readable at
+  `ANSWER: <tool result>`; GraphRAG's prompts (entity extraction, community report, search
+  answer, grounding check) get canned answers that carry the document's token; embeddings are a
+  fixed unit vector (1536 long, or the requested `dimensions`). Its call log is readable at
   `http://localhost:18080/__calls`.
 - **Black box.** Tests talk HTTP to nginx only. Bootstrap: first-setup creates the superadmin,
   then a custom role, a user, the user's login and an API key of the user's organization.
@@ -69,6 +71,7 @@ make e2e                                        # whole suite on images tagged `
 make e2e-ui                                     # browser journeys only
 make e2e ARGS="--image-tag latest"              # another image tag, e.g. a release
 make e2e ARGS="--build frontend -- -k flows"    # this branch's frontend, flow tests only
+make e2e ARGS="--from-checkout"                 # every image built from this checkout (release/fix branch)
 ```
 
 **Audit trail (opt-in).** The e2e stack runs without it (OpenSearch is the heaviest service). `make e2e ARGS="--with-audit -- -m audit"` starts OpenSearch and the auditor for that run (OpenSearch at half its default memory; the stack wait grows to 15 min for its first start); tests marked `audit` skip themselves otherwise.
@@ -87,8 +90,12 @@ changes: pass `--build <service>` for each service the branch changes.
 merge, while the stack's compose file and `src/.env` come from your checkout: an older checkout
 can lack a setting a newer image requires (the container then fails its health check with
 `Not found environment: <NAME>`). Update your branch from `developer` before `make e2e`, or pass
-`--image-tag` for the images your checkout was built for. Exit code: pytest's,
-or 10 when the stack could not be started.
+`--image-tag` for the images your checkout was built for.
+**Testing a branch that is not on `developer`** (a release branch and its fixes, any commit):
+`--from-checkout` builds every EpicStaff image from the checkout instead of pulling, tagged
+`e2e-checkout` so the pulled images stay as they were. The first build takes a while; later ones
+reuse Docker's cache. Third-party images (Postgres, Redis, nginx, storage) are still pulled.
+Exit code: pytest's, or 10 when the stack could not be started.
 
 The same steps by hand, from the repository root:
 
@@ -131,6 +138,7 @@ $DC down -v --remove-orphans           # fresh database for the next run
 | `test_llm_config.py` | Quickstart with the API key, a custom model, an LLM config on it whose `connection` points at mock-llm, bound to the quickstart secret. |
 | `test_storage.py` | Streamed raw-body upload through nginx, list, info, byte-exact download. |
 | `test_rag.py` | Collection, document upload, naive RAG with the character chunker, indexing via mock embeddings, chunks contain the run's token. |
+| `test_graph_rag.py` | GraphRAG on a new collection, with embedder and LLM configs pointed at mock-llm: indexing completes and the extraction prompt carried the document; a flow's knowledge node (basic search) answers with the document's token. |
 | `test_agent.py` | Knowledge surface, agent definition on the mock LLM, the legacy `instructions` field is refused. |
 | `test_flow_python.py` | Flow A (Start → Python `a + b` → End): save, run, final state, session messages. |
 | `test_flow_agent_rag.py` | Flow B (Start → Knowledge → Task with the RAG tool → End): retrieval, agent answer from the tool, mock-llm received the tool result. |
@@ -155,7 +163,7 @@ $DC down -v --remove-orphans           # fresh database for the next run
 | `test_chat.py` | Marker `chat`, opt-in (`--with-chat`): a desk bound to an echo flow answers a visitor's message through the flow; the operator lists the conversation; a visitor from another Origin is refused; an ended conversation takes no more messages. |
 | `test_ui_workspace.py` | Browser (marker `ui`), as the superadmin (`superadmin_page`): deactivate and reactivate a user made through the API; create a role with Flows: View, add Agents: View, delete it; create an organization, deactivate it, delete it with the typed confirmation. Lists are searched down to one row first. |
 | `test_ui_sessions.py` | Browser (marker `ui`): a finished run (made through the API) is listed as Completed in `/sessions` and opens in its run view with its Python step; a run is deleted from the list and gone from the server. |
-| `test_ui_storage.py` | Browser (marker `ui`): upload a file into a new folder through the Add files dialog, download it (same bytes), rename it, delete it; restore a deleted file from `/recycle-bin/files`. Tree items are found by their name buttons; their menu opens on a right click. |
+| `test_ui_storage.py` | Browser (marker `ui`): upload a file into a new folder through the Add files dialog, download it (same bytes), rename it, delete it; restore a deleted file from `/recycle-bin/files`. Tree items are found by their `storage-tree-item` test id and name; their menu opens on a right click. |
 
 Shared resources are session fixtures:
 - `conftest.py`: bootstrap chain, warm-up run, clients.
@@ -204,16 +212,19 @@ Tests marked `ui` drive Chromium through `pytest-playwright` against the same st
 same bootstrap. Set up data through the API fixtures; spend browser steps only on what the
 journey checks.
 
-- **Locators.** Prefer what a user sees: `get_by_role`, `get_by_label`, `get_by_text`. When an
-  element has no stable role and name, add `data-test="..."` to its template and use
-  `get_by_test_id(...)`. Never select by CSS class.
+- **Locators.** Find controls and containers (buttons, inputs, dialogs, menu items, rows) by
+  their stable `data-test` id with `get_by_test_id(...)`, never by their wording: a wording-only
+  UI change must not break a test. Visible text is for user data (names, emails, URLs) and
+  business results (a session status, a finished message). A new UI feature adds `data-test`
+  to the controls a journey uses. Never select by CSS class.
+- **Test ids on component tags.** When the id sits on a shared component's tag (`app-button`,
+  `app-custom-input`, `app-select`, `app-search`), chain `.locator("button")` /
+  `.locator("input")` / `.locator("textarea")` to reach the native element. Repeated ids (cards,
+  rows, options) are narrowed with `.filter(has_text=<user data>)`.
 - **Assertions.** Use `expect(...)`, which waits; never `time.sleep` or `wait_for_timeout`.
 - **Let a page finish loading before the next `goto`.** Each load refreshes the login token,
   and refresh tokens are single-use: a `goto` that aborts that refresh logs the user out (an
   open product issue, see `docs/e2e-coverage.md`). Wait for something the page shows first.
-- **Search boxes and some fields put their placeholder on a wrapper too** (`app-search`,
-  `app-textarea`): `get_by_placeholder` then finds two elements. Use
-  `get_by_role("textbox", name="<placeholder>")`, which finds only the input.
 - **Never wait for a toast.** Toasts disappear after a few seconds and a slow step misses
   them. Wait for what stays: the server state through the API (`helpers.polling.poll`), a
   status on the page, a button that becomes enabled. Then check the page.
