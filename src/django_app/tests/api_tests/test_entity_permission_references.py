@@ -410,11 +410,47 @@ def test_hidden_subflow_detail_is_name_only(support_client, items):
     assert subflows[1] == {"id": None, "name": "Payroll"}
 
 
+def _assistant_of(flow, acme):
+    model = LLMModel.objects.create(
+        name="gpt-4o", llm_provider=Provider.objects.get_or_create(name="openai")[0]
+    )
+    return FlowAssistant.objects.create(
+        graph=flow,
+        llm_config=LLMConfig.objects.create(custom_name="Assistant", model=model, org=acme),
+    )
+
+
+def _reply(conversation, user_message, turns):
+    """Run one Flow Assistant turn on a fake model; return the messages of every model call."""
+    turns = iter(turns)
+    sent = []
+
+    async def stream_completion(messages, tools):
+        sent.append(messages)
+        for event in next(turns):
+            yield event
+
+    async def reply():
+        return [
+            event
+            async for event in FlowAssistantService().stream_reply(conversation, user_message)
+        ]
+
+    llm_client = MagicMock(stream_completion=stream_completion)
+    with patch("tables.services.flow_assistant.service.get_llm_client", return_value=llm_client):
+        async_to_sync(reply)()
+    return sent
+
+
 @pytest.mark.django_db
 def test_flow_assistant_tools_show_what_the_owner_cannot_view_by_name_only(
-    support_user, acme, items
+    support_user, support_client, acme, items
 ):
-    """Tool results are stored in the conversation: they tell the owner no more than the API does."""
+    """Tool results are stored in the conversation: they tell the owner no more than the API does.
+
+    The system prompt, previewed and stored as a conversation's first message, names the
+    hidden subflow only.
+    """
     items.hidden_agent.description = "Pays salaries"
     items.hidden_agent.save(update_fields=["description"])
     items.hidden_subflow.description = "Monthly payroll"
@@ -439,6 +475,12 @@ def test_flow_assistant_tools_show_what_the_owner_cannot_view_by_name_only(
     overview = call("get_flow_overview")
     subflow = call("get_subflow", subgraph_node_id=str(subflow_node.pk))
     by_flow_id = call("get_subflow", subgraph_node_id=str(items.hidden_subflow.pk))
+    assistant_route = f"/api/flow-assistants/{items.flow.id}/"
+    preview = support_client.get(assistant_route)
+    started = support_client.post(f"{assistant_route}conversations/", {}, format="json")
+    conversation = support_client.get(
+        f"{assistant_route}conversations/{started.json()['conversation_id']}/"
+    )
 
     assert found["agent_definition"] == {"id": None, "name": "Payroll agent"}
     # The hidden agent's own surface gives no tool; the shared one is shown.
@@ -450,6 +492,42 @@ def test_flow_assistant_tools_show_what_the_owner_cannot_view_by_name_only(
     assert overview["subflows"] == [hidden_subflow]
     assert subflow == {**hidden_subflow, "subgraph_graph_id": None}
     assert "error" in by_flow_id
+    assert preview.status_code == 200, preview.content
+    assert "Payroll" in preview.json()["system_prompt_preview"]
+    assert "Monthly payroll" not in preview.content.decode()
+    assert conversation.status_code == 200, conversation.content
+    assert "Monthly payroll" not in conversation.content.decode()
+    assert "system" not in {message["role"] for message in conversation.json()["messages"]}
+
+
+# Transactional: the stream closes stale database connections, which a test transaction forbids.
+@pytest.mark.django_db(transaction=True)
+def test_a_flow_assistant_turn_sends_a_rebuilt_system_prompt_not_the_stored_one(
+    support_user, acme, items
+):
+    """A conversation started before the rule still stores the hidden description; no turn sends it."""
+    items.hidden_subflow.description = "Monthly payroll"
+    items.hidden_subflow.save(update_fields=["description"])
+    SubGraphNode.objects.create(graph=items.flow, node_name="payroll", subgraph=items.hidden_subflow)
+    conversation = FlowAssistantConversation.objects.create(
+        flow_assistant=_assistant_of(items.flow, acme), user=support_user
+    )
+    FlowAssistantMessage.objects.create(
+        conversation=conversation,
+        message_index=0,
+        role="system",
+        content="Subflows:\n  - Payroll: Monthly payroll",
+    )
+    FlowAssistantMessage.objects.create(
+        conversation=conversation, message_index=1, role="user", content="What runs here?"
+    )
+
+    sent = _reply(conversation, "What runs here?", [[TokenEvent(content="A flow."), DoneEvent()]])
+
+    system_prompt = sent[0][0]
+    assert system_prompt["role"] == "system"
+    assert "Payroll" in system_prompt["content"]
+    assert "Monthly payroll" not in str(sent)
 
 
 # Transactional: the stream closes stale database connections, which a test transaction forbids.
@@ -463,41 +541,21 @@ def test_a_flow_assistant_conversation_stores_no_detail_of_an_agent_its_owner_ca
     node = TaskNode.objects.create(
         graph=items.flow, node_name="pay", agent_definition=items.hidden_agent
     )
-    model = LLMModel.objects.create(
-        name="gpt-4o", llm_provider=Provider.objects.get_or_create(name="openai")[0]
-    )
-    assistant = FlowAssistant.objects.create(
-        graph=items.flow,
-        llm_config=LLMConfig.objects.create(custom_name="Assistant", model=model, org=acme),
-    )
     conversation = FlowAssistantConversation.objects.create(
-        flow_assistant=assistant, user=support_user
+        flow_assistant=_assistant_of(items.flow, acme), user=support_user
     )
     FlowAssistantMessage.objects.create(
         conversation=conversation, message_index=0, role="user", content="Explain node pay"
     )
-    turns = iter(
+
+    _reply(
+        conversation,
+        "Explain node pay",
         [
             [ToolCallEvent(id="call_1", name="get_node", args={"node_id": str(node.pk)}), DoneEvent()],
             [TokenEvent(content="It pays."), DoneEvent()],
-        ]
+        ],
     )
-
-    async def stream_completion(messages, tools):
-        for event in next(turns):
-            yield event
-
-    async def reply():
-        return [
-            event
-            async for event in FlowAssistantService().stream_reply(
-                conversation, "Explain node pay"
-            )
-        ]
-
-    llm_client = MagicMock(stream_completion=stream_completion)
-    with patch("tables.services.flow_assistant.service.get_llm_client", return_value=llm_client):
-        async_to_sync(reply)()
     read_back = support_client.get(
         f"/api/flow-assistants/{items.flow.id}/conversations/{conversation.id}/"
     )

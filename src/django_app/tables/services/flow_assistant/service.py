@@ -69,7 +69,7 @@ from .output_schema import (
     uses_anthropic_structured_output,
 )
 from .system_prompt import SystemPromptInputs, build_system_prompt
-from .tools import _TOOL_CALLABLES, TOOL_SPECS
+from .tools import _TOOL_CALLABLES, TOOL_SPECS, _subflow_summaries
 
 
 @dataclass
@@ -131,18 +131,22 @@ class FlowAssistantService:
         assistant, _ = FlowAssistant.objects.get_or_create(graph=graph)
         return assistant
 
-    def build_system_prompt(self, flow_assistant: FlowAssistant) -> str:
+    def build_system_prompt(
+        self, flow_assistant: FlowAssistant, resolver: EntityPermissionResolver
+    ) -> str:
         """Generate the persona system prompt from live flow metadata.
 
         Always builds from current graph data — no caching so node additions
-        are visible immediately per conversation.start.
+        are visible immediately per conversation.start. A subflow the owner of
+        `resolver` cannot view is listed by its name alone.
         """
         graph = flow_assistant.graph
 
         subflows = [
-            f"  - {sn.subgraph.name}: {sn.subgraph.description}"
-            for sn in graph.subgraph_node_list.select_related("subgraph").all()
-            if sn.subgraph
+            f"  - {subflow['name']}: {subflow['description']}"
+            if subflow["description"]
+            else f"  - {subflow['name']}"
+            for subflow in _subflow_summaries(graph.pk, resolver)
         ]
 
         # Build "Nodes in this flow" list — up to 30 entries, sorted by (type, id).
@@ -231,7 +235,10 @@ class FlowAssistantService:
             OrgMembershipRequiredError: `user` is no longer a member of the flow's org
                 (superadmins excepted), or the org is inactive.
         """
-        system_prompt = self.build_system_prompt(flow_assistant)
+        system_prompt = self.build_system_prompt(
+            flow_assistant,
+            EntityPermissionResolver.for_user(user, flow_assistant.graph.org_id),
+        )
         # The relevant security signal is whether data from a different human user is present.
         other_user_count = (
             FlowAssistantConversation.objects.filter(flow_assistant=flow_assistant)
@@ -371,7 +378,18 @@ class FlowAssistantService:
         # Build a local working copy from FlowAssistantMessage rows.
         # The user message is already present as a row (written by SendMessageView
         # before the SSE ticket was issued).
-        working_messages: list[dict] = await sync_to_async(_load_message_dicts)(conversation.pk)
+        stored_messages: list[dict] = await sync_to_async(_load_message_dicts)(conversation.pk)
+        # The stored system prompt is never replayed: it shows what the owner could view
+        # when the conversation started. Rebuilt every turn, it follows the owner's access now.
+        system_prompt = await sync_to_async(self.build_system_prompt)(flow_assistant, tool_resolver)
+        working_messages: list[dict] = [
+            {"role": FlowAssistantMessage.ROLE_SYSTEM, "content": system_prompt},
+            *(
+                message
+                for message in stored_messages
+                if message["role"] != FlowAssistantMessage.ROLE_SYSTEM
+            ),
+        ]
 
         assistant_content_parts: list[str] = []
 

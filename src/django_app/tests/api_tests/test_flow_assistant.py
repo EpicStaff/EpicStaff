@@ -1431,9 +1431,9 @@ async def test_tool_results_from_earlier_turns_reach_the_llm_as_stubs(
     assert stub["tool_call_id"] == "call_1"
     assert stub["content"].startswith("[tool result from an earlier turn")
     assert stub_check(stub["content"])
-    # Everything else, including the current turn's user message, is sent unchanged.
-    assert [message["content"] for message in first_call if message["role"] in ("system", "user")] == [
-        "You are the FA.",
+    # Every user message, including the current turn's, is sent unchanged after the system prompt.
+    assert first_call[0]["role"] == "system"
+    assert [message["content"] for message in first_call if message["role"] == "user"] == [
         "inspect the flow",
         "tell me about node 1",
     ]

@@ -217,15 +217,6 @@ def get_flow_overview(graph_id: int, *, _resolver: EntityPermissionResolver) -> 
 
     edge_count = Edge.objects.filter(graph_id=graph_id).count()
 
-    subflows = [
-        sn.subgraph
-        for sn in SubGraphNode.objects.filter(graph_id=graph_id).select_related("subgraph")
-        if sn.subgraph
-    ]
-    viewable_subflow_ids = _resolver._viewable_ids(
-        kind_for("flow"), [subflow.pk for subflow in subflows]
-    )
-
     return {
         "id": graph.pk,
         "name": graph.name,
@@ -233,8 +224,19 @@ def get_flow_overview(graph_id: int, *, _resolver: EntityPermissionResolver) -> 
         "node_count_by_type": node_count_by_type,
         "nodes": nodes,
         "edge_count": edge_count,
-        "subflows": [_subflow_summary(subflow, viewable_subflow_ids) for subflow in subflows],
+        "subflows": _subflow_summaries(graph_id, _resolver),
     }
+
+
+def _subflow_summaries(graph_id: int, resolver: EntityPermissionResolver) -> list[dict]:
+    """The flow's subflows as `_subflow_summary` shows them to the owner of `resolver`."""
+    subflows = [
+        sn.subgraph
+        for sn in SubGraphNode.objects.filter(graph_id=graph_id).select_related("subgraph")
+        if sn.subgraph
+    ]
+    viewable_ids = resolver._viewable_ids(kind_for("flow"), [subflow.pk for subflow in subflows])
+    return [_subflow_summary(subflow, viewable_ids) for subflow in subflows]
 
 
 def _subflow_summary(subflow, viewable_ids: set[int]) -> dict:
