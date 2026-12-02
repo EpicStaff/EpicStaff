@@ -67,8 +67,7 @@ class TaskNodeStrategy(EntityImportExportStrategy):
         data["agent_definition"] = id_mapper.get_or_none(
             EntityType.AGENT_DEFINITION, old_agent_definition_id
         )
-        self._assert_may_reference(
-            id_mapper,
+        id_mapper._note_references(
             {
                 EntityType.AGENT_DEFINITION: [data["agent_definition"]],
                 **surface_reference_ids(inline_surface_data, id_mapper, kwargs.get("org_id")),

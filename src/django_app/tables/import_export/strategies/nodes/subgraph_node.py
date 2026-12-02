@@ -29,8 +29,7 @@ class SubgraphNodeStrategy(EntityImportExportStrategy):
     def create_entity(self, data: dict, id_mapper: IDMapper, **kwargs) -> SubGraphNode:
         graph_id = id_mapper.get_or_none(EntityType.GRAPH, data.pop("graph", None))
         subgraph_id = id_mapper.get_or_none(EntityType.GRAPH, data.pop("subgraph", None))
-        self._assert_may_reference(
-            id_mapper,
+        id_mapper._note_references(
             {EntityType.GRAPH: [subgraph_id]},
         )
         serializer = self.serializer_class(

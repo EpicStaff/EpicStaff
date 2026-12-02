@@ -152,6 +152,7 @@ class PartialImportService:
                         # every pasted node gets a fresh uuid.
                         keep_node_uuids=False,
                     )
+                    id_mapper._assert_may_reference_noted()
                     content = self._serialize_content(
                         graph,
                         set(node_mapper.get_new_ids(NODE_MAPPING_KEY)),

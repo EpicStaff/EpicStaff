@@ -325,6 +325,7 @@ class GraphVersioningService:
         )
 
         graph_name = prepared.converted_snapshot.get("name", "Flow")
+        id_mapper = None if references is None else references._id_mapper()
         new_graph, node_mapper = self._manager.create_graph_from_snapshot(
             prepared.filtered_snapshot,
             prepared.available_dependencies,
@@ -332,8 +333,10 @@ class GraphVersioningService:
             version_name=version.name,
             org_id=source_graph.org_id,
             user=user,
-            _id_mapper=None if references is None else references._id_mapper(),
+            _id_mapper=id_mapper,
         )
+        if id_mapper is not None:
+            id_mapper._assert_may_reference_noted()
 
         # Copy labels from source graph
         new_graph.labels.set(source_graph.labels.filter(scope=Label.Scope.FLOW))
@@ -509,13 +512,16 @@ class GraphVersioningService:
             )
             auto_backup_id = backup_version.id
 
+        id_mapper = None if references is None else references._id_mapper()
         node_mapper = self._manager.apply_snapshot_to_graph(
             graph,
             prepared.filtered_snapshot,
             prepared.available_dependencies,
             user=user,
-            _id_mapper=None if references is None else references._id_mapper(),
+            _id_mapper=id_mapper,
         )
+        if id_mapper is not None:
+            id_mapper._assert_may_reference_noted()
         self._manager.restore_node_authorship(
             graph=graph,
             recorded_authorship=prepared.converted_snapshot.get("node_authorship"),

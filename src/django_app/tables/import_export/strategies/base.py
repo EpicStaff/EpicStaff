@@ -1,13 +1,11 @@
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable
 from typing import Any
 
 from django.db.models import Q
-from rbac.access.entity_permissions.reference_guard import EntityReferenceGuard
 
 from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
-from tables.import_export.permissions import _ENTITY_PERMISSION_KINDS
 from tables.import_export.schemas import ImportSettings
 
 
@@ -125,33 +123,6 @@ class EntityImportExportStrategy(ABC):
         unaffected.
         """
         return Q()
-
-    @staticmethod
-    def _assert_may_reference(
-        id_mapper: IDMapper, targets: Mapping[EntityType, Iterable[int | None]]
-    ) -> None:
-        """Refuse a row that would reference an existing item the importer may not reference.
-
-        `targets` are the ids the row will link to, after import. An item this import
-        created is the importer's own and needs nothing. One it reused or relinked is
-        one the importer may view (`IDMapper._may_reuse`), so what is refused here is
-        an item in view lacking the kind's reference action, such as a subflow the
-        importer cannot run. A trusted internal import checks nothing.
-
-        Raises:
-            EntityPermissionDeniedError: Names every refused item; the import's
-                transaction rolls back, so nothing of the file is stored.
-        """
-        if id_mapper._entity_permissions is None:
-            return
-        EntityReferenceGuard(id_mapper._entity_permissions).assert_may_reference(
-            {
-                _ENTITY_PERMISSION_KINDS[entity_type]: set(entity_ids)
-                - set(id_mapper.get_created_ids(entity_type))
-                for entity_type, entity_ids in targets.items()
-            },
-            already_referenced=id_mapper._already_referenced,
-        )
 
     def get_preview_data(self, instance: Any) -> dict:
         """

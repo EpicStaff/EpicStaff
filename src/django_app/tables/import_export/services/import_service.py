@@ -126,6 +126,7 @@ class ImportService:
                             **strategy_kwargs,
                         )
 
+                id_mapper._assert_may_reference_noted()
                 if denied_resources:
                     names = ", ".join(sorted(r.value for r in denied_resources))
                     raise PermissionDenied(

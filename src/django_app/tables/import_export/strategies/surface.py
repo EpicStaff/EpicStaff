@@ -69,8 +69,7 @@ class SurfaceStrategy(EntityImportExportStrategy):
                 existing_names=existing_names,
             )
 
-        self._assert_may_reference(
-            id_mapper,
+        id_mapper._note_references(
             surface_reference_ids(
                 {"tools": tools, "knowledge": knowledge}, id_mapper, kwargs.get("org_id")
             ),

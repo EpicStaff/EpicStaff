@@ -95,8 +95,7 @@ class KnowledgeNodeStrategy(EntityImportExportStrategy):
             else None
         )
         data["source_collection"] = collection_id
-        self._assert_may_reference(
-            id_mapper,
+        id_mapper._note_references(
             {EntityType.SOURCE_COLLECTION: [collection_id]},
         )
 

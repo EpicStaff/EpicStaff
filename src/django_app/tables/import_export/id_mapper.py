@@ -4,10 +4,12 @@ from dataclasses import dataclass
 from types import MappingProxyType
 
 from django.db.models import Model, QuerySet
+from rbac.access.entity_permissions.reference_guard import EntityReferenceGuard
 from rbac.access.entity_permissions.registry import kind_for_model
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models.enums import Permission
 
+from tables.import_export.permissions import _ENTITY_PERMISSION_KINDS
 from tables.services.secrets.secret_use_service import SecretActor
 
 
@@ -33,6 +35,8 @@ class IDMapper:
         self._already_referenced: Mapping[str, frozenset] = MappingProxyType({})
         # The importer as a writer of secret references, by (user, org id); see `_secret_actor_of`.
         self._secret_actors: dict[tuple[object, int | None], SecretActor | None] = {}
+        # Ids the written rows will reference, by entity type; see `_note_references`.
+        self._noted_references: dict[str, set[int]] = defaultdict(set)
 
     @classmethod
     def _for_importer(
@@ -75,6 +79,43 @@ class IDMapper:
         held = self._already_referenced.get(kind.code, frozenset())
         return self._entity_permissions.with_actions(kind, queryset).filter(
             self._entity_permissions._viewable_or_among(held)
+        )
+
+    def _note_references(self, targets: Mapping[str, Iterable[int | None]]) -> None:
+        """Remember the existing items a written row will reference, by entity type.
+
+        Checked all at once by `_assert_may_reference_noted`, which every import and
+        version restore that writes with this mapper calls before its transaction ends.
+        A trusted internal import notes nothing.
+        """
+        if self._entity_permissions is None:
+            return
+        for entity_type, entity_ids in targets.items():
+            self._noted_references[entity_type].update(entity_ids)
+
+    def _assert_may_reference_noted(self) -> None:
+        """Refuse the write when a row references an existing item the importer may not reference.
+
+        One check for every row written so far, one query per kind. An item this import
+        created is the importer's own and needs nothing. One it reused or relinked is
+        one the importer may view (`_may_reuse`), so what is refused here is an item in
+        view lacking the kind's reference action, such as a subflow the importer cannot
+        run. Asks nothing again of the references it has checked.
+
+        Raises:
+            EntityPermissionDeniedError: Names every refused item; the caller's
+                transaction rolls back, so nothing of the file is stored.
+        """
+        noted, self._noted_references = self._noted_references, defaultdict(set)
+        if self._entity_permissions is None or not noted:
+            return
+        EntityReferenceGuard(self._entity_permissions).assert_may_reference(
+            {
+                _ENTITY_PERMISSION_KINDS[entity_type]: entity_ids
+                - set(self.get_created_ids(entity_type))
+                for entity_type, entity_ids in noted.items()
+            },
+            already_referenced=self._already_referenced,
         )
 
     def _secret_actor_of(self, user, org_id: int | None) -> "SecretActor | None":

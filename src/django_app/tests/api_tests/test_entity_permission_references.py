@@ -507,6 +507,38 @@ def test_restore_refuses_a_subflow_the_restorer_cannot_run(
     assert not SubGraphNode.objects.filter(subgraph=items.view_only_subflow).exists()
 
 
+@pytest.mark.django_db
+def test_an_import_checks_its_references_once_whatever_the_number_of_nodes(
+    support_user, acme, items
+):
+    """Every task node of the file reuses the agent "Order agent"; the reference check of
+    the agents is one query for the whole import, not one per node."""
+
+    def reference_checks_of_importing(node_count):
+        flow = Graph.objects.create(name=f"Triage {node_count}", org=acme)
+        for index in range(node_count):
+            TaskNode.objects.create(graph=flow, node_name=f"task {index}", agent_definition=items.agent)
+        export_data = (
+            ExportService(entity_registry)
+            .export_entities(EntityType.GRAPH, [flow.id], policy=UNRESTRICTED_EXPORT_POLICY)
+            .data
+        )
+        with CaptureQueriesContext(connection) as captured:
+            id_mapper, _ = ImportService(entity_registry).import_data(
+                export_data,
+                EntityType.GRAPH,
+                org_id=acme.id,
+                user=support_user,
+                effective_permissions=PermissionResolver().resolve(user=support_user, org_id=acme.id),
+            )
+        assert not id_mapper.was_created(EntityType.AGENT_DEFINITION, items.agent.pk)
+        # The guard reads only the id, the name and the mask of each referenced agent.
+        guard_read = 'SELECT "agents_agentdefinition"."id", "agents_agentdefinition"."name", CASE'
+        return sum(query["sql"].startswith(guard_read) for query in captured.captured_queries)
+
+    assert reference_checks_of_importing(1) == reference_checks_of_importing(3) == 1
+
+
 def _tool_node(flow, tool):
     node = TaskNode.objects.create(graph=flow, node_name="tools")
     inline_surface = InlineSurface.objects.create(task_node=node)
