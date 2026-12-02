@@ -218,7 +218,7 @@ describe('InputMapComponent test Run', () => {
     const runButton = (): HTMLButtonElement =>
         Array.from(
             (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('.test-mode-actions button')
-        ).find((button) => button.textContent?.trim() === 'Run Test')!;
+        ).find((button) => button.textContent?.trim() === 'Run test')!;
     const inputMap = (): InputMapComponent =>
         fixture.debugElement.query(By.directive(InputMapComponent)).componentInstance as InputMapComponent;
 

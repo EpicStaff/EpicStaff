@@ -12,9 +12,9 @@ The EpicStaff project itself is licensed under the terms found in [LICENSE](./LI
 
 <!-- BEGIN GENERATED: frontend -->
 <!-- AUTO-GENERATED — do not edit by hand -->
-<!-- generated: 2026-11-20T15:11:03Z UTC -->
-<!-- commit: 042e01bd097a98bb7ce60bdbb4635d0d37845a26 -->
-<!-- package-lock.json sha256: d7c8adf8cadb653b -->
+<!-- generated: Wed, 02 Dec 2026 08:20:05 GMT -->
+<!-- commit: abdfe2ca5334472b7e5926ef4320fe149626f636 -->
+<!-- package-lock.json sha256: 21f7f753a335c25d -->
 
 ## Frontend license summary
 
@@ -80,7 +80,7 @@ Production npm dependencies of the Angular frontend. Backend Python packages are
 | `marked` | 14.0.0 | MIT |
 | `marked` | 18.0.10 | MIT |
 | `monaco-editor` | 0.55.1 | MIT |
-| `ngx-image-cropper` | 9.1.6 | MIT |
+| `ngx-image-cropper` | 9.1.7 | MIT |
 | `ngx-markdown` | 22.0.0 | MIT |
 | `ngx-monaco-editor-v2` | 22.0.4 | MIT |
 | `node-int64` | 0.4.0 | MIT |
@@ -2975,7 +2975,7 @@ SOFTWARE.
 
 </details>
 
-### ngx-image-cropper@9.1.6
+### ngx-image-cropper@9.1.7
 
 - **License:** MIT
 - **Publisher:** Martijn Willekens

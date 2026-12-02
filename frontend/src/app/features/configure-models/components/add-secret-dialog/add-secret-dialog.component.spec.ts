@@ -59,7 +59,7 @@ describe('AddSecretDialogComponent', () => {
 
     function submitButton(): HTMLButtonElement {
         return Array.from(host().querySelectorAll<HTMLButtonElement>('app-button button')).find((button) =>
-            button.textContent!.includes('Add Secret')
+            button.textContent!.includes('Create secret')
         )!;
     }
 

@@ -91,7 +91,7 @@ class Feature(NamedTuple):
 # writes both together so they cannot drift apart.
 FEATURES = (
     Feature(
-        "Chat",
+        "Conversations",
         "CHAT_ENABLED",
         "chat",
         ("chat", "chatdb"),
@@ -581,6 +581,7 @@ def production_values(public_url: str, serving_mode: str, image_tag: str) -> dic
     return {
         "DJANGO_FRONTEND_BASE_URL": public_url,
         "CHAT_PUBLIC_BASE_URL": public_url,
+        "WEBHOOK_PUBLIC_BASE_URL": public_url,
         "DJANGO_CORS_ALLOWED_ORIGINS": public_url,
         "NGINX_SERVER_NAME": urlsplit(public_url).hostname,
         **SERVING_MODES[serving_mode],
@@ -966,7 +967,7 @@ def ask_production_values(
     values = production_values(public_url, serving_mode, image_tag)
     retention = screen.ask(
         "Retention",
-        "How long to keep finished sessions, chat conversations and audit events? "
+        "How long to keep finished sessions, Conversations chats and audit events? "
         "Organization admins can change it for their organization",
         choices=RETENTION_CHOICES,
     )

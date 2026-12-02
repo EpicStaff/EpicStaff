@@ -13,6 +13,7 @@ from agents.serializers.inline_surface_serializers import (
 )
 from agents.services.agent_inline_surface_service import AgentInlineSurfaceService
 from agents.services.inline_surface_service import InlineSurfaceService
+from agents.services.node_surface_service import NodeSurfaceService
 from agents.validators.surface_validator import SurfaceValidator
 from django.db import transaction
 from rbac.access.resolver import resolve_request_permissions
@@ -417,6 +418,7 @@ class TaskNodeSerializer(
 
     def create(self, validated_data):
         has_inline = "inline_surface" in validated_data
+        surfaces_change = has_inline or "surface_list" in validated_data
         inline_data = validated_data.pop("inline_surface", None)
 
         with transaction.atomic():
@@ -424,11 +426,14 @@ class TaskNodeSerializer(
             if has_inline:
                 # Prime select_related cache so to_representation avoids a query.
                 node.inline_surface = InlineSurfaceService.apply(task_node=node, data=inline_data)
+            if surfaces_change:
+                NodeSurfaceService.check_python_tool_names(node)
 
         return node
 
     def update(self, instance, validated_data):
         has_inline = "inline_surface" in validated_data
+        surfaces_change = has_inline or "surface_list" in validated_data
         inline_data = validated_data.pop("inline_surface", None)
 
         with transaction.atomic():
@@ -436,6 +441,8 @@ class TaskNodeSerializer(
             if has_inline:
                 # Refresh stale select_related cache; None evicts it so to_representation re-queries.
                 node.inline_surface = InlineSurfaceService.apply(task_node=node, data=inline_data)
+            if surfaces_change:
+                NodeSurfaceService.check_python_tool_names(node)
 
         return node
 
@@ -589,6 +596,7 @@ class AgentNodeSerializer(
     def create(self, validated_data):
         tasks_data = validated_data.pop("tasks", [])
         has_inline = "inline_surface" in validated_data
+        surfaces_change = has_inline or "surface_list" in validated_data
         inline_data = validated_data.pop("inline_surface", None)
 
         with transaction.atomic():
@@ -599,6 +607,8 @@ class AgentNodeSerializer(
                 node.inline_surface = AgentInlineSurfaceService.apply(
                     agent_node=node, data=inline_data
                 )
+            if surfaces_change:
+                NodeSurfaceService.check_python_tool_names(node)
 
         return node
 
@@ -606,6 +616,7 @@ class AgentNodeSerializer(
         has_tasks = "tasks" in validated_data
         tasks_data = validated_data.pop("tasks", None)
         has_inline = "inline_surface" in validated_data
+        surfaces_change = has_inline or "surface_list" in validated_data
         inline_data = validated_data.pop("inline_surface", None)
 
         with transaction.atomic():
@@ -617,6 +628,8 @@ class AgentNodeSerializer(
                 node.inline_surface = AgentInlineSurfaceService.apply(
                     agent_node=node, data=inline_data
                 )
+            if surfaces_change:
+                NodeSurfaceService.check_python_tool_names(node)
 
         return node
 

@@ -4,6 +4,7 @@ from dataclasses import asdict
 
 from agents.serializers.surface_serializers import SurfaceReadSerializer
 from agents.services.node_surface_service import NodeSurfaceService
+from agents.services.tool_connection_impact_service import ToolConnectionImpactService
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import NOT_PROVIDED, Count, Exists, F, OuterRef, Prefetch, Q, Value
@@ -37,6 +38,7 @@ from rbac.authorship import (
     LastEditDestroyViewSetMixin,
     LastEditTracker,
     authorship_prefetches,
+    record_last_edit,
     resolve_author,
 )
 from rbac.models.enums import Permission, ResourceType
@@ -75,8 +77,10 @@ from tables.constants.decision_table_constants import (
     CONDITION_INPUT_FIELDS,
 )
 from tables.exceptions import (
+    BuiltInToolCopyRequiresVenvCreateError,
     BuiltInToolModificationError,
     BulkSaveValidationError,
+    ToolUpdateBreaksConnectionsError,
 )
 from tables.filters import (
     KeyValueTableEntryOrderingFilter,
@@ -162,7 +166,6 @@ from tables.models.realtime_models import (
 )
 from tables.models.tool_filter_preset_models import ToolFilterPreset
 from tables.models.webhook_models import (
-    LOCAL_ONLY_PROVIDERS,
     ProviderType,
     RealtimeChannel,
     TwilioChannel,
@@ -289,6 +292,7 @@ from tables.services.secrets.secret_code_inspector import (
     secret_code_access,
 )
 from tables.services.secrets.secret_use_checks import (
+    check_agent_node_write,
     check_elevenlabs_realtime_config_write,
     check_gemini_realtime_config_write,
     check_mcp_tool_write,
@@ -299,6 +303,7 @@ from tables.services.secrets.secret_use_checks import (
     check_realtime_config_write,
     check_realtime_transcription_config_write,
     check_system_one_config_write,
+    check_task_node_write,
     check_telegram_trigger_node_write,
     check_twilio_channel_write,
     check_webhook_trigger_node_write,
@@ -376,6 +381,7 @@ from tables.swagger_schemas.webhook_schemas import (
     WEBHOOK_TRIGGER_NODE_PARTIAL_UPDATE,
     WEBHOOK_TRIGGER_NODE_UPDATE,
     WEBHOOK_TRIGGER_PARTIAL_UPDATE,
+    WEBHOOK_TRIGGER_STOP_LEGACY_URL_POST,
     WEBHOOK_TRIGGER_UPDATE,
 )
 from tables.utils.helpers import natural_sort_key
@@ -494,6 +500,24 @@ class PythonCodeToolViewSet(
         super().__init__(*args, **kwargs)
         self.import_export_service = ViewSetImportExportService(EntityType.PYTHON_CODE_TOOL)
 
+    @transaction.atomic
+    def perform_update(self, serializer):
+        """Save the tool, unless new variables break connections the caller didn't confirm.
+
+        Raises:
+            ToolUpdateBreaksConnectionsError: The new variables make a setting required
+                that some allowed connections don't set, and the request lacks
+                `?confirm_broken_connections=true`.
+        """
+        confirmed = self.request.query_params.get("confirm_broken_connections", "").lower()
+        if "variables" in serializer.validated_data and confirmed != "true":
+            broken = ToolConnectionImpactService.find_broken_connections(
+                serializer.instance, serializer.validated_data["variables"]
+            )
+            if broken:
+                raise ToolUpdateBreaksConnectionsError(broken)
+        super().perform_update(serializer)
+
     def get_queryset(self):
         # Only a user has favorites; any other caller (a plugin service account,
         # the system API key) sees none rather than a filter on a non-user.
@@ -529,6 +553,13 @@ class PythonCodeToolViewSet(
             secret_code_access.assert_user_may_recreate(
                 request.user, self.get_active_org_id(), declared
             )
+        # A copy of a built-in tool with libraries gets a venv with them in this org.
+        if instance.built_in and instance.libraries:
+            effective_permissions = PermissionResolver().resolve(
+                user=request.user, org_id=self.get_active_org_id()
+            )
+            if not effective_permissions.can(ResourceType.VENVS, Permission.CREATE):
+                raise BuiltInToolCopyRequiresVenvCreateError()
 
     @extend_schema(methods=["POST"], **PYTHON_CODE_TOOL_FAVORITE_POST)
     @extend_schema(methods=["DELETE"], **PYTHON_CODE_TOOL_FAVORITE_DELETE)
@@ -1336,6 +1367,7 @@ class AudioTranscriptionNodeViewSet(
 
 
 class TaskNodeViewSet(
+    SecretUseCheckedViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
     ContentHashPreconditionMixin,
@@ -1358,6 +1390,7 @@ class TaskNodeViewSet(
         "inline_surface__knowledge__graph_drift_search_config",
     )
     serializer_class = TaskNodeSerializer
+    secret_use_check = check_task_node_write
 
     @extend_schema(
         responses={
@@ -1382,6 +1415,7 @@ class TaskNodeViewSet(
 
 
 class AgentNodeViewSet(
+    SecretUseCheckedViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
     ContentHashPreconditionMixin,
@@ -1406,6 +1440,7 @@ class AgentNodeViewSet(
         "inline_surface__knowledge__graph_drift_search_config",
     )
     serializer_class = AgentNodeSerializer
+    secret_use_check = check_agent_node_write
 
     @extend_schema(
         responses={
@@ -1763,7 +1798,7 @@ class RealtimeChannelViewSet(OrgScopedViewSetMixin, RecycleBinActionsMixin, view
 
     queryset = RealtimeChannel.objects.select_related(
         "twilio__webhook_trigger__ngrok",
-        "twilio__webhook_trigger__localhost",
+        "twilio__webhook_trigger__direct",
     ).prefetch_related(
         *authorship_prefetches(),
         # The nested webhook trigger renders its author and last edit.
@@ -1816,7 +1851,7 @@ class RealtimeChannelViewSet(OrgScopedViewSetMixin, RecycleBinActionsMixin, view
         channel = (
             RealtimeChannel.enabled_objects.select_related(
                 "twilio__webhook_trigger__ngrok",
-                "twilio__webhook_trigger__localhost",
+                "twilio__webhook_trigger__direct",
             )
             .filter(token=token)
             .first()
@@ -1834,7 +1869,7 @@ class TwilioChannelViewSet(
     org_filter_path = "channel__org_id"
     secret_use_check = check_twilio_channel_write
     queryset = TwilioChannel.objects.select_related(
-        "webhook_trigger__ngrok", "webhook_trigger__localhost"
+        "webhook_trigger__ngrok", "webhook_trigger__direct"
     )
     rbac_resource_type = ResourceType.VOICE
     rbac_action_map = {**DEFAULT_ACTION_MAP, "phone_numbers": Permission.READ}
@@ -2438,7 +2473,7 @@ class WebhookTriggerNodeViewSet(
     rbac_action_map = FLOW_CONTENT_ACTION_MAP
     org_filter_path = "graph__org_id"
     queryset = WebhookTriggerNode.objects.select_related(
-        "webhook_trigger__ngrok", "webhook_trigger__localhost"
+        "webhook_trigger__ngrok", "webhook_trigger__direct"
     ).prefetch_related(
         *authorship_prefetches(),
         # The read serializer nests the trigger with its author and last edit.
@@ -2471,12 +2506,18 @@ class WebhookTriggerViewSet(
     rbac_action_map = {
         **DEFAULT_ACTION_MAP,
         "flows_using_trigger": Permission.READ,
+        # Changes which URLs reach the trigger, so it is permitted like an update.
+        "stop_legacy_url": Permission.UPDATE,
         **RECYCLE_BIN_ACTION_MAP,
     }
     recycle_bin_resource_key = RecycleBinSource.WEBHOOK_TRIGGER
-    queryset = WebhookTrigger.objects.select_related(
-        "ngrok", "localhost", "auth", "auth__secret"
-    ).prefetch_related(*authorship_prefetches())
+    # Ordered: without it Postgres lists an edited row last, so a trigger would change
+    # places in the list each time it is switched or saved.
+    queryset = (
+        WebhookTrigger.objects.select_related("ngrok", "direct", "auth", "auth__secret")
+        .prefetch_related(*authorship_prefetches())
+        .order_by("id")
+    )
     serializer_class = WebhookTriggerNestedSerializer
     secret_use_check = check_webhook_trigger_write
     filter_backends = [DjangoFilterBackend]
@@ -2485,11 +2526,10 @@ class WebhookTriggerViewSet(
     flows_using_trigger_limit = 50
 
     def _wait_for_tunnel_url(self, trigger):
-        service = WebhookTriggerService()
-        if trigger.provider_type == ProviderType.NGROK:
-            service.wait_for_tunnel_url(trigger)
-        elif trigger.provider_type == ProviderType.LOCALHOST:
-            service.wait_for_localhost_tunnel_url(trigger)
+        # Only an ngrok tunnel has a URL to wait for: a direct trigger's address is a setting,
+        # and an offline trigger's tunnel is closed.
+        if trigger.provider_type == ProviderType.NGROK and trigger.is_enabled:
+            WebhookTriggerService().wait_for_tunnel_url(trigger)
 
     # Both overrides save without calling super(): the serializer stamps the org and
     # author itself, so the secret Use check is run here rather than by the mixin's
@@ -2507,25 +2547,43 @@ class WebhookTriggerViewSet(
         # before any body-dependent check, so a caller without USE always gets the
         # same 403.
         instance = self.get_object()
-        if TriggerNodeInspector.has_any_attached_to_webhook_trigger(instance):
-            trigger_node_access.assert_may_write(request.user, instance.org_id)
-        new_provider = request.data.get("provider_type", instance.provider_type)
-        if new_provider in LOCAL_ONLY_PROVIDERS and instance.twilio_channels.exists():
-            return Response(
-                {
-                    "provider_type": (
-                        "Cannot switch to a local-only provider while this trigger "
-                        "is linked to a Twilio channel."
-                    )
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        self._assert_may_write_attached_trigger_nodes(request, instance)
+
         return super().update(request, *args, **kwargs)
+
+    @staticmethod
+    def _assert_may_write_attached_trigger_nodes(request, trigger: WebhookTrigger) -> None:
+        if TriggerNodeInspector.has_any_attached_to_webhook_trigger(trigger):
+            trigger_node_access.assert_may_write(request.user, trigger.org_id)
 
     def perform_update(self, serializer):
         self.run_secret_use_check(serializer.instance, serializer.validated_data)
         trigger = serializer.save()
         self._wait_for_tunnel_url(trigger)
+
+    @extend_schema(**WEBHOOK_TRIGGER_STOP_LEGACY_URL_POST)
+    @action(detail=True, methods=["post"], url_path="stop-legacy-url")
+    def stop_legacy_url(self, request, pk=None):
+        """Stop the trigger answering on its old one-segment URL; a no-op once stopped."""
+        trigger = self.get_object()
+        # Like update(): ending a URL decides whether the attached nodes receive deliveries.
+        self._assert_may_write_attached_trigger_nodes(request, trigger)
+        if WebhookTriggerService().stop_legacy_url(trigger):
+            record_last_edit(trigger, request.user)
+            record_user_action(action=UserAction.UPDATED, org_id=trigger.org_id, target=trigger)
+            # The prefetched last edit predates this one; as DRF's update() does, drop it.
+            trigger._prefetched_objects_cache = {}
+            # Bots registered before the upgrade still call the old URL, and nothing else
+            # moves them: point them at the new one, which the webhook service always serves.
+            warning = TelegramTriggerService().reregister_trigger_nodes(
+                trigger, saved_change="Stopping the old URL"
+            )
+            if warning:
+                # Read by the serializer's to_representation, as after a rename.
+                trigger._telegram_registration_warning = warning
+        else:
+            mark_request_handled()
+        return Response(self.get_serializer(trigger).data)
 
     @extend_schema(**WEBHOOK_TRIGGER_FLOWS_GET)
     @action(detail=True, methods=["get"], url_path="flows")
@@ -2569,7 +2627,7 @@ class TelegramTriggerNodeViewSet(
     }
     org_filter_path = "graph__org_id"
     queryset = TelegramTriggerNode.objects.select_related(
-        "webhook_trigger__ngrok", "webhook_trigger__localhost"
+        "webhook_trigger__ngrok", "webhook_trigger__direct"
     ).prefetch_related(
         "fields",
         *authorship_prefetches(),

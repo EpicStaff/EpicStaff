@@ -63,7 +63,9 @@ def test_instructions_are_joined_skipping_empty_ones(instructions, expected):
     assert combined["instructions"] == expected
 
 
-@pytest.mark.parametrize("kind", ["python_tools", "mcp_tools"])
+# Python tools are combined as connections, which needs the tools' names from the
+# database: tests/model_tests/surface_python_tool_connection_combine_test.py.
+@pytest.mark.parametrize("kind", ["mcp_tools"])
 @pytest.mark.parametrize(
     ("per_surface", "expected"),
     [
@@ -183,7 +185,9 @@ def test_combine_returns_the_merged_settings(client, org):
     assert response.status_code == 200
     data = response.json()
     assert data["instructions"] == "be concise\n\nuse bullets"
-    assert data["python_tools"] == [{"python_tool": tool.pk, "mode": "deny"}]
+    assert data["python_tools"] == [
+        {"python_tool": tool.pk, "mode": "deny", "name": "", "description": "", "settings": {}}
+    ]
     assert "id" not in data and "name" not in data
 
 

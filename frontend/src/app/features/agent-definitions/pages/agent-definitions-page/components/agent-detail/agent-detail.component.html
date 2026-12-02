@@ -70,10 +70,10 @@
                             class="field"
                             [attr.data-tour]="tourAnchors.llmConfig"
                         >
-                            <label class="label">LLM Configuration<span class="required">*</span></label>
+                            <label class="label">Model configuration<span class="required">*</span></label>
                             <app-llm-model-selector
                                 formControlName="llm_config"
-                                placeholder="Select LLM model"
+                                placeholder="Select AI model"
                                 (modelSelected)="onPrimaryLlmSelected()"
                             />
                         </div>

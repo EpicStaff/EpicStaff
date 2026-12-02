@@ -30,7 +30,7 @@
     }
   },
   "Member": {
-    "description": "Builds and edits workspace resources; no organization administration.",
+    "description": "Builds and edits organization resources; no organization administration.",
     "permissions": {
       "flows": [ "create", "read", "update", "use" ],
       "agents": [ "create", "read", "update" ],
@@ -49,7 +49,7 @@
     }
   },
   "Viewer": {
-    "description": "Read-only access to workspace resources.",
+    "description": "Read-only access to organization resources.",
     "permissions": {
       "flows": [ "read" ],
       "agents": [ "read" ],

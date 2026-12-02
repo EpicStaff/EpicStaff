@@ -381,7 +381,9 @@ class TestServiceRegistrationError:
         assert result == {"ok": True, "result": True}
         assert requested_urls == [f"https://api.telegram.org/bot{BOT_TOKEN}/setWebhook"]
         auth = WebhookTriggerAuth.objects.get(trigger=trigger)
-        assert auth.registered_webhook_url == "https://tunnel.test/webhooks/redact-svc-ok/"
+        assert auth.registered_webhook_url == (
+            f"https://tunnel.test/webhooks/{trigger.public_id.hex}/redact-svc-ok/"
+        )
 
 
 @pytest.mark.django_db

@@ -80,6 +80,7 @@ FALLBACK_RECORDED_ROUTES = frozenset(
         "POST api/telegram-trigger-nodes/<pk>/register-webhook/",
         "DELETE api/webhook-triggers/<pk>/purge/",
         "POST api/webhook-triggers/<pk>/restore/",
+        "POST api/webhook-triggers/<pk>/stop-legacy-url/",
     }
 )
 

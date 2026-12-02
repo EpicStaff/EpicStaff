@@ -60,7 +60,7 @@ export class AddSecretDialogComponent {
     private readonly secretToChange = inject<AddSecretDialogData | null>(DIALOG_DATA, { optional: true })?.secret;
 
     protected readonly isChangeMode = this.secretToChange !== undefined;
-    protected readonly title = this.isChangeMode ? 'Change value' : 'Add Secret';
+    protected readonly title = this.isChangeMode ? 'Change value' : 'Create Secret';
     protected readonly valuePlaceholder = this.isChangeMode ? 'Paste the new value' : 'Paste the secret value';
 
     public readonly form: FormGroup = this.fb.group({
@@ -75,7 +75,7 @@ export class AddSecretDialogComponent {
     public readonly errorMessage = signal<string | null>(null);
     protected readonly submitLabel = computed(() => {
         if (this.isChangeMode) return this.isSubmitting() ? 'Saving...' : 'Save';
-        return this.isSubmitting() ? 'Adding...' : 'Add Secret';
+        return this.isSubmitting() ? 'Creating...' : 'Create secret';
     });
 
     public onCancel(): void {

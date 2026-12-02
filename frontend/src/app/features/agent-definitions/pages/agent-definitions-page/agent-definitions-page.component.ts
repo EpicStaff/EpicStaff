@@ -637,7 +637,7 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
     }
 
     /**
-     * Applies a group item of an explorer menu; false when the action is not one. Only "New agent in
+     * Applies a group item of an explorer menu; false when the action is not one. Only "Create agent in
      * <group>" changes the selection, so only it asks about unsaved changes.
      */
     private applyGroupMenuAction({ node, action }: ExplorerTreeMenuEvent): boolean {
@@ -904,8 +904,8 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
                 .confirm({
                     title,
                     message,
-                    dontSaveText: 'Discard & Leave',
-                    cancelText: 'Keep Editing',
+                    dontSaveText: 'Discard & leave',
+                    cancelText: 'Keep editing',
                     type: 'warning',
                     showSave: false,
                 })

@@ -13,7 +13,7 @@ import { ExecutionTimeoutFormField } from './execution-timeout-form-field';
 /** How far one press of `−` or `+` moves the timeout. */
 export const EXECUTION_TIMEOUT_STEP_SECONDS = 30;
 
-export const EXECUTION_TIMEOUT_DEFAULT_LABEL = 'Execution timeout';
+export const EXECUTION_TIMEOUT_DEFAULT_LABEL = 'Code timeout';
 
 export const EXECUTION_TIMEOUT_INPUT_HINT = 'Type digits; each one replaces the digit after the cursor.';
 

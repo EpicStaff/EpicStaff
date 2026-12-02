@@ -301,10 +301,10 @@ function chooseMenuItem(
 }
 
 function chooseViewDetails(fixture: ComponentFixture<MyFlowsComponent>, menuButton: HTMLButtonElement): void {
-    chooseMenuItem(fixture, menuButton, 'View Details');
+    chooseMenuItem(fixture, menuButton, 'View details');
 }
 
-describe('MyFlowsComponent "View Details"', () => {
+describe('MyFlowsComponent "View details"', () => {
     it("opens Flow Details with the flow's owner and last editor, closing back to the card's ⋮ button", () => {
         const { fixture, host, open } = render({ flows: [FLOW, SUBFLOW] });
         const flowCard = card(host, 'Test Flow 1');

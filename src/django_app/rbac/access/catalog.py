@@ -102,7 +102,7 @@ RESOURCE_TYPE_METADATA = [
     },
     {
         "code": ResourceType.KNOWLEDGE_SOURCES.value,
-        "label": "Knowledge Sources",
+        "label": "Knowledge",
         "group": "workspace",
         "description": "RAG collections and embeddings",
         "applicable_actions": ["create", "read", "update", "delete", "export"],

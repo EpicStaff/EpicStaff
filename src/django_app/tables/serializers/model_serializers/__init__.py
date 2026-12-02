@@ -87,7 +87,7 @@ from .session_serializers import (
 )
 from .tag_serializers import GraphTagSerializer
 from .tool_filter_preset_serializers import ToolFilterPresetSerializer
-from .webhook_serializers import WebhookTriggerFlowsSerializer, WebhookTriggerSerializer
+from .webhook_serializers import WebhookTriggerFlowsSerializer
 
 __all__ = [
     "AgentNodeSerializer",
@@ -164,5 +164,4 @@ __all__ = [
     "WebhookTriggerFlowsSerializer",
     "WebhookTriggerNodeReadSerializer",
     "WebhookTriggerNodeSerializer",
-    "WebhookTriggerSerializer",
 ]

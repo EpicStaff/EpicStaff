@@ -6,7 +6,7 @@ receiver, unlike `TelegramTriggerNode` (`telegram_signals.py`'s
 (`webhook_signals.py`).
 
 The realistic ordering: a `WebhookTrigger` + its `NgrokWebhookConfig`/
-`LocalhostWebhookConfig` are created FIRST and registered under the bare path
+`DirectWebhookConfig` are created FIRST and registered under the bare path
 (no `WebhookTriggerNode` exists yet -- the serializer/API can only pick an
 EXISTING trigger, never create one for a node). Attaching a
 `WebhookTriggerNode` to that already-registered trigger afterward -- or
