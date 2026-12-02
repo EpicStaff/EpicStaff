@@ -531,7 +531,9 @@ class PythonCodeToolViewSet(
     queryset = (
         PythonCodeTool.objects.all()
         .select_related("python_code")
-        .prefetch_related(linked_secrets_prefetch("python_code"), *authorship_prefetches())
+        .prefetch_related(
+            "labels", linked_secrets_prefetch("python_code"), *authorship_prefetches()
+        )
     )
     serializer_class = PythonCodeToolSerializer
     secret_use_check = check_python_code_tool_write
@@ -2527,7 +2529,7 @@ class McpToolViewSet(
     secret_use_check = check_mcp_tool_write
 
     queryset = McpTool.objects.select_related("auth_secret").prefetch_related(
-        *authorship_prefetches()
+        "labels", *authorship_prefetches()
     )
     serializer_class = McpToolSerializer
     filter_backends = [DjangoFilterBackend]

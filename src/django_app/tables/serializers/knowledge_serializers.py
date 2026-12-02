@@ -1,4 +1,5 @@
 import itertools
+from collections import defaultdict
 
 from django.db.models import Count, F
 from loguru import logger
@@ -325,36 +326,49 @@ class SourceCollectionListSerializer(
     def get_rag_configurations(self, obj):
         """Compact RAG configs (rag_id/rag_type/status) for the collection list.
 
-        Queries NaiveRag/GraphRag directly (one query each) and merges them; the
-        rag_type comes from the BaseRagType discriminator column. Returns ``[]``
-        on error so one bad collection never breaks the list.
+        Read for every collection the serializer renders at once (a list's child
+        serves every row): NaiveRag and GraphRag one query each, naive ones first;
+        the rag_type comes from the BaseRagType discriminator column. Returns ``[]``
+        on error so a failed read never breaks the list.
         """
-        try:
-            naive_rags = (
-                NaiveRag.objects.filter(base_rag_type__source_collection=obj)
-                .annotate(
-                    rag_id=F("naive_rag_id"),
-                    rag_type=F("base_rag_type__rag_type"),
-                    status=F("rag_status"),
-                )
-                .values("rag_id", "rag_type", "status")
+        if self._rag_configurations_by_collection is None:
+            rendered = (
+                self.parent.instance
+                if isinstance(self.parent, serializers.ListSerializer)
+                else [obj]
             )
-            graph_rags = (
-                GraphRag.objects.filter(base_rag_type__source_collection=obj)
-                .annotate(
-                    rag_id=F("graph_rag_id"),
-                    rag_type=F("base_rag_type__rag_type"),
-                    status=F("rag_status"),
-                )
-                .values("rag_id", "rag_type", "status")
+            self._rag_configurations_by_collection = _rag_briefs_by_collection(
+                [collection.pk for collection in rendered]
             )
-            rag_configs = list(itertools.chain(naive_rags, graph_rags))
-            return RagConfigurationBriefSerializer(rag_configs, many=True).data
-        except Exception as e:
-            logger.error(
-                f"Error fetching RAG configurations for collection {obj.collection_id}: {e}"
-            )
-            return []
+        return self._rag_configurations_by_collection.get(obj.pk, [])
+
+    _rag_configurations_by_collection: dict[int, list] | None = None
+
+
+def _rag_briefs_by_collection(collection_ids: list[int]) -> dict[int, list]:
+    """Return the compact RAG configs of each collection; {} when they cannot be read."""
+
+    def briefs(model, id_field: str):
+        return model.objects.filter(base_rag_type__source_collection__in=collection_ids).values(
+            collection=F("base_rag_type__source_collection_id"),
+            rag_id=F(id_field),
+            rag_type=F("base_rag_type__rag_type"),
+            status=F("rag_status"),
+        )
+
+    try:
+        by_collection = defaultdict(list)
+        for brief in itertools.chain(
+            briefs(NaiveRag, "naive_rag_id"), briefs(GraphRag, "graph_rag_id")
+        ):
+            by_collection[brief.pop("collection")].append(brief)
+    except Exception as error:
+        logger.error(f"Error fetching RAG configurations for collections {collection_ids}: {error}")
+        return {}
+    return {
+        collection_id: RagConfigurationBriefSerializer(rag_configs, many=True).data
+        for collection_id, rag_configs in by_collection.items()
+    }
 
 
 class SourceCollectionDetailSerializer(

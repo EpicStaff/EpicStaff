@@ -9,11 +9,15 @@ def org_scoped_label_ids(instance, request) -> list[int]:
     ``PythonCodeTool``/``McpTool`` with ``org=None``): without this, ``GET``
     would serialize every org's label ids attached to that shared row,
     leaking org-1's label id into org-2's response.
+
+    Read through ``instance.labels.all()``, so a list that prefetches ``labels``
+    runs no query per row.
     """
+    labels = instance.labels.all()
     if request is None:
-        return list(instance.labels.values_list("id", flat=True))
+        return [label.id for label in labels]
     org_id = resolve_active_org_id(request)
-    return list(instance.labels.filter(org_id=org_id).values_list("id", flat=True))
+    return [label.id for label in labels if label.org_id == org_id]
 
 
 def set_org_scoped_labels(instance, labels, request) -> None:
