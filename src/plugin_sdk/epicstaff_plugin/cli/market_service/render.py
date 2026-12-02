@@ -13,8 +13,9 @@ drive the terminal.
 Exit codes:
 
     0 ok
-    1 refused: a 4xx none of the rows below covers, a package or rule problem; a pending action
-      followed with --wait was rejected, failed, cancelled or expired
+    1 refused: a 4xx none of the rows below covers, a package or rule problem, an answer from the
+      market this tool cannot use; a pending action followed with --wait was rejected, failed,
+      cancelled or expired, or approved but its run did not succeed
     2 usage: a bad option, a missing file
     3 outcome unknown: --wait ended before a decision
     4 sign in needed: nothing kept for the market, or a 401
@@ -89,8 +90,12 @@ class CommandError(Exception):
 
 
 def exit_code_for(code: str | None, status: int | None, *, unreachable: bool = False) -> int:
-    """The exit code of a refusal or failure the market answered with (or none at all)."""
-    if unreachable or status is None or status >= 500 or status == 429:
+    """The exit code of a refusal or failure the market answered with (or none at all).
+
+    `status` None without `unreachable` is an answer this tool cannot use (`answer_invalid`,
+    `challenge_mismatch`, ...): asking again gets the same answer, so it is a refusal, not 7.
+    """
+    if unreachable or (status is not None and (status >= 500 or status == 429)):
         return EXIT_TRY_LATER
     if code in HUMAN_CODES:
         return EXIT_HUMAN_REQUIRED

@@ -1,8 +1,8 @@
 """The command-line reference and every command the docs show agree with the parser.
 
 `docs/plugins/reference/cli.md` has one `## \\`epicstaff-plugin <command>\\`` section per command
-(`## \\`epicstaff-plugin market <command>\\`` for each command of a group), naming each of its
-options and arguments in backticks. Every `epicstaff-plugin ...` line in a
+(`## \\`epicstaff-plugin market dev builds status\\`` for each command of a group, at any depth),
+naming each of its options and arguments in backticks. Every `epicstaff-plugin ...` line in a
 code block of the plugin docs or the sample's README must parse: lines ending in a backslash are
 joined, the command runs from the first `epicstaff-plugin` word up to `|`, `&&`, `;`, `>` or `#`,
 each `<...>` is a placeholder, and `--help` is valid.
@@ -22,7 +22,7 @@ from epicstaff_plugin.cli.main import build_parser
 
 DOCS = REPO_ROOT / "docs" / "plugins"
 CLI_REFERENCE = DOCS / "reference" / "cli.md"
-COMMAND_HEADING = re.compile(r"^## `epicstaff-plugin ([a-z-]+(?: [a-z-]+)?)`\s*$", re.MULTILINE)
+COMMAND_HEADING = re.compile(r"^## `epicstaff-plugin ([a-z-]+(?: [a-z-]+)*)`\s*$", re.MULTILINE)
 SECTION_END = re.compile(r"^## ", re.MULTILINE)
 CODE_SPAN = re.compile(r"`([^`\n]+)`")
 FENCE = re.compile(r"^\s*(```|~~~)")
@@ -40,24 +40,30 @@ def _subcommands(parser: argparse.ArgumentParser) -> dict[str, argparse.Argument
 
 
 def _commands() -> dict[str, argparse.ArgumentParser]:
-    """Every command, a group's commands as `<group> <command>` (the group itself has no section)."""
+    """Every command, a group's commands as `<group> <command>` at any depth (a group itself has
+    no section)."""
     commands = {}
-    for name, command in (_subcommands(build_parser()) or {}).items():
-        group = _subcommands(command)
-        if group is None:
-            commands[name] = command
-        else:
-            commands.update({f"{name} {child}": child_command for child, child_command in group.items()})
+
+    def collect(prefix: str, parser: argparse.ArgumentParser) -> None:
+        for name, command in (_subcommands(parser) or {}).items():
+            path = f"{prefix} {name}".strip()
+            if _subcommands(command) is None:
+                commands[path] = command
+            else:
+                collect(path, command)
+
+    collect("", build_parser())
     return commands
 
 
 def _names(command: argparse.ArgumentParser) -> list[str]:
-    """Every option (all its spellings) and positional argument of a command, without --help."""
+    """Every option (all its spellings) and positional argument of a command, without --help.
+    A positional is named as `--help` shows it: its metavar when it has one (`<ID>`)."""
     names = []
     for action in command._actions:
         if isinstance(action, argparse._HelpAction):
             continue
-        names.extend(action.option_strings or [action.dest])
+        names.extend(action.option_strings or [action.metavar or action.dest])
     return names
 
 
@@ -125,7 +131,8 @@ def test_the_reference_documents_every_command_and_nothing_else():
 
 def test_a_group_s_commands_are_documented_one_by_one():
     assert {"market init", "market add", "market check", "market schema"} <= set(_commands())
-    assert "market" not in _commands()
+    assert {"market dev builds status", "market dev listing media add"} <= set(_commands())
+    assert not {"market", "market dev", "market dev builds"} & set(_commands())
 
 
 @pytest.mark.parametrize("command", sorted(_commands()))

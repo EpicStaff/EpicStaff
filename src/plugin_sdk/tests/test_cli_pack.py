@@ -2,6 +2,8 @@ import hashlib
 import json
 import zipfile
 
+import pytest
+
 from epicstaff_plugin.cli.main import main
 from epicstaff_plugin.package_layout import icon_media_type_of, read_package_file
 from epicstaff_plugin.signing import SecretKey, SignatureFile
@@ -209,4 +211,94 @@ def test_a_runtime_file_in_the_page_writes_no_package(plugin_source, tmp_path, s
     printed = capsys.readouterr().out
     assert "package.spa/runtime.json: holds an EpicStaff key or runtime file; never package it" in printed
     assert "s3cret-value" not in printed
+    assert not output.exists()
+
+
+SPA_LOCK = b'{"lockfileVersion": 3, "packages": {}}'
+
+
+def test_the_spa_lock_is_packed_inside_the_package_and_covered_by_its_signature(plugin_source, tmp_path, capsys):
+    source, spa = plugin_source
+    lock = tmp_path / "elsewhere" / "package-lock.json"
+    lock.parent.mkdir()
+    lock.write_bytes(SPA_LOCK)
+    key_prefix = tmp_path / "release"
+    assert main(["keygen", "--out", str(key_prefix)]) == 0
+    output = tmp_path / "weather.esplugin"
+
+    assert _pack(source, spa, output, "--spa-lock", str(lock), "--key", str(key_prefix) + ".key") == 0
+
+    package = read_package_file(output)
+    with zipfile.ZipFile(output) as archive:
+        assert archive.read("locks/spa/package-lock.json") == SPA_LOCK
+    listed = {entry["path"]: entry for entry in json.loads(package.contents)["files"]}
+    assert listed["locks/spa/package-lock.json"]["sha256"] == hashlib.sha256(SPA_LOCK).hexdigest()
+    public_key = SecretKey.from_file_text((tmp_path / "release.key").read_text()).public_key
+    assert SignatureFile.from_text(package.signature).verifies_with(public_key, package.contents)
+    assert f"note: packing {lock} as locks/spa/package-lock.json" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("in_source", "beside_build", "packed"),
+    [
+        ("file", "file", b"in source"),
+        (None, "file", b"beside build"),
+        ("link", "file", b"beside build"),
+        (None, "link", None),
+        (None, None, None),
+    ],
+    ids=["source first", "beside the build", "a link in the source is skipped", "a link beside the build is skipped", "none"],
+)
+def test_without_spa_lock_the_lock_is_found_in_the_source_then_beside_the_build(
+    plugin_source, tmp_path, in_source, beside_build, packed, capsys
+):
+    source, spa = plugin_source
+    (source / "spa").mkdir()
+    outside = tmp_path / "outside-lock.json"
+    outside.write_bytes(b"outside")
+    if in_source == "file":
+        (source / "spa" / "package-lock.json").write_bytes(b"in source")
+    elif in_source == "link":
+        (source / "spa" / "package-lock.json").symlink_to(outside)
+    if beside_build == "file":
+        (spa.parent / "package-lock.json").write_bytes(b"beside build")
+    elif beside_build == "link":
+        (spa.parent / "package-lock.json").symlink_to(outside)
+    output = tmp_path / "weather.esplugin"
+
+    assert _pack(source, spa, output) == 0
+
+    with zipfile.ZipFile(output) as archive:
+        names = archive.namelist()
+        found = archive.read("locks/spa/package-lock.json") if "locks/spa/package-lock.json" in names else None
+    assert found == packed
+    printed = capsys.readouterr().out
+    assert ("warning: no package-lock.json for the single-page app was found" in printed) is (packed is None)
+
+
+@pytest.mark.parametrize(
+    ("without_spa", "lock_name", "problem"),
+    [
+        (False, "missing-lock.json", "locks/spa/package-lock.json"),
+        (True, "package-lock.json", "manifest.spa: is missing, but an SPA lock was given"),
+    ],
+    ids=["not a file", "no spa section"],
+)
+def test_a_spa_lock_that_cannot_be_packed_writes_no_package(
+    plugin_source, tmp_path, without_spa, lock_name, problem, capsys
+):
+    source, spa = plugin_source
+    (tmp_path / "package-lock.json").write_bytes(SPA_LOCK)
+    options = ["--spa-dir", str(spa)]
+    if without_spa:
+        manifest = json.loads((source / "manifest.json").read_text())
+        del manifest["spa"]
+        (source / "manifest.json").write_text(json.dumps(manifest))
+        options = []
+    output = tmp_path / "weather.esplugin"
+
+    exit_code = main(["pack", str(source), *options, "--spa-lock", str(tmp_path / lock_name), "--out", str(output)])
+
+    assert exit_code == 1
+    assert problem in capsys.readouterr().out
     assert not output.exists()

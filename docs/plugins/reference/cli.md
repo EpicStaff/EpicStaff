@@ -611,7 +611,8 @@ outside ASCII escaped):
 
 `code` is the market's error code, or one of this tool's: `usage`, `not_signed_in`,
 `unreachable`, `redirect`, `answer_invalid`, `human_confirmation_required`, `outcome_unknown`,
-`pending_action_rejected` (`_failed`, `_cancelled`, `_expired`), `build_failed`,
+`pending_action_rejected` (`_failed`, `_cancelled`, `_expired`, and `_approved` when it
+was approved but its run answered other than 2xx, exit `1`), `build_failed`,
 `build_rejected`, `package_invalid`, `signature_invalid`. A wrong option is still argparse's
 usage message on standard error, exit `2`, before any JSON.
 
@@ -624,7 +625,7 @@ the terminal only.
 | Code | Meaning | When |
 |---|---|---|
 | `0` | Done | Also: a token's request became a pending action (without `--wait`) |
-| `1` | Refused | A 4xx none of the rows below covers (`not_found`, `invalid_*`, conflicts, `confirmation_failed`, `too_many_pending_actions`, `not_pending`, `pending_action_expired`), a package or rule problem. With `--wait`: the build failed or was rejected; the pending action was rejected, failed, cancelled or expired |
+| `1` | Refused | A 4xx none of the rows below covers (`not_found`, `invalid_*`, conflicts, `confirmation_failed`, `too_many_pending_actions`, `not_pending`, `pending_action_expired`), a package or rule problem, an answer from the market this tool cannot use (`answer_invalid`, `answer_not_json`, `challenge_mismatch`). With `--wait`: the build failed or was rejected; the pending action was rejected, failed, cancelled or expired, or approved but its run did not succeed (`pending_action_approved`) |
 | `2` | Usage | A bad option, a missing file, an output that exists, an unusable credentials file |
 | `3` | Outcome unknown | `--wait` ended before a decision |
 | `4` | Sign in | Nothing kept for the market, a file from an earlier version, or a 401: `token_invalid`, `token_expired`, `token_revoked`, `developer_blocked`, `session_expired`, `invalid_credentials`, `invalid_code` |
@@ -710,6 +711,8 @@ Also takes [common options](#common-options) `--market`, `--allow-http`, `--prof
 **Who:** Any credential: a CLI session or a token. **Calls:** `DELETE /api/cli/session`.
 
 A CLI session is ended on the market (`DELETE /api/cli/session`), then forgotten here; when the market cannot be reached it is kept, exit `7`, so you can run `logout` again. A token is only forgotten: it works until it expires, so revoke it (`market dev tokens revoke`, `market admin tokens revoke`, or the console) when it should stop now.
+
+It works on what this machine keeps (the profile `--profile` names, else the market's default), even when `EPICSTAFF_MARKET_TOKEN` is set: that variable is never kept, so there is nothing to forget, and a note says it is still used.
 
 ## `epicstaff-plugin market whoami`
 

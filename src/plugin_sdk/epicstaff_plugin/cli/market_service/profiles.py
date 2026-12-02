@@ -285,6 +285,18 @@ def find_credential(origin: str, profile: str | None) -> FoundCredential | None:
             return FoundCredential(parse_secret(from_environment), None)
         except ValueError as error:
             raise CredentialsError(f"{TOKEN_ENVIRONMENT_VARIABLE}: {error}") from None
+    found = kept_profile(origin, profile)
+    return FoundCredential(found.secret, found) if found is not None else None
+
+
+def kept_profile(origin: str, profile: str | None) -> Profile | None:
+    """Return the profile kept in the file for `origin`: the one `--profile` or
+    `EPICSTAFF_MARKET_PROFILE` names, else the market's default; None when none is kept.
+    `EPICSTAFF_MARKET_TOKEN` is not looked at: `market logout` ends what the file keeps.
+
+    Raises:
+        CredentialsError: The profile named does not exist, or the file cannot be used.
+    """
     document = _load(credentials_path())
     market = document["markets"].get(origin, {"default_profile": None, "profiles": {}})
     chosen = chosen_profile_name(profile)
@@ -297,8 +309,7 @@ def find_credential(origin: str, profile: str | None) -> FoundCredential | None:
                 f"`epicstaff-plugin market login --market {origin} --profile {chosen}`"
             )
         return None
-    found = _profile(name, entry)
-    return FoundCredential(found.secret, found)
+    return _profile(name, entry)
 
 
 def store_profile(origin: str, profile: Profile, *, make_default: bool) -> Path:

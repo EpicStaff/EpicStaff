@@ -23,8 +23,8 @@ from epicstaff_plugin.cli.market_service.profiles import (
     Secret,
     SignInNeededError,
     chosen_profile_name,
-    find_credential,
     forget_profile,
+    kept_profile,
     list_profiles,
     market_profiles,
     now_text,
@@ -214,8 +214,9 @@ def logout(call: Call) -> Any:
         if call.arguments.all:
             chosen = market_profiles(origin)
         else:
-            found = find_credential(origin, call.arguments.profile)
-            chosen = [found.profile] if found is not None and found.profile is not None else []
+            # The file's profile, even when EPICSTAFF_MARKET_TOKEN is set: logout ends what is kept.
+            found = kept_profile(origin, call.arguments.profile)
+            chosen = [found] if found is not None else []
     except SignInNeededError:
         chosen = []
     except CredentialsError as error:
