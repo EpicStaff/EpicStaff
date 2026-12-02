@@ -78,6 +78,7 @@
                     [attr.aria-label]="'Search ' + noun() + 's'"
                     [ngModel]="searchTerm()"
                     (ngModelChange)="searchTerm.set($event)"
+                    [ngModelOptions]="{ standalone: true }"
                     (keyup.escape)="searchTerm.set('')"
                 />
                 @if (searchTerm()) {
@@ -107,6 +108,7 @@
                     [class.has-error]="addLabelError()"
                     [ngModel]="newLabelName()"
                     (ngModelChange)="newLabelName.set($event); onNewLabelInput()"
+                    [ngModelOptions]="{ standalone: true }"
                     [placeholder]="'Enter ' + noun() + ' name...'"
                     [attr.aria-label]="'New ' + noun() + ' name'"
                     [matTooltip]="'New ' + noun() + ' name'"
@@ -244,6 +246,7 @@
                                 [class.has-error]="addLabelError()"
                                 [ngModel]="newLabelName()"
                                 (ngModelChange)="newLabelName.set($event); onNewLabelInput()"
+                                [ngModelOptions]="{ standalone: true }"
                                 placeholder="Enter sublabel name..."
                                 aria-label="Sublabel name"
                                 matTooltip="Sublabel name"

@@ -1,9 +1,11 @@
 import {
+    AfterViewInit,
     ChangeDetectionStrategy,
     Component,
     computed,
     ElementRef,
     forwardRef,
+    inject,
     input,
     model,
     signal,
@@ -37,7 +39,7 @@ type RadioOption<T = unknown> = {
     imports: [TooltipComponent, AppSvgIconComponent, MatTooltipModule],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class RadioButtonComponent implements ControlValueAccessor {
+export class RadioButtonComponent implements ControlValueAccessor, AfterViewInit {
     icon = input<string>('help_outline');
     label = input<string>('');
     required = input<boolean>(false);
@@ -47,6 +49,9 @@ export class RadioButtonComponent implements ControlValueAccessor {
     size = input<'default' | 'small'>('default');
     options = input.required<RadioOption[]>();
     disabled = input(false);
+    autofocus = input<boolean>(false);
+
+    private readonly hostElement = inject<ElementRef<HTMLElement>>(ElementRef);
 
     value = model<unknown | null>(null);
 
@@ -91,6 +96,16 @@ export class RadioButtonComponent implements ControlValueAccessor {
             this.options().findIndex((option) => option.value === value)
         );
         this.optionButtons()[index]?.nativeElement.focus();
+    }
+
+    ngAfterViewInit(): void {
+        if (this.autofocus()) {
+            queueMicrotask(() => {
+                const firstButton =
+                    this.hostElement.nativeElement.querySelector<HTMLButtonElement>('button:not([disabled])');
+                firstButton?.focus();
+            });
+        }
     }
 
     select(option: RadioOption): void {

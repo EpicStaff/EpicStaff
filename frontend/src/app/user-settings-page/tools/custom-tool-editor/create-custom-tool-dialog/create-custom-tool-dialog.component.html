@@ -98,7 +98,7 @@
                     } @else {
                         <!-- A new tool's dialog opens with the focus here, its first field. -->
                         <app-custom-input
-                            cdkFocusInitial
+                            [autofocus]="true"
                             label="Name"
                             [required]="true"
                             tooltipText="A unique, descriptive name for your custom tool."
@@ -134,7 +134,6 @@
                     @if (descriptionExpanded()) {
                         <app-textarea
                             class="description-textarea"
-                            [disabled]="isBuiltIn()"
                             formControlName="description"
                             placeholder="Enter tool description..."
                             [rows]="3"

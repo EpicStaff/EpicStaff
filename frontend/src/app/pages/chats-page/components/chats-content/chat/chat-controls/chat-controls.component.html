@@ -11,6 +11,7 @@
                 aria-label="Message"
                 matTooltip="Message"
                 [(ngModel)]="messageText"
+                [ngModelOptions]="{ standalone: true }"
                 (keydown)="onMessageKeydown($event)"
             ></textarea>
             <button

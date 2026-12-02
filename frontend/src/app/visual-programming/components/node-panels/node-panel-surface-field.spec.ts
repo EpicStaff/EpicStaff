@@ -73,7 +73,9 @@ function openPanel(
 
 function surfaceField(root: HTMLElement): { label: boolean; pickerAndSummary: boolean } {
     return {
-        label: [...root.querySelectorAll('.field__label')].some((label) => label.textContent?.trim() === 'Surface'),
+        label: Array.from(root.querySelectorAll('label.field__label')).some(
+            (element) => element.textContent?.trim() === 'Surface'
+        ),
         pickerAndSummary: root.querySelector('.surface-row') !== null,
     };
 }
