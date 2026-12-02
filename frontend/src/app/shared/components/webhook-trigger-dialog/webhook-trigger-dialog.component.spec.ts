@@ -72,13 +72,13 @@ function render(data: WebhookTriggerDialogData): Setup {
 }
 
 function buttons(host: HTMLElement): string[] {
-    return Array.from(host.querySelectorAll('.dialog__actions app-button'), (button) =>
+    return Array.from(host.querySelectorAll('.dialog__footer app-button'), (button) =>
         (button.textContent ?? '').trim()
     );
 }
 
 function clickButton(host: HTMLElement, label: string): void {
-    const button = Array.from(host.querySelectorAll<HTMLElement>('.dialog__actions app-button')).find(
+    const button = Array.from(host.querySelectorAll<HTMLElement>('.dialog__footer app-button')).find(
         (element) => (element.textContent ?? '').trim() === label
     );
     button!.querySelector('button')!.click();
@@ -122,7 +122,7 @@ describe('WebhookTriggerDialogComponent', () => {
         it('explains why the trigger cannot be edited, under the same title as editing', () => {
             const { host } = render({ trigger: TRIGGER, readonly: true });
 
-            expect(text(host, '.dialog__header')).toBe('Edit Webhook Trigger');
+            expect(text(host, '.dialog__title')).toBe('Edit Webhook Trigger');
             expect(text(host, '.dialog__readonly-banner')).toBe(BANNER_TEXT);
             expect(
                 Array.from(host.querySelectorAll('.dialog__readonly-banner strong'), (strong) => strong.textContent)
@@ -140,6 +140,14 @@ describe('WebhookTriggerDialogComponent', () => {
 
             expect(buttons(host)).toEqual(['Cancel']);
             clickButton(host, 'Cancel');
+
+            expect(close).toHaveBeenCalledExactlyOnceWith(null);
+        });
+
+        it('closes without a result when the close button is pressed', () => {
+            const { host, close } = render({ trigger: TRIGGER, readonly: true });
+
+            host.querySelector<HTMLButtonElement>('.dialog__header app-icon-button button')!.click();
 
             expect(close).toHaveBeenCalledExactlyOnceWith(null);
         });

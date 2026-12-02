@@ -4,7 +4,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { Component, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { FormControl, FormGroup, ReactiveFormsModule } from '@angular/forms';
-import { ActionCode, ResourceCode, WebhookTriggerModel } from '@shared/models';
+import { ActionCode, ResourceCode, WebhookTriggerAuthKind, WebhookTriggerModel } from '@shared/models';
 
 import { ConfigService } from '../../../../../services/config';
 import { ToastService } from '../../../../../services/notifications';
@@ -31,6 +31,7 @@ class ResizeObserverStub {
             <app-webhook-trigger-card
                 [(trigger)]="trigger"
                 [readonly]="readonly()"
+                [disallowedAuthKinds]="disallowedAuthKinds()"
                 disallowedTriggerMessage="Not supported here."
                 (switched)="switched.push($event)"
             />
@@ -41,6 +42,7 @@ class PanelHostComponent {
     readonly form = new FormGroup({ webhook_trigger: new FormControl<number | null>(null) });
     readonly trigger = signal<WebhookTriggerModel | null>(null);
     readonly readonly = signal(false);
+    readonly disallowedAuthKinds = signal<WebhookTriggerAuthKind[]>([]);
     readonly switched: WebhookTriggerModel[] = [];
 }
 
@@ -220,6 +222,17 @@ describe('WebhookTriggerCardComponent', () => {
 
             expect(referencedText(triggerField(), 'aria-labelledby')).toBe(name);
             host().remove();
+        });
+
+        it('shows the warning for a trigger this node does not support below the box, keeping both rows together', () => {
+            open(ONLINE);
+            fixture.componentInstance.disallowedAuthKinds.set(['webhook']);
+            fixture.detectChanges();
+
+            const warning = host().querySelector('[role="alert"]');
+            expect(text(warning)).toBe('Not supported here.');
+            expect(card().contains(warning)).toBe(false);
+            expect(card().children.length).toBe(2);
         });
 
         it('shows only the field, with no dot and no URL row, while no trigger is picked', () => {

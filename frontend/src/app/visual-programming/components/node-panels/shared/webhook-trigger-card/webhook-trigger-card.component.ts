@@ -1,4 +1,5 @@
 import { _IdGenerator } from '@angular/cdk/a11y';
+import { NgTemplateOutlet } from '@angular/common';
 import { Component, computed, inject, input, model, output, viewChild } from '@angular/core';
 import { ControlContainer, ReactiveFormsModule } from '@angular/forms';
 import { MatTooltip } from '@angular/material/tooltip';
@@ -59,6 +60,7 @@ const TRIGGER_FIELD: FieldName = 'webhook_trigger';
 @Component({
     selector: 'app-webhook-trigger-card',
     imports: [
+        NgTemplateOutlet,
         ReactiveFormsModule,
         MatTooltip,
         TooltipComponent,
@@ -84,7 +86,7 @@ export class WebhookTriggerCardComponent {
     readonly switched = output<WebhookTriggerModel>();
 
     // Read by `triggerNameFormat` while the fields are set up, so it must stay declared above that field.
-    private readonly triggerSelect = viewChild(WebhookTriggerSelectComponent);
+    protected readonly triggerSelect = viewChild(WebhookTriggerSelectComponent);
     private readonly copyButton = viewChild(CopyButtonComponent);
     private readonly enabledSwitch = viewChild(WebhookTriggerEnabledSwitchComponent);
 
@@ -123,6 +125,8 @@ export class WebhookTriggerCardComponent {
      * not light up on hover or focus as if it could.
      */
     protected readonly fieldNonInteractive = computed(() => !(this.triggerSelect()?.isInteractive() ?? false));
+    /** The select's warnings about the picked trigger, drawn by the card under its box. */
+    protected readonly selectMessages = computed(() => this.triggerSelect()?.messagesTemplate() ?? null);
     /** The list is open: focus is in its overlay, outside the card, which keeps its accent border meanwhile. */
     protected readonly listOpen = computed(() => this.triggerSelect()?.open() ?? false);
     /** The triggers the select listed name a changed trigger in the mark's tooltip; one not listed: `trigger #id`. */

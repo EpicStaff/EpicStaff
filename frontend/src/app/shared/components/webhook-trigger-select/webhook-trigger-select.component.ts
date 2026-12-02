@@ -2,6 +2,7 @@ import { _IdGenerator, CdkTrapFocus } from '@angular/cdk/a11y';
 import { Dialog } from '@angular/cdk/dialog';
 import { Overlay, OverlayModule, OverlayPositionBuilder, OverlayRef } from '@angular/cdk/overlay';
 import { TemplatePortal } from '@angular/cdk/portal';
+import { NgTemplateOutlet } from '@angular/common';
 import {
     ChangeDetectionStrategy,
     Component,
@@ -16,6 +17,7 @@ import {
     signal,
     TemplateRef,
     ViewChild,
+    viewChild,
     ViewContainerRef,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -36,6 +38,7 @@ import { PermissionsService } from '../../../services/auth/permissions.service';
 import { WebhookTriggerService } from '../../services/webhook-trigger/webhook-trigger.service';
 import { WarningNoteComponent } from '../warning-note/warning-note.component';
 import {
+    WEBHOOK_TRIGGER_DIALOG_TITLE_ID,
     WebhookTriggerDialogComponent,
     WebhookTriggerDialogData,
 } from '../webhook-trigger-dialog/webhook-trigger-dialog.component';
@@ -52,6 +55,7 @@ export const WEBHOOK_TRIGGER_SELECT_HELP = 'Pick an existing webhook trigger, or
     styleUrls: ['./webhook-trigger-select.component.scss'],
     imports: [
         FormsModule,
+        NgTemplateOutlet,
         OverlayModule,
         CdkTrapFocus,
         WarningNoteComponent,
@@ -78,8 +82,17 @@ export class WebhookTriggerSelectComponent implements ControlValueAccessor, OnIn
 
     placeholder = input<string>('Select a trigger');
     disallowedAuthKinds = input<WebhookTriggerAuthKind[]>([]);
-    /** Shown for a trigger whose auth kind is disallowed here: under the field when picked, as a tooltip in the list. */
+    /**
+     * Shown for a trigger whose auth kind is disallowed here: under the field when picked (under the host's box with
+     * `messagesOutside`), as a tooltip in the list.
+     */
     disallowedTriggerMessage = input<string>('This trigger is not supported here.');
+    /**
+     * The host draws the warnings about the picked trigger (disallowed, in the recycle bin) itself, from
+     * `messagesTemplate`, where they do not split a box it draws around the field. Off: they sit under the field.
+     * A host that sets it must render `messagesTemplate`, or the warnings are not shown at all.
+     */
+    readonly messagesOutside = input<boolean>(false);
     /** Readonly mode: renders the current selection as plain text (no dropdown, no create). */
     readonly = input<boolean>(false);
     /**
@@ -126,6 +139,7 @@ export class WebhookTriggerSelectComponent implements ControlValueAccessor, OnIn
 
     /** A trigger in the list that is switched off, so it gets no requests: marked "Offline" beside its name. */
     protected readonly isTriggerOffline = isWebhookTriggerOffline;
+    protected readonly triggerName = webhookTriggerName;
     protected readonly buttonId = inject(_IdGenerator).getId('app-webhook-trigger-select-');
     protected readonly buttonLabelledBy = computed(() => {
         const labelId = this.ariaLabelledby();
@@ -152,7 +166,7 @@ export class WebhookTriggerSelectComponent implements ControlValueAccessor, OnIn
 
     readonly triggerText = computed(() => {
         const trigger = this.selectedTrigger();
-        if (trigger) return this.displayLabel(trigger);
+        if (trigger) return webhookTriggerName(trigger);
         const binned = this.binnedTrigger();
         if (binned != null && this.selectedIsBinned()) return `${binned.name} (in the recycle bin)`;
         // Not listable, still being looked up, or the lookup failed: the field still holds this id.
@@ -164,6 +178,8 @@ export class WebhookTriggerSelectComponent implements ControlValueAccessor, OnIn
     private onTouched: () => void = () => {};
 
     @ViewChild('triggerBtn') triggerBtn!: ElementRef<HTMLButtonElement>;
+    /** The warnings about the picked trigger, for a host that sets `messagesOutside`. */
+    readonly messagesTemplate = viewChild<TemplateRef<unknown>>('messages');
     @ViewChild('dropdownTemplate') dropdownTemplate!: TemplateRef<unknown>;
 
     private overlayRef: OverlayRef | null = null;
@@ -185,10 +201,6 @@ export class WebhookTriggerSelectComponent implements ControlValueAccessor, OnIn
                 this.resolveMissingSelection();
                 this.triggerResolved.emit(this.selectedTrigger());
             });
-    }
-
-    displayLabel(t: WebhookTriggerModel): string {
-        return webhookTriggerName(t);
     }
 
     /** Moves the keyboard focus to the field's button (a disabled field takes none). */
@@ -265,6 +277,7 @@ export class WebhookTriggerSelectComponent implements ControlValueAccessor, OnIn
         this.dialog
             .open<WebhookTriggerModel | null, WebhookTriggerDialogData>(WebhookTriggerDialogComponent, {
                 disableClose: true,
+                ariaLabelledBy: WEBHOOK_TRIGGER_DIALOG_TITLE_ID,
                 data: { trigger: null },
             })
             .closed.pipe(takeUntilDestroyed(this.destroyRef))

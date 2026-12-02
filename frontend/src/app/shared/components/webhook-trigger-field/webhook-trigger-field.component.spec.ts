@@ -137,7 +137,7 @@ function pickOption(fixture: ComponentFixture<HostComponent>, controlName: strin
 }
 
 /** The hints about the trigger's auth, without the one line saying where requests reach it. */
-const AUTH_HINT = '.wt-hint:not(.wt-hint--address)';
+const AUTH_HINT = '.wt-hint:not([data-test="webhook-trigger-live-url"])';
 
 function text(fixture: ComponentFixture<HostComponent>, selector: string): string {
     fixture.detectChanges();
@@ -301,7 +301,7 @@ describe('WebhookTriggerFieldComponent', () => {
         it("says requests reach it on the server's public address", () => {
             const { fixture } = render(null);
 
-            expect(text(fixture, '.wt-hint--address')).toBe(
+            expect(text(fixture, '[data-test="webhook-trigger-live-url"]')).toBe(
                 "Requests reach this trigger on this server's public address."
             );
         });

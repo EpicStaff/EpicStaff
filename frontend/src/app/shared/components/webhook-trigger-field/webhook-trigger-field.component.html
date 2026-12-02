@@ -48,7 +48,12 @@
             [readonly]="readonly()"
         ></app-custom-input>
 
-        <p class="wt-hint wt-hint--address">Requests reach this trigger on this server's public address.</p>
+        <p
+            class="wt-hint"
+            data-test="webhook-trigger-live-url"
+        >
+            Requests reach this trigger on this server's public address.
+        </p>
 
         @if (showAuth()) {
             <app-select
