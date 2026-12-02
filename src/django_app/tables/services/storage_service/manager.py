@@ -118,6 +118,16 @@ def _stored_source_path(source_path: str, entry_path: str | None) -> str:
     return source_path.rstrip("/") + ("/" if is_folder else "")
 
 
+def _key_in_form_of(path: str, key: str) -> str:
+    """`key`, ending with "/" when `path` names a folder.
+
+    A backend reads a key ending with "/" as the folder alone, so an operation on the
+    folder "x/" never touches the object of a file "x" stored next to it. A path
+    without the "/" names the file, else the folder, as before.
+    """
+    return key + "/" if path.endswith("/") and not key.endswith("/") else key
+
+
 def _with_last_edit(rows: QuerySet[StorageFile]) -> QuerySet[StorageFile]:
     """Annotate each row with its last editor id and edit time, read in the same query."""
     return rows.annotate(
@@ -202,6 +212,14 @@ class StorageManager:
     def _build_storage_key(self, org_id: int, relative_path: str) -> str:
         """Return the full storage key for a relative path inside an org."""
         return storage_key(org_id, relative_path)
+
+    def _entry_key(self, org_id: int, path: str) -> str:
+        """Return the key of the file or folder an operation acts on; see `_key_in_form_of`."""
+        return _key_in_form_of(path, self._build_storage_key(org_id, path))
+
+    @staticmethod
+    def _trash_entry_key(org_id: int, batch: uuid.UUID, trashed_path: str) -> str:
+        return _key_in_form_of(trashed_path, trash_storage_key(org_id, batch, trashed_path))
 
     def _strip_org_prefix(self, org_id: int, full_key: str) -> str:
         """Convert a full storage key back to a relative path by removing the org prefix."""
@@ -366,7 +384,7 @@ class StorageManager:
         Raises:
             ValueError: the path is unsafe or inside the reserved recycle-bin folder.
         """
-        live_key = self._build_storage_key(org_id, path)  # validates before any DB work
+        live_key = self._entry_key(org_id, path)  # validates before any DB work
         with transaction.atomic():
             # The org row lock restores and uploads take, first as they do: a delete
             # runs alone among them, so a restore can't move a folder back into a
@@ -375,7 +393,7 @@ class StorageManager:
             subtree = StorageFileSync.on_soft_delete(org_id, path, user=user)
             if subtree is None:
                 return None
-            trash_key = trash_storage_key(org_id, subtree.batch, subtree.root_path)
+            trash_key = self._trash_entry_key(org_id, subtree.batch, subtree.root_path)
             try:
                 self._backend.rename(live_key, trash_key)
             except FileNotFoundError:
@@ -412,16 +430,17 @@ class StorageManager:
         """Move a binned file or folder's objects from its trash batch back to a live path.
 
         A folder made only by an upload's ancestors has no objects; that's fine.
-        Known limitation: keys carry no trailing slash, so if one batch holds
-        both a file "a" and a folder "a/" (storage allows it), the folder's key
-        resolves to the file. Same for delete_trash_path.
+        Paths in folder form ("a/") act on the folder alone, so a batch holding both
+        a file "a" and a folder "a/" (storage allows it) moves each on its own.
 
         Raises:
             FileExistsError: an object already sits at the destination.
         """
-        destination_key = self._build_storage_key(org_id, destination_path)
+        destination_key = self._entry_key(org_id, destination_path)
         try:
-            self._backend.rename(trash_storage_key(org_id, batch, trashed_path), destination_key)
+            self._backend.rename(
+                self._trash_entry_key(org_id, batch, trashed_path), destination_key
+            )
         except FileExistsError:
             raise  # checked before anything was copied: the destination isn't ours
         except FileNotFoundError:
@@ -438,14 +457,15 @@ class StorageManager:
 
     def _discard_partial_copy(self, destination_key: str) -> None:
         try:
-            self._backend.delete(destination_key)  # the file key, else everything under the folder
+            # A folder key deletes everything under the folder, a file key the file.
+            self._backend.delete(destination_key)
         except Exception:
             logger.exception("Could not remove the partial restore copy at {}", destination_key)
 
     def delete_trash_path(self, org_id: int, batch: uuid.UUID, trashed_path: str) -> None:
         """Delete a binned file's objects, or a binned folder's, from its trash batch."""
-        # backend.delete: the exact file key, else everything under the folder.
-        self._backend.delete(trash_storage_key(org_id, batch, trashed_path))
+        # A folder key deletes everything under the folder, a file key the file.
+        self._backend.delete(self._trash_entry_key(org_id, batch, trashed_path))
 
     def delete_trash_batch(self, org_id: int, batch: uuid.UUID) -> None:
         """Delete every object of a trash batch."""
@@ -478,7 +498,7 @@ class StorageManager:
         self._refuse_destination_inside_source(source_path, destination_path)
         self._validate_transfer(org_id, source_path, org_id, destination_path)
         actual_key = self._backend.move(
-            self._build_storage_key(org_id, source_path),
+            self._entry_key(org_id, source_path),
             self._build_storage_key(org_id, destination_path),
         )
         actual_path = self._strip_org_prefix(org_id, actual_key)
@@ -507,7 +527,7 @@ class StorageManager:
 
         try:
             self._backend.rename(
-                self._build_storage_key(org_id, source_path),
+                self._entry_key(org_id, source_path),
                 self._build_storage_key(org_id, destination_path),
             )
         except SourceCleanupError as error:
@@ -588,7 +608,7 @@ class StorageManager:
         )
 
         copied = self._backend.copy(
-            self._build_storage_key(src_org_id, source_path),
+            self._entry_key(src_org_id, source_path),
             self._build_storage_key(dst_org_id, destination_path),
             only=only,
         )
@@ -760,7 +780,7 @@ class StorageManager:
         return object_info.size
 
     def exists(self, org_id: int, path: str) -> bool:
-        return self._backend.exists(self._build_storage_key(org_id, path))
+        return self._backend.exists(self._entry_key(org_id, path))
 
     def download_zip(
         self, org_id: int, paths: list[str], *, access: StorageAccess
@@ -1117,7 +1137,7 @@ class StorageManager:
         departed = (
             StorageFileSync.describe_entry(src_org_id, source_path) if user is not None else None
         )
-        self._backend.delete(self._build_storage_key(src_org_id, src_path))
+        self._backend.delete(self._entry_key(src_org_id, src_path))
         StorageFileSync.on_delete(src_org_id, src_path.rstrip("/"))
         if departed is not None:
             record_user_action(

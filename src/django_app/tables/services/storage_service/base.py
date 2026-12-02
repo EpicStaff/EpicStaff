@@ -26,7 +26,10 @@ class SourceCleanupError(Exception):
 
 class AbstractStorageBackend(ABC):
     """Object storage of flat keys, where a key ending in "/" is a folder marker.
-    Only the streaming-upload methods raise StorageUnreachable on an outage."""
+    A path ending in "/" names the folder alone: delete, rename, move, copy, info and
+    exists never act on a file of the same name. A path without it names the file,
+    else the folder. Only the streaming-upload methods raise StorageUnreachable on an
+    outage."""
 
     @staticmethod
     def _increment_name(name: str, is_folder: bool = False) -> str:

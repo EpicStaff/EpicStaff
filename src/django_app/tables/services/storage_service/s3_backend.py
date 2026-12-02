@@ -56,6 +56,12 @@ _INVALID_NAME_CODES = frozenset(
 )
 
 
+def _safe_key(path: str) -> str:
+    """`path` made safe, keeping a final "/": a key ending with "/" names a folder alone."""
+    safe_path = sanitize_storage_path(path, allow_empty=True)
+    return safe_path + "/" if safe_path and path.endswith("/") else safe_path
+
+
 def _drop_expect_on_empty_body(request, **kwargs):
     # MinIO answers an empty PUT with "Expect: 100-continue" so the next pooled request stalls.
     if request.headers.get("Content-Length") == "0":
@@ -228,9 +234,8 @@ class S3StorageBackend(AbstractStorageBackend):
         return len(data)
 
     def _full_path(self, path: str) -> str:
-        """Prepend the organization prefix to a caller-provided path."""
-        safe_path = sanitize_storage_path(path, allow_empty=True)
-        return self.organization_prefix + safe_path
+        """Prepend the organization prefix to a caller-provided path; a final "/" stays."""
+        return self.organization_prefix + _safe_key(path)
 
     def _strip_prefix(self, full_key: str) -> str:
         """Remove the organization prefix from an S3 key."""
@@ -371,15 +376,16 @@ class S3StorageBackend(AbstractStorageBackend):
     def delete(self, path: str) -> None:
         full_path = self._full_path(path)
 
-        # Attempt single-object delete first
-        try:
-            self.client.head_object(Bucket=self.bucket_name, Key=full_path)
-            self.client.delete_object(Bucket=self.bucket_name, Key=full_path)
-            logger.info("Deleted S3 object {}", full_path)
-            return
-        except ClientError as error:
-            if error.response["Error"]["Code"] != "404":
-                raise
+        # A folder key names the folder alone; any other key is tried as a file first.
+        if not full_path.endswith("/"):
+            try:
+                self.client.head_object(Bucket=self.bucket_name, Key=full_path)
+                self.client.delete_object(Bucket=self.bucket_name, Key=full_path)
+                logger.info("Deleted S3 object {}", full_path)
+                return
+            except ClientError as error:
+                if error.response["Error"]["Code"] != "404":
+                    raise
 
         # Treat as folder: delete all objects under the prefix
         prefix = full_path if full_path.endswith("/") else full_path + "/"
@@ -469,13 +475,15 @@ class S3StorageBackend(AbstractStorageBackend):
         if full_source.rstrip("/") == full_destination.rstrip("/"):
             raise ValueError("Source and destination are the same path.")
 
-        if self._key_exists(full_destination, is_folder=False) or self._key_exists(
-            full_destination, is_folder=True
+        # A file and a folder of the destination's name both take it.
+        bare_destination = full_destination.rstrip("/")
+        if self._key_exists(bare_destination, is_folder=False) or self._key_exists(
+            bare_destination, is_folder=True
         ):
             raise FileExistsError(f"Destination already exists: {destination_path}")
 
-        # Single file
-        if self.exists(source_path):
+        # Single file; a folder key names the folder alone.
+        if not full_source.endswith("/") and self.exists(source_path):
             self.client.copy_object(
                 CopySource={"Bucket": self.bucket_name, "Key": full_source},
                 Bucket=self.bucket_name,
@@ -573,8 +581,8 @@ class S3StorageBackend(AbstractStorageBackend):
 
         copy_source = {"Bucket": self.bucket_name, "Key": full_source}
 
-        # Single file
-        source_size = self._object_size(source_path)
+        # Single file; a folder key names the folder alone.
+        source_size = None if full_source.endswith("/") else self._object_size(source_path)
         if source_size is not None:
             source_name = full_source.rstrip("/").split("/")[-1]
             target_key = full_destination.rstrip("/") + "/" + source_name
@@ -626,17 +634,18 @@ class S3StorageBackend(AbstractStorageBackend):
         full_path = self._full_path(clean_path)
         name = clean_path.split("/")[-1]
 
-        # Try as file first
+        # Try as file first, unless the path names a folder.
         try:
-            head = self.client.head_object(Bucket=self.bucket_name, Key=full_path)
-            return FileInfo(
-                id=None,
-                name=name,
-                path=clean_path,
-                size=head["ContentLength"],
-                content_type=head.get("ContentType", "application/octet-stream"),
-                modified=head["LastModified"].isoformat(),
-            )
+            if not path.endswith("/"):
+                head = self.client.head_object(Bucket=self.bucket_name, Key=full_path)
+                return FileInfo(
+                    id=None,
+                    name=name,
+                    path=clean_path,
+                    size=head["ContentLength"],
+                    content_type=head.get("ContentType", "application/octet-stream"),
+                    modified=head["LastModified"].isoformat(),
+                )
         except ClientError as error:
             code = error.response["Error"]["Code"]
             if code == "404":
@@ -705,8 +714,6 @@ class S3StorageBackend(AbstractStorageBackend):
     def _object_size(self, path: str) -> int | None:
         """Size of the object at path (a trailing "/" means the folder marker), or None."""
         full_path = self._full_path(path)
-        if path.endswith("/") and not full_path.endswith("/"):
-            full_path += "/"
         try:
             head = self.client.head_object(Bucket=self.bucket_name, Key=full_path)
         except ClientError as error:

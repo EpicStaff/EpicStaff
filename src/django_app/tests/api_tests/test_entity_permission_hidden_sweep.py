@@ -1389,3 +1389,7 @@ def test_deleting_a_path_without_a_slash_bins_the_form_the_caller_can_view(
     assert response.status_code == 204, response.content
     assert StorageFile.objects.filter(pk=hidden.pk).exists()
     assert not StorageFile.objects.filter(pk=visible.pk).exists()
+    # The object store follows the rows: the hidden one's object stays where it was.
+    objects = {"reports": "reports", "reports/": "reports/q1.csv"}
+    assert storage.exists(storage_key(world.org.id, objects[hidden.path]))
+    assert not storage.exists(storage_key(world.org.id, objects[visible.path]))

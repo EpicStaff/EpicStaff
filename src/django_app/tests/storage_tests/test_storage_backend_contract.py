@@ -264,6 +264,32 @@ class TestListTree:
         assert len(root.children) <= 3
 
 
+
+@pytest.mark.parametrize(
+    ("operation", "folder_stays"),
+    [
+        (lambda backend: backend.delete("docs/"), False),
+        (lambda backend: backend.rename("docs/", "archive/"), False),
+        (lambda backend: backend.move("docs/", "dest"), False),
+        (lambda backend: backend.copy("docs/", "dest"), True),
+    ],
+    ids=["delete", "rename", "move", "copy"],
+)
+def test_a_folder_key_never_acts_on_a_file_of_the_same_name(fake_backend, operation, folder_stays):
+    fake_backend.mkdir("docs")
+    fake_backend.put_bytes("docs/a.txt", b"abc")
+    fake_backend.put_bytes("docs/sub/c.txt", b"0123456789")
+    fake_backend.put_bytes("docs", b"a file named like the folder")
+
+    operation(fake_backend)
+
+    assert fake_backend.download("docs") == b"a file named like the folder"
+    assert fake_backend.exists("docs/") is folder_stays
+    assert set(fake_backend.list_all_keys("docs")) == (
+        {"docs/a.txt", "docs/sub/c.txt"} if folder_stays else set()
+    )
+
+
 def test_a_key_under_a_file_is_refused_like_minio_reports_it(in_memory_backend):
     """MinIO refuses a key under an existing object; the dict-backed S3 client cannot."""
     in_memory_backend.put_bytes("org_7/report", b"keep me")
