@@ -12,6 +12,7 @@ from tables.services.storage_service.dataclasses import (
     FileInfo,
     FolderInfo,
     FileListItem,
+    IncompleteUpload,
     TreeNode,
 )
 from tables.services.storage_service.manager import StorageManager
@@ -179,15 +180,19 @@ class InMemoryStorageBackend(AbstractStorageBackend):
             self.incomplete_upload_ids.pop(key, None)
         return len(aborted)
 
-    def incomplete_upload_parts(self, prefix: str) -> dict[str, int]:
+    def incomplete_upload_parts(self, prefix: str) -> list[IncompleteUpload]:
         full_prefix = self._full_path(prefix)
         if not full_prefix.endswith("/"):
             full_prefix += "/"
-        return {
-            self.incomplete_upload_ids.get(key, key): self.incomplete_upload_part_bytes.get(key, 0)
+        return [
+            IncompleteUpload(
+                key=key,
+                upload_id=self.incomplete_upload_ids.get(key, key),
+                part_bytes=self.incomplete_upload_part_bytes.get(key, 0),
+            )
             for key in self.incomplete_uploads
             if key.startswith(full_prefix)
-        }
+        ]
 
     def key_size(self, key: str) -> int | None:
         stored = self._objects.get(key)
@@ -630,6 +635,24 @@ class _MultipartUploadPaginator:
             yield {"Uploads": uploads[start : start + self._page_size]}
 
 
+class _PartPaginator:
+    def __init__(self, client, page_size):
+        self._client = client
+        self._page_size = page_size
+
+    def paginate(self, *, Bucket, Key, UploadId):
+        if UploadId in self._client.list_parts_errors:
+            raise self._client.list_parts_errors[UploadId]
+        sizes = self._client.pending_upload_part_sizes.get(UploadId, [])
+        for start in range(0, len(sizes), self._page_size):
+            yield {
+                "Parts": [
+                    {"PartNumber": start + offset + 1, "Size": size}
+                    for offset, size in enumerate(sizes[start : start + self._page_size])
+                ]
+            }
+
+
 class FakeS3Client:
     """The slice of the boto3 S3 client that S3StorageBackend uses, over a dict."""
 
@@ -647,6 +670,10 @@ class FakeS3Client:
         self.aborted = False
         # (key, upload id) of multipart uploads started and never completed.
         self.pending_uploads: list[tuple[str, str]] = []
+        # Part sizes of each pending upload, by upload id; absent means no part yet.
+        self.pending_upload_part_sizes: dict[str, list[int]] = {}
+        # Raised by list_parts for these upload ids, as for an upload gone since it was listed.
+        self.list_parts_errors: dict[str, BaseException] = {}
         self.peak_live_parts = 0
         self._live_parts = 0
         self._copies = 0
@@ -706,6 +733,8 @@ class FakeS3Client:
     def get_paginator(self, name):
         if name == "list_multipart_uploads":
             return _MultipartUploadPaginator(self, self.page_size)
+        if name == "list_parts":
+            return _PartPaginator(self, self.page_size)
         assert name == "list_objects_v2"
         return _Paginator(self, self.page_size)
 

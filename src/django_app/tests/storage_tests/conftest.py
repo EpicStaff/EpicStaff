@@ -3,6 +3,7 @@ import zipfile
 from io import BytesIO
 from unittest.mock import MagicMock
 
+import fakeredis
 import pytest
 from django.contrib.auth import get_user_model
 from rest_framework.test import APIClient
@@ -12,6 +13,7 @@ from rbac.models import Role, RolePermission
 from rbac.models.enums import Permission, ResourceType
 from tables.services.storage_service.upload import admission, archive_upload, file_upload
 from tables.services.storage_service.base import AbstractStorageBackend
+from tables.services.redis_service import RedisService
 from tables.services.storage_service.manager import StorageManager
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend
 
@@ -21,6 +23,25 @@ def fresh_upload_admission(monkeypatch):
     """The upload gate is a per-worker singleton: rebuild it from each test's
     settings, and keep one test's in-flight uploads out of the next."""
     monkeypatch.setattr(admission, "_admission", None)
+
+
+@pytest.fixture
+def django_redis(monkeypatch):
+    """django's Redis client (`RedisService`) on an in-memory server of its own."""
+    client = fakeredis.FakeRedis(server=fakeredis.FakeServer())
+    monkeypatch.setattr(RedisService(), "_redis_client", client)
+    yield client
+    client.close()
+
+
+@pytest.fixture
+def unreachable_django_redis(monkeypatch):
+    """django's Redis client answering every command with a connection error."""
+    server = fakeredis.FakeServer()
+    server.connected = False
+    client = fakeredis.FakeRedis(server=server)
+    monkeypatch.setattr(RedisService(), "_redis_client", client)
+    yield client
 
 
 @pytest.fixture

@@ -58,6 +58,7 @@ async def test_time_limits_reset_the_idle_timer_on_every_chunk():
     assert len([chunk async for chunk in guards.within_time_limits(_steady())]) == 5
 
 
+@pytest.mark.usefixtures("django_redis")
 @pytest.mark.asyncio
 @pytest.mark.django_db(transaction=True)
 @override_settings(ORG_STORAGE_QUOTA=10**9, UPLOAD_IDLE_TIMEOUT=0.05, UPLOAD_MAX_DURATION=60)
@@ -81,6 +82,7 @@ async def test_a_silent_client_aborts_the_multipart_upload_and_writes_no_row(org
     assert not await StorageFile.objects.filter(org=org).aexists()
 
 
+@pytest.mark.usefixtures("django_redis")
 @pytest.mark.asyncio
 @pytest.mark.django_db(transaction=True)
 @override_settings(ORG_STORAGE_QUOTA=10**9, UPLOAD_IDLE_TIMEOUT=10, UPLOAD_MAX_DURATION=0.1)

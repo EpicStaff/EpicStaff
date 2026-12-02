@@ -4,6 +4,7 @@ from tables.services.storage_service.dataclasses import (
     FileInfo,
     FileListItem,
     FolderInfo,
+    IncompleteUpload,
     TreeNode,
 )
 from utils.logger import logger
@@ -142,10 +143,10 @@ class AbstractStorageBackend(ABC):
         how many. Their parts take space no object, listing or notification shows."""
 
     @abstractmethod
-    def incomplete_upload_parts(self, prefix: str) -> dict[str, int]:
-        """Bytes the parts of each multipart upload not yet completed under the folder
-        `prefix` take, by upload id, whoever started it. Their parts take space no object,
-        listing or notification shows."""
+    def incomplete_upload_parts(self, prefix: str) -> list[IncompleteUpload]:
+        """Each multipart upload not yet completed under the folder `prefix`, whoever started
+        it, with the full key it writes to and the bytes its parts take. Their parts take
+        space no object, listing or notification shows."""
 
     @abstractmethod
     def key_size(self, key: str) -> int | None:

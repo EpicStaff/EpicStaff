@@ -315,6 +315,39 @@ def test_a_removed_executable_or_backslash_key_deletes_nothing(client, backend, 
     assert backend.has_raw_key(backslashed)
 
 
+def test_a_folder_marker_run_code_wrote_with_a_body_is_deleted(client, backend, acme):
+    """The index keeps no row for a marker, so its bytes would stay outside the quota."""
+    marker = f"org_{acme.id}/reports/"
+    backend.put_raw_key(marker, b"x" * 50)
+    neighbour = _store(backend, acme, "reports/data.txt", 5)
+
+    _notify(client, _record(marker), _record(neighbour))
+
+    assert not backend.has_raw_key(marker)
+    assert backend.exists(neighbour)
+    assert _indexed(acme) == {"reports/data.txt": 5}
+
+
+def test_an_empty_folder_marker_run_code_wrote_is_left_alone(client, backend, acme):
+    marker = f"org_{acme.id}/reports/"
+    backend.put_raw_key(marker, b"")
+
+    _notify(client, _record(marker))
+
+    assert backend.has_raw_key(marker)
+    assert not StorageFile.objects.filter(org=acme).exists()
+
+
+def test_a_removed_folder_marker_record_deletes_nothing(client, backend, acme):
+    """A removal record says nothing about a body; a marker written again since then stays."""
+    marker = f"org_{acme.id}/reports/"
+    backend.put_raw_key(marker, b"x" * 50)
+
+    _notify(client, _record(marker, event="s3:ObjectRemoved:Delete"))
+
+    assert backend.has_raw_key(marker)
+
+
 # --- Quota ----------------------------------------------------------------------------------
 
 

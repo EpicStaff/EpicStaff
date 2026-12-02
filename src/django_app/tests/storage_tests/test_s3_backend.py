@@ -44,6 +44,7 @@ def _folder_source(client):
     )
 
 
+@pytest.mark.usefixtures("django_redis")
 class TestStreamedUpload:
     @pytest.mark.parametrize("chunks", [(b"abc", b"de"), ()], ids=["under-one-part", "empty"])
     @pytest.mark.asyncio
@@ -390,3 +391,86 @@ class TestInvalidNames:
         with pytest.raises(ClientError) as caught:
             getattr(backend, operation)("some_path")
         assert caught.value.response["Error"]["Code"] == "NoSuchBucket"
+
+
+class TestIncompleteUploadParts:
+    """Each multipart upload not yet completed under a folder, with its key and the bytes of
+    its parts, read across every page of uploads and of parts."""
+
+    def test_every_upload_and_every_part_is_summed_across_pages(self, client):
+        client.page_size = 2
+        client.pending_uploads = [(f"org_1/reports/file-{index}", f"u{index}") for index in range(3)]
+        client.pending_upload_part_sizes = {"u0": [5, 5, 5], "u1": [7], "u2": []}
+
+        uploads = make_s3_backend(client).incomplete_upload_parts("org_1/")
+
+        assert sorted((upload.key, upload.upload_id, upload.part_bytes) for upload in uploads) == [
+            ("org_1/reports/file-0", "u0", 15),
+            ("org_1/reports/file-1", "u1", 7),
+            ("org_1/reports/file-2", "u2", 0),
+        ]
+
+    def test_two_uploads_to_one_key_are_reported_apart(self, client):
+        client.pending_uploads = [("org_1/big.bin", "u1"), ("org_1/big.bin", "u2")]
+        client.pending_upload_part_sizes = {"u1": [3], "u2": [4]}
+
+        uploads = make_s3_backend(client).incomplete_upload_parts("org_1/")
+
+        assert sorted(upload.part_bytes for upload in uploads) == [3, 4]
+        assert {upload.key for upload in uploads} == {"org_1/big.bin"}
+
+    def test_a_folder_sharing_the_name_as_a_prefix_is_left_out(self, client):
+        client.pending_uploads = [("org_1/a.bin", "u1"), ("org_10/b.bin", "u2")]
+        client.pending_upload_part_sizes = {"u1": [1], "u2": [100]}
+
+        uploads = make_s3_backend(client).incomplete_upload_parts("org_1")
+
+        assert [upload.key for upload in uploads] == ["org_1/a.bin"]
+
+    def test_an_upload_gone_before_its_parts_are_listed_is_left_out(self, client):
+        client.pending_uploads = [("org_1/done.bin", "u1"), ("org_1/parked.bin", "u2")]
+        client.pending_upload_part_sizes = {"u1": [9], "u2": [4]}
+        client.list_parts_errors = {"u1": client_error("NoSuchUpload", 404, "ListParts")}
+
+        uploads = make_s3_backend(client).incomplete_upload_parts("org_1/")
+
+        assert [(upload.key, upload.part_bytes) for upload in uploads] == [("org_1/parked.bin", 4)]
+
+    def test_a_store_failure_while_listing_parts_is_storage_unreachable(self, client):
+        client.pending_uploads = [("org_1/parked.bin", "u1")]
+        client.list_parts_errors = {"u1": client_error("InternalError", 500, "ListParts")}
+
+        with pytest.raises(StorageUnreachable):
+            make_s3_backend(client).incomplete_upload_parts("org_1/")
+
+    def test_any_other_store_error_while_listing_parts_propagates(self, client):
+        client.pending_uploads = [("org_1/parked.bin", "u1")]
+        client.list_parts_errors = {"u1": client_error("AccessDenied", 403, "ListParts")}
+
+        with pytest.raises(ClientError):
+            make_s3_backend(client).incomplete_upload_parts("org_1/")
+
+    def test_no_upload_is_an_empty_list(self, client):
+        assert make_s3_backend(client).incomplete_upload_parts("org_1/") == []
+
+
+class TestKeySize:
+    """The size stored under exactly a key, a folder marker's trailing "/" included."""
+
+    @pytest.mark.parametrize(("body", "size"), [(b"abc", 3), (b"", 0)], ids=["with-body", "empty"])
+    def test_a_stored_marker_reports_its_body_size(self, backend, client, body, size):
+        client.objects["org_1/reports/"] = body
+
+        assert backend.key_size("org_1/reports/") == size
+
+    def test_a_missing_key_is_none(self, backend):
+        assert backend.key_size("org_1/reports/") is None
+
+    def test_a_store_failure_is_storage_unreachable(self, backend, client, monkeypatch):
+        def fail(**kwargs):
+            raise client_error("InternalError", 500, "HeadObject")
+
+        monkeypatch.setattr(client, "head_object", fail)
+
+        with pytest.raises(StorageUnreachable):
+            backend.key_size("org_1/reports/")

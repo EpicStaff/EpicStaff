@@ -99,6 +99,23 @@ def pin_throttle_clock(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def storage_without_incomplete_uploads(monkeypatch):
+    """Count the incomplete multipart uploads against an empty in-memory store.
+
+    Every mint of a temporary storage account lists them (`org_incomplete_upload_bytes`);
+    unpatched, a test minting one would reach for a real store and fail after its retries.
+    A test about those uploads patches the same name with a store of its own.
+    """
+    from tables.services.storage_service import quota
+
+    from tests.storage_tests.in_memory_backend import InMemoryStorageBackend
+
+    empty_store = InMemoryStorageBackend(organization_prefix="")
+    monkeypatch.setattr(quota, "get_storage_backend", lambda organization_prefix="": empty_store)
+    yield
+
+
+@pytest.fixture(autouse=True)
 def clear_default_models_cache():
     from tables.models.base_models import DefaultBaseModel
 

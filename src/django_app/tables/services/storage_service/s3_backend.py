@@ -10,6 +10,10 @@ from botocore.exceptions import ConnectionError as SdkConnectionError
 from django.conf import settings
 from src.shared.epicstaff_storage.path_safety import sanitize_storage_path
 from tables.exceptions import RangeNotSatisfiable
+from tables.services.storage_service.app_multipart_uploads import (
+    forget_app_upload,
+    record_app_upload,
+)
 from tables.services.storage_service.base import (
     AbstractStorageBackend,
     SourceCleanupError,
@@ -19,6 +23,7 @@ from tables.services.storage_service.dataclasses import (
     FileInfo,
     FileListItem,
     FolderInfo,
+    IncompleteUpload,
     TreeNode,
 )
 from utils.logger import logger
@@ -133,7 +138,12 @@ class S3StorageBackend(AbstractStorageBackend):
         return self._part_size
 
     async def upload_chunks(self, path, chunks, *, size_guard=None, before_commit=None) -> int:
-        """Upload as multipart parts of part_size, or one PutObject for a body under one part."""
+        """Upload as multipart parts of part_size, or one PutObject for a body under one part.
+
+        A multipart upload is recorded as the app's while it is in progress
+        (`app_multipart_uploads`), so the incomplete-upload count nets its parts against the
+        row `before_commit` writes, and forgotten once it is completed or aborted.
+        """
         part_size = self._part_size
         full_key = self._full_path(path)
         total = 0
@@ -148,6 +158,7 @@ class S3StorageBackend(AbstractStorageBackend):
                     self.client.create_multipart_upload, Bucket=self.bucket_name, Key=full_key
                 )
                 upload_id = mpu["UploadId"]
+                await asyncio.to_thread(record_app_upload, upload_id)
             number = len(parts) + 1
             body, buffer = buffer, bytearray()
             resp = await asyncio.to_thread(
@@ -206,11 +217,21 @@ class S3StorageBackend(AbstractStorageBackend):
                         # The error that made the upload fail is the one to report.
                         logger.exception("Could not abort multipart upload of {}", full_key)
                 raise
+            finally:
+                if upload_id is not None:
+                    await asyncio.to_thread(forget_app_upload, upload_id)
         return total
 
     @_outage_as_storage_unreachable()
     def upload_stream(self, path: str, file_object) -> None:
-        """Upload one part at a time on this thread, instead of boto's threaded default."""
+        """Upload one part at a time on this thread, instead of boto's threaded default.
+
+        boto runs the multipart upload and never exposes its upload id, so it is not
+        recorded as the app's (`app_multipart_uploads`) and its parts count in full while
+        it runs. No caller writes over a key that has a live row while it uploads: archive
+        members go into a folder reserved fresh for the archive, with their rows written
+        once every member is stored, and transfer archives live outside every organization.
+        """
         config = TransferConfig(
             multipart_threshold=self._part_size,
             multipart_chunksize=self._part_size,
@@ -410,7 +431,7 @@ class S3StorageBackend(AbstractStorageBackend):
         return aborted
 
     @_outage_as_storage_unreachable()
-    def incomplete_upload_parts(self, prefix: str) -> dict[str, int]:
+    def incomplete_upload_parts(self, prefix: str) -> list[IncompleteUpload]:
         """Sum the parts of each multipart upload not yet completed under `prefix`.
 
         One listing of the uploads; the parts are listed only for the uploads it finds. An
@@ -419,14 +440,18 @@ class S3StorageBackend(AbstractStorageBackend):
         full_prefix = self._full_path(prefix)
         if not full_prefix.endswith("/"):
             full_prefix += "/"
-        part_bytes = {}
+        incomplete = []
         uploads = self.client.get_paginator("list_multipart_uploads")
         for page in uploads.paginate(Bucket=self.bucket_name, Prefix=full_prefix):
             for upload in page.get("Uploads", []):
                 size = self._upload_part_bytes(upload["Key"], upload["UploadId"])
                 if size is not None:
-                    part_bytes[upload["UploadId"]] = size
-        return part_bytes
+                    incomplete.append(
+                        IncompleteUpload(
+                            key=upload["Key"], upload_id=upload["UploadId"], part_bytes=size
+                        )
+                    )
+        return incomplete
 
     def _upload_part_bytes(self, key: str, upload_id: str) -> int | None:
         """Bytes the upload's parts take; None when the upload is gone."""

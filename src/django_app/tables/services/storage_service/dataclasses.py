@@ -68,6 +68,16 @@ class PurgedBinEntry:
 
 
 @dataclass(frozen=True, slots=True)
+class IncompleteUpload:
+    """A multipart upload not yet completed: the full key it writes to, its upload id, and
+    the bytes its parts take so far."""
+
+    key: str
+    upload_id: str
+    part_bytes: int
+
+
+@dataclass(frozen=True, slots=True)
 class BinPurgeGrant:
     """Leave for a write that doesn't fit the quota to purge the org's oldest storage bin entries.
 

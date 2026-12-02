@@ -8,6 +8,7 @@ from storage_credentials.resource_names import org_storage_prefix
 from tables.exceptions import StorageQuotaExceeded
 from tables.models import StorageFile
 from tables.services.storage_service import get_storage_backend
+from tables.services.storage_service.app_multipart_uploads import app_upload_ids
 from tables.services.storage_service.dataclasses import BinPurgeGrant, PurgedBinEntry
 from tables.services.storage_service.db_sync import StorageFileSync
 from tables.services.storage_service.recycle_bin import StorageRecycleBinService
@@ -50,23 +51,56 @@ def org_writable_bytes(org_id: int, replacing=(), *, bin_purge: BinPurgeGrant | 
     return max(0, purgeable - _shortfall(org_id, 0, replacing))
 
 
-def org_incomplete_uploads(org_id: int) -> dict[str, int]:
-    """Bytes the parts of each multipart upload not yet completed under the org's prefix
-    take, by upload id, whoever started it. No StorageFile row accounts for them.
+def org_incomplete_upload_bytes(org_id: int) -> int:
+    """Bytes the parts of the org's multipart uploads not yet completed take beyond what its
+    StorageFile rows already count, whoever started them.
+
+    An upload the app started (`app_multipart_uploads`) is counted per key: its parts less
+    the size of the live row at that path, never below zero. The app writes that row from
+    its own quota check before it completes the upload, and a replace keeps the old row
+    until then, so counting both would refuse runs and revoke accounts for bytes already
+    admitted. Every other upload counts in full, whatever row its key has: run code could
+    otherwise park parts under the key of a file it wrote and leave them uncounted. When the
+    app's uploads cannot be read, every upload counts in full.
+
+    The uploads are listed before the app's records and the rows are read, so a row written
+    in between is netted against its parts. An app upload completing in that window is
+    counted in full for that one check: an overcount, never an undercount.
 
     Raises:
         StorageUnreachable: the store is down, timed out or failed on its side.
     """
-    return get_storage_backend(organization_prefix="").incomplete_upload_parts(
-        f"{org_storage_prefix(org_id)}/"
+    org_prefix = f"{org_storage_prefix(org_id)}/"
+    uploads = get_storage_backend(organization_prefix="").incomplete_upload_parts(org_prefix)
+    if not uploads:
+        return 0
+    app_uploads = app_upload_ids({upload.upload_id for upload in uploads})
+    unnetted_bytes = 0
+    app_part_bytes_by_path: dict[str, int] = {}
+    for upload in uploads:
+        if upload.upload_id not in app_uploads:
+            unnetted_bytes += upload.part_bytes
+            continue
+        path = upload.key.removeprefix(org_prefix)
+        app_part_bytes_by_path[path] = app_part_bytes_by_path.get(path, 0) + upload.part_bytes
+    if not app_part_bytes_by_path:
+        return unnetted_bytes
+    live_row_sizes = dict(
+        StorageFile.objects.filter(
+            org_id=org_id, item_type="file", path__in=list(app_part_bytes_by_path)
+        ).values_list("path", "size")
+    )
+    return unnetted_bytes + sum(
+        max(0, part_bytes - (live_row_sizes.get(path) or 0))
+        for path, part_bytes in app_part_bytes_by_path.items()
     )
 
 
-def is_over_quota(org_id: int, incomplete_uploads: Mapping[str, int] | None = None) -> bool:
-    """True when the org stores more than its quota: its StorageFile rows, plus the parts of
-    the `incomplete_uploads` given (`org_incomplete_uploads`), which no row accounts for."""
-    upload_bytes = sum(incomplete_uploads.values()) if incomplete_uploads else 0
-    return org_used_bytes(org_id) + upload_bytes > settings.ORG_STORAGE_QUOTA
+def is_over_quota(org_id: int, incomplete_upload_bytes: int = 0) -> bool:
+    """True when the org stores more than its quota: its StorageFile rows, plus the
+    `incomplete_upload_bytes` given (`org_incomplete_upload_bytes`), which no row accounts
+    for."""
+    return org_used_bytes(org_id) + incomplete_upload_bytes > settings.ORG_STORAGE_QUOTA
 
 
 def ensure_fits_quota(

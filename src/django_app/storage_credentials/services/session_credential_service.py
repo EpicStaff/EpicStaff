@@ -33,7 +33,7 @@ from src.shared.models.sessions import SessionData
 from src.shared.models.storage_scope import StorageAction, StorageCredentials
 from tables.models import PythonCodeResult, RealtimeAgentChat, Session
 from tables.services.storage_service import get_storage_backend
-from tables.services.storage_service.quota import is_over_quota, org_incomplete_uploads
+from tables.services.storage_service.quota import is_over_quota, org_incomplete_upload_bytes
 from tables.services.storage_service.reconciler import StorageReconciler
 
 from storage_credentials.clients.minio_admin_client import StorageAdminGateway
@@ -297,13 +297,13 @@ class SessionCredentialService:
                 persisting failed.
         """
         try:
-            incomplete_uploads = org_incomplete_uploads(org_id)
+            incomplete_upload_bytes = org_incomplete_upload_bytes(org_id)
         except Exception as error:
             logger.exception(
                 "Failed to list the incomplete uploads of org_id={}: {}", org_id, error
             )
             raise TemporaryCredentialIssueError() from error
-        if is_over_quota(org_id, incomplete_uploads):
+        if is_over_quota(org_id, incomplete_upload_bytes):
             logger.info(
                 "Refused storage credentials for {}: org {} is over quota", owner_label, org_id
             )
