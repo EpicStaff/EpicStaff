@@ -99,12 +99,12 @@
 
 // The issues panel hangs off the dialog's right edge. Absolute positioning against `.dialog-wrapper` means
 // opening the panel does not grow the wrapper, so the CDK overlay has nothing to re-center against and the
-// dialog stays put. `height: 100%` tracks the dialog's height (the wrapper is sized by the dialog's box).
+// dialog stays put. `max-height: 100%` caps it at the dialog's height while letting it shrink to fit a short list.
 .dialog-wrapper__panel {
     position: absolute;
     top: 0;
     left: calc(100% + 12px);
-    height: 100%;
+    max-height: 100%;
 }
 
 @media (max-width: 920px) {

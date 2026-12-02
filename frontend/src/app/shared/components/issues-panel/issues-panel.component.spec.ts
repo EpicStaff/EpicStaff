@@ -58,20 +58,21 @@ describe('IssuesPanelComponent', () => {
         expect(element(two).querySelector('.issues-panel__heading')!.textContent).toContain('2 issues');
     });
 
-    it('emits the issue when its arrow button is clicked', () => {
+    it('emits the issue when its card is clicked', () => {
         const fixture = render([ERROR]);
         const emitted: Issue[] = [];
         fixture.componentInstance.scrollTo.subscribe((item) => emitted.push(item));
 
-        element(fixture).querySelector<HTMLButtonElement>('.issues-panel__go')!.click();
+        element(fixture).querySelector<HTMLButtonElement>('.issues-panel__card--interactive')!.click();
 
         expect(emitted).toEqual([ERROR]);
     });
 
-    it('hides the arrow button for an issue with no path', () => {
+    it('renders a non-interactive card for an issue with no path', () => {
         const fixture = render([WARNING]);
 
-        expect(element(fixture).querySelector('.issues-panel__go')).toBeNull();
+        expect(element(fixture).querySelector('.issues-panel__card--interactive')).toBeNull();
+        expect(element(fixture).querySelector('.issues-panel__card')).not.toBeNull();
     });
 
     it('emits `closed` when the header X is clicked', () => {

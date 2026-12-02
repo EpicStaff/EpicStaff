@@ -58,7 +58,7 @@
             label="Provider"
             tooltipText="How requests reach this webhook: through an ngrok tunnel, or directly on this server's public address."
             formControlName="provider_type"
-            [required]="true"
+            [required]="providerRequired()"
             [items]="providerItems"
             [readonly]="readonly()"
         />

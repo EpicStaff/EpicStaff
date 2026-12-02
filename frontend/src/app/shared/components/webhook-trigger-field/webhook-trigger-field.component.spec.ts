@@ -1019,3 +1019,51 @@ describe('WebhookTriggerFieldComponent allowed senders', () => {
         });
     });
 });
+
+describe('WebhookTriggerFieldComponent issues panel', () => {
+    it('reports an issue for path and provider_type on an untouched new form with pathRequired', () => {
+        const { field } = render(null, { pathRequired: true });
+
+        const paths = field.issues().map((issue) => issue.path);
+        expect(paths).toContain('path');
+        expect(paths).toContain('provider_type');
+    });
+
+    it('recomputes issues on form.events, not just valueChanges (markAllAsTouched case)', () => {
+        const { field, fixture } = render(null, { pathRequired: true });
+        // Prime the computed so its result is memoized.
+        const before = field.issues();
+        expect(before.length).toBeGreaterThan(0);
+
+        // markAllAsTouched fires a TouchedChangeEvent on form.events, but no valueChanges.
+        // The issues computed must still re-execute: that is what the `form.events` subscription buys.
+        field.form.markAllAsTouched();
+        fixture.detectChanges();
+
+        // If the wiring were on valueChanges, the computed would hand back the cached array.
+        // With form.events, the formTick signal increments, so a fresh array comes out.
+        const after = field.issues();
+        expect(after).not.toBe(before);
+    });
+
+    it('scrollToIssue focuses the Webhook Path input', () => {
+        // jsdom has no scrollIntoView; the helper calls it before moving focus.
+        const originalScrollIntoView = (HTMLElement.prototype as unknown as { scrollIntoView?: () => void })
+            .scrollIntoView;
+        (HTMLElement.prototype as unknown as { scrollIntoView: () => void }).scrollIntoView = () => {};
+        try {
+            const { field, fixture } = render(null, { pathRequired: true });
+
+            field.scrollToIssue({ id: 'go', type: 'error', label: 'Path', title: 'Required', path: 'path' });
+            fixture.detectChanges();
+
+            const pathInput = (fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>(
+                '[formcontrolname="path"] input'
+            );
+            expect(document.activeElement).toBe(pathInput);
+        } finally {
+            (HTMLElement.prototype as unknown as { scrollIntoView?: () => void }).scrollIntoView =
+                originalScrollIntoView;
+        }
+    });
+});
