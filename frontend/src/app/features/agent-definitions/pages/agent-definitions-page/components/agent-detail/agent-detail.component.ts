@@ -237,7 +237,7 @@ export class AgentDetailComponent implements OnInit {
 
             const key = creating ? `${DRAFT_KEY_PREFIX}${this.draftId()}` : a ? `agent:${a.id}` : null;
             if (key === this.seededKey) return;
-            // Leaving a draft for any other agent (after Discard & Leave) must not carry the draft's edits to it.
+            // Leaving a draft for any other agent (after Discard & leave) must not carry the draft's edits to it.
             const wasCreating = (this.seededKey?.startsWith(DRAFT_KEY_PREFIX) ?? false) && this.createdFromDraft();
             this.seededKey = key;
             this.nameRequested.set(false);
@@ -629,7 +629,7 @@ export class AgentDetailComponent implements OnInit {
             .subscribe({
                 next: () => onDone(),
                 error: () => {
-                    this.toast.error('Failed to save realtime config');
+                    this.toast.error('Failed to save the realtime model configuration');
                     onDone();
                 },
             });
@@ -642,7 +642,7 @@ export class AgentDetailComponent implements OnInit {
             .subscribe({
                 next: () => onDone(),
                 error: () => {
-                    this.toast.error('Failed to save realtime config');
+                    this.toast.error('Failed to save the realtime model configuration');
                     onDone();
                 },
             });

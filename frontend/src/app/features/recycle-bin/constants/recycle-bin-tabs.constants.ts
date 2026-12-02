@@ -46,7 +46,7 @@ export const RECYCLE_BIN_TAB_BY_KEY: Record<RecycleBinTabKey, RecycleBinTabDefin
     },
     'knowledge-sources': {
         key: 'knowledge-sources',
-        label: 'Knowledge sources',
+        label: 'Knowledge collections',
         resource: ResourceCode.KnowledgeSources,
         sources: ['collection'],
         pluralNoun: 'collections',

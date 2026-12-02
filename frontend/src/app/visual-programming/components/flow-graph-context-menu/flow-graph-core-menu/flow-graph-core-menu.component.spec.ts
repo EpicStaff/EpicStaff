@@ -70,7 +70,7 @@ describe('FlowGraphCoreMenuComponent', () => {
 
     it('lists the nodes most-used first inside each group, Python at the top', () => {
         expect(itemLabels()).toEqual([
-            'Python Code Node',
+            'Python Node',
             'Knowledge Retriever',
             'Key-Value',
             'File Extractor',
@@ -98,7 +98,7 @@ describe('FlowGraphCoreMenuComponent', () => {
         search('NODE');
 
         expect(groupTitles()).toEqual(['Data & Code', 'Agents']);
-        expect(itemLabels()).toEqual(['Python Code Node', 'Task Node', 'Agent Node']);
+        expect(itemLabels()).toEqual(['Python Node', 'Task Node', 'Agent Node']);
     });
 
     it('disables only End when the flow already has one', () => {
@@ -109,7 +109,7 @@ describe('FlowGraphCoreMenuComponent', () => {
 
         expect(itemNamed('End')?.classList).toContain('disabled');
         expect(itemNamed('End')?.getAttribute('aria-disabled')).toBe('true');
-        expect(itemNamed('Python Code Node')?.classList).not.toContain('disabled');
+        expect(itemNamed('Python Node')?.classList).not.toContain('disabled');
     });
 
     it('adds no End from the keyboard while the flow already has one', () => {
@@ -220,7 +220,7 @@ describe('FlowGraphCoreMenuComponent key hint', () => {
     }
 
     it.each([
-        ['Python Code Node', 'Shift+P'],
+        ['Python Node', 'Shift+P'],
         ['Knowledge Retriever', 'Shift+K'],
         ['Key-Value', 'Shift+V'],
         ['File Extractor', 'Shift+F'],
@@ -244,7 +244,7 @@ describe('FlowGraphCoreMenuComponent key hint', () => {
     it('shows the key with mac symbols on a Mac', () => {
         openMenu(true);
 
-        expect(keyHint('Python Code Node')).toBe('⇧\u2009P');
+        expect(keyHint('Python Node')).toBe('⇧\u2009P');
     });
 
     it('shows the plus at once when a new custom shortcut takes the node key', () => {
@@ -256,7 +256,7 @@ describe('FlowGraphCoreMenuComponent key hint', () => {
         TestBed.inject(KeymapService).addCustom('node.end', 'Shift+KeyP');
         fixture.detectChanges();
 
-        expect(row('Python Code Node').querySelector('.plus-icon')).not.toBeNull();
+        expect(row('Python Node').querySelector('.plus-icon')).not.toBeNull();
         expect(keyHint('End')).toBe('Shift+E');
 
         httpMock
@@ -264,7 +264,7 @@ describe('FlowGraphCoreMenuComponent key hint', () => {
             .flush({ ...USER, custom_shortcuts: { custom: [{ action: 'node.end', keys: 'Shift+KeyP' }] } });
         fixture.detectChanges();
 
-        expect(row('Python Code Node').querySelector('.key-hint')).toBeNull();
+        expect(row('Python Node').querySelector('.key-hint')).toBeNull();
         httpMock.verify();
     });
 
@@ -284,7 +284,7 @@ describe('FlowGraphCoreMenuComponent key hint', () => {
             });
         fixture.detectChanges();
 
-        expect(keyHint('Python Code Node')).toBe('Alt+P');
+        expect(keyHint('Python Node')).toBe('Alt+P');
         expect(keyHint('End')).toBe('Shift+E');
     });
 });

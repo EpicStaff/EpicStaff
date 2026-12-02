@@ -26,8 +26,8 @@ MAX_SYNC_REQUEST_RETRY_SECONDS = 30.0
 # token that is missing, undecryptable or rejected by ngrok, which only a change in Django
 # heals, and Django publishes that change by itself; one failing because ngrok is
 # unreachable is retried by the periodic full sync below. Five sets span about 30s of the
-# backoff above, longer than a brief Redis failure that fails a localhost tunnel's
-# registration.
+# backoff above, longer than a brief Redis failure that keeps a tunnel's URL from
+# being published, which fails its registration.
 MAX_CONSECUTIVE_SETS_WITH_FAILURES = 5
 # How long one read waits for a message. Bounds how late a subscription whose socket was
 # closed is noticed when no message is arriving to fail on. A half-open connection (the

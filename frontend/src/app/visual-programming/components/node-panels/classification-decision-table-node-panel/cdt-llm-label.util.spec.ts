@@ -26,12 +26,12 @@ describe('resolvePromptModelLabel', () => {
         [
             'a System One entry with no config says so',
             { kind: 'system_one' as const, system_one_config: null },
-            'No config',
+            'No configuration',
         ],
         [
             'a System One entry with a deleted config says so',
             { kind: 'system_one' as const, system_one_config: 8 },
-            'No config',
+            'No configuration',
         ],
     ])('%s', (_name, overrides, expected) => {
         expect(resolvePromptModelLabel(prompt(overrides), llmOptions, systemOneConfigs)).toBe(expected);

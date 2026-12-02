@@ -82,7 +82,7 @@ export class CollectionsListPageComponent implements OnInit, OnDestroy {
                     this.handleDeepLink();
                     this.applyCollectionLink();
                 },
-                error: () => this.error.set('Failed to load knowledge sources.'),
+                error: () => this.error.set('Failed to load knowledge collections.'),
             });
     }
 

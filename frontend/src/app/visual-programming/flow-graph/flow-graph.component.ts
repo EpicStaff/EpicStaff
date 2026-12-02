@@ -116,6 +116,7 @@ import { NodeAuthorshipStore } from '../services/node-authorship.store';
 import { NodeFactoryService } from '../services/node-factory.service';
 import { SidePanelService } from '../services/side-panel.service';
 import { UndoRedoService } from '../services/undo-redo.service';
+import { WebhookTriggerStatesStorageService } from '../services/webhook-trigger-states-storage.service';
 import { createFlowConnection } from '../utils/connection.factory';
 import { CodeChange, EdgeDiffStatus, FlowDiffCanvasState, jsonChangeFor } from '../utils/diff';
 import { buildImportedFlowModel, normalizeFlowPorts } from '../utils/load';
@@ -422,6 +423,7 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
     protected readonly flowReadOnly = inject(FlowReadOnlyService);
     protected readonly flowDiffState = inject(FlowDiffStateService);
     private readonly undoRedoService = inject(UndoRedoService);
+    private readonly webhookTriggerStates = inject(WebhookTriggerStatesStorageService);
     private readonly clipboardService = inject(ClipboardService);
     private readonly nodeFactory = inject(NodeFactoryService);
     private readonly cd = inject(ChangeDetectorRef);
@@ -785,6 +787,11 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
     }
 
     public ngOnInit(): void {
+        // The canvas dots of trigger nodes show their triggers' Online state, which another tab or user may have
+        // switched since it was listed: the opened flow's trigger nodes list the triggers again (one request, none
+        // without trigger nodes). Before the flow is applied, so its nodes, created after this, find the list stale.
+        // Once the last canvas is destroyed, the states stop following trigger changes made elsewhere in the app.
+        this.destroyRef.onDestroy(this.webhookTriggerStates.attachCanvas());
         this.flowDiffState.setState(this.diffState());
         this.flowDiffState.setMissingReferenceNodeIds(this.missingReferenceNodeIds());
         this.applyIncomingFlowState(this.flowState);
@@ -800,6 +807,11 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
         }
         if (changes['missingReferenceNodeIds'] && !changes['missingReferenceNodeIds'].firstChange) {
             this.flowDiffState.setMissingReferenceNodeIds(this.missingReferenceNodeIds());
+        }
+        // Another flow opened in this canvas (the page keeps it when the route moves to another flow).
+        // Its trigger nodes list the triggers' Online states again, as for a flow opened in a new canvas.
+        if (changes['currentFlowId'] && !changes['currentFlowId'].firstChange) {
+            this.webhookTriggerStates.refreshOnNextLoad();
         }
         if (changes['flowState'] && !changes['flowState'].firstChange) {
             this.applyIncomingFlowState(this.flowState);

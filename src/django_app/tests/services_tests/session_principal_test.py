@@ -9,7 +9,7 @@ from tables.models.graph_models import (
 )
 from tables.models.python_models import PythonCode
 from tables.models.session_models import Session, SessionPrincipal
-from tables.models.webhook_models import WebhookTrigger
+from tables.models.webhook_models import ProviderType, WebhookTrigger
 from rbac.identity.api_keys.principals import SystemServicePrincipal
 from tables.services.schedule_trigger_service import ScheduleTriggerService
 from tables.services.session_manager_service import SessionManagerService
@@ -180,7 +180,7 @@ def test_schedule_trigger_creates_trigger_principal(default_org, monkeypatch):
 def test_webhook_trigger_creates_trigger_principal(default_org, monkeypatch):
     graph = Graph.objects.create(name="wh-principal", org=default_org)
     webhook_trigger = WebhookTrigger.objects.create(
-        path="wpath-principal", org=default_org
+        path="wpath-principal", org=default_org, provider_type=ProviderType.DIRECT
     )
     python_code = PythonCode.objects.create(code="def main(): return None")
     WebhookTriggerNode.objects.create(
@@ -192,7 +192,9 @@ def test_webhook_trigger_creates_trigger_principal(default_org, monkeypatch):
     _stub_publish(monkeypatch)
 
     WebhookTriggerService().handle_webhook_trigger(
-        path="wpath-principal", payload={"a": 1}
+        path="wpath-principal",
+        payload={"a": 1},
+        config_id=f"direct:{default_org.id}:wpath-principal",
     )
 
     session = Session.objects.filter(graph=graph).order_by("-id").first()
@@ -206,7 +208,7 @@ def test_webhook_trigger_creates_trigger_principal(default_org, monkeypatch):
 def test_telegram_trigger_creates_trigger_principal(default_org, monkeypatch):
     graph = Graph.objects.create(name="tg-principal", org=default_org)
     webhook_trigger = WebhookTrigger.objects.create(
-        path="tgpath-principal", org=default_org
+        path="tgpath-principal", org=default_org, provider_type=ProviderType.DIRECT
     )
     TelegramTriggerNode.objects.create(
         graph=graph, node_name="my_telegram", webhook_trigger=webhook_trigger
@@ -215,7 +217,9 @@ def test_telegram_trigger_creates_trigger_principal(default_org, monkeypatch):
 
     payload = {"message": {"chat": {"id": 555}, "text": "hi"}}
     TelegramTriggerService().handle_telegram_trigger(
-        path="tgpath-principal", payload=payload
+        path="tgpath-principal",
+        payload=payload,
+        config_id=f"direct:{default_org.id}:tgpath-principal",
     )
 
     session = Session.objects.filter(graph=graph).order_by("-id").first()

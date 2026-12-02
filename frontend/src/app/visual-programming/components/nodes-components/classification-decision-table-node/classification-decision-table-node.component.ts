@@ -169,7 +169,7 @@ export class ClassificationDecisionTableNodeComponent {
 
     get errorMessages(): string[] {
         const errors: string[] = [];
-        if (this.hasMissingLlmConfig) errors.push('LLM config is missing or was deleted');
+        if (this.hasMissingLlmConfig) errors.push('Model configuration is missing or was deleted');
         if (this.hasMissingSystemOneConfig) errors.push('A System One entry needs a config');
         if (this.hasEmptyConditionName) errors.push('One or more condition groups have an empty Condition Name');
         return errors;

@@ -94,10 +94,10 @@
                     <div>
                         <app-select
                             formControlName="api_key_secret_id"
-                            label="API Key"
+                            label="Provider key"
                             variant="boxed"
                             placeholder="Select a secret"
-                            tooltipText="The stored secret holding this provider's API key"
+                            tooltipText="The stored secret that holds the provider key: the API key from your AI provider"
                             searchPlaceholder="Search a secret..."
                             [required]="!isLlm"
                             [showSearch]="true"

@@ -6,7 +6,7 @@ from loguru import logger
 from rbac.models import Organization
 from tables.models import Graph, PythonCode, Session
 from tables.models.graph_models import StartNode, WebhookTriggerNode
-from tables.models.webhook_models import WebhookTrigger
+from tables.models.webhook_models import ProviderType, WebhookTrigger
 from tables.services.organization_run_admission import OrganizationInactiveError
 from tables.services.run_admission import (
     RunKind,
@@ -71,7 +71,9 @@ def test_a_superadmin_cannot_run_a_flow_of_a_deactivated_organization(
 
 
 def test_a_webhook_of_a_deactivated_organization_starts_no_session(acme_flow, monkeypatch):
-    trigger = WebhookTrigger.objects.create(path="inactive-org-hook", org=acme_flow.org)
+    trigger = WebhookTrigger.objects.create(
+        path="inactive-org-hook", org=acme_flow.org, provider_type=ProviderType.DIRECT
+    )
     WebhookTriggerNode.objects.create(
         graph=acme_flow,
         node_name="hook",
@@ -83,7 +85,11 @@ def test_a_webhook_of_a_deactivated_organization_starts_no_session(acme_flow, mo
     warnings: list[str] = []
     sink_id = logger.add(lambda message: warnings.append(message.record["message"]), level="WARNING")
     try:
-        WebhookTriggerService().handle_webhook_trigger(path="inactive-org-hook", payload={})
+        WebhookTriggerService().handle_webhook_trigger(
+            path="inactive-org-hook",
+            payload={},
+            config_id=f"direct:{acme_flow.org_id}:inactive-org-hook",
+        )
     finally:
         logger.remove(sink_id)
 

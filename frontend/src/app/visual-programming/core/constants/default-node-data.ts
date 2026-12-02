@@ -44,7 +44,7 @@ export const DEFAULT_NODE_DATA: Partial<Record<NodeType, () => unknown>> = {
         tasks: [],
     }),
     [NodeType.PYTHON]: (): CustomPythonCode => ({
-        name: 'Python Code Node',
+        name: 'Python Node',
         code: DEFAULT_PYTHON_NODE_CODE,
         entrypoint: 'main',
     }),

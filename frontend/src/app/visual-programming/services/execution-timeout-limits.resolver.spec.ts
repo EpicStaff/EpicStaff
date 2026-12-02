@@ -52,7 +52,7 @@ describe('executionTimeoutLimitsResolver', () => {
         expect(result).toBeInstanceOf(RedirectCommand);
         expect(TestBed.inject(Router).serializeUrl((result as RedirectCommand).redirectTo)).toBe('/flows');
         expect(toast.error).toHaveBeenCalledExactlyOnceWith(
-            'Could not load the execution timeout limits, so the flow cannot be opened.'
+            'Could not load the code timeout limits, so the flow cannot be opened.'
         );
         expect(() => TestBed.inject(ExecutionTimeoutLimitsStorageService).limits()).toThrow(/not loaded/);
     });

@@ -26,7 +26,7 @@ const TITLE = 'Table columns view';
         <app-multi-select
             #picker
             checkboxPosition="left"
-            saveLabel="Save Changes"
+            saveLabel="Save changes"
             selectAllLabel="Show All"
             panelWidth="400px"
             panelHeight="450px"

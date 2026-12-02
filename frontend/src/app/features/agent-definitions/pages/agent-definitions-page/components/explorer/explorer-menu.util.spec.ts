@@ -33,25 +33,25 @@ describe('groupMenuItems', () => {
             'an ungrouped agent: every group, without No group',
             { kind: 'agent', agentId: 5, label: 'Closer', children: [], groupId: null },
             GROUPS,
-            ['Move to group > Sales, Support', 'New group…'],
+            ['Move to group > Sales, Support', 'Create group…'],
         ],
         [
             'an agent in a group: the other groups, then No group',
             { kind: 'agent', agentId: 5, label: 'Closer', children: [], groupId: SALES },
             GROUPS,
-            ['Move to group > Support, No group', 'New group…'],
+            ['Move to group > Support, No group', 'Create group…'],
         ],
         [
-            'an ungrouped agent with no groups yet: only New group',
+            'an ungrouped agent with no groups yet: only Create group',
             { kind: 'agent', agentId: 5, label: 'Closer', children: [], groupId: null },
             [],
-            ['New group…'],
+            ['Create group…'],
         ],
         [
             'a shared surface in a group: the other groups, then No group',
             { kind: 'surface', surfaceId: 10, label: 'CRM access', groupId: SUPPORT },
             GROUPS,
-            ['Move to group > Sales, No group', 'New group…'],
+            ['Move to group > Sales, No group', 'Create group…'],
         ],
         [
             "an agent's owned surface: nothing, it follows its agent",
@@ -69,7 +69,7 @@ describe('groupMenuItems', () => {
             'an Agents group header: New agent, Rename, Ungroup',
             { kind: 'group-header', section: 'agents', groupId: SALES },
             GROUPS,
-            ['New agent in Sales', 'Rename', 'Ungroup'],
+            ['Create agent in Sales', 'Rename', 'Ungroup'],
         ],
         [
             'a Shared Surfaces group header: no New agent',
@@ -148,13 +148,13 @@ describe('isTreeNodeMenuItemAllowed', () => {
             .map((item) => item.label);
 
     it('drops Duplicate from the menu of an agent owning a surface when the user cannot create surfaces', () => {
-        expect(allowedLabels([surfaceOwnedBy(20, READER)], [AGENT_CREATE, AGENT_READ])).toEqual(['View Details']);
+        expect(allowedLabels([surfaceOwnedBy(20, READER)], [AGENT_CREATE, AGENT_READ])).toEqual(['View details']);
     });
 
     it('keeps Duplicate in the menu of an agent owning no surface', () => {
         expect(allowedLabels([surfaceOwnedBy(20, OTHER_AGENT)], [AGENT_CREATE, AGENT_READ])).toEqual([
             'Duplicate',
-            'View Details',
+            'View details',
         ]);
     });
 });

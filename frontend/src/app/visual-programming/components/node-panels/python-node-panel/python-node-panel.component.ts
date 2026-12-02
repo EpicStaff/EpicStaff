@@ -131,12 +131,12 @@ export class PythonNodePanelComponent extends BaseSidePanel<PythonNodeModel> {
     public readonly loadingVenvs = signal<boolean>(false);
     public readonly venvItems = computed<SelectItem[]>(() => [
         // Outside the groups, so it stays the first row rather than sinking under a heading.
-        { name: 'No venv', value: null },
+        { name: 'No virtual environment', value: null },
         ...toVenvSelectItems(this.venvs()),
     ]);
-    /** The venvs the select lists name a changed venv in the mark's tooltip; one not listed: `venv #id`. */
+    /** The venvs the select lists name a changed venv in the mark's tooltip; one not listed: `virtual environment #id`. */
     protected readonly venvNameFormat = linkedEntityFormat(
-        'venv',
+        'virtual environment',
         (id) => this.venvs().find((venv) => venv.id === id)?.name
     );
 

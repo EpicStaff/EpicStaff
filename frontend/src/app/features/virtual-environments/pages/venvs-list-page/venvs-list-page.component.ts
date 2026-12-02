@@ -275,7 +275,7 @@ export class VenvsListPageComponent implements OnInit {
             .closed.pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((venv) => {
                 if (!venv) return;
-                this.toastService.success(`Venv "${venv.name}" created`);
+                this.toastService.success(`Virtual environment "${venv.name}" created`);
                 this.loadVenvs();
             });
     }
@@ -289,7 +289,7 @@ export class VenvsListPageComponent implements OnInit {
             .closed.pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((updated) => {
                 if (!updated) return;
-                this.toastService.success(`Venv "${updated.name}" updated`);
+                this.toastService.success(`Virtual environment "${updated.name}" updated`);
                 this.loadVenvs();
             });
     }
@@ -309,7 +309,7 @@ export class VenvsListPageComponent implements OnInit {
             )
             .subscribe({
                 next: () => {
-                    this.toastService.success(`Venv "${venv.name}" deleted`);
+                    this.toastService.success(`Virtual environment "${venv.name}" deleted`);
                     const index = this.venvs().findIndex((item) => item.id === venv.id);
                     this.venvs.update((venvs) => venvs.filter((item) => item.id !== venv.id));
                     this.keepFocusAfterRemoval(index);
@@ -383,9 +383,9 @@ export class VenvsListPageComponent implements OnInit {
             const previousStatus = previousStatuses.get(venv.id);
             if (!previousStatus || !BUILDING_STATUSES.has(previousStatus)) continue;
             if (venv.status === 'completed') {
-                this.toastService.success(`Venv "${venv.name}" is ready`);
+                this.toastService.success(`Virtual environment "${venv.name}" is ready`);
             } else if (venv.status === 'failed') {
-                this.toastService.error(`Venv "${venv.name}" failed to build`);
+                this.toastService.error(`Virtual environment "${venv.name}" failed to build`);
             }
         }
 
