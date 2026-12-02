@@ -78,7 +78,7 @@
                 <div class="bindings-dialog__field">
                     <!-- The dialog opens with the focus here, its first field, for a new desk and its settings alike. -->
                     <app-custom-input
-                        cdkFocusInitial
+                        [autofocus]="true"
                         label="Name"
                         formControlName="name"
                         [required]="true"
