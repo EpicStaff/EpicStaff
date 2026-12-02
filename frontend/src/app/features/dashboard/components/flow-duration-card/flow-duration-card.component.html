@@ -5,16 +5,16 @@
             aria-hidden="true"
         ></i>
         Duration per flow
-        <span class="flow-duration-card__count">{{ flows().length }}</span>
+        <span class="flow-duration-card__count">{{ count() }}</span>
     </span>
     <div class="flow-duration-card__head-right">
-        @if (flows().length > previewRows) {
+        @if (count() > flows().length) {
             <button
                 type="button"
                 class="flow-duration-card__view-all"
                 (click)="openAll()"
             >
-                View all {{ flows().length }}
+                View all {{ count() }}
             </button>
         }
     </div>
@@ -32,7 +32,7 @@
                 </tr>
             </thead>
             <tbody>
-                @for (flow of previewFlows(); track flow.graph_id) {
+                @for (flow of flows(); track flow.graph_id) {
                     <tr>
                         <td
                             class="flow-duration-card__name"

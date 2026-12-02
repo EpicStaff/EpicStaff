@@ -1,8 +1,8 @@
 from collections.abc import Iterator
 from datetime import date, timedelta
 
-from django.db.models import F, QuerySet, Sum
-from django.db.models.functions import TruncMonth, TruncYear
+from django.db.models import Count, F, FloatField, OuterRef, Q, QuerySet, Subquery, Sum
+from django.db.models.functions import Cast, Coalesce, TruncMonth, TruncYear
 from tables.models import DashboardSessionDailyStat, Session
 from tables.models.dashboard_models import DURATION_BUCKET_COUNT, DURATION_BUCKET_UPPER_SECONDS
 from tables.models.session_models import SessionPrincipal
@@ -11,6 +11,9 @@ from tables.services.dashboard.rollup import FINAL_STATUSES
 PERIOD_GROUPS = {"day": F("day"), "month": TruncMonth("day"), "year": TruncYear("day")}
 
 RUN_TYPE_FILTERS = {"all": {}, "live": {"is_test": False}, "test": {"is_test": True}}
+
+FLOWS_PREVIEW = 8
+FLOW_ORDERINGS = ("runs", "success_rate", "avg_seconds")
 
 TOKEN_FIELDS = {
     "prompt": "prompt_tokens",
@@ -52,56 +55,65 @@ def period_stats(
     ]
 
 
-def flow_stats(org_id: int, first: date, last: date, run_type: str = "all") -> list[dict]:
-    flows: dict[int, dict] = {}
-    rows = (
-        _rows(org_id, first, last, run_type)
-        .order_by("day")
-        .values(
-            "graph_id",
-            "graph_name",
-            "status",
-            "session_count",
-            "duration_seconds_sum",
-            "duration_histogram",
-            *TOKEN_FIELDS.values(),
+def flow_totals(org_id: int, first: date, last: date, run_type: str = "all") -> QuerySet:
+    rows = _rows(org_id, first, last, run_type)
+    latest_name = rows.filter(graph_id=OuterRef("graph_id")).order_by("-day").values("graph_name")
+    completed = Coalesce(Sum("session_count", filter=Q(status=Session.SessionStatus.END)), 0)
+    return (
+        rows.values("graph_id")
+        .annotate(
+            graph_name=Subquery(latest_name[:1]),
+            runs=Sum("session_count"),
+            success_rate=Cast(completed * 100.0 / Sum("session_count"), FloatField()),
+            avg_seconds=Cast(
+                Sum("duration_seconds_sum") * 1.0 / Sum("session_count"), FloatField()
+            ),
+            **TOKEN_SUMS,
         )
+        .filter(runs__gt=0)
     )
-    for row in rows:
-        flow = flows.setdefault(
-            row["graph_id"],
-            {
-                "runs": 0,
-                "completed": 0,
-                "seconds": 0,
-                "histogram": [0] * DURATION_BUCKET_COUNT,
-                "tokens": dict.fromkeys(TOKEN_FIELDS, 0),
-            },
-        )
-        flow["graph_name"] = row["graph_name"]
-        flow["runs"] += row["session_count"]
-        if row["status"] == Session.SessionStatus.END:
-            flow["completed"] += row["session_count"]
-        flow["seconds"] += row["duration_seconds_sum"]
-        flow["histogram"] = [
-            total + count
-            for total, count in zip(flow["histogram"], row["duration_histogram"], strict=True)
+
+
+def flow_rows(
+    flows: list[dict], org_id: int, first: date, last: date, run_type: str = "all"
+) -> list[dict]:
+    histograms = {flow["graph_id"]: [0] * DURATION_BUCKET_COUNT for flow in flows}
+    rows = _rows(org_id, first, last, run_type).filter(graph_id__in=histograms)
+    for row in rows.values("graph_id", "duration_histogram"):
+        histogram = histograms[row["graph_id"]]
+        histograms[row["graph_id"]] = [
+            total + count for total, count in zip(histogram, row["duration_histogram"], strict=True)
         ]
-        _add_tokens(flow["tokens"], row)
-    result = [
+    return [
         {
-            "graph_id": graph_id,
+            "graph_id": flow["graph_id"],
             "graph_name": flow["graph_name"],
             "runs": flow["runs"],
-            "success_rate": round(flow["completed"] / flow["runs"] * 100, 1),
-            "avg_seconds": round(flow["seconds"] / flow["runs"], 1),
-            "p95_seconds": _percentile_seconds(flow["histogram"], 0.95),
-            "tokens": _tokens_response(flow["tokens"]),
+            "success_rate": round(flow["success_rate"], 1),
+            "avg_seconds": round(flow["avg_seconds"], 1),
+            "p95_seconds": _percentile_seconds(histograms[flow["graph_id"]], 0.95),
+            "tokens": _tokens_response({key: flow[key] for key in TOKEN_SUMS}),
         }
-        for graph_id, flow in flows.items()
-        if flow["runs"]
+        for flow in flows
     ]
-    return sorted(result, key=lambda flow: (-flow["runs"], flow["graph_name"]))
+
+
+def flow_stats(org_id: int, first: date, last: date, run_type: str = "all") -> list[dict]:
+    flows = flow_totals(org_id, first, last, run_type).order_by("-runs", "graph_name", "graph_id")
+    return flow_rows(list(flows[:FLOWS_PREVIEW]), org_id, first, last, run_type)
+
+
+def flow_summary(org_id: int, first: date, last: date, run_type: str = "all") -> dict:
+    totals = _rows(org_id, first, last, run_type).aggregate(
+        runs=Sum("session_count"),
+        seconds=Sum("duration_seconds_sum"),
+        flows=Count("graph_id", distinct=True),
+    )
+    runs = totals["runs"] or 0
+    return {
+        "flow_count": totals["flows"],
+        "avg_seconds": round(totals["seconds"] / runs, 1) if runs else 0,
+    }
 
 
 def trigger_stats(org_id: int, first: date, last: date, run_type: str = "all") -> list[dict]:

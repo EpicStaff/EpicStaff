@@ -25,8 +25,6 @@ export function toSessionsCsv({
         count: stats.periods.reduce((sum, period) => sum + period.by_status[key], 0),
     }));
     const total = statusTotals.reduce((sum, status) => sum + status.count, 0);
-    const runs = stats.flows.reduce((sum, flow) => sum + flow.runs, 0);
-    const seconds = stats.flows.reduce((sum, flow) => sum + flow.avg_seconds * flow.runs, 0);
 
     const summary: DashboardCsvSection = {
         title: 'Summary',
@@ -37,7 +35,7 @@ export function toSessionsCsv({
             ['Run type', runTypeLabel],
             ['Total sessions', total],
             ...statusTotals.map(({ label, count }) => [label, count]),
-            ['Avg duration (seconds)', runs ? Math.round((seconds / runs) * 10) / 10 : null],
+            ['Avg duration (seconds)', stats.flow_count ? stats.avg_seconds : null],
             ['Live now', live.now],
             ['Pending', live.pending],
             ['Waiting for user', live.waiting],

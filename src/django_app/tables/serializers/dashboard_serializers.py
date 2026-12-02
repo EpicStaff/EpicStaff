@@ -11,7 +11,7 @@ from tables.models import (
     DashboardTriggerType,
 )
 from tables.services.dashboard.schedule import next_build_at
-from tables.services.dashboard.stats import PERIOD_GROUPS, RUN_TYPE_FILTERS
+from tables.services.dashboard.stats import FLOW_ORDERINGS, PERIOD_GROUPS, RUN_TYPE_FILTERS
 
 ACTIVE_TRIGGERS_PREVIEW = 7
 ACTIVE_TRIGGER_ORDER = ("trigger_type", "graph_name", "node_name", "id")
@@ -134,9 +134,8 @@ class DashboardReportSerializer(serializers.ModelSerializer):
         return DashboardKnowledgeUsageSerializer(rows, many=True).data
 
 
-class DashboardStatsQuerySerializer(serializers.Serializer):
+class DashboardPeriodQuerySerializer(serializers.Serializer):
     to = serializers.DateField()
-    group = serializers.ChoiceField(choices=list(PERIOD_GROUPS))
     run_type = serializers.ChoiceField(choices=list(RUN_TYPE_FILTERS), default="all")
 
     def get_fields(self):
@@ -146,6 +145,17 @@ class DashboardStatsQuerySerializer(serializers.Serializer):
         if data["from"] > data["to"]:
             raise serializers.ValidationError({"from": "Must not be after 'to'."})
         return data
+
+
+class DashboardStatsQuerySerializer(DashboardPeriodQuerySerializer):
+    group = serializers.ChoiceField(choices=list(PERIOD_GROUPS))
+
+
+class DashboardFlowsQuerySerializer(DashboardPeriodQuerySerializer):
+    ordering = serializers.ChoiceField(
+        choices=[prefix + key for key in FLOW_ORDERINGS for prefix in ("", "-")], default="-runs"
+    )
+    graph_id = serializers.ListField(child=serializers.IntegerField(), required=False)
 
 
 class DashboardActiveTriggersQuerySerializer(serializers.Serializer):

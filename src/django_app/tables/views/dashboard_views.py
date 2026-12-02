@@ -11,17 +11,22 @@ from tables.serializers.dashboard_serializers import (
     ACTIVE_TRIGGER_ORDER,
     DashboardActiveTriggerSerializer,
     DashboardActiveTriggersQuerySerializer,
+    DashboardFlowsQuerySerializer,
     DashboardReportSerializer,
     DashboardStatsQuerySerializer,
 )
 from tables.services.dashboard.stats import (
+    flow_rows,
     flow_stats,
+    flow_summary,
+    flow_totals,
     period_stats,
     source_stats,
     trigger_stats,
 )
 from tables.swagger_schemas.dashboard_schemas import (
     DASHBOARD_ACTIVE_TRIGGERS_GET,
+    DASHBOARD_FLOWS_GET,
     DASHBOARD_REPORT_GET,
     DASHBOARD_STATS_GET,
 )
@@ -56,10 +61,38 @@ class DashboardStatsView(DashboardViewSet):
             {
                 "periods": period_stats(*scope, data["group"], run_type),
                 "flows": flow_stats(*scope, run_type),
+                **flow_summary(*scope, run_type),
                 "triggers": trigger_stats(*scope, run_type),
                 "sources": source_stats(*scope, run_type),
             }
         )
+
+
+class DashboardFlowsView(DashboardViewSet):
+    pagination_class = DefaultLimitOffsetPagination
+
+    @extend_schema(**DASHBOARD_FLOWS_GET)
+    def list(self, request):
+        query = DashboardFlowsQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        data = query.validated_data
+        scope = (self.get_active_org_id(), data["from"], data["to"], data["run_type"])
+        flows = flow_totals(*scope)
+        all_flows = list(flows.order_by("graph_name", "graph_id"))
+        if data.get("graph_id"):
+            flows = flows.filter(graph_id__in=data["graph_id"])
+        paginator = self.pagination_class()
+        page = paginator.paginate_queryset(
+            flows.order_by(data["ordering"], "graph_name", "graph_id"), request, self
+        )
+        response = paginator.get_paginated_response(flow_rows(page, *scope))
+        response.data["flows"] = [
+            {"graph_id": flow["graph_id"], "graph_name": flow["graph_name"]} for flow in all_flows
+        ]
+        response.data["max_avg_seconds"] = max(
+            (flow["avg_seconds"] for flow in all_flows), default=0
+        )
+        return response
 
 
 class DashboardActiveTriggersView(DashboardViewSet):

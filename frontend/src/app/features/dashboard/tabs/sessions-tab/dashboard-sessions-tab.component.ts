@@ -46,6 +46,7 @@ export class DashboardSessionsTabComponent {
     protected readonly reportResource = this.reportService.resource;
     protected readonly report = this.reportService.report;
     protected readonly filters = this.filtersService.filters;
+    protected readonly range = computed(() => toRange(this.filters()));
 
     protected readonly runTypes = DASHBOARD_RUN_TYPES;
     protected readonly runType = signal(DashboardRunType.All);
@@ -73,14 +74,12 @@ export class DashboardSessionsTabComponent {
 
     protected readonly kpis = computed(() => {
         if (!this.stats.hasValue()) return null;
-        const { periods, flows } = this.stats.value();
+        const { periods, flow_count, avg_seconds } = this.stats.value();
         const byStatus: DashboardStatusCounts = { end: 0, error: 0, stop: 0, expired: 0 };
         for (const period of periods) {
             for (const { key } of DASHBOARD_SESSION_STATUSES) byStatus[key] += period.by_status[key];
         }
         const total = Object.values(byStatus).reduce((sum, count) => sum + count, 0);
-        const runs = flows.reduce((sum, flow) => sum + flow.runs, 0);
-        const seconds = flows.reduce((sum, flow) => sum + flow.avg_seconds * flow.runs, 0);
         const share = (count: number) => (total ? ((count / total) * 100).toFixed(1) : '0');
         return {
             total,
@@ -88,8 +87,8 @@ export class DashboardSessionsTabComponent {
             completedShare: share(byStatus.end),
             errors: byStatus.error,
             errorShare: share(byStatus.error),
-            avgDuration: runs ? formatDuration(seconds / runs) : '—',
-            flowCount: flows.length,
+            avgDuration: flow_count ? formatDuration(avg_seconds) : '—',
+            flowCount: flow_count,
         };
     });
 
@@ -102,7 +101,7 @@ export class DashboardSessionsTabComponent {
         if (!report || !this.stats.hasValue()) return [];
         return toSessionsCsv({
             stats: this.stats.value(),
-            range: toRange(this.filters()),
+            range: this.range(),
             runTypeLabel: this.runTypeLabel(),
             live: this.live(),
             reportBuiltAt: report.built_at,

@@ -213,3 +213,68 @@ def test_empty_range_returns_zero_periods_and_empty_lists(client_as, admin_acme,
     assert data["flows"] == []
     assert data["triggers"] == []
     assert data["sources"] == []
+
+
+FLOWS_URL = reverse("dashboard-flows")
+
+
+def _get_flows(client, org, **params):
+    return client.get(FLOWS_URL, {**NOVEMBER, **params}, HTTP_X_ORGANIZATION_ID=str(org.id))
+
+
+def _flows(org, count):
+    for graph_id in range(1, count + 1):
+        _stat(
+            org,
+            date(2026, 11, 3),
+            "end",
+            graph_id,
+            graph_id=graph_id,
+            graph_name=f"Flow {graph_id:02}",
+            duration_seconds_sum=graph_id * graph_id * 10,
+        )
+
+
+def test_stats_keep_top_flows_and_summarize_all(client_as, admin_acme, acme):
+    _flows(acme, 10)
+
+    data = _get(client_as(admin_acme), acme, **NOVEMBER).data
+
+    assert [flow["graph_id"] for flow in data["flows"]] == [10, 9, 8, 7, 6, 5, 4, 3]
+    assert data["flow_count"] == 10
+    assert data["avg_seconds"] == 70.0
+
+
+def test_flows_page_sorted_by_ordering(client_as, admin_acme, acme):
+    _flows(acme, 5)
+    _stat(acme, date(2026, 11, 4), "error", 5, graph_id=1, graph_name="Flow 01")
+
+    response = _get_flows(client_as(admin_acme), acme, ordering="success_rate", limit=2)
+
+    assert response.status_code == status.HTTP_200_OK
+    assert response.data["count"] == 5
+    assert [flow["graph_id"] for flow in response.data["results"]] == [1, 2]
+    assert response.data["results"][0]["success_rate"] == 16.7
+    assert response.data["next"]
+
+
+def test_flows_filter_keeps_full_flow_list_and_scale(client_as, admin_acme, acme):
+    _flows(acme, 3)
+
+    data = _get_flows(client_as(admin_acme), acme, graph_id=[1], ordering="-avg_seconds").data
+
+    assert [flow["graph_id"] for flow in data["results"]] == [1]
+    assert [flow["graph_name"] for flow in data["flows"]] == ["Flow 01", "Flow 02", "Flow 03"]
+    assert data["max_avg_seconds"] == 30.0
+
+
+def test_flows_unknown_ordering_is_rejected(client_as, admin_acme, acme):
+    response = _get_flows(client_as(admin_acme), acme, ordering="graph_name")
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+
+def test_flows_member_without_dashboard_read_is_refused(client_as, member_only, acme):
+    response = _get_flows(client_as(member_only), acme)
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN

@@ -1,3 +1,6 @@
+import { DashboardRange } from '../utils/dashboard-range.util';
+import { DashboardRunType } from './dashboard-filters.model';
+
 export interface DashboardStatusCounts {
     end: number;
     error: number;
@@ -46,6 +49,24 @@ export interface DashboardSourceStats {
 export interface DashboardStats {
     periods: DashboardStatsPeriod[];
     flows: DashboardFlowStats[];
+    flow_count: number;
+    avg_seconds: number;
     triggers: DashboardTriggerStats[];
     sources: DashboardSourceStats[];
+}
+
+export interface DashboardFlowsQuery {
+    range: DashboardRange;
+    runType: DashboardRunType;
+    ordering: string;
+    graphIds: number[];
+    limit: number;
+    offset: number;
+}
+
+export interface DashboardFlowsPage {
+    count: number;
+    results: DashboardFlowStats[];
+    flows: { graph_id: number; graph_name: string }[];
+    max_avg_seconds: number;
 }

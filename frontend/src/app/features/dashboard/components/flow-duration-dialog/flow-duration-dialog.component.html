@@ -1,42 +1,60 @@
 <app-dashboard-dialog
     title="Duration per flow"
     description="Runs, success rate and average duration of each flow in the selected period."
-    [count]="rows().length"
+    [count]="count()"
 >
-    <app-table
-        layoutKey="dashboard-flow-duration"
-        compact
-        [columns]="columns()"
-        [data]="rows()"
-        (headerIconClick)="onSort($event)"
-    >
-        <ng-template
-            appTableCell="graph_name"
-            let-row
+    @if (resource.error()) {
+        <app-fetch-error-state
+            title="Could not load flows"
+            (retry)="resource.reload()"
+        />
+    } @else {
+        <app-table
+            layoutKey="dashboard-flow-duration"
+            compact
+            [columns]="columns()"
+            [data]="rows()"
+            (headerIconClick)="onSort($event)"
+            (filterChange)="onFilterChange($event)"
         >
-            {{ row['graph_name'] }}
-        </ng-template>
-        <ng-template
-            appTableCell="runs"
-            let-row
-        >
-            {{ row['runs'] }}
-        </ng-template>
-        <ng-template
-            appTableCell="success_rate"
-            let-row
-        >
-            {{ row['success_rate'] }}%
-        </ng-template>
-        <ng-template
-            appTableCell="avg_seconds"
-            let-row
-        >
-            <app-flow-duration-bar
-                class="flow-duration-dialog__bar"
-                [avgSeconds]="row['avg_seconds']"
-                [scale]="scale"
-            />
-        </ng-template>
-    </app-table>
+            <ng-template
+                appTableCell="graph_name"
+                let-row
+            >
+                {{ row['graph_name'] }}
+            </ng-template>
+            <ng-template
+                appTableCell="runs"
+                let-row
+            >
+                {{ row['runs'] }}
+            </ng-template>
+            <ng-template
+                appTableCell="success_rate"
+                let-row
+            >
+                {{ row['success_rate'] }}%
+            </ng-template>
+            <ng-template
+                appTableCell="avg_seconds"
+                let-row
+            >
+                <app-flow-duration-bar
+                    class="flow-duration-dialog__bar"
+                    [avgSeconds]="row['avg_seconds']"
+                    [scale]="scale()"
+                />
+            </ng-template>
+        </app-table>
+        @if ((count() ?? 0) > pageSize) {
+            <div class="flow-duration-dialog__pagination">
+                <app-pagination-controls
+                    [pageSize]="pageSize"
+                    [totalCount]="count() ?? 0"
+                    [currentPage]="page()"
+                    (pageChange)="page.set($event)"
+                />
+            </div>
+        }
+    }
 </app-dashboard-dialog>

@@ -3,6 +3,7 @@ from drf_spectacular.utils import OpenApiExample, OpenApiResponse
 
 from tables.serializers.dashboard_serializers import (
     DashboardActiveTriggersQuerySerializer,
+    DashboardFlowsQuerySerializer,
     DashboardReportSerializer,
     DashboardStatsQuerySerializer,
 )
@@ -37,15 +38,34 @@ DASHBOARD_REPORT_GET = {
     },
 }
 
+FLOW_EXAMPLE = {
+    "graph_id": 48,
+    "graph_name": "Customer support triage",
+    "runs": 15,
+    "success_rate": 80.0,
+    "avg_seconds": 98.5,
+    "p95_seconds": 900,
+    "tokens": {
+        "prompt": 5300,
+        "completion": 1200,
+        "cached": 800,
+        "total": 6500,
+        "cost_usd": "0.012300",
+        "unknown_cost_count": 1,
+    },
+}
+
 DASHBOARD_STATS_GET = {
     "summary": "Get dashboard statistics for a period",
     "description": (
         "Finished sessions of the active organization from 'from' to 'to' (UTC). "
         "'run_type' keeps all sessions, only live ones, or only test runs started from a "
         "trigger node. 'periods': sessions by status and tokens for each day, month or year; "
-        "periods without sessions have zeros. 'flows': runs, success rate (% ended), average "
-        "and p95 duration in seconds, and tokens per flow; p95 is the upper bound of the "
-        "duration group it falls in. 'triggers': sessions per trigger type. 'sources': "
+        "periods without sessions have zeros. 'flows': the 8 flows with the most runs, with "
+        "runs, success rate (% ended), average and p95 duration in seconds, and tokens; p95 "
+        "is the upper bound of the duration group it falls in. All flows come page by page "
+        "from /dashboard/flows/. 'flow_count' and 'avg_seconds': number of flows with "
+        "sessions and average duration of all sessions. 'triggers': sessions per trigger type. 'sources': "
         "sessions and tokens per starter (user, API key, plugin, or trigger type). "
         "'unknown_cost_count' counts sessions with tokens but no known price."
     ),
@@ -71,24 +91,9 @@ DASHBOARD_STATS_GET = {
                                 },
                             }
                         ],
-                        "flows": [
-                            {
-                                "graph_id": 48,
-                                "graph_name": "Customer support triage",
-                                "runs": 15,
-                                "success_rate": 80.0,
-                                "avg_seconds": 98.5,
-                                "p95_seconds": 900,
-                                "tokens": {
-                                    "prompt": 5300,
-                                    "completion": 1200,
-                                    "cached": 800,
-                                    "total": 6500,
-                                    "cost_usd": "0.012300",
-                                    "unknown_cost_count": 1,
-                                },
-                            }
-                        ],
+                        "flows": [FLOW_EXAMPLE],
+                        "flow_count": 1,
+                        "avg_seconds": 98.5,
                         "triggers": [{"trigger_type": "webhook", "sessions": 15}],
                         "sources": [
                             {
@@ -151,6 +156,42 @@ DASHBOARD_ACTIVE_TRIGGERS_GET = {
                             }
                         ],
                         "flows": [{"graph_id": 48, "graph_name": "Weekly report digest"}],
+                    },
+                    response_only=True,
+                ),
+            ],
+        ),
+        401: UNAUTHORIZED_401_RESPONSE,
+        403: OpenApiResponse(
+            response=OpenApiTypes.OBJECT,
+            description="The caller has no View Dashboard permission in the active organization.",
+        ),
+    },
+}
+
+DASHBOARD_FLOWS_GET = {
+    "summary": "List flow statistics of the dashboard page by page",
+    "description": (
+        "Runs, success rate, average and p95 duration, and tokens of each flow with finished "
+        "sessions from 'from' to 'to' (UTC). 'ordering' sorts by runs, success_rate or "
+        "avg_seconds; a leading '-' sorts from high to low. Repeat 'graph_id' to show several "
+        "flows. 'flows' lists every flow of the period for a flow filter, and "
+        "'max_avg_seconds' is the longest average duration among them."
+    ),
+    "parameters": [DashboardFlowsQuerySerializer],
+    "responses": {
+        200: OpenApiResponse(
+            response=OpenApiTypes.OBJECT,
+            examples=[
+                OpenApiExample(
+                    "First page",
+                    value={
+                        "count": 1,
+                        "next": None,
+                        "previous": None,
+                        "results": [FLOW_EXAMPLE],
+                        "flows": [{"graph_id": 48, "graph_name": "Customer support triage"}],
+                        "max_avg_seconds": 98.5,
                     },
                     response_only=True,
                 ),

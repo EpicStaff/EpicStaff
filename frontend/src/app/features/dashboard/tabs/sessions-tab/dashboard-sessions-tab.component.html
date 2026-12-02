@@ -77,7 +77,12 @@
         </div>
     </app-sessions-by-status-card>
     <div class="sessions-tab__row">
-        <app-flow-duration-card [flows]="stats.value().flows" />
+        <app-flow-duration-card
+            [flows]="stats.value().flows"
+            [count]="stats.value().flow_count"
+            [range]="range()"
+            [runType]="runType()"
+        />
         <app-trigger-sessions-card [triggers]="stats.value().triggers" />
     </div>
 } @else {
