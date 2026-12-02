@@ -16,7 +16,6 @@ from time import monotonic
 from urllib.parse import quote
 
 import httpx
-from foundation.schemas import ErrorResponseSchema, ErrorType
 from foundation.transport.http import (
     AsyncClient,
     ClientBadGatewayError,
@@ -28,11 +27,9 @@ from foundation.transport.http import (
     ClientTimeoutError,
     ClientUnavailableError,
 )
-from loguru import logger
-from pydantic import ValidationError
 from src.shared.models.sandbox_execution import ExecutionRequest
+from src.shared.sandbox_answers import refusal_error
 from src.shared.sandbox_errors import (
-    SANDBOX_SERVER_ERROR_MESSAGE,
     SandboxError,
     SandboxExecutionLostError,
     SandboxOverloadedError,
@@ -126,7 +123,7 @@ class SandboxClient(AsyncClient):
                 # filled up; re-posting would then wait on a 503 for nothing.
                 if earlier_attempt_unanswered and await self._is_known(request.execution_id):
                     return
-                failure: SandboxError = SandboxOverloadedError(self.queue_timeout)
+                failure: SandboxError = SandboxOverloadedError()
                 requested_wait = _retry_after_seconds(error.response)
             except _UNANSWERED_ERRORS:
                 earlier_attempt_unanswered = True
@@ -134,7 +131,7 @@ class SandboxClient(AsyncClient):
                 requested_wait = 0.0
             except ClientHTTPStatusError as error:
                 # `from None`: the httpx error holds the request, and with it the secrets.
-                raise _refusal(error.response) from None
+                raise refusal_error(error.response) from None
 
             remaining = deadline - monotonic()
             if remaining <= 0:
@@ -193,7 +190,7 @@ class SandboxClient(AsyncClient):
         except TimeoutError:
             # The result itself may raise TimeoutError; only an expired backstop is ours.
             if timeout.expired():
-                raise SandboxResultTimeoutError(backstop) from None
+                raise SandboxResultTimeoutError() from None
             raise
         finally:
             result_task.cancel()
@@ -228,32 +225,6 @@ class SandboxClient(AsyncClient):
         except (SandboxExecutionLostError, ClientError):
             return False
         return True
-
-
-def _refusal(response: httpx.Response) -> SandboxError:
-    """Return the error for a refused submission, showing its `detail` only when it is the caller's.
-
-    A 5xx `detail` can be the raw text of an unhandled exception (foundation's fallback
-    handler), and a proxy answers with its own HTML page, so only a 4xx carrying a
-    `client_error` envelope is trusted to hold a fact meant for the user. Any other body
-    is logged, never shown.
-    """
-    if response.status_code < 500:
-        try:
-            envelope = ErrorResponseSchema.model_validate_json(response.content)
-        except ValidationError:
-            envelope = None
-        if envelope is not None and envelope.type is ErrorType.CLIENT_ERROR and envelope.errors:
-            refusal = envelope.errors[0]
-            return SandboxError(refusal.detail, code=refusal.code)
-    logger.warning(
-        "Sandbox answered {} {} with {}: {}",
-        response.request.method,
-        response.request.url.path,
-        response.status_code,
-        response.text,
-    )
-    return SandboxError(SANDBOX_SERVER_ERROR_MESSAGE)
 
 
 def _retry_after_seconds(response: httpx.Response) -> float:

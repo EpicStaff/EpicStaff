@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import json
 from typing import NamedTuple
 
 import pytest
@@ -10,6 +11,7 @@ from domain.models.chat_mode import ChatMode
 from domain.ports.i_summarization_client import ISummarizationClient
 from domain.ports.i_transcription_client_factory import ITranscriptionClientFactory
 from application.agent_chat_end_client import AgentChatEndClient
+from application.client_error import ClientErrorCode
 from application.conversation_service import ConversationService
 from application.tool_manager_service import ToolManagerService
 from infrastructure.providers.factory import RealtimeAgentClientFactory
@@ -47,6 +49,11 @@ def _make_chat_data(
         tools=[],
         llm=None,
     )
+
+
+def _render_error_code(code: ClientErrorCode) -> dict:
+    """Stand in for the API renderer: the wording is the API layer's, not the service's."""
+    return {"type": "error", "code": code}
 
 
 @pytest.fixture
@@ -91,6 +98,7 @@ def make_service(mock_tool_manager, end_client):
             summ_client=MagicMock(spec=ISummarizationClient),
             transcription_client_factory=MagicMock(spec=ITranscriptionClientFactory),
             chat_end_client=end_client,
+            render_client_error=_render_error_code,
         )
 
     return _make
@@ -174,9 +182,35 @@ async def test_process_message_failure_sends_fixed_error_without_exception_text(
 
     error_payloads = _error_payloads(service)
     assert len(error_payloads) == 1
-    assert error_payloads[0]["message"] == "The message couldn't be processed."
+    assert error_payloads[0]["code"] == ClientErrorCode.MESSAGE_PROCESSING_FAILED
     for call in service.client_websocket.send_json.await_args_list:
         assert SECRET_SENTINEL not in str(call.args[0])
+
+
+@pytest.mark.asyncio
+async def test_invalid_json_from_the_client_sends_the_invalid_json_error_and_keeps_the_session(
+    service,
+):
+    provider_response = {"type": "response.created"}
+    _prepare_session(
+        service,
+        _provider_client(process_message=AsyncMock(return_value=provider_response)),
+        AsyncMock(
+            side_effect=[
+                json.JSONDecodeError("Expecting value", "not json", 0),
+                {"type": "conversation.item.create"},
+                WebSocketDisconnect(),
+            ]
+        ),
+    )
+
+    await service.execute()
+
+    sent_payloads = [call.args[0] for call in service.client_websocket.send_json.await_args_list]
+    assert sent_payloads == [
+        {"type": "error", "code": ClientErrorCode.INVALID_JSON},
+        provider_response,
+    ]
 
 
 @pytest.mark.asyncio
@@ -511,6 +545,7 @@ async def test_a_failing_end_report_does_not_break_the_session_teardown(
         summ_client=MagicMock(spec=ISummarizationClient),
         transcription_client_factory=MagicMock(spec=ITranscriptionClientFactory),
         chat_end_client=AgentChatEndClient("http://django_app:8000/api", "test-key"),
+        render_client_error=_render_error_code,
     )
     provider_client = _provider_client()
     _prepare_session(service, provider_client, AsyncMock(side_effect=WebSocketDisconnect()))

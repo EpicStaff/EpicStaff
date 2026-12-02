@@ -1,8 +1,8 @@
 import asyncio
 import json
 import time
+from collections.abc import Callable
 
-from domain.error_messages import MESSAGE_PROCESSING_FAILED
 from domain.models.chat_mode import ChatMode
 from domain.ports.i_chat_mode_controller import IChatModeController
 from domain.ports.i_realtime_agent_client import IRealtimeAgentClient
@@ -19,6 +19,7 @@ from utils.shorten import shorten_dict
 from utils.tokenizer import Tokenizer
 
 from application.agent_chat_end_client import AgentChatEndClient
+from application.client_error import ClientErrorCode
 from application.tool_manager_service import ToolManagerService
 
 
@@ -41,6 +42,7 @@ class ConversationService(IChatModeController):
         summ_client: ISummarizationClient,
         transcription_client_factory: ITranscriptionClientFactory,
         chat_end_client: AgentChatEndClient,
+        render_client_error: Callable[[ClientErrorCode], dict[str, str]],
     ):
         self.client_websocket = client_websocket
         self.realtime_agent_chat_data = realtime_agent_chat_data
@@ -51,6 +53,7 @@ class ConversationService(IChatModeController):
         self.summ_client = summ_client
         self.transcription_client_factory = transcription_client_factory
         self._chat_end_client = chat_end_client
+        self._render_client_error = render_client_error
         self._end_reason = "completed"
         # Each word is a separate trigger: a transcript matches when it contains ANY of
         # them (OR), not the whole wake phrase in order.
@@ -205,7 +208,7 @@ class ConversationService(IChatModeController):
                 except json.JSONDecodeError:
                     logger.error("Invalid JSON format")
                     await self.client_websocket.send_json(
-                        {"type": "error", "message": "Invalid JSON format"}
+                        self._render_client_error(ClientErrorCode.INVALID_JSON)
                     )
 
                 except WebSocketDisconnect:
@@ -222,7 +225,7 @@ class ConversationService(IChatModeController):
                         e,
                     )
                     await self.client_websocket.send_json(
-                        {"type": "error", "message": MESSAGE_PROCESSING_FAILED}
+                        self._render_client_error(ClientErrorCode.MESSAGE_PROCESSING_FAILED)
                     )
 
         except WebSocketDisconnect:

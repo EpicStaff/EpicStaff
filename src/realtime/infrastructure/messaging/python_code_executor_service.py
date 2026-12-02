@@ -5,7 +5,6 @@ from typing import Any
 from core import config
 from domain.ports.i_python_code_executor_service import IPythonCodeExecutorService
 from domain.ports.i_redis_messaging_service import IRedisMessagingService
-from foundation.schemas import ErrorDetailSchema
 from foundation.transport.http import ClientError
 from loguru import logger
 from pydantic import ValidationError
@@ -129,7 +128,7 @@ def _failed_result(execution_id: str, *, code: str, detail: str) -> dict:
         stderr="",
         stdout="",
         returncode=1,
-        error=ErrorDetailSchema(code=code, detail=detail).model_dump(include={"code", "detail"}),
+        error={"code": code, "detail": detail},
     ).model_dump()
 
 

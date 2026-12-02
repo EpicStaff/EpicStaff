@@ -7,7 +7,6 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from application.tool_manager_service import ToolManagerService
-from domain.error_messages import TOOL_CALL_FAILED
 from domain.models.realtime_tool import RealtimeTool
 from google import genai
 from google.genai import types
@@ -15,7 +14,10 @@ from loguru import logger
 from src.shared.untrusted_content import wrap_untrusted_tool_result
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
-from infrastructure.providers.base_realtime_agent_client import BaseRealtimeAgentClient
+from infrastructure.providers.base_realtime_agent_client import (
+    TOOL_CALL_FAILED_RESULT,
+    BaseRealtimeAgentClient,
+)
 from infrastructure.providers.gemini.event_handlers.gemini_client_event_handler import (
     GeminiClientEventHandler,
 )
@@ -537,7 +539,7 @@ class GeminiRealtimeAgentClient(BaseRealtimeAgentClient):
                 call_id,
                 e,
             )
-            result_str = TOOL_CALL_FAILED
+            result_str = TOOL_CALL_FAILED_RESULT
 
         if self._session is None:
             logger.warning(

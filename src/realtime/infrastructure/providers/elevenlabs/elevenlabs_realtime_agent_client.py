@@ -7,13 +7,15 @@ from typing import Any
 
 import websockets
 from application.tool_manager_service import ToolManagerService
-from domain.error_messages import TOOL_CALL_FAILED
 from domain.models.realtime_tool import RealtimeTool
 from loguru import logger
 from src.shared.untrusted_content import wrap_untrusted_tool_result
 from starlette.websockets import WebSocketDisconnect
 
-from infrastructure.providers.base_realtime_agent_client import BaseRealtimeAgentClient
+from infrastructure.providers.base_realtime_agent_client import (
+    TOOL_CALL_FAILED_RESULT,
+    BaseRealtimeAgentClient,
+)
 from infrastructure.providers.elevenlabs.elevenlabs_agent_provisioner import (
     ElevenLabsAgentProvisioner,
     remote_agent_name,
@@ -306,7 +308,7 @@ class ElevenLabsRealtimeAgentClient(BaseRealtimeAgentClient):
                 call_id,
                 e,
             )
-            tool_result = TOOL_CALL_FAILED
+            tool_result = TOOL_CALL_FAILED_RESULT
         await self.send_function_result(call_id, tool_result)
 
     async def request_response(self, data: dict | None = None) -> None:

@@ -1,7 +1,6 @@
 from collections.abc import Callable
 from typing import Any, ClassVar
 
-from domain.error_messages import KNOWLEDGE_SEARCH_FAILED
 from domain.models.realtime_tool import RealtimeTool, ToolParameters
 from loguru import logger
 from src.shared.knowledge.client import KnowledgeClient
@@ -15,6 +14,9 @@ from src.shared.models import (
 from .base_tool_executor import BaseToolExecutor
 
 DEFAULT_KNOWLEDGE_SEARCH_TIMEOUT = 30.0
+# Sent to the voice model as the tool result when the search fails. The error text
+# may carry credentials or internal details, so it is only logged.
+KNOWLEDGE_SEARCH_FAILED_RESULT = "The knowledge search failed."
 
 
 class KnowledgeSearchToolExecutor(BaseToolExecutor):
@@ -82,7 +84,7 @@ class KnowledgeSearchToolExecutor(BaseToolExecutor):
                 type(error).__name__,
                 error,
             )
-            return KNOWLEDGE_SEARCH_FAILED
+            return KNOWLEDGE_SEARCH_FAILED_RESULT
 
         if isinstance(result, str):
             knowledges = result
