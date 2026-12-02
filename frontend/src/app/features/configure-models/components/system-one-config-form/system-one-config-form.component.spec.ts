@@ -152,8 +152,8 @@ describe('SystemOneConfigFormComponent', () => {
         expect(text.indexOf('TYPESAFE')).toBeLessThan(text.indexOf('jev-1.14.0'));
         expect(text.indexOf('jev-1.13.0')).toBeLessThan(text.indexOf('OPENAI'));
         expect(text.indexOf('OPENAI')).toBeLessThan(text.indexOf('gpt-6-luna'));
-        expect(text.indexOf('gpt-6-luna')).toBeLessThan(text.indexOf('EXISTING LLM CONFIGS'));
-        expect(text.indexOf('EXISTING LLM CONFIGS')).toBeLessThan(text.indexOf('gpt-judge'));
+        expect(text.indexOf('gpt-6-luna')).toBeLessThan(text.indexOf('EXISTING LLM CONFIGURATIONS'));
+        expect(text.indexOf('EXISTING LLM CONFIGURATIONS')).toBeLessThan(text.indexOf('gpt-judge'));
     });
 
     it('shows the API key select, and no provider note, after picking a Jev version', () => {
