@@ -10,8 +10,14 @@ from tables.models import (
     DashboardReport,
     DashboardTriggerType,
 )
+from tables.models.session_models import SessionPrincipal
 from tables.services.dashboard.schedule import next_build_at
-from tables.services.dashboard.stats import FLOW_ORDERINGS, PERIOD_GROUPS, RUN_TYPE_FILTERS
+from tables.services.dashboard.stats import (
+    FLOW_ORDERINGS,
+    PERIOD_GROUPS,
+    RUN_TYPE_FILTERS,
+    SOURCE_ORDERINGS,
+)
 
 ACTIVE_TRIGGERS_PREVIEW = 7
 ACTIVE_TRIGGER_ORDER = ("trigger_type", "graph_name", "node_name", "id")
@@ -156,6 +162,15 @@ class DashboardFlowsQuerySerializer(DashboardPeriodQuerySerializer):
         choices=[prefix + key for key in FLOW_ORDERINGS for prefix in ("", "-")], default="-runs"
     )
     graph_id = serializers.ListField(child=serializers.IntegerField(), required=False)
+
+
+class DashboardSourcesQuerySerializer(DashboardPeriodQuerySerializer):
+    ordering = serializers.ChoiceField(
+        choices=[prefix + key for key in SOURCE_ORDERINGS for prefix in ("", "-")], default="-total"
+    )
+    source_kind = serializers.ListField(
+        child=serializers.ChoiceField(choices=SessionPrincipal.ActionKind.choices), required=False
+    )
 
 
 class DashboardActiveTriggersQuerySerializer(serializers.Serializer):

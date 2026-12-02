@@ -13,6 +13,7 @@ from tables.serializers.dashboard_serializers import (
     DashboardActiveTriggersQuerySerializer,
     DashboardFlowsQuerySerializer,
     DashboardReportSerializer,
+    DashboardSourcesQuerySerializer,
     DashboardStatsQuerySerializer,
 )
 from tables.services.dashboard.stats import (
@@ -21,13 +22,15 @@ from tables.services.dashboard.stats import (
     flow_summary,
     flow_totals,
     period_stats,
-    source_stats,
+    source_rows,
+    source_totals,
     trigger_stats,
 )
 from tables.swagger_schemas.dashboard_schemas import (
     DASHBOARD_ACTIVE_TRIGGERS_GET,
     DASHBOARD_FLOWS_GET,
     DASHBOARD_REPORT_GET,
+    DASHBOARD_SOURCES_GET,
     DASHBOARD_STATS_GET,
 )
 from utils.pagination import DefaultLimitOffsetPagination
@@ -63,7 +66,6 @@ class DashboardStatsView(DashboardViewSet):
                 "flows": flow_stats(*scope, run_type),
                 **flow_summary(*scope, run_type),
                 "triggers": trigger_stats(*scope, run_type),
-                "sources": source_stats(*scope, run_type),
             }
         )
 
@@ -93,6 +95,26 @@ class DashboardFlowsView(DashboardViewSet):
             (flow["avg_seconds"] for flow in all_flows), default=0
         )
         return response
+
+
+class DashboardSourcesView(DashboardViewSet):
+    pagination_class = DefaultLimitOffsetPagination
+
+    @extend_schema(**DASHBOARD_SOURCES_GET)
+    def list(self, request):
+        query = DashboardSourcesQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        data = query.validated_data
+        sources = source_totals(
+            self.get_active_org_id(), data["from"], data["to"], data["run_type"]
+        )
+        if data.get("source_kind"):
+            sources = sources.filter(source_kind__in=data["source_kind"])
+        paginator = self.pagination_class()
+        page = paginator.paginate_queryset(
+            sources.order_by(data["ordering"], "-sessions", "source_kind", "ref"), request, self
+        )
+        return paginator.get_paginated_response(source_rows(page))
 
 
 class DashboardActiveTriggersView(DashboardViewSet):

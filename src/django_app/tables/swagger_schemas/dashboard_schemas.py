@@ -5,6 +5,7 @@ from tables.serializers.dashboard_serializers import (
     DashboardActiveTriggersQuerySerializer,
     DashboardFlowsQuerySerializer,
     DashboardReportSerializer,
+    DashboardSourcesQuerySerializer,
     DashboardStatsQuerySerializer,
 )
 from tables.swagger_schemas.common_schemas import UNAUTHORIZED_401_RESPONSE
@@ -65,8 +66,8 @@ DASHBOARD_STATS_GET = {
         "runs, success rate (% ended), average and p95 duration in seconds, and tokens; p95 "
         "is the upper bound of the duration group it falls in. All flows come page by page "
         "from /dashboard/flows/. 'flow_count' and 'avg_seconds': number of flows with "
-        "sessions and average duration of all sessions. 'triggers': sessions per trigger type. 'sources': "
-        "sessions and tokens per starter (user, API key, plugin, or trigger type). "
+        "sessions and average duration of all sessions. 'triggers': sessions per trigger type. "
+        "Token usage by starter comes page by page from /dashboard/sources/. "
         "'unknown_cost_count' counts sessions with tokens but no known price."
     ),
     "parameters": [DashboardStatsQuerySerializer],
@@ -95,22 +96,6 @@ DASHBOARD_STATS_GET = {
                         "flow_count": 1,
                         "avg_seconds": 98.5,
                         "triggers": [{"trigger_type": "webhook", "sessions": 15}],
-                        "sources": [
-                            {
-                                "source_kind": "trigger",
-                                "source_ref": "webhook",
-                                "source_name": "webhook",
-                                "sessions": 15,
-                                "tokens": {
-                                    "prompt": 5300,
-                                    "completion": 1200,
-                                    "cached": 800,
-                                    "total": 6500,
-                                    "cost_usd": "0.012300",
-                                    "unknown_cost_count": 1,
-                                },
-                            }
-                        ],
                     },
                     response_only=True,
                 ),
@@ -173,8 +158,8 @@ DASHBOARD_FLOWS_GET = {
     "summary": "List flow statistics of the dashboard page by page",
     "description": (
         "Runs, success rate, average and p95 duration, and tokens of each flow with finished "
-        "sessions from 'from' to 'to' (UTC). 'ordering' sorts by runs, success_rate or "
-        "avg_seconds; a leading '-' sorts from high to low. Repeat 'graph_id' to show several "
+        "sessions from 'from' to 'to' (UTC). 'ordering' sorts by runs, success_rate, "
+        "avg_seconds, total or cost_usd; a leading '-' sorts from high to low. Repeat 'graph_id' to show several "
         "flows. 'flows' lists every flow of the period for a flow filter, and "
         "'max_avg_seconds' is the longest average duration among them."
     ),
@@ -202,5 +187,43 @@ DASHBOARD_FLOWS_GET = {
             response=OpenApiTypes.OBJECT,
             description="The caller has no View Dashboard permission in the active organization.",
         ),
+    },
+}
+
+DASHBOARD_SOURCES_GET = {
+    "summary": "List token usage by starter page by page",
+    "description": (
+        "Sessions and tokens of each starter (user, API key, plugin, or trigger type) from "
+        "'from' to 'to' (UTC). Sessions started by a trigger are grouped by trigger type. "
+        "'ordering' sorts by sessions, total or cost_usd; a leading '-' sorts from high to "
+        "low. Repeat 'source_kind' to show several kinds."
+    ),
+    "parameters": [DashboardSourcesQuerySerializer],
+    "responses": {
+        200: OpenApiResponse(
+            response=OpenApiTypes.OBJECT,
+            examples=[
+                OpenApiExample(
+                    "First page",
+                    value={
+                        "count": 1,
+                        "next": None,
+                        "previous": None,
+                        "results": [
+                            {
+                                "source_kind": "trigger",
+                                "source_ref": "webhook",
+                                "source_name": "webhook",
+                                "sessions": 15,
+                                "tokens": FLOW_EXAMPLE["tokens"],
+                            }
+                        ],
+                    },
+                    response_only=True,
+                ),
+            ],
+        ),
+        401: UNAUTHORIZED_401_RESPONSE,
+        403: DASHBOARD_REPORT_GET["responses"][403],
     },
 }

@@ -16,6 +16,12 @@ def _get(client, org, **params):
     return client.get(URL, params, HTTP_X_ORGANIZATION_ID=str(org.id))
 
 
+def _get_sources(client, org, **params):
+    return client.get(
+        reverse("dashboard-sources"), {**NOVEMBER, **params}, HTTP_X_ORGANIZATION_ID=str(org.id)
+    )
+
+
 def _stat(org, day, status, sessions, source_ref="1", **fields):
     DashboardSessionDailyStat.objects.create(
         **{
@@ -99,7 +105,8 @@ def test_run_type_filters_every_block(client_as, admin_acme, acme, run_type, exp
     assert data["periods"][0]["by_status"]["end"] == expected
     assert data["flows"][0]["runs"] == expected
     assert data["triggers"] == [{"trigger_type": "manual", "sessions": expected}]
-    assert sum(source["sessions"] for source in data["sources"]) == expected
+    sources = _get_sources(client_as(admin_acme), acme, run_type=run_type).data["results"]
+    assert sum(source["sessions"] for source in sources) == expected
 
 
 def test_flows_report_runs_success_average_p95_and_tokens(client_as, admin_acme, acme):
@@ -182,7 +189,7 @@ def test_sources_merge_one_starter_and_group_triggers_by_type(client_as, admin_a
         cost_usd=Decimal("0.25"),
     )
 
-    sources = _get(client_as(admin_acme), acme, **NOVEMBER).data["sources"]
+    sources = _get_sources(client_as(admin_acme), acme).data["results"]
 
     assert [(s["source_kind"], s["source_ref"], s["source_name"]) for s in sources] == [
         ("trigger", "webhook", "webhook"),
@@ -203,7 +210,8 @@ def test_unknown_cost_is_counted_in_periods_flows_and_sources(client_as, admin_a
 
     assert data["periods"][0]["tokens"]["unknown_cost_count"] == 3
     assert data["flows"][0]["tokens"]["unknown_cost_count"] == 3
-    assert data["sources"][0]["tokens"]["unknown_cost_count"] == 3
+    sources = _get_sources(client_as(admin_acme), acme).data["results"]
+    assert sources[0]["tokens"]["unknown_cost_count"] == 3
 
 
 def test_empty_range_returns_zero_periods_and_empty_lists(client_as, admin_acme, acme):
@@ -212,7 +220,6 @@ def test_empty_range_returns_zero_periods_and_empty_lists(client_as, admin_acme,
     assert data["periods"][0]["tokens"]["unknown_cost_count"] == 0
     assert data["flows"] == []
     assert data["triggers"] == []
-    assert data["sources"] == []
 
 
 FLOWS_URL = reverse("dashboard-flows")
@@ -278,3 +285,26 @@ def test_flows_member_without_dashboard_read_is_refused(client_as, member_only, 
     response = _get_flows(client_as(member_only), acme)
 
     assert response.status_code == status.HTTP_403_FORBIDDEN
+
+
+def test_sources_sorted_by_cost_and_filtered_by_kind(client_as, admin_acme, acme):
+    _stat(acme, date(2026, 11, 3), "end", 1, source_ref="1", cost_usd=Decimal("0.5"))
+    _stat(acme, date(2026, 11, 3), "end", 1, source_ref="2", cost_usd=Decimal("2"))
+    _stat(acme, date(2026, 11, 3), "end", 1, source_kind="plugin", source_ref="bot")
+    client = client_as(admin_acme)
+
+    by_cost = _get_sources(client, acme, ordering="-cost_usd", limit=2).data
+    users = _get_sources(client, acme, source_kind="user").data
+
+    assert by_cost["count"] == 3
+    assert [source["source_ref"] for source in by_cost["results"]] == ["2", "1"]
+    assert {source["source_ref"] for source in users["results"]} == {"1", "2"}
+
+
+def test_flows_sorted_by_tokens(client_as, admin_acme, acme):
+    _stat(acme, date(2026, 11, 3), "end", 5, graph_id=1, total_tokens=10)
+    _stat(acme, date(2026, 11, 3), "end", 1, graph_id=2, graph_name="Billing", total_tokens=900)
+
+    flows = _get_flows(client_as(admin_acme), acme, ordering="-total").data["results"]
+
+    assert [flow["graph_id"] for flow in flows] == [2, 1]

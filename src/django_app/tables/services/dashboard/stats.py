@@ -1,7 +1,19 @@
 from collections.abc import Iterator
 from datetime import date, timedelta
 
-from django.db.models import Count, F, FloatField, OuterRef, Q, QuerySet, Subquery, Sum
+from django.db.models import (
+    Case,
+    Count,
+    F,
+    FloatField,
+    OuterRef,
+    Q,
+    QuerySet,
+    Subquery,
+    Sum,
+    Value,
+    When,
+)
 from django.db.models.functions import Cast, Coalesce, TruncMonth, TruncYear
 from tables.models import DashboardSessionDailyStat, Session
 from tables.models.dashboard_models import DURATION_BUCKET_COUNT, DURATION_BUCKET_UPPER_SECONDS
@@ -13,7 +25,8 @@ PERIOD_GROUPS = {"day": F("day"), "month": TruncMonth("day"), "year": TruncYear(
 RUN_TYPE_FILTERS = {"all": {}, "live": {"is_test": False}, "test": {"is_test": True}}
 
 FLOWS_PREVIEW = 8
-FLOW_ORDERINGS = ("runs", "success_rate", "avg_seconds")
+FLOW_ORDERINGS = ("runs", "success_rate", "avg_seconds", "total", "cost_usd")
+SOURCE_ORDERINGS = ("sessions", "total", "cost_usd")
 
 TOKEN_FIELDS = {
     "prompt": "prompt_tokens",
@@ -126,48 +139,38 @@ def trigger_stats(org_id: int, first: date, last: date, run_type: str = "all") -
     return [{"trigger_type": row["trigger_type"], "sessions": row["sessions"]} for row in rows]
 
 
-def source_stats(org_id: int, first: date, last: date, run_type: str = "all") -> list[dict]:
-    sources: dict[tuple[str, str], dict] = {}
-    rows = (
-        _rows(org_id, first, last, run_type)
-        .order_by("day")
-        .values(
-            "source_kind",
-            "source_ref",
-            "source_name",
-            "trigger_type",
-            "session_count",
-            *TOKEN_FIELDS.values(),
-        )
+def source_totals(org_id: int, first: date, last: date, run_type: str = "all") -> QuerySet:
+    is_trigger = Q(source_kind=SessionPrincipal.ActionKind.TRIGGER)
+    rows = _rows(org_id, first, last, run_type).annotate(
+        ref=Case(When(is_trigger, then=F("trigger_type")), default=F("source_ref"))
     )
-    for row in rows:
-        is_trigger = row["source_kind"] == SessionPrincipal.ActionKind.TRIGGER
-        ref = row["trigger_type"] if is_trigger else row["source_ref"]
-        source = sources.setdefault(
-            (row["source_kind"], ref),
-            {"source_name": "", "sessions": 0, "tokens": dict.fromkeys(TOKEN_FIELDS, 0)},
-        )
-        source["source_name"] = (row["trigger_type"] if is_trigger else row["source_name"]) or (
-            source["source_name"]
-        )
-        source["sessions"] += row["session_count"]
-        _add_tokens(source["tokens"], row)
-    result = [
+    latest_name = (
+        rows.filter(source_kind=OuterRef("source_kind"), ref=OuterRef("ref"))
+        .exclude(source_name="")
+        .order_by("-day")
+        .values("source_name")
+    )
+    return rows.values("source_kind", "ref").annotate(
+        name=Case(
+            When(is_trigger, then=F("ref")),
+            default=Coalesce(Subquery(latest_name[:1]), Value("")),
+        ),
+        sessions=Sum("session_count"),
+        **TOKEN_SUMS,
+    )
+
+
+def source_rows(sources: list[dict]) -> list[dict]:
+    return [
         {
-            "source_kind": kind,
-            "source_ref": ref,
-            "source_name": source["source_name"],
+            "source_kind": source["source_kind"],
+            "source_ref": source["ref"],
+            "source_name": source["name"],
             "sessions": source["sessions"],
-            "tokens": _tokens_response(source["tokens"]),
+            "tokens": _tokens_response({key: source[key] for key in TOKEN_SUMS}),
         }
-        for (kind, ref), source in sources.items()
+        for source in sources
     ]
-    return sorted(result, key=lambda source: (-source["tokens"]["total"], -source["sessions"]))
-
-
-def _add_tokens(tokens: dict, row: dict) -> None:
-    for key, field in TOKEN_FIELDS.items():
-        tokens[key] += row[field]
 
 
 def _tokens_response(tokens: dict) -> dict:

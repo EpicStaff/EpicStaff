@@ -13,6 +13,7 @@ from tables.views.dashboard_views import (
     DashboardActiveTriggersView,
     DashboardFlowsView,
     DashboardReportView,
+    DashboardSourcesView,
     DashboardStatsView,
 )
 from tables.views.execution_timeout_limits_views import ExecutionTimeoutLimitsAPIView
@@ -265,6 +266,11 @@ urlpatterns = [
         "dashboard/flows/",
         DashboardFlowsView.as_view({"get": "list"}),
         name="dashboard-flows",
+    ),
+    path(
+        "dashboard/sources/",
+        DashboardSourcesView.as_view({"get": "list"}),
+        name="dashboard-sources",
     ),
     path("default-models/", DefaultModelsAPIView.as_view(), name="default_models"),
     path(
