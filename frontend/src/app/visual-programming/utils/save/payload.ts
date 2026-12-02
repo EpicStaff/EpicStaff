@@ -497,6 +497,7 @@ export function buildBulkSavePayload(
             query: n.data?.query ?? '',
             search_method: n.data?.search_method ?? null,
             search_configs: n.data?.search_configs ?? null,
+            continue_on_search_error: n.data?.continue_on_search_error ?? false,
             metadata: toNodeMetadata(n),
         })),
         key_value_node_list: nodeItems(nodeDiff.keyValueNodes, (n) => ({

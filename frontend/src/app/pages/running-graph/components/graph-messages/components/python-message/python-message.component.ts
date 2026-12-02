@@ -31,6 +31,7 @@ import { GraphMessage, MessageType, PythonMessageData } from '../../../../models
                     <button
                         type="button"
                         class="message-toggle"
+                        data-test="session-python-message-toggle"
                         [attr.aria-expanded]="isMessageExpanded"
                     >
                         Python code run

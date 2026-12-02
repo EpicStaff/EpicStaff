@@ -30,6 +30,7 @@
                 #triggerBtn
                 type="button"
                 class="selector__btn"
+                data-test="select-trigger"
                 [disabled]="isDisabled()"
                 [attr.aria-describedby]="ariaDescribedby()"
                 [attr.id]="triggerLabelledBy() ? triggerId : null"
@@ -123,6 +124,7 @@
             <div class="selector__search-wrapper">
                 <input
                     class="selector__search"
+                    data-test="select-search-input"
                     type="text"
                     [value]="search()"
                     (input)="setSearch($any($event.target).value)"
@@ -241,6 +243,7 @@
     <button
         type="button"
         class="selector__option selector__option--exists"
+        data-test="select-option"
         [ngClass]="variant() === 'boxed' ? 'selector__option--boxed' : 'selector__option--' + mod()"
         [class.selector__option--selected]="item.value === selectedValue()"
         [class.selector__option--disabled]="item.disabled"

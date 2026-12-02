@@ -49,9 +49,11 @@ tests pass:
   plaintext exists only in the payload published to Redis. The caller's object stays
   unresolved; resolving in place would leave plaintext on it for any later code that logs
   or stores it.
-- **A Secret is immutable.** Create and delete only. Rotating a credential means creating a
-  new `Secret` and repointing references. `value` is `editable=False` and there is no update
-  endpoint. Several design decisions follow from this — see §7.
+- **A Secret's identity is immutable; its value changes only in place.** The name never
+  changes. Rotating a credential is `SecretService.change_value`
+  (`PUT /api/secrets/{id}/value/`), which keeps the id and the name, so no reference is
+  repointed. `value` is `editable=False`: no serializer writes it except through the service.
+  Several design decisions follow from this — see §7.
 - **Secrets are org-scoped, and the name is the stable key.** `UniqueConstraint(org, name)`.
   Every resolution path filters by org; a name that exists only in another org is treated as
   missing, never borrowed.
@@ -329,15 +331,24 @@ Consequences worth knowing:
 
 ---
 
-## 7. Consequences of immutability
+## 7. Consequences of a fixed identity
 
-`Secret` being create-and-delete-only is load-bearing in places that are easy to miss:
+A secret's id and name never change, and its value changes only in place. That is
+load-bearing in places that are easy to miss:
 
-- **Rotation is delete + recreate**, usually under the same name. Anything that remembers a
-  secret by **id** breaks on every rotation; anything that remembers it by **name** survives.
-  This is why graph version snapshots record declared secret *names*
-  ([secret_usage.md](secret_usage.md) covers the versioning fix) and why `resolve_named` is
-  name-keyed.
+- **Rotation keeps every reference.** `SecretService.change_value` re-encrypts the value on
+  the same row, so FK, name and header-marker bindings all resolve the new value on their
+  next run — `SecretResolver` reads the row every time. Deleting and recreating under the
+  same name is still possible; anything that remembers a secret by **id** breaks then, and
+  anything that remembers it by **name** survives. This is why graph version snapshots record
+  declared secret *names* ([secret_usage.md](secret_usage.md) covers the versioning fix) and
+  why `resolve_named` is name-keyed.
+- **A value held outside a run must be pushed on change.** Webhook tunnels are re-pushed by
+  the secret's `post_save` handler; Telegram registrations and the Twilio realtime
+  channel-config cache are refreshed by `tables/services/secrets/value_change_propagation.py`
+  (`forget_telegram_registrations` inside the transaction, `push_changed_value` on commit).
+  A new integration that caches a secret's plaintext outside a run must be added there, or
+  it keeps the old value until restarted.
 - **Quickstart reuses** an existing secret rather than creating a duplicate per call, and
   `api_key` became optional there. Without reuse, every quickstart would leave another
   identical row behind, and `UniqueConstraint(org, name)` would start rejecting them.

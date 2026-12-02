@@ -24,6 +24,7 @@ const dto: GetKnowledgeRetrieverNodeRequest = {
     search_method: null,
     rag_type: 'naive',
     rag_id: 7,
+    continue_on_search_error: false,
     content_hash: null,
     created_by: null,
     last_edited_by: null,
@@ -56,5 +57,21 @@ describe('knowledge-retriever node save', () => {
         expect(secondDiff.knowledgeRetrieverNodes.toDelete).toEqual([]);
         expect(payload['knowledge_node_list']).toEqual([expect.objectContaining({ id: 40 })]);
         expect((payload['deleted'] as Record<string, unknown> | undefined)?.['knowledge_node_ids'] ?? []).toEqual([]);
+    });
+
+    it('saves a node whose only change is turning on "Continue if search fails"', () => {
+        const saved = mapKnowledgeRetrieverNodeToModel({ ...dto, id: 40 });
+        const toggled: KnowledgeRetrieverNodeModel = {
+            ...saved,
+            data: { ...saved.data, continue_on_search_error: true },
+        };
+        const current = { nodes: [toggled], connections: [] } as unknown as FlowModel;
+
+        const diff = getNodeDiff({ nodes: [saved], connections: [] } as unknown as FlowModel, current);
+        const payload = buildBulkSavePayload(1, diff, emptyConnectionDiff, current, new Map(), 1);
+
+        expect(payload['knowledge_node_list']).toEqual([
+            expect.objectContaining({ id: 40, continue_on_search_error: true }),
+        ]);
     });
 });

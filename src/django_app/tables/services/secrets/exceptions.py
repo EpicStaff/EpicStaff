@@ -69,6 +69,18 @@ class SecretUseDeniedError(Exception):
         return errors
 
 
+class SecretValueRejectedError(Exception):
+    """Raised when a secret's new value cannot authenticate a webhook trigger bound to it.
+
+    A domain error, not an HTTP one: `utils.exception_handler` renders it as a 400
+    under `value`, the field the value was sent in.
+    """
+
+    def field_errors(self) -> dict:
+        """Return the message under `value`, shaped like a serializer's `errors`."""
+        return {"value": [str(self)]}
+
+
 class ModelEndpointNotSettableError(Exception):
     """Raised when a pinned-org principal (a plugin's service account) sets where a model
     configuration sends requests (an endpoint field of its `connection`).

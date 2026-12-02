@@ -216,6 +216,20 @@ class SecretUseService:
         ):
             raise SecretUseDeniedError(field_path=field_path, message=NOT_REFERENCEABLE)
 
+    def check_value_change(self, actor: SecretActor | None, *, secret_id: int) -> None:
+        """Limit a pinned-org principal to changing a secret it may reference.
+
+        secrets:UPDATE alone gates a value change (the view checks it); USE is not
+        required.
+
+        Raises:
+            SecretUseDeniedError: `actor` is a pinned-org principal that may not
+                reference the secret.
+        """
+        principal = principal_of(actor)
+        if principal is not None and not principal.may_reference_secrets(frozenset({secret_id})):
+            raise SecretUseDeniedError(field_path=("value",), message=NOT_REFERENCEABLE)
+
     def _resolve_use(self, actor: SecretActor) -> bool:
         try:
             effective = self._resolver.resolve(user=actor.user, org_id=actor.org_id)

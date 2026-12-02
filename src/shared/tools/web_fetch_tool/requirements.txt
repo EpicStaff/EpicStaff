@@ -1,0 +1,8 @@
+# trafilatura's encoding detector, pinned so the tool keeps the version it runs with.
+charset-normalizer==3.5.3
+httpx==0.28.1
+markdownify==1.2.4
+# trafilatura imports urllib3's SOCKS support, which without PySocks warns on stderr,
+# and the agent reads any stderr as a failed tool call.
+pysocks==1.7.1
+trafilatura==2.4.0

@@ -1,5 +1,6 @@
 <div class="toolbar">
     <app-search
+        data-test="roles-search-input"
         placeholder="Search..."
         [width]="'240px'"
         [(searchTerm)]="searchTerm"
@@ -12,6 +13,7 @@
                 #mainAction
                 type="primary"
                 leftIcon="plus"
+                data-test="roles-create-button"
                 (click)="onCreateRole()"
             >
                 Create role
@@ -78,12 +80,14 @@
             }
             @if (canEditRow(row)) {
                 <app-edit-button
+                    data-test="roles-edit-button"
                     tooltip="Edit role"
                     (triggered)="onEditRole(row)"
                 />
             }
             @if (canDeleteRow(row)) {
                 <app-delete-button
+                    data-test="roles-delete-button"
                     tooltip="Delete role"
                     (triggered)="onDeleteRole(row)"
                 />

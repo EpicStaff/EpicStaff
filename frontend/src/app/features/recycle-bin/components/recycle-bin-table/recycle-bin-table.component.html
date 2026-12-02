@@ -122,6 +122,7 @@
                             <div
                                 #rowElement
                                 class="table-row"
+                                data-test="recycle-bin-row"
                                 tabindex="-1"
                                 [class.selected]="isSelected(item)"
                                 [class.table-row--expandable]="isExpandable(item)"
@@ -206,6 +207,7 @@
                                         <div class="bin-actions">
                                             @if (canRestore()) {
                                                 <app-activate-button
+                                                    data-test="recycle-bin-restore-button"
                                                     icon="refresh"
                                                     tooltip="Restore"
                                                     [disabled]="isPending(item)"
@@ -214,6 +216,7 @@
                                             }
                                             @if (canPurge()) {
                                                 <app-delete-button
+                                                    data-test="recycle-bin-purge-button"
                                                     tooltip="Delete permanently"
                                                     [disabled]="isPending(item)"
                                                     (triggered)="purgeRequested.emit(item)"

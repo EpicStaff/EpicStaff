@@ -56,6 +56,7 @@
     let-status="status"
     let-position="position"
 >
+    @let configSummary = store.configSummary(entityType(), position);
     <div class="entity-item-wrapper">
         <div
             class="entity-item"
@@ -79,6 +80,8 @@
                 {{ item.name }}
                 @if (!store.hasPythonCode(entityType(), position) && toolTransport(item); as transport) {
                     <span class="item-transport">{{ transport }}</span>
+                } @else if (configSummary?.endpoint) {
+                    <span class="item-transport">{{ configSummary.endpoint }}</span>
                 }
             </span>
             @if (hasFlowReviewNodes(item)) {
@@ -97,6 +100,8 @@
                 ></app-review-status-badge>
             } @else if (store.isMcpTool(entityType(), position)) {
                 <span class="status-no-code">No code</span>
+            } @else if (configSummary?.secretNames.length) {
+                <span class="status-secrets">Uses secrets</span>
             }
         </div>
         @if (hasFlowReviewNodes(item)) {

@@ -57,7 +57,7 @@ from tables.serializers.model_serializers.session_serializers import (
 )
 from tables.services.graph_message_store import GraphMessageStore
 from tables.services.persistent_variables_service import PersistentVariablesService
-from tables.services.secrets import secret_service
+from tables.services.secrets import secret_encryption, secret_service
 from tables.services.secrets.request_actor import actor_from_request
 from tables.services.secrets.exceptions import IncompletePluginCredentialError
 from tables.services.secrets.pinned_principal_rules import pinned_principal_of_request
@@ -426,6 +426,30 @@ def test_plugin_credential_creates_a_secret_without_reading_it_back(plugin_clien
     assert "value" not in response.json()
     assert "s3cr3t-value" not in response.content.decode()
     assert response.json()["org"] == acme.id
+
+
+@pytest.mark.parametrize(
+    ("references_secrets", "expected_status"), [(True, 200), (False, 400)], ids=["own", "another"]
+)
+def test_the_principal_changes_the_value_only_of_a_secret_it_may_reference(
+    plugin_client, acme, references_secrets, expected_status
+):
+    secret = secret_service.create(text="sk-before", org=acme, name="CHANGED_KEY")
+    principal = FakePinnedPrincipal(
+        acme.id,
+        by_resource={**DECLARED, ResourceType.SECRETS: Permission.READ | Permission.UPDATE},
+        references_secrets=references_secrets,
+    )
+
+    response = plugin_client(principal).put(
+        f"/api/secrets/{secret.pk}/value/", {"value": "sk-after"}, format="json"
+    )
+
+    assert response.status_code == expected_status, response.content
+    assert principal.secret_reference_questions == [frozenset({secret.pk})]
+    secret.refresh_from_db()
+    expected = "sk-after" if expected_status == 200 else "sk-before"
+    assert secret_encryption.decrypt(encryptedtext=secret.value) == expected
 
 
 @pytest.mark.parametrize("references_secrets", [True, False], ids=["allowed", "refused"])

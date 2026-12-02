@@ -478,6 +478,17 @@ $icon-actions-min-width: 3 * $action-size + 2 * $action-divider-gap;
     }
 }
 
+.res-table__col-connections,
+.res-row__connections {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 2.5rem;
+    height: 100%;
+    box-shadow: inset 1px 0 0 var(--graphite-750);
+}
+
 .res-table__col-access,
 .res-row__access {
     display: inline-flex;
@@ -556,6 +567,19 @@ $icon-actions-min-width: 3 * $action-size + 2 * $action-divider-gap;
     flex: 1;
     min-width: 0;
     height: 100%;
+}
+
+.res-row__main--toggle {
+    padding: 0;
+    background: transparent;
+    border: none;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+
+    &:is(:hover, :focus-visible) .res-row__name {
+        color: var(--accent-color);
+    }
 }
 
 .res-row__name {

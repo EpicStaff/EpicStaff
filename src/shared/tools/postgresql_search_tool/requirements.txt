@@ -1,0 +1,2 @@
+psycopg[binary]==3.3.4
+sqlparse==0.6.0

@@ -1,15 +1,28 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { hasModifierKey } from '@angular/cdk/keycodes';
 import { HttpErrorResponse } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
+import {
+    ChangeDetectionStrategy,
+    Component,
+    computed,
+    DestroyRef,
+    ElementRef,
+    inject,
+    OnInit,
+    signal,
+    viewChild,
+} from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
+import { AbstractControl, FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import {
     BinnedSecretNoteComponent,
     ButtonComponent,
     CustomInputComponent,
     ErrorBannerComponent,
     HintMessageComponent,
+    Issue,
+    IssuesPanelComponent,
+    scrollAndFocusControl,
     SelectComponent,
     SelectItem,
     ToggleSwitchComponent,
@@ -56,6 +69,7 @@ export interface AddEditChannelDialogData {
         ReactiveFormsModule,
         CustomInputComponent,
         ErrorBannerComponent,
+        IssuesPanelComponent,
         SelectComponent,
         ButtonComponent,
         WebhookTriggerFieldComponent,
@@ -74,11 +88,19 @@ export class AddEditChannelDialogComponent implements OnInit {
     private secretsStorageService = inject(SecretsStorageService);
     private toastService = inject(ToastService);
     private destroyRef = inject(DestroyRef);
+    private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+
+    /** The nested webhook field already exposes its own `issues()` and `scrollToIssue()`; we reuse them. */
+    private readonly webhookField = viewChild(WebhookTriggerFieldComponent);
 
     data: AddEditChannelDialogData = inject(DIALOG_DATA);
 
     isSubmitting = signal(false);
     errorMessage = signal<string | null>(null);
+
+    /** Re-runs the `issues` computation on every form event (value, status, touched). */
+    private readonly formTick = signal(0);
+    isIssuesPanelOpen = signal(false);
 
     private savedChannel = signal<RealtimeChannel | null>(this.data.channel);
     /** The trigger model resolved by the field (picked existing, or inline draft). */
@@ -162,6 +184,12 @@ export class AddEditChannelDialogComponent implements OnInit {
                 this.resetPhoneNumbers();
                 this.syncPhoneNumberDisabledState();
             });
+
+        // `form.events` fires on value, status AND touched changes — subscribing to events (not
+        // merge(valueChanges, statusChanges)) catches markAllAsTouched on an invalid submit too.
+        this.form.events.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
+            this.formTick.update((tick) => tick + 1);
+        });
 
         if (ch?.id && tw?.account_sid && tw?.auth_token_secret_id != null && tw?.phone_number) {
             this.fetchPhoneNumbers();
@@ -486,4 +514,67 @@ export class AddEditChannelDialogComponent implements OnInit {
     onCancel(): void {
         this.dialogRef.close(null);
     }
+
+    readonly issues = computed<Issue[]>(() => {
+        this.formTick();
+        const out: Issue[] = [];
+        const addFirst = (name: 'name' | 'account_sid' | 'auth_token_secret_id'): void => {
+            const control: AbstractControl | null = this.form?.get(name) ?? null;
+            if (!control || !control.invalid || !control.errors) return;
+            const key = Object.keys(control.errors)[0];
+            if (!key) return;
+            out.push({
+                id: `error:${name}:${key}`,
+                type: 'error',
+                label: CONTROL_LABELS[name],
+                title: ERROR_MESSAGES[key] ?? `${key} is invalid.`,
+                path: name,
+            });
+        };
+
+        addFirst('name');
+        addFirst('account_sid');
+        addFirst('auth_token_secret_id');
+
+        for (const nested of this.webhookField()?.issues() ?? []) {
+            out.push({ ...nested, id: `webhook:${nested.id}` });
+        }
+        return out;
+    });
+
+    scrollToIssue(issue: Issue): void {
+        if (issue.id.startsWith('webhook:')) {
+            this.webhookField()?.scrollToIssue(issue);
+            return;
+        }
+        if (!issue.path) return;
+        const target = this.host.nativeElement.querySelector<HTMLElement>(
+            `[formcontrolname="${CSS.escape(issue.path)}"]`
+        );
+        if (!target) return;
+        scrollAndFocusControl(target);
+    }
+
+    toggleIssuesPanel(): void {
+        this.isIssuesPanelOpen.update((open) => !open);
+    }
+
+    closeIssuesPanel(): void {
+        this.isIssuesPanelOpen.set(false);
+    }
+
+    onScrollToIssue(issue: Issue): void {
+        this.scrollToIssue(issue);
+    }
 }
+
+/** The label the issues panel shows for each form control, matching each field's own visible label. */
+const CONTROL_LABELS: Record<string, string> = {
+    name: 'Channel Name',
+    account_sid: 'Account SID',
+    auth_token_secret_id: 'Auth Token',
+};
+
+const ERROR_MESSAGES: Record<string, string> = {
+    required: 'This field is required.',
+};
