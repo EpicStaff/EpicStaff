@@ -60,7 +60,7 @@ def superadmin_client(org_client_as, superadmin, acme):
 
 
 def _trigger(org, path):
-    return WebhookTrigger.objects.create(path=path, org=org, provider_type=None)
+    return WebhookTrigger.objects.create(path=path, org=org)
 
 
 def _flow(org, name):

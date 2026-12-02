@@ -1,6 +1,6 @@
 """Updating a webhook trigger that trigger nodes are attached to needs flows:USE.
 
-A trigger's auth, path and tunnel decide whether its webhook and Telegram trigger
+A trigger's auth, path and Online switch decide whether its webhook and Telegram trigger
 nodes receive deliveries, so changing them on a trigger with live attached nodes is
 a trigger-node write: 403 `trigger_nodes_require_use_permission` without USE,
 nothing written or republished. A trigger with no attached node (a soft-deleted one
@@ -57,15 +57,15 @@ def superadmin_client(org_client_as, superadmin, acme):
 
 @pytest.fixture
 def republished(mocker, mock_telegram_service):
-    """The tunnel config republish and the Telegram setWebhook registration, mocked."""
+    """The config publish to the webhook service and the Telegram setWebhook registration, mocked."""
     return {
-        "tunnels": mocker.patch.object(WebhookTriggerService, "register_webhooks", return_value=True),
+        "configs": mocker.patch.object(WebhookTriggerService, "register_webhooks", return_value=True),
         "telegram": mock_telegram_service,
     }
 
 
 def _trigger(org, path):
-    return WebhookTrigger.objects.create(path=path, org=org, provider_type=None)
+    return WebhookTrigger.objects.create(path=path, org=org)
 
 
 def _attach_webhook_node(trigger):
@@ -94,7 +94,7 @@ def _state(trigger):
     auth = WebhookTriggerAuth.objects.filter(trigger=trigger).first()
     return (
         trigger.path,
-        trigger.provider_type,
+        trigger.is_enabled,
         None if auth is None else (auth.kind, auth.secret_id),
     )
 
@@ -122,9 +122,9 @@ class TestAttachedTrigger:
         attach(trigger)
         secret = secret_service.create(text=secret_text, org=acme, name=f"rekey-{auth_kind}")
         before = _state(trigger)
-        # Attaching a Telegram node resyncs tunnels and Telegram itself; only what the
+        # Attaching a Telegram node republishes the configs and registers with Telegram; only what the
         # request does counts.
-        republished["tunnels"].reset_mock()
+        republished["configs"].reset_mock()
         republished["telegram"].reset_mock()
 
         with django_capture_on_commit_callbacks(execute=True):
@@ -137,7 +137,7 @@ class TestAttachedTrigger:
         assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
         assert response.data["code"] == DENIED_CODE
         assert _state(trigger) == before
-        republished["tunnels"].assert_not_called()
+        republished["configs"].assert_not_called()
         republished["telegram"].assert_not_called()
 
     @pytest.mark.parametrize(("attach", "secret_text", "auth_kind"), ATTACHMENTS)
@@ -149,7 +149,7 @@ class TestAttachedTrigger:
         before = _state(trigger)
 
         response = editor_client.put(
-            _detail(trigger), {"path": "renamed-path", "provider_type": None}, format="json"
+            _detail(trigger), {"path": "renamed-path"}, format="json"
         )
 
         assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
@@ -161,7 +161,7 @@ class TestAttachedTrigger:
         _attach_webhook_node(trigger)
 
         response = editor_client.patch(
-            _detail(trigger), {"provider_type": "not-a-provider"}, format="json"
+            _detail(trigger), {"source_mode": "not-a-mode"}, format="json"
         )
 
         assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
@@ -250,7 +250,7 @@ class TestUnattachedTrigger:
     def test_create_and_delete_need_no_use(self, editor_client, acme, republished):
         created = editor_client.post(
             reverse("webhooktrigger-list"),
-            {"path": "fresh-trigger", "provider_type": None},
+            {"path": "fresh-trigger"},
             format="json",
         )
         assert created.status_code == status.HTTP_201_CREATED, created.content

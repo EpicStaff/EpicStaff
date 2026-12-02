@@ -163,8 +163,6 @@ TABLES_EXCLUDED_RESOURCE_LABELS: frozenset[str] = frozenset(
         "tables.TaskPythonCodeToolConfigs",
         # Webhook sub-detail, implied by "webhook_triggers":
         "tables.WebhookTriggerAuth",
-        "tables.NgrokWebhookConfig",
-        "tables.DirectWebhookConfig",
         # RealtimeChannel sub-detail, implied by "realtime_channels":
         "tables.TwilioChannel",
         # Key-Value table rows, implied by "key_value_tables":

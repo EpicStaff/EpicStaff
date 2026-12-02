@@ -14,9 +14,6 @@ from src.shared.models import DirectConfigData, WebhookConfigData
 
 from tables.constants.webhook_source_presets import SOURCE_PRESETS
 from tables.models.webhook_models import (
-    DirectWebhookConfig,
-    NgrokWebhookConfig,
-    ProviderType,
     WebhookSourceMode,
     WebhookTrigger,
 )
@@ -48,20 +45,8 @@ def _detail_url(trigger: WebhookTrigger) -> str:
     return reverse("webhooktrigger-detail", args=[trigger.id])
 
 
-def _direct_trigger(org, path: str = "hook", **fields) -> WebhookTrigger:
-    trigger = WebhookTrigger.objects.create(
-        path=path, provider_type=ProviderType.DIRECT, org=org, **fields
-    )
-    DirectWebhookConfig.objects.create(trigger=trigger)
-    return trigger
-
-
-def _ngrok_trigger(org, path: str = "hook", **fields) -> WebhookTrigger:
-    trigger = WebhookTrigger.objects.create(
-        path=path, provider_type=ProviderType.NGROK, org=org, **fields
-    )
-    NgrokWebhookConfig.objects.create(trigger=trigger, name="tunnel", domain="my.ngrok.app")
-    return trigger
+def _trigger(org, path: str = "hook", **fields) -> WebhookTrigger:
+    return WebhookTrigger.objects.create(path=path, org=org, **fields)
 
 
 def _create_list_trigger(client, entries: list):
@@ -69,7 +54,6 @@ def _create_list_trigger(client, entries: list):
         TRIGGERS_URL,
         {
             "path": "hook",
-            "provider_type": "direct",
             "source_mode": "list",
             "allowed_source_cidrs": entries,
         },
@@ -91,7 +75,7 @@ def _published_configs(redis_client_mock) -> dict[str, dict]:
             "source_mode": config.source_mode,
             "allowed_source_cidrs": [str(network) for network in config.allowed_source_cidrs],
         }
-        for config in [*config_set.ngrok_configs, *config_set.direct_configs]
+        for config in config_set.direct_configs
     }
 
 
@@ -99,7 +83,7 @@ def _published_configs(redis_client_mock) -> dict[str, dict]:
 class TestAllowedSendersOnCreate:
     def test_a_new_trigger_accepts_any_sender(self, auth_client):
         response = auth_client.post(
-            TRIGGERS_URL, {"path": "hook", "provider_type": "direct"}, format="json"
+            TRIGGERS_URL, {"path": "hook"}, format="json"
         )
 
         assert response.status_code == 201, response.json()
@@ -259,7 +243,7 @@ class TestAllowedSendersOnCreate:
         self, auth_client, fields, expected_message
     ):
         response = auth_client.post(
-            TRIGGERS_URL, {"path": "hook", "provider_type": "direct", **fields}, format="json"
+            TRIGGERS_URL, {"path": "hook", **fields}, format="json"
         )
 
         assert response.status_code == 400
@@ -281,27 +265,11 @@ class TestAllowedSendersOnCreate:
         assert elapsed < 3.0
         assert not WebhookTrigger.objects.exists()
 
-    def test_an_ngrok_trigger_can_use_a_list(self, auth_client):
-        response = auth_client.post(
-            TRIGGERS_URL,
-            {
-                "path": "hook",
-                "provider_type": "ngrok",
-                "ngrok_config": {"name": "tunnel", "domain": None},
-                "source_mode": "list",
-                "allowed_source_cidrs": ["preset:telegram"],
-            },
-            format="json",
-        )
-
-        assert response.status_code == 201, response.json()
-        assert response.json()["allowed_source_cidrs"] == ["preset:telegram"]
-
 
 @pytest.mark.django_db
 class TestAllowedSendersOnUpdate:
     def test_switching_to_list_stores_the_entries(self, auth_client, default_org):
-        trigger = _direct_trigger(default_org)
+        trigger = _trigger(default_org)
 
         response = auth_client.patch(
             _detail_url(trigger),
@@ -314,7 +282,7 @@ class TestAllowedSendersOnUpdate:
         assert (trigger.source_mode, trigger.allowed_source_cidrs) == ("list", ["203.0.113.0/24"])
 
     def test_switching_to_list_without_entries_is_refused(self, auth_client, default_org):
-        trigger = _direct_trigger(default_org)
+        trigger = _trigger(default_org)
 
         response = auth_client.patch(_detail_url(trigger), {"source_mode": "list"}, format="json")
 
@@ -324,7 +292,7 @@ class TestAllowedSendersOnUpdate:
         assert trigger.source_mode == "any"
 
     def test_an_update_that_omits_the_entries_keeps_them(self, auth_client, default_org):
-        trigger = _direct_trigger(
+        trigger = _trigger(
             default_org, source_mode="list", allowed_source_cidrs=["preset:telegram"]
         )
 
@@ -336,7 +304,7 @@ class TestAllowedSendersOnUpdate:
         assert (trigger.source_mode, trigger.allowed_source_cidrs) == ("list", ["preset:telegram"])
 
     def test_leaving_list_mode_clears_the_entries(self, auth_client, default_org):
-        trigger = _direct_trigger(
+        trigger = _trigger(
             default_org, source_mode="list", allowed_source_cidrs=["10.0.0.0/8"]
         )
 
@@ -349,7 +317,7 @@ class TestAllowedSendersOnUpdate:
     def test_entries_sent_to_a_trigger_that_is_not_in_list_mode_are_refused(
         self, auth_client, default_org
     ):
-        trigger = _direct_trigger(default_org)
+        trigger = _trigger(default_org)
 
         response = auth_client.patch(
             _detail_url(trigger), {"allowed_source_cidrs": ["10.0.0.0/8"]}, format="json"
@@ -359,7 +327,7 @@ class TestAllowedSendersOnUpdate:
         assert response.json()["message"] == ENTRIES_OUTSIDE_LIST_MODE
 
     def test_an_unknown_mode_is_an_invalid_choice_on_update(self, auth_client, default_org):
-        trigger = _direct_trigger(default_org)
+        trigger = _trigger(default_org)
 
         response = auth_client.patch(
             _detail_url(trigger), {"source_mode": "everyone"}, format="json"
@@ -370,30 +338,11 @@ class TestAllowedSendersOnUpdate:
         trigger.refresh_from_db()
         assert trigger.source_mode == "any"
 
-    def test_a_list_trigger_switched_to_ngrok_keeps_its_entries(self, auth_client, default_org):
-        trigger = _direct_trigger(
-            default_org, source_mode="list", allowed_source_cidrs=["203.0.113.0/24"]
-        )
-
-        response = auth_client.patch(
-            _detail_url(trigger),
-            {"provider_type": "ngrok", "ngrok_config": {"name": "tunnel", "domain": None}},
-            format="json",
-        )
-
-        assert response.status_code == 200, response.json()
-        trigger.refresh_from_db()
-        assert (trigger.provider_type, trigger.source_mode, trigger.allowed_source_cidrs) == (
-            ProviderType.NGROK,
-            "list",
-            ["203.0.113.0/24"],
-        )
-
     @pytest.mark.parametrize("method", ["put", "patch"])
     def test_a_stored_preset_this_release_no_longer_knows_can_be_sent_back(
         self, auth_client, default_org, method
     ):
-        trigger = _direct_trigger(
+        trigger = _trigger(
             default_org,
             source_mode="list",
             allowed_source_cidrs=["preset:retired", "203.0.113.0/24"],
@@ -403,7 +352,6 @@ class TestAllowedSendersOnUpdate:
             _detail_url(trigger),
             {
                 "path": "renamed",
-                "provider_type": "direct",
                 "source_mode": "list",
                 "allowed_source_cidrs": ["preset:retired", "203.0.113.0/24", "198.51.100.7"],
             },
@@ -421,7 +369,7 @@ class TestAllowedSendersOnUpdate:
     def test_an_unknown_preset_the_trigger_does_not_store_is_still_refused(
         self, auth_client, default_org
     ):
-        trigger = _direct_trigger(
+        trigger = _trigger(
             default_org, source_mode="list", allowed_source_cidrs=["preset:retired"]
         )
 
@@ -439,7 +387,7 @@ class TestAllowedSendersOnUpdate:
         assert trigger.allowed_source_cidrs == ["preset:retired"]
 
     def test_another_organizations_trigger_is_a_404(self, client_as, admin_acme, acme, beta):
-        trigger = _direct_trigger(beta)
+        trigger = _trigger(beta)
         client = client_as(admin_acme)
         client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
 
@@ -454,7 +402,7 @@ class TestAllowedSendersOnUpdate:
         assert (trigger.source_mode, trigger.allowed_source_cidrs) == ("any", [])
 
     def test_a_viewer_cannot_change_the_allowed_senders(self, client_as, viewer_only, acme):
-        trigger = _direct_trigger(acme)
+        trigger = _trigger(acme)
         client = client_as(viewer_only)
         client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
 
@@ -474,22 +422,22 @@ class TestAllowedSendersReachTheWebhookService:
     def test_the_config_carries_the_mode_and_the_expanded_networks(
         self, default_org, redis_client_mock
     ):
-        _direct_trigger(
+        _trigger(
             default_org,
-            path="direct-hook",
+            path="list-hook",
             source_mode=WebhookSourceMode.LIST,
             allowed_source_cidrs=["preset:telegram", "10.0.0.0/8", "149.154.160.0/20"],
         )
-        _ngrok_trigger(default_org, path="ngrok-hook", source_mode=WebhookSourceMode.ANY)
+        _trigger(default_org, path="any-hook", source_mode=WebhookSourceMode.ANY)
 
         WebhookTriggerService().register_webhooks()
 
         assert _published_configs(redis_client_mock) == {
-            "direct-hook": {
+            "list-hook": {
                 "source_mode": "list",
                 "allowed_source_cidrs": [*TELEGRAM_RANGES, "10.0.0.0/8"],
             },
-            "ngrok-hook": {"source_mode": "any", "allowed_source_cidrs": []},
+            "any-hook": {"source_mode": "any", "allowed_source_cidrs": []},
         }
 
     @pytest.mark.parametrize(
@@ -513,13 +461,13 @@ class TestAllowedSendersReachTheWebhookService:
     def test_bad_stored_entries_are_skipped_and_every_other_config_is_still_sent(
         self, acme, beta, redis_client_mock, source_mode, allowed_source_cidrs, published
     ):
-        _direct_trigger(
+        _trigger(
             acme,
             path="damaged",
             source_mode=source_mode,
             allowed_source_cidrs=allowed_source_cidrs,
         )
-        _direct_trigger(
+        _trigger(
             beta,
             path="healthy",
             source_mode=WebhookSourceMode.LIST,
@@ -533,10 +481,8 @@ class TestAllowedSendersReachTheWebhookService:
             "healthy": {"source_mode": "list", "allowed_source_cidrs": ["198.51.100.0/24"]},
         }
 
-    def test_an_ngrok_trigger_in_list_mode_sends_its_networks(
-        self, default_org, redis_client_mock
-    ):
-        _ngrok_trigger(
+    def test_a_list_mode_trigger_sends_its_ipv6_networks(self, default_org, redis_client_mock):
+        _trigger(
             default_org,
             source_mode=WebhookSourceMode.LIST,
             allowed_source_cidrs=["2001:db8::/32"],
@@ -552,8 +498,7 @@ class TestAllowedSendersReachTheWebhookService:
     def test_changing_only_the_allowed_senders_sends_a_new_config(
         self, auth_client, default_org, redis_client_mock, django_capture_on_commit_callbacks
     ):
-        # ngrok, so the update saves no config row and nothing else sends the configs.
-        trigger = _ngrok_trigger(default_org)
+        trigger = _trigger(default_org)
 
         with django_capture_on_commit_callbacks(execute=True):
             response = auth_client.patch(

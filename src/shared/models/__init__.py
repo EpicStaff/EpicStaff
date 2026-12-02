@@ -22,7 +22,6 @@ from .ai_providers import (
     EmbedderData,
     LLMConfigData,
     LLMData,
-    NgrokConfigData,
     WebhookConfigData,
     WebhookTriggerAuthData,
 )
@@ -238,7 +237,6 @@ __all__ = [
     "NaiveRagSearchConfig",
     "NaiveSearchConfig",
     "NestedVariable",
-    "NgrokConfigData",
     "NumberNestedVariable",
     "NumberVariable",
     "ObjectNestedVariable",

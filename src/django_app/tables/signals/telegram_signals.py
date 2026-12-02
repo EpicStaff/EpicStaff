@@ -18,9 +18,7 @@ def _resync_tunnel_registration(id_: int) -> None:
     bare-path tunnel registration (no prefix), so attaching/detaching a
     `TelegramTriggerNode` no longer changes the registered name itself.
     This resync is kept so a fresh `TelegramTriggerNode` attach always
-    re-pushes the current tunnel configs before `register_telegram_trigger`
-    reads the tunnel URL, avoiding a race against `webhook_signals`'s own
-    post_save/post_delete registration on the config models.
+    re-pushes the current configs before Telegram is told to call the trigger.
     """
     try:
         registered = WebhookTriggerService().register_webhooks()

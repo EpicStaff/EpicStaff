@@ -14,7 +14,7 @@ def test_as_test_run_keeps_the_webhook_spec_and_adds_the_flag(default_org):
         node_name="Hook",
         python_code=PythonCode.objects.create(code="def main(**kwargs): ..."),
     )
-    original = TriggerSpec.webhook(node, path="some-path", config_id="ngrok:1:some-path")
+    original = TriggerSpec.webhook(node, path="some-path", config_id="direct:1:some-path")
 
     test_run_spec = original.as_test_run()
 
@@ -24,10 +24,10 @@ def test_as_test_run_keeps_the_webhook_spec_and_adds_the_flag(default_org):
     assert test_run_spec.node_id == node.id
     assert test_run_spec.extra == {
         "path": "some-path",
-        "config_id": "ngrok:1:some-path",
+        "config_id": "direct:1:some-path",
         SessionTrigger.TEST_RUN_EXTRA_KEY: True,
     }
-    assert original.extra == {"path": "some-path", "config_id": "ngrok:1:some-path"}
+    assert original.extra == {"path": "some-path", "config_id": "direct:1:some-path"}
 
 
 @pytest.mark.django_db

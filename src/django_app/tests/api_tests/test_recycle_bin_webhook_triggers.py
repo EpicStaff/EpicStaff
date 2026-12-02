@@ -1,12 +1,11 @@
-"""Webhook triggers: bin, tunnels follow the trigger, a taken path comes back with -N."""
+"""Webhook triggers: bin, the published configs follow the trigger, a taken path comes back with -N."""
 
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import pytest
 from tables.models import (
     Graph,
-    DirectWebhookConfig,
     PythonCode,
     TelegramTriggerNode,
     RealtimeChannel,
@@ -29,12 +28,10 @@ REGISTER = "tables.signals.webhook_signals.WebhookTriggerService.register_webhoo
 
 
 def _trigger(org, path="orders"):
-    trigger = WebhookTrigger.objects.create(org=org, path=path, provider_type="direct")
-    DirectWebhookConfig.objects.create(trigger=trigger)
-    return trigger
+    return WebhookTrigger.objects.create(org=org, path=path)
 
 
-def test_binning_and_restoring_re_registers_the_tunnels(
+def test_binning_and_restoring_republishes_the_configs_and_hides_the_url_while_binned(
     acme_admin_client, acme, django_capture_on_commit_callbacks
 ):
     with patch(REGISTER, return_value=True):
@@ -43,14 +40,15 @@ def test_binning_and_restoring_re_registers_the_tunnels(
         with django_capture_on_commit_callbacks(execute=True):
             assert acme_admin_client.delete(f"{TRIGGERS_URL}{trigger.pk}/").status_code == 204
         assert register.called
-        assert not DirectWebhookConfig.objects.filter(trigger_id=trigger.pk).exists()
-        assert trigger.__class__.all_objects.get(pk=trigger.pk).get_active_config() is None
+        binned = WebhookTrigger.all_objects.get(pk=trigger.pk)
+        assert WebhookTriggerService().get_public_base_url(binned) is None
 
         register.reset_mock()
         with django_capture_on_commit_callbacks(execute=True):
             assert acme_admin_client.post(f"{TRIGGERS_URL}{trigger.pk}/restore/").status_code == 200
         assert register.called
-        assert DirectWebhookConfig.objects.filter(trigger_id=trigger.pk).exists()
+        trigger.refresh_from_db()
+        assert WebhookTriggerService().get_public_base_url(trigger) is not None
 
 
 def _restore_after(acme_admin_client, trigger, take_path):
@@ -125,7 +123,7 @@ def test_a_legacy_trigger_comes_back_without_the_old_url_another_legacy_trigger_
 
 def test_a_twilio_channel_keeps_its_trigger_through_bin_and_restore_and_loses_it_on_purge(acme):
     with patch(REGISTER, return_value=True):
-        trigger = WebhookTrigger.objects.create(org=acme, path="calls", provider_type="ngrok")
+        trigger = WebhookTrigger.objects.create(org=acme, path="calls")
         channel = RealtimeChannel.objects.create(org=acme, name="Line")
         twilio = TwilioChannel.objects.create(
             channel=channel, account_sid="AC1", webhook_trigger=trigger
@@ -148,7 +146,7 @@ def test_a_twilio_channel_keeps_its_trigger_through_bin_and_restore_and_loses_it
 
 def test_a_telegram_node_on_a_binned_trigger_isnt_registered(acme):
     with patch(REGISTER, return_value=True):
-        trigger = WebhookTrigger.objects.create(org=acme, path="bot", provider_type="ngrok")
+        trigger = WebhookTrigger.objects.create(org=acme, path="bot")
         trigger.delete()
     node = SimpleNamespace(
         pk=1,
@@ -156,11 +154,11 @@ def test_a_telegram_node_on_a_binned_trigger_isnt_registered(acme):
         telegram_bot_api_key_secret=SimpleNamespace(active=True),
         webhook_trigger=WebhookTrigger.all_objects.get(pk=trigger.pk),
     )
-    # The service is a singleton: call the method on a stand-in instead of building one.
-    service = SimpleNamespace(webhook_trigger_service=Mock())
+    # The service is a singleton: call the method on a bare stand-in instead of building
+    # one, so any use of its collaborators before the blocker check fails the test.
+    service = SimpleNamespace()
 
     assert TelegramTriggerService.register_telegram_trigger(service, node) is None
-    service.webhook_trigger_service.wait_for_tunnel_url_for_trigger.assert_not_called()
 
 
 def _routed_nodes(path, config_id):
@@ -209,7 +207,7 @@ def test_restoring_a_trigger_registers_its_telegram_bots_again(
     acme, mock_telegram_service, django_capture_on_commit_callbacks
 ):
     with patch(REGISTER, return_value=True):
-        trigger = WebhookTrigger.objects.create(org=acme, path="bot", provider_type="ngrok")
+        trigger = WebhookTrigger.objects.create(org=acme, path="bot")
         graph = Graph.objects.create(org=acme, name="Telegram flow")
         node = TelegramTriggerNode.objects.create(graph=graph, node_name="bot", webhook_trigger=trigger)
         trigger.delete()
@@ -222,7 +220,7 @@ def test_restoring_a_trigger_registers_its_telegram_bots_again(
     assert mock_telegram_service.call_args.kwargs["telegram_trigger_instance"].pk == node.pk
 
 
-def test_binning_restoring_and_purging_a_tunnel_secret_re_pushes_the_registry(
+def test_binning_restoring_and_purging_a_trigger_auth_secret_re_pushes_the_registry(
     acme, django_capture_on_commit_callbacks
 ):
     with patch(REGISTER, return_value=True):
@@ -284,7 +282,7 @@ def test_a_binned_trigger_shows_its_auth_type(acme_admin_client, acme):
 
 def test_a_binned_channel_warns_when_its_trigger_is_binned_too(acme_admin_client, acme):
     with patch(REGISTER, return_value=True):
-        trigger = WebhookTrigger.objects.create(org=acme, path="calls", provider_type="ngrok")
+        trigger = WebhookTrigger.objects.create(org=acme, path="calls")
         channel = RealtimeChannel.objects.create(org=acme, name="Line")
         TwilioChannel.objects.create(channel=channel, account_sid="AC1", webhook_trigger=trigger)
         channel.delete()

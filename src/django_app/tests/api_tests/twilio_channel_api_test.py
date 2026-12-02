@@ -10,9 +10,6 @@ from django.urls import reverse
 from agents.models import AgentDefinition
 
 from tables.models.webhook_models import (
-    DirectWebhookConfig,
-    NgrokWebhookConfig,
-    ProviderType,
     RealtimeChannel,
     TwilioChannel,
     WebhookTrigger,
@@ -76,19 +73,21 @@ def _make_twilio_channel(realtime_channel, org=None, **kwargs):
     )
 
 
-def _make_webhook_trigger_with_ngrok(org, path="test-voice", domain=None):
-    # WebhookTrigger is now org-owned — every direct ORM .create()
-    # must pass `org`, same as the API path stamps it via the active org.
-    trigger = WebhookTrigger.objects.create(
-        path=path, provider_type=ProviderType.NGROK, org=org
-    )
-    NgrokWebhookConfig.objects.create(
-        trigger=trigger,
-        name="test-ngrok",
-        auth_token_secret=_make_secret(org, "tok"),
-        region=NgrokWebhookConfig.Region.EU,
-        domain=domain,
-    )
+def _make_webhook_trigger(org, path="test-voice"):
+    # WebhookTrigger is org-owned -- every direct ORM .create() must pass `org`, same as
+    # the API path stamps it via the active org.
+    return WebhookTrigger.objects.create(path=path, org=org)
+
+
+@pytest.fixture(autouse=True)
+def _reachable_server(server_with_public_https):
+    """Twilio can call this server unless a test asks for `server_without_public_https`,
+    which runs after this autouse fixture and so overrides it."""
+
+
+def _make_binned_trigger(org):
+    trigger = _make_webhook_trigger(org, "vp-binned")
+    trigger.delete()
     return trigger
 
 
@@ -111,14 +110,6 @@ def _make_realtime_agent_definition(org):
         org=org, name="voice-agent-definition"
     )
     return RealtimeAgentDefinition.objects.create(agent_definition=agent_definition)
-
-
-def _make_direct_webhook_trigger(org, path="test-direct"):
-    trigger = WebhookTrigger.objects.create(
-        path=path, provider_type=ProviderType.DIRECT, org=org
-    )
-    DirectWebhookConfig.objects.create(trigger=trigger)
-    return trigger
 
 
 # ---------------------------------------------------------------------------
@@ -144,18 +135,18 @@ class TestTwilioChannelWebhookTrigger:
         assert response.status_code == 201, response.json()
         assert response.json()["webhook_trigger"] is None
 
-    def test_create_twilio_channel_with_ngrok_trigger(
+    def test_create_twilio_channel_with_webhook_trigger(
         self, auth_client, db, default_org
     ):
-        """POST with webhook_trigger FK; GET should return nested webhook_trigger with live_url=null."""
+        """POST with webhook_trigger FK; GET returns the trigger's id."""
         rc = _make_realtime_channel(db, default_org)
-        trigger = _make_webhook_trigger_with_ngrok(default_org, path="voice-ngrok-test")
-        secret = _make_secret(default_org, "tok_ngrok")
+        trigger = _make_webhook_trigger(default_org, path="voice-trigger-test")
+        secret = _make_secret(default_org, "tok_trigger")
 
         url = reverse("twiliochannel-list")
         payload = {
             "channel": rc.pk,
-            "account_sid": "AC_ngrok",
+            "account_sid": "AC_trigger",
             "auth_token_secret_id": secret.id,
             "webhook_trigger": trigger.pk,
         }
@@ -181,7 +172,7 @@ class TestTwilioChannelWebhookTrigger:
         from tables.models.webhook_models import WebhookTriggerAuth, WebhookTriggerAuthKind
 
         rc = _make_realtime_channel(db, default_org)
-        trigger = _make_webhook_trigger_with_ngrok(default_org, path="claimed-webhook-kind")
+        trigger = _make_webhook_trigger(default_org, path="claimed-webhook-kind")
         WebhookTriggerAuth.objects.create(
             trigger=trigger, kind=WebhookTriggerAuthKind.WEBHOOK
         )
@@ -211,7 +202,7 @@ class TestTwilioChannelWebhookTrigger:
 
         rc = _make_realtime_channel(db, default_org)
         tc = _make_twilio_channel(rc, default_org)
-        trigger = _make_webhook_trigger_with_ngrok(default_org, path="claimed-telegram-kind")
+        trigger = _make_webhook_trigger(default_org, path="claimed-telegram-kind")
         WebhookTriggerAuth.objects.create(
             trigger=trigger, kind=WebhookTriggerAuthKind.TELEGRAM
         )
@@ -229,7 +220,7 @@ class TestTwilioChannelWebhookTrigger:
         """Two TwilioChannels may point at the same WebhookTrigger."""
         rc1 = _make_realtime_channel(db, default_org)
         rc2 = RealtimeChannel.objects.create(name="channel-b", org=default_org)
-        trigger = _make_webhook_trigger_with_ngrok(default_org, path="shared-trigger")
+        trigger = _make_webhook_trigger(default_org, path="shared-trigger")
 
         url = reverse("twiliochannel-list")
         for rc, sid in [(rc1, "AC_one"), (rc2, "AC_two")]:
@@ -260,7 +251,7 @@ class TestTwilioChannelWebhookTrigger:
     def test_patch_twilio_channel_remove_trigger(self, auth_client, db, default_org):
         """PATCH webhook_trigger=null should clear the FK."""
         rc = _make_realtime_channel(db, default_org)
-        trigger = _make_webhook_trigger_with_ngrok(
+        trigger = _make_webhook_trigger(
             default_org, path="removable-trigger"
         )
         tc = _make_twilio_channel(rc, default_org, webhook_trigger=trigger)
@@ -273,14 +264,12 @@ class TestTwilioChannelWebhookTrigger:
         tc.refresh_from_db()
         assert tc.webhook_trigger_id is None
 
-    def test_create_twilio_channel_rejected_when_direct_trigger_has_no_public_https(
+    def test_create_twilio_channel_rejected_without_public_https(
         self, auth_client, db, default_org, server_without_public_https
     ):
         """Refused when the channel is attached, not only later at `configure-webhook`."""
         rc = _make_realtime_channel(db, default_org)
-        trigger = _make_direct_webhook_trigger(
-            default_org, path="create-time-direct-reject"
-        )
+        trigger = _make_webhook_trigger(default_org, path="create-time-reject")
         secret = _make_secret(default_org, "tok_direct_reject")
 
         url = reverse("twiliochannel-list")
@@ -298,17 +287,15 @@ class TestTwilioChannelWebhookTrigger:
         assert response.status_code == 400, response.json()
         assert response.json()["message"] == (
             "webhook_trigger: Twilio needs a public https address. "
-            "Set WEBHOOK_PUBLIC_BASE_URL to this server's https address, or use Ngrok."
+            "Set WEBHOOK_PUBLIC_BASE_URL to this server's https address."
         )
         assert not TwilioChannel.objects.filter(channel=rc).exists()
 
-    def test_configure_webhook_rejects_direct_trigger_without_public_https(
+    def test_configure_webhook_rejects_a_trigger_without_public_https(
         self, auth_client, db, default_org, server_without_public_https
     ):
         rc = _make_realtime_channel(db, default_org)
-        trigger = _make_direct_webhook_trigger(
-            default_org, path="cfg-direct"
-        )
+        trigger = _make_webhook_trigger(default_org, path="cfg-no-https")
         _make_twilio_channel(
             rc,
             default_org,
@@ -329,20 +316,27 @@ class TestTwilioChannelWebhookTrigger:
         assert "public https address" in response.json()["error"]
 
     @pytest.mark.parametrize(
-        ("make_trigger", "error"),
+        ("public_base_url", "make_trigger", "error"),
         [
-            (lambda org: _make_webhook_trigger_with_ngrok(org, path="vp-ngrok"), None),
-            (lambda org: _make_direct_webhook_trigger(org, path="vp-direct"), "public https address"),
-            (lambda org: None, "no webhook trigger"),
+            ("https://staff.example.com", lambda org: _make_webhook_trigger(org, "vp-live"), None),
+            (
+                "http://localhost",
+                lambda org: _make_webhook_trigger(org, "vp-no-https"),
+                "public https address",
+            ),
+            ("https://staff.example.com", lambda org: None, "no webhook trigger"),
+            ("https://staff.example.com", _make_binned_trigger, "no webhook trigger"),
         ],
-        ids=["ngrok", "direct-without-public-https", "no-trigger"],
+        ids=["live-with-public-https", "without-public-https", "no-trigger", "binned-trigger"],
     )
-    def test_validate_provider_accepts_only_a_publicly_reachable_trigger(
-        self, db, default_org, server_without_public_https, make_trigger, error
+    def test_validate_provider_accepts_only_a_live_trigger_on_public_https(
+        self, db, default_org, settings, public_base_url, make_trigger, error
     ):
         rc = _make_realtime_channel(db, default_org)
         trigger = make_trigger(default_org)
         tc = _make_twilio_channel(rc, default_org, **({"webhook_trigger": trigger} if trigger else {}))
+        settings.WEBHOOK_PUBLIC_BASE_URL = public_base_url
+        tc.refresh_from_db()
 
         message = tc.validate_provider()
 
@@ -355,7 +349,7 @@ class TestTwilioChannelWebhookTrigger:
         self, auth_client, db, default_org
     ):
         """GET /realtime-channels/{id}/ should include twilio.webhook_trigger with path and live_url."""
-        trigger = _make_webhook_trigger_with_ngrok(default_org, path="realtime-voice")
+        trigger = _make_webhook_trigger(default_org, path="realtime-voice")
         rc = _make_realtime_channel(db, default_org)
         _make_twilio_channel(rc, default_org, webhook_trigger=trigger)
 
@@ -370,9 +364,9 @@ class TestTwilioChannelWebhookTrigger:
         wt = twilio.get("webhook_trigger")
         assert wt is not None, "webhook_trigger missing in twilio"
         assert wt["path"] == "realtime-voice"
-        # live_url is null in test env (no Redis tunnel running)
-        assert "live_url" in wt
-        assert wt["live_url"] is None
+        assert wt["live_url"] == (
+            f"https://staff.example.com/webhooks/{trigger.public_id.hex}/realtime-voice"
+        )
 
 
 @pytest.mark.django_db
@@ -677,7 +671,7 @@ class TestRealtimeChannelLookupByToken:
             display_name="Lookup Editor Name",
         )
         rc = _make_realtime_channel(db, default_org, created_by=editor)
-        trigger = _make_webhook_trigger_with_ngrok(default_org, path="lookup-authorship")
+        trigger = _make_webhook_trigger(default_org, path="lookup-authorship")
         _make_twilio_channel(rc, webhook_trigger=trigger)
         record_last_edit(rc, editor)
         record_last_edit(trigger, editor)
@@ -838,7 +832,7 @@ class TestTwilioConfigureWebhookInputValidation:
         self, auth_client, db, default_org, account_sid, phone_sid, token, enabled, expected_status, error
     ):
         rc = _make_realtime_channel(db, default_org, is_enabled=enabled)
-        trigger = _make_webhook_trigger_with_ngrok(default_org, path="cfg-invalid")
+        trigger = _make_webhook_trigger(default_org, path="cfg-invalid")
         _make_twilio_channel(rc, default_org, webhook_trigger=trigger, account_sid=account_sid)
 
         with mock.patch("tables.services.twilio_service._twilio_request") as mocked:
@@ -852,17 +846,56 @@ class TestTwilioConfigureWebhookInputValidation:
         assert response.json() == {"error": error}
         mocked.assert_not_called()
 
+    def test_configure_webhook_on_a_binned_trigger_is_refused_without_calling_twilio(
+        self, auth_client, db, default_org
+    ):
+        """The channel keeps its link to a binned trigger, but the trigger has no address."""
+        rc = _make_realtime_channel(db, default_org)
+        trigger = _make_webhook_trigger(default_org, path="cfg-binned")
+        _make_twilio_channel(
+            rc, default_org, webhook_trigger=trigger, account_sid="AC" + "0" * 32
+        )
+        trigger.delete()
+
+        with mock.patch("tables.services.twilio_service._twilio_request") as mocked:
+            response = auth_client.post(
+                reverse("twilio-configure-webhook"),
+                {"phone_sid": "PN" + "0" * 32, "channel_token": str(rc.token)},
+                format="json",
+            )
+
+        assert response.status_code == 400, response.json()
+        assert response.json() == {"error": "No webhook trigger configured for this channel"}
+        mocked.assert_not_called()
+
+    def test_configure_webhook_points_twilio_at_the_servers_voice_url(
+        self, auth_client, db, default_org
+    ):
+        rc = _make_realtime_channel(db, default_org)
+        trigger = _make_webhook_trigger(default_org, path="cfg-voice-url")
+        _make_twilio_channel(
+            rc, default_org, webhook_trigger=trigger, account_sid="AC" + "0" * 32
+        )
+
+        with mock.patch("tables.services.twilio_service._twilio_request") as mocked:
+            response = auth_client.post(
+                reverse("twilio-configure-webhook"),
+                {"phone_sid": "PN" + "0" * 32, "channel_token": str(rc.token)},
+                format="json",
+            )
+
+        assert response.status_code == 200, response.json()
+        assert mocked.call_args.kwargs["data"]["VoiceUrl"] == (
+            f"https://staff.example.com/voice/{rc.token}"
+        )
+
     def test_twilio_http_error_returns_generic_sanitized_body(
         self, auth_client, db, default_org
     ):
         """A raw upstream Twilio error body (which can contain account
         details) must never be reflected verbatim to the caller."""
         rc = _make_realtime_channel(db, default_org)
-        trigger = _make_webhook_trigger_with_ngrok(
-            default_org,
-            path="cfg-twilio-http-error",
-            domain="cfg-error.example.ngrok.io",
-        )
+        trigger = _make_webhook_trigger(default_org, path="cfg-twilio-http-error")
         _make_twilio_channel(
             rc,
             default_org,
@@ -902,11 +935,7 @@ class TestTwilioConfigureWebhookInputValidation:
         """An error that is not a Twilio HTTP answer (unreachable host, bad
         JSON, a bug) is a 502 whose body never carries the error's text."""
         rc = _make_realtime_channel(db, default_org)
-        trigger = _make_webhook_trigger_with_ngrok(
-            default_org,
-            path="cfg-twilio-unexpected-error",
-            domain="cfg-unexpected.example.ngrok.io",
-        )
+        trigger = _make_webhook_trigger(default_org, path="cfg-twilio-unexpected-error")
         _make_twilio_channel(
             rc,
             default_org,
@@ -1102,15 +1131,15 @@ class TestRealtimeChannelInactiveChannelStaysManageable:
 
 
 @pytest.mark.django_db
-class TestTwilioOnDirectTrigger:
-    """Twilio calls a direct trigger only on a public https address: the call webhook
-    and its media stream both go to this server's own address."""
+class TestTwilioNeedsPublicHttps:
+    """Twilio calls a trigger only on a public https address: the call webhook and its
+    media stream both go to this server's own address."""
 
-    def test_channel_is_created_on_a_direct_trigger_with_public_https(
+    def test_channel_is_created_on_a_trigger_with_public_https(
         self, auth_client, db, default_org, server_with_public_https
     ):
         rc = _make_realtime_channel(db, default_org)
-        trigger = _make_direct_webhook_trigger(default_org, path="voice-direct")
+        trigger = _make_webhook_trigger(default_org, path="voice-https")
         secret = _make_secret(default_org, "tok_direct")
 
         response = auth_client.post(
@@ -1127,13 +1156,13 @@ class TestTwilioOnDirectTrigger:
         assert response.status_code == 201, response.json()
         assert TwilioChannel.objects.get(channel=rc).webhook_trigger_id == trigger.pk
 
-    def test_a_channel_already_on_a_direct_trigger_stays_editable_without_public_https(
+    def test_a_channel_already_on_a_trigger_stays_editable_without_public_https(
         self, auth_client, db, default_org, server_without_public_https
     ):
         """Linked while the server had a public https address; `configure-webhook` still
         refuses it, but the channel's other settings can be saved."""
         rc = _make_realtime_channel(db, default_org)
-        trigger = _make_direct_webhook_trigger(default_org, path="voice-direct-kept")
+        trigger = _make_webhook_trigger(default_org, path="voice-kept")
         tc = _make_twilio_channel(rc, default_org, webhook_trigger=trigger)
 
         response = auth_client.patch(
@@ -1146,11 +1175,11 @@ class TestTwilioOnDirectTrigger:
         tc.refresh_from_db()
         assert (tc.account_sid, tc.webhook_trigger_id) == ("AC_changed", trigger.pk)
 
-    def test_linking_an_existing_channel_to_a_direct_trigger_is_refused_without_public_https(
+    def test_linking_an_existing_channel_to_a_trigger_is_refused_without_public_https(
         self, auth_client, db, default_org, server_without_public_https
     ):
         rc = _make_realtime_channel(db, default_org)
-        trigger = _make_direct_webhook_trigger(default_org, path="voice-direct-new-link")
+        trigger = _make_webhook_trigger(default_org, path="voice-new-link")
         tc = _make_twilio_channel(rc, default_org)
 
         response = auth_client.patch(
@@ -1162,60 +1191,7 @@ class TestTwilioOnDirectTrigger:
         assert response.status_code == 400, response.json()
         assert response.json()["message"] == (
             "webhook_trigger: Twilio needs a public https address. "
-            "Set WEBHOOK_PUBLIC_BASE_URL to this server's https address, or use Ngrok."
+            "Set WEBHOOK_PUBLIC_BASE_URL to this server's https address."
         )
         tc.refresh_from_db()
         assert tc.webhook_trigger_id is None
-
-    def test_trigger_with_a_channel_cannot_switch_to_direct_without_public_https(
-        self, auth_client, db, default_org, server_without_public_https
-    ):
-        trigger = _make_webhook_trigger_with_ngrok(default_org, path="voice-switch-refused")
-        _make_twilio_channel(_make_realtime_channel(db, default_org), webhook_trigger=trigger)
-
-        response = auth_client.patch(
-            reverse("webhooktrigger-detail", args=[trigger.pk]),
-            {"provider_type": "direct"},
-            format="json",
-        )
-
-        assert response.status_code == 400, response.json()
-        assert response.json()["message"] == (
-            "provider_type: Twilio needs a public https address. "
-            "Set WEBHOOK_PUBLIC_BASE_URL to this server's https address, or use Ngrok."
-        )
-        trigger.refresh_from_db()
-        assert trigger.provider_type == ProviderType.NGROK
-
-    def test_trigger_with_a_channel_switches_to_direct_with_public_https(
-        self, auth_client, db, default_org, server_with_public_https
-    ):
-        trigger = _make_webhook_trigger_with_ngrok(default_org, path="voice-switch-allowed")
-        _make_twilio_channel(_make_realtime_channel(db, default_org), webhook_trigger=trigger)
-
-        response = auth_client.patch(
-            reverse("webhooktrigger-detail", args=[trigger.pk]),
-            {"provider_type": "direct"},
-            format="json",
-        )
-
-        assert response.status_code == 200, response.json()
-        assert response.json()["live_url"] == (
-            f"https://staff.example.com/webhooks/{trigger.public_id.hex}/voice-switch-allowed"
-        )
-
-    def test_trigger_without_a_channel_switches_to_direct_without_public_https(
-        self, auth_client, default_org, server_without_public_https
-    ):
-        """A plain webhook needs no public address, so nothing stops the switch."""
-        trigger = _make_webhook_trigger_with_ngrok(default_org, path="plain-switch")
-
-        response = auth_client.patch(
-            reverse("webhooktrigger-detail", args=[trigger.pk]),
-            {"provider_type": "direct"},
-            format="json",
-        )
-
-        assert response.status_code == 200, response.json()
-        trigger.refresh_from_db()
-        assert trigger.provider_type == ProviderType.DIRECT

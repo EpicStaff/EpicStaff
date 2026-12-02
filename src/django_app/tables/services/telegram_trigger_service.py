@@ -23,7 +23,6 @@ from tables.exceptions import (
     TelegramRegistrationBlockedError,
     TelegramRegistrationFailedError,
     TelegramRegistrationPreconditionError,
-    TelegramTunnelUnavailableError,
     TelegramWebhookInfoUnavailableError,
 )
 from tables.models.graph_models import TelegramTriggerNode
@@ -57,13 +56,13 @@ TELEGRAM_API_TIMEOUT_SECONDS = 10
 WEBHOOK_INFO_CONNECT_READ_TIMEOUT_SECONDS = (3, 5)
 
 
-def build_telegram_callback_url(tunnel_url: str, webhook_trigger: WebhookTrigger) -> str:
-    """Return the URL Telegram must call for a trigger: `<tunnel>/webhooks/<public id>/<path>/`.
+def build_telegram_callback_url(base_url: str, webhook_trigger: WebhookTrigger) -> str:
+    """Return the URL Telegram must call for a trigger: `<base>/webhooks/<public id>/<path>/`.
 
-    A bot still registered at the old `<tunnel>/webhooks/<path>/` keeps being served while
+    A bot still registered at the old `<base>/webhooks/<path>/` keeps being served while
     the trigger has its legacy route, and the webhook-info panel reports it as a mismatch.
     """
-    return f"{build_webhook_url(tunnel_url, webhook_trigger)}/"
+    return f"{build_webhook_url(base_url, webhook_trigger)}/"
 
 
 def _is_same_callback_url(registered_url: str, expected_url: str) -> bool:
@@ -80,7 +79,6 @@ _SILENT_REGISTRATION_BLOCKERS = frozenset(
         TelegramRegistrationBlockerCode.NO_WEBHOOK_TRIGGER,
         TelegramRegistrationBlockerCode.WEBHOOK_TRIGGER_IN_RECYCLE_BIN,
         TelegramRegistrationBlockerCode.WEBHOOK_TRIGGER_OFFLINE,
-        TelegramRegistrationBlockerCode.NO_TUNNEL_PROVIDER,
     }
 )
 
@@ -162,12 +160,6 @@ def _resolve_registration_secret_or_blocker(
             TelegramRegistrationBlockerCode.WEBHOOK_TRIGGER_OFFLINE,
             "This node's webhook trigger is offline.",
         ), None
-    if webhook_trigger.provider_type is None:
-        return TelegramRegistrationBlocker(
-            TelegramRegistrationBlockerCode.NO_TUNNEL_PROVIDER,
-            "This node's webhook trigger has no tunnel provider configured.",
-        ), None
-
     if not trigger_has_public_https_url(webhook_trigger):
         return TelegramRegistrationBlocker(
             TelegramRegistrationBlockerCode.PUBLIC_URL_NOT_HTTPS, TELEGRAM_NEEDS_PUBLIC_HTTPS
@@ -366,9 +358,9 @@ class TelegramTriggerService(metaclass=SingletonMeta):
         registration already exists for the SAME resolved callback URL, the
         SAME bot API key, AND the SAME secret -- compared by their actual
         values, not by `webhook_trigger` id, since the same `WebhookTrigger`
-        row can resolve to a different tunnel URL over time (e.g. its domain
-        changes), the same node can be repointed at a different Telegram
-        bot while the trigger/tunnel stays put, and the user can edit the
+        row resolves to a different URL when its path or the server's public
+        address changes, the same node can be repointed at a different
+        Telegram bot while the trigger stays put, and the user can edit the
         trigger's secret at any time via the API. Any of these changes must
         still trigger a real resync.
 
@@ -379,9 +371,8 @@ class TelegramTriggerService(metaclass=SingletonMeta):
         bot key; the webhook-info panel reports that conflict. A failed lookup
         keeps the skip. `force=True` always sends `setWebhook`, with no lookup.
 
-        Static configuration problems and the bot key are checked first,
-        before waiting for the tunnel, by the same rules the webhook-info
-        panel reports.
+        Static configuration problems and the bot key are checked first, by
+        the same rules the webhook-info panel reports.
 
         Args:
             single_attempt: Send `setWebhook` once instead of retrying
@@ -391,11 +382,9 @@ class TelegramTriggerService(metaclass=SingletonMeta):
         Raises:
             TelegramRegistrationPreconditionError: A configuration blocker
                 other than a missing bot key, a missing, binned or offline
-                webhook trigger, or a missing tunnel provider (400). Its message
-                is safe to log.
+                webhook trigger (400). Its message is safe to log.
             SecretResolutionError: The bot key secret cannot be read.
-            RegisterTelegramTriggerError: The tunnel URL is unavailable (503),
-                or `setWebhook` failed. A failed `setWebhook`'s detail can
+            RegisterTelegramTriggerError: `setWebhook` failed. Its detail can
                 contain the bot token: never log or return it.
         """
         blocker, secret_token = _resolve_registration_secret_or_blocker(telegram_trigger_instance)
@@ -412,7 +401,6 @@ class TelegramTriggerService(metaclass=SingletonMeta):
         webhook_trigger: WebhookTrigger = telegram_trigger_instance.webhook_trigger
         # Never None here: the blocker check above returned a secret, so the trigger has Telegram auth.
         trigger_auth: WebhookTriggerAuth = webhook_trigger.auth
-        # Resolved before the tunnel wait so an unreadable key fails without waiting.
         bot_api_key = secret_resolver.resolve(
             # webhook_trigger carries the same org as the node's graph and is
             # available here without requiring a saved/loaded graph.
@@ -420,32 +408,10 @@ class TelegramTriggerService(metaclass=SingletonMeta):
             org_id=webhook_trigger.org_id,
             context="TelegramTriggerNode.telegram_bot_api_key",
         )
-        try:
-            webhook_tunnel_url = self.webhook_trigger_service.wait_for_tunnel_url_for_trigger(
-                webhook_trigger
-            )
-        except Exception as error:
-            # The detail reaches API clients, so it never carries the cause's
-            # text (a Redis or database error), and the cause is not chained.
-            # It is logged by type only: a traceback with loguru's `diagnose`
-            # would print the resolved bot token held in a local variable.
-            logger.error(
-                "[TelegramTrigger] Failed to fetch the tunnel URL for webhook trigger "
-                "{trigger_id}: {error_type}",
-                trigger_id=webhook_trigger.pk,
-                error_type=type(error).__name__,
-            )
-            raise RegisterTelegramTriggerError(
-                "Failed to fetch tunnel URL.", status_code=503
-            ) from None
-
-        if not webhook_tunnel_url:
-            raise RegisterTelegramTriggerError(
-                "Tunnel URL is not yet available, try again once the tunnel is established.",
-                status_code=503,
-            )
-
-        telegram_webhook_url = build_telegram_callback_url(webhook_tunnel_url, webhook_trigger)
+        # The blocker check above refused a binned trigger, the only one without an address.
+        telegram_webhook_url = build_telegram_callback_url(
+            webhook_trigger.get_webhook_url(), webhook_trigger
+        )
 
         recorded_as_registered = (
             not force
@@ -856,7 +822,6 @@ class TelegramTriggerService(metaclass=SingletonMeta):
             TelegramRegistrationBlockedError: The node's configuration makes
                 registration impossible; carries the blocker.
             SecretResolutionError: The bot key secret cannot be read.
-            TelegramTunnelUnavailableError: The trigger's tunnel URL is unavailable.
             TelegramBotKeyRejectedError: Telegram answered 401/404 for the bot key.
             TelegramRegistrationFailedError: Telegram failed the registration.
                 The cause is logged by type only, never its text.
@@ -884,8 +849,6 @@ class TelegramTriggerService(metaclass=SingletonMeta):
             )
             if error.telegram_http_status in BOT_KEY_REJECTED_HTTP_STATUSES:
                 raise TelegramBotKeyRejectedError() from None
-            if error.status_code == TelegramTunnelUnavailableError.status_code:
-                raise TelegramTunnelUnavailableError() from None
             raise TelegramRegistrationFailedError() from None
         except SecretResolutionError:
             raise
@@ -995,7 +958,7 @@ class TelegramTriggerService(metaclass=SingletonMeta):
         webhook_trigger = telegram_trigger_node.webhook_trigger
         if webhook_trigger is None or not trigger_has_public_https_url(webhook_trigger):
             return None
-        tunnel_url = self.webhook_trigger_service.get_tunnel_url_for_trigger(webhook_trigger)
-        if not tunnel_url:
+        base_url = self.webhook_trigger_service.get_public_base_url(webhook_trigger)
+        if not base_url:
             return None
-        return build_telegram_callback_url(tunnel_url, webhook_trigger)
+        return build_telegram_callback_url(base_url, webhook_trigger)

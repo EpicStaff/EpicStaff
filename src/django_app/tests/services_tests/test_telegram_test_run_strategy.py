@@ -5,7 +5,6 @@ from tables.exceptions import InvalidTestRunPayloadError
 from tables.models import Graph, WebhookTrigger
 from tables.models.graph_models import TelegramTriggerNode, TelegramTriggerNodeField
 from tables.models.session_models import SessionTrigger
-from tables.models.webhook_models import ProviderType
 from tables.services.telegram_trigger_service import TelegramTriggerService
 from tables.services.trigger_test_run.telegram_trigger_strategy import (
     TelegramTriggerTestRunStrategy,
@@ -198,7 +197,6 @@ class TestTelegramRunInputs:
         node_with_fields.webhook_trigger = WebhookTrigger.objects.create(
             path="telegram-strategy-handler-link",
             org=default_org,
-            provider_type=ProviderType.DIRECT,
         )
         node_with_fields.save()
         telegram_trigger_service = TelegramTriggerService()

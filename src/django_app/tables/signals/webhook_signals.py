@@ -8,10 +8,9 @@ from loguru import logger
 from tables.models.graph_models import WebhookTriggerNode
 from tables.models.secret_models import Secret
 from tables.models.webhook_models import (
-    DirectWebhookConfig,
-    NgrokWebhookConfig,
     RealtimeChannel,
     TwilioChannel,
+    WebhookTrigger,
     WebhookTriggerAuth,
     WebhookTriggerAuthKind,
 )
@@ -23,15 +22,23 @@ def _re_register_webhooks(sender, instance) -> None:
     WebhookTriggerService().register_webhooks_after_commit(f"{sender.__name__} ID: {instance.pk}")
 
 
-@receiver(post_save, sender=NgrokWebhookConfig)
-@receiver(post_save, sender=DirectWebhookConfig)
-def webhook_config_post_save_handler(sender, instance, **_):
+@receiver(post_save, sender=WebhookTrigger)
+def webhook_trigger_post_save_handler(sender, instance: WebhookTrigger, **_):
+    """Every saved setting of a trigger is in the config set the webhook service serves.
+
+    Binning and restoring save the trigger too, so a binned trigger drops out of the
+    set and a restored one comes back.
+    """
     _re_register_webhooks(sender, instance)
 
 
-@receiver(post_delete, sender=NgrokWebhookConfig)
-@receiver(post_delete, sender=DirectWebhookConfig)
-def webhook_config_post_delete_handler(sender, instance, **_):
+@receiver(post_delete, sender=WebhookTrigger)
+def webhook_trigger_post_delete_handler(sender, instance: WebhookTrigger, **_):
+    """A hard-deleted trigger must not stay served by the webhook service.
+
+    The live case is organization deletion's cascade. A purge only removes triggers
+    that are already binned, which the config set no longer holds.
+    """
     _re_register_webhooks(sender, instance)
 
 
@@ -206,11 +213,8 @@ def realtime_channel_post_delete_handler(sender, instance: RealtimeChannel, **_)
 
 
 def _secret_feeds_tunnels(secret_id: int) -> bool:
-    """A tunnel's auth or ngrok token uses the secret: the webhook service's registry holds its value."""
-    return (
-        WebhookTriggerAuth.all_objects.filter(secret_id=secret_id).exists()
-        or NgrokWebhookConfig.all_objects.filter(auth_token_secret_id=secret_id).exists()
-    )
+    """A trigger's auth uses the secret: the webhook service's registry holds its value."""
+    return WebhookTriggerAuth.all_objects.filter(secret_id=secret_id).exists()
 
 
 @receiver(post_save, sender=Secret)

@@ -1151,9 +1151,9 @@ class TestV5ToV6:
 
 
 class TestV6ToV7:
-    """The webhook provider `localhost` is called `direct` from v7 on."""
+    """A webhook trigger has no provider from v7 on: the `provider_type` key is dropped."""
 
-    def test_a_localhost_trigger_becomes_a_direct_trigger_and_others_are_left_alone(self):
+    def test_the_provider_key_is_dropped_whatever_it_held(self):
         data = v6_to_v7(
             {
                 EntityType.WEBHOOK_TRIGGER: [
@@ -1167,9 +1167,9 @@ class TestV6ToV7:
         )
 
         assert data[EntityType.WEBHOOK_TRIGGER] == [
-            {"id": 1, "path": "local", "provider_type": "direct"},
-            {"id": 2, "path": "tunnel", "provider_type": "ngrok"},
-            {"id": 3, "path": "unconfigured", "provider_type": None},
+            {"id": 1, "path": "local"},
+            {"id": 2, "path": "tunnel"},
+            {"id": 3, "path": "unconfigured"},
             {"id": 4, "path": "no-provider-key"},
         ]
 
@@ -1187,7 +1187,7 @@ class TestV6ToV7:
         )
 
         assert converted["version"] == IMPORT_VERSION
-        assert converted[EntityType.WEBHOOK_TRIGGER][0]["provider_type"] == "direct"
+        assert converted[EntityType.WEBHOOK_TRIGGER] == [{"id": 1, "path": "local"}]
 
 
 class TestNodeFileConversion:

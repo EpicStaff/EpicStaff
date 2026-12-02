@@ -14,7 +14,7 @@ from tables.models import (
     Session,
 )
 from tables.models.graph_models import PythonNode, ScheduleTriggerNode, WebhookTriggerNode
-from tables.models.webhook_models import ProviderType, WebhookTrigger
+from tables.models.webhook_models import WebhookTrigger
 from tables.services.schedule_trigger_service import ScheduleTriggerService
 from tables.services.webhook_trigger_service import WebhookTriggerService
 
@@ -196,7 +196,7 @@ def test_a_webhook_into_the_plugin_s_flow_starts_nothing(grant, acme, redis_clie
     own(forecast, grant)
     plain = flow(acme, "Plain")
     trigger = WebhookTrigger.objects.create(
-        path="weather-hook", org=acme, provider_type=ProviderType.DIRECT
+        path="weather-hook", org=acme
     )
     for graph in (forecast, plain):
         WebhookTriggerNode.objects.create(

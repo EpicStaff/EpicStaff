@@ -16,8 +16,6 @@ from rbac.models import Organization
 from rbac.models import OrganizationUser, Role, RolePermission
 from rbac.models.enums import Permission, ResourceType
 from tables.models.webhook_models import (
-    NgrokWebhookConfig,
-    ProviderType,
     WebhookTrigger,
     WebhookTriggerAuth,
     WebhookTriggerAuthKind,
@@ -89,17 +87,10 @@ def other_secret(default_org):
 
 @pytest.fixture
 def trigger(default_org, secret) -> WebhookTrigger:
-    # provider_type=ngrok (with its own config row) rather than direct, purely so
-    # `to_representation` (run after every successful PATCH) has something to read at
-    # `instance.ngrok` -- this fixture's provider is otherwise unrelated to the
-    # `auth_secret_id` field under test, which lives on the trigger's separate `auth`
-    # (kind=webhook) row.
     trigger = WebhookTrigger.objects.create(
         path="wtauth-trigger",
-        provider_type=ProviderType.NGROK,
         org=default_org,
     )
-    NgrokWebhookConfig.objects.create(trigger=trigger, name="tunnel")
     WebhookTriggerAuth.objects.create(
         trigger=trigger, kind=WebhookTriggerAuthKind.WEBHOOK, secret=secret
     )
@@ -161,14 +152,14 @@ def twilio_secret(default_org):
 
 
 @pytest.fixture
-def twilio_trigger(default_org, twilio_secret) -> WebhookTrigger:
-    """A trigger whose auth row is kind=twilio with a secret already attached -- the state a TwilioChannel claiming a trigger produces via its own post_save signal, built here directly by ORM since set_trigger_auth_secret refuses to create it."""
+def twilio_trigger(default_org, twilio_secret, server_with_public_https) -> WebhookTrigger:
+    """A trigger whose auth row is kind=twilio with a secret already attached -- the state a TwilioChannel claiming a trigger produces via its own post_save signal, built here directly by ORM since set_trigger_auth_secret refuses to create it.
+
+    On a public https server, so Twilio auth is allowed at all and only the claimed secret decides."""
     trigger = WebhookTrigger.objects.create(
         path="wtauth-twilio-trigger",
-        provider_type=ProviderType.NGROK,
         org=default_org,
     )
-    NgrokWebhookConfig.objects.create(trigger=trigger, name="tunnel")
     WebhookTriggerAuth.objects.create(
         trigger=trigger, kind=WebhookTriggerAuthKind.TWILIO, secret=twilio_secret
     )
@@ -297,13 +288,13 @@ class TestEditFormRoundTripOfTheReturnedSecretId:
 def test_another_orgs_trigger_and_its_secret_id_are_not_readable(client_as, admin_acme, acme, beta):
     beta_secret = secret_service.create(text=_LONG_ENOUGH, org=beta, name="WTAUTH_BETA_SECRET")
     beta_trigger = WebhookTrigger.objects.create(
-        path="wtauth-beta-trigger", provider_type=None, org=beta
+        path="wtauth-beta-trigger", org=beta
     )
     WebhookTriggerAuth.objects.create(
         trigger=beta_trigger, kind=WebhookTriggerAuthKind.WEBHOOK, secret=beta_secret
     )
     acme_trigger = WebhookTrigger.objects.create(
-        path="wtauth-acme-trigger", provider_type=None, org=acme
+        path="wtauth-acme-trigger", org=acme
     )
     client = client_as(admin_acme)
     client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))

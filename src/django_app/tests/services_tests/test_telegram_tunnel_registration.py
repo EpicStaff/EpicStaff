@@ -8,8 +8,8 @@ be attached to both node types at once (zero, one, or both fan out).
 
 This suite proves:
 
-(a) the tunnel name registered by the converter is always the bare path,
-    regardless of which trigger node type(s) are attached;
+(a) the config the converter sends to the webhook service is always keyed by the
+    bare path, regardless of which trigger node type(s) are attached;
 (b) `redis_pubsub.webhook_events_handler` fans a single inbound event out to
     both `WebhookTriggerService` and `TelegramTriggerService` independently --
     a trigger attached to both node types starts sessions for both, and one
@@ -29,9 +29,6 @@ from tables.models.graph_models import Graph, TelegramTriggerNode, WebhookTrigge
 from tables.models.python_models import PythonCode
 from tables.models.session_models import Session
 from tables.models.webhook_models import (
-    DirectWebhookConfig,
-    NgrokWebhookConfig,
-    ProviderType,
     WebhookTriggerAuth,
     WebhookTriggerAuthKind,
     WebhookTrigger,
@@ -44,6 +41,15 @@ from tables.services.telegram_trigger_service import TelegramTriggerService
 from tables.services.webhook_trigger_service import WebhookTriggerService
 
 from tests.sealed_values import open_sealed
+
+
+PUBLIC_BASE_URL = "https://staff.example.com"
+
+
+@pytest.fixture(autouse=True)
+def public_base_url(settings):
+    """Telegram can call this server: it only calls a public https address."""
+    settings.WEBHOOK_PUBLIC_BASE_URL = PUBLIC_BASE_URL
 
 
 def _empty_session_data() -> SessionData:
@@ -73,10 +79,10 @@ class _FakeRedis:
 
 @pytest.fixture
 def no_registration_side_effects(monkeypatch):
-    """Saving a TelegramTriggerNode fires a signal that pushes the tunnel
-    registration to Redis and calls Telegram's setWebhook; these tests are about
-    the converter and the event fan-out, not that signal (see
-    TestTelegramNodeAttachResyncsTunnelRegistration below)."""
+    """Saving a TelegramTriggerNode fires a signal that publishes the webhook configs
+    to Redis and calls Telegram's setWebhook; these tests are about the converter and
+    the event fan-out, not that signal (see TestTelegramNodeAttachRepublishesConfigs
+    below)."""
     monkeypatch.setattr(WebhookTriggerService, "register_webhooks", lambda self: True)
     monkeypatch.setattr(
         TelegramTriggerService,
@@ -85,8 +91,8 @@ def no_registration_side_effects(monkeypatch):
     )
 
 
-def _trigger_with_nodes(org, path, provider, node_kinds) -> tuple[WebhookTrigger, Graph]:
-    trigger = WebhookTrigger.objects.create(path=path, provider_type=provider, org=org)
+def _trigger_with_nodes(org, path, node_kinds) -> tuple[WebhookTrigger, Graph]:
+    trigger = WebhookTrigger.objects.create(path=path, org=org)
     graph = Graph.objects.create(name=f"g-{path}", org=org)
     if "webhook" in node_kinds:
         WebhookTriggerNode.objects.create(
@@ -96,14 +102,6 @@ def _trigger_with_nodes(org, path, provider, node_kinds) -> tuple[WebhookTrigger
     if "telegram" in node_kinds:
         TelegramTriggerNode.objects.create(node_name=f"{path}-telegram-node", graph=graph, webhook_trigger=trigger)
     return trigger, graph
-
-
-def _ngrok_config(org, trigger) -> NgrokWebhookConfig:
-    return NgrokWebhookConfig.objects.create(
-        name=f"cfg-{trigger.path}",
-        auth_token_secret=secret_service.create(text="tok", org=org, name=f"cfg-{trigger.path}-secret"),
-        trigger=trigger,
-    )
 
 
 NODE_KINDS = pytest.mark.parametrize(
@@ -116,18 +114,12 @@ NODE_KINDS = pytest.mark.parametrize(
 @pytest.mark.django_db
 @pytest.mark.usefixtures("no_registration_side_effects")
 @NODE_KINDS
-@pytest.mark.parametrize("provider", [ProviderType.NGROK, ProviderType.DIRECT])
-def test_tunnel_is_registered_under_the_path_and_organization_key_whatever_nodes_are_attached(
-    default_org, node_kinds, provider
+def test_config_is_keyed_by_the_path_and_organization_whatever_nodes_are_attached(
+    default_org, node_kinds
 ):
-    trigger, _ = _trigger_with_nodes(default_org, "tg-path", provider, node_kinds)
-    converter = ConverterService()
-    if provider == ProviderType.NGROK:
-        config = _ngrok_config(default_org, trigger)
-        pydantic_config = converter.convert_ngrok_webhook_config_to_pydantic(config)
-    else:
-        config = DirectWebhookConfig.objects.create(trigger=trigger)
-        pydantic_config = converter.convert_direct_webhook_config_to_pydantic(config)
+    trigger, _ = _trigger_with_nodes(default_org, "tg-path", node_kinds)
+
+    pydantic_config = ConverterService().convert_webhook_trigger_to_pydantic(trigger)
 
     assert (
         pydantic_config.name,
@@ -135,7 +127,7 @@ def test_tunnel_is_registered_under_the_path_and_organization_key_whatever_nodes
         pydantic_config.public_id,
         pydantic_config.legacy_path_route,
     ) == (trigger.path, trigger.org_id, trigger.public_id.hex, False)
-    assert pydantic_config.unique_id == f"{provider}:{trigger.org_id}:{trigger.path}" == config.get_redis_key()
+    assert pydantic_config.unique_id == f"direct:{trigger.org_id}:{trigger.path}" == trigger.get_redis_key()
 
 
 WEBHOOK_AUTH_PLAINTEXT = "webhook-auth-secret-" + "w" * 20
@@ -143,9 +135,8 @@ WEBHOOK_AUTH_PLAINTEXT = "webhook-auth-secret-" + "w" * 20
 
 @pytest.mark.django_db
 @pytest.mark.usefixtures("no_registration_side_effects")
-def test_ngrok_config_conversion_seals_the_auth_token_and_the_trigger_auth_secret(default_org):
-    trigger, _ = _trigger_with_nodes(default_org, "sealed-path", ProviderType.NGROK, ())
-    config = _ngrok_config(default_org, trigger)
+def test_config_conversion_seals_the_trigger_auth_secret(default_org):
+    trigger, _ = _trigger_with_nodes(default_org, "sealed-path", ())
     WebhookTriggerService().set_trigger_auth_secret(
         trigger,
         secret=secret_service.create(
@@ -154,10 +145,10 @@ def test_ngrok_config_conversion_seals_the_auth_token_and_the_trigger_auth_secre
         kind=WebhookTriggerAuthKind.WEBHOOK,
     )
 
-    pydantic_config = ConverterService().convert_ngrok_webhook_config_to_pydantic(config)
+    trigger.refresh_from_db()
 
-    assert pydantic_config.auth_token != "tok"
-    assert open_sealed(pydantic_config.auth_token) == "tok"
+    pydantic_config = ConverterService().convert_webhook_trigger_to_pydantic(trigger)
+
     assert pydantic_config.auth.secret != WEBHOOK_AUTH_PLAINTEXT
     assert open_sealed(pydantic_config.auth.secret) == WEBHOOK_AUTH_PLAINTEXT
 
@@ -189,8 +180,7 @@ def pubsub(monkeypatch):
 def test_inbound_event_starts_a_session_per_attached_node(
     default_org, pubsub, monkeypatch, node_kinds, webhook_branch_raises, sessions
 ):
-    trigger, graph = _trigger_with_nodes(default_org, "e2e-path", ProviderType.NGROK, node_kinds)
-    _ngrok_config(default_org, trigger)
+    trigger, graph = _trigger_with_nodes(default_org, "e2e-path", node_kinds)
     if webhook_branch_raises:
         monkeypatch.setattr(
             WebhookTriggerService, "handle_webhook_trigger",
@@ -202,7 +192,7 @@ def test_inbound_event_starts_a_session_per_attached_node(
             # Telegram's registered setWebhook URL ends in a slash; the handler normalizes it.
             "path": f"{trigger.path}/",
             "payload": {"message": {"text": "hi"}},
-            "config_id": f"ngrok:{trigger.org_id}:{trigger.path}",
+            "config_id": trigger.get_redis_key(),
         })
     })
 
@@ -210,17 +200,13 @@ def test_inbound_event_starts_a_session_per_attached_node(
 
 
 @pytest.mark.django_db
-class TestTelegramNodeAttachResyncsTunnelRegistration:
-    """Code-review-flagged gap: the realistic ordering is
-    `WebhookTrigger` + `NgrokWebhookConfig`/`DirectWebhookConfig` created
-    FIRST (the only way to obtain one is via `OrgScopedPrimaryKeyRelatedField
-    (queryset=WebhookTrigger.objects.all())` on `TelegramTriggerNodeSerializer`
-    -- it picks an EXISTING trigger, it never creates one), registered under
-    the bare path since no Telegram node exists yet. Attaching a
-    `TelegramTriggerNode` to that trigger afterward must still re-push the
-    tunnel registration via `tables.signals.telegram_signals` so
-    `register_telegram_trigger`'s tunnel-URL read never races a stale
-    (pre-attach) tunnel connection."""
+class TestTelegramNodeAttachRepublishesConfigs:
+    """The realistic ordering is the `WebhookTrigger` created FIRST (the only way to
+    obtain one is via `OrgScopedPrimaryKeyRelatedField(queryset=WebhookTrigger.objects
+    .all())` on `TelegramTriggerNodeSerializer` -- it picks an EXISTING trigger, it
+    never creates one). Attaching a `TelegramTriggerNode` to that trigger afterward
+    must still re-publish the configs via `tables.signals.telegram_signals` before
+    Telegram is told to call the trigger."""
 
     def test_attaching_telegram_node_triggers_register_webhooks(
         self, default_org, monkeypatch
@@ -229,15 +215,7 @@ class TestTelegramNodeAttachResyncsTunnelRegistration:
 
         trigger = WebhookTrigger.objects.create(
             path="attach-resync-path",
-            provider_type=ProviderType.NGROK,
             org=default_org,
-        )
-        NgrokWebhookConfig.objects.create(
-            name="cfg-attach",
-            auth_token_secret=secret_service.create(
-                text="tok", org=default_org, name="cfg-attach-secret"
-            ),
-            trigger=trigger,
         )
 
         calls = []
@@ -259,26 +237,16 @@ class TestTelegramNodeAttachResyncsTunnelRegistration:
             node_name="attach-resync-node", graph=graph, webhook_trigger=trigger
         )
 
-        # Tunnel resync must happen, and BEFORE telling Telegram to
-        # setWebhook -- the outbound registration must reflect the new
-        # (prefixed) name before we ask Telegram to call it / before we try
-        # to read its (now possibly-stale) tunnel URL.
+        # The configs are published BEFORE Telegram is told to setWebhook, so the
+        # webhook service serves the trigger by the time Telegram calls it.
         assert calls == ["register_webhooks", "register_telegram_trigger"]
 
-    def test_deleting_telegram_node_resyncs_tunnel_registration(
+    def test_deleting_telegram_node_republishes_the_configs(
         self, default_org, monkeypatch
     ):
         trigger = WebhookTrigger.objects.create(
             path="detach-resync-path",
-            provider_type=ProviderType.NGROK,
             org=default_org,
-        )
-        NgrokWebhookConfig.objects.create(
-            name="cfg-detach",
-            auth_token_secret=secret_service.create(
-                text="tok", org=default_org, name="cfg-detach-secret"
-            ),
-            trigger=trigger,
         )
         graph = Graph.objects.create(name="g-detach-resync", org=default_org)
         node = TelegramTriggerNode.objects.create(
@@ -307,7 +275,7 @@ class TestUserProvidedTelegramSecretRegistration:
 
     @pytest.fixture(autouse=True)
     def _stub_register_webhooks(self, monkeypatch):
-        """`_make_node()`'s `WebhookTrigger`/`NgrokWebhookConfig`/node saves
+        """`_make_node()`'s `WebhookTrigger`/node saves
         fire unrelated signals that call `register_webhooks()` -- keep that
         a no-op so tests don't need a live Redis. Deliberately does NOT
         touch `TelegramTriggerService.register_telegram_trigger` at the
@@ -333,7 +301,7 @@ class TestUserProvidedTelegramSecretRegistration:
 
         previous = SingletonMeta._instances.get(TelegramTriggerService)
 
-        def _build(*, tunnel_url="https://tunnel.test", register_webhooks_calls=None):
+        def _build(*, register_webhooks_calls=None):
             SingletonMeta._instances.pop(TelegramTriggerService, None)
             calls = (
                 register_webhooks_calls if register_webhooks_calls is not None else []
@@ -341,7 +309,6 @@ class TestUserProvidedTelegramSecretRegistration:
             service = TelegramTriggerService(
                 session_manager_service=SimpleNamespace(),
                 webhook_trigger_service=SimpleNamespace(
-                    wait_for_tunnel_url_for_trigger=lambda trigger: tunnel_url,
                     register_webhooks=lambda: calls.append("register_webhooks") or True,
                 ),
             )
@@ -363,14 +330,7 @@ class TestUserProvidedTelegramSecretRegistration:
     ):
         graph = Graph.objects.create(name=f"g-{path}", org=default_org)
         trigger = WebhookTrigger.objects.create(
-            path=path, provider_type=ProviderType.NGROK, org=default_org
-        )
-        NgrokWebhookConfig.objects.create(
-            name=f"cfg-{path}",
-            auth_token_secret=secret_service.create(
-                text="tok", org=default_org, name=f"{path}-ngrok-secret"
-            ),
-            trigger=trigger,
+            path=path, org=default_org
         )
         if telegram_secret_token is not None:
             self._set_secret(default_org, trigger, telegram_secret_token)
@@ -444,7 +404,7 @@ class TestUserProvidedTelegramSecretRegistration:
         assert auth.kind == WebhookTriggerAuthKind.TELEGRAM
         assert auth.header_name == "X-Telegram-Bot-Api-Secret-Token"
 
-    def test_setwebhook_receives_the_tunnel_callback_url_for_the_trigger_path(
+    def test_setwebhook_receives_the_servers_callback_url_for_the_trigger_path(
         self, default_org, fresh_service, monkeypatch
     ):
         node = self._make_node(
@@ -452,7 +412,7 @@ class TestUserProvidedTelegramSecretRegistration:
             path="callback-url-format",
             telegram_secret_token="UserSecretURL123-xxxxxxxxxxxxxxx",
         )
-        service, _calls = fresh_service(tunnel_url="https://tunnel.test")
+        service, _calls = fresh_service()
         seen = {}
         monkeypatch.setattr(
             service,
@@ -467,7 +427,7 @@ class TestUserProvidedTelegramSecretRegistration:
 
         assert seen["endpoint"] == "setWebhook"
         expected_url = (
-            f"https://tunnel.test/webhooks/{node.webhook_trigger.public_id.hex}/callback-url-format/"
+            f"{PUBLIC_BASE_URL}/webhooks/{node.webhook_trigger.public_id.hex}/callback-url-format/"
         )
         assert seen["params"]["url"] == expected_url
         node.refresh_from_db()
@@ -571,7 +531,7 @@ class TestUserProvidedTelegramSecretRegistration:
 
     def test_setting_a_secret_with_disallowed_characters_is_rejected(self, default_org):
         trigger = WebhookTrigger.objects.create(
-            path="bad-charset-path", provider_type=ProviderType.NGROK, org=default_org
+            path="bad-charset-path", org=default_org
         )
         bad_secret = secret_service.create(
             text="has spaces!", org=default_org, name="bad-charset-secret"
@@ -640,15 +600,10 @@ class TestUserProvidedTelegramSecretRegistration:
 
 
 BOT_TOKEN = "123456789:AAH-live-check-SECRET-bot-token"
-TUNNEL_URL = "https://tunnel.test"
 INVALID_SECRET_TOKEN = "has spaces and SECRET-value!"
 
 
-def _tunnel_must_not_be_awaited(trigger):
-    raise AssertionError("configuration blockers must be reported before waiting for the tunnel")
-
-
-def _apply_blocker(node, blocker_code):
+def _apply_blocker(node, blocker_code, settings):
     """Put an already-registered node into the state named by `blocker_code`, in memory only.
 
     Unsaved on purpose: saving the node would fire the registration signal.
@@ -662,10 +617,8 @@ def _apply_blocker(node, blocker_code):
         node.telegram_bot_api_key_secret = None
     elif blocker_code == "no_webhook_trigger":
         node.webhook_trigger = None
-    elif blocker_code == "no_tunnel_provider":
-        webhook_trigger.provider_type = None
     elif blocker_code == "public_url_not_https":
-        webhook_trigger.provider_type = ProviderType.DIRECT
+        settings.WEBHOOK_PUBLIC_BASE_URL = "http://localhost"
     elif blocker_code == "auth_kind_conflict":
         auth.kind = WebhookTriggerAuthKind.WEBHOOK
     elif blocker_code == "no_telegram_secret":
@@ -729,7 +682,7 @@ class TestRegistrationConfirmsWebhookWithTelegram:
 
     @pytest.fixture
     def expected_url(self):
-        return f"{TUNNEL_URL}/webhooks/{self.PUBLIC_ID.hex}/{self.PATH}/"
+        return f"{PUBLIC_BASE_URL}/webhooks/{self.PUBLIC_ID.hex}/{self.PATH}/"
 
     @pytest.fixture(autouse=True)
     def _stub_register_webhooks(self, monkeypatch):
@@ -744,9 +697,7 @@ class TestRegistrationConfirmsWebhookWithTelegram:
         previous = SingletonMeta._instances.pop(TelegramTriggerService, None)
         yield TelegramTriggerService(
             session_manager_service=SimpleNamespace(),
-            webhook_trigger_service=SimpleNamespace(
-                wait_for_tunnel_url_for_trigger=lambda trigger: TUNNEL_URL,
-            ),
+            webhook_trigger_service=SimpleNamespace(),
         )
         SingletonMeta._instances.pop(TelegramTriggerService, None)
         if previous is not None:
@@ -772,7 +723,6 @@ class TestRegistrationConfirmsWebhookWithTelegram:
         graph = Graph.objects.create(name=f"g-{self.PATH}", org=default_org)
         trigger = WebhookTrigger.objects.create(
             path=self.PATH,
-            provider_type=ProviderType.NGROK,
             org=default_org,
             public_id=self.PUBLIC_ID,
         )
@@ -841,7 +791,7 @@ class TestRegistrationConfirmsWebhookWithTelegram:
     def test_resync_keeps_a_webhook_another_node_holds_for_the_bot_key(
         self, registered_node, service, telegram_api, captured_logs
     ):
-        telegram_api.webhook_info = f"{TUNNEL_URL}/webhooks/other-node-path/"
+        telegram_api.webhook_info = f"{PUBLIC_BASE_URL}/webhooks/other-node-path/"
 
         result = service.register_telegram_trigger(telegram_trigger_instance=registered_node)
 
@@ -857,7 +807,7 @@ class TestRegistrationConfirmsWebhookWithTelegram:
     def test_force_takes_the_bot_key_back_from_another_node(
         self, registered_node, service, telegram_api
     ):
-        telegram_api.webhook_info = f"{TUNNEL_URL}/webhooks/other-node-path/"
+        telegram_api.webhook_info = f"{PUBLIC_BASE_URL}/webhooks/other-node-path/"
 
         result = service.register_telegram_trigger(
             telegram_trigger_instance=registered_node, force=True
@@ -907,7 +857,6 @@ class TestRegistrationConfirmsWebhookWithTelegram:
         Secret.objects.filter(pk=registered_node.telegram_bot_api_key_secret_id).update(
             value="not-a-fernet-token"
         )
-        service.webhook_trigger_service.wait_for_tunnel_url_for_trigger = _tunnel_must_not_be_awaited
 
         with pytest.raises(SecretResolutionError) as exc_info:
             service.register_telegram_trigger(
@@ -939,12 +888,11 @@ class TestRegistrationConfirmsWebhookWithTelegram:
 
         assert telegram_api.endpoints == ["setWebhook"] * expected_attempts
 
-    @pytest.mark.parametrize("blocker_code", ["no_bot_key", "no_webhook_trigger", "no_tunnel_provider"])
+    @pytest.mark.parametrize("blocker_code", ["no_bot_key", "no_webhook_trigger"])
     def test_half_configured_node_is_skipped_quietly_before_any_call(
-        self, registered_node, service, telegram_api, blocker_code
+        self, registered_node, service, telegram_api, settings, blocker_code
     ):
-        _apply_blocker(registered_node, blocker_code)
-        service.webhook_trigger_service.wait_for_tunnel_url_for_trigger = _tunnel_must_not_be_awaited
+        _apply_blocker(registered_node, blocker_code, settings)
 
         result = service.register_telegram_trigger(telegram_trigger_instance=registered_node)
 
@@ -957,7 +905,7 @@ class TestRegistrationConfirmsWebhookWithTelegram:
             (
                 "public_url_not_https",
                 "Telegram needs a public https address. Set WEBHOOK_PUBLIC_BASE_URL to this "
-                "server's https address, or use Ngrok.",
+                "server's https address.",
             ),
             (
                 "auth_kind_conflict",
@@ -977,19 +925,18 @@ class TestRegistrationConfirmsWebhookWithTelegram:
             ),
         ],
     )
-    def test_misconfigured_node_raises_the_same_error_before_waiting_for_the_tunnel(
+    def test_misconfigured_node_raises_the_same_error_before_any_call(
         self,
         registered_node,
         service,
         telegram_api,
-        server_without_public_https,
+        settings,
         blocker_code,
         expected_message,
     ):
         from tables.exceptions import TelegramRegistrationPreconditionError
 
-        _apply_blocker(registered_node, blocker_code)
-        service.webhook_trigger_service.wait_for_tunnel_url_for_trigger = _tunnel_must_not_be_awaited
+        _apply_blocker(registered_node, blocker_code, settings)
 
         with pytest.raises(TelegramRegistrationPreconditionError) as exc_info:
             service.register_telegram_trigger(telegram_trigger_instance=registered_node)

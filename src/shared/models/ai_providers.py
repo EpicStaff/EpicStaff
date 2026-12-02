@@ -199,16 +199,6 @@ class BaseTunnelConfigData(BaseModel):
         return f"{self.__class__._tunnel_prefix()}:{org_segment}:{self.name}"
 
 
-class NgrokConfigData(BaseTunnelConfigData):
-    auth_token: str
-    domain: str | None = None
-    region: Literal["us", "eu", "ap"] | None = None
-
-    @classmethod
-    def _tunnel_prefix(cls) -> str:
-        return "ngrok"
-
-
 class DirectConfigData(BaseTunnelConfigData):
     @classmethod
     def _tunnel_prefix(cls) -> str:
@@ -216,6 +206,5 @@ class DirectConfigData(BaseTunnelConfigData):
 
 
 class WebhookConfigData(BaseModel):
-    ngrok_configs: list[NgrokConfigData] = []
     direct_configs: list[DirectConfigData] = []
     # other configs

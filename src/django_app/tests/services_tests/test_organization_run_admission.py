@@ -6,7 +6,7 @@ from loguru import logger
 from rbac.models import Organization
 from tables.models import Graph, PythonCode, Session
 from tables.models.graph_models import StartNode, WebhookTriggerNode
-from tables.models.webhook_models import ProviderType, WebhookTrigger
+from tables.models.webhook_models import WebhookTrigger
 from tables.services.organization_run_admission import OrganizationInactiveError
 from tables.services.run_admission import (
     RunKind,
@@ -72,7 +72,7 @@ def test_a_superadmin_cannot_run_a_flow_of_a_deactivated_organization(
 
 def test_a_webhook_of_a_deactivated_organization_starts_no_session(acme_flow, monkeypatch):
     trigger = WebhookTrigger.objects.create(
-        path="inactive-org-hook", org=acme_flow.org, provider_type=ProviderType.DIRECT
+        path="inactive-org-hook", org=acme_flow.org
     )
     WebhookTriggerNode.objects.create(
         graph=acme_flow,

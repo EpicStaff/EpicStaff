@@ -5,7 +5,6 @@ import pytest
 from tables.models import Graph, PythonCode, WebhookTrigger
 from tables.models.graph_models import WebhookTriggerNode
 from tables.models.session_models import SessionTrigger
-from tables.models.webhook_models import ProviderType
 from tables.services.trigger_test_run.registry import TEST_RUN_STRATEGIES
 from tables.services.trigger_test_run.telegram_trigger_strategy import (
     TelegramTriggerTestRunStrategy,
@@ -62,7 +61,7 @@ class TestWebhookTriggerTestRunStrategy:
         # The strategy mirrors `handle_webhook_trigger`; renaming the run variable
         # or changing the trigger in only one of them must fail here.
         webhook_node.webhook_trigger = WebhookTrigger.objects.create(
-            path="strategy-handler-link", org=default_org, provider_type=ProviderType.DIRECT
+            path="strategy-handler-link", org=default_org
         )
         webhook_node.save()
         webhook_trigger_service = WebhookTriggerService()

@@ -1,8 +1,8 @@
 import uuid
-from typing import ClassVar, Protocol
+from typing import ClassVar
 
 from django.conf import settings
-from django.core.exceptions import ObjectDoesNotExist, ValidationError
+from django.core.exceptions import ValidationError
 from django.core.validators import RegexValidator
 from django.db import models
 from rbac.models.last_edit import LastEditTrackedModel
@@ -17,93 +17,6 @@ from tables.models.base_models import (
     SoftDeleteMixin,
     soft_delete_consistency_constraint,
 )
-
-
-class ProviderType(models.TextChoices):
-    NGROK = "ngrok"
-    DIRECT = "direct"
-
-
-class TunnelConfig(Protocol):
-    def get_webhook_url(self) -> str | None: ...
-    def get_redis_key(self) -> str: ...
-
-
-class NgrokWebhookConfig(SoftDeleteFields):
-    """A trigger's ngrok tunnel. Binned with its trigger: register_webhooks() reads
-    `objects` of online triggers only, so the tunnel closes while the trigger is in
-    the recycle bin or offline."""
-
-    class Region(models.TextChoices):
-        US = ("us",)
-        EU = ("eu",)
-        AP = ("ap",)
-
-    name = models.CharField(
-        max_length=50,
-    )
-
-    auth_token_secret = models.ForeignKey(
-        "Secret",
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="ngrok_webhook_configs",
-    )
-
-    domain = models.CharField(max_length=255, blank=True, null=True, help_text="Your domain")
-
-    region = models.CharField(max_length=2, choices=Region.choices, default=Region.EU)
-
-    trigger = models.OneToOneField(
-        "WebhookTrigger",
-        related_name="ngrok",
-        on_delete=models.CASCADE,
-    )
-
-    class Meta:
-        default_manager_name = "objects"
-        base_manager_name = "all_objects"
-        constraints = [soft_delete_consistency_constraint()]
-
-    def get_webhook_url(self):
-        if self.domain:
-            return f"https://{self.domain}"
-        return None
-
-    def get_redis_key(self) -> str:
-        return f"ngrok:{self.trigger.org_id}:{self.trigger.path}"
-
-
-class DirectWebhookConfig(SoftDeleteFields):
-    """Marks a trigger as reached on this server's own public address, with no tunnel;
-    binned with its trigger, like NgrokWebhookConfig."""
-
-    trigger = models.OneToOneField(
-        "WebhookTrigger",
-        related_name="direct",
-        on_delete=models.CASCADE,
-    )
-
-    class Meta:
-        default_manager_name = "objects"
-        base_manager_name = "all_objects"
-        constraints = [soft_delete_consistency_constraint()]
-
-    def get_webhook_url(self) -> str | None:
-        """Return this server's public address, or None when it is not set.
-
-        The caller appends the route (/webhooks/..., /voice/...).
-        """
-        return settings.WEBHOOK_PUBLIC_BASE_URL
-
-    def get_redis_key(self) -> str:
-        """Must stay byte-for-byte in sync with `BaseTunnelConfigData.unique_id`
-        -- see `NgrokWebhookConfig.get_redis_key` docstring."""
-        return f"direct:{self.trigger.org_id}:{self.trigger.path}"
-
-    def __str__(self):
-        return f"direct:{self.trigger.path}"
 
 
 class WebhookTriggerAuthKind(models.TextChoices):
@@ -178,23 +91,24 @@ class WebhookSourceMode(models.TextChoices):
 
 
 class WebhookTrigger(OrgScopedModel, LastEditTrackedModel, EnabledToggleFields, SoftDeleteMixin):
-    """A public webhook endpoint, reached at /webhooks/<public_id hex>/<path>.
+    """A public webhook endpoint, reached at /webhooks/<public_id hex>/<path> on this
+    server's public address (`WEBHOOK_PUBLIC_BASE_URL`).
 
     `path` is unique among the live triggers of its organization; two organizations
     may use the same path, and `public_id` tells their URLs apart. In the recycle bin
-    its tunnel and auth are binned with it, and flow nodes and Twilio channels keep
-    their link to it (soft_delete_keeps_references) so a restore reconnects them.
+    its auth is binned with it, and flow nodes and Twilio channels keep their link to
+    it (soft_delete_keeps_references) so a restore reconnects them.
 
     `source_mode` and `allowed_source_cidrs` limit who may send to it; the webhook
     service refuses any other sender before it checks the secret.
 
     `is_enabled` (from EnabledToggleFields) is the Online / Offline switch. An offline
     trigger is left out of the config set sent to the webhook service, so its URLs
-    answer 404 and its ngrok tunnel closes, and the realtime service refuses calls to a
-    Twilio channel that uses it (any provider); unlike the recycle bin it keeps its path,
-    its configs and its auth, so switching it back on serves the same URL again.
-    `objects` keeps offline triggers (an operator must find them to switch them back
-    on); `enabled_objects` leaves out both offline and binned ones.
+    answer 404, and the realtime service refuses calls to a Twilio channel that uses
+    it; unlike the recycle bin it keeps its path and its auth, so switching it back on
+    serves the same URL again. `objects` keeps offline triggers (an operator must find
+    them to switch them back on); `enabled_objects` leaves out both offline and binned
+    ones.
     """
 
     soft_delete_keeps_references: ClassVar[bool] = True
@@ -205,12 +119,6 @@ class WebhookTrigger(OrgScopedModel, LastEditTrackedModel, EnabledToggleFields, 
     enabled_objects = EnabledToggleManager()
 
     path = models.CharField(max_length=255, validators=[webhook_path_validator])
-    provider_type = models.CharField(
-        max_length=20,
-        choices=ProviderType.choices,
-        null=True,
-        blank=True,
-    )
     # Nullable because triggers created before this column existed have no known
     # creation time; they stay NULL rather than getting a guessed one.
     created_at = models.DateTimeField(auto_now_add=True, null=True)
@@ -250,21 +158,23 @@ class WebhookTrigger(OrgScopedModel, LastEditTrackedModel, EnabledToggleFields, 
             ),
         ]
 
-    def get_active_config(self) -> "TunnelConfig | None":
-        # The reverse one-to-one accessors read binned configs too.
-        if not self.active:
-            return None
-        if self.provider_type == ProviderType.NGROK:
-            try:
-                return self.ngrok
-            except ObjectDoesNotExist:
-                return None
-        if self.provider_type == ProviderType.DIRECT:
-            try:
-                return self.direct
-            except ObjectDoesNotExist:
-                return None
-        return None
+    def get_webhook_url(self) -> str:
+        """Return this server's public address, which every trigger is reached on.
+
+        It does not depend on the trigger's state: whether a binned or offline trigger
+        has an address to show is the caller's decision. The caller appends the route
+        (/webhooks/..., /voice/...).
+        """
+        return settings.WEBHOOK_PUBLIC_BASE_URL
+
+    def get_redis_key(self) -> str:
+        """Return the id the webhook service registers this trigger's config under.
+
+        Must stay byte-for-byte equal to `BaseTunnelConfigData.unique_id` of the config
+        sent for this trigger (src/shared/models/ai_providers.py): the webhook service
+        passes it back with each event, and Django reads the organization and path from it.
+        """
+        return f"direct:{self.org_id}:{self.path}"
 
     def __str__(self):
         return self.path
@@ -421,14 +331,14 @@ class TwilioChannel(SoftDeleteFields):
         return f"Twilio/{self.phone_number or self.account_sid}"
 
     def validate_provider(self) -> str | None:
-        """Validate that the configured webhook provider is reachable by Twilio.
+        """Check that Twilio can call this channel's webhook trigger.
 
-        Returns an error message string if the provider is not usable, or None
-        if the configuration is valid.
+        Returns an error message when the channel has no live trigger or the server's
+        public address is not public https, or None when Twilio can reach the trigger.
         """
         webhook_trigger = self.webhook_trigger
         # A forward FK reads binned rows too: a trigger in the recycle bin counts as none.
-        if not webhook_trigger or not webhook_trigger.active or not webhook_trigger.provider_type:
+        if not webhook_trigger or not webhook_trigger.active:
             return "No webhook trigger configured for this channel"
 
         from tables.services.webhook_reachability import (

@@ -10,7 +10,7 @@ from tables.models.graph_models import (
 )
 from tables.models.python_models import PythonCode
 from tables.models.session_models import Session, SessionTrigger
-from tables.models.webhook_models import ProviderType, WebhookTrigger
+from tables.models.webhook_models import WebhookTrigger
 from tables.services.schedule_trigger_service import ScheduleTriggerService
 from tables.services.session_manager_service import SessionManagerService
 from tables.services.telegram_trigger_service import TelegramTriggerService
@@ -61,7 +61,7 @@ def test_schedule_trigger_creates_session_trigger_row(default_org, monkeypatch):
 def test_webhook_trigger_creates_session_trigger_row(default_org, monkeypatch):
     graph = Graph.objects.create(name="wh", org=default_org)
     webhook_trigger = WebhookTrigger.objects.create(
-        path="wpath", org=default_org, provider_type=ProviderType.DIRECT
+        path="wpath", org=default_org
     )
     python_code = PythonCode.objects.create(code="def main(): return None")
     node = WebhookTriggerNode.objects.create(
@@ -94,7 +94,7 @@ def test_telegram_trigger_creates_session_trigger_row_with_chat_id(
 ):
     graph = Graph.objects.create(name="tg", org=default_org)
     webhook_trigger = WebhookTrigger.objects.create(
-        path="tgpath", org=default_org, provider_type=ProviderType.DIRECT
+        path="tgpath", org=default_org
     )
     node = TelegramTriggerNode.objects.create(
         graph=graph, node_name="my_telegram", node_number=5, webhook_trigger=webhook_trigger
@@ -146,7 +146,7 @@ def test_telegram_trigger_extracts_chat_id_from_callback_query(
 ):
     graph = Graph.objects.create(name="tg2", org=default_org)
     webhook_trigger = WebhookTrigger.objects.create(
-        path="tgpath2", org=default_org, provider_type=ProviderType.DIRECT
+        path="tgpath2", org=default_org
     )
     TelegramTriggerNode.objects.create(
         graph=graph, node_name="cb_telegram", webhook_trigger=webhook_trigger
@@ -167,7 +167,7 @@ def test_telegram_trigger_extracts_chat_id_from_callback_query(
 def test_telegram_trigger_omits_chat_id_when_absent(default_org, monkeypatch):
     graph = Graph.objects.create(name="tg3", org=default_org)
     webhook_trigger = WebhookTrigger.objects.create(
-        path="tgpath3", org=default_org, provider_type=ProviderType.DIRECT
+        path="tgpath3", org=default_org
     )
     TelegramTriggerNode.objects.create(
         graph=graph, node_name="no_chat_telegram", webhook_trigger=webhook_trigger
