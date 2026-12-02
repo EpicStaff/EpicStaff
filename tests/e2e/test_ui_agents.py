@@ -35,7 +35,7 @@ def test_agent_is_created_and_edited(editor_page: Page, user_client: ApiClient, 
     about = f"Answers questions about {unique_suffix()}."
 
     page.goto("/agents")
-    page.get_by_role("button", name="Add Agent").click()
+    page.get_by_role("button", name="Create agent", exact=True).click()
     page.get_by_label("Agent Name").fill(agent_name)
     page.get_by_label("Agent Name").press("Enter")
     [agent] = poll(
@@ -45,7 +45,7 @@ def test_agent_is_created_and_edited(editor_page: Page, user_client: ApiClient, 
         describe=f"agent {agent_name} to be created",
     )
 
-    page.get_by_role("button", name="Select LLM model").click()
+    page.get_by_role("button", name="Select AI model").click()
     search = page.get_by_role("textbox", name="Search models")
     search.fill(e2e_llm_config["custom_name"])
     page.get_by_role("button", name=re.compile(re.escape(e2e_llm_config["custom_name"]))).click()

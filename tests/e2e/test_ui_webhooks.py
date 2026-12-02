@@ -1,7 +1,7 @@
 """Browser journeys for webhook triggers: the trigger node in the editor, and the settings list.
 
 The trigger and its flow are made through the API (`fixtures/webhooks.py`). In the editor the
-node shows the trigger as registered with a copyable URL, and "Run with test payload" runs the
+node shows the trigger as online with a copyable URL, and "Run with test payload" runs the
 flow without going through the webhook service (the session is flagged as a test run).
 """
 
@@ -30,8 +30,8 @@ def test_webhook_node_shows_its_url_and_runs_a_test_payload(
     expect(page.locator("app-flow-header").get_by_text(webhook_flow.created["name"], exact=True)).to_be_visible()
     page.get_by_role("group").filter(has_text=WEBHOOK_NODE_NAME).click()
     panel = page.get_by_role("complementary", name=re.compile(re.escape(WEBHOOK_NODE_NAME)))
-    expect(panel.get_by_role("button", name="Copy webhook URL")).to_be_visible()
-    expect(panel.get_by_text("Webhook is not registered")).to_have_count(0)
+    expect(panel.get_by_role("button", name="Copy URL of")).to_be_visible()
+    expect(panel.get_by_role("img", name="Online", exact=True)).to_be_visible()
 
     panel.get_by_role("button", name="Run with test payload").click()
     [session] = poll(

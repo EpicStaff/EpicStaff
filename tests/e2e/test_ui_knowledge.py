@@ -69,8 +69,8 @@ def test_collection_is_created_uploaded_and_indexed(
     # "Select all files" selects only the rows already loaded.
     expect(dialog.get_by_role("checkbox", name=f"Select {DOCUMENT_NAME}")).to_be_visible()
     dialog.get_by_role("checkbox", name="Select all files").check()
-    expect(dialog.get_by_role("button", name="Save & Run Indexing")).to_be_enabled()
-    dialog.get_by_role("button", name="Save & Run Indexing").click()
+    expect(dialog.get_by_role("button", name="Save & run indexing")).to_be_enabled()
+    dialog.get_by_role("button", name="Save & run indexing").click()
     page.get_by_role("dialog", name="Confirm Indexing").get_by_role("button", name="Start Indexing").click()
 
     # The "Indexed" toast disappears after a few seconds, so the RAG status is the signal.

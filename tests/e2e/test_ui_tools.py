@@ -35,7 +35,7 @@ def test_custom_tool_is_created_and_deleted(editor_page: Page, superadmin_client
     # Wait for the list: a tool created while it still loads is dropped from it until a reload
     # (the load replaces the list it had when it started), a race users can hit too.
     expect(page.locator("app-tool-card").first).to_be_visible()
-    page.get_by_role("button", name="Create Tool", exact=True).click()
+    page.get_by_role("button", name="Create tool", exact=True).click()
     dialog = page.get_by_role("dialog").filter(has=page.get_by_role("heading", name="Create Custom Tool"))
     dialog.get_by_label("Name", exact=True).fill(tool_name)
     dialog.get_by_role("textbox", name="Enter tool description...").fill("Adds two numbers for the e2e suite.")

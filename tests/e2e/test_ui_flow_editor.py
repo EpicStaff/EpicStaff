@@ -96,7 +96,7 @@ def test_node_is_added_connected_and_saved(editor_page: Page, user_client: ApiCl
     start_x, start_y = center(start_output)
     end_x, _ = center(end_input)
     page.mouse.click((start_x + end_x) / 2, start_y + ADD_NODE_OFFSET_Y, button="right")
-    page.get_by_role("dialog", name="Add node").get_by_role("button", name="Python Code Node").click()
+    page.get_by_role("dialog", name="Add node").get_by_role("button", name="Python Node").click()
     python_input = input_port(page, "python-in")
     python_output = output_port(page, "python-out")
     expect(python_input).to_be_visible()

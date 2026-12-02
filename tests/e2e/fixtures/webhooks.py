@@ -1,9 +1,9 @@
-"""Webhook trigger resources: a secret, a localhost trigger and a flow it starts.
+"""Webhook trigger resources: a secret, a direct trigger and a flow it starts.
 
 webhook_secret_value -> webhook_trigger -> webhook_flow -> registered_webhook_trigger
 
-The trigger uses the `localhost` provider: no tunnel is opened, and nginx on the e2e stack
-forwards `POST /webhooks/<path>` to the webhook service. The webhook service learns the trigger
+The trigger uses the `direct` provider: no tunnel is opened, and nginx on the e2e stack
+forwards `POST /webhooks/<public id>/<path>` to the webhook service. The webhook service learns the trigger
 only after Django pushes its config, so `registered_webhook_trigger` waits for that.
 Created as the superadmin: the API tests' role has no webhook permissions, and saving a flow
 with a trigger node needs `flows:use`.
@@ -80,8 +80,7 @@ def webhook_trigger(superadmin_client: ApiClient, webhook_secret_value: Secret) 
         "/api/webhook-triggers/",
         json={
             "path": f"e2e-hook-{unique_suffix()}",
-            "provider_type": "localhost",
-            "localhost_config": {"name": "e2e"},
+            "provider_type": "direct",
             "auth_kind": "webhook",
             "auth_secret_id": secret["id"],
         },

@@ -44,7 +44,7 @@ def test_finished_session_is_listed_and_opened(
 
     row.get_by_role("button", name="View session").click()
     expect(page).to_have_url(re.compile(rf"/graph/{runnable_python_flow.graph_id}/session/{session_id}$"))
-    expect(page.get_by_role("button", name="Python Code Execution")).to_be_visible()
+    expect(page.get_by_role("button", name="Python code run")).to_be_visible()
     expect(page.get_by_text("Completed", exact=True).first).to_be_visible()
 
 

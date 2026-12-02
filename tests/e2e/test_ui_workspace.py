@@ -86,7 +86,7 @@ def test_role_is_created_edited_and_deleted(superadmin_page: Page, superadmin_cl
     organization_name = superadmin_client.get(f"/api/admin/organizations/{org_id}/").json()["name"]
 
     page.goto("/workspace/roles")
-    page.get_by_role("button", name="Create Role").click()
+    page.get_by_role("button", name="Create role").click()
     dialog = page.get_by_role("dialog").filter(has=page.get_by_label("Role Name"))
     expect(dialog.get_by_label("Role Name")).to_be_visible()
     # With one organization the dialog preselects it and offers no choice: a run of only these
@@ -136,7 +136,7 @@ def test_organization_is_created_deactivated_and_deleted(superadmin_page: Page, 
     name = f"e2e-ui-org-{unique_suffix()}"
 
     page.goto("/workspace/organizations")
-    page.get_by_role("button", name="Create Organization").click()
+    page.get_by_role("button", name="Create organization").click()
     dialog = page.get_by_role("dialog").filter(has=page.get_by_label("Organization Name"))
     dialog.get_by_label("Organization Name").fill(name)
     dialog.get_by_role("button", name="Create", exact=True).click()

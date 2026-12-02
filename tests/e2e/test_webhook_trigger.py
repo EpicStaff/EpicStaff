@@ -17,7 +17,8 @@ RUN_TIMEOUT_SECONDS = 180
 
 
 def webhook_url(trigger: dict) -> str:
-    return f"/webhooks/{trigger['path']}"
+    """The trigger's URL path: its public id names it, so two organizations may share a path."""
+    return f"/webhooks/{trigger['public_id']}/{trigger['path']}"
 
 
 def webhook_sessions(client: ApiClient, flow: CreatedFlow) -> list[dict]:
@@ -47,7 +48,7 @@ def test_missing_key_is_refused(anonymous_client: ApiClient, registered_webhook_
 
 def test_unknown_path_is_not_found(anonymous_client: ApiClient, webhook_secret_value: Secret) -> None:
     anonymous_client.post(
-        f"/webhooks/e2e-no-such-hook-{uuid.uuid4().hex[:10]}",
+        f"/webhooks/{uuid.uuid4().hex}/e2e-no-such-hook",
         json={"probe": "unknown"},
         headers={WEBHOOK_KEY_HEADER: webhook_secret_value},
         expect=404,

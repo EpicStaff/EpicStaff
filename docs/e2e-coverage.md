@@ -138,7 +138,7 @@ Totals in this draft: 111 rows · ✅ 27 · ◐ 24 · — 60 · P1 41 · P2 40 �
 
 | # | Behaviour | Now | Target | P | Notes |
 |---|---|---|---|---|---|
-| 8.1 | Webhook trigger: config, POST → run starts | ✅ test_webhook_trigger | API | P1 | Through nginx and the webhook service (localhost provider); the run receives the payload |
+| 8.1 | Webhook trigger: config, POST → run starts | ✅ test_webhook_trigger | API | P1 | Through nginx and the webhook service (direct provider); the run receives the payload |
 | 8.2 | Webhook fail-closed 401/404/409, 503 when Django down | ◐ test_webhook_trigger (401 wrong/missing key, 404 unknown path) | API | P2 | 409 and 503 not tested |
 | 8.3 | Schedule trigger fires | ✅ test_schedule_trigger | API | P2 | Fires at its start time; switches itself off after its last run. UI cannot set seconds, so API only |
 | 8.4 | Telegram trigger | ◐ test_telegram_trigger (test run: an update's selected fields reach the flow; a missing field is empty; an unselected field is refused) | Manual | P3 | An update posted by Telegram is not tested: see Findings |
@@ -191,7 +191,7 @@ Totals in this draft: 111 rows · ✅ 27 · ◐ 24 · — 60 · P1 41 · P2 40 �
 Phase 1 additions: on /flows the Import button shows a download icon and Export an upload icon (swapped); the e2e stack had the audit trail flags on (dev defaults) without the auditor running, so crew sent events nowhere — now off in `tests/e2e/e2e.env`, on with `--with-audit`.
 
 Phase 2 additions: the same for chat — `CHAT_ENABLED` was on (dev default) with no chat service running, so the app offered Conversations and nginx answered `/chat/` with 502; now off in `tests/e2e/e2e.env`, on with `--with-chat`.
-Telegram cannot be tested end to end offline: a Telegram trigger refuses the `localhost` webhook provider (needs ngrok, so the internet), and the bot is registered at a fixed `https://api.telegram.org` with no setting to point it at a mock. The e2e covers the test-run path only.
+Telegram cannot be tested end to end offline: a Telegram trigger needs a public https address (ngrok, or a direct trigger with a public `WEBHOOK_PUBLIC_BASE_URL`), and the bot is registered at a fixed `https://api.telegram.org` with no setting to point it at a mock. The e2e covers the test-run path only.
 
 Defects the browser journeys ran into. Fixed ones are in this branch; the rest need their own tickets.
 

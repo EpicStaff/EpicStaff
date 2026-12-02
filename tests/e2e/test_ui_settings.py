@@ -55,7 +55,7 @@ def quickstart_journey(page: Page, superadmin_client: ApiClient) -> None:
     page.goto("/settings/quickstart")
     page.get_by_role("button", name=re.compile(r"^Recommended Provider")).click()
     page.get_by_role("button", name=OPENAI_OPTION).click()
-    page.get_by_label("API Key", exact=True).fill(register_secret(f"sk-e2e-ui-{unique_suffix()}"))
+    page.get_by_label("Provider key", exact=True).fill(register_secret(f"sk-e2e-ui-{unique_suffix()}"))
     # The page already offers "Update default models" for the previous bundle; confirming before
     # the activation has answered would make that older bundle the default.
     with page.expect_response(
@@ -84,7 +84,7 @@ def test_llm_configuration_is_added_renamed_and_deleted(editor_page: Page, super
     new_name = f"e2e-ui-llm-renamed-{unique_suffix()}"
 
     page.goto("/settings/ai-models")
-    page.get_by_role("button", name="Add Model").click()
+    page.get_by_role("button", name="Create model").click()
     page.get_by_role("menuitem", name="LLM", exact=True).click()
     dialog = page.get_by_role("dialog").filter(has=page.get_by_role("heading", name="Add LLM Configuration"))
     dialog.get_by_label("Configuration Name").fill(name)
@@ -94,7 +94,7 @@ def test_llm_configuration_is_added_renamed_and_deleted(editor_page: Page, super
     page.get_by_placeholder("Search models...").fill(CATALOG_MODEL)
     page.get_by_role("button", name=CATALOG_MODEL_OPTION).click()
     dialog.get_by_label("Base URL").fill(MOCK_LLM_BASE_URL_IN_STACK)
-    dialog.get_by_role("button", name="Add LLM").click()
+    dialog.get_by_role("button", name="Create configuration").click()
 
     [config] = poll(
         lambda: llm_configs_named(superadmin_client, name),
@@ -110,7 +110,7 @@ def test_llm_configuration_is_added_renamed_and_deleted(editor_page: Page, super
     page.get_by_role("button", name=f"Edit {name}").click()
     edit_dialog = page.get_by_role("dialog").filter(has=page.get_by_role("heading", name="Edit LLM Configuration"))
     edit_dialog.get_by_label("Configuration Name").fill(new_name)
-    edit_dialog.get_by_role("button", name="Save Changes").click()
+    edit_dialog.get_by_role("button", name="Save changes").click()
     poll(
         lambda: superadmin_client.get(f"/api/llm-configs/{config['id']}/").json(),
         lambda stored: stored["custom_name"] == new_name,
@@ -135,11 +135,11 @@ def test_secret_is_added_never_shown_and_deleted(editor_page: Page, superadmin_c
     value = register_secret(f"e2e-ui-secret-value-{unique_suffix()}")
 
     page.goto("/settings/secrets")
-    page.get_by_role("button", name="Add Secret").click()
-    dialog = page.get_by_role("dialog").filter(has_text="Add Secret")
+    page.get_by_role("button", name="Create secret").click()
+    dialog = page.get_by_role("dialog").filter(has_text="Create secret")
     dialog.get_by_label("Name", exact=True).fill(name)
     dialog.get_by_role("textbox", name="Value").fill(value)
-    dialog.get_by_role("button", name="Add Secret").click()
+    dialog.get_by_role("button", name="Create secret").click()
 
     expect(page.get_by_text(name, exact=True)).to_be_visible()
     # The list shows a masked preview; the value itself never comes back to the page.
