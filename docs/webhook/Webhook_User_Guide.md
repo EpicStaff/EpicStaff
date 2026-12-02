@@ -170,15 +170,15 @@ What the list can and cannot do:
 - The list applies to webhook requests only. Calls to a Twilio channel that uses the trigger
   are not checked against it.
 
-Upgrade from a release with ngrok triggers
-------------------------------------------
+Upgrade from a release with tunnel providers
+--------------------------------------------
 
 Every webhook trigger is now reached on the server's own public address,
-`WEBHOOK_PUBLIC_BASE_URL`. If your webhook triggers used ngrok before the upgrade:
+`WEBHOOK_PUBLIC_BASE_URL`. If your webhook triggers used a tunnel provider before the upgrade:
 
 1. Before the upgrade, set `WEBHOOK_PUBLIC_BASE_URL` to a public https address.
 2. Each trigger keeps its path and the id in its URL. Only the host of the URL can change.
-3. If the address is the old ngrok domain (you run your own tunnel to EpicStaff), no URL
+3. If the address is the old tunnel domain (you run your own tunnel to EpicStaff), no URL
    changes.
 4. If the address is new: give each sender the new URL, press **Register** on each
    Telegram Trigger node, and run configure webhook on each Twilio channel (saving the
@@ -195,5 +195,6 @@ Every webhook trigger is now reached on the server's own public address,
    Otherwise a trigger's allowed senders see only the tunnel's address, and that address
    must never be added to them: it would let in every internet caller. Only the tunnel may
    reach nginx's published ports (see `docs/setup/ssl.md`).
-6. The ngrok token secrets stay in **Secrets** and are no longer used.
+6. The auth-token secrets of the removed tunnel provider stay in **Secrets** and are no longer
+   used.
 7. A trigger that had no provider now answers at its URL.

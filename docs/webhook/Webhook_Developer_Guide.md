@@ -35,7 +35,7 @@ The contract lives in `src/shared/models/webhook_triggers.py`, imported by both 
 - `WebhookConfigData` -- the message: `{"triggers": [...]}`, the full set of triggers the webhook service serves. `triggers` is required; a trigger left out answers `404`.
 - `WebhookTriggerConfigData` -- one trigger: `path`, `org_id`, `public_id` (32 lowercase hex characters), `legacy_path_route`, `source_mode`, `allowed_source_cidrs` (presets already expanded) and `auth` (`WebhookTriggerAuthData`: `kind`, `header_name` and the secret, sealed for transport).
 - `TRIGGER_CONFIG_CHANNEL = "webhook_trigger_configs"` -- the Redis channel Django publishes the set on. It is a constant, not a setting.
-- `trigger_config_id(org_id, path)` -- the config id, `"<org_id>:<path>"` (for example `"7:orders"`). The registry keys the set by it, the webhook service passes it back with every event, and `WebhookTrigger.get_config_id()` and `WebhookTriggerConfigData.config_id` both build it here.
+- `trigger_config_id(org_id, path)` -- the config id, `"<org_id>:<path>"` (for example `"7:orders"`). The registry keys the set by it, the webhook service passes it back with every event, and `WebhookTriggerConfigData.config_id` builds it here.
 - `parse_trigger_config_id(config_id)` -- reads `(org_id, path)` back, strictly: the organization must be ASCII digits with no leading zero, the path non-empty. Anything else, such as an id from an older webhook service (`"direct:<org_id>:<path>"`), gives `None`, and Django starts no flow for that event.
 
 Example message:

@@ -340,7 +340,7 @@ load-bearing in places that are easy to miss:
   anything that remembers it by **name** survives. This is why graph version snapshots record
   declared secret *names* ([secret_usage.md](secret_usage.md) covers the versioning fix) and
   why `resolve_named` is name-keyed.
-- **A value held outside a run must be pushed on change.** Webhook tunnels are re-pushed by
+- **A value held outside a run must be pushed on change.** The webhook trigger registry is re-pushed by
   the secret's `post_save` handler; Telegram registrations and the Twilio realtime
   channel-config cache are refreshed by `tables/services/secrets/value_change_propagation.py`
   (`forget_telegram_registrations` inside the transaction, `push_changed_value` on commit).

@@ -187,7 +187,7 @@ After the commit the change reaches the places that hold the value outside a run
 
 | Holder | What happens |
 |---|---|
-| Webhook tunnels | re-pushed by the secret's `post_save` handler |
+| Webhook trigger registry | re-pushed by the secret's `post_save` handler |
 | Telegram triggers (auth secret or bot key) | re-registered with Telegram; the registration record is cleared in the same transaction, so a failed push is retried by the next ordinary registration |
 | Twilio realtime channels | channel-config cache invalidated |
 
