@@ -1,8 +1,10 @@
-"""rbac 0018 keeps what stored custom roles could do after content writes moved to Edit / Export.
+"""rbac 0018 keeps what stored custom roles could do after writes became checked per item.
 
-Invariants: a custom role that holds the action a content write needed before gains the
-action it needs now, in both `permissions` and `allowed_permissions`, with View next to
-it; no bit is ever removed; built-in roles are not touched; a second run adds nothing.
+Invariants: a custom role that holds what a write needed before gains what it needs now,
+in both `permissions` and `allowed_permissions`, with View next to every added action and
+a new row for a resource type it had none of; every rule is decided on the actions held
+before the upgrade, so an added bit triggers no further rule; no bit is ever removed, a
+second run included; built-in roles are not touched.
 
 The migration changes no schema, so its function is called with the app registry as of
 0018 inside the test's own transaction. One test goes through `migrate` instead, to pin
@@ -27,6 +29,11 @@ VIEW = int(Permission.READ)
 EDIT = int(Permission.UPDATE)
 DELETE = int(Permission.DELETE)
 EXPORT = int(Permission.EXPORT)
+RUN = int(Permission.USE)
+
+# What the references of a flow, and of a surface, need: View on each referenced type.
+VIEW_REFERENCED_BY_SURFACES = {"tools": VIEW, "knowledge_sources": VIEW, "files": VIEW}
+VIEW_REFERENCED_BY_FLOWS = {"agents": VIEW, **VIEW_REFERENCED_BY_SURFACES}
 
 pytestmark = pytest.mark.django_db
 
@@ -72,6 +79,10 @@ class Migrator:
         return {row.resource_type: (row.permissions, row.allowed_permissions) for row in rows}
 
 
+def _both_columns(masks):
+    return {resource_type: (mask, mask) for resource_type, mask in masks.items()}
+
+
 @pytest.fixture(scope="module")
 def migration_apps():
     return MigrationLoader(None, ignore_no_migrations=True).project_state(MIGRATION).apps
@@ -90,86 +101,113 @@ def restore_latest_schema():
 
 
 @pytest.mark.parametrize(
-    "resource_type, held, expected",
-    [
-        ("flows", VIEW | CREATE, VIEW | CREATE | EDIT),
-        ("flows", VIEW | DELETE, VIEW | DELETE | EDIT),
-        ("agents", VIEW | CREATE, VIEW | CREATE | EDIT),
-        ("agents", VIEW | DELETE, VIEW | DELETE | EDIT),
-        ("tools", VIEW | CREATE, VIEW | CREATE | EDIT),
-        ("tools", VIEW | DELETE, VIEW | DELETE | EDIT),
-        ("knowledge_sources", VIEW | CREATE, VIEW | CREATE | EDIT),
-        ("knowledge_sources", VIEW | DELETE, VIEW | DELETE | EDIT),
-        ("flows", VIEW | EXPORT, VIEW | EXPORT),
-    ],
-)
-def test_create_or_delete_on_content_owners_gains_edit(migrator, resource_type, held, expected):
-    # A bit only an own rule gives stays in the computed mask.
-    migrator.create_role("Owner", {resource_type: held}, own_rule_bits=EXPORT)
-
-    masks = migrator.migrate()
-
-    assert masks == {resource_type: (expected, expected | EXPORT)}
-
-
-@pytest.mark.parametrize(
     "held, expected",
-    [(VIEW | DELETE, VIEW | DELETE | EDIT), (VIEW | CREATE, VIEW | CREATE)],
-)
-def test_delete_on_voice_gains_edit(migrator, held, expected):
-    migrator.create_role("Voice", {"voice": held})
-
-    assert migrator.migrate() == {"voice": (expected, expected)}
-
-
-@pytest.mark.parametrize(
-    "masks, expected_files",
     [
-        # Copy needed Edit on files, now Export.
-        ({"files": VIEW | EDIT}, VIEW | EDIT | EXPORT),
-        # Import from storage needed a knowledge write and View on files, now Export.
-        ({"knowledge_sources": VIEW | EDIT, "files": VIEW}, VIEW | EXPORT),
-        ({"knowledge_sources": VIEW | CREATE, "files": VIEW}, VIEW | EXPORT),
-        ({"knowledge_sources": VIEW, "files": VIEW}, VIEW),
-        ({"knowledge_sources": VIEW | EDIT, "files": 0}, 0),
+        # Copying a flow needs Export on it and what its references need; no Edit.
+        (
+            {"flows": VIEW | CREATE},
+            {"flows": VIEW | CREATE | EXPORT | RUN, **VIEW_REFERENCED_BY_FLOWS},
+        ),
+        # Editing a flow references subflows (Run) and agents, tools, sources, files.
+        ({"flows": VIEW | EDIT}, {"flows": VIEW | EDIT | RUN, **VIEW_REFERENCED_BY_FLOWS}),
+        # Realtime part (Edit), copy (Export, and the owned surfaces' references).
+        (
+            {"agents": VIEW | CREATE},
+            {"agents": VIEW | CREATE | EDIT | EXPORT, **VIEW_REFERENCED_BY_SURFACES},
+        ),
+        ({"agents": VIEW | DELETE}, {"agents": VIEW | DELETE | EDIT}),
+        # Tool configurations (Edit), copy (Export).
+        ({"tools": VIEW | CREATE}, {"tools": VIEW | CREATE | EDIT | EXPORT}),
+        ({"tools": VIEW | DELETE}, {"tools": VIEW | DELETE | EDIT}),
+        # Documents, RAGs, configurations (Edit), copy (Export).
+        (
+            {"knowledge_sources": VIEW | CREATE},
+            {"knowledge_sources": VIEW | CREATE | EDIT | EXPORT},
+        ),
+        ({"knowledge_sources": VIEW | DELETE}, {"knowledge_sources": VIEW | DELETE | EDIT}),
+        # File copy (Export), copy / move / rename into a folder (Create there).
+        ({"files": VIEW | EDIT}, {"files": VIEW | EDIT | EXPORT | CREATE}),
+        # Import from storage needs Export on each file.
+        (
+            {"knowledge_sources": VIEW | EDIT, "files": VIEW},
+            {"knowledge_sources": VIEW | EDIT, "files": VIEW | EXPORT},
+        ),
+        # Chats and recordings follow their agent: delete needs Edit on voice and agents.
+        ({"voice": VIEW | DELETE}, {"voice": VIEW | DELETE | EDIT, "agents": VIEW | EDIT}),
+        ({"voice": VIEW}, {"voice": VIEW, "agents": VIEW}),
+        # Channels follow their agent: any write needs Edit on it.
+        ({"voice": VIEW | CREATE}, {"voice": VIEW | CREATE, "agents": VIEW | EDIT}),
+        # Surfaces follow their owner agent; writing one references its content.
+        ({"surfaces": VIEW}, {"surfaces": VIEW, "agents": VIEW}),
+        (
+            {"surfaces": VIEW | CREATE},
+            {"surfaces": VIEW | CREATE, "agents": VIEW | EDIT, **VIEW_REFERENCED_BY_SURFACES},
+        ),
+        ({"surfaces": VIEW | DELETE}, {"surfaces": VIEW | DELETE, "agents": VIEW | EDIT}),
+        # Nothing moved for these.
+        ({"flows": VIEW | EXPORT}, {"flows": VIEW | EXPORT}),
+        ({"knowledge_sources": VIEW, "files": VIEW}, {"knowledge_sources": VIEW, "files": VIEW}),
     ],
 )
-def test_files_gain_export_for_copy_and_import_from_storage(migrator, masks, expected_files):
-    migrator.create_role("Files", masks)
+def test_old_action_gains_what_is_needed_now(migrator, held, expected):
+    migrator.create_role("Custom", held)
 
-    assert migrator.migrate()["files"] == (expected_files, expected_files)
+    assert migrator.migrate() == _both_columns(expected)
+
+
+def test_bits_only_own_rules_give_are_kept(migrator):
+    migrator.create_role("Custom", {"tools": VIEW | DELETE}, own_rule_bits=EXPORT)
+
+    assert migrator.migrate() == {"tools": (VIEW | DELETE | EDIT, VIEW | DELETE | EDIT | EXPORT)}
 
 
 def test_added_action_brings_view_when_it_is_missing(migrator):
-    migrator.create_role("No view", {"flows": DELETE, "files": EDIT})
+    # Guards a database where View was removed by hand after 0017 applied the View rule.
+    migrator.create_role("No view", {"tools": DELETE, "files": EDIT})
 
-    assert migrator.migrate() == {
-        "flows": (DELETE | EDIT | VIEW, DELETE | EDIT | VIEW),
-        "files": (EDIT | EXPORT | VIEW, EDIT | EXPORT | VIEW),
-    }
+    assert migrator.migrate() == _both_columns(
+        {"tools": DELETE | EDIT | VIEW, "files": EDIT | EXPORT | CREATE | VIEW}
+    )
 
 
 def test_built_in_role_is_not_touched(migrator):
-    masks = {"flows": VIEW | DELETE, "voice": VIEW | DELETE, "files": VIEW | EDIT}
+    masks = {
+        "flows": VIEW | DELETE,
+        "voice": VIEW | DELETE,
+        "files": VIEW | EDIT,
+        "surfaces": VIEW | CREATE,
+    }
     migrator.create_role("Built in", masks, is_built_in=True)
 
-    assert migrator.migrate() == {
-        resource_type: (mask, mask) for resource_type, mask in masks.items()
-    }
+    assert migrator.migrate() == _both_columns(masks)
 
 
-def test_migration_runs_twice_without_changes(migrator):
+def test_rules_are_decided_on_the_actions_held_before_the_upgrade(migrator):
+    # The Edit added for session deletes does not count as Edit held for the reference rule.
+    migrator.create_role("Session deleter", {"flows": VIEW | DELETE})
+
+    assert migrator.migrate() == _both_columns({"flows": VIEW | DELETE | EDIT})
+
+
+def test_second_application_never_removes_a_bit(migrator):
     migrator.create_role(
-        "Writer", {"flows": VIEW | DELETE, "knowledge_sources": VIEW | CREATE, "files": VIEW}
+        "Writer",
+        {
+            "flows": VIEW | DELETE,
+            "knowledge_sources": VIEW | CREATE,
+            "files": VIEW,
+            "voice": VIEW | DELETE,
+            "surfaces": VIEW | CREATE,
+        },
     )
-    expected = {
-        "flows": (VIEW | DELETE | EDIT, VIEW | DELETE | EDIT),
-        "knowledge_sources": (VIEW | CREATE | EDIT, VIEW | CREATE | EDIT),
-        "files": (VIEW | EXPORT, VIEW | EXPORT),
-    }
-    assert migrator.migrate() == expected
+    first = migrator.migrate()
 
-    assert migrator.migrate() == expected
+    second = migrator.migrate()
+
+    assert first.keys() <= second.keys()
+    for resource_type, (permissions, allowed_permissions) in first.items():
+        assert second[resource_type][0] & permissions == permissions
+        assert second[resource_type][1] & allowed_permissions == allowed_permissions
 
 
 @pytest.mark.django_db(transaction=True)
@@ -180,4 +218,6 @@ def test_migrating_from_0017_applies_the_rules(migration_apps, restore_latest_sc
 
     MigrationExecutor(connection).migrate([MIGRATION])
 
-    assert migrator.masks() == {"voice": (VIEW | DELETE | EDIT, VIEW | DELETE | EDIT)}
+    assert migrator.masks() == _both_columns(
+        {"voice": VIEW | DELETE | EDIT, "agents": VIEW | EDIT}
+    )

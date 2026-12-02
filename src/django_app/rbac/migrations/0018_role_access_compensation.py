@@ -1,25 +1,43 @@
-"""Keep what stored custom roles could do now that writes inside an item need Edit or Export.
+"""Keep what stored custom roles could do now that many writes are checked per item.
 
-From this release these writes need a different action on their resource type:
+From this release, several writes need a different action, or an action on a further
+resource type, than before:
 
-- flows: deleting a session or a version needs Edit (was Delete);
-- agents: creating or deleting the realtime part of an agent needs Edit (was Create or
-  Delete);
-- tools: creating or deleting a tool configuration needs Edit (was Create or Delete);
-- knowledge sources: adding documents, creating or updating a RAG, initializing its
-  configurations and deleting any of them need Edit (was Create or Delete);
-- voice: deleting a realtime chat or a conversation recording needs Edit (was Delete);
-- files: copying needs Export (was Edit); importing files from storage into a knowledge
-  source needs Export on each file (was View on files).
+- Deleting a flow's session or version needs Edit on flows (was Delete).
+- The realtime part of an agent, a tool configuration, and the documents, RAGs and
+  configurations of a knowledge source need Edit on their type to create or delete
+  (was Create or Delete).
+- Copying a flow, agent, tool or knowledge source needs Export on the source as well as
+  Create. Copying documents needs Edit on the target and Export on the documents.
+- Copying a file needs Export (was Edit). Copying, moving or renaming a file into
+  another folder needs Create in that folder. Importing files from storage into a
+  knowledge source needs Export on each file (was View on files).
+- Realtime chats and conversation recordings follow their agent: reading them needs View
+  on agents, deleting them Edit on voice and on agents (was Delete on voice).
+- A voice channel or a surface that answers as an agent follows that agent: reading it
+  needs View on agents, any write or restore Edit on agents.
+- Referencing an item needs its reference action on it: View on an agent, tool,
+  knowledge source or file, Run on a flow used as a subflow. This applies to editing a
+  flow, writing a surface, and copying a flow or an agent, which references everything
+  its source does anew.
 
-Forward, for every custom role, the rules in `_RULES` add the action needed now wherever
-the role holds an action that was enough before. Every action requires View, so View is
-added next to an added action that lacks it. Each added bit goes into both the Default
-Actions (`permissions`) and the computed mask (`allowed_permissions`), which is the
-Default Actions plus the role's own rules on single items. No bit is removed, no row is
-created, own rules on single items are not read or written (none existed before this
-release), and built-in roles are left to the built-in role seeder. Applying it again adds
-nothing.
+Forward, for every custom role, `_RULES` add what is needed now wherever the role holds
+what was enough before. Every rule is applied once and decided only on the role's Default
+Actions as they were before this migration: all rows are read before any is written, and
+a bit one rule adds never satisfies another rule. Every action requires View, so View
+comes with every added action. Each added
+bit goes into both the Default Actions (`permissions`) and the computed mask
+(`allowed_permissions`, the Default Actions plus the role's own rules on single items).
+A resource type the role has no row for gets one, holding only the added bits. No bit is
+removed; own rules on single items are not read or written (none existed before this
+release); built-in roles are left to the built-in role seeder.
+
+This grants more than strictly needed, on purpose: an added action applies to every item
+of its type, not only to the items the old action was used on.
+
+Running it again never fails and never removes a bit. It is not meant to add nothing on
+a second run: a bit added by the first run can satisfy a rule then. Django records the
+migration, so it does not normally run twice.
 
 Every row that gained a bit is logged as a warning, for the release notes.
 
@@ -40,50 +58,78 @@ from loguru import logger
 BATCH_SIZE = 1000
 
 # Permission bits.
-_CREATE, _READ, _UPDATE, _DELETE, _EXPORT = 1, 2, 4, 8, 16
+_CREATE, _READ, _UPDATE, _DELETE, _EXPORT, _USE = 1, 2, 4, 8, 16, 64
+_WRITE = _CREATE | _UPDATE | _DELETE
 _ACTION_CODES = {
     _CREATE: "create",
     _READ: "read",
     _UPDATE: "update",
     _DELETE: "delete",
     _EXPORT: "export",
+    _USE: "use",
 }
+# What referencing an item needs on it, by the types a surface and a flow reference.
+_REFERENCED_BY_SURFACES = {"tools": _READ, "knowledge_sources": _READ, "files": _READ}
+_REFERENCED_BY_FLOWS = {"flows": _USE, "agents": _READ, **_REFERENCED_BY_SURFACES}
 
 
 @dataclass(frozen=True)
 class _Rule:
-    """Adds `added` to the role's `resource_type` row.
+    """Adds `added` to a role whose Default Actions hold what `held` asks.
 
-    Applies when, for every resource type in `held`, the role's Default Actions hold at
-    least one of the actions given for it.
+    `held` asks, for every resource type in it, at least one of the actions given for
+    it. Both map a resource type code to action bits.
     """
 
-    resource_type: str
-    held: tuple[tuple[str, int], ...]
-    added: int
+    held: dict[str, int]
+    added: dict[str, int]
 
 
 _RULES = (
-    _Rule("flows", (("flows", _CREATE | _DELETE),), _UPDATE),
-    _Rule("agents", (("agents", _CREATE | _DELETE),), _UPDATE),
-    _Rule("tools", (("tools", _CREATE | _DELETE),), _UPDATE),
-    _Rule("knowledge_sources", (("knowledge_sources", _CREATE | _DELETE),), _UPDATE),
-    _Rule("voice", (("voice", _DELETE),), _UPDATE),
-    _Rule("files", (("files", _UPDATE),), _EXPORT),
-    _Rule(
-        "files",
-        (("knowledge_sources", _CREATE | _UPDATE | _DELETE), ("files", _READ)),
-        _EXPORT,
-    ),
+    # Deleting a session or a version.
+    _Rule({"flows": _DELETE}, {"flows": _UPDATE}),
+    # The realtime part of an agent; a tool configuration; documents, RAGs, configurations.
+    _Rule({"agents": _CREATE | _DELETE}, {"agents": _UPDATE}),
+    _Rule({"tools": _CREATE | _DELETE}, {"tools": _UPDATE}),
+    _Rule({"knowledge_sources": _CREATE | _DELETE}, {"knowledge_sources": _UPDATE}),
+    # Copy needs Export on the source. Document copy, which needed Create on knowledge
+    # sources, now needs Edit (rule above) and Export (rule below) on them.
+    _Rule({"flows": _CREATE}, {"flows": _EXPORT}),
+    _Rule({"agents": _CREATE}, {"agents": _EXPORT}),
+    _Rule({"tools": _CREATE}, {"tools": _EXPORT}),
+    _Rule({"knowledge_sources": _CREATE}, {"knowledge_sources": _EXPORT}),
+    # File copy needs Export; copy, move and rename into a folder need Create in it.
+    _Rule({"files": _UPDATE}, {"files": _EXPORT | _CREATE}),
+    # Import from storage needs Export on each file.
+    _Rule({"knowledge_sources": _WRITE, "files": _READ}, {"files": _EXPORT}),
+    # Realtime chats and recordings follow their agent; deleting one needs Edit on voice.
+    _Rule({"voice": _DELETE}, {"voice": _UPDATE}),
+    # Chats, recordings and channels that answer as an agent follow it.
+    _Rule({"voice": _READ}, {"agents": _READ}),
+    _Rule({"voice": _WRITE}, {"agents": _UPDATE}),
+    # Surfaces owned by an agent follow it.
+    _Rule({"surfaces": _READ}, {"agents": _READ}),
+    _Rule({"surfaces": _WRITE}, {"agents": _UPDATE}),
+    # References: editing a flow or a surface, copying a flow or an agent.
+    _Rule({"flows": _UPDATE}, _REFERENCED_BY_FLOWS),
+    _Rule({"flows": _CREATE}, _REFERENCED_BY_FLOWS),
+    _Rule({"surfaces": _CREATE | _UPDATE}, _REFERENCED_BY_SURFACES),
+    _Rule({"agents": _CREATE}, _REFERENCED_BY_SURFACES),
 )
-_RESOURCE_TYPES = {rule.resource_type for rule in _RULES} | {
-    resource_type for rule in _RULES for resource_type, _ in rule.held
-}
+_RESOURCE_TYPES = {resource_type for rule in _RULES for resource_type in rule.held}
 
 
 @dataclass(frozen=True)
 class _Change:
-    row: tuple
+    """Bits one role gains on one resource type.
+
+    `role_row` is any row of the role (for its id, name and organization); `row_id` is
+    the row to widen, None when the role has none of this type and one is created.
+    """
+
+    role_row: tuple
+    resource_type: str
+    row_id: int | None
     added: int
 
 
@@ -94,7 +140,7 @@ class _RoleAccessCompensation:
         self._role_permissions = role_permissions
 
     def apply(self) -> list[_Change]:
-        """Add the bits every rule asks for and return each changed row with its added bits."""
+        """Add the bits the rules ask for and return every change made."""
         changes = [
             change
             for _, rows in itertools.groupby(self._custom_role_rows(), key=lambda row: row.role_id)
@@ -102,13 +148,27 @@ class _RoleAccessCompensation:
         ]
         row_ids_by_added = defaultdict(list)
         for change in changes:
-            row_ids_by_added[change.added].append(change.row.pk)
+            if change.row_id is not None:
+                row_ids_by_added[change.added].append(change.row_id)
         for added, row_ids in row_ids_by_added.items():
             for batch in itertools.batched(row_ids, BATCH_SIZE):
                 self._role_permissions.filter(pk__in=batch).update(
                     permissions=F("permissions").bitor(added),
                     allowed_permissions=F("allowed_permissions").bitor(added),
                 )
+        self._role_permissions.bulk_create(
+            [
+                self._role_permissions.model(
+                    role_id=change.role_row.role_id,
+                    resource_type=change.resource_type,
+                    permissions=change.added,
+                    allowed_permissions=change.added,
+                )
+                for change in changes
+                if change.row_id is None
+            ],
+            batch_size=BATCH_SIZE,
+        )
         return changes
 
     def _custom_role_rows(self):
@@ -125,7 +185,6 @@ class _RoleAccessCompensation:
             .values_list(
                 "pk",
                 "permissions",
-                "allowed_permissions",
                 "resource_type",
                 "role_id",
                 "role_name",
@@ -139,22 +198,35 @@ class _RoleAccessCompensation:
     @staticmethod
     def _changes_of(rows_by_resource_type: dict) -> list[_Change]:
         """Return the changes one role needs, from its rows keyed by resource type."""
-        added_by_resource_type = defaultdict(int)
-        for rule in _RULES:
-            if rule.resource_type in rows_by_resource_type and all(
-                resource_type in rows_by_resource_type
-                and rows_by_resource_type[resource_type].permissions & actions
-                for resource_type, actions in rule.held
-            ):
-                added_by_resource_type[rule.resource_type] |= rule.added
+        before = {
+            resource_type: row.permissions for resource_type, row in rows_by_resource_type.items()
+        }
+        role_row = next(iter(rows_by_resource_type.values()))
         changes = []
-        for resource_type, added in added_by_resource_type.items():
-            row = rows_by_resource_type[resource_type]
-            # Every action requires View; a bit already in both columns is not added again.
-            missing = (added | _READ) & ~(row.permissions & row.allowed_permissions)
-            if missing:
-                changes.append(_Change(row, missing))
+        for resource_type, granted in _granted_by_rules(before).items():
+            added = granted & ~before.get(resource_type, 0)
+            if added:
+                row = rows_by_resource_type.get(resource_type)
+                changes.append(
+                    _Change(role_row, resource_type, row.pk if row else None, added)
+                )
         return changes
+
+
+def _granted_by_rules(before: dict[str, int]) -> dict[str, int]:
+    """Return what every rule grants, with View next to each action, decided on `before`.
+
+    One pass: a bit one rule adds never satisfies another rule, so a role gains only what
+    the actions it held before the upgrade need now.
+    """
+    granted = defaultdict(int)
+    for rule in _RULES:
+        if all(
+            before.get(resource_type, 0) & actions for resource_type, actions in rule.held.items()
+        ):
+            for resource_type, added in rule.added.items():
+                granted[resource_type] |= added | _READ
+    return granted
 
 
 def keep_custom_role_access(apps, schema_editor):
@@ -165,11 +237,11 @@ def keep_custom_role_access(apps, schema_editor):
             "Access kept on upgrade: added={} to role_id={} resource_type={} role={!r} "
             "organization_id={} organization={!r}",
             ",".join(code for bit, code in _ACTION_CODES.items() if change.added & bit),
-            change.row.role_id,
-            change.row.resource_type,
-            change.row.role_name,
-            change.row.organization_id,
-            change.row.organization_name,
+            change.role_row.role_id,
+            change.resource_type,
+            change.role_row.role_name,
+            change.role_row.organization_id,
+            change.role_row.organization_name,
         )
 
 

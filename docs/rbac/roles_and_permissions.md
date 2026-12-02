@@ -1185,35 +1185,70 @@ execution callbacks.
 
 ## Release notes — access widened on upgrade
 
-Several writes inside an item now need **Edit** (or **Export**) on their resource type
-instead of the action they needed before, because they change an item that already
-exists rather than create or delete one:
+This release checks many writes per item and changes the action some of them need.
+Changing an item that already exists needs **Edit** rather than Create or Delete. A copy
+needs **Export** on what it copies. An item that belongs to an agent follows that agent.
+Referencing another item needs the action that referencing that kind of item requires.
 
-| Resource type | Write | Needed before | Needs now |
-|---|---|---|---|
-| Flows | delete a session or a version | Delete | Edit |
-| Agents | create or delete the realtime part of an agent | Create / Delete | Edit |
-| Tools | create or delete a tool configuration | Create / Delete | Edit |
-| Knowledge Sources | add documents (upload, import, copy), create or update a RAG, initialize its configurations, delete any of them | Create / Delete | Edit |
-| Voice | delete a realtime chat or a conversation recording | Delete | Edit |
-| Files | copy a file or folder | Edit | Export |
-| Files | import files from storage into a knowledge source | View | Export on each file |
+| Write or read | Needed before | Needs now |
+|---|---|---|
+| Delete a flow's session or version | Delete on flows | Edit on flows |
+| Create or delete the realtime part of an agent | Create / Delete on agents | Edit on agents |
+| Create or delete a tool configuration | Create / Delete on tools | Edit on tools |
+| Add documents (upload, import), create or update a RAG, initialize its configurations, delete any of them | Create / Delete on knowledge sources | Edit on knowledge sources |
+| Copy a flow, agent, tool or knowledge source | Create on its type | Create on its type and Export on the source |
+| Copy documents into a knowledge source | Create on knowledge sources | Edit on the target and Export on the documents |
+| Copy a file or folder | Edit on files | Export on what is copied and Create in the destination folder |
+| Move a file or folder, or rename it into another folder | Edit on files | Edit on files and Create in the destination folder |
+| Import files from storage into a knowledge source | View on files | Export on each file |
+| Read a realtime chat or conversation recording | View on voice | View on voice and View on its agent |
+| Delete a realtime chat or conversation recording | Delete on voice | Edit on voice and Edit on its agent |
+| Read a voice channel or surface that answers as an agent | View on voice / surfaces | also View on that agent |
+| Write or restore such a channel or surface | the action on voice / surfaces | also Edit on that agent |
+| Reference an item from a flow being edited or copied (agent, tool, knowledge source, file; a flow as a subflow) | nothing on the referenced item | View on it; Run on a subflow |
+| Reference an item from a surface being written, or from an agent's surfaces when the agent is copied (tool, knowledge source, file) | nothing on the referenced item | View on it |
 
-So that no custom role loses a write it could do, migration
+Writing a reference to a secret is unchanged: it needed Use on secrets before and still
+does.
+
+**One deliberate narrowing:** copying an MCP tool that holds an auth secret now needs Use
+on that secret. Before, the copy needed only Create on tools. The copy is a new tool that
+references the secret, and creating a new reference to a secret always needs Use on it.
+The migration does not grant Use on secrets for this, because Use lets a role use every
+secret of the organization. A role that copies such tools needs Use on secrets, or an
+own rule giving Use on that secret.
+
+To keep every custom role able to do what it could do before, migration
 `rbac/0018_role_access_compensation` widens every **custom** role on upgrade:
 
-- **Flows, Agents, Tools, Knowledge Sources:** a role holding Create or Delete gains Edit.
-- **Voice:** a role holding Delete gains Edit.
-- **Files:** a role holding Edit gains Export; a role holding View on files and any of
-  Create, Edit or Delete on knowledge sources gains Export.
-- View is added next to every added action that lacks it, because every action requires
-  View.
+| A custom role that holds | Gains |
+|---|---|
+| Delete on flows | Edit on flows |
+| Create or Delete on agents, tools or knowledge sources | Edit on that type |
+| Create on flows, agents, tools or knowledge sources | Export on that type |
+| Edit on files | Export and Create on files |
+| View on files and any of Create, Edit or Delete on knowledge sources | Export on files |
+| Delete on voice | Edit on voice |
+| View on voice, or View on surfaces | View on agents |
+| Create, Edit or Delete on voice, or on surfaces | Edit on agents |
+| Edit or Create on flows | Run on flows; View on agents, tools, knowledge sources and files |
+| Create or Edit on surfaces, or Create on agents | View on tools, knowledge sources and files |
 
-Each added action goes into the role's Default Actions and therefore applies to every
-item of that type that has no own rule. The migration never removes an action and does
-not change own rules on single items. A role may now be able to do slightly more than
-before (for example, Edit on every flow where it only needed to delete sessions);
-administrators who want it narrower can remove the action afterwards. Every widened role
-is logged as a warning (`Access kept on upgrade: added=…`) with its role and
-organization, so it can be reviewed. Built-in roles are not touched by the migration;
-the built-in role seeder keeps them current.
+Every added action comes with View on its type, because every action requires View. A
+role with no row for a type gets one that holds only the added actions. Each rule looks
+only at what the role held before the upgrade, so an action the migration adds does not
+lead to further additions. For example, a role that could only delete flows gains Edit on
+flows for session deletes. It does not gain what editing a flow references needs (Run on
+flows, View on agents and the rest), because it could not edit flows before.
+
+**This grants more than strictly needed, on purpose.** The affected roles are custom
+roles that hold any of the actions in the left column. An added action is a Default
+Action, so it applies to every item of its type that has no own rule, not only to the
+items the old action was used on. For example, a role that could only delete flow
+sessions can now edit every flow. A role that could edit flows can now run every flow,
+because a flow used as a subflow needs Run. A role that could only delete voice chats
+can now edit every agent. Administrators who want a role narrower can remove the actions
+afterwards. The migration never removes an action and does not change own rules on
+single items. Every widened role is logged as a warning (`Access kept on upgrade:
+added=…`) with its role and organization, so it can be reviewed. Built-in roles are not
+touched by the migration; the built-in role seeder keeps them current.
