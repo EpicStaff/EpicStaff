@@ -383,6 +383,16 @@
                     <div class="res-table">
                         <div class="res-table__head res-table__head--access">
                             <span class="res-table__col-resource">Resource</span>
+                            <span
+                                class="res-table__col-connections"
+                                aria-label="Connections"
+                                matTooltip="Connections"
+                            >
+                                <app-svg-icon
+                                    icon="settings"
+                                    size="14px"
+                                />
+                            </span>
                             <span class="res-table__col-access">Access</span>
                             <span class="res-table__col-action">
                                 @if (!readOnly()) {
@@ -403,42 +413,45 @@
                         </div>
                         @for (tool of selectedTools(); track toolKey(tool)) {
                             <div class="res-row">
-                                <span
-                                    class="res-row__main"
-                                    [matTooltip]="tool.description"
-                                    matTooltipPosition="above"
-                                    matTooltipClass="surface-tool-tooltip"
-                                >
+                                <ng-template #toolLabel>
                                     <span class="res-row__name">{{ tool.name }}</span>
                                     @if (!hideDescriptions()) {
                                         <span class="res-row__desc">{{ tool.description }}</span>
                                     }
-                                </span>
-                                @if (tool.kind === 'python' && toolMode(toolKey(tool)) === 'allow') {
+                                </ng-template>
+                                @if (hasConnections(tool)) {
                                     <button
                                         type="button"
-                                        class="res-row__remove"
-                                        [style.color]="connectionsButtonColor(tool)"
-                                        [attr.aria-label]="'Connections of ' + tool.name"
+                                        class="res-row__main res-row__main--toggle"
                                         [attr.aria-expanded]="connectionsShown(tool)"
-                                        [matTooltip]="
-                                            incompleteToolIds().has(tool.id)
-                                                ? 'Required settings are missing'
-                                                : 'Connections and settings'
-                                        "
+                                        [matTooltip]="tool.description"
+                                        matTooltipPosition="above"
+                                        matTooltipClass="surface-tool-tooltip"
                                         (click)="toggleConnections(toolKey(tool), $event)"
                                     >
-                                        <app-svg-icon
-                                            icon="settings"
-                                            size="14px"
-                                        />
-                                        @if (connectionsOf(tool.id).length > 1) {
-                                            <span class="res-row__connections-count text-caption">{{
-                                                connectionsOf(tool.id).length
-                                            }}</span>
-                                        }
+                                        <ng-container [ngTemplateOutlet]="toolLabel" />
                                     </button>
+                                } @else {
+                                    <span
+                                        class="res-row__main"
+                                        [matTooltip]="tool.description"
+                                        matTooltipPosition="above"
+                                        matTooltipClass="surface-tool-tooltip"
+                                    >
+                                        <ng-container [ngTemplateOutlet]="toolLabel" />
+                                    </span>
                                 }
+                                <span
+                                    class="res-row__connections text-body-small"
+                                    [style.color]="connectionsCountColor(tool)"
+                                    [matTooltip]="
+                                        incompleteToolIds().has(tool.id) ? 'Required settings are missing' : ''
+                                    "
+                                >
+                                    @if (hasConnections(tool)) {
+                                        {{ connectionsOf(tool.id).length }}
+                                    }
+                                </span>
                                 <span class="res-row__access">
                                     <button
                                         type="button"
@@ -478,14 +491,12 @@
                                     </button>
                                 }
                             </div>
-                            @if (
-                                tool.kind === 'python' && toolMode(toolKey(tool)) === 'allow' && connectionsShown(tool)
-                            ) {
+                            @if (hasConnections(tool) && connectionsShown(tool)) {
                                 <app-tool-connection-list
                                     [tool]="tool"
                                     [connections]="connectionsOf(tool.id)"
                                     [readOnly]="readOnly()"
-                                    (connectionChange)="updateConnection(tool.id, $event.index, $event.connection)"
+                                    (openConnection)="openConnection(tool, $event)"
                                     (removeConnection)="removeConnection(tool.id, $event)"
                                     (addConnection)="addConnection(tool)"
                                 />

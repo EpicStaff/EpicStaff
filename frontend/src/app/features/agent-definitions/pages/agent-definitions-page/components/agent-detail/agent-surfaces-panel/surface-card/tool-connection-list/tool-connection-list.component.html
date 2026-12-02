@@ -1,13 +1,41 @@
-<!-- By position: a new connection keeps its editor (and the focus in it) when the server gives it an id. -->
 @for (connection of connections(); track $index) {
-    <app-tool-connection-editor
-        [tool]="tool()"
-        [connection]="connection"
-        [readOnly]="readOnly()"
-        [removable]="connections().length > 1"
-        (connectionChange)="connectionChange.emit({ index: $index, connection: $event })"
-        (remove)="removeConnection.emit($index)"
-    />
+    <div class="connection-row">
+        <button
+            type="button"
+            class="connection-row__open text-body-small"
+            [attr.aria-label]="'Open the connection ' + displayName(connection)"
+            (click)="openConnection.emit($index)"
+        >
+            <span
+                class="connection-row__name"
+                [matTooltip]="displayName(connection)"
+                appTooltipOnOverflow
+                >{{ displayName(connection) }}</span
+            >
+            @if (isIncomplete(connection)) {
+                <app-svg-icon
+                    class="connection-row__warning"
+                    icon="alert-triangle"
+                    size="14px"
+                    matTooltip="Required settings are missing"
+                />
+            }
+        </button>
+        @if (connections().length > 1 && !readOnly()) {
+            <button
+                type="button"
+                class="connection-row__remove"
+                [attr.aria-label]="'Remove the connection ' + displayName(connection)"
+                [matTooltip]="'Remove the connection ' + displayName(connection)"
+                (click)="removeConnection.emit($index)"
+            >
+                <app-svg-icon
+                    icon="trash"
+                    size="14px"
+                />
+            </button>
+        }
+    </div>
 }
 @if (!readOnly()) {
     <button

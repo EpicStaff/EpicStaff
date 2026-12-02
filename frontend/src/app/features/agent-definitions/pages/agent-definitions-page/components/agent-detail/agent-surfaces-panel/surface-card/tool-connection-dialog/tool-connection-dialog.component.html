@@ -1,0 +1,53 @@
+<div
+    class="dialog-container"
+    (appEnterSubmit)="save()"
+    [appEnterSubmitDisabled]="data.readOnly"
+>
+    <div class="dialog-header">
+        <h2 class="dialog-title text-h3">{{ data.connection.name || data.tool.name }}</h2>
+        <button
+            type="button"
+            class="close-button"
+            aria-label="Close"
+            matTooltip="Close"
+            (click)="close()"
+        >
+            <app-svg-icon
+                icon="x"
+                size="20px"
+            />
+        </button>
+    </div>
+    <p class="dialog-subtitle text-body-small">Connection of {{ data.tool.name }}</p>
+
+    <div class="dialog-content">
+        <app-tool-connection-editor
+            [tool]="data.tool"
+            [connection]="data.connection"
+            [readOnly]="data.readOnly"
+            [showErrors]="saveAttempted()"
+            (connectionChange)="draft.set($event)"
+        />
+    </div>
+
+    <div class="dialog-footer">
+        @if (data.readOnly) {
+            <app-button
+                type="ghost"
+                (click)="close()"
+                >Close</app-button
+            >
+        } @else {
+            <app-button
+                type="ghost"
+                (click)="close()"
+                >Cancel</app-button
+            >
+            <app-button
+                type="primary"
+                (click)="save()"
+                >Save</app-button
+            >
+        }
+    </div>
+</div>

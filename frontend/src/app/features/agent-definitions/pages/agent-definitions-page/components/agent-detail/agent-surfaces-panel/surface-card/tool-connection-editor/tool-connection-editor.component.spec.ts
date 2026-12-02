@@ -14,7 +14,9 @@ const TOOL: SurfaceToolOption = {
 
 /** The template reads protected members; the tests reach them the same way. */
 interface EditorInternals {
+    nameControl: { setValue(value: string): void };
     secretSettings(): ReadonlySet<string>;
+    missingSettings(): ReadonlySet<string>;
     toggleSecret(name: string): void;
     settingRows(): { variable: { name: string }; control: { value: unknown; setValue(value: unknown): void } }[];
 }
@@ -66,22 +68,39 @@ describe('ToolConnectionEditorComponent secret settings', () => {
     });
 });
 
-describe('ToolConnectionEditorComponent typing while a save comes back', () => {
-    it('keeps what was typed after the last edit went out when the server echoes that edit', () => {
-        const fixture = render({ python_tool: 4, mode: 'allow', settings: { db_uri: 'postgres://a' } });
-        const control = internals(fixture).settingRows()[0].control;
-        control.setValue('postgres://ab');
-
-        // The surface comes back from the server holding the older value, as a new object.
-        fixture.componentRef.setInput('connection', {
+describe('ToolConnectionEditorComponent edits', () => {
+    it('emits the whole connection when one field changes', () => {
+        const fixture = render({
             id: 9,
             python_tool: 4,
             mode: 'allow',
+            name: 'Orders',
+            description: '',
             settings: { db_uri: 'postgres://a' },
         });
-        fixture.detectChanges();
+        const emitted: SurfacePythonTool[] = [];
+        fixture.componentInstance.connectionChange.subscribe((connection) => emitted.push(connection));
 
-        expect(control.value).toBe('postgres://ab');
+        internals(fixture).nameControl.setValue('  Orders DB  ');
+
+        expect(emitted.at(-1)).toEqual({
+            id: 9,
+            python_tool: 4,
+            mode: 'allow',
+            name: 'Orders DB',
+            description: '',
+            settings: { db_uri: 'postgres://a' },
+        });
+    });
+
+    it('leaves out a setting emptied so the tool default applies', () => {
+        const fixture = render({ python_tool: 4, mode: 'allow', settings: { db_uri: 'postgres://a' } });
+        const emitted: SurfacePythonTool[] = [];
+        fixture.componentInstance.connectionChange.subscribe((connection) => emitted.push(connection));
+
+        internals(fixture).settingRows()[0].control.setValue('');
+
+        expect(emitted.at(-1)?.settings).toEqual({});
     });
 
     it('shows a value someone else changed', () => {
@@ -95,5 +114,37 @@ describe('ToolConnectionEditorComponent typing while a save comes back', () => {
         fixture.detectChanges();
 
         expect(internals(fixture).settingRows()[0].control.value).toBe('postgres://other');
+    });
+
+    it('emits nothing while read-only', () => {
+        const fixture = render({ python_tool: 4, mode: 'allow', settings: {} });
+        fixture.componentRef.setInput('readOnly', true);
+        fixture.detectChanges();
+        const emitted: SurfacePythonTool[] = [];
+        fixture.componentInstance.connectionChange.subscribe((connection) => emitted.push(connection));
+
+        internals(fixture).nameControl.setValue('Renamed');
+
+        expect(emitted).toEqual([]);
+    });
+});
+
+describe('ToolConnectionEditorComponent required settings', () => {
+    it('marks nothing before the user tries to save', () => {
+        const fixture = render({ python_tool: 4, mode: 'allow', settings: {} });
+
+        expect(internals(fixture).missingSettings().size).toBe(0);
+    });
+
+    it('marks an empty required setting once errors are shown, and clears it when filled', () => {
+        const fixture = render({ python_tool: 4, mode: 'allow', settings: {} });
+        fixture.componentRef.setInput('showErrors', true);
+        fixture.detectChanges();
+
+        expect(internals(fixture).missingSettings().has('db_uri')).toBe(true);
+
+        internals(fixture).settingRows()[0].control.setValue('postgres://a');
+
+        expect(internals(fixture).missingSettings().has('db_uri')).toBe(false);
     });
 });

@@ -1,6 +1,7 @@
 import { CdkTrapFocus } from '@angular/cdk/a11y';
 import { Dialog } from '@angular/cdk/dialog';
 import { ConnectedPosition, OverlayModule } from '@angular/cdk/overlay';
+import { NgTemplateOutlet } from '@angular/common';
 import {
     ChangeDetectionStrategy,
     Component,
@@ -86,6 +87,10 @@ import {
 } from '../../../../../../utils/surface-bundle-confirmation.util';
 import { buildSurfaceFileDisplayRows, buildSurfaceFileStats } from '../../../../../../utils/surface-file-tree.util';
 import { SurfaceKnowledgeAdvancedComponent } from './surface-knowledge-advanced/surface-knowledge-advanced.component';
+import {
+    ToolConnectionDialogComponent,
+    ToolConnectionDialogData,
+} from './tool-connection-dialog/tool-connection-dialog.component';
 import { ToolConnectionListComponent } from './tool-connection-list/tool-connection-list.component';
 
 @Component({
@@ -105,6 +110,7 @@ import { ToolConnectionListComponent } from './tool-connection-list/tool-connect
         OverlayModule,
         CdkTrapFocus,
         HasPermissionDirective,
+        NgTemplateOutlet,
     ],
     templateUrl: './surface-card.component.html',
     styleUrls: ['./surface-card.component.scss'],
@@ -899,8 +905,13 @@ export class SurfaceCardComponent {
         return this.expandedToolKeys().has(this.toolKey(tool)) || this.incompleteToolIds().has(tool.id);
     }
 
+    /** A python tool in allow mode: it has connections to show and configure. */
+    hasConnections(tool: SurfaceToolOption): boolean {
+        return tool.kind === 'python' && this.toolMode(this.toolKey(tool)) === 'allow';
+    }
+
     /** Warning while a required setting is missing, accent while open; the row's default color otherwise. */
-    connectionsButtonColor(tool: SurfaceToolOption): string | null {
+    connectionsCountColor(tool: SurfaceToolOption): string | null {
         if (this.incompleteToolIds().has(tool.id)) return 'var(--color-ks-status-warning)';
         if (this.connectionsShown(tool)) return 'var(--accent-color)';
         return null;
@@ -929,6 +940,21 @@ export class SurfaceCardComponent {
             ])
         );
         this.emitToolsChange();
+    }
+
+    /** Shows a connection's name, description and settings; a save there updates the connection. */
+    openConnection(tool: SurfaceToolOption, index: number): void {
+        const connection = this.connectionsOf(tool.id)[index];
+        if (!connection) return;
+        this.dialog
+            .open<SurfacePythonTool, ToolConnectionDialogData>(ToolConnectionDialogComponent, {
+                data: { tool, connection, readOnly: this.readOnly() },
+                autoFocus: false,
+            })
+            .closed.pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe((edited) => {
+                if (edited) this.updateConnection(tool.id, index, edited);
+            });
     }
 
     updateConnection(toolId: number, index: number, connection: SurfacePythonTool): void {

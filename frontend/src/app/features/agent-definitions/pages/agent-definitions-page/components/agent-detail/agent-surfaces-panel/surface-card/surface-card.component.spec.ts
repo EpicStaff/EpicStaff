@@ -6,7 +6,7 @@ import { MatTooltip } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
 import { AuthorshipDetailsDialogService, ConfirmationDialogService } from '@shared/components';
 import { ResourceCode } from '@shared/models';
-import { EMPTY } from 'rxjs';
+import { EMPTY, of } from 'rxjs';
 
 import { PermissionsService } from '../../../../../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../../../../../services/notifications';
@@ -486,6 +486,27 @@ describe('SurfaceCardComponent tool connections', () => {
         const card = renderWith([PRODUCTION, STAGING]).componentInstance;
 
         expect(card.buildCreateRequest('copy').python_tools).toEqual([PRODUCTION, STAGING]);
+    });
+
+    it('opens a connection in its dialog and keeps what was saved there', () => {
+        const fixture = renderWith([PRODUCTION, STAGING]);
+        const edited: SurfacePythonTool = { ...STAGING, name: 'staging-eu', settings: { db_uri: 'postgres://eu' } };
+        const open = vi.fn().mockReturnValue({ closed: of(edited) });
+        Object.assign(TestBed.inject(Dialog), { open });
+
+        fixture.componentInstance.openConnection(DATABASE_TOOL, 1);
+
+        expect(open.mock.calls[0][1].data).toEqual({ tool: DATABASE_TOOL, connection: STAGING, readOnly: false });
+        expect(fixture.componentInstance.connectionsOf(4)).toEqual([PRODUCTION, edited]);
+    });
+
+    it('leaves the connection as it was when its dialog is closed without saving', () => {
+        const fixture = renderWith([PRODUCTION, STAGING]);
+        Object.assign(TestBed.inject(Dialog), { open: vi.fn().mockReturnValue({ closed: of(undefined) }) });
+
+        fixture.componentInstance.openConnection(DATABASE_TOOL, 1);
+
+        expect(fixture.componentInstance.connectionsOf(4)).toEqual([PRODUCTION, STAGING]);
     });
 
     it('names an added connection so the agent can tell it from the others', () => {

@@ -12,20 +12,6 @@
             [placeholder]="tool().description"
             [formControl]="descriptionControl"
         />
-        @if (removable() && !readOnly()) {
-            <button
-                type="button"
-                class="connection__remove"
-                aria-label="Remove this connection"
-                matTooltip="Remove this connection"
-                (click)="remove.emit()"
-            >
-                <app-svg-icon
-                    icon="trash"
-                    size="14px"
-                />
-            </button>
-        }
     </div>
 
     @for (row of settingRows(); track row.variable.name) {

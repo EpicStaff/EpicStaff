@@ -1,20 +1,18 @@
 import { Component, input, output } from '@angular/core';
 import { MatTooltip } from '@angular/material/tooltip';
 import { AppSvgIconComponent } from '@shared/components';
+import { TooltipOnOverflowDirective } from '@shared/directives';
 
 import { SurfacePythonTool } from '../../../../../../../models/surface.model';
-import { SurfaceToolOption } from '../../../../../../../models/surface-card.model';
-import { ToolConnectionEditorComponent } from '../tool-connection-editor/tool-connection-editor.component';
+import { missingConnectionSettings, SurfaceToolOption } from '../../../../../../../models/surface-card.model';
 
-export interface ToolConnectionEdit {
-    index: number;
-    connection: SurfacePythonTool;
-}
-
-/** The connections of one python tool on a surface, each with its editor, and a button to connect the tool again. */
+/**
+ * The connections of one python tool on a surface, by name. A connection opens its details on click; a button
+ * connects the tool once more.
+ */
 @Component({
     selector: 'app-tool-connection-list',
-    imports: [AppSvgIconComponent, MatTooltip, ToolConnectionEditorComponent],
+    imports: [AppSvgIconComponent, MatTooltip, TooltipOnOverflowDirective],
     templateUrl: './tool-connection-list.component.html',
     styleUrl: './tool-connection-list.component.scss',
 })
@@ -22,7 +20,15 @@ export class ToolConnectionListComponent {
     readonly tool = input.required<SurfaceToolOption>();
     readonly connections = input.required<readonly SurfacePythonTool[]>();
     readonly readOnly = input(false);
-    readonly connectionChange = output<ToolConnectionEdit>();
+    readonly openConnection = output<number>();
     readonly removeConnection = output<number>();
     readonly addConnection = output<void>();
+
+    protected displayName(connection: SurfacePythonTool): string {
+        return connection.name || this.tool().name;
+    }
+
+    protected isIncomplete(connection: SurfacePythonTool): boolean {
+        return missingConnectionSettings(this.tool().settingVariables ?? [], connection.settings).length > 0;
+    }
 }

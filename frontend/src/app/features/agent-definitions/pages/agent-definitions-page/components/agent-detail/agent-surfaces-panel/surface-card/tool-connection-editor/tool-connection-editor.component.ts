@@ -4,8 +4,6 @@ import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import { MatTooltip } from '@angular/material/tooltip';
 import { AppSvgIconComponent, CustomInputComponent, SchemaFieldComponent } from '@shared/components';
 import { JsonSchemaProperty, JsonSchemaType, SchemaWidget } from '@shared/models';
-import { deepEqual } from '@shared/utils';
-import { debounceTime } from 'rxjs/operators';
 
 import { SurfacePythonTool } from '../../../../../../../models/surface.model';
 import {
@@ -14,8 +12,6 @@ import {
     ToolSettingVariable,
 } from '../../../../../../../models/surface-card.model';
 
-/** How long a settings edit waits for the next keystroke before it is emitted (and autosaved). */
-const SETTINGS_EMIT_DEBOUNCE_MS = 500;
 /** A setting holding exactly one secret reference is edited with the secret picker. */
 const WHOLE_SECRET_MARKER = /^epicstaff_secret\(\s*[^)\s][^)]*\)$/;
 
@@ -30,7 +26,8 @@ interface SettingRow {
 /**
  * Edits one connection of a python tool to a surface: the name and description the agent sees, and the values of
  * the tool's user-set variables. A text setting is either typed in or picked as an organization secret; a secret is
- * stored as its `epicstaff_secret(<name>)` reference, never its value.
+ * stored as its `epicstaff_secret(<name>)` reference, never its value. Every edit emits the whole connection as the
+ * fields hold it.
  */
 @Component({
     selector: 'app-tool-connection-editor',
@@ -42,15 +39,18 @@ export class ToolConnectionEditorComponent {
     readonly tool = input.required<SurfaceToolOption>();
     readonly connection = input.required<SurfacePythonTool>();
     readonly readOnly = input(false);
-    /** Another connection of the same tool is left, so this one may go. */
-    readonly removable = input(false);
+    /** Marks required settings left empty; off until the user tries to save. */
+    readonly showErrors = input(false);
     readonly connectionChange = output<SurfacePythonTool>();
-    readonly remove = output<void>();
 
     /** The text settings edited as a secret reference rather than a typed value. */
     protected readonly secretSettings = signal<ReadonlySet<string>>(new Set());
-    protected readonly missingSettings = computed(
-        () => new Set(missingConnectionSettings(this.tool().settingVariables ?? [], this.connection().settings))
+    /** The settings as the fields hold them now. */
+    protected readonly settingValues = signal<Record<string, unknown>>({});
+    protected readonly missingSettings = computed<ReadonlySet<string>>(() =>
+        this.showErrors()
+            ? new Set(missingConnectionSettings(this.tool().settingVariables ?? [], this.settingValues()))
+            : new Set()
     );
     protected readonly settingRows = computed<SettingRow[]>(() => {
         const secretSettings = this.secretSettings();
@@ -76,17 +76,11 @@ export class ToolConnectionEditorComponent {
         });
     });
 
-    protected readonly nameControl = new FormControl('', { nonNullable: true, updateOn: 'blur' });
-    protected readonly descriptionControl = new FormControl('', { nonNullable: true, updateOn: 'blur' });
+    protected readonly nameControl = new FormControl('', { nonNullable: true });
+    protected readonly descriptionControl = new FormControl('', { nonNullable: true });
 
     private readonly destroyRef = inject(DestroyRef);
     private readonly settingControls = new Map<string, FormControl<unknown>>();
-    /**
-     * The value each field last showed or sent, by field ("name", "description" or "settings.<variable>"). A
-     * connection that comes back holding it brings nothing new for that field, so the field keeps what the user typed
-     * since, instead of being reset to the older value the server echoes.
-     */
-    private readonly knownValues = new Map<string, unknown>();
 
     constructor() {
         effect(() => {
@@ -95,10 +89,8 @@ export class ToolConnectionEditorComponent {
             untracked(() => this.showConnection(connection, readOnly));
         });
 
-        this.nameControl.valueChanges.pipe(takeUntilDestroyed()).subscribe((name) => this.emit({ name: name.trim() }));
-        this.descriptionControl.valueChanges
-            .pipe(takeUntilDestroyed())
-            .subscribe((description) => this.emit({ description: description.trim() }));
+        this.nameControl.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => this.emit());
+        this.descriptionControl.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => this.emit());
     }
 
     protected toggleSecret(name: string): void {
@@ -113,8 +105,8 @@ export class ToolConnectionEditorComponent {
     }
 
     private showConnection(connection: SurfacePythonTool, readOnly: boolean): void {
-        this.show('name', this.nameControl, connection.name ?? '');
-        this.show('description', this.descriptionControl, connection.description ?? '');
+        this.nameControl.setValue(connection.name ?? '', { emitEvent: false });
+        this.descriptionControl.setValue(connection.description ?? '', { emitEvent: false });
         const settings = connection.settings ?? {};
         const secretSettings = new Set(this.secretSettings());
         for (const variable of this.tool().settingVariables ?? []) {
@@ -123,28 +115,21 @@ export class ToolConnectionEditorComponent {
             // to the secret picker (which empties the setting) would switch straight back once the edit comes back.
             if (typeof value === 'string' && WHOLE_SECRET_MARKER.test(value)) secretSettings.add(variable.name);
             else if (value !== null && value !== '') secretSettings.delete(variable.name);
-            this.show(`settings.${variable.name}`, this.controlFor(variable.name), value);
+            this.controlFor(variable.name).setValue(value, { emitEvent: false });
         }
         this.secretSettings.set(secretSettings);
+        this.settingValues.set(this.currentSettings());
         for (const control of [this.nameControl, this.descriptionControl, ...this.settingControls.values()]) {
             if (readOnly) control.disable({ emitEvent: false });
             else control.enable({ emitEvent: false });
         }
     }
 
-    private show(field: string, control: FormControl<unknown> | FormControl<string>, value: unknown): void {
-        if (this.knownValues.has(field) && deepEqual(this.knownValues.get(field), value)) return;
-        this.knownValues.set(field, value);
-        (control as FormControl<unknown>).setValue(value, { emitEvent: false });
-    }
-
     private controlFor(name: string): FormControl<unknown> {
         let control = this.settingControls.get(name);
         if (!control) {
             control = new FormControl<unknown>(null);
-            control.valueChanges
-                .pipe(debounceTime(SETTINGS_EMIT_DEBOUNCE_MS), takeUntilDestroyed(this.destroyRef))
-                .subscribe(() => this.emit({ settings: this.currentSettings() }));
+            control.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => this.emit());
             this.settingControls.set(name, control);
         }
         return control;
@@ -160,16 +145,15 @@ export class ToolConnectionEditorComponent {
         return settings;
     }
 
-    private emit(change: Partial<SurfacePythonTool>): void {
+    private emit(): void {
+        this.settingValues.set(this.currentSettings());
         if (this.readOnly()) return;
-        if (change.name !== undefined) this.knownValues.set('name', change.name);
-        if (change.description !== undefined) this.knownValues.set('description', change.description);
-        if (change.settings !== undefined) {
-            for (const variable of this.tool().settingVariables ?? []) {
-                this.knownValues.set(`settings.${variable.name}`, change.settings[variable.name] ?? null);
-            }
-        }
-        this.connectionChange.emit({ ...this.connection(), ...change });
+        this.connectionChange.emit({
+            ...this.connection(),
+            name: this.nameControl.value.trim(),
+            description: this.descriptionControl.value.trim(),
+            settings: this.currentSettings(),
+        });
     }
 }
 
