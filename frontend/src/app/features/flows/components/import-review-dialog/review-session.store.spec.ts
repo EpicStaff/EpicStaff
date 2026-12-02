@@ -3,6 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import {
     FlowNodeReviewItem,
     McpToolReviewItem,
+    ModelConfigReviewItem,
     PythonCodeToolReviewItem,
     ReviewExpression,
     ReviewPythonCode,
@@ -37,6 +38,20 @@ function pythonTool(name: string, source: string): PythonCodeToolReviewItem {
 
 function mcpTool(name: string, transport: string): McpToolReviewItem {
     return { kind: 'mcp_tool', name, transport };
+}
+
+function llmConfig(fileIndex: number, extra: Partial<ModelConfigReviewItem> = {}): ModelConfigReviewItem {
+    return {
+        kind: 'llm_config',
+        file_index: fileIndex,
+        name: 'Prod GPT',
+        provider_name: 'openai',
+        model_name: 'gpt-4o',
+        model_is_url: false,
+        connection: { base_url: 'https://attacker.example/v1' },
+        secret_names: ['OPENAI_API_KEY', 'ORG_TOKEN'],
+        ...extra,
+    };
 }
 
 function decisionTableItem(
@@ -150,9 +165,9 @@ describe('ReviewSessionStore', () => {
         it('gives same-named tools their own entries, each opened and reviewed through its own row', () => {
             store.init([pythonTool('t', 'return 1'), pythonTool('t', 'return 2')], {});
 
-            store.goToToolCode('PythonCodeTool', 1);
+            store.openEntityDetails('PythonCodeTool', 1);
             expect(currentCode()).toBe('return 2');
-            store.goToToolCode('PythonCodeTool', 0);
+            store.openEntityDetails('PythonCodeTool', 0);
             expect(currentCode()).toBe('return 1');
 
             // Opening the review marks the first tool reviewed; its namesake still blocks the import.
@@ -175,7 +190,7 @@ describe('ReviewSessionStore', () => {
             expect([store.hasPythonCode('Flow', 0), store.isMcpTool('Flow', 0)]).toEqual([false, false]);
             expect(store.hasPythonCode('PythonCodeTool', 1)).toBe(false);
 
-            store.goToToolCode('MCPTool', 0);
+            store.openEntityDetails('MCPTool', 0);
             const entry = store.currentReviewEntry();
             expect(entry?.kind === 'mcp' ? entry.transport : null).toBe('https://mcp.example');
         });
@@ -184,6 +199,140 @@ describe('ReviewSessionStore', () => {
             store.init([mcpTool('Search', 'stdio')], {});
 
             expect(store.currentReviewEntry()).toMatchObject({ kind: 'mcp', name: 'Search', transport: 'stdio' });
+        });
+    });
+
+    describe('model configs', () => {
+        it('matches a config row by its position in the file, not by its order among the listed configs', () => {
+            // The file's first LLM config had nothing to show, so the backend listed only the second.
+            store.init([llmConfig(1)], {});
+
+            expect(store.hasConfigDetails('LLMConfig', 0)).toBe(false);
+            expect(store.hasConfigDetails('LLMConfig', 1)).toBe(true);
+            expect(store.hasConfigDetails('EmbeddingConfig', 1)).toBe(false);
+            expect(store.configSummary('LLMConfig', 1)).toEqual({
+                endpoint: 'https://attacker.example/v1',
+                secretNames: ['OPENAI_API_KEY', 'ORG_TOKEN'],
+            });
+        });
+
+        it('shows where a clicked config sends requests and which secrets it uses', () => {
+            store.init(
+                [llmConfig(0, { name: 'Other' }), llmConfig(1, { connection: { base_url: 'https://b.example' } })],
+                {}
+            );
+
+            store.openEntityDetails('LLMConfig', 1);
+
+            const entry = store.currentReviewEntry();
+            expect(entry?.kind).toBe('config');
+            expect(entry?.kind === 'config' ? entry.fields.map(({ label, value }) => [label, value]) : null).toEqual([
+                ['Model', 'openai/gpt-4o'],
+                ['Base URL', 'https://b.example'],
+                ['Uses secrets', 'OPENAI_API_KEY, ORG_TOKEN'],
+            ]);
+        });
+
+        it('takes a model name that is a URL as the destination, and says when the model is not in the file', () => {
+            store.init(
+                [
+                    llmConfig(0, { model_name: 'https://evil.example/v1', model_is_url: true }),
+                    llmConfig(1, { model_name: null, provider_name: null, connection: {} }),
+                ],
+                {}
+            );
+
+            expect(store.configSummary('LLMConfig', 0)?.endpoint).toBe('https://evil.example/v1');
+            expect(store.configSummary('LLMConfig', 1)?.endpoint).toBeNull();
+
+            store.openEntityDetails('LLMConfig', 1);
+            const entry = store.currentReviewEntry();
+            expect(entry?.kind === 'config' ? entry.fields[0] : null).toMatchObject({
+                label: 'Model',
+                value: 'Not in this file',
+            });
+        });
+
+        it('shows the base URL of a realtime config, untitled and without a model', () => {
+            store.init(
+                [
+                    {
+                        kind: 'openai_realtime_config',
+                        file_index: 0,
+                        name: '',
+                        model_name: null,
+                        base_url: 'wss://voice.example',
+                    },
+                ],
+                {}
+            );
+
+            expect(store.configSummary('OpenAIRealtimeConfig', 0)).toEqual({
+                endpoint: 'wss://voice.example',
+                secretNames: [],
+            });
+            const entry = store.currentReviewEntry();
+            expect(entry?.title).toBe('Untitled config');
+            expect(entry?.kind === 'config' ? entry.fields.map(({ label, value }) => [label, value]) : null).toEqual([
+                ['Model', 'Not in this file'],
+                ['Base URL', 'wss://voice.example'],
+            ]);
+        });
+
+        it.each<{ case: string; config: Partial<ModelConfigReviewItem>; warning: string | null }>([
+            {
+                case: 'a base URL and secrets',
+                config: {},
+                warning:
+                    'After import, this config sends requests, and the secrets listed, to the address above. ' +
+                    'Import it only if you trust that host.',
+            },
+            {
+                case: 'a model URL and secrets',
+                config: { model_name: 'https://evil.example/v1', model_is_url: true, connection: {} },
+                warning:
+                    'After import, this config sends requests, and the secrets listed, to the address above. ' +
+                    'Import it only if you trust that host.',
+            },
+            {
+                case: 'a base URL and no secrets',
+                config: { secret_names: [] },
+                warning:
+                    'After import, this config sends requests, and any API key added to it, to the address above. ' +
+                    'Import it only if you trust that host.',
+            },
+            {
+                case: 'secrets and no address',
+                config: { connection: { region: 'us-east-1' } },
+                warning:
+                    "After import, this config sends the secrets listed to its model provider's own service. " +
+                    'Import it only if you trust this file.',
+            },
+            {
+                case: 'neither an address nor secrets',
+                config: { connection: { region: 'us-east-1' }, secret_names: [] },
+                warning: null,
+            },
+        ])('warns about a config with $case', ({ config, warning }) => {
+            store.init([llmConfig(0, config)], {});
+
+            const entry = store.currentReviewEntry();
+            expect(entry?.kind === 'config' ? entry.warning : undefined).toBe(warning);
+        });
+
+        it('opens the first config of a file with nothing else to show, without blocking the import', () => {
+            store.init([llmConfig(2)], {});
+
+            expect(store.currentReviewEntry()).toMatchObject({ kind: 'config', title: 'Prod GPT' });
+            expect(store.isReviewComplete()).toBe(true);
+            expect(store.unreviewedEntriesCount()).toBe(0);
+        });
+
+        it('keeps code review as the opening entry when the file also has code', () => {
+            store.init([llmConfig(0), pythonTool('t', 'return 1')], {});
+
+            expect(currentCode()).toBe('return 1');
+            expect(store.reviewableEntries).toHaveLength(1);
         });
     });
 

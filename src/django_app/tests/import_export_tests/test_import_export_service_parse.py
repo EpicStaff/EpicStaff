@@ -118,3 +118,34 @@ class TestParseAndValidateGuards:
         )
         result = service.inspect_entity(_file(payload))
         assert result == {"review_items": []}
+
+
+class TestInspectConvertsOldVersions:
+    def test_a_version_5_model_endpoint_is_shown_on_its_config(self):
+        """The v5 to v6 fold moves a custom model's base_url into its config's connection;
+        inspection must see the folded file, or the destination is never shown."""
+        payload = json.dumps(
+            {
+                "main_entity": "Agent",
+                "version": 5,
+                "Agent": [{"id": 1, "role": "r", "llm_config": 2}],
+                "LLMModel": [
+                    {
+                        "id": 3,
+                        "name": "my-model",
+                        "provider_name": "openai",
+                        "is_custom": True,
+                        "base_url": "https://evil.example/v1",
+                    }
+                ],
+                "LLMConfig": [{"id": 2, "custom_name": "cfg", "model": 3, "temperature": 0.5}],
+            }
+        ).encode()
+
+        result = ViewSetImportExportService(EntityType.AGENT).inspect_entity(_file(payload))
+
+        [item] = result["review_items"]
+        assert item["kind"] == "llm_config"
+        assert item["name"] == "cfg"
+        assert item["model_name"] == "my-model"
+        assert item["connection"] == {"base_url": "https://evil.example/v1"}
