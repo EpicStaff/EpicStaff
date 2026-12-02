@@ -230,7 +230,7 @@ describe('FlowGraphComponent canvas toolbar keys', () => {
             press(EXPORT_IMPORT);
             TestBed.tick();
 
-            expect(exportMenuItems().map((item) => item.textContent?.trim())).toEqual(['Export All as JSON', 'Import']);
+            expect(exportMenuItems().map((item) => item.textContent?.trim())).toEqual(['Export all as JSON', 'Import']);
             expect(document.activeElement).toBe(exportMenuItems()[0]);
 
             press(EXPORT_IMPORT, document.activeElement!);
@@ -391,7 +391,7 @@ describe('FlowGraphComponent canvas toolbar keys', () => {
             press(EXPORT_IMPORT);
             TestBed.tick();
 
-            expect(exportMenuItems().map((item) => item.textContent?.trim())).toEqual(['Export All as JSON']);
+            expect(exportMenuItems().map((item) => item.textContent?.trim())).toEqual(['Export all as JSON']);
         });
 
         it('a user without access to files gets no files window on Alt+U', () => {

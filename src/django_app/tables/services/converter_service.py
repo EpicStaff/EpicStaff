@@ -22,6 +22,7 @@ from src.shared.models import (
     ConditionData,
     ConditionGroupData,
     DecisionTableNodeData,
+    DirectConfigData,
     EdgeData,
     EmbedderConfigData,
     EmbedderData,
@@ -32,7 +33,6 @@ from src.shared.models import (
     KnowledgeNodeData,
     LLMConfigData,
     LLMData,
-    LocalhostConfigData,
     McpToolData,
     NaiveRagSearchConfig,
     NgrokConfigData,
@@ -89,7 +89,7 @@ from tables.models.realtime_models import (
     RealtimeAgentChat,
 )
 from tables.models.webhook_models import (
-    LocalhostWebhookConfig,
+    DirectWebhookConfig,
     NgrokWebhookConfig,
     WebhookTrigger,
     WebhookTriggerAuth,
@@ -104,6 +104,7 @@ from tables.services.secrets import (
 )
 from tables.services.secrets.declaration_validator import binned_secret_names
 from tables.services.storage_grants.flags import storage_grant_of
+from tables.services.webhook_allowed_senders import published_allowed_senders
 from utils.graph_utils import (
     SINGLE_LOOKUP_RESOLVER,
     NodeNameResolver,
@@ -1233,24 +1234,39 @@ class ConverterService(metaclass=SingletonMeta):
         )
         auth = self._convert_trigger_auth(ngrok_webhook_config.trigger)
 
+        trigger = ngrok_webhook_config.trigger
+        source_mode, allowed_source_cidrs = published_allowed_senders(
+            trigger.id, trigger.source_mode, trigger.allowed_source_cidrs
+        )
         return NgrokConfigData(
-            name=ngrok_webhook_config.trigger.path,
-            org_id=ngrok_webhook_config.trigger.org_id,
+            name=trigger.path,
+            org_id=trigger.org_id,
+            public_id=trigger.public_id.hex,
+            legacy_path_route=trigger.legacy_path_route,
+            source_mode=source_mode,
+            allowed_source_cidrs=allowed_source_cidrs,
             auth_token=auth_token,
             domain=ngrok_webhook_config.domain,
             region=ngrok_webhook_config.region,
             auth=auth,
         )
 
-    def convert_localhost_webhook_config_to_pydantic(
-        self, localhost_webhook_config: LocalhostWebhookConfig
-    ) -> LocalhostConfigData:
-        auth = self._convert_trigger_auth(localhost_webhook_config.trigger)
+    def convert_direct_webhook_config_to_pydantic(
+        self, direct_webhook_config: DirectWebhookConfig
+    ) -> DirectConfigData:
+        auth = self._convert_trigger_auth(direct_webhook_config.trigger)
 
-        return LocalhostConfigData(
-            name=localhost_webhook_config.trigger.path,
-            org_id=localhost_webhook_config.trigger.org_id,
-            domain=localhost_webhook_config.domain,
+        trigger = direct_webhook_config.trigger
+        source_mode, allowed_source_cidrs = published_allowed_senders(
+            trigger.id, trigger.source_mode, trigger.allowed_source_cidrs
+        )
+        return DirectConfigData(
+            name=trigger.path,
+            org_id=trigger.org_id,
+            public_id=trigger.public_id.hex,
+            legacy_path_route=trigger.legacy_path_route,
+            source_mode=source_mode,
+            allowed_source_cidrs=allowed_source_cidrs,
             auth=auth,
         )
 

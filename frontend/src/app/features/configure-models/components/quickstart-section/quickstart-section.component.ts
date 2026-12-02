@@ -95,7 +95,7 @@ export class QuickstartSectionComponent implements OnInit {
         synced: {
             title: 'Default models successfully updated',
             showIcon: true,
-            text1: `Your new LLM model has been successfully applied as the default across all supported tasks.`,
+            text1: `Your new AI model has been successfully applied as the default across all supported tasks.`,
             text2: `You can review or adjust these assignments at any time.`,
             actionText: 'Review default models',
             requiresApplyPermission: false,

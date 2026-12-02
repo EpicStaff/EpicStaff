@@ -4,7 +4,7 @@
     [appEnterSubmitDisabled]="form.invalid || isSubmitting()"
 >
     <div class="create-model__header">
-        <h3 class="create-model__title">{{ isEditMode ? 'Edit Embedding Model' : 'Add Embedding Model' }}</h3>
+        <h3 class="create-model__title">{{ isEditMode ? 'Edit embedding model' : 'Create embedding model' }}</h3>
         <button
             type="button"
             class="create-model__close-btn"
@@ -78,10 +78,10 @@
                 isSubmitting()
                     ? isEditMode
                         ? 'Saving...'
-                        : 'Adding...'
+                        : 'Creating...'
                     : isEditMode
-                      ? 'Save Changes'
-                      : 'Add Embedding Model'
+                      ? 'Save changes'
+                      : 'Create embedding model'
             }}
         </app-button>
     </div>

@@ -72,7 +72,7 @@ export class LlmModelSelectorComponent implements ControlValueAccessor {
     private dialog = inject(Dialog);
     private readonly destroyRef = inject(DestroyRef);
 
-    placeholder = input<string>('Select LLM model');
+    placeholder = input<string>('Select AI model');
     icon = input<string>('help_outline');
     label = input<string>('');
     required = input<boolean>(false);

@@ -19,10 +19,6 @@ else:
 
 
 class Settings:
-    # --- Tunnel ---
-    WEBHOOK_TUNNEL: str | None = env.str("WEBHOOK_TUNNEL", None)
-    NGROK_DOMAIN: str | None = env.str("WEBHOOK_NGROK_DOMAIN", None)
-
     # --- Server ---
     WEBHOOK_PORT: int = env.int("WEBHOOK_PORT")
     LOG_LEVEL: str = env.log_level("WEBHOOK_LOG_LEVEL")
@@ -50,10 +46,14 @@ class Settings:
     # nginx's webhook tunnel listener, which serves only /webhooks/ and /voice/. Never port 80:
     # an ngrok tunnel publishes its target, and 80 is all of EpicStaff (src/nginx/templates/
     # default.conf.template; src/nginx/tests/check_templates.sh checks the two ports agree).
-    NGROK_TARGET_HOST: str = env.str("NGROK_TARGET_HOST", "epicstaff-nginx")
+    # webhook-proxy is nginx's name on webhook-network alone (src/docker-compose.yaml): the
+    # listener is there only, and believes the X-Forwarded-For of that network only.
+    NGROK_TARGET_HOST: str = env.str("NGROK_TARGET_HOST", "webhook-proxy")
     NGROK_TARGET_PORT: int = env.int("NGROK_TARGET_PORT", 8083)
-    LOCALHOST_TARGET_HOST: str = env.str("LOCALHOST_TARGET_HOST", "localhost")
-    LOCALHOST_TARGET_PORT: int = env.int("LOCALHOST_TARGET_PORT", 8009)
+    # The host name of the only proxy whose X-Real-IP names a webhook's sender (nginx).
+    # Resolved at use time: a container's address changes when it restarts. `none` trusts
+    # no proxy, so every `list` trigger refuses every request.
+    WEBHOOK_TRUSTED_PROXY_HOST: str | None = env.str("WEBHOOK_TRUSTED_PROXY_HOST")
 
     # --- CORS (env key is DJANGO_CORS_ALLOWED_ORIGINS, matching the BaseSettings alias) ---
     CORS_ALLOWED_ORIGINS: str = env.str("DJANGO_CORS_ALLOWED_ORIGINS")
@@ -79,7 +79,11 @@ class Settings:
 
     @property
     def webhook_empty_json_paths_set(self) -> set[str]:
-        return {p.strip() for p in (self.WEBHOOK_EMPTY_JSON_PATHS or "").split(",") if p.strip()}
+        """Trigger paths answered with `{}`, on both the id-prefixed and the legacy URL."""
+        paths = (
+            path.strip().strip("/") for path in (self.WEBHOOK_EMPTY_JSON_PATHS or "").split(",")
+        )
+        return {path for path in paths if path}
 
 
 try:

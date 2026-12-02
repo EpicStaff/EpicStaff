@@ -229,11 +229,7 @@ class World:
                 auth_token_secret=self.secret(),
             )
         else:
-            self.make(
-                "tables.LocalhostWebhookConfig",
-                name=self.name("localhost"),
-                trigger=trigger,
-            )
+            self.make("tables.DirectWebhookConfig", trigger=trigger)
         return trigger
 
     def flow(self, *, subflow=None, copies: int = 1):
@@ -272,7 +268,7 @@ class World:
             "tables.TelegramTriggerNode",
             graph=graph,
             node_name=self.name("bot"),
-            webhook_trigger=self.webhook_trigger(tunnel="localhost", auth_kind="telegram"),
+            webhook_trigger=self.webhook_trigger(tunnel="direct", auth_kind="telegram"),
             telegram_bot_api_key_secret=self.secret(),
         )
         self.make(

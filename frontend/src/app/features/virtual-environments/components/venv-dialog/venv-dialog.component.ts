@@ -100,10 +100,10 @@ export class VenvDialogComponent {
     readonly isEdit = !!this.data.venv;
     // Why the libraries cannot be changed, or null when they can.
     readonly libsLock = this.data.venv?.libs_lock ?? null;
-    readonly title = computed(() => (this.isEdit ? 'Edit Venv' : 'Create Venv'));
+    readonly title = computed(() => (this.isEdit ? 'Edit virtual environment' : 'Create virtual environment'));
     readonly submitLabel = computed(() => {
         if (this.isSubmitting()) return this.isEdit ? 'Saving...' : 'Creating...';
-        return this.isEdit ? 'Save' : 'Create Venv';
+        return this.isEdit ? 'Save' : 'Create virtual environment';
     });
 
     readonly form = new FormGroup({

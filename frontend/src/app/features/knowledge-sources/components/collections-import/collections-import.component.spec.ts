@@ -421,7 +421,7 @@ describe('CollectionsImportComponent', () => {
 
         await vi.waitFor(() =>
             expect(toastError).toHaveBeenCalledExactlyOnceWith(
-                'Knowledge sources are imported from a .zip export. Choose a .zip file.'
+                'Knowledge collections are imported from a .zip export. Choose a .zip file.'
             )
         );
         httpMock.expectNone(INSPECT_URL);

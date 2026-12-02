@@ -13,7 +13,7 @@ import {
 } from './testing/shortcuts-editor.fixture';
 
 const NODE_LABELS_AND_LETTERS: readonly (readonly [string, string])[] = [
-    ['Python Code Node', 'P'],
+    ['Python Node', 'P'],
     ['Classification Decision Table', 'C'],
     ['Knowledge Retriever', 'K'],
     ['Task Node', 'T'],
@@ -421,8 +421,8 @@ describe('ShortcutsEditorComponent', () => {
             loadUser([{ action: 'node.python', keys: 'Shift+KeyB' }]);
             openEditor();
 
-            expect(rowsOf('Nodes')[0]).toEqual({ label: 'Python Code Node', chords: [['Shift', 'P']] });
-            expect(customRows()).toEqual([{ label: 'Python Code Node', keys: 'Shift B' }]);
+            expect(rowsOf('Nodes')[0]).toEqual({ label: 'Python Node', chords: [['Shift', 'P']] });
+            expect(customRows()).toEqual([{ label: 'Python Node', keys: 'Shift B' }]);
         });
 
         it('say Not set for a node whose key an additional shortcut took', () => {
@@ -430,7 +430,7 @@ describe('ShortcutsEditorComponent', () => {
             loadUser([{ action: 'node.agent', keys: 'Shift+KeyP' }]);
             openEditor();
 
-            expect(nodeRow('Python Code Node')).toBe('Not set');
+            expect(nodeRow('Python Node')).toBe('Not set');
             expect(nodeRow('Agent Node')).toBe('Shift A');
         });
 
@@ -480,7 +480,7 @@ describe('ShortcutsEditorComponent', () => {
             click(buttonNamed('Delete Agent Node shortcut'));
 
             expect(customRows()).toEqual([{ label: 'Task Node', keys: 'Alt K' }]);
-            expect(nodeRow('Python Code Node')).toBe('Shift P');
+            expect(nodeRow('Python Node')).toBe('Shift P');
             const patch = nextPatch();
             expect(patch.body).toEqual({
                 custom_shortcuts: { overrides: {}, custom: [{ action: 'node.task', keys: 'Alt+KeyK' }] },
@@ -514,7 +514,7 @@ describe('ShortcutsEditorComponent', () => {
             expect(recorded.defaultPrevented).toBe(true);
             expect(text(keysBox())).toContain('Shift+P');
             expect(feedback()).toBe(
-                "Shift+P is Python Code Node's key — saving moves it here; Python Code Node will have no key"
+                "Shift+P is Python Node's key — saving moves it here; Python Node will have no key"
             );
             expect(saveButton().disabled).toBe(false);
 
@@ -522,7 +522,7 @@ describe('ShortcutsEditorComponent', () => {
 
             expect(editor()).toBeNull();
             expect(customRows()).toEqual([{ label: 'Agent Node', keys: 'Shift P' }]);
-            expect(nodeRow('Python Code Node')).toBe('Not set');
+            expect(nodeRow('Python Node')).toBe('Not set');
             const patch = nextPatch();
             expect(patch.body).toEqual({
                 custom_shortcuts: { overrides: {}, custom: [{ action: 'node.agent', keys: 'Shift+KeyP' }] },
@@ -607,9 +607,9 @@ describe('ShortcutsEditorComponent', () => {
                 'the action own built-in key',
                 false,
                 [],
-                'Python Code Node',
+                'Python Node',
                 { key: 'P', code: 'KeyP', shiftKey: true },
-                "Shift+P is already Python Code Node's key",
+                "Shift+P is already Python Node's key",
             ],
             [
                 'a physical Ctrl key on a Mac',
@@ -809,7 +809,7 @@ describe('ShortcutsEditorComponent', () => {
 
             click(buttonNamed('Reset', dialog));
 
-            expect(nodeRow('Python Code Node')).toBe('Shift P');
+            expect(nodeRow('Python Node')).toBe('Shift P');
             expect(nodeRow('Agent Node')).toBe('Shift A');
             expect(customRows()).toEqual([
                 { label: 'Agent Node', keys: 'Not set' },
@@ -844,7 +844,7 @@ describe('ShortcutsEditorComponent', () => {
             click(buttonNamed('Cancel', dialog));
 
             expect(customRows()).toEqual([{ label: 'Agent Node', keys: 'Shift P' }]);
-            expect(nodeRow('Python Code Node')).toBe('Not set');
+            expect(nodeRow('Python Node')).toBe('Not set');
         });
     });
 
@@ -1378,20 +1378,20 @@ describe('ShortcutsEditorComponent', () => {
             setUp();
             openEditor();
 
-            click(buttonNamed('Edit Python Code Node key'));
+            click(buttonNamed('Edit Python Node key'));
 
             expect(editor()!.querySelector('input[role="combobox"]')).toBeNull();
             expect(document.activeElement).toBe(keysBox());
             expect(text(keysBox())).toContain('Press keys');
-            expect(hasButton('Reset Python Code Node key')).toBe(false);
+            expect(hasButton('Reset Python Node key')).toBe(false);
 
             press(keysBox(), { key: 'q', code: 'KeyQ', altKey: true });
             press(keysBox(), { key: 'Enter', code: 'Enter' });
 
             expect(editor()).toBeNull();
-            expect(nodeRow('Python Code Node')).toBe('Alt Q');
-            expect(hasButton('Reset Python Code Node key')).toBe(true);
-            expect(document.activeElement).toBe(buttonNamed('Edit Python Code Node key'));
+            expect(nodeRow('Python Node')).toBe('Alt Q');
+            expect(hasButton('Reset Python Node key')).toBe(true);
+            expect(document.activeElement).toBe(buttonNamed('Edit Python Node key'));
             expect(nextPatch().body).toEqual({
                 custom_shortcuts: { custom: [], overrides: { 'node.python': 'Alt+KeyQ' } },
             });
@@ -1401,13 +1401,13 @@ describe('ShortcutsEditorComponent', () => {
             setUp();
             openEditor();
 
-            click(buttonNamed('Edit Python Code Node key'));
+            click(buttonNamed('Edit Python Node key'));
             press(keysBox(), { key: 'T', code: 'KeyT', shiftKey: true });
 
             expect(feedback()).toBe("Shift+T is Task Node's key — saving moves it here; Task Node will have no key");
             click(saveButton());
 
-            expect(nodeRow('Python Code Node')).toBe('Shift T');
+            expect(nodeRow('Python Node')).toBe('Shift T');
             expect(nodeRow('Task Node')).toBe('Not set');
             nextPatch().succeed();
         });
@@ -1417,7 +1417,7 @@ describe('ShortcutsEditorComponent', () => {
             loadUser([{ action: 'node.agent', keys: 'Alt+KeyB' }]);
             openEditor();
 
-            click(buttonNamed('Edit Python Code Node key'));
+            click(buttonNamed('Edit Python Node key'));
             press(keysBox(), { key: 'b', code: 'KeyB', altKey: true });
 
             expect(feedback()).toBe('Already used by your Agent Node shortcut');
@@ -1428,15 +1428,15 @@ describe('ShortcutsEditorComponent', () => {
             setUp();
             openEditor();
 
-            click(buttonNamed('Edit Python Code Node key'));
+            click(buttonNamed('Edit Python Node key'));
             press(keysBox(), { key: 'Escape', code: 'Escape' });
             click(buttonNamed('Clear keys', editor()!));
             keysBox().blur();
             render();
             click(saveButton());
 
-            expect(nodeRow('Python Code Node')).toBe('Not set');
-            expect(hasButton('Reset Python Code Node key')).toBe(true);
+            expect(nodeRow('Python Node')).toBe('Not set');
+            expect(hasButton('Reset Python Node key')).toBe(true);
             expect(nextPatch().body).toEqual({ custom_shortcuts: { custom: [], overrides: { 'node.python': null } } });
         });
 
@@ -1444,13 +1444,13 @@ describe('ShortcutsEditorComponent', () => {
             setUp();
             loadUser([{ action: 'node.agent', keys: 'Shift+KeyP' }]);
             openEditor();
-            expect(nodeRow('Python Code Node')).toBe('Not set');
+            expect(nodeRow('Python Node')).toBe('Not set');
 
-            click(buttonNamed('Edit Python Code Node key'));
+            click(buttonNamed('Edit Python Node key'));
             press(keysBox(), { key: 'q', code: 'KeyQ', altKey: true });
             click(saveButton());
 
-            expect(nodeRow('Python Code Node')).toBe('Alt Q');
+            expect(nodeRow('Python Node')).toBe('Alt Q');
             nextPatch().succeed();
         });
 
@@ -1459,13 +1459,13 @@ describe('ShortcutsEditorComponent', () => {
             loadSettings({ custom: [], overrides: { 'node.python': 'Alt+KeyQ' } });
             openEditor();
 
-            expect(hasButton('Reset Python Code Node key')).toBe(true);
+            expect(hasButton('Reset Python Node key')).toBe(true);
             expect(hasButton('Reset Task Node key')).toBe(false);
 
-            click(buttonNamed('Reset Python Code Node key'));
+            click(buttonNamed('Reset Python Node key'));
 
-            expect(nodeRow('Python Code Node')).toBe('Shift P');
-            expect(hasButton('Reset Python Code Node key')).toBe(false);
+            expect(nodeRow('Python Node')).toBe('Shift P');
+            expect(hasButton('Reset Python Node key')).toBe(false);
             expect(nextPatch().body).toEqual({ custom_shortcuts: { custom: [], overrides: {} } });
         });
 
@@ -1477,10 +1477,10 @@ describe('ShortcutsEditorComponent', () => {
             });
             openEditor();
 
-            click(buttonNamed('Reset Python Code Node key'));
+            click(buttonNamed('Reset Python Node key'));
 
             expect(rowMessage()).toBe('Already used by your Agent Node shortcut');
-            expect(nodeRow('Python Code Node')).toBe('Alt Q');
+            expect(nodeRow('Python Node')).toBe('Alt Q');
         });
 
         it('offers Reset to defaults for changed node keys alone and clears them', () => {
@@ -1495,7 +1495,7 @@ describe('ShortcutsEditorComponent', () => {
             );
             click(buttonNamed('Reset', dialog));
 
-            expect(nodeRow('Python Code Node')).toBe('Shift P');
+            expect(nodeRow('Python Node')).toBe('Shift P');
             expect(nextPatch().body).toEqual({ custom_shortcuts: { custom: [], overrides: {} } });
         });
 
@@ -1503,12 +1503,12 @@ describe('ShortcutsEditorComponent', () => {
             setUp();
             openEditor();
 
-            click(buttonNamed('Edit Python Code Node key'));
+            click(buttonNamed('Edit Python Node key'));
             press(keysBox(), { key: 'Escape', code: 'Escape' });
             press(keysBox(), { key: 'Escape', code: 'Escape' });
 
             expect(editor()).toBeNull();
-            expect(document.activeElement).toBe(buttonNamed('Edit Python Code Node key'));
+            expect(document.activeElement).toBe(buttonNamed('Edit Python Node key'));
             expect(escapesPastTheEditor).toBe(0);
         });
     });

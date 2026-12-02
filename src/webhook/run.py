@@ -24,6 +24,9 @@ async def main():
         host="0.0.0.0",
         port=settings.WEBHOOK_PORT,
         log_level=uvicorn_log_level(settings.LOG_LEVEL),
+        # The sender check compares the TCP peer with the trusted proxy, so no forwarding
+        # header may ever stand in for it.
+        proxy_headers=False,
     )
     server = uvicorn.Server(config)
 

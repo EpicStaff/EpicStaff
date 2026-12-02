@@ -168,9 +168,15 @@ const MODEL_CONFIG_TYPES = new Map<string, ModelTypes>([
     ['embedding', ModelTypes.EMBEDDING],
 ]);
 
-const LLM_BULK_DELETE_LABEL: BulkDeleteLabel = { singular: 'LLM config', plural: 'LLM configs' };
-const EMBEDDING_BULK_DELETE_LABEL: BulkDeleteLabel = { singular: 'embedding config', plural: 'embedding configs' };
-const SYSTEM_ONE_BULK_DELETE_LABEL: BulkDeleteLabel = { singular: 'System One config', plural: 'System One configs' };
+const LLM_BULK_DELETE_LABEL: BulkDeleteLabel = { singular: 'LLM configuration', plural: 'LLM configurations' };
+const EMBEDDING_BULK_DELETE_LABEL: BulkDeleteLabel = {
+    singular: 'embedding configuration',
+    plural: 'embedding configurations',
+};
+const SYSTEM_ONE_BULK_DELETE_LABEL: BulkDeleteLabel = {
+    singular: 'System One configuration',
+    plural: 'System One configurations',
+};
 
 /** A collapsible section of the page: one of the config sections, or Default Models. */
 type PageSectionKey = LibrarySectionKey | 'defaults';
@@ -240,19 +246,22 @@ export class AiModelsPageComponent implements OnInit {
         {
             key: 'openai',
             name: 'OpenAI',
-            deleteLabel: { singular: 'OpenAI realtime config', plural: 'OpenAI realtime configs' },
+            deleteLabel: { singular: 'OpenAI realtime configuration', plural: 'OpenAI realtime configurations' },
             storage: this.openaiRealtimeStorage,
         },
         {
             key: 'elevenlabs',
             name: 'ElevenLabs',
-            deleteLabel: { singular: 'ElevenLabs realtime config', plural: 'ElevenLabs realtime configs' },
+            deleteLabel: {
+                singular: 'ElevenLabs realtime configuration',
+                plural: 'ElevenLabs realtime configurations',
+            },
             storage: this.elevenLabsRealtimeStorage,
         },
         {
             key: 'gemini',
             name: 'Gemini',
-            deleteLabel: { singular: 'Gemini realtime config', plural: 'Gemini realtime configs' },
+            deleteLabel: { singular: 'Gemini realtime configuration', plural: 'Gemini realtime configurations' },
             storage: this.geminiRealtimeStorage,
         },
     ];
@@ -726,7 +735,7 @@ export class AiModelsPageComponent implements OnInit {
             .subscribe();
     }
 
-    /** The deleted card (or the bulk Delete button, gone with select mode) had the focus: it goes to Add Model. */
+    /** The deleted card (or the bulk Delete button, gone with select mode) had the focus: it goes to Create model. */
     private focusAddAfterDelete(): void {
         afterNextRender(() => this.header().focusAddButton(), { injector: this.injector });
     }

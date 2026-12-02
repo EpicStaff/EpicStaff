@@ -249,7 +249,7 @@ function menuItemLabels(overlay: HTMLElement): string[] {
 function viewDetailsItem(overlay: HTMLElement): HTMLButtonElement | null {
     return (
         Array.from(overlay.querySelectorAll<HTMLButtonElement>('.surface-card__menu-item')).find(
-            (item) => item.textContent?.trim() === 'View Details'
+            (item) => item.textContent?.trim() === 'View details'
         ) ?? null
     );
 }
@@ -298,13 +298,13 @@ describe('SurfaceCardComponent "View usage" action', () => {
     });
 });
 
-describe('SurfaceCardComponent more menu "View Details"', () => {
+describe('SurfaceCardComponent more menu "View details"', () => {
     it('follows Duplicate on a shared surface opened from Shared Surfaces', () => {
         const { fixture, overlay } = renderMenu({ canWrite: true, isShared: true, showMeta: true });
 
         openMenu(fixture);
 
-        expect(menuItemLabels(overlay)).toEqual(['Duplicate', 'View Details']);
+        expect(menuItemLabels(overlay)).toEqual(['Duplicate', 'View details']);
         expect(overlay.querySelector('.surface-card__places')).toBeNull();
     });
 
@@ -313,7 +313,7 @@ describe('SurfaceCardComponent more menu "View Details"', () => {
 
         openMenu(fixture);
 
-        expect(menuItemLabels(overlay)).toEqual(['Duplicate', 'Make Shared', 'View Details']);
+        expect(menuItemLabels(overlay)).toEqual(['Duplicate', 'Make shared', 'View details']);
         expect(overlay.querySelector('.surface-card__places')).toBeNull();
     });
 
@@ -322,7 +322,7 @@ describe('SurfaceCardComponent more menu "View Details"', () => {
 
         openMenu(fixture);
 
-        expect(menuItemLabels(overlay)).toEqual(['Make Agent-Specific Copy', 'View Details']);
+        expect(menuItemLabels(overlay)).toEqual(['Make agent-specific copy', 'View details']);
         const places = overlay.querySelector('.surface-card__places');
         expect(places).not.toBeNull();
         expect(viewDetailsItem(overlay)!.compareDocumentPosition(places!) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
@@ -341,7 +341,7 @@ describe('SurfaceCardComponent more menu "View Details"', () => {
         expect(moreButton(host)).not.toBeNull();
         openMenu(fixture);
 
-        expect(menuItemLabels(overlay)).toEqual(['View Details']);
+        expect(menuItemLabels(overlay)).toEqual(['View details']);
     });
 
     it('opens "Surface Details" for the surface, to close back to the trigger, and closes the menu', () => {

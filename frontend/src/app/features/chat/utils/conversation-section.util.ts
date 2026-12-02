@@ -77,8 +77,8 @@ export const CONVERSATION_SECTIONS: readonly ConversationSectionView[] = [
         shows: (row) => !isClosed(row),
         label: 'Tests',
         emptyTitle: 'No test conversations',
-        emptyDescription: 'Start one with New Test Chat above.',
-        allDesksEmptyDescription: 'Open a desk to start one with New Test Chat.',
+        emptyDescription: 'Start one with Create test chat above.',
+        allDesksEmptyDescription: 'Open a desk to start one with Create test chat.',
         pinnedBelow: 1,
     },
     {
