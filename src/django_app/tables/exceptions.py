@@ -1334,8 +1334,9 @@ class ToolUpdateBreaksConnectionsError(CustomAPIExeption):
     """A tool update would leave some of its surface connections unable to run.
 
     409: the update is valid, but it makes a setting required that those connections
-    don't set. The response lists them under `broken_connections`; sending the update
-    again with `?confirm_broken_connections=true` saves it anyway.
+    don't set. The response lists them under `broken_connections`, and counts under
+    `hidden_count` those in places the caller cannot view; sending the update again with
+    `?confirm_broken_connections=true` saves it anyway.
     """
 
     status_code = 409
@@ -1346,6 +1347,9 @@ class ToolUpdateBreaksConnectionsError(CustomAPIExeption):
         "to save anyway."
     )
 
-    def __init__(self, broken_connections: list[dict]):
+    def __init__(self, broken_connections: list[dict], hidden_count: int):
         super().__init__()
-        self.extra_response_data = {"broken_connections": broken_connections}
+        self.extra_response_data = {
+            "broken_connections": broken_connections,
+            "hidden_count": hidden_count,
+        }

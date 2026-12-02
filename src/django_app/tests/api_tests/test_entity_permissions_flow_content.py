@@ -190,23 +190,25 @@ def test_creating_a_node_in_a_hidden_flow_fails_like_a_foreign_flow(
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("route", ["subgraph-nodes", "agentnodes", "pythonnodes"])
-def test_a_node_stays_in_its_flow_when_a_patch_names_another(
+def test_a_patch_naming_another_flow_is_refused_and_the_node_stays(
     support_client, support_user, flows, acme, route
 ):
-    """As in the bulk save, a changed flow is ignored: nothing the node references is
-    carried into a flow it was never checked on, even one the caller may edit."""
+    """Nothing the node references is carried into a flow it was never checked on, even
+    one the caller may edit; an editable, a hidden and a missing flow get one answer."""
     other_editable = Graph.objects.create(name="Refund bot copy", org=acme)
     give_rule(
         OrganizationUser.objects.get(user=support_user).role, other_editable, READ | UPDATE | USE
     )
     node = NODE_ROUTES[route](flows.refund_bot)
 
-    response = support_client.patch(
-        f"/api/{route}/{node.pk}/", {"graph": other_editable.id}, format="json"
-    )
+    answers = [
+        support_client.patch(f"/api/{route}/{node.pk}/", {"graph": target}, format="json")
+        for target in (other_editable.id, flows.payroll.id, MISSING_ID)
+    ]
 
-    assert response.status_code == 200, response.content
-    assert response.json()["graph"] == flows.refund_bot.id
+    assert {(answer.status_code, answer.json()["message"]) for answer in answers} == {
+        (400, "graph: graph cannot be changed")
+    }
     node.refresh_from_db()
     assert node.graph_id == flows.refund_bot.id
 

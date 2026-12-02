@@ -549,11 +549,11 @@ def test_a_file_node_rename_needs_files_read_and_it_never_moves_to_another_flow(
     node = kind.make(flow, {})
 
     renamed = _patch(viewer_client, kind, node, {"node_name": "renamed"})
-    # A node stays in its flow, as in the bulk save: a changed `graph` is ignored.
     moved_by_reader = _patch(read_client, kind, node, {"graph": other_flow.pk})
 
     assert renamed.status_code == status.HTTP_403_FORBIDDEN
-    assert moved_by_reader.status_code == status.HTTP_200_OK, moved_by_reader.content
+    assert moved_by_reader.status_code == status.HTTP_400_BAD_REQUEST, moved_by_reader.content
+    assert moved_by_reader.data["message"] == "graph: graph cannot be changed"
     assert type(node).objects.get(pk=node.pk).graph_id == flow.pk
 
 
@@ -703,24 +703,16 @@ def test_another_orgs_node_is_a_404_not_a_403(kind, flow, beta, client_as, custo
 @pytest.mark.django_db
 @pytest.mark.parametrize("kind", THREE_BOX_KINDS, ids=lambda kind: kind.name)
 def test_a_ticked_node_never_moves_to_another_flow(kind, acme, flow, viewer_client, admin_client):
-    """A node stays in its flow, as in the bulk save: a changed `graph` is ignored, so its
-    boxes are never carried into a flow they were not ticked in."""
+    """Its boxes are never carried into a flow they were not ticked in; naming its own flow
+    again asks for nothing."""
     other_flow = Graph.objects.create(name="other-flow", org=acme)
     node = kind.make(flow, _granted(kind))
 
     by_viewer = _patch(viewer_client, kind, node, {"graph": other_flow.pk})
     by_admin = _patch(admin_client, kind, node, {"graph": other_flow.pk})
+    stays = _patch(viewer_client, kind, node, {"graph": flow.pk})
 
-    assert by_viewer.status_code == status.HTTP_200_OK, by_viewer.content
-    assert by_admin.status_code == status.HTTP_200_OK, by_admin.content
+    assert by_viewer.status_code == status.HTTP_400_BAD_REQUEST, by_viewer.content
+    assert by_admin.status_code == status.HTTP_400_BAD_REQUEST, by_admin.content
+    assert stays.status_code == status.HTTP_200_OK, stays.content
     assert type(node).objects.get(pk=node.pk).graph_id == flow.pk
-
-
-@pytest.mark.django_db
-def test_moving_a_node_with_no_box_ticked_is_free(acme, flow, viewer_client):
-    other_flow = Graph.objects.create(name="other-flow-free", org=acme)
-    node = PythonNode.objects.create(graph=flow, python_code=_code())
-
-    response = _patch(viewer_client, PYTHON, node, {"graph": other_flow.pk})
-
-    assert response.status_code == status.HTTP_200_OK

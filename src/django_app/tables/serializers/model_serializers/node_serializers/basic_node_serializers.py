@@ -15,6 +15,7 @@ from agents.services.inline_surface_service import InlineSurfaceService
 from agents.services.node_surface_service import NodeSurfaceService
 from agents.validators.surface_validator import SurfaceValidator
 from django.db import transaction
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.access.resolver import resolve_request_permissions
 from rbac.authorship import AuthorStampingSerializerMixin, LastEditFieldsSerializerMixin
 from rbac.models.enums import Permission, ResourceType
@@ -451,7 +452,9 @@ class TaskNodeSerializer(
                 # Prime select_related cache so to_representation avoids a query.
                 node.inline_surface = InlineSurfaceService.apply(task_node=node, data=inline_data)
             if surfaces_change:
-                NodeSurfaceService.check_python_tool_names(node)
+                NodeSurfaceService.check_python_tool_names(
+                    node, _resolver=EntityPermissionResolver.for_request(self.context["request"])
+                )
 
         return node
 
@@ -466,7 +469,9 @@ class TaskNodeSerializer(
                 # Refresh stale select_related cache; None evicts it so to_representation re-queries.
                 node.inline_surface = InlineSurfaceService.apply(task_node=node, data=inline_data)
             if surfaces_change:
-                NodeSurfaceService.check_python_tool_names(node)
+                NodeSurfaceService.check_python_tool_names(
+                    node, _resolver=EntityPermissionResolver.for_request(self.context["request"])
+                )
 
         return node
 
@@ -642,7 +647,9 @@ class AgentNodeSerializer(
                     agent_node=node, data=inline_data
                 )
             if surfaces_change:
-                NodeSurfaceService.check_python_tool_names(node)
+                NodeSurfaceService.check_python_tool_names(
+                    node, _resolver=EntityPermissionResolver.for_request(self.context["request"])
+                )
 
         return node
 
@@ -663,7 +670,9 @@ class AgentNodeSerializer(
                     agent_node=node, data=inline_data
                 )
             if surfaces_change:
-                NodeSurfaceService.check_python_tool_names(node)
+                NodeSurfaceService.check_python_tool_names(
+                    node, _resolver=EntityPermissionResolver.for_request(self.context["request"])
+                )
 
         return node
 

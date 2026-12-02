@@ -663,14 +663,25 @@ def test_child_create_needs_edit_on_the_flow_it_goes_into(
 
 @pytest.mark.django_db
 def test_child_never_moves_into_another_flow(call_notes, notes, flows):
-    """As in the bulk save, a changed flow is ignored, whatever the caller may do on it."""
     response = call_notes(
         "patch", "partial_update", {"graph": flows.order_status.id}, notes.on_refund_bot
     )
 
-    assert response.status_code == 200, response.data
+    assert response.status_code == 400, response.data
+    assert response.data["message"] == "graph: graph cannot be changed"
     notes.on_refund_bot.refresh_from_db()
     assert notes.on_refund_bot.graph_id == flows.refund_bot.id
+
+
+@pytest.mark.django_db
+def test_a_put_echoing_the_childs_own_flow_is_accepted(call_notes, notes, flows):
+    body = {"graph": flows.refund_bot.id, "content": "Edited note", "metadata": {}}
+
+    response = call_notes("put", "update", body, notes.on_refund_bot)
+
+    assert response.status_code == 200, response.data
+    notes.on_refund_bot.refresh_from_db()
+    assert notes.on_refund_bot.content == "Edited note"
 
 
 def refusal_of(response, parent_id):

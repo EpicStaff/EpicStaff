@@ -88,15 +88,15 @@ def test_graph_label_ids_rejects_tool_scope_label(client_a, org_a):
 
 
 @pytest.mark.django_db
-def test_agent_node_graph_repoint_cross_org_is_ignored(client_a, org_a, org_b):
+def test_agent_node_graph_repoint_cross_org_rejected(client_a, org_a, org_b):
     graph_a = _graph(org_a, "a")
     graph_b = _graph(org_b, "b")
     node = AgentNode.objects.create(graph=graph_a, node_name="n1")
     resp = client_a.patch(
         f"/api/agentnodes/{node.id}/", {"graph": graph_b.id}, format="json"
     )
-    # A node stays in its flow, as in the bulk save: a changed `graph` is ignored.
-    assert resp.status_code == 200
+    assert resp.status_code == 400
+    assert resp.data["message"] == "graph: graph cannot be changed"
     node.refresh_from_db()
     assert node.graph_id == graph_a.id
 

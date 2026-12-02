@@ -18,6 +18,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from rbac.models.enums import Permission, ResourceType
+from tables.import_export.constants import IMPORT_VERSION
 from tables.import_export.enums import EntityType
 from tables.import_export.export_format_strategies import (
     CsvExportFormatStrategy,
@@ -164,7 +165,7 @@ def test_json_export_holds_every_sub_session_after_its_parent_tree(exporter, acm
         child.id,
         root.id,
     ]
-    assert (envelope["main_entity"], envelope["version"]) == ("Session", 6)
+    assert (envelope["main_entity"], envelope["version"]) == ("Session", IMPORT_VERSION)
     root_entry = envelope[EntityType.SESSION][-1]
     assert root_entry["session"]["graph_name"] == "Support Flow"
     assert root_entry["session"]["principal"]["email"] == "owner@example.com"
@@ -229,5 +230,5 @@ def test_streamed_envelope_is_the_text_json_dump_writes(entries):
 
     write_json_envelope(EntityType.SESSION, iter(entries), stream)
 
-    expected = {EntityType.SESSION: entries, "main_entity": EntityType.SESSION, "version": 6}
+    expected = {EntityType.SESSION: entries, "main_entity": EntityType.SESSION, "version": IMPORT_VERSION}
     assert stream.getvalue() == json.dumps(expected, indent=4)

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from rbac.access.entity_permissions.registry import kind_for
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.authorship import OMIT_AUTHORSHIP_CONTEXT_KEY
 
 from agents.models.surface_models import AgentInlineSurface, InlineSurface
@@ -10,7 +12,7 @@ from agents.serializers.inline_surface_serializers import (
 from agents.serializers.surface_serializers import (
     SurfaceReadSerializer,
 )
-from agents.services.surface_combine_service import SurfaceCombineService
+from agents.services.surface_combine_service import SurfaceCombineService, _with_name_withheld
 
 
 class NodeSurfaceService:
@@ -26,17 +28,37 @@ class NodeSurfaceService:
         )
 
     @staticmethod
-    def check_python_tool_names(node) -> None:
+    def check_python_tool_names(node, *, _resolver: EntityPermissionResolver) -> None:
         """Fail when the node's surfaces give the agent two tools with one name.
 
         Runs the python tool part of the combine the run will do, so a node that
-        saves also combines at run time, unless a shared surface changes later.
+        saves also combines at run time, unless a shared surface changes later. Every
+        surface is combined, as the run combines them all; a surface of an agent the
+        caller cannot view is named only as "another surface".
 
         Raises:
             SurfaceValidationError: Two different connections reach the agent under
                 the same tool name.
         """
-        SurfaceCombineService.combine_python_tools(NodeSurfaceService._surface_dicts(node))
+        surfaces = NodeSurfaceService._surface_dicts(node)
+        owner_ids = {surface.get("owner_agent") for surface in surfaces} - {None}
+        viewable_owner_ids = (
+            set(
+                _resolver.accessible(kind_for("agent"))
+                .filter(pk__in=owner_ids)
+                .values_list("pk", flat=True)
+            )
+            if owner_ids
+            else set()
+        )
+        SurfaceCombineService.combine_python_tools(
+            [
+                surface
+                if surface.get("owner_agent") in viewable_owner_ids | {None}
+                else _with_name_withheld(surface)
+                for surface in surfaces
+            ]
+        )
 
     @staticmethod
     def _surface_dicts(node, *, surfaces=None) -> list[dict]:

@@ -7,10 +7,14 @@ from __future__ import annotations
 import pytest
 
 from agents.exceptions import SurfaceValidationError
+from agents.models import AgentDefinition
 from agents.models.surface_models import Surface
 from agents.services.surface_combine_service import SurfaceCombineService
-from tables.models.graph_models import Graph
+from rbac.models import OrganizationUser
+from rbac.models.enums import Permission, ResourceType
+from tables.models.graph_models import Graph, TaskNode
 from tables.models.python_models import PythonCode, PythonCodeTool
+from tests.entity_permission_fixtures import client_of, give_rule, make_role
 
 
 def _tool(org, name):
@@ -157,3 +161,45 @@ class TestNodeSaveChecksToolNames:
         response = self._post_node(auth_client, graph, shared_surface, {"db_uri": "a"})
 
         assert response.status_code == 201, response.json()
+
+    def test_a_clashing_surface_of_a_hidden_agent_is_not_named(
+        self, django_user_model, default_org, graph, database_tool
+    ):
+        """The check still sees the hidden agent's surface, as the run combines it."""
+        role = make_role(
+            default_org,
+            "Flow builder",
+            **{
+                ResourceType.FLOWS.value: int(Permission.READ | Permission.UPDATE),
+                ResourceType.TOOLS.value: int(Permission.READ),
+                ResourceType.AGENTS.value: int(Permission.READ),
+                ResourceType.SURFACES.value: int(Permission.READ | Permission.UPDATE),
+            },
+        )
+        hidden_agent = AgentDefinition.objects.create(org=default_org, name="Payroll agent")
+        give_rule(role, hidden_agent, 0)
+        user = django_user_model.objects.create_user(
+            email="flow-builder@example.com", password="StrongPass123!"
+        )
+        OrganizationUser.objects.create(user=user, org=default_org, role=role)
+        owned = Surface.objects.create(
+            org=default_org, name="payroll-db", owner_agent=hidden_agent
+        )
+        owned.python_tools.create(python_tool=database_tool, mode="allow", settings={"db_uri": "a"})
+        node = TaskNode.objects.create(graph=graph, node_name="connection-combine-node")
+        node.surface_list.add(owned)
+        inline_surface = {
+            "python_tools": [
+                {"python_tool": database_tool.pk, "mode": "allow", "settings": {"db_uri": "b"}}
+            ]
+        }
+
+        response = client_of(user, default_org).patch(
+            f"/api/tasknodes/{node.pk}/", {"inline_surface": inline_surface}, format="json"
+        )
+
+        assert response.status_code == 400, response.json()
+        assert response.json()["message"] == (
+            "python_tools: Tools in another surface and the node's own surface both reach "
+            "the agent as 'Database_Search'; rename one of the connections."
+        )

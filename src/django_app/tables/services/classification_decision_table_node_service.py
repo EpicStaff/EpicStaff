@@ -45,7 +45,7 @@ class ClassificationDecisionTableNodeService:
             narrow_parent: Given the node serializer before it validates; narrows the
                 flows its `graph` field accepts, so a refused flow fails at the field.
             check_parent: Asked with the validated node serializer before anything is
-                written; raises to refuse the flow the node goes into or moves to.
+                written; raises to refuse the flow the node goes into.
         """
         data = data.copy()
         raw_condition_groups = data.pop("condition_groups", None)

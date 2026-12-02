@@ -7,7 +7,7 @@ from agents.services.node_surface_service import NodeSurfaceService
 from agents.services.tool_connection_impact_service import ToolConnectionImpactService
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import NOT_PROVIDED, Count, Exists, F, OuterRef, Prefetch, Q, Value
+from django.db.models import NOT_PROVIDED, Count, Exists, F, Model, OuterRef, Prefetch, Q, Value
 from django.db.models.functions import Lower
 from django.utils import timezone
 from django_filters import rest_framework as filters
@@ -464,13 +464,19 @@ class _FlowContentViewSetMixin(EntityPermissionQuerysetMixin):
     entity_permission_root_path = "graph"
 
     def _narrow_parent_field(self, serializer) -> None:
-        if serializer.instance is not None:
-            # A row stays in its flow, as in the bulk save: a changed flow is ignored, so
-            # what the row references is never carried into a flow it was not checked on.
-            parent = getattr(serializer, "child", serializer).fields.get("graph")
-            if parent is not None:
-                parent.read_only = True
         super()._narrow_parent_field(serializer)
+        row = serializer.instance
+        # A list renders many rows and writes none.
+        parent = serializer.fields.get("graph") if isinstance(row, Model) else None
+        if parent is None or parent.read_only:
+            return
+        # A row stays in its flow, so what it references is never carried into a flow it
+        # was not checked on. Its own flow is accepted (a PUT echoes it back); any other
+        # value, whether missing, hidden, foreign or viewable, gets the same answer.
+        parent.queryset = parent.queryset.filter(pk=row.graph_id)
+        parent.allow_null = False
+        for refusal in ("does_not_exist", "null"):
+            parent.error_messages[refusal] = "graph cannot be changed"
 
 
 @extend_schema_view(
@@ -479,8 +485,8 @@ class _FlowContentViewSetMixin(EntityPermissionQuerysetMixin):
     export_jobs=extend_schema(request=ExportJobCreateSerializer),
 )
 class PythonCodeToolViewSet(
-    EntityPermissionQuerysetMixin,
     SecretUseCheckedViewSetMixin,
+    EntityPermissionQuerysetMixin,
     OrgScopedHybridViewSetMixin,
     CopyActionMixin,
     ExportJobActionMixin,
@@ -555,11 +561,13 @@ class PythonCodeToolViewSet(
         """
         confirmed = self.request.query_params.get("confirm_broken_connections", "").lower()
         if "variables" in serializer.validated_data and confirmed != "true":
-            broken = ToolConnectionImpactService.find_broken_connections(
-                serializer.instance, serializer.validated_data["variables"]
+            broken, hidden_count = ToolConnectionImpactService.find_broken_connections(
+                serializer.instance,
+                serializer.validated_data["variables"],
+                _resolver=self.get_entity_permission_resolver(),
             )
-            if broken:
-                raise ToolUpdateBreaksConnectionsError(broken)
+            if broken or hidden_count:
+                raise ToolUpdateBreaksConnectionsError(broken, hidden_count)
         super().perform_update(serializer)
 
     def get_queryset(self):
@@ -653,8 +661,8 @@ class _PythonCodeToolConfigFilter(filters.FilterSet):
 
 
 class PythonCodeToolConfigViewSet(
-    EntityPermissionQuerysetMixin,
     SecretUseCheckedViewSetMixin,
+    EntityPermissionQuerysetMixin,
     OrgScopedViewSetMixin,
     viewsets.ModelViewSet,
 ):
@@ -2492,8 +2500,8 @@ class ClassificationDecisionTableNodeModelViewSet(
     export_jobs=extend_schema(request=ExportJobCreateSerializer),
 )
 class McpToolViewSet(
-    EntityPermissionQuerysetMixin,
     SecretUseCheckedViewSetMixin,
+    EntityPermissionQuerysetMixin,
     OrgScopedViewSetMixin,
     CopyActionMixin,
     ExportJobActionMixin,
