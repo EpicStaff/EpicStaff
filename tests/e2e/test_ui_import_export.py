@@ -26,7 +26,7 @@ IMPORT_TIMEOUT_SECONDS = 60
 
 
 def flow_card(page: Page, flow_name: str) -> Locator:
-    return page.locator("app-flow-card").filter(has=page.get_by_role("button", name=flow_name, exact=True))
+    return page.locator("app-flow-card").filter(has=page.get_by_text(flow_name, exact=True))
 
 
 def test_flow_is_exported_and_imported_back_as_a_copy(
@@ -37,27 +37,27 @@ def test_flow_is_exported_and_imported_back_as_a_copy(
     create_python_flow(user_client, name)
 
     page.goto("/flows")
-    flow_card(page, name).get_by_role("button", name="Options").click()
-    page.get_by_role("menuitem", name="Export").click()
-    export_dialog = page.get_by_role("dialog").filter(has_text="Export 1 flow")
+    flow_card(page, name).get_by_test_id("flow-card-menu-button").click()
+    page.get_by_test_id("flow-card-menu-export").locator("button").click()
+    export_dialog = page.get_by_test_id("confirm-dialog")
     with page.expect_download(timeout=EXPORT_DOWNLOAD_TIMEOUT_MILLISECONDS) as download_info:
-        export_dialog.get_by_role("button", name="Export", exact=True).click()
+        export_dialog.get_by_test_id("confirm-dialog-confirm-button").click()
     archive_path = tmp_path / download_info.value.suggested_filename
     download_info.value.save_as(archive_path)
     with zipfile.ZipFile(io.BytesIO(archive_path.read_bytes())) as archive:
         assert name in archive.read("export.json").decode()
 
     with page.expect_file_chooser() as chooser_info:
-        page.get_by_role("button", name="Import", exact=True).click()
+        page.get_by_test_id("flows-import-button").click()
     chooser_info.value.set_files(archive_path)
     # A flow with Python code is shown for review before it is imported.
-    review_import = page.get_by_role("dialog").get_by_role("button", name="Import", exact=True)
-    result_title = page.get_by_role("heading", name="Imported Items")
-    expect(review_import.or_(result_title)).to_be_visible()
+    review_import = page.get_by_test_id("import-review-import-button").locator("button")
+    result_dialog = page.get_by_test_id("import-result-dialog")
+    expect(review_import.or_(result_dialog)).to_be_visible()
     if review_import.is_visible():
         review_import.click()
-    expect(result_title).to_be_visible()
-    page.get_by_role("dialog").filter(has=result_title).get_by_role("button", name="Close").click()
+    expect(result_dialog).to_be_visible()
+    result_dialog.get_by_test_id("import-result-close-button").click()
 
     copy_name = f"{name} #2"
     poll(

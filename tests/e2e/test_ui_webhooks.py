@@ -5,8 +5,6 @@ node shows the trigger as online with a copyable URL, and "Run with test payload
 flow without going through the webhook service (the session is flagged as a test run).
 """
 
-import re
-
 import pytest
 from playwright.sync_api import Page, expect
 
@@ -27,13 +25,14 @@ def test_webhook_node_shows_its_url_and_runs_a_test_payload(
     page = editor_page
 
     page.goto(f"/flows/{webhook_flow.graph_id}")
-    expect(page.locator("app-flow-header").get_by_text(webhook_flow.created["name"], exact=True)).to_be_visible()
-    page.get_by_role("group").filter(has_text=WEBHOOK_NODE_NAME).click()
-    panel = page.get_by_role("complementary", name=re.compile(re.escape(WEBHOOK_NODE_NAME)))
-    expect(panel.get_by_role("button", name="Copy URL of")).to_be_visible()
-    expect(panel.get_by_role("img", name="Online", exact=True)).to_be_visible()
+    flow_name = page.get_by_test_id("flow-header-name")
+    expect(flow_name.get_by_text(webhook_flow.created["name"], exact=True)).to_be_visible()
+    page.get_by_test_id("flow-editor-node").filter(has_text=WEBHOOK_NODE_NAME).click()
+    panel = page.get_by_test_id("node-panel")
+    expect(panel.get_by_test_id("webhook-trigger-copy-url-button").locator("button")).to_be_visible()
+    expect(panel.get_by_test_id("webhook-trigger-status")).to_have_attribute("aria-label", "Online")
 
-    panel.get_by_role("button", name="Run with test payload").click()
+    panel.get_by_test_id("node-panel-run-test-payload-button").click()
     [session] = poll(
         lambda: page_results(
             superadmin_client.get(
@@ -52,6 +51,8 @@ def test_webhook_trigger_is_listed_in_settings(editor_page: Page, registered_web
     page = editor_page
 
     page.goto("/settings/webhook-triggers")
-    expect(page.get_by_role("heading", name="Webhook Triggers")).to_be_visible()
+    expect(page.get_by_test_id("webhook-triggers-title")).to_be_visible()
     # A card shows the trigger's name and its live URL, which carries the path.
-    expect(page.get_by_text(registered_webhook_trigger["live_url"], exact=True)).to_be_visible()
+    expect(
+        page.get_by_test_id("webhook-trigger-live-url").filter(has_text=registered_webhook_trigger["live_url"])
+    ).to_be_visible()

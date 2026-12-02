@@ -13,14 +13,14 @@ LOGIN_REDIRECT_TIMEOUT_MILLISECONDS = 30_000
 def log_in(page: Page, email: str, password: str) -> None:
     """Log in through the login page and wait until the app has left it."""
     page.goto("/login")
-    page.get_by_label("Email").fill(email)
-    page.get_by_label("Password", exact=True).fill(password)
-    page.get_by_role("button", name="Log In").click()
+    page.get_by_test_id("login-email-input").locator("input").fill(email)
+    page.get_by_test_id("login-password-input").locator("input").fill(password)
+    page.get_by_test_id("login-submit-button").locator("button").click()
     try:
         expect(page).not_to_have_url(re.compile(r"/login"), timeout=LOGIN_REDIRECT_TIMEOUT_MILLISECONDS)
     except AssertionError:
         # Login is throttled to 5 a minute per IP + email: say so instead of a bare URL timeout.
-        if page.get_by_text("Too many login attempts").count():
+        if page.get_by_test_id("login-error-message").filter(has_text="Too many login attempts").count():
             pytest.fail(f"login of {email} was throttled (5 a minute per IP + email)", pytrace=False)
         raise
 
@@ -34,8 +34,10 @@ def switch_organization(page: Page, organization_name: str) -> None:
     account_menu = page.get_by_test_id("account-menu-button")
     # Rows of the open account menu only: pages such as the workspace overview have org buttons
     # too. Whole words: the row also shows the user's role, and other names may contain this one.
-    organization_row = page.locator("app-user-menu").get_by_role(
-        "button", name=re.compile(rf"\b{re.escape(organization_name)}\b")
+    organization_row = (
+        page.locator("app-user-menu")
+        .get_by_test_id("account-menu-organization")
+        .filter(has_text=re.compile(rf"\b{re.escape(organization_name)}\b"))
     )
     account_menu.click()
     organization_row.click()
@@ -48,26 +50,22 @@ def switch_organization(page: Page, organization_name: str) -> None:
 
 
 def recycle_bin_row(page: Page, item_name: str) -> Locator:
-    """An item's row in an open recycle-bin tab.
-
-    The rows have no role: the row is the nearest ancestor of the item's checkbox that holds
-    a Restore button.
-    """
-    selection = page.get_by_role("checkbox", name=f"Select {item_name}")
-    return selection.locator("xpath=ancestor::*[.//button[@aria-label='Restore']][1]")
+    """An item's row in an open recycle-bin tab, found by the item's name."""
+    return page.get_by_test_id("recycle-bin-row").filter(has_text=item_name)
 
 
 def open_recycle_bin_row(page: Page, tab_path: str, item_name: str) -> Locator:
     """Open a recycle-bin tab and wait until the item's row is there."""
     page.goto(tab_path)
-    expect(page.get_by_role("checkbox", name=f"Select {item_name}")).to_be_visible()
-    return recycle_bin_row(page, item_name)
+    row = recycle_bin_row(page, item_name)
+    expect(row).to_be_visible()
+    return row
 
 
 def restore_row(page: Page, row: Locator, item_name: str) -> None:
     """Restore the item (no confirmation) and wait until its row has left the bin."""
-    row.get_by_role("button", name="Restore", exact=True).click()
-    expect(page.get_by_role("checkbox", name=f"Select {item_name}")).to_have_count(0)
+    row.get_by_test_id("recycle-bin-restore-button").locator("button").click()
+    expect(recycle_bin_row(page, item_name)).to_have_count(0)
 
 
 def restore_from_recycle_bin(page: Page, tab_path: str, item_name: str) -> None:

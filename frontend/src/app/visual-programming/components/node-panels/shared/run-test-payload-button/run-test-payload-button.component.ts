@@ -18,6 +18,7 @@ export const RUN_TEST_PAYLOAD_LABEL = 'Run with test payload';
         <button
             type="button"
             class="run-test-btn"
+            data-test="node-panel-run-test-payload-button"
             [class.run-test-btn--icon-only]="!labelled()"
             [attr.aria-disabled]="isDisabled()"
             [attr.aria-busy]="isStarting()"

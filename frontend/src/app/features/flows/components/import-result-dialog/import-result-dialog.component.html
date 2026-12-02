@@ -1,4 +1,7 @@
-<div class="import-result-dialog">
+<div
+    class="import-result-dialog"
+    data-test="import-result-dialog"
+>
     <!-- Header -->
     <div class="dialog-header">
         <div class="header-left">
@@ -33,6 +36,7 @@
         </div>
         <button
             class="close-btn"
+            data-test="import-result-close-button"
             type="button"
             aria-label="Close"
             (click)="closeDialog()"

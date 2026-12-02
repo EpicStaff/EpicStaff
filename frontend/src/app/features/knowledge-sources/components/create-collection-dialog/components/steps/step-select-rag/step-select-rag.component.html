@@ -8,6 +8,7 @@
         @for (rag of RAG_TYPES; track rag.name) {
             <app-rag-type
                 class="select-rag__item"
+                [attr.data-test]="'create-collection-rag-type-' + rag.value"
                 [class.select-rag__item--disabled]="rag.disabled"
                 [rag]="rag"
                 [selected]="selectedRag() === rag.value"
@@ -34,6 +35,7 @@
 
             <app-select
                 class="select-rag__config-select"
+                data-test="create-collection-embedder-select"
                 tooltip="Embedder"
                 ariaLabelledby="select-rag-embedder-label"
                 [items]="embeddingConfigs()"

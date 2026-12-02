@@ -27,28 +27,25 @@ FLOW_ID_URL = re.compile(r"/flows/(\d+)$")
 
 
 def flow_card(page: Page, flow_name: str) -> Locator:
-    """The flow's card in the flow list, found by the button that carries its name."""
-    return page.locator("app-flow-card").filter(has=page.get_by_role("button", name=flow_name, exact=True))
+    """The flow's card in the flow list, found by its exact name."""
+    return page.locator("app-flow-card").filter(has=page.get_by_text(flow_name, exact=True))
 
 
 def open_card_menu_item(page: Page, flow_name: str, item: str) -> None:
-    flow_card(page, flow_name).get_by_role("button", name="Options").click()
-    page.get_by_role("menuitem", name=item).click()
+    """Open the card's menu and click the item with this `flow-card-menu-<item>` id suffix."""
+    flow_card(page, flow_name).get_by_test_id("flow-card-menu-button").click()
+    page.get_by_test_id(f"flow-card-menu-{item}").locator("button").click()
 
 
 def open_flow(page: Page, flow: CreatedFlow) -> None:
     page.goto(f"/flows/{flow.graph_id}")
     # The header shows the flow's name once the editor has loaded; absence checks come after it.
-    expect(page.locator("app-flow-header").get_by_text(flow.created["name"], exact=True)).to_be_visible()
-
-
-def editor_header(page: Page) -> Locator:
-    return page.locator("app-flow-header")
+    expect(page.get_by_test_id("flow-header-name").get_by_text(flow.created["name"], exact=True)).to_be_visible()
 
 
 def canvas_node(page: Page, node_name: str) -> Locator:
-    """A node on the canvas (the canvas gives each node the `group` role)."""
-    return page.get_by_role("group").filter(has_text=node_name)
+    """A node on the canvas, found by its name."""
+    return page.get_by_test_id("flow-editor-node").filter(has_text=node_name)
 
 
 def test_flow_is_created_renamed_and_deleted_from_the_list(editor_page: Page, user_client: ApiClient) -> None:
@@ -57,24 +54,25 @@ def test_flow_is_created_renamed_and_deleted_from_the_list(editor_page: Page, us
     new_name = f"e2e-ui-renamed-{unique_suffix()}"
 
     page.goto("/flows")
-    page.get_by_role("button", name="Create flow").click()
-    page.get_by_label("Flow Name").fill(name)
-    page.get_by_role("button", name="Create", exact=True).click()
+    page.get_by_test_id("flows-create-button").locator("button").click()
+    create_dialog = page.get_by_test_id("create-flow-dialog")
+    create_dialog.get_by_test_id("create-flow-name-input").fill(name)
+    create_dialog.get_by_test_id("create-flow-submit-button").locator("button").click()
     expect(page).to_have_url(FLOW_ID_URL)
     graph_id = int(FLOW_ID_URL.search(page.url).group(1))
     assert user_client.get(f"/api/graphs/{graph_id}/").json()["name"] == name
 
     page.goto("/flows")
-    open_card_menu_item(page, name, "Edit")
-    dialog = page.get_by_role("dialog")
-    dialog.get_by_label("Flow Name").fill(new_name)
-    dialog.get_by_role("button", name="Save").click()
+    open_card_menu_item(page, name, "edit")
+    dialog = page.get_by_test_id("flow-rename-dialog")
+    dialog.get_by_test_id("flow-rename-name-input").fill(new_name)
+    dialog.get_by_test_id("flow-rename-save-button").locator("button").click()
     expect(flow_card(page, new_name)).to_be_visible()
     expect(flow_card(page, name)).to_have_count(0)
     assert user_client.get(f"/api/graphs/{graph_id}/").json()["name"] == new_name
 
-    open_card_menu_item(page, new_name, "Delete")
-    page.get_by_role("dialog").get_by_role("button", name="Delete").click()
+    open_card_menu_item(page, new_name, "delete")
+    page.get_by_test_id("bulk-delete-dialog").get_by_test_id("bulk-delete-dialog-confirm-button").locator("button").click()
     expect(flow_card(page, new_name)).to_have_count(0)
     user_client.get(f"/api/graphs/{graph_id}/", expect=404)
 
@@ -87,10 +85,10 @@ def test_node_renamed_in_the_editor_is_saved(
 
     open_flow(page, runnable_python_flow)
     canvas_node(page, PYTHON_NODE_NAME).click()
-    panel = page.get_by_role("complementary", name=re.compile(re.escape(PYTHON_NODE_NAME)))
-    panel.get_by_label("Node Name").fill(new_node_name)
-    panel.get_by_role("button", name="Save").click()
-    editor_header(page).get_by_role("button", name="Save", exact=True).click()
+    panel = page.get_by_test_id("node-panel")
+    panel.get_by_test_id("node-panel-node-name-input").locator("input").fill(new_node_name)
+    panel.get_by_test_id("node-panel-save-button").click()
+    page.get_by_test_id("flow-header-save-button").click()
 
     # The save toast disappears after a few seconds, so the stored flow is the signal.
     poll(
@@ -109,7 +107,7 @@ def test_flow_runs_to_completion_from_the_editor(
     page = editor_page
 
     open_flow(page, runnable_python_flow)
-    editor_header(page).get_by_role("button", name="Run").click()
+    page.get_by_test_id("flow-header-run-button").click()
     # The sessions panel lists the run's messages; the End node's `finished` is the last one.
     expect(page.get_by_text(re.compile(r"__end_node__\s*finished")).first).to_be_visible(
         timeout=RUN_COMPLETION_TIMEOUT_MILLISECONDS
@@ -129,5 +127,5 @@ def test_viewer_opens_a_flow_read_only(viewer_page: Page, runnable_python_flow: 
 
     open_flow(page, runnable_python_flow)
     expect(canvas_node(page, PYTHON_NODE_NAME)).to_be_visible()
-    expect(editor_header(page).get_by_role("button", name="Save", exact=True)).to_have_count(0)
-    expect(editor_header(page).get_by_role("button", name="Run")).to_have_count(0)
+    expect(page.get_by_test_id("flow-header-save-button")).to_have_count(0)
+    expect(page.get_by_test_id("flow-header-run-button")).to_have_count(0)

@@ -1,8 +1,8 @@
 """Browser journeys for session history: find a finished run in `/sessions`, open it, delete one.
 
 Each journey runs its flow through the API first; the browser is spent on the history pages.
-A session's row is found by its checkbox ("Select session <id>"): the id cell has no name of
-its own. The list polls every 5 s, so a new session shows up within a poll.
+A session's row is found by its `session-row-<id>` test id. The list polls every 5 s, so a new
+session shows up within a poll.
 """
 
 import re
@@ -22,7 +22,7 @@ FLOW_INPUTS = {"a": 2, "b": 3}
 
 
 def session_row(page: Page, session_id: int) -> Locator:
-    return page.get_by_role("row").filter(has=page.get_by_role("checkbox", name=f"Select session {session_id}"))
+    return page.get_by_test_id(f"session-row-{session_id}")
 
 
 def finished_session(client: ApiClient, flow: CreatedFlow) -> int:
@@ -40,11 +40,11 @@ def test_finished_session_is_listed_and_opened(
     page.goto("/sessions")
     row = session_row(page, session_id)
     expect(row).to_be_visible(timeout=LIST_REFRESH_TIMEOUT_MILLISECONDS)
-    expect(row.get_by_text("Completed", exact=True)).to_be_visible()
+    expect(row.get_by_test_id("session-status").get_by_text("Completed", exact=True)).to_be_visible()
 
-    row.get_by_role("button", name="View session").click()
+    row.get_by_test_id("session-view-button").click()
     expect(page).to_have_url(re.compile(rf"/graph/{runnable_python_flow.graph_id}/session/{session_id}$"))
-    expect(page.get_by_role("button", name="Python code run")).to_be_visible()
+    expect(page.get_by_test_id("session-python-message-toggle")).to_be_visible()
     expect(page.get_by_text("Completed", exact=True).first).to_be_visible()
 
 
@@ -57,8 +57,8 @@ def test_session_is_deleted_from_the_list(
     page.goto("/sessions")
     row = session_row(page, session_id)
     expect(row).to_be_visible(timeout=LIST_REFRESH_TIMEOUT_MILLISECONDS)
-    row.get_by_role("button", name="Delete session").click()
-    page.get_by_role("dialog").get_by_role("button", name="Delete", exact=True).click()
+    row.get_by_test_id("session-delete-button").locator("button").click()
+    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").click()
 
     expect(row).to_have_count(0, timeout=LIST_REFRESH_TIMEOUT_MILLISECONDS)
     user_client.get(f"/api/sessions/{session_id}/", expect=404)

@@ -4,10 +4,10 @@ Only a superadmin creates users and organizations, so these journeys log in as t
 superadmin. The admin tables have no row roles: a journey narrows a list with its search box
 until one row is left, then uses that row's buttons. The user whose account is changed is
 created through the API (the Create User dialog's per-organization role pickers have no
-accessible names). Every step is checked through the admin API.
+test ids). Every step is checked through the admin API.
 
-Search boxes (`app-search`) carry their placeholder on the wrapper too, so they are found by
-role: the input is the only textbox with that name.
+Search boxes, buttons and selects carry their test id on the component's tag: the journeys
+click or fill the `input` / `button` inside it.
 """
 
 
@@ -56,13 +56,13 @@ def test_user_account_is_deactivated_and_reactivated(
     )
 
     page.goto("/workspace/users")
-    page.get_by_role("textbox", name="Enter name or email...").fill(email)
+    page.get_by_test_id("users-search-input").locator("input").fill(email)
     expect(page.get_by_text(email, exact=True)).to_be_visible()
     # The search runs on the server after a pause; wait until it has left this one row.
-    expect(page.get_by_role("button", name="Deactivate account")).to_have_count(1)
+    expect(page.get_by_test_id("users-deactivate-button")).to_have_count(1)
 
-    page.get_by_role("button", name="Deactivate account").click()
-    page.get_by_role("dialog", name="Deactivate account?").get_by_role("button", name="Deactivate").click()
+    page.get_by_test_id("users-deactivate-button").locator("button").click()
+    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").click()
     poll(
         lambda: admin_user(superadmin_client, email),
         lambda user: user["is_active"] is False,
@@ -70,8 +70,8 @@ def test_user_account_is_deactivated_and_reactivated(
         describe=f"{email} to be deactivated",
     )
 
-    page.get_by_role("button", name="Reactivate account").click()
-    page.get_by_role("dialog", name="Reactivate account?").get_by_role("button", name="Reactivate").click()
+    page.get_by_test_id("users-reactivate-button").locator("button").click()
+    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").click()
     poll(
         lambda: admin_user(superadmin_client, email),
         lambda user: user["is_active"] is True,
@@ -86,19 +86,19 @@ def test_role_is_created_edited_and_deleted(superadmin_page: Page, superadmin_cl
     organization_name = superadmin_client.get(f"/api/admin/organizations/{org_id}/").json()["name"]
 
     page.goto("/workspace/roles")
-    page.get_by_role("button", name="Create role").click()
-    dialog = page.get_by_role("dialog").filter(has=page.get_by_label("Role Name"))
-    expect(dialog.get_by_label("Role Name")).to_be_visible()
+    page.get_by_test_id("roles-create-button").locator("button").click()
+    dialog = page.get_by_test_id("role-dialog")
+    expect(dialog.get_by_test_id("role-dialog-name-input")).to_be_visible()
     # With one organization the dialog preselects it and offers no choice: a run of only these
-    # journeys (`-k workspace`) has one; a full run has more. The dialog has rendered (Role Name
-    # is visible), so the count is settled.
-    organization_choice = dialog.get_by_role("button", name="Select organization...")
+    # journeys (`-k workspace`) has one; a full run has more. The dialog has rendered (the name
+    # input is visible), so the count is settled.
+    organization_choice = dialog.get_by_test_id("role-dialog-organization-select")
     if organization_choice.count():
-        organization_choice.click()
-        page.get_by_role("button", name=organization_name, exact=True).click()
-    dialog.get_by_label("Role Name").fill(name)
-    dialog.get_by_role("checkbox", name="Flows: View").check()
-    dialog.get_by_role("button", name="Create", exact=True).click()
+        organization_choice.get_by_test_id("select-trigger").click()
+        page.get_by_test_id("select-option").filter(has_text=organization_name).click()
+    dialog.get_by_test_id("role-dialog-name-input").locator("input").fill(name)
+    dialog.get_by_test_id("role-permission-flows-read").locator("input").check()
+    dialog.get_by_test_id("role-dialog-save-button").locator("button").click()
 
     [role] = poll(
         lambda: roles_named(superadmin_client, name),
@@ -108,12 +108,12 @@ def test_role_is_created_edited_and_deleted(superadmin_page: Page, superadmin_cl
     )
     assert "read" in role_actions(superadmin_client, role["id"]).get("flows", set())
 
-    page.get_by_role("textbox", name="Search...").fill(name)
-    expect(page.get_by_role("button", name="Edit role")).to_have_count(1)
-    page.get_by_role("button", name="Edit role").click()
-    edit_dialog = page.get_by_role("dialog").filter(has=page.get_by_label("Role Name"))
-    edit_dialog.get_by_role("checkbox", name="Agents: View").check()
-    edit_dialog.get_by_role("button", name="Save", exact=True).click()
+    page.get_by_test_id("roles-search-input").locator("input").fill(name)
+    expect(page.get_by_test_id("roles-edit-button")).to_have_count(1)
+    page.get_by_test_id("roles-edit-button").locator("button").click()
+    edit_dialog = page.get_by_test_id("role-dialog")
+    edit_dialog.get_by_test_id("role-permission-agents-read").locator("input").check()
+    edit_dialog.get_by_test_id("role-dialog-save-button").locator("button").click()
     poll(
         lambda: role_actions(superadmin_client, role["id"]),
         lambda actions: "read" in actions.get("agents", set()),
@@ -121,8 +121,8 @@ def test_role_is_created_edited_and_deleted(superadmin_page: Page, superadmin_cl
         describe=f"role {role['id']} to gain agents read",
     )
 
-    page.get_by_role("button", name="Delete role").click()
-    page.get_by_role("dialog", name="Delete the role?").get_by_role("button", name="Delete").click()
+    page.get_by_test_id("roles-delete-button").locator("button").click()
+    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").click()
     poll(
         lambda: roles_named(superadmin_client, name),
         lambda found: not found,
@@ -136,10 +136,10 @@ def test_organization_is_created_deactivated_and_deleted(superadmin_page: Page, 
     name = f"e2e-ui-org-{unique_suffix()}"
 
     page.goto("/workspace/organizations")
-    page.get_by_role("button", name="Create organization").click()
-    dialog = page.get_by_role("dialog").filter(has=page.get_by_label("Organization Name"))
-    dialog.get_by_label("Organization Name").fill(name)
-    dialog.get_by_role("button", name="Create", exact=True).click()
+    page.get_by_test_id("organizations-create-button").locator("button").click()
+    dialog = page.get_by_test_id("organization-dialog")
+    dialog.get_by_test_id("organization-dialog-name-input").locator("input").fill(name)
+    dialog.get_by_test_id("organization-dialog-save-button").locator("button").click()
     [organization] = poll(
         lambda: organizations_named(superadmin_client, name),
         lambda found: len(found) == 1,
@@ -147,10 +147,10 @@ def test_organization_is_created_deactivated_and_deleted(superadmin_page: Page, 
         describe=f"organization {name} to be created",
     )
 
-    page.get_by_role("textbox", name="Search by name...").fill(name)
-    expect(page.get_by_role("button", name="Deactivate organization")).to_have_count(1)
-    page.get_by_role("button", name="Deactivate organization").click()
-    page.get_by_role("dialog", name="Deactivate the organization?").get_by_role("button", name="Deactivate").click()
+    page.get_by_test_id("organizations-search-input").locator("input").fill(name)
+    expect(page.get_by_test_id("organizations-deactivate-button")).to_have_count(1)
+    page.get_by_test_id("organizations-deactivate-button").locator("button").click()
+    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").click()
     poll(
         lambda: superadmin_client.get(f"/api/admin/organizations/{organization['id']}/").json(),
         lambda stored: stored["is_active"] is False,
@@ -158,10 +158,10 @@ def test_organization_is_created_deactivated_and_deleted(superadmin_page: Page, 
         describe=f"organization {organization['id']} to be deactivated",
     )
 
-    page.get_by_role("button", name="Delete organization").click()
-    confirmation = page.get_by_role("dialog", name="Delete the organization?")
-    confirmation.get_by_role("textbox").fill(f"delete-{name}")
-    confirmation.get_by_role("button", name="Delete permanently").click()
+    page.get_by_test_id("organizations-delete-button").locator("button").click()
+    confirmation = page.get_by_test_id("confirm-dialog")
+    confirmation.get_by_test_id("confirm-dialog-verification-input").fill(f"delete-{name}")
+    confirmation.get_by_test_id("confirm-dialog-confirm-button").click()
     poll(
         lambda: organizations_named(superadmin_client, name),
         lambda found: not found,

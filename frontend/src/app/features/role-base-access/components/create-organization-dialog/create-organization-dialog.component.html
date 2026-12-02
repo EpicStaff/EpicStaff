@@ -1,5 +1,6 @@
 <div
     class="dialog"
+    data-test="organization-dialog"
     (appEnterSubmit)="onSubmit()"
     [appEnterSubmitDisabled]="submitDisabled()"
 >
@@ -16,6 +17,7 @@
 
             <app-button
                 type="primary"
+                data-test="organization-dialog-save-button"
                 (click)="onSubmit()"
                 [disabled]="hasInvalidInput()"
                 [ariaDisabled]="isSubmitting()"
@@ -32,6 +34,7 @@
             <!-- The dialog opens with the focus here, its first field. -->
             <app-custom-input
                 cdkFocusInitial
+                data-test="organization-dialog-name-input"
                 placeholder="Enter organization name"
                 ariaLabel="Organization Name"
                 [formControl]="orgNameControl"

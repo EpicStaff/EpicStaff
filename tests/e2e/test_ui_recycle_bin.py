@@ -33,7 +33,7 @@ def test_flow_is_restored_and_only_a_superadmin_may_purge(editor_page: Page, use
     graph_id = binned_flow(user_client, name)
 
     row = open_recycle_bin_row(page, FLOWS_BIN_PATH, name)
-    expect(row.get_by_role("button", name="Delete permanently")).to_have_count(0)
+    expect(row.get_by_test_id("recycle-bin-purge-button")).to_have_count(0)
     restore_row(page, row, name)
 
     assert user_client.get(f"/api/graphs/{graph_id}/").json()["name"] == name
@@ -64,4 +64,4 @@ def test_flow_restored_under_a_taken_name_is_renamed(editor_page: Page, user_cli
     # The lowest free " #N" from 2 makes the name unique again.
     assert user_client.get(f"/api/graphs/{graph_id}/").json()["name"] == f"{name} #2"
     page.goto("/flows")
-    expect(page.get_by_role("button", name=f"{name} #2", exact=True)).to_be_visible()
+    expect(page.locator("app-flow-card").filter(has=page.get_by_text(f"{name} #2", exact=True))).to_be_visible()

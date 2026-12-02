@@ -5,8 +5,6 @@ with the quickstart embedder, document selection, cost confirmation) and then ch
 the API that the uploaded text is in the collection's chunks. Embeddings come from mock-llm.
 """
 
-import re
-
 import pytest
 from playwright.sync_api import Page, expect
 
@@ -19,6 +17,8 @@ pytestmark = pytest.mark.ui
 
 KNOWLEDGE_SOURCES_PATH = "/storage/knowledge-sources"
 DOCUMENT_NAME = "ui-kb.txt"
+# The table shows a file's name and its extension in separate elements.
+DOCUMENT_NAME_WITHOUT_EXTENSION = "ui-kb"
 # Indexing a one-chunk document on mock embeddings takes seconds; the budget covers a cold stack.
 INDEXING_TIMEOUT_SECONDS = 240
 INDEXING_POLL_INTERVAL_SECONDS = 1
@@ -49,29 +49,32 @@ def test_collection_is_created_uploaded_and_indexed(
     embedder_name = user_client.get(f"/api/embedding-configs/{quickstart.embedding_config_id}/").json()["custom_name"]
 
     page.goto(KNOWLEDGE_SOURCES_PATH)
-    page.get_by_role("button", name="Create collection").click()
-    dialog = page.get_by_role("dialog")
+    page.get_by_test_id("knowledge-create-collection-button").locator("button").click()
+    dialog = page.get_by_test_id("create-collection-dialog")
+    next_button = dialog.get_by_test_id("create-collection-next-button").locator("button")
 
-    dialog.get_by_label("Collection Name").fill(collection_name)
+    dialog.get_by_test_id("create-collection-name-input").fill(collection_name)
     # "Choose files" opens a hidden file input; setting its files is what choosing them does.
     dialog.locator("input[type=file]").set_input_files(
         files=[{"name": DOCUMENT_NAME, "mimeType": "text/plain", "buffer": f"The UI token is {token}.\n".encode()}]
     )
-    # "Next" is enabled once the uploaded file is accepted.
-    expect(dialog.get_by_role("button", name="Next")).to_be_enabled()
-    dialog.get_by_role("button", name="Next").click()
+    # The one next button is enabled once the uploaded file is accepted; its label changes per step.
+    expect(next_button).to_be_enabled()
+    next_button.click()
 
-    dialog.get_by_role("button", name="Naive RAG").click()
-    dialog.get_by_role("button", name=re.compile(r"^Embedder")).click()
-    page.get_by_role("button", name=embedder_name, exact=True).click()
-    dialog.get_by_role("button", name="Next").click()
+    dialog.get_by_test_id("create-collection-rag-type-naive").click()
+    dialog.get_by_test_id("create-collection-embedder-select").get_by_test_id("select-trigger").click()
+    page.get_by_test_id("select-option").filter(has_text=embedder_name).click()
+    next_button.click()
 
     # "Select all files" selects only the rows already loaded.
-    expect(dialog.get_by_role("checkbox", name=f"Select {DOCUMENT_NAME}")).to_be_visible()
-    dialog.get_by_role("checkbox", name="Select all files").check()
-    expect(dialog.get_by_role("button", name="Save & run indexing")).to_be_enabled()
-    dialog.get_by_role("button", name="Save & run indexing").click()
-    page.get_by_role("dialog", name="Confirm Indexing").get_by_role("button", name="Start Indexing").click()
+    expect(dialog.get_by_test_id("naive-rag-document-row").filter(has_text=DOCUMENT_NAME_WITHOUT_EXTENSION)).to_be_visible()
+    dialog.get_by_test_id("naive-rag-select-all-checkbox").locator("input").check()
+    # On this last step the same button saves and runs the indexing.
+    expect(next_button).to_be_enabled()
+    next_button.click()
+    confirmation = page.get_by_test_id("indexing-confirm-dialog")
+    confirmation.get_by_test_id("indexing-confirm-dialog-confirm-button").locator("button").click()
 
     # The "Indexed" toast disappears after a few seconds, so the RAG status is the signal.
     collection = poll(
@@ -83,7 +86,7 @@ def test_collection_is_created_uploaded_and_indexed(
     )
     [rag] = collection["rag_configurations"]
     assert (rag["rag_type"], rag["status"]) == ("naive", "completed")
-    dialog.get_by_role("button", name="Close").click()
+    dialog.get_by_test_id("create-collection-close-button").click()
     expect(page.get_by_text("Completed", exact=True)).to_be_visible(timeout=PAGE_REFRESH_TIMEOUT_MILLISECONDS)
     configs = user_client.get(f"/api/naive-rag/{rag['rag_id']}/document-configs/").json()["configs"]
     chunks = [
@@ -108,9 +111,9 @@ def test_collection_is_deleted(editor_page: Page, user_client: ApiClient) -> Non
 
     page.goto(KNOWLEDGE_SOURCES_PATH)
     page.get_by_text(collection_name, exact=True).first.click()
-    page.get_by_role("button", name="More actions", exact=True).click()
-    page.get_by_role("menuitem", name="Delete").click()
-    page.get_by_role("dialog").get_by_role("button", name="Delete").click()
+    page.get_by_test_id("collection-basics-menu-button").click()
+    page.get_by_test_id("collection-basics-menu-delete").click()
+    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").click()
 
     expect(page.get_by_text(collection_name, exact=True)).to_have_count(0)
     user_client.get(f"/api/source-collections/{collection_id}/", expect=404)

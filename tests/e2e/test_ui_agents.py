@@ -4,8 +4,6 @@ The agent page has no Save button: leaving a field (Enter or Tab) saves it. So e
 confirmed on the server through the API, then the page is reloaded to see the stored values.
 """
 
-import re
-
 import pytest
 from playwright.sync_api import Locator, Page, expect
 
@@ -25,8 +23,8 @@ def agents_named(client: ApiClient, name_prefix: str) -> list[dict]:
 
 
 def agent_tree_row(page: Page, agent_name: str) -> Locator:
-    """The agent's row in the explorer tree, found by the button that carries its name."""
-    return page.locator("app-tree-node").filter(has=page.get_by_role("button", name=agent_name, exact=True))
+    """The agent's row in the explorer tree, found by its exact name."""
+    return page.locator("app-tree-node").filter(has=page.get_by_text(agent_name, exact=True))
 
 
 def test_agent_is_created_and_edited(editor_page: Page, user_client: ApiClient, e2e_llm_config: dict) -> None:
@@ -35,9 +33,9 @@ def test_agent_is_created_and_edited(editor_page: Page, user_client: ApiClient, 
     about = f"Answers questions about {unique_suffix()}."
 
     page.goto("/agents")
-    page.get_by_role("button", name="Create agent", exact=True).click()
-    page.get_by_label("Agent Name").fill(agent_name)
-    page.get_by_label("Agent Name").press("Enter")
+    page.get_by_test_id("agents-create-button").locator("button").click()
+    page.get_by_test_id("agents-name-input").fill(agent_name)
+    page.get_by_test_id("agents-name-input").press("Enter")
     [agent] = poll(
         lambda: agents_named(user_client, agent_name),
         lambda found: len(found) == 1,
@@ -45,10 +43,10 @@ def test_agent_is_created_and_edited(editor_page: Page, user_client: ApiClient, 
         describe=f"agent {agent_name} to be created",
     )
 
-    page.get_by_role("button", name="Select AI model").click()
-    search = page.get_by_role("textbox", name="Search models")
+    page.get_by_test_id("agents-llm-selector").locator("button").first.click()
+    search = page.get_by_test_id("llm-model-selector-search-input")
     search.fill(e2e_llm_config["custom_name"])
-    page.get_by_role("button", name=re.compile(re.escape(e2e_llm_config["custom_name"]))).click()
+    page.get_by_test_id("llm-model-selector-option").filter(has_text=e2e_llm_config["custom_name"]).click()
     # Typing before the LLM save has answered can lose the text: the answer refreshes the form.
     poll(
         lambda: user_client.get(f"/api/agent-definitions/{agent['id']}/").json(),
@@ -56,8 +54,8 @@ def test_agent_is_created_and_edited(editor_page: Page, user_client: ApiClient, 
         timeout=SAVE_TIMEOUT_SECONDS,
         describe=f"agent {agent['id']} to store its LLM config",
     )
-    page.get_by_label("About this Agent").fill(about)
-    page.get_by_label("About this Agent").press("Tab")
+    page.get_by_test_id("agents-description-input").fill(about)
+    page.get_by_test_id("agents-description-input").press("Tab")
     poll(
         lambda: user_client.get(f"/api/agent-definitions/{agent['id']}/").json(),
         lambda stored: stored["description"] == about,
@@ -66,9 +64,9 @@ def test_agent_is_created_and_edited(editor_page: Page, user_client: ApiClient, 
     )
 
     page.reload()
-    page.get_by_role("button", name=agent_name, exact=True).click()
-    expect(page.get_by_label("Agent Name")).to_have_value(agent_name)
-    expect(page.get_by_label("About this Agent")).to_have_value(about)
+    agent_tree_row(page, agent_name).get_by_text(agent_name, exact=True).click()
+    expect(page.get_by_test_id("agents-name-input")).to_have_value(agent_name)
+    expect(page.get_by_test_id("agents-description-input")).to_have_value(about)
 
 
 def test_agent_is_duplicated_and_deleted(editor_page: Page, user_client: ApiClient, e2e_llm_config: dict) -> None:
@@ -79,8 +77,8 @@ def test_agent_is_duplicated_and_deleted(editor_page: Page, user_client: ApiClie
     ).json()["id"]
 
     page.goto("/agents")
-    agent_tree_row(page, agent_name).get_by_role("button", name="More actions").click()
-    page.get_by_role("menuitem", name="Duplicate").click()
+    agent_tree_row(page, agent_name).get_by_test_id("agents-tree-agent-menu-button").click()
+    page.get_by_test_id("agents-explorer-menu-item-duplicate").click()
     poll(
         lambda: agents_named(user_client, agent_name),
         lambda found: len(found) == 2,
@@ -88,8 +86,8 @@ def test_agent_is_duplicated_and_deleted(editor_page: Page, user_client: ApiClie
         describe=f"agent {agent_name} to be duplicated",
     )
 
-    agent_tree_row(page, agent_name).get_by_role("button", name="More actions").click()
-    page.get_by_role("menuitem", name="Delete").click()
-    page.get_by_role("dialog", name="Delete Agent?").get_by_role("button", name="Delete").click()
+    agent_tree_row(page, agent_name).get_by_test_id("agents-tree-agent-menu-button").click()
+    page.get_by_test_id("agents-explorer-menu-item-delete").click()
+    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").click()
     expect(agent_tree_row(page, agent_name)).to_have_count(0)
     user_client.get(f"/api/agent-definitions/{agent_id}/", expect=404)

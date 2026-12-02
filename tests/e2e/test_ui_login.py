@@ -16,13 +16,17 @@ pytestmark = pytest.mark.ui
 
 
 def organization_row(page: Page, organization_name: str) -> Locator:
-    """The organization's button in the open account menu (it also shows the user's role)."""
-    return page.locator("app-user-menu").get_by_role("button", name=re.compile(rf"\b{re.escape(organization_name)}\b"))
+    """The organization's row in the open account menu (it also shows the user's role)."""
+    return (
+        page.locator("app-user-menu")
+        .get_by_test_id("account-menu-organization")
+        .filter(has_text=re.compile(rf"\b{re.escape(organization_name)}\b"))
+    )
 
 
 def flow_in_list(page: Page, flow_name: str) -> Locator:
     """The flow's entry in the flow list (the sidebar's recent flows link to it as well)."""
-    return page.get_by_role("button", name=flow_name, exact=True)
+    return page.locator("app-flow-card").filter(has=page.get_by_text(flow_name, exact=True))
 
 
 def expect_active_organization(page: Page, organization_name: str) -> None:

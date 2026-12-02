@@ -5,7 +5,7 @@ apart). The journey adds a Python node from the canvas's right-click menu, drags
 to its input and its output to End's input, saves, and checks the two connections on the
 server and on the canvas after a reload.
 
-Ports have no accessible names. The canvas library writes each port's id into
+Ports have no test ids. The canvas library writes each port's id into
 `data-f-output-id` / `data-f-input-id` as "<node id>_<port role>", so a port is found by its
 role suffix. Connections need real pointer moves (the library tracks mousedown/move/up);
 `drag_to` is not enough.
@@ -87,7 +87,7 @@ def test_node_is_added_connected_and_saved(editor_page: Page, user_client: ApiCl
     flow = create_flow(user_client, f"e2e-ui-editor-{unique_suffix()}", unconnected_start_end_payload)
 
     page.goto(f"/flows/{flow.graph_id}")
-    expect(page.locator("app-flow-header").get_by_text(flow.created["name"], exact=True)).to_be_visible()
+    expect(page.get_by_test_id("flow-header-name").get_by_text(flow.created["name"], exact=True)).to_be_visible()
     start_output = output_port(page, "start-start")
     end_input = input_port(page, "end-in")
     expect(start_output).to_be_visible()
@@ -96,7 +96,7 @@ def test_node_is_added_connected_and_saved(editor_page: Page, user_client: ApiCl
     start_x, start_y = center(start_output)
     end_x, _ = center(end_input)
     page.mouse.click((start_x + end_x) / 2, start_y + ADD_NODE_OFFSET_Y, button="right")
-    page.get_by_role("dialog", name="Add node").get_by_role("button", name="Python Node").click()
+    page.get_by_test_id("add-node-dialog").get_by_test_id("add-node-python").click()
     python_input = input_port(page, "python-in")
     python_output = output_port(page, "python-out")
     expect(python_input).to_be_visible()
@@ -105,7 +105,7 @@ def test_node_is_added_connected_and_saved(editor_page: Page, user_client: ApiCl
     drag_connection(page, python_output, end_input)
     expect(page.locator("f-connection")).to_have_count(2)
 
-    page.locator("app-flow-header").get_by_role("button", name="Save", exact=True).click()
+    page.get_by_test_id("flow-header-save-button").click()
     edges, graph = poll(
         lambda: stored_edges(user_client, flow),
         lambda stored: len(stored[0]) == 2,

@@ -31,7 +31,7 @@ from helpers.payloads import python_flow_save_payload
 from helpers.redaction import Secret, protect
 from helpers.ui import log_in, switch_organization
 
-# Elements without a stable role and name carry `data-test="..."` in the frontend.
+# Controls the journeys use carry `data-test="..."` in the frontend; tests find them by it, not by wording.
 TEST_ID_ATTRIBUTE = "data-test"
 # A desktop window; journeys must not depend on the sidebar being expanded or collapsed.
 VIEWPORT = {"width": 1440, "height": 900}
