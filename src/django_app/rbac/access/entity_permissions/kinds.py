@@ -1,7 +1,8 @@
-import uuid
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import reduce
+from operator import or_
 from typing import ClassVar
 
 from django.apps import apps
@@ -32,11 +33,6 @@ from rbac.models.enums import Permission, ResourceType
 
 # The name under which a row carries a principal's actions on it (`with_actions`).
 _MASK_ANNOTATION = "entity_permissions_mask"
-
-# The unsaved binned file the ceiling compares inside each binned folder rule point: a
-# name and a batch no stored item has (`StorageEntityPermissionKind._probes_below`).
-_PROBE_NAME = "ceiling probe"
-_PROBE_BATCH = uuid.UUID(int=0)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -132,11 +128,12 @@ class EntityPermissionKind(ABC):
         """The actions an own rule may hold on some item of the kind: every `_rule_actions_on`."""
         return self.entity_actions
 
-    def _probes_below(self, points: Sequence[Model]) -> list[Model]:
-        """Return unsaved items the ceiling compares next to the rule `points`.
+    def _rows_narrowed_below(self, points: Sequence[Model]) -> list[Model]:
+        """Return the items, besides the rule `points`, that the ceiling must compare too.
 
-        For a kind where a rule decides for items that are no rule points and that
-        the points' comparison does not already speak for; none for a flat kind.
+        Items the points' rules decide for in a way no point stands for; read in one
+        query, in the shape of the points. None for a flat kind: there a rule decides
+        for its own item only.
         """
         return []
 
@@ -145,9 +142,10 @@ class EntityPermissionKind(ABC):
 
         The rows in the recycle bin are among them: a rule stays with its item there
         and applies again once the item is restored. For files and folders that includes
-        what a binned folder's rule reaches inside it.
+        what a binned folder's rule reaches inside it. A row binned before batches
+        existed is not: it can never be restored, so it could only refuse wrongly.
         """
-        return self.model._base_manager.all()
+        return self.model._base_manager.exclude(active=False, soft_delete_batch__isnull=True)
 
     @abstractmethod
     def _actions_by_rules(
@@ -242,30 +240,35 @@ class StorageEntityPermissionKind(EntityPermissionKind):
         # A binned point is judged within its batch (see `_RoleFileRules`).
         return super()._rule_point_rows().annotate(**{_BATCH_ROOT: _batch_root_expression()})
 
-    def _probes_below(self, points: Sequence[Model]) -> list[Model]:
-        # A binned folder's rule also narrows what binned rows of other batches below it
-        # get, and those rows are no rule points. One unsaved binned file of a batch of
-        # its own, directly inside each binned folder point, stands for all of them: the
-        # rules of the points decide alike for every such row, and alike under binned
-        # folders of several batches at one path, so one probe serves a path.
-        binned_folders = {
-            (point.org_id, point.path): point
+    def _rows_narrowed_below(self, points: Sequence[Model]) -> list[Model]:
+        # A binned folder's rule narrows the binned rows of other batches below it, and
+        # those rows are no rule points: what a restore gives them may come from stored
+        # folders between the binned folder and the row. So every such row is read, in
+        # one query bounded by the binned folder points, and compared like a point.
+        binned_folders = [
+            point
             for point in points
             if not point.active and self._is_folder(point) and point.path.endswith("/")
-        }
-        return [self._binned_probe_inside(folder) for folder in binned_folders.values()]
-
-    def _binned_probe_inside(self, folder: Model) -> Model:
-        probe = self.model(
-            org_id=folder.org_id,
-            path=f"{folder.path}{_PROBE_NAME}",
-            name=_PROBE_NAME,
-            item_type="file",
-            active=False,
-            soft_delete_batch=_PROBE_BATCH,
+        ]
+        if not binned_folders:
+            return []
+        below_a_binned_folder_of_another_batch = reduce(
+            or_,
+            (
+                Q(org_id=folder.org_id, path__startswith=folder.path)
+                & ~Q(path=folder.path)
+                & ~Q(soft_delete_batch=folder.soft_delete_batch)
+                for folder in binned_folders
+            ),
         )
-        setattr(probe, _BATCH_ROOT, probe.path)
-        return probe
+        return list(
+            self._rule_point_rows()
+            .filter(below_a_binned_folder_of_another_batch, active=False)
+            .filter(self.org_scope_q(binned_folders[0].org_id))
+            .exclude(pk__in=[point.pk for point in points])
+            .only("org", "active", self.name_field, *self._rule_item_fields)
+            .order_by("pk")
+        )
 
     def _actions_by_rules(
         self, rules: Mapping[Model, int], *, default_mask: int

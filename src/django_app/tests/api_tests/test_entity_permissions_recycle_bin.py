@@ -6,14 +6,16 @@ an own rule with no actions hides "Payroll". A binned item is listed and restore
 for a role that could View it were it restored.
 """
 
+import uuid
 from types import SimpleNamespace
 
 import pytest
+from django.utils import timezone
 
 from rbac.access.effective import EffectivePermissions
 from rbac.access.entity_permissions import _file_rules
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
-from rbac.models import OrganizationUser, Role, RolePermission
+from rbac.models import OrganizationUser, Role, RoleFileEntityPermission, RolePermission
 from rbac.models.enums import Permission, ResourceType
 from tables.models import Graph, PythonCode, StorageFile, WebhookTrigger
 from tables.models.graph_models import SubGraphNode, WebhookTriggerNode
@@ -435,3 +437,31 @@ def test_a_binned_folder_of_another_batch_never_widens_access(member_of, acme):
     assert restore.status_code == 404, restore.content
     assert restore.json() == missing_restore.json()
     assert bin_purgeable_by(role, acme) == ["reports/"]
+
+
+def test_a_role_with_hundreds_of_binned_folder_rules_lists_the_bin(member_of, acme):
+    """Every rule on a binned folder narrows the rows binned below it: 500 of them still
+    make one statement the bin can run."""
+    role = make_role(acme, "Archivist", **{FILES: int(READ)})
+    folders = StorageFile.all_objects.bulk_create(
+        StorageFile(
+            org=acme,
+            path=f"archive-{number}/",
+            name=f"archive-{number}",
+            item_type="folder",
+            parent_path="",
+            active=False,
+            soft_delete_batch=uuid.uuid4(),
+            soft_deleted_at=timezone.now(),
+        )
+        for number in range(500)
+    )
+    RoleFileEntityPermission.objects.bulk_create(
+        RoleFileEntityPermission(role=role, storage_file=folder, permissions=int(READ))
+        for folder in folders
+    )
+
+    response = member_of(role).get(STORAGE_BIN_URL)
+
+    assert response.status_code == 200, response.content[:500]
+    assert response.json()["count"] == 500

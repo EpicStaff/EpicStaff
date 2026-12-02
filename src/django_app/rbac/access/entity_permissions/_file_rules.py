@@ -4,11 +4,21 @@ import uuid
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass
-from functools import cached_property, reduce
+from functools import cached_property
 from typing import TYPE_CHECKING, NamedTuple
 
 from django.contrib.postgres.aggregates import BitAnd
-from django.db.models import Case, F, IntegerField, OuterRef, Q, QuerySet, Subquery, Value, When
+from django.db.models import (
+    Case,
+    F,
+    IntegerField,
+    OuterRef,
+    Q,
+    QuerySet,
+    Subquery,
+    Value,
+    When,
+)
 from django.db.models.expressions import Expression
 from django.db.models.functions import Coalesce, Length
 from django.db.models.lookups import Exact, GreaterThan, StartsWith
@@ -436,15 +446,7 @@ class _RoleFileRules:
             for branch in self._branches_of(rule, self._reached_by(rule))
         ]
         restored = Case(*branches, default=Value(default_mask), output_field=IntegerField())
-        if not self._include_binned:
-            return restored
-        # Each binned folder of another batch above a row only takes actions away.
-        narrowing = [
-            self._narrowing_by(rule)
-            for rules in self._binned_folder_rules.values()
-            for rule in rules
-        ]
-        return reduce(lambda mask, narrowed: mask.bitand(narrowed), narrowing, restored)
+        return self._narrowed(restored)
 
     def _reached_by(self, rule: _OwnRule) -> Q:
         """The rows `rule` decides for where a restore puts them; the branch adds the path."""
@@ -454,20 +456,6 @@ class _RoleFileRules:
             return Q()
         # A stored folder holds what a restore brings back below it.
         return Q(active=True) | (Q(active=False) & _top_level_item_strictly_below(rule.path))
-
-    def _narrowing_by(self, rule: _OwnRule) -> Case:
-        """What the binned folder rule leaves of a row's actions: all of them, unless the row
-        is binned and its top-level item lies strictly below the folder."""
-        # A row of the rule's own batch has its top-level item at or above the folder.
-        reached = Q(
-            active=False, org_id=rule.org_id, path__startswith=rule.path
-        ) & _top_level_item_strictly_below(rule.path)
-        return Case(
-            When(reached & Q(item_type=_FOLDER), then=Value(rule.mask)),
-            When(reached, then=Value(self._mask_inside(rule, onto_folder=False))),
-            default=Value(_ALL_ACTIONS),
-            output_field=IntegerField(),
-        )
 
     def _branches_of(self, rule: _OwnRule, reached: Q) -> list[When]:
         if not rule.reaches_inside:
@@ -493,10 +481,20 @@ class _RoleFileRules:
         restored = Coalesce(
             Subquery(nearest_rule), Value(default_mask), output_field=IntegerField()
         )
-        if not self._include_binned:
+        return self._narrowed(restored)
+
+    def _narrowed(self, restored: Expression) -> Expression:
+        """`restored` ANDed with every rule on a binned folder of another batch strictly
+        above a binned row's top-level item, read in one subquery per row.
+
+        Each such folder only takes actions away, so all of them count, not the nearest.
+        Nothing is added for a role without a rule on a binned folder.
+        """
+        if not self._include_binned or not self._binned_folder_rules:
             return restored
-        # Every binned folder of another batch above a row only takes actions away.
+        item = self._kind.link_field
         row_is_binned = Q(Exact(OuterRef("active"), Value(False)))
+        # A folder of the row's own batch lies at or above its top-level item.
         narrowing = (
             self._rules_on_the_row_or_above()
             .filter(

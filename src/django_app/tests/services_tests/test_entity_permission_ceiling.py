@@ -1106,9 +1106,7 @@ def test_rule_on_a_folder_in_the_recycle_bin_is_counted_and_never_named(editor, 
     with pytest.raises(PermissionEscalationError):
         ceiling.assert_role_within(actor=acting_with(saver), org_id=acme.id, role=edits_files)
 
-    # The binned folder, and what other batches binned inside it (one probe stands for
-    # them): the saver's binned rule narrows those too.
-    assert refused_items(raised) == ([], 2)
+    assert refused_items(raised) == ([], 1)
     assert "finance" not in str(raised.value.detail)
     assert default_actions_of(support) == {"files": READ}
 
@@ -1154,6 +1152,54 @@ def test_widening_a_binned_folder_rule_is_held_to_the_actor_on_rows_binned_befor
         widen()
     assert refused_items(raised) == ([], 1)
     assert "secret" not in str(raised.value.detail)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("operation", ["assign-the-role", "widen-a-stored-folder-rule"])
+@pytest.mark.parametrize("actor_hides_it", [True, False], ids=["actor-hides-it", "actor-views-it"])
+def test_a_binned_file_below_stored_folders_is_held_to_the_actor(
+    editor, ceiling, acme, operation, actor_hides_it
+):
+    """"secret/sub/r.txt" was binned on its own, below a stored "secret/sub" both roles view
+    by an own rule. Two older "secret" folders are in the bin: one with the role's View
+    rule, one with the actor's rule hiding it. Restored, "r.txt" sits under the stored
+    folders, and the binned folders only narrow it: the actor, viewing files by default,
+    is left without View on it, while the role keeps View through the stored "secret/sub"."""
+    (first_secret,) = store(acme, "secret/")
+    StorageFileSync.on_soft_delete(acme.id, "secret/", user=None)
+    (second_secret,) = store(acme, "secret/")
+    StorageFileSync.on_soft_delete(acme.id, "secret/", user=None)
+    _, sub_folder, _ = store(acme, "secret/", "secret/sub/", "secret/sub/r.txt")
+    StorageFileSync.on_soft_delete(acme.id, "secret/sub/r.txt", user=None)
+    role_views_sub = operation == "assign-the-role"
+    support = custom_role(
+        acme,
+        "Support",
+        {"files": 0},
+        rules=[(FILE, first_secret, READ), (FILE, sub_folder, READ if role_views_sub else 0)],
+    )
+    actor_rules = [(FILE, sub_folder, READ)]
+    if actor_hides_it:
+        actor_rules.append((FILE, second_secret, 0))
+    saver = custom_role(acme, "Role manager", {"files": READ}, rules=actor_rules)
+
+    def run():
+        if operation == "assign-the-role":
+            ceiling.assert_role_within(actor=acting_with(saver), org_id=acme.id, role=support)
+        else:
+            editor.apply(
+                role=support,
+                changes=access(entity_rules=[(FILE, sub_folder, READ)]),
+                actor=acting_with(saver),
+            )
+
+    if not actor_hides_it:
+        run()
+        return
+    with pytest.raises(PermissionEscalationError) as raised:
+        run()
+    assert refused_items(raised) == ([], 1)
+    assert "r.txt" not in str(raised.value.detail)
 
 
 # ---- cost ----

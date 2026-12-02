@@ -122,15 +122,16 @@ class _AccessGain:
         return self.before.named_item_ids(kind) | self.after.named_item_ids(kind)
 
     def on_items(
-        self, kind: EntityPermissionKind, points: Sequence[Model], probes: Sequence[Model] = ()
+        self, kind: EntityPermissionKind, points: Sequence[Model], below: Sequence[Model] = ()
     ) -> Iterator[tuple[Model, int]]:
-        """Yield each rule point of the kind, then each probe, with the actions gained on it.
+        """Yield each rule point of the kind, then each item of `below`, with the actions
+        gained on it.
 
-        The rules are read from the points alone; a probe holds none of its own.
+        The rules are read from the points alone: an item of `below` holds none.
         """
         held_before = self.before.actions_on(kind, points)
         held_after = self.after.actions_on(kind, points)
-        for item in [*points, *probes]:
+        for item in [*points, *below]:
             yield item, held_after(item) & ~held_before(item)
 
 
@@ -141,9 +142,10 @@ class _RulePoints:
     names. On every other item both sides hold what the comparison already knows
     without reading it: their Default Actions, or for a file or folder what the
     nearest of these points above it gives. One exception: a binned row of another
-    batch below a binned folder point is narrowed by that folder's rule and by others,
-    so it is compared through a probe (`kind._probes_below`). So the cost follows the
-    number of rules, never the number of items.
+    batch below a binned folder point is narrowed by that folder's rule, so every such
+    row is read too and compared like a point (`kind._rows_narrowed_below`, one more
+    query, only when there are binned folder points). So the cost follows the number of
+    rules, and of the rows binned below binned folders, never the number of items.
 
     Only what the organization can reach is read. An item in the recycle bin is
     among it (`_rule_point_rows`): its rules apply again once it is restored, so they
@@ -226,10 +228,10 @@ class _ItemActionsRule:
         named_item_ids = gain.named_item_ids(kind)
         points = self._points.of(kind, named_item_ids)
         held_by_actor = self._actor.actions_on(kind, points)
-        # Items no rule point speaks for are compared through probes (a probe is unsaved,
-        # in the recycle bin, so never named: only counted).
-        probes = kind._probes_below(points)
-        for point, gained in gain.on_items(kind, points, probes):
+        # Items no rule point speaks for (binned rows narrowed by a binned folder above
+        # them); in the recycle bin, so never named: only counted.
+        below = kind._rows_narrowed_below(points)
+        for point, gained in gain.on_items(kind, points, below):
             # Only what a rule on the item may hold is an action on it; Create on a
             # flow, say, is held for the whole type and compared with the defaults.
             beyond = gained & ~held_by_actor(point) & int(kind._rule_actions_on(point))

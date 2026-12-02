@@ -132,15 +132,22 @@ class StorageRecycleBinService:
 
     @classmethod
     def entry_rows(
-        cls, org_id: int, search: str = "", ordering: str = "-deleted_at", item_type: str = ""
+        cls,
+        org_id: int,
+        search: str = "",
+        ordering: str = "-deleted_at",
+        item_type: str = "",
+        *,
+        viewable: _EntryNarrowing | None = None,
     ) -> QuerySet:
         """The org's top-level binned files and folders; pass a page of it to to_entries.
 
         `search` matches the item's own name or, for a folder, the name of anything deleted
         with it (a file can be found without knowing its folder); `item_type` keeps only files
         or folders; `ordering` is one of ENTRY_ORDERINGS (newest first by default).
+        `viewable` narrows the entries to those the caller may see, in the same query.
         """
-        rows = cls.top_level(org_id)
+        rows = cls._top_level_narrowed(org_id, viewable)
         if search:
             matching_inside = StorageFile.deleted_objects.filter(
                 org_id=OuterRef("org_id"),

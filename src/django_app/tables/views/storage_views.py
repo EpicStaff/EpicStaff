@@ -754,7 +754,8 @@ class StorageAPIView(OrgScopedResolverMixin, ViewSet):
             search=request.query_params.get("search", "").strip(),
             ordering=request.query_params.get("ordering", "-deleted_at"),
             item_type=request.query_params.get("item_type", ""),
-        ).filter(pk__in=self._viewable_bin_entries(org_id).values("pk"))
+            viewable=self._access.viewable,
+        )
         page = paginator.paginate_queryset(rows, request, view=self)
         entries = StorageRecycleBinService.to_entries(
             org_id, page, access=self._access, request=request
