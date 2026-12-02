@@ -1202,6 +1202,31 @@ def test_a_binned_file_below_stored_folders_is_held_to_the_actor(
     assert "r.txt" not in str(raised.value.detail)
 
 
+@pytest.mark.django_db
+def test_rows_of_a_batch_binned_at_a_binned_folders_path_are_counted_once(editor, acme):
+    """"finance" was binned whole twice, each time holding a file and the saver's rule
+    letting it only view. Widening the default to edit is refused on each binned folder;
+    each file is decided by its own folder, so it is not counted again under the other."""
+    first_finance, _ = store(acme, "finance/", "finance/a.csv")
+    StorageFileSync.on_soft_delete(acme.id, "finance/", user=None)
+    second_finance, _ = store(acme, "finance/", "finance/b.csv")
+    StorageFileSync.on_soft_delete(acme.id, "finance/", user=None)
+    saver = custom_role(
+        acme,
+        "Role manager",
+        {"files": READ | UPDATE},
+        rules=[(FILE, first_finance, READ), (FILE, second_finance, READ)],
+    )
+    support = custom_role(acme, "Support", {"files": READ})
+
+    with pytest.raises(PermissionEscalationError) as raised:
+        editor.apply(
+            role=support, changes=access({"files": READ | UPDATE}), actor=acting_with(saver)
+        )
+
+    assert refused_items(raised) == ([], 2)
+
+
 # ---- cost ----
 
 

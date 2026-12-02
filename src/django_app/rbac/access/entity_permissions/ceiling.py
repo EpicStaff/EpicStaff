@@ -221,6 +221,7 @@ class _ItemActionsRule:
 
     def __init__(self, actor: EffectivePermissions, org_id: int, role: Role):
         self._actor = _ActorAccess(actor)
+        self._org_id = org_id
         self._points = _RulePoints(actor, org_id, role)
 
     def excesses(self, gain: _AccessGain, kind: EntityPermissionKind) -> Iterator[_Excess]:
@@ -230,7 +231,7 @@ class _ItemActionsRule:
         held_by_actor = self._actor.actions_on(kind, points)
         # Items no rule point speaks for (binned rows narrowed by a binned folder above
         # them); in the recycle bin, so never named: only counted.
-        below = kind._rows_narrowed_below(points)
+        below = kind._rows_narrowed_below(points, self._org_id)
         for point, gained in gain.on_items(kind, points, below):
             # Only what a rule on the item may hold is an action on it; Create on a
             # flow, say, is held for the whole type and compared with the defaults.

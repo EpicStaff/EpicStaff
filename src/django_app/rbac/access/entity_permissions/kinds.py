@@ -18,7 +18,8 @@ from django.db.models import (
     Value,
     When,
 )
-from django.db.models.functions import Coalesce
+from django.db.models.functions import Coalesce, Length
+from django.db.models.lookups import GreaterThan
 
 from rbac.access.entity_permissions._file_rules import (
     _BATCH_ROOT,
@@ -128,8 +129,9 @@ class EntityPermissionKind(ABC):
         """The actions an own rule may hold on some item of the kind: every `_rule_actions_on`."""
         return self.entity_actions
 
-    def _rows_narrowed_below(self, points: Sequence[Model]) -> list[Model]:
-        """Return the items, besides the rule `points`, that the ceiling must compare too.
+    def _rows_narrowed_below(self, points: Sequence[Model], org_id: int) -> list[Model]:
+        """Return the items of `org_id`, besides the rule `points`, that the ceiling must
+        compare too.
 
         Items the points' rules decide for in a way no point stands for; read in one
         query, in the shape of the points. None for a flat kind: there a rule decides
@@ -240,7 +242,7 @@ class StorageEntityPermissionKind(EntityPermissionKind):
         # A binned point is judged within its batch (see `_RoleFileRules`).
         return super()._rule_point_rows().annotate(**{_BATCH_ROOT: _batch_root_expression()})
 
-    def _rows_narrowed_below(self, points: Sequence[Model]) -> list[Model]:
+    def _rows_narrowed_below(self, points: Sequence[Model], org_id: int) -> list[Model]:
         # A binned folder's rule narrows the binned rows of other batches below it, and
         # those rows are no rule points: what a restore gives them may come from stored
         # folders between the binned folder and the row. So every such row is read, in
@@ -252,19 +254,21 @@ class StorageEntityPermissionKind(EntityPermissionKind):
         ]
         if not binned_folders:
             return []
-        below_a_binned_folder_of_another_batch = reduce(
+        # Only a row whose top-level item lies strictly below the folder is narrowed by
+        # it; one of the folder's own batch, or of a batch binned whole at or above the
+        # folder's path, takes what its own place gives, as its point already does.
+        narrowed_by_a_binned_folder = reduce(
             or_,
             (
                 Q(org_id=folder.org_id, path__startswith=folder.path)
-                & ~Q(path=folder.path)
-                & ~Q(soft_delete_batch=folder.soft_delete_batch)
+                & Q(GreaterThan(Length(_BATCH_ROOT), len(folder.path)))
                 for folder in binned_folders
             ),
         )
         return list(
             self._rule_point_rows()
-            .filter(below_a_binned_folder_of_another_batch, active=False)
-            .filter(self.org_scope_q(binned_folders[0].org_id))
+            .filter(narrowed_by_a_binned_folder, active=False)
+            .filter(self.org_scope_q(org_id))
             .exclude(pk__in=[point.pk for point in points])
             .only("org", "active", self.name_field, *self._rule_item_fields)
             .order_by("pk")

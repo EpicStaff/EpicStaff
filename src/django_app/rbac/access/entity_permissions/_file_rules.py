@@ -494,7 +494,8 @@ class _RoleFileRules:
             return restored
         item = self._kind.link_field
         row_is_binned = Q(Exact(OuterRef("active"), Value(False)))
-        # A folder of the row's own batch lies at or above its top-level item.
+        # A folder of the row's own batch lies at or below its top-level item, so the
+        # length test below leaves it out.
         narrowing = (
             self._rules_on_the_row_or_above()
             .filter(

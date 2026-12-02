@@ -6,23 +6,29 @@ from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import reduce
+from operator import or_
 from typing import TYPE_CHECKING, NamedTuple
 
 from django.db import router, transaction
 from django.db.models import (
     BigIntegerField,
     Case,
+    CharField,
     Count,
     Exists,
+    F,
     OuterRef,
     Q,
     QuerySet,
     Subquery,
     Sum,
+    Value,
     When,
+    Window,
 )
 from django.db.models.deletion import Collector
-from django.db.models.functions import Coalesce
+from django.db.models.functions import Coalesce, RowNumber
 from rbac.models import Organization
 from rest_framework.exceptions import APIException
 from src.shared.models import UserAction
@@ -107,6 +113,9 @@ class _FolderContents(NamedTuple):
     total: int
 
 
+_NO_CONTENTS = _FolderContents([], [], 0)
+
+
 class StorageRecycleBinService:
     def __init__(self, manager: "StorageManager"):
         self._manager = manager
@@ -184,8 +193,12 @@ class StorageRecycleBinService:
         lines absolute.
         """
         rows = list(rows)
-        folder_batches = {row[4] for row in rows if row[2] == "folder"}
-        viewable_ids = cls._viewable_binned_ids(org_id, folder_batches, access)
+        contents_by_folder = cls._folder_contents(
+            org_id,
+            [(row[4], row[1]) for row in rows if row[2] == "folder"],
+            access=access,
+            limit=CONTENTS_LIMIT,
+        )
         parent_paths = {row[6] for row in rows if row[6]}
         live_folders = set(
             StorageFile.objects.filter(org_id=org_id, path__in=parent_paths).values_list(
@@ -208,11 +221,7 @@ class StorageRecycleBinService:
             updated_at,
             _created_by_id,
         ) in rows:
-            contents = (
-                cls._folder_contents(org_id, path, batch, viewable_ids=viewable_ids)
-                if item_type == "folder"
-                else _FolderContents([], [], 0)
-            )
+            contents = contents_by_folder.get((batch, path), _NO_CONTENTS)
             entries.append(
                 StorageRecycleBinEntry(
                     id=pk,
@@ -287,69 +296,91 @@ class StorageRecycleBinService:
         if row is None:
             raise NotInRecycleBinError()
         if row.item_type != "folder":
-            return _FolderContents([], [], 0)
-        return cls._folder_contents(
-            org_id,
-            row.path,
-            row.soft_delete_batch,
-            viewable_ids=cls._viewable_binned_ids(org_id, {row.soft_delete_batch}, access),
-            limit=SHOW_ALL_LIMIT,
-        )
-
-    @staticmethod
-    def _viewable_binned_ids(
-        org_id: int, batches: set[uuid.UUID], access: "StorageAccess"
-    ) -> QuerySet:
-        """The ids of the binned rows of these batches `access` can view, as a subquery.
-
-        Built once per list: the role's file rules are read when it is built, so each
-        folder on a page reuses it instead of reading them again.
-        """
-        rows = StorageFile.deleted_objects.filter(org_id=org_id, soft_delete_batch__in=batches)
-        return access.viewable(rows).values("pk")
+            return _NO_CONTENTS
+        folder = (row.soft_delete_batch, row.path)
+        contents = cls._folder_contents(org_id, [folder], access=access, limit=SHOW_ALL_LIMIT)
+        return contents.get(folder, _NO_CONTENTS)
 
     @staticmethod
     def _folder_contents(
         org_id: int,
-        folder_path: str,
-        batch: uuid.UUID,
+        folders: list[tuple[uuid.UUID, str]],
         *,
-        viewable_ids: QuerySet,
-        limit: int | None = CONTENTS_LIMIT,
-    ) -> _FolderContents:
-        """The rows deleted with the folder, under its path (at most `limit` named, None for all).
+        access: "StorageAccess",
+        limit: int,
+    ) -> dict[tuple[uuid.UUID, str], _FolderContents]:
+        """What each binned folder, as (batch, path), brings back: the rows of its batch
+        below its path, at most `limit` of them named.
 
-        A row outside `viewable_ids` (`_viewable_binned_ids`) is counted by its type,
-        never named. Two queries per folder on the page. Scoped to the org as well as
-        the batch: a batch id never crosses orgs, but nothing here should rest on that.
+        A row `access` cannot view is counted by its type, never named. Three queries
+        for all the folders together, so a page of folders costs no query per row (each
+        reading the caller's file rules would cost a query per folder). Scoped to the
+        org as well as the batch: a batch id never crosses orgs, but nothing here
+        should rest on that.
         """
-        rows = StorageFile.deleted_objects.filter(
-            org_id=org_id, soft_delete_batch=batch, path__startswith=folder_path
-        ).exclude(path=folder_path)
-        viewable = rows.filter(pk__in=viewable_ids)
-        hidden = ~Q(pk__in=viewable_ids)
-        counts = rows.aggregate(
-            total=Count("pk"),
-            **{
-                item_type: Count("pk", filter=hidden & Q(item_type=item_type))
-                for item_type in _ITEM_TYPES
-            },
+        if not folders:
+            return {}
+        # Each row by the folder it lies in: a batch normally has one, a legacy batch
+        # without a row for its deleted folder may have several.
+        in_folder = [
+            (Q(soft_delete_batch=batch, path__startswith=path) & ~Q(path=path), Value(path))
+            for batch, path in folders
+        ]
+        rows = (
+            StorageFile.deleted_objects.filter(
+                reduce(or_, (condition for condition, _ in in_folder)), org_id=org_id
+            )
+            .annotate(
+                folder=Case(
+                    *(When(condition, then=folder) for condition, folder in in_folder),
+                    output_field=CharField(),
+                )
+            )
+            .order_by()
         )
-        named = viewable.order_by("path").values_list("path", "item_type")
-        if limit is not None:
-            named = named[:limit]
-        return _FolderContents(
-            named=[
-                BinContent(name=path[len(folder_path) :], kind=item_type)
-                for path, item_type in named
-            ],
-            hidden=[
-                HiddenContents(kind=item_type, count=counts[item_type])
-                for item_type in _ITEM_TYPES
-                if counts[item_type]
-            ],
-            total=counts["total"],
+        viewable = access.viewable(rows)
+        grouped = ("soft_delete_batch", "folder", "item_type")
+        totals = rows.values(*grouped).annotate(count=Count("pk")).values_list(*grouped, "count")
+        shown = viewable.values(*grouped).annotate(count=Count("pk")).values_list(*grouped, "count")
+        named = (
+            viewable.annotate(
+                position=Window(
+                    RowNumber(),
+                    partition_by=[F("soft_delete_batch"), F("folder")],
+                    order_by=F("path").asc(),
+                )
+            )
+            .filter(position__lte=limit)
+            .order_by("path")
+            .values_list("soft_delete_batch", "folder", "path", "item_type")
         )
+
+        total_by_folder: dict[tuple[uuid.UUID, str], int] = defaultdict(int)
+        hidden_by_folder: dict[tuple[uuid.UUID, str], dict[str, int]] = defaultdict(
+            lambda: dict.fromkeys(_ITEM_TYPES, 0)
+        )
+        for batch, folder, item_type, count in totals:
+            total_by_folder[batch, folder] += count
+            hidden_by_folder[batch, folder][item_type] += count
+        for batch, folder, item_type, count in shown:
+            hidden_by_folder[batch, folder][item_type] -= count
+        named_by_folder: dict[tuple[uuid.UUID, str], list[BinContent]] = defaultdict(list)
+        for batch, folder, path, item_type in named:
+            named_by_folder[batch, folder].append(
+                BinContent(name=path[len(folder) :], kind=item_type)
+            )
+        return {
+            folder: _FolderContents(
+                named=named_by_folder[folder],
+                hidden=[
+                    HiddenContents(kind=item_type, count=hidden_by_folder[folder][item_type])
+                    for item_type in _ITEM_TYPES
+                    if hidden_by_folder[folder][item_type]
+                ],
+                total=total_by_folder[folder],
+            )
+            for folder in folders
+        }
 
     def restore_many(
         self,
