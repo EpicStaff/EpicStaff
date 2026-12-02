@@ -24,6 +24,12 @@ import {
     AppSvgIconComponent,
     NumberStepperComponent,
 } from '@shared/components';
+import {
+    AUDIT_TABLE_DEFAULT_PAGE_SIZE,
+    MAX_TABLE_PAGE_SIZE,
+    MIN_TABLE_PAGE_SIZE,
+    TABLE_PAGE_SIZE_STEP,
+} from '@shared/constants';
 import { HasPermissionDirective, ResizableSidebarDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
 import { UserDatePipe } from '@shared/pipes';
@@ -47,6 +53,7 @@ import { ExportFormat } from '../../core/services/import-export.service';
 import { ActiveOrgService } from '../../services/auth/active-org.service';
 import { ProfileService } from '../../services/auth/profile.service';
 import { UserPreferencesService } from '../../services/auth/user-preferences.service';
+import { ListPreferencesService } from '../../services/list-preferences.service';
 import { ToastService } from '../../services/notifications';
 import { AgentDefinitionsApiService } from '../agent-definitions/services/agent-definitions-api.service';
 import { FlowsApiService } from '../flows/services/flows-api.service';
@@ -67,6 +74,8 @@ import {
 } from './models/audit-session.models';
 import { AuditJsonPipe } from './pipes/audit-json.pipe';
 import { AuditApiService } from './services/audit-api.service';
+import { AuditPresetsApiService } from './services/audit-presets-api.service';
+import { loadAuditPresetState } from './utils/audit-default-preset.util';
 import {
     auditFilterStorageKey,
     readStoredAuditFilter,
@@ -79,9 +88,6 @@ import { compileAuditFilter } from './utils/compile-audit-filter.util';
 import { clearAuditFilterField, describeAuditFilter } from './utils/describe-audit-filter.util';
 import { sanitizeToolName } from './utils/sanitize-tool-name.util';
 
-const MIN_PAGE_SIZE = 10;
-const MAX_PAGE_SIZE = 100;
-const PAGE_SIZE_STEP = 10;
 const POLL_INTERVAL_MS = 10_000;
 const SEARCH_DEBOUNCE_MS = 400;
 const PANEL_WIDTH_KEY = 'audit-side-panel';
@@ -156,6 +162,8 @@ export class AuditSessionsBrowserComponent implements OnInit {
     private injector = inject(Injector);
     private toastService = inject(ToastService);
     private profileService = inject(ProfileService);
+    private readonly presetsApiService = inject(AuditPresetsApiService);
+    private readonly listPreferences = inject(ListPreferencesService);
     private readonly displayZone = inject(UserPreferencesService).displayZone;
     // Read once: an org switch remounts this page, so a later org change must not redirect writes.
     private readonly activeOrgId = inject(ActiveOrgService).activeOrgId();
@@ -172,7 +180,8 @@ export class AuditSessionsBrowserComponent implements OnInit {
     public loadError = signal<boolean>(false);
     public loadErrorMessage = signal<string | null>(null);
     public isPartial = signal<boolean>(false);
-    public pageSize = signal<number>(20);
+    // The table's own control changes it for this visit only; the next visit opens with the preference again.
+    public pageSize = signal<number>(this.listPreferences.pageSize() ?? AUDIT_TABLE_DEFAULT_PAGE_SIZE);
     public areColumnsExpanded = signal<boolean>(false);
     protected readonly columns = AUDIT_TABLE_COLUMNS;
     protected readonly resizableColumns = new AuditResizableColumns(
@@ -215,9 +224,9 @@ export class AuditSessionsBrowserComponent implements OnInit {
     ];
     protected readonly ResourceCode = ResourceCode;
     protected readonly ActionCode = ActionCode;
-    protected readonly minPageSize = MIN_PAGE_SIZE;
-    protected readonly maxPageSize = MAX_PAGE_SIZE;
-    protected readonly pageSizeStep = PAGE_SIZE_STEP;
+    protected readonly minPageSize = MIN_TABLE_PAGE_SIZE;
+    protected readonly maxPageSize = MAX_TABLE_PAGE_SIZE;
+    protected readonly pageSizeStep = TABLE_PAGE_SIZE_STEP;
 
     public hasCollapsibleRows = computed(() => this.allRows().some((row) => row.hasChildren));
     public areAllRowsExpanded = computed(() => this.collapsedIds().size === 0);
@@ -284,7 +293,7 @@ export class AuditSessionsBrowserComponent implements OnInit {
     }
 
     public ngOnInit(): void {
-        this.loadSessions();
+        this.loadFirstPage();
         this.loadFlowNames();
         this.loadAgents();
         this.loadTools();
@@ -309,7 +318,7 @@ export class AuditSessionsBrowserComponent implements OnInit {
 
     // the stepper emits on every keystroke, so a half-typed or out-of-range number is ignored until it is valid
     public setPageSize(size: number | null): void {
-        if (size === null || size < MIN_PAGE_SIZE || size > MAX_PAGE_SIZE || size === this.pageSize()) {
+        if (size === null || size < MIN_TABLE_PAGE_SIZE || size > MAX_TABLE_PAGE_SIZE || size === this.pageSize()) {
             return;
         }
         this.pageSize.set(size);
@@ -502,6 +511,30 @@ export class AuditSessionsBrowserComponent implements OnInit {
                     this.agentOptions.set(agents.map((agent) => ({ value: String(agent.id), label: agent.name })));
                 },
                 error: () => this.agentOptions.set([]),
+            });
+    }
+
+    // Opens with the user's default preset when no filter is applied yet, as if they picked it in the presets panel.
+    // A preset that is gone (deleted, unshared) or a failed lookup leaves the filter empty.
+    private loadFirstPage(): void {
+        const presetId = this.activeFilterCount() === 0 ? this.listPreferences.defaultPresetId('audit_sessions') : null;
+        if (presetId === null) {
+            this.loadSessions();
+            return;
+        }
+        this.isLoading.set(true);
+        loadAuditPresetState(this.presetsApiService, SESSION_FIELD_CATALOG, presetId)
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe((state) => {
+                // A filter the user applied meanwhile has loaded its own page and is kept.
+                if (this.activeFilterCount() > 0) return;
+                if (state === null) {
+                    this.loadSessions();
+                    return;
+                }
+                this.draftFilter.set(state);
+                this.appliedFilter.set(state);
+                this.loadSessions();
             });
     }
 

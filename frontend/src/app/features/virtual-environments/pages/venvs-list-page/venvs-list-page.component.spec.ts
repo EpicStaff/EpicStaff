@@ -7,6 +7,8 @@ import { ResourceCode } from '@shared/models';
 import { NEVER } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
+import { ProfileService } from '../../../../services/auth/profile.service';
+import { memberOf, ORGANIZATION_A } from '../../../../services/auth/testing/current-user-fixtures';
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
 import { VenvDialogComponent } from '../../components/venv-dialog/venv-dialog.component';
@@ -212,6 +214,80 @@ describe('VenvsListPageComponent', () => {
 
         // A poll without the search would answer with every venv and undo the narrowing.
         expect(answerList([venv(1, 'alpha', 'completed')]).params.get('search')).toBe('alp');
+    });
+});
+
+describe('VenvsListPageComponent remembered sort', () => {
+    let http: HttpTestingController;
+
+    beforeEach(() => {
+        localStorage.clear();
+        vi.stubGlobal(
+            'ResizeObserver',
+            class {
+                observe(): void {}
+                unobserve(): void {}
+                disconnect(): void {}
+            }
+        );
+        TestBed.configureTestingModule({
+            providers: [
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                provideRouter([]),
+                { provide: ConfigService, useValue: { apiUrl: API_URL } },
+                {
+                    provide: PermissionsService,
+                    useValue: { can: () => true, canAny: () => true, setSuperadmin: vi.fn() },
+                },
+                { provide: ToastService, useValue: { success: vi.fn(), error: vi.fn() } },
+            ],
+        });
+        http = TestBed.inject(HttpTestingController);
+        TestBed.inject(ProfileService).getCurrentUser().subscribe();
+        http.expectOne(`${API_URL}profile/`).flush(memberOf(ORGANIZATION_A));
+    });
+
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        localStorage.clear();
+    });
+
+    /** Opens the page and answers what it loads; returns the venvs list request it sent. */
+    function openPage(): { fixture: ComponentFixture<VenvsListPageComponent>; order: string | null } {
+        const fixture = TestBed.createComponent(VenvsListPageComponent);
+        fixture.detectChanges();
+        for (const request of http.match((candidate) => candidate.url === `${API_URL}custom-libraries/`)) {
+            request.flush({ count: 0, limit: 1000, offset: 0, next: null, previous: null, result: [] });
+        }
+        const list = http.expectOne((request) => request.url === `${API_URL}venvs/`);
+        list.flush({ count: 0, limit: 1000, offset: 0, next: null, previous: null, result: [] });
+        fixture.detectChanges();
+        return { fixture, order: list.request.params.get('order') };
+    }
+
+    it('opens with the sort I chose last time', () => {
+        const { fixture } = openPage();
+        const host = fixture.nativeElement as HTMLElement;
+        Array.from(host.querySelectorAll<HTMLElement>('.menu-trigger'))
+            .find((trigger) => !trigger.classList.contains('filter-trigger'))!
+            .click();
+        fixture.detectChanges();
+        Array.from(document.querySelectorAll<HTMLElement>('.sort-menu .menu-item'))
+            .find((item) => item.textContent!.includes('Z to A'))!
+            .click();
+        fixture.detectChanges();
+        http.expectOne((request) => request.url === `${API_URL}venvs/`).flush({
+            count: 0,
+            limit: 1000,
+            offset: 0,
+            next: null,
+            previous: null,
+            result: [],
+        });
+        fixture.destroy();
+
+        expect(openPage().order).toBe('name_desc');
     });
 });
 

@@ -2,7 +2,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { GeneralPreferences, GetMeResponse } from '@shared/models';
+import { GeneralPreferences, GetMeResponse, ListPreferences } from '@shared/models';
 import { APP_STORAGE, AppStorageService } from '@shared/services';
 import { of } from 'rxjs';
 
@@ -14,6 +14,7 @@ import { memberOf, ORGANIZATION_A } from '../../services/auth/testing/current-us
 import { ConfigService } from '../../services/config';
 import { AuditSessionsBrowserComponent } from './audit-sessions-browser.component';
 import { EMPTY_AUDIT_FILTER } from './models/audit-filter.models';
+import { AuditPreset } from './models/audit-preset.models';
 import { AuditSessionEvent } from './models/audit-session.models';
 import { AuditFilterStorageService } from './services/audit-filter-storage.service';
 import { AuditTokenService } from './services/audit-token.service';
@@ -190,7 +191,11 @@ describe('AuditSessionsBrowserComponent export', () => {
 
     function signInWithDisplayTimezone(displayTimezone: string | null): void {
         const user = memberOf(ORGANIZATION_A);
-        const general: GeneralPreferences = { display_timezone: displayTimezone, default_timezone: null };
+        const general: GeneralPreferences = {
+            display_timezone: displayTimezone,
+            default_timezone: null,
+            chat_send_key: 'enter',
+        };
         TestBed.inject(ProfileService).getCurrentUser().subscribe();
         TestBed.inject(HttpTestingController)
             .expectOne('/api/profile/')
@@ -212,5 +217,136 @@ describe('AuditSessionsBrowserComponent export', () => {
 
         const start = http.expectOne({ method: 'POST', url: EXPORT_URL });
         expect(start.request.body).toEqual(expect.objectContaining({ format: 'json', time_zone: written }));
+    });
+});
+
+describe('AuditSessionsBrowserComponent list preferences', () => {
+    const PRESETS_URL = '/api/audit-filter-presets/';
+    const DEFAULT_PRESET_ID = 5;
+    const billingPreset: AuditPreset = {
+        id: DEFAULT_PRESET_ID,
+        name: 'Billing',
+        filter_body: { ui_state: { version: 1, state: { ...EMPTY_AUDIT_FILTER, searchText: 'billing' } } },
+        is_owner: true,
+        is_shared: false,
+        created_by_name: 'Jane Doe',
+        created_at: '2026-10-30T10:00:00Z',
+        updated_at: '2026-10-30T10:00:00Z',
+    };
+
+    beforeEach(() => {
+        vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+        localStorage.clear();
+        TestBed.configureTestingModule({
+            providers: [
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                provideRouter([]),
+                { provide: ConfigService, useValue: { apiUrl: '/api/', auditorUrl: '/auditor/' } },
+                { provide: AuditTokenService, useValue: { getToken: () => of('audit-token') } },
+                { provide: ActiveOrgService, useValue: { activeOrgId: () => ORG_ID } },
+                { provide: PermissionsService, useValue: { can: () => true, setSuperadmin: () => undefined } },
+            ],
+        });
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+        vi.unstubAllGlobals();
+        localStorage.clear();
+    });
+
+    function signInWithLists(lists: Partial<ListPreferences>): void {
+        const user = memberOf(ORGANIZATION_A);
+        TestBed.inject(ProfileService).getCurrentUser().subscribe();
+        TestBed.inject(HttpTestingController)
+            .expectOne('/api/profile/')
+            .flush({ ...user, preferences: { ...user.preferences, lists: { ...user.preferences.lists, ...lists } } });
+    }
+
+    function searchRequestBody(http: HttpTestingController): { size: number; filters?: unknown } {
+        const request = http.expectOne(SEARCH_URL);
+        request.flush({ items: [], next_cursor: null, partial: false });
+        return request.request.body;
+    }
+
+    function flushPresets(http: HttpTestingController, presets: AuditPreset[]): void {
+        http.expectOne((request) => request.url === PRESETS_URL).flush({
+            count: presets.length,
+            next: null,
+            previous: null,
+            results: presets,
+        });
+    }
+
+    it('opens with my page size', () => {
+        signInWithLists({ page_size: 50 });
+
+        const { http } = openPage();
+
+        expect(searchRequestBody(http).size).toBe(50);
+    });
+
+    it('the table control changes page size until reload only', () => {
+        signInWithLists({ page_size: 50 });
+        const { fixture, http } = openPage();
+        searchRequestBody(http);
+
+        (fixture.nativeElement as HTMLElement)
+            .querySelector<HTMLButtonElement>('.audit-pager__size button[aria-label="Increase"]')!
+            .click();
+        fixture.detectChanges();
+        expect(searchRequestBody(http).size).toBe(60);
+
+        fixture.destroy();
+        openPage();
+        expect(searchRequestBody(http).size).toBe(50);
+    });
+
+    it('applies my default preset on an empty filter', () => {
+        signInWithLists({ audit_sessions_preset_id: { [ORG_ID]: DEFAULT_PRESET_ID } });
+        const { http } = openPage();
+
+        flushPresets(http, [billingPreset]);
+
+        expect(searchRequestBody(http).filters).toEqual(textFilter('billing'));
+    });
+
+    it('keeps the filter I already have instead of my default preset', () => {
+        writeStoredAuditFilter(auditFilterStorageKey(ORG_ID, memberOf(ORGANIZATION_A).id, 'applied'), {
+            ...EMPTY_AUDIT_FILTER,
+            searchText: 'mine',
+        });
+        signInWithLists({ audit_sessions_preset_id: { [ORG_ID]: DEFAULT_PRESET_ID } });
+        const { http } = openPage();
+
+        http.expectNone((request) => request.url === PRESETS_URL);
+        expect(searchRequestBody(http).filters).toEqual(textFilter('mine'));
+    });
+
+    it('keeps a search I run while my default preset loads', () => {
+        vi.useFakeTimers();
+        signInWithLists({ audit_sessions_preset_id: { [ORG_ID]: DEFAULT_PRESET_ID } });
+        const { fixture, http } = openPage();
+
+        const search = (fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>(
+            'input[aria-label="Search every field"]'
+        )!;
+        search.value = 'mine';
+        search.dispatchEvent(new Event('input'));
+        vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS);
+        flushPresets(http, [billingPreset]);
+        fixture.detectChanges();
+
+        expect(searchRequestBody(http).filters).toEqual(textFilter('mine'));
+    });
+
+    it('a deleted default preset is ignored', () => {
+        signInWithLists({ audit_sessions_preset_id: { [ORG_ID]: DEFAULT_PRESET_ID } });
+        const { http } = openPage();
+
+        flushPresets(http, [{ ...billingPreset, id: DEFAULT_PRESET_ID + 1 }]);
+
+        expect(searchRequestBody(http).filters).toBeUndefined();
     });
 });
