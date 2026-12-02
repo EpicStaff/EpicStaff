@@ -2,10 +2,10 @@
 administrators, Store pages, check exceptions, review policy, market access and API tokens.
 
 Reading works with an admin token holding the area's `read` scope. Every decision (approve,
-reject, revoke, block, ban, lift, invite, setup links, resets, administrator changes, check
-exceptions, the review policy, page decisions, market access, read tokens) is human-only: from a
-CLI session it asks for your password and a code (two-factor sign-in must be on), and a token with
-the area's `request` scope makes a pending action for you to approve.
+reject, revoke, block, ban, lift, invite, renames, setup links, resets, administrator changes,
+check exceptions, the review policy, page decisions, market access, read tokens) is human-only:
+from a CLI session it asks for your password and a code (two-factor sign-in must be on), and a
+token with the area's `request` scope makes a pending action for you to approve.
 """
 
 import argparse
@@ -285,6 +285,17 @@ def _developers(admin: argparse._SubParsersAction) -> None:
             "display_name": call.arguments.name,
         }
     )
+
+    rename = _decision(
+        developers,
+        "rename",
+        "change a developer's display name",
+        "/developers/{developer_id}/display-name",
+        "PUT",
+    )
+    rename.add_argument("developer_id", metavar="ID", help="the developer id")
+    rename.add_argument("--name", required=True, help="their new display name")
+    rename.set_defaults(decision_body=lambda call: {"display_name": call.arguments.name})
 
     for name, help_text in (
         ("setup-link", "issue a new one-time setup link for a developer who has not set up yet"),

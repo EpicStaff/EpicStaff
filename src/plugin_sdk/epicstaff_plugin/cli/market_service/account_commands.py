@@ -24,7 +24,8 @@ def register(market_commands: argparse._SubParsersAction) -> None:
     account = group(
         market_commands,
         "account",
-        "your own account: set it up, password, two-factor sign-in, CLI sessions, pending actions",
+        "your own account: set it up, password, display name, two-factor sign-in, CLI sessions, "
+        "pending actions",
         dest="account_command",
     )
 
@@ -43,6 +44,10 @@ def register(market_commands: argparse._SubParsersAction) -> None:
     )
 
     leaf(account, "password", "change your password (asked at the terminal)", change_password)
+
+    name = group(account, "name", "your display name", dest="name_command")
+    name_set = leaf(name, "set", "change your display name (developers)", set_display_name)
+    name_set.add_argument("display_name", metavar="NAME", help="the new display name")
 
     two_factor = group(account, "two-factor", "two-factor sign-in", dest="two_factor_command")
     leaf(two_factor, "status", "whether two-factor sign-in is on", two_factor_status)
@@ -143,6 +148,11 @@ def change_password(call: Call) -> Any:
     )
     call.output.note("password changed; your other sessions ended")
     return answer
+
+
+def set_display_name(call: Call) -> Any:
+    call.require_session("changing your display name")
+    return call.send("PUT", "/account/display-name", {"display_name": call.arguments.display_name})
 
 
 def two_factor_status(call: Call) -> Any:

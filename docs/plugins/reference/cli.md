@@ -39,7 +39,7 @@ own virtual environment, where your backend's lock is installed
 | [`market logout`](#epicstaff-plugin-market-logout) | Ends the CLI session on the market and forgets it, or forgets a token |
 | [`market whoami`](#epicstaff-plugin-market-whoami) | Asks the market who the credential belongs to and what it may do |
 | [`market profiles`](#epicstaff-plugin-market-profiles) | Lists the markets and profiles kept on this machine |
-| [`market account ...`](#market-service-commands) | Your own account on a market service: setup, password, two-factor sign-in, CLI sessions, pending actions |
+| [`market account ...`](#market-service-commands) | Your own account on a market service: setup, password, display name, two-factor sign-in, CLI sessions, pending actions |
 | [`market dev ...`](#market-service-commands) | A developer's plugins, uploads and builds, signing keys, tokens and Store pages on a market service |
 | [`market admin ...`](#market-service-commands) | An administrator's reviews, moderation, developers, administrators, Store pages, policy, market access and tokens |
 | [`dev`](#epicstaff-plugin-dev) | Runs your plugin's backend on your machine, for an EpicStaff in development mode |
@@ -499,7 +499,7 @@ decides what each credential may do, never this tool.
 | Group | What it covers |
 |---|---|
 | [`market login`](#epicstaff-plugin-market-login), [`logout`](#epicstaff-plugin-market-logout), [`whoami`](#epicstaff-plugin-market-whoami), [`profiles`](#epicstaff-plugin-market-profiles) | The credentials this machine keeps |
-| `market account ...` | Your own account, as a developer or an administrator: [setup](#epicstaff-plugin-market-account-setup), [password](#epicstaff-plugin-market-account-password), [two-factor sign-in](#epicstaff-plugin-market-account-two-factor-enable), [CLI sessions](#epicstaff-plugin-market-account-sessions-list), [pending actions](#epicstaff-plugin-market-account-pending-list) |
+| `market account ...` | Your own account, as a developer or an administrator: [setup](#epicstaff-plugin-market-account-setup), [password](#epicstaff-plugin-market-account-password), [display name](#epicstaff-plugin-market-account-name-set), [two-factor sign-in](#epicstaff-plugin-market-account-two-factor-enable), [CLI sessions](#epicstaff-plugin-market-account-sessions-list), [pending actions](#epicstaff-plugin-market-account-pending-list) |
 | `market dev ...` | A developer's [plugins](#epicstaff-plugin-market-dev-plugins-list), [plugin ids](#epicstaff-plugin-market-dev-plugin-ids-register), [uploads](#epicstaff-plugin-market-dev-upload) and [builds](#epicstaff-plugin-market-dev-builds-submit), [signing keys](#epicstaff-plugin-market-dev-keys-register), [tokens](#epicstaff-plugin-market-dev-tokens-create), [Store pages](#epicstaff-plugin-market-dev-listing-draft) and [deprecations](#epicstaff-plugin-market-dev-versions-deprecate). Not [`epicstaff-plugin dev`](#epicstaff-plugin-dev), which runs a backend on your machine |
 | `market admin ...` | An administrator's [releases](#epicstaff-plugin-market-admin-releases-approve), [developers](#epicstaff-plugin-market-admin-developers-invite), [moderation](#epicstaff-plugin-market-admin-moderation-log), [plugins](#epicstaff-plugin-market-admin-plugins-block), [administrators](#epicstaff-plugin-market-admin-admins-add), [Store pages](#epicstaff-plugin-market-admin-pages-approve), [check exceptions](#epicstaff-plugin-market-admin-check-exceptions-add), [review policy](#epicstaff-plugin-market-admin-review-policy-set), [market access and read tokens](#epicstaff-plugin-market-admin-market-access) and [admin tokens](#epicstaff-plugin-market-admin-tokens-create) |
 
@@ -541,8 +541,8 @@ A market gives three kinds of bearer credential:
 
 A scope is `area:level`. `read` looks; `write` acts directly; `request` turns a human-only action
 into a [pending action](#pending-actions) for the token's owner to approve. `write` and `request`
-each include `read`. No token ever manages keys, tokens, the password, two-factor sign-in or CLI
-sessions.
+each include `read`. No token ever manages keys, tokens, the password, the display name, two-factor
+sign-in or CLI sessions.
 
 | Area | Developer token | Admin token |
 |---|---|---|
@@ -551,7 +551,7 @@ sessions.
 | `listing` (Store page drafts and media; listed and deprecation are human-only) | `read`, `write`, `request` | `read` |
 | `reviews` (releases, findings, package views; approve, reject) | — | `read`, `request` |
 | `moderation` (blocks, bans, revocations, developers' keys and tokens) | — | `read`, `request` |
-| `developers` (developer accounts; invite, setup link, reset, block) | — | `read`, `request` |
+| `developers` (developer accounts; invite, rename, setup link, reset, block) | — | `read`, `request` |
 | `governance` (administrators, review policy, check exceptions, market access, read tokens) | — | `read`, `request` |
 
 **Where they are kept.** `market login` keeps a credential per market origin and profile name, in
@@ -635,8 +635,8 @@ the terminal only.
 ### Human-only actions and confirmations
 
 Some actions are a person's decision and never a token's alone: every administrator's decision
-(approve, reject, revoke, block, ban, lift, invite, setup links, resets, administrator changes,
-check exceptions, the review policy, page decisions, market access, read tokens), and a
+(approve, reject, revoke, block, ban, lift, invite, renames, setup links, resets, administrator
+changes, check exceptions, the review policy, page decisions, market access, read tokens), and a
 developer's listed switch and deprecations. Registering a key and creating a token are confirmed
 on every channel.
 
@@ -762,6 +762,22 @@ Also takes [common options](#common-options) `--market`, `--allow-http`, `--prof
 **Who:** Your personal sign-in (a CLI session) only, never a token. It works while the market requires you to set up two-factor sign-in. **Calls:** `PUT /api/cli/account/password`.
 
 Asks for the current password and the new one twice, at the terminal. Every other session of the account ends.
+
+## `epicstaff-plugin market account name set`
+
+Usage: `epicstaff-plugin market account name set <NAME> [common options]`
+
+Change your display name (developers).
+
+| Argument | Meaning |
+|---|---|
+| `<NAME>` | The new display name |
+
+Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`.
+
+**Who:** Your personal sign-in (a CLI session) only, never a token. **Calls:** `PUT /api/cli/account/display-name`.
+
+Prints the name the market kept. It is 1 to 64 characters with no control characters, trimmed by the market: `invalid_display_name` (exit `1`) otherwise. An administrator account has no display name: the market refuses it with `403`.
 
 ## `epicstaff-plugin market account two-factor status`
 
@@ -1735,6 +1751,23 @@ Also takes [common options](#common-options) `--market`, `--allow-http`, `--prof
 **Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `developers:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `POST /api/cli/developers`.
 
 Prints the one-time setup link the market made, for you to send to the person. A token's prepared request never makes one: the link is made when you approve.
+
+## `epicstaff-plugin market admin developers rename`
+
+Usage: `epicstaff-plugin market admin developers rename <ID> --name <name> [common options] [--wait [--wait-timeout <minutes>]]`
+
+Change a developer's display name.
+
+| Argument | Meaning |
+|---|---|
+| `<ID>` | The developer id |
+| `--name <name>` | Required. Their new display name |
+
+Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
+
+**Who:** **Human-only.** A CLI session asks for your password and a two-factor code at the terminal (two-factor sign-in must be on: `two_factor_required_for_cli_decisions` otherwise). A token with `developers:request` makes a [pending action](#pending-actions) for you to approve; any other token exits `6`. **Calls:** `PUT /api/cli/developers/{id}/display-name`.
+
+Prints the developer, as [`developers show`](#epicstaff-plugin-market-admin-developers-show) does. The name is 1 to 64 characters with no control characters, trimmed by the market: `invalid_display_name` (exit `1`) otherwise; an unknown id is `developer_not_found` (exit `1`).
 
 ## `epicstaff-plugin market admin developers setup-link`
 
