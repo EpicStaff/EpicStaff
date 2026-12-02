@@ -21,7 +21,7 @@ from domain.enums import IndexStatusEnum, SlotEnum
 from domain.errors import (
     GraphArtifactsNotReadyError,
     InvalidArtifactArchiveError,
-    RagInProcessingError,
+    RagBeingIndexedError,
     RagNotFoundError,
 )
 from infrastructure.graphrag.artifact_tar import open_artifact_tar, read_members, stream_tar
@@ -64,7 +64,7 @@ class GraphArtifactExportOrchestrator(AbstractArtifactExportOrchestrator):
         if rag is None:
             raise RagNotFoundError(rag_id=command.rag_id)
         if rag.status == IndexStatusEnum.PROCESSING:
-            raise RagInProcessingError("The knowledge source is being indexed.")
+            raise RagBeingIndexedError(rag_id=command.rag_id)
         if rag.status != IndexStatusEnum.COMPLETED or rag.slot is None:
             raise GraphArtifactsNotReadyError(rag_id=command.rag_id)
 

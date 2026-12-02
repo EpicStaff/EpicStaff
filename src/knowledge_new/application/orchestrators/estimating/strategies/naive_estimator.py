@@ -3,8 +3,8 @@ from application.orchestrators.estimating.base import AbstractEstimateOrchestrat
 from application.results import EmbeddingEstimate, IndexEstimateResult
 from domain.enums import DocumentStatusEnum, RAGStrategy
 from domain.errors import (
-    DocumentNotFoundError,
     EmbeddingConfigNotFoundError,
+    RagHasNoDocumentsError,
     RagNotFoundError,
 )
 from domain.models import Document
@@ -32,7 +32,7 @@ class NaiveEstimateOrchestrator(AbstractEstimateOrchestrator):
                 rag_id=rag.id, ids=command.document_ids
             )
         if not documents:
-            raise DocumentNotFoundError("The knowledge source has no documents.")
+            raise RagHasNoDocumentsError(rag_id=command.rag_id)
 
         # The indexer runs after the overrides are saved, so judge each document by them.
         # Preview chunks were made with the stored settings, so an override drops them.

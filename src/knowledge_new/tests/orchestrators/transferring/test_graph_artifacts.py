@@ -277,7 +277,8 @@ async def test_an_unreadable_archive_is_refused_with_a_fixed_reason_and_the_raw_
     finally:
         logger.remove(sink_id)
 
-    assert str(raised.value) == "The archive isn't valid: the file isn't a readable tar archive."
+    # The reason goes back to the caller; the tarfile text stays in the log.
+    assert raised.value.fields == {"reason": "the file isn't a readable tar archive"}
     assert "tarfile.ReadError" in "".join(logged)
 
 

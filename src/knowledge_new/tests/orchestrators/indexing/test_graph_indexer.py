@@ -7,14 +7,14 @@ import pytest
 from application.commands import RunIndex
 from application.orchestrators.indexing.strategies import graph_indexer
 from application.orchestrators.indexing.strategies.graph_indexer import GraphIndexOrchestrator
-from domain.enums import DocumentStatusEnum, IndexStatusEnum, SlotEnum
+from domain.enums import DocumentStatusEnum, IndexStatusEnum, KnowledgeErrorCode, SlotEnum
 from domain.errors import (
     DocumentNotFoundError,
     GraphRagConfigNotFoundError,
     RagNotFoundError,
     SecretDecryptError,
 )
-from domain.models import EmbeddingConfig, GraphPricingConfig, Rag
+from domain.models import EmbeddingConfig, GraphPricingConfig, IndexingFailure, Rag
 from domain.usage import IndexingRunUsage
 from graphrag_input import TextDocument
 from loguru import logger
@@ -313,9 +313,9 @@ async def test_failed_workflows_store_a_fixed_fact_and_log_every_raw_error(monke
         logger.remove(sink_id)
 
     assert rag.status == IndexStatusEnum.FAILED
-    assert rag.error_message == "Indexing failed because of a server error."
+    assert rag.failure == IndexingFailure(code=KnowledgeErrorCode.UNEXPECTED_ERROR)
     log = "".join(logged)
-    assert "RunIndex(rag_id=1, document_ids=frozenset({7}))" in log
+    assert "RunIndex(rag_id=1, document_ids=frozenset({7})," in log
     assert "ValueError: LLM answered 429: quota for org-abc exceeded" in log
     assert "OSError: lancedb path /srv/rag_1 is read-only" in log
 
@@ -727,8 +727,9 @@ async def test_secret_that_cannot_be_decrypted_fails_the_rag_without_its_value(
 
     assert build_index_calls == []
     assert repo.rag_status_log == [IndexStatusEnum.FAILED]
-    assert field in rag.error_message
-    assert "sk-never-sealed" not in rag.error_message
+    assert rag.failure == IndexingFailure(
+        code=KnowledgeErrorCode.SECRET_DECRYPT_FAILED, fields={"field": field}
+    )
 
 
 def _metered_config() -> types.SimpleNamespace:

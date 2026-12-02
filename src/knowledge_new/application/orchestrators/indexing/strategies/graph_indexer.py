@@ -5,14 +5,14 @@ from application.commands import RunIndex
 from application.orchestrators.indexing.base import AbstractIndexOrchestrator
 from application.sealed_secrets import open_sealed_secrets
 from common.utils import utcnow
-from domain.enums import DocumentStatusEnum, IndexStatusEnum, SlotEnum
+from domain.enums import DocumentStatusEnum, IndexStatusEnum, KnowledgeErrorCode, SlotEnum
 from domain.errors import (
-    DocumentNotFoundError,
     GraphRagConfigNotFoundError,
+    RagHasNoDocumentsError,
     RagNotFoundError,
     RepositoryError,
 )
-from domain.models import GraphPricingConfig, Rag
+from domain.models import GraphPricingConfig, IndexingFailure, Rag
 from domain.usage import IndexingRunUsage, UsageTally
 from graphrag.api import build_index
 from graphrag.config.models.graph_rag_config import GraphRagConfig
@@ -125,7 +125,7 @@ class GraphIndexOrchestrator(AbstractIndexOrchestrator):
         target_slot: SlotEnum | None = self.state.get("target_slot")
 
         if rag:
-            rag.mark_as_failed(error)
+            rag.mark_as_failed(IndexingFailure.from_error(error))
             rag.finish_document(*command.document_ids)
             await self._update_rag(rag)
             await self._record_usage(rag.id)
@@ -196,7 +196,7 @@ class GraphIndexOrchestrator(AbstractIndexOrchestrator):
         documents = await self.uow.graph_rag_repo.get_documents(rag_id=rag_id, ids=ids)
 
         if not documents:
-            raise DocumentNotFoundError("The knowledge source has no documents.")
+            raise RagHasNoDocumentsError(rag_id=rag_id)
         return documents
 
     async def _get_indexed_documents_excluding(self, rag_id: int, ids: frozenset[int]):
@@ -245,7 +245,7 @@ class GraphIndexOrchestrator(AbstractIndexOrchestrator):
             elif has_completed:
                 rag.mark_as_completed()
             elif has_failed:
-                rag.mark_as_failed("Failed to index all documents.")
+                rag.mark_as_failed(IndexingFailure(code=KnowledgeErrorCode.ALL_DOCUMENTS_FAILED))
             else:
                 rag.mark_as_new()
                 # need to delete indexing result of graph rag

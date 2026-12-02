@@ -17,7 +17,7 @@ from application.orchestrators.graph_table_data.link_resolver import (
 )
 from application.results import GraphTableDataResult
 from domain.enums import GraphOutputTableEnum, GraphTableSearchScope
-from domain.errors import UnsupportedError
+from domain.errors import IncompleteTableFilterError, UnsupportedError
 from graphrag_storage import Storage
 
 # Fixed column sets per table — only user-facing columns, not every parquet column.
@@ -139,7 +139,9 @@ class GraphTableDataOrchestrator(AbstractGraphTableDataOrchestrator):
         subject_type = GraphOutputTableEnum(command.table_name)
         columns = _TABLE_COLUMNS[subject_type]
         if (command.filter_column is None) != (command.filter_value is None):
-            raise UnsupportedError("The filter column and the filter value must be set together.")
+            raise IncompleteTableFilterError(
+                rag_id=command.rag_id, filter_column=command.filter_column
+            )
         if command.filter_column is not None and command.filter_column not in columns:
             raise UnsupportedError(that="filter column", got=command.filter_column)
         storage = await open_graph_output_storage(self.uow, command.rag_id)
