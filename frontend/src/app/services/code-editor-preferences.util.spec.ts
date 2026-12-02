@@ -38,7 +38,7 @@ describe('followCodeEditorPreferences', () => {
         });
     });
 
-    function changeFontSize(fontSize: number): void {
+    function changeFontSize(fontSize: number | null): void {
         currentUser.set({ id: 1, preferences: { code: { editor_font_size: fontSize } } });
         TestBed.tick();
     }
@@ -51,6 +51,16 @@ describe('followCodeEditorPreferences', () => {
         changeFontSize(18);
 
         expect(editor.options.fontSize).toBe(18);
+    });
+
+    // Monaco keeps an option left out of an update, so a reset size has to be passed on as `undefined` (its default).
+    it('gives an open editor its default size back when the size is reset', () => {
+        const editor = new FakeEditor();
+        followCodeEditorPreferences(editor, TestBed.inject(Injector));
+
+        changeFontSize(null);
+
+        expect(editor.options).toHaveProperty('fontSize', undefined);
     });
 
     // A collapsed JSON field or a rebuilt diff editor disposes its editor while the host stays on the page.

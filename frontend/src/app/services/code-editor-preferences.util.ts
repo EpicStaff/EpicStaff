@@ -4,7 +4,11 @@ import { UserPreferencesService } from './auth/user-preferences.service';
 
 /** Monaco options every full code editor takes from the user's preferences. */
 export interface CodeEditorPreferenceOptions {
-    readonly fontSize?: number;
+    /**
+     * Always given: `undefined` (no size chosen) sets Monaco back to its own default, where a missing key would leave
+     * the size the editor had, such as the one the user just reset.
+     */
+    readonly fontSize: number | undefined;
     readonly wordWrap: 'on' | 'off';
 }
 
@@ -33,7 +37,7 @@ export function followCodeEditorPreferences(editor: PreferenceAwareEditor, injec
         () => {
             const { editor_font_size, editor_word_wrap } = code();
             return {
-                ...(editor_font_size === null ? {} : { fontSize: editor_font_size }),
+                fontSize: editor_font_size ?? undefined,
                 wordWrap: editor_word_wrap ? 'on' : 'off',
             };
         },
