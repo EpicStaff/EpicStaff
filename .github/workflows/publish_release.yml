@@ -187,6 +187,27 @@ jobs:
               "release-archives/${file}"
           done
 
+      # GitHub stores an asset whose name starts with a dot under the name default<name>.
+      # The upload below replaces an asset only when it finds one with the same name, so on
+      # a second run for the same tag it does not find .env.example or its signature, and
+      # the upload is refused as a duplicate. They are removed here, as the last step before
+      # the upload, so that an earlier failure of this job leaves the release as it was.
+      - name: Remove the .env.example assets of an earlier run
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # No release yet on the first run for a tag: there is nothing to remove.
+          existing_assets=$(gh release view "$TAG" --json assets --jq '.assets[].name' 2>/dev/null || true)
+          for asset in default.env.example default.env.example.sigstore.json; do
+            if grep -qxF "$asset" <<<"$existing_assets"; then
+              gh release delete-asset "$TAG" "$asset" --yes
+            fi
+          done
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v0.1.15
         with:
