@@ -214,3 +214,41 @@ class TestAddOnlyReconcile:
         )
 
         assert StorageFile.objects.filter(org=org, path="gone.csv").exists()
+
+
+class TestCreateOnlyReconcile:
+    """With `update_existing_rows=False` a live row is never changed, only missing rows are
+    created: the listing is a snapshot older than a size a notification may have written."""
+
+    def test_a_tree_reconcile_keeps_a_row_s_size_and_creates_the_missing_rows(
+        self, org, fake_manager_backend
+    ):
+        StorageFile.objects.create(org=org, path="dir/a.txt", name="a.txt", item_type="file", size=9)
+        _seed_file(fake_manager_backend, org.id, "dir/a.txt", content=b"12")
+        _seed_file(fake_manager_backend, org.id, "dir/new.txt", content=b"12345")
+
+        StorageReconciler(fake_manager_backend).reconcile_tree(
+            org.id, "dir/", sweep_stale_rows=False, update_existing_rows=False
+        )
+
+        rows = {r.path: r.size for r in StorageFile.objects.filter(org=org, item_type="file")}
+        assert rows == {"dir/a.txt": 9, "dir/new.txt": 5}
+
+    def test_a_file_reconcile_keeps_a_row_s_size(self, org, fake_manager_backend):
+        StorageFile.objects.create(org=org, path="a.txt", name="a.txt", item_type="file", size=9)
+        _seed_file(fake_manager_backend, org.id, "a.txt", content=b"12")
+
+        StorageReconciler(fake_manager_backend).reconcile_file(
+            org.id, "a.txt", sweep_stale_rows=False, update_existing_rows=False
+        )
+
+        assert StorageFile.objects.get(org=org, path="a.txt").size == 9
+
+    def test_a_file_reconcile_creates_a_missing_row(self, org, fake_manager_backend):
+        _seed_file(fake_manager_backend, org.id, "a.txt", content=b"12")
+
+        StorageReconciler(fake_manager_backend).reconcile_file(
+            org.id, "a.txt", sweep_stale_rows=False, update_existing_rows=False
+        )
+
+        assert StorageFile.objects.get(org=org, path="a.txt").size == 2

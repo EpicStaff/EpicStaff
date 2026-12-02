@@ -225,3 +225,27 @@ def test_nested_grants_are_listed_once_under_their_outermost_folder_and_all_inde
     assert listed == [f"org_{acme.id}/a/", f"org_{acme.id}/d/"]
     assert set(_indexed(acme)) == {"a/b/x.bin", "a/z.txt", "c.txt", "d/y.bin"}
     assert gateway.deleted == ["nested-key"]
+
+
+def test_the_sync_never_overwrites_the_size_of_an_existing_row(gateway, backend, acme, member_only):
+    """The listing is a snapshot: a bucket notification may have written a newer size since,
+    and overwriting it would undercount the org for good. Rows of paths without one are
+    still created."""
+    execution_id = _start(acme, member_only, shared_paths=["notes/todo.txt"])
+    _store(backend, acme, f"{OWN_FOLDER}grown.bin", 10)
+    _store(backend, acme, "notes/todo.txt", 2)
+    _store(backend, acme, f"{OWN_FOLDER}new.bin", 4)
+    StorageFile.objects.create(
+        org=acme, path=f"{OWN_FOLDER}grown.bin", name="grown.bin", item_type="file", size=50
+    )
+    StorageFile.objects.create(
+        org=acme, path="notes/todo.txt", name="todo.txt", item_type="file", size=6
+    )
+
+    session_credential_service.revoke_for_test_run(execution_id)
+
+    assert _indexed(acme) == {
+        f"{OWN_FOLDER}grown.bin": 50,
+        "notes/todo.txt": 6,
+        f"{OWN_FOLDER}new.bin": 4,
+    }

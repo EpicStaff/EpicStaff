@@ -33,14 +33,22 @@ class StorageReconciler:
     def __init__(self, backend: AbstractStorageBackend):
         self._backend = backend
 
-    def reconcile_file(self, org_id: int, path: str, *, sweep_stale_rows: bool = True) -> None:
+    def reconcile_file(
+        self,
+        org_id: int,
+        path: str,
+        *,
+        sweep_stale_rows: bool = True,
+        update_existing_rows: bool = True,
+    ) -> None:
         """Make the org's live StorageFile row for the one object at `path` match the backend.
 
         `reconcile_tree` takes a folder: it lists `<prefix>/`, so given a file path it would
         see nothing and sweep that file's row as stale. A file is read directly instead. An
         executable is never indexed (and a live row for one is dropped), as in
         `reconcile_tree`. With `sweep_stale_rows=False` the row is only added or updated: a
-        missing object or an executable leaves a row alone.
+        missing object or an executable leaves a row alone. With
+        `update_existing_rows=False` a live row is left as it is, as in `reconcile_tree`.
 
         Raises:
             ValueError: `path` is inside the reserved recycle-bin folder.
@@ -55,12 +63,22 @@ class StorageReconciler:
             if sweep_stale_rows:
                 StorageFile.objects.filter(org_id=org_id, path=path).delete()
             return
+        if (
+            not update_existing_rows
+            and StorageFile.objects.filter(org_id=org_id, path=path).exists()
+        ):
+            return
         StorageFileSync.on_upload(
             org_id, path, size=stored.size, s3_modified=parse_datetime(stored.modified)
         )
 
     def reconcile_tree(
-        self, org_id: int, prefix: str = "", *, sweep_stale_rows: bool = True
+        self,
+        org_id: int,
+        prefix: str = "",
+        *,
+        sweep_stale_rows: bool = True,
+        update_existing_rows: bool = True,
     ) -> None:
         """Make the org's live StorageFile rows match the backend's objects under `prefix`.
 
@@ -69,6 +87,10 @@ class StorageReconciler:
         mistaken for stale. A caller running concurrently with uploads (the end of a run)
         must use it; the price is that rows of objects deleted behind django's back stay
         until a full reconcile, overcounting the org's bytes.
+
+        With `update_existing_rows=False` a live row is never changed, only rows for paths
+        without one are created: a row the snapshot would update may already hold a newer
+        size, written by a bucket notification or an upload after the listing was taken.
 
         Objects with a blocked executable extension are never indexed (and any live row
         for one is swept as stale); they are logged, not deleted, because deleting is
@@ -158,7 +180,7 @@ class StorageReconciler:
 
         to_create = [row for path, row in desired.items() if path not in existing]
         to_update = []
-        for path, wanted in desired.items():
+        for path, wanted in desired.items() if update_existing_rows else ():
             row = existing.get(path)
             if row is not None and any(
                 getattr(row, field) != getattr(wanted, field) for field in _SYNCED_FIELDS

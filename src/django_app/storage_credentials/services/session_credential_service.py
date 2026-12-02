@@ -762,10 +762,13 @@ class SessionCredentialService:
         the run left behind. Best-effort: a failure is logged and never blocks the
         revocation. Executables stay unindexed, as the reconciler already does.
 
-        Only adds and updates rows, never deletes them: other uploads and runs write to
-        storage while this listing is taken, and sweeping would drop the rows of live
-        files. The cost is that a row of an object the code deleted without reporting it
-        stays and overcounts the org's bytes, until the manual reconcile fixes it.
+        Only creates the rows of paths that have none, never updates or deletes a row: other
+        uploads and runs write to storage while this listing is taken, so sweeping would
+        drop the rows of live files, and updating could overwrite a newer size a bucket
+        notification wrote after the listing, undercounting the org for good. The bucket
+        notifications keep existing rows in step. The cost is that a row of an object the
+        code deleted without reporting it stays and overcounts the org's bytes, until the
+        manual reconcile fixes it.
         """
         # A granted folder holds every path granted under it, so reconciling those twice
         # would only list the same objects again.
@@ -784,9 +787,13 @@ class SessionCredentialService:
             try:
                 # A granted path ending in "/" is a folder, anything else a single file.
                 if path.endswith("/"):
-                    reconciler.reconcile_tree(org_id, prefix=path, sweep_stale_rows=False)
+                    reconciler.reconcile_tree(
+                        org_id, prefix=path, sweep_stale_rows=False, update_existing_rows=False
+                    )
                 else:
-                    reconciler.reconcile_file(org_id, path, sweep_stale_rows=False)
+                    reconciler.reconcile_file(
+                        org_id, path, sweep_stale_rows=False, update_existing_rows=False
+                    )
             except Exception as error:
                 logger.warning(
                     "Failed to reconcile '{}' of org {} into the file index at the end of {}: {}",
@@ -815,7 +822,8 @@ class SessionCredentialService:
     ) -> None:
         """Once an account is revoked: index what its run wrote.
 
-        The reconcile only adds (see `_reconcile_granted_folders`). Best-effort, like the revocation.
+        The reconcile only creates missing rows (see `_reconcile_granted_folders`). Best-effort,
+        like the revocation.
 
         Args:
             granted_folders: The folders to reconcile, for a run with several accounts; the
