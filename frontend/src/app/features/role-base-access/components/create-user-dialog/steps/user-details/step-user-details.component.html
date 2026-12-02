@@ -49,7 +49,7 @@
 
                 <!-- The dialog opens with the focus here, its first field. -->
                 <app-custom-input
-                    cdkFocusInitial
+                    [autofocus]="true"
                     [id]="'user-details-email'"
                     (blur)="trimEmail()"
                     placeholder="Enter user email..."

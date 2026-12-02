@@ -73,6 +73,7 @@
                             aria-label="Search"
                             [ngModel]="searchTerm()"
                             (ngModelChange)="filesSearchService.setSearchTerm($event)"
+                            [ngModelOptions]="{ standalone: true }"
                         />
                         @if (searchTerm()) {
                             <button

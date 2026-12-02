@@ -11,6 +11,7 @@
         aria-label="Search surfaces, agents, files"
         [ngModel]="value()"
         (ngModelChange)="onInput($event)"
+        [ngModelOptions]="{ standalone: true }"
     />
     @if (value()) {
         <button

@@ -320,6 +320,11 @@ export class RagTabComponent implements OnInit {
                 this.syncSuggestedFlagToActiveTarget(false, true);
             }
         });
+
+        effect(() => {
+            this.displayValuesOnly();
+            this.syncGlobalDynamicTogglesDisabled();
+        });
     }
 
     ngOnInit() {
@@ -397,6 +402,7 @@ export class RagTabComponent implements OnInit {
                 });
 
             this.wireDynamicCommunityToggle();
+            this.syncGlobalDynamicTogglesDisabled();
         } else {
             this.activeGraphMethodSignal.set(null);
         }
@@ -684,15 +690,28 @@ export class RagTabComponent implements OnInit {
             'dynamic_search_use_summary',
             'dynamic_search_max_level',
         ];
+        const shouldEnable = enabled && !this.displayValuesOnly();
         dependents.forEach((name) => {
             const ctrl = globalGroup.get(name);
             if (!ctrl) return;
-            if (enabled) {
+            if (shouldEnable) {
                 ctrl.enable({ emitEvent: false });
             } else {
                 ctrl.disable({ emitEvent: false });
             }
         });
+    }
+
+    private syncGlobalDynamicTogglesDisabled(): void {
+        const globalGroup = this.searchConfigsFormGroup?.get('global') as FormGroup | null;
+        const parent = globalGroup?.get('dynamic_community_selection');
+        if (!parent) return;
+        if (this.displayValuesOnly()) {
+            parent.disable({ emitEvent: false });
+        } else {
+            parent.enable({ emitEvent: false });
+        }
+        this.syncDynamicCommunityDependents(!!parent.value);
     }
 
     onTextUnitPropUpdate(value: number): void {
