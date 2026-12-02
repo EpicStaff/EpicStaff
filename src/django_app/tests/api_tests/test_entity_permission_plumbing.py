@@ -399,9 +399,9 @@ def test_create_is_refused_when_only_the_computed_mask_holds_it(
 def test_create_and_copy_pass_with_create_in_the_default_actions(acme, member_of, org_client_as):
     source = Graph.objects.create(name="Refund bot", org=acme)
     role = make_role(acme, "Builder", READ | CREATE)
-    # The source's own rule holds no Create: Create is not asked of a single flow. A copy
-    # needs Export on its source.
-    give_rule(role, source, READ | EXPORT)
+    # The source's own rule holds View alone: Create is not asked of a single flow, and a
+    # copy asks no Export.
+    give_rule(role, source, READ)
     client = org_client_as(member_of(role, acme), acme)
 
     created = client.post(GRAPHS_URL, {"name": "New flow"}, format="json")

@@ -10,6 +10,7 @@ from rbac.access.entity_permissions.registry import kind_for, kind_for_model
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models import LastEditTrackedModel
 from rbac.models.enums import Permission
+from rbac.scoping.entity_permission_mixins import _item_id_of
 from rest_framework.exceptions import NotFound
 from src.shared.models import UserAction
 from tables.exceptions import InUseRestrictedError
@@ -67,7 +68,7 @@ class _ItemDeleteRule:
         if self._root_path is None:
             item_ids, action = {row.pk for row in found}, Permission.DELETE
         else:
-            item_ids = {getattr(row, row._meta.get_field(self._root_path).attname) for row in found}
+            item_ids = {_item_id_of(row, self._root_path) for row in found}
             action = Permission.UPDATE
         if item_ids:
             self._entity_permissions.assert_can(self._kind, item_ids, action, not_found=NotFound())

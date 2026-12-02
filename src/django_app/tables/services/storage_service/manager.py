@@ -552,7 +552,7 @@ class StorageManager:
         Only a `bin_purge` grant lets the copy purge the org's storage bin to fit.
         The new copy is recorded as a user action, the source's path as its previous name
         (see `StorageFileSync.record_transfer`).
-        A folder is copied with only what `access` may Export inside it."""
+        A folder is copied with only what `access` may View inside it."""
         purged, entry_path = self._copy_within_quota(
             org_id,
             source_path,
@@ -560,7 +560,7 @@ class StorageManager:
             destination_path,
             user=user,
             bin_purge=bin_purge,
-            only=self._exportable_inside(org_id, source_path, access),
+            only=self._viewable_inside(org_id, source_path, access),
         )
         StorageFileSync.record_transfer(
             UserAction.COPIED,
@@ -673,14 +673,14 @@ class StorageManager:
         }
 
     @staticmethod
-    def _exportable_inside(
+    def _viewable_inside(
         org_id: int, source_path: str, access: StorageAccess
     ) -> frozenset[str] | None:
-        """Return, relative to the source folder, the paths of what the caller may Export in it.
+        """Return, relative to the source folder, the paths of what the caller may View in it.
 
-        None when everything may be copied: a file, or a folder the caller may Export
+        None when everything may be copied: a file, or a folder the caller may View
         whole. Only stored items count, so an object without a row in a
-        partly exportable folder stays behind.
+        partly viewable folder stays behind.
         """
         folder = source_path.rstrip("/") + "/"
         paths = list(
@@ -688,10 +688,10 @@ class StorageManager:
                 "path", flat=True
             )
         )
-        exportable = [path for path in paths if access.holds(path, Permission.EXPORT)]
-        if len(exportable) == len(paths):
+        viewable = [path for path in paths if access.holds(path, Permission.READ)]
+        if len(viewable) == len(paths):
             return None
-        return frozenset(path[len(folder) :] for path in exportable)
+        return frozenset(path[len(folder) :] for path in viewable)
 
     @staticmethod
     def _recorded_size(org_id: int, source_path: str) -> int:

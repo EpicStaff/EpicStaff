@@ -10,6 +10,7 @@ knowledge source "Payroll docs", the secret "Payroll key" and the file
 
 import re
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 from agents.models import (
@@ -17,12 +18,15 @@ from agents.models import (
     InlineSurface,
     InlineSurfaceMcpTool,
     Surface,
+    SurfaceKnowledge,
     SurfaceMcpTool,
 )
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from ai_models.models import LLMConfig
+from rbac.access.entity_permissions.reference_guard import EntityReferenceGuard
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.access.resolver import PermissionResolver
 from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
@@ -37,6 +41,7 @@ from tables.import_export.services.partial_export_service import (
 )
 from tables.graph_versioning.services import GraphVersioningService
 from tables.models.graph_models import AgentNode, KnowledgeNode, SubGraphNode, TaskNode
+from tables.services.flow_assistant.tools import _TOOL_CALLABLES
 from tests.entity_permission_fixtures import (
     ITEM_FACTORIES,
     client_of,
@@ -401,6 +406,48 @@ def test_hidden_subflow_detail_is_name_only(support_client, items):
     assert subflows[1] == {"id": None, "name": "Payroll"}
 
 
+@pytest.mark.django_db
+def test_flow_assistant_tools_show_what_the_owner_cannot_view_by_name_only(
+    support_user, acme, items
+):
+    """Tool results are stored in the conversation: they tell the owner no more than the API does."""
+    items.hidden_agent.description = "Pays salaries"
+    items.hidden_agent.save(update_fields=["description"])
+    items.hidden_subflow.description = "Monthly payroll"
+    items.hidden_subflow.save(update_fields=["description"])
+    owned = Surface.objects.create(name="Payroll surface", org=acme, owner_agent=items.hidden_agent)
+    SurfaceMcpTool.objects.create(surface=owned, mcp_tool=items.mcp_tool, mode="allow")
+    shared = Surface.objects.create(name="Shared", org=acme)
+    SurfaceKnowledge.objects.create(surface=shared, collection=items.hidden_knowledge_source)
+    node = TaskNode.objects.create(
+        graph=items.flow, node_name="pay", agent_definition=items.hidden_agent
+    )
+    node.surface_list.add(owned, shared)
+    subflow_node = SubGraphNode.objects.create(
+        graph=items.flow, node_name="payroll", subgraph=items.hidden_subflow
+    )
+    resolver = EntityPermissionResolver.for_user(support_user, acme.id)
+
+    def call(tool, **arguments):
+        return _TOOL_CALLABLES[tool](items.flow.pk, **arguments, _resolver=resolver)
+
+    found = call("get_node", node_id=str(node.pk))
+    overview = call("get_flow_overview")
+    subflow = call("get_subflow", subgraph_node_id=str(subflow_node.pk))
+    by_flow_id = call("get_subflow", subgraph_node_id=str(items.hidden_subflow.pk))
+
+    assert found["agent_definition"] == {"id": None, "name": "Payroll agent"}
+    # The hidden agent's own surface gives no tool; the shared one is shown.
+    assert found["tools"] == []
+    assert found["knowledge_sources"] == [
+        {"id": None, "name": "Payroll docs", "description": None, "document_count": None}
+    ]
+    hidden_subflow = {"id": None, "name": "Payroll", "description": None}
+    assert overview["subflows"] == [hidden_subflow]
+    assert subflow == {**hidden_subflow, "subgraph_graph_id": None}
+    assert "error" in by_flow_id
+
+
 # ---- carried over from the secrets and files tasks ----
 
 
@@ -489,8 +536,6 @@ def _bring_back(client, version, route):
 def test_restore_refuses_a_subflow_the_restorer_cannot_run(
     support_client, support_role, items, route
 ):
-    # A flow made from a version copies the flow, which needs Export on it.
-    give_rule(support_role, items.flow, READ | CREATE | UPDATE | Permission.EXPORT)
     version = _version_using(items.flow, items.view_only_subflow)
 
     response = _bring_back(support_client, version, route)
@@ -511,8 +556,9 @@ def test_restore_refuses_a_subflow_the_restorer_cannot_run(
 def test_an_import_checks_its_references_once_whatever_the_number_of_nodes(
     support_user, acme, items
 ):
-    """Every task node of the file reuses the agent "Order agent"; the reference check of
-    the agents is one query for the whole import, not one per node."""
+    """Every task node of the file reuses the agent "Order agent"; the agents' reference
+    check runs once for the whole import (one query per kind), not once per node."""
+    check_references = EntityReferenceGuard.assert_may_reference
 
     def reference_checks_of_importing(node_count):
         flow = Graph.objects.create(name=f"Triage {node_count}", org=acme)
@@ -523,7 +569,12 @@ def test_an_import_checks_its_references_once_whatever_the_number_of_nodes(
             .export_entities(EntityType.GRAPH, [flow.id], policy=UNRESTRICTED_EXPORT_POLICY)
             .data
         )
-        with CaptureQueriesContext(connection) as captured:
+        with patch.object(
+            EntityReferenceGuard,
+            "assert_may_reference",
+            autospec=True,
+            side_effect=check_references,
+        ) as checks:
             id_mapper, _ = ImportService(entity_registry).import_data(
                 export_data,
                 EntityType.GRAPH,
@@ -532,9 +583,9 @@ def test_an_import_checks_its_references_once_whatever_the_number_of_nodes(
                 effective_permissions=PermissionResolver().resolve(user=support_user, org_id=acme.id),
             )
         assert not id_mapper.was_created(EntityType.AGENT_DEFINITION, items.agent.pk)
-        # The guard reads only the id, the name and the mask of each referenced agent.
-        guard_read = 'SELECT "agents_agentdefinition"."id", "agents_agentdefinition"."name", CASE'
-        return sum(query["sql"].startswith(guard_read) for query in captured.captured_queries)
+        _, references = checks.call_args.args
+        assert set(references["agent"]) == {items.agent.pk}
+        return checks.call_count
 
     assert reference_checks_of_importing(1) == reference_checks_of_importing(3) == 1
 

@@ -397,8 +397,6 @@ def test_copying_code_needs_use_on_each_secret_it_declares(
     tool = PythonCodeTool.objects.create(
         name="Refund helper", description="", python_code=code, org=acme
     )
-    # A copy needs Export on its source.
-    give_rule(support_role, tool, READ | Permission.EXPORT)
 
     copied = support_client.post(f"{PYTHON_TOOLS_URL}{tool.id}/copy/", {}, format="json")
 
@@ -561,6 +559,30 @@ def test_the_ngrok_token_cannot_become_the_trigger_auth_secret_without_use(
     assert moved.json()["denied_entities"] == denied(token, "use")
     auth.refresh_from_db()
     assert auth.secret_id == old_key.id
+
+
+@pytest.mark.django_db
+def test_a_trigger_shows_a_hidden_secret_as_no_secret_and_keeps_its_kind(support_client, acme, secrets):
+    def trigger_using(path, secret):
+        trigger = WebhookTrigger.objects.create(path=path, provider_type=ProviderType.NGROK, org=acme)
+        NgrokWebhookConfig.objects.create(trigger=trigger, name=path, auth_token_secret=secret)
+        WebhookTriggerAuth.objects.create(
+            trigger=trigger, kind=WebhookTriggerAuthKind.WEBHOOK, secret=secret
+        )
+        return trigger
+
+    hidden, shown = trigger_using("payroll", secrets.hidden), trigger_using("orders", secrets.view_only)
+
+    detail = support_client.get(f"/api/webhook-triggers/{hidden.id}/")
+    listed = {row["id"]: row for row in rows_of(support_client.get("/api/webhook-triggers/"))}
+
+    assert detail.status_code == 200, detail.content
+    for row in (detail.json(), listed[hidden.id]):
+        assert row["auth"] == {"kind": "webhook", "secret_id": None, "secret_tail": None}
+        assert row["ngrok_config"]["auth_token_secret_id"] is None
+    assert listed[shown.id]["auth"]["secret_id"] == secrets.view_only.id
+    assert listed[shown.id]["auth"]["secret_tail"] == secrets.view_only.tail
+    assert listed[shown.id]["ngrok_config"]["auth_token_secret_id"] == secrets.view_only.id
 
 
 # ---- a secret out of sight answers before any secret is named ----

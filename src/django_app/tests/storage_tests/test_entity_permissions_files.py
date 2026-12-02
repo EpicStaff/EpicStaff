@@ -411,6 +411,23 @@ def test_a_write_into_a_hidden_name_lands_next_to_it_under_a_numbered_name(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("endpoint", ["move", "copy"])
+def test_items_moved_or_copied_into_one_hidden_folder_land_in_one_numbered_folder(
+    hidden_items, backend, acme, endpoint
+):
+    """The destination is a folder the write goes into: the second write reuses "#2"."""
+    put(backend, acme, "open/p.csv")
+    for name in ("o.csv", "p.csv"):
+        response = hidden_items.post(
+            f"{STORAGE}/{endpoint}/", {"from_path": f"open/{name}", "to_path": "payroll"}, format="json"
+        )
+        assert response.status_code == 200, response.content
+
+    assert is_live(acme, "payroll #2/o.csv") and is_live(acme, "payroll #2/p.csv")
+    assert not StorageFile.objects.filter(org=acme, path__startswith="payroll #3").exists()
+
+
+@pytest.mark.django_db
 def test_writes_into_one_hidden_folder_land_in_one_numbered_folder(hidden_items, acme):
     for folder in ("payroll/a", "payroll/b"):
         response = hidden_items.post(f"{STORAGE}/mkdir/", {"path": folder}, format="json")
@@ -489,10 +506,9 @@ def test_zip_of_one_file_without_export_is_refused_like_its_download(member, bac
 
 
 @pytest.mark.django_db
-def test_copy_of_a_partly_exportable_folder_leaves_out_what_cannot_be_exported(
-    member, backend, acme
-):
-    support, client = member(READ | CREATE | EXPORT)
+def test_copy_of_a_folder_leaves_out_what_the_caller_cannot_view(member, backend, acme):
+    # No Export anywhere: a copy stays in the organization.
+    support, client = member(READ | CREATE)
     _, view_only, hidden = put(backend, acme, "docs/a.csv", "docs/b.csv", "docs/c.csv")
     give_rule(support, view_only, READ)
     give_rule(support, hidden, 0)
@@ -506,8 +522,7 @@ def test_copy_of_a_partly_exportable_folder_leaves_out_what_cannot_be_exported(
         StorageFile.objects.filter(org=acme, path__startswith="backup/").values_list(
             "path", flat=True
         )
-    ) == {"backup/", "backup/docs/", "backup/docs/a.csv"}
-    assert not backend.exists(f"org_{acme.id}/backup/docs/b.csv")
+    ) == {"backup/", "backup/docs/", "backup/docs/a.csv", "backup/docs/b.csv"}
     assert not backend.exists(f"org_{acme.id}/backup/docs/c.csv")
 
 
@@ -584,7 +599,6 @@ def test_moved_folder_keeps_its_own_rule(member, backend, acme):
     [
         ("get", "download", lambda path: {"path": path}, EXPORT, "export"),
         ("post", "rename", lambda path: {"from_path": path, "to_path": f"{path}.old"}, UPDATE, "update"),
-        ("post", "copy", lambda path: {"from_path": path, "to_path": "open"}, EXPORT, "export"),
     ],
 )
 def test_view_only_is_refused_by_name_and_the_action_passes(

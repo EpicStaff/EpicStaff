@@ -687,10 +687,12 @@ class RunPythonCodeAPIView(APIView):
             raise not_found
         # A tool's code runs with the tool's secrets: it needs Edit on the tool, and the
         # code of a tool the caller cannot view is answered like code that does not exist.
+        # The base manager names a tool in the recycle bin too, so its code is answered
+        # as missing instead of running with no tool to check.
         resolver = EntityPermissionResolver.for_user(request.user, org_id)
         resolver.assert_can(
             kind_for("python_tool"),
-            PythonCodeTool.objects.filter(python_code_id=python_code.pk).values_list(
+            PythonCodeTool._base_manager.filter(python_code_id=python_code.pk).values_list(
                 "pk", flat=True
             ),
             Permission.UPDATE,

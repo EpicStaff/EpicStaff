@@ -103,31 +103,31 @@ def restore_latest_schema():
 @pytest.mark.parametrize(
     "held, expected",
     [
-        # Saving a version needs Edit on the flow; copying it, Export on it and what its
-        # references need.
+        # Saving a version needs Edit on the flow; copying it, what its references need.
+        # A copy needs no Export.
         (
             {"flows": VIEW | CREATE},
-            {"flows": VIEW | CREATE | EDIT | EXPORT | RUN, **VIEW_REFERENCED_BY_FLOWS},
+            {"flows": VIEW | CREATE | EDIT | RUN, **VIEW_REFERENCED_BY_FLOWS},
         ),
         # Editing a flow references subflows (Run) and agents, tools, sources, files.
         ({"flows": VIEW | EDIT}, {"flows": VIEW | EDIT | RUN, **VIEW_REFERENCED_BY_FLOWS}),
-        # Realtime part (Edit), copy (Export, and the owned surfaces' references).
+        # Realtime part (Edit), copy (the owned surfaces' references).
         (
             {"agents": VIEW | CREATE},
-            {"agents": VIEW | CREATE | EDIT | EXPORT, **VIEW_REFERENCED_BY_SURFACES},
+            {"agents": VIEW | CREATE | EDIT, **VIEW_REFERENCED_BY_SURFACES},
         ),
         ({"agents": VIEW | DELETE}, {"agents": VIEW | DELETE | EDIT}),
-        # Tool configurations (Edit), copy (Export).
-        ({"tools": VIEW | CREATE}, {"tools": VIEW | CREATE | EDIT | EXPORT}),
+        # Tool configurations (Edit).
+        ({"tools": VIEW | CREATE}, {"tools": VIEW | CREATE | EDIT}),
         ({"tools": VIEW | DELETE}, {"tools": VIEW | DELETE | EDIT}),
-        # Documents, RAGs, configurations (Edit), copy (Export).
+        # Documents, RAGs, configurations and document copy (Edit).
         (
             {"knowledge_sources": VIEW | CREATE},
-            {"knowledge_sources": VIEW | CREATE | EDIT | EXPORT},
+            {"knowledge_sources": VIEW | CREATE | EDIT},
         ),
         ({"knowledge_sources": VIEW | DELETE}, {"knowledge_sources": VIEW | DELETE | EDIT}),
-        # File copy (Export), copy / move / rename into a folder (Create there).
-        ({"files": VIEW | EDIT}, {"files": VIEW | EDIT | EXPORT | CREATE}),
+        # Copy / move / rename into a folder (Create there).
+        ({"files": VIEW | EDIT}, {"files": VIEW | EDIT | CREATE}),
         # Import from storage needs Export on each file.
         (
             {"knowledge_sources": VIEW | EDIT, "files": VIEW},
@@ -167,7 +167,7 @@ def test_added_action_brings_view_when_it_is_missing(migrator):
     migrator.create_role("No view", {"tools": DELETE, "files": EDIT})
 
     assert migrator.migrate() == _both_columns(
-        {"tools": DELETE | EDIT | VIEW, "files": EDIT | EXPORT | CREATE | VIEW}
+        {"tools": DELETE | EDIT | VIEW, "files": EDIT | CREATE | VIEW}
     )
 
 

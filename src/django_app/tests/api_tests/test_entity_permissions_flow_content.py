@@ -16,6 +16,7 @@ from rbac.access.entity_permissions.errors import EntityPermissionDeniedError
 from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
 from tables.exceptions import GraphNotFoundError, SessionNotFoundError
+from tables.graph_versioning.services import GraphVersioningService
 from tables.models import Graph, Secret, Session
 from tables.models.flow_assistant_models import FlowAssistant, FlowAssistantConversation
 from tables.models.graph_models import (
@@ -366,22 +367,21 @@ def test_deleting_a_version_needs_edit_on_its_flow(support_client, flows, route)
 
 
 @pytest.mark.django_db
-def test_a_flow_made_from_a_version_needs_export_on_its_flow(django_user_model, acme, flows):
-    """It copies the version's flow, so View and Create on flows are not enough."""
+def test_a_flow_is_made_from_a_version_with_view_on_its_flow_and_create_without_export(
+    django_user_model, acme, flows
+):
+    """It copies the version's flow, and a copy stays in the organization: no Export."""
     role = make_role(acme, "Copier", **{FLOWS: int(READ | Permission.CREATE)})
     user = django_user_model.objects.create_user(
         email="copier@example.com", password="StrongPass123!"
     )
     OrganizationUser.objects.create(user=user, org=acme, role=role)
-    version = GraphVersion.objects.create(graph=flows.order_status, name="v1", snapshot={})
+    version = GraphVersioningService().save_version(flows.order_status, "v1")
 
     response = client_of(user, acme).post(f"/api/graph-versions/{version.id}/create-graph/")
 
-    assert response.status_code == 403, response.content
-    assert response.json()["denied_entities"] == [
-        {"entity_type": "flow", "id": flows.order_status.id, "name": "Order status", "action": "export"}
-    ]
-    assert Graph.objects.filter(org=acme).count() == 3
+    assert response.status_code == 201, response.content
+    assert Graph.objects.filter(org=acme).count() == 4
 
 
 # ---- sessions ----

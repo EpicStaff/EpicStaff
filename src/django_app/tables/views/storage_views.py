@@ -184,8 +184,8 @@ class StorageAPIView(OrgScopedResolverMixin, RoleAccessActionMixin, ViewSet):
         "add_to_graph": Permission.READ,
         "rename": Permission.UPDATE,
         "move": Permission.UPDATE,
-        # Export on what is copied; the destination folder is asked for Create on its own.
-        "copy": Permission.EXPORT,
+        # View on what is copied; the destination folder is asked for Create on its own.
+        "copy": Permission.READ,
         "delete_file": Permission.DELETE,
         "usage": Permission.READ,
         "remove_from_graph": Permission.READ,
@@ -570,7 +570,7 @@ class StorageAPIView(OrgScopedResolverMixin, RoleAccessActionMixin, ViewSet):
                 to_path = self._access.clear_path(to_path, is_folder=True, into=True)
                 self._access.require_create_in(to_path)
                 bin_access = StorageBinPurgeAccess.for_request(request, org_id)
-                # A folder is copied with what the caller may Export inside it.
+                # A folder is copied with what the caller may View inside it.
                 purged = self.manager.copy(
                     org_id,
                     source.path,

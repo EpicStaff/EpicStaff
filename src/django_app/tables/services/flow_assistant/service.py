@@ -22,6 +22,7 @@ from django.core.serializers.json import DjangoJSONEncoder
 from django.db import close_old_connections, transaction
 from django.db.models import Max
 from django.utils import timezone
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.access.org_context import OrgContextService
 from tables.exceptions import (
     ConfigNeedsReviewError,
@@ -359,6 +360,13 @@ class FlowAssistantService:
             raise LLMConfigInvalidError(str(exc)) from exc
 
         graph_id = flow_assistant.graph_id
+        # The tools answer for the conversation's owner in the flow's organization: what
+        # the owner cannot view is shown by its name alone.
+        tool_resolver = await sync_to_async(
+            lambda: EntityPermissionResolver.for_user(
+                conversation.user, flow_assistant.graph.org_id
+            )
+        )()
 
         # Build a local working copy from FlowAssistantMessage rows.
         # The user message is already present as a row (written by SendMessageView
@@ -551,7 +559,9 @@ class FlowAssistantService:
                         tool_result_content = json.dumps({"error": f"Unknown tool '{tool_name}'"})
                     else:
                         try:
-                            raw_result = await sync_to_async(tool_callable)(graph_id, **tool_args)
+                            raw_result = await sync_to_async(tool_callable)(
+                                graph_id, **tool_args, _resolver=tool_resolver
+                            )
                             tool_result_content = json.dumps(raw_result, cls=DjangoJSONEncoder)
                         except Exception as exc:
                             logger.warning(

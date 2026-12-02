@@ -238,7 +238,7 @@ class _OptionalOwnerEntityPermissionMixin:
 
     def check_object_permissions(self, request, obj):
         super().check_object_permissions(request, obj)
-        owner_id = self._owner_id_of(obj)
+        owner_id = _item_id_of(obj, self.owner_path)
         if owner_id is not None:
             reads = _gated_action(self) == Permission.READ
             self._assert_on_owners([owner_id], Permission.READ if reads else Permission.UPDATE)
@@ -248,7 +248,7 @@ class _OptionalOwnerEntityPermissionMixin:
 
     def _assert_may_restore(self, roots) -> None:
         super()._assert_may_restore(roots)
-        owner_ids = {self._owner_id_of(row) for row in roots} - {None}
+        owner_ids = {_item_id_of(row, self.owner_path) for row in roots} - {None}
         if owner_ids:
             # An owner in the bin is judged as if it were restored, as the bin list judges
             # View: the row comes back without it (shared), still only by its Edit.
@@ -262,15 +262,6 @@ class _OptionalOwnerEntityPermissionMixin:
             self._owner_resolver(), self.owner_kind, self.owner_path, include_binned=include_binned
         )
 
-    def _owner_id_of(self, row: Model) -> int | None:
-        """The id of the row's item, read off the row's link without loading what it points at.
-
-        Every step of `owner_path` after the first must be a link whose primary key is the
-        next row's (a realtime part's primary key is its agent).
-        """
-        link = row._meta.get_field(self.owner_path.split("__")[0])
-        return getattr(row, link.attname)
-
     def _assert_on_owners(
         self, owner_ids: Iterable[int], action: Permission, *, include_binned: bool = False
     ) -> None:
@@ -282,6 +273,17 @@ class _OptionalOwnerEntityPermissionMixin:
             not_found=NotFound(),
             include_binned=include_binned,
         )
+
+
+def _item_id_of(row: Model, path: str) -> int | None:
+    """The id of the item `row` follows along `path`, without loading what it points at.
+
+    Read off the row's first link: every step of `path` after the first must be a link
+    whose primary key is the next row's (a realtime part's primary key is its agent).
+    None for a row without an item.
+    """
+    link = row._meta.get_field(path.split("__")[0])
+    return getattr(row, link.attname)
 
 
 def _unowned_or_of_viewable_owner(

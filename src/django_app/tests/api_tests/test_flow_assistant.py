@@ -19,6 +19,8 @@ from rest_framework import status
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from rbac.access.effective import EffectivePermissions
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.exceptions import OrgMembershipRequiredError
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
@@ -39,6 +41,12 @@ from tables.services.llm_clients.base import (
 
 
 # ── Fixtures ──────────────────────────────────────────────────────────────────
+
+
+def _sees_everything(graph):
+    """The resolver of a principal who may View every item of the flow's organization."""
+    return EntityPermissionResolver(EffectivePermissions(is_superadmin=True, role=None), graph.org_id)
+
 
 
 @pytest.fixture
@@ -301,7 +309,7 @@ def test_subflow_tool_overview_only(graph, db, org_a):
         node_name="sn_1",
     )
 
-    result = get_subflow(graph.pk, str(sn.pk))
+    result = get_subflow(graph.pk, str(sn.pk), _resolver=_sees_everything(graph))
     assert result["name"] == "Child Flow"
     assert result["description"] == "A child subflow."
     # Must NOT contain node lists or edge lists
@@ -334,7 +342,7 @@ def test_get_flow_overview(graph, db):
     """get_flow_overview returns correct shape."""
     from tables.services.flow_assistant import get_flow_overview
 
-    result = get_flow_overview(graph.pk)
+    result = get_flow_overview(graph.pk, _resolver=_sees_everything(graph))
     assert result["name"] == graph.name
     assert result["description"] == graph.description
     assert "node_count_by_type" in result
@@ -1718,7 +1726,7 @@ def test_get_node_decision_table_includes_decision_rules(graph, db):
         condition="budget_code == null",
     )
 
-    result = get_node(graph.pk, str(node.pk))
+    result = get_node(graph.pk, str(node.pk), _resolver=_sees_everything(graph))
 
     assert result.get("type") == "decision_table"
     assert (
@@ -1783,7 +1791,7 @@ def test_get_node_classification_decision_table_includes_decision_rules(graph, d
         next_node_id=None,
     )
 
-    result = get_node(graph.pk, str(node.pk))
+    result = get_node(graph.pk, str(node.pk), _resolver=_sees_everything(graph))
 
     assert result.get("type") == "classification_decision_table"
     assert (
@@ -1817,7 +1825,7 @@ def test_get_subflow_includes_subgraph_graph_id(graph, db, org_a):
         graph=graph, subgraph=subgraph, node_name="sg_node"
     )
 
-    result = get_subflow(graph.pk, str(sn.pk))
+    result = get_subflow(graph.pk, str(sn.pk), _resolver=_sees_everything(graph))
 
     assert result.get("name") == "Child Flow"
     assert result.get("description") == "Does child things."
@@ -1838,7 +1846,7 @@ def test_get_subflow_accepts_subgraph_node_pk(graph, db, org_a):
         graph=graph, subgraph=subgraph, node_name="strict_sg"
     )
 
-    result = get_subflow(graph.pk, str(sn.pk))
+    result = get_subflow(graph.pk, str(sn.pk), _resolver=_sees_everything(graph))
 
     assert "error" not in result, f"Unexpected error: {result.get('error')}"
     assert result["name"] == "Strict Flow"
@@ -1865,7 +1873,7 @@ def test_get_subflow_falls_back_to_target_graph_id(db, org_a):
     )
 
     # The LLM mistakenly passes graph_b.pk instead of sn.pk.
-    result = get_subflow(graph_a.pk, str(graph_b.pk))
+    result = get_subflow(graph_a.pk, str(graph_b.pk), _resolver=_sees_everything(graph_a))
 
     assert (
         "error" not in result
@@ -1892,7 +1900,7 @@ def test_get_subflow_error_message_lists_available_pks(db, org_a):
 
     # Pass a bogus ID that is neither sn.pk nor graph_child.pk.
     bogus_id = sn.pk + graph_child.pk + 9999
-    result = get_subflow(graph_parent.pk, str(bogus_id))
+    result = get_subflow(graph_parent.pk, str(bogus_id), _resolver=_sees_everything(graph_parent))
 
     assert "error" in result, "Expected an error dict for a completely unknown id"
     error_text = result["error"]
@@ -2062,7 +2070,7 @@ def test_get_node_knowledge_sources_metadata_only(graph, db):
         source_collection=collection,
     )
 
-    metadata = _resolve_knowledge_metadata(collection.pk)
+    metadata = _resolve_knowledge_metadata(collection.pk, _sees_everything(graph))
     assert isinstance(metadata, list)
     assert len(metadata) == 1
     entry = metadata[0]
@@ -2141,7 +2149,7 @@ def test_get_node_python_includes_python_code_summary(graph, db):
         python_code=python_code,
     )
 
-    result = get_node(graph.pk, str(node.pk))
+    result = get_node(graph.pk, str(node.pk), _resolver=_sees_everything(graph))
 
     assert result.get("type") == "python"
     assert (
@@ -2167,7 +2175,7 @@ def test_get_node_agent_shows_its_llm_temperature_but_never_its_connection(graph
     agent_definition = AgentDefinition.objects.create(org=graph.org, name="writer", llm_config=llm_config)
     node = AgentNode.objects.create(graph=graph, node_name="writer", agent_definition=agent_definition)
 
-    result = get_node(graph.pk, str(node.pk))
+    result = get_node(graph.pk, str(node.pk), _resolver=_sees_everything(graph))
 
     assert result["agent_definition"]["llm_config_summary"] == {
         "provider": "openai",
@@ -2201,7 +2209,7 @@ def test_get_node_webhook_trigger_includes_python_code_summary(graph, db):
         python_code=python_code,
     )
 
-    result = get_node(graph.pk, str(node.pk))
+    result = get_node(graph.pk, str(node.pk), _resolver=_sees_everything(graph))
 
     assert result.get("type") == "webhook_trigger"
     assert (
@@ -2238,7 +2246,7 @@ def test_get_node_trigger_never_exposes_test_payload(org_a, mock_telegram_servic
             graph=org_graph, node_name="telegram_entry", test_payload=test_payload
         )
 
-    result = get_node(org_graph.pk, str(node.pk))
+    result = get_node(org_graph.pk, str(node.pk), _resolver=_sees_everything(org_graph))
 
     assert result.get("type") == node_kind
     assert "test_payload" not in result["config"]
@@ -2253,7 +2261,7 @@ def test_get_node_does_not_expose_node_uuid(org_a):
     org_graph = Graph.objects.create(name="Uuid Flow", org=org_a)
     node = FileExtractorNode.objects.create(graph=org_graph, node_name="extract")
 
-    result = get_node(org_graph.pk, str(node.pk))
+    result = get_node(org_graph.pk, str(node.pk), _resolver=_sees_everything(org_graph))
 
     assert "uuid" not in result["config"]
     assert str(node.uuid) not in json.dumps(result, default=str)
@@ -2298,7 +2306,7 @@ def test_get_node_classification_decision_table_serializes_cleanly(graph, db):
         next_error_node_id=None,
     )
 
-    result = get_node(graph.pk, str(node.pk))
+    result = get_node(graph.pk, str(node.pk), _resolver=_sees_everything(graph))
 
     # Must be JSON-serializable via the same encoder the view uses.
     serialized = json.dumps(result, cls=DjangoJSONEncoder)
@@ -2349,7 +2357,7 @@ def test_get_node_classification_decision_table_includes_pre_post_python_summari
         next_error_node_id=None,
     )
 
-    result = get_node(graph.pk, str(node.pk))
+    result = get_node(graph.pk, str(node.pk), _resolver=_sees_everything(graph))
 
     assert result.get("type") == "classification_decision_table"
 
@@ -2374,7 +2382,7 @@ def test_get_node_classification_decision_table_includes_pre_post_python_summari
         default_next_node_id=None,
         next_error_node_id=None,
     )
-    result_no_hooks = get_node(graph.pk, str(node_no_hooks.pk))
+    result_no_hooks = get_node(graph.pk, str(node_no_hooks.pk), _resolver=_sees_everything(graph))
     assert "pre_python_code_summary" in result_no_hooks
     assert result_no_hooks["pre_python_code_summary"] is None
     assert "post_python_code_summary" in result_no_hooks
@@ -3895,7 +3903,7 @@ def test_get_node_classification_decision_table_lists_prompt_entries(graph, org_
         result_variable="sentiment",
     )
 
-    entries = get_node(graph.pk, str(node.pk))["prompt_entries"]
+    entries = get_node(graph.pk, str(node.pk), _resolver=_sees_everything(graph))["prompt_entries"]
 
     assert entries == [
         {
@@ -3937,6 +3945,6 @@ def test_get_node_prompt_entry_whose_config_was_deleted_has_no_config(graph, org
     )
     config.delete()
 
-    [entry] = get_node(graph.pk, str(node.pk))["prompt_entries"]
+    [entry] = get_node(graph.pk, str(node.pk), _resolver=_sees_everything(graph))["prompt_entries"]
 
     assert entry["system_one_config"] is None

@@ -572,6 +572,11 @@ SWEPT: dict[str, _Case | tuple[_Case, ...]] = {
             remove=_remove_python_code,
             no_control="the visible tool's code would be sent to the sandbox",
         ),
+        _body(
+            "python_tool", lambda code: {"python_code_id": code}, names=_python_code_of_tool,
+            binned=True, remove=_remove_python_code,
+            no_control="the visible tool's code would be sent to the sandbox",
+        ),
     ),  # fmt: skip
     "python-node-last-session-input": _detail("flow", names=_child("pythonnodes")),
     "telegramtriggernode-register-webhook": _detail(
@@ -629,7 +634,11 @@ SWEPT: dict[str, _Case | tuple[_Case, ...]] = {
     "surface-detail": _detail("agent", names=_owned_surface, bodies={"patch": {"name": "x"}}),
     "surface-usage": _detail("agent", names=_owned_surface),
     "surface-recycle-bin-contents": _detail("agent", names=_binned_owned_surface),
-    "surface-restore": _detail("agent", names=_binned_owned_surface),
+    "surface-restore": (
+        _detail("agent", names=_binned_owned_surface),
+        # The owner is in the bin too: judged as if restored, it is still hidden.
+        _detail("agent", names=_binned_owned_surface, binned=True),
+    ),
     "surface-bulk-restore": _body("agent", _ids, names=_binned_owned_surface),
     "surface-recycle-bin": _Case(
         "agent", lambda value, method: _Request(), names=_binned_owned_surface,

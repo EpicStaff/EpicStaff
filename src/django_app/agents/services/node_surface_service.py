@@ -3,6 +3,7 @@ from __future__ import annotations
 from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.authorship import OMIT_AUTHORSHIP_CONTEXT_KEY
+from rbac.scoping.entity_permission_mixins import _unowned_or_of_viewable_owner
 
 from agents.models.surface_models import AgentInlineSurface, InlineSurface
 from agents.serializers.inline_surface_serializers import (
@@ -17,14 +18,18 @@ from agents.services.surface_combine_service import SurfaceCombineService, _with
 
 class NodeSurfaceService:
     @staticmethod
-    def build_combined_surface(node, *, _surfaces=None) -> dict:
-        """Merge the node's attached surfaces and its inline surface into one.
+    def build_combined_surface(node) -> dict:
+        """Merge the node's attached surfaces and its inline surface into one."""
+        return SurfaceCombineService.combine(NodeSurfaceService._surface_dicts(node))
 
-        `_surfaces` replaces the attached surfaces, for a caller who may not see all of
-        them (private until its public name is approved).
-        """
+    @staticmethod
+    def _combined_surface_shown_to(node, resolver: EntityPermissionResolver) -> dict:
+        """The node's combined surface without the surfaces of agents the principal cannot view."""
+        shown = node.surface_list.filter(
+            _unowned_or_of_viewable_owner(resolver, "agent", "owner_agent")
+        )
         return SurfaceCombineService.combine(
-            NodeSurfaceService._surface_dicts(node, surfaces=_surfaces)
+            NodeSurfaceService._surface_dicts(node, surfaces=shown)
         )
 
     @staticmethod

@@ -1,6 +1,7 @@
 import itertools
 from collections import defaultdict
 
+from django.db import DatabaseError
 from django.db.models import Count, F
 from loguru import logger
 from rbac.authorship import AuthorSummarySerializerMixin, LastEditFieldsSerializerMixin
@@ -362,8 +363,10 @@ def _rag_briefs_by_collection(collection_ids: list[int]) -> dict[int, list]:
             briefs(NaiveRag, "naive_rag_id"), briefs(GraphRag, "graph_rag_id")
         ):
             by_collection[brief.pop("collection")].append(brief)
-    except Exception as error:
-        logger.error(f"Error fetching RAG configurations for collections {collection_ids}: {error}")
+    except DatabaseError as error:
+        logger.error(
+            "Error fetching RAG configurations for collections {}: {}", collection_ids, error
+        )
         return {}
     return {
         collection_id: RagConfigurationBriefSerializer(rag_configs, many=True).data

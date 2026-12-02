@@ -442,7 +442,7 @@ def test_document_download_needs_export_on_the_collection(support_client, knowle
 
 
 @pytest.mark.django_db
-def test_document_copy_needs_export_on_the_source_and_edit_on_the_target(
+def test_document_copy_needs_view_on_the_source_and_edit_on_the_target(
     support_client, knowledge
 ):
     view_only, editable, hidden = knowledge.view_only, knowledge.editable, knowledge.hidden
@@ -466,13 +466,13 @@ def test_document_copy_needs_export_on_the_source_and_edit_on_the_target(
     assert into_view_only.json()["denied_entities"] == denied(view_only.collection, "update")
     assert into_hidden.status_code == 404, into_hidden.content
     assert without_digits(into_hidden) == without_digits(into_missing)
-    assert from_view_only.status_code == 403, from_view_only.content
-    assert from_view_only.json()["denied_entities"] == denied(view_only.collection, "export")
+    # View on the source is enough: a copy asks no Export.
+    assert from_view_only.status_code == 201, from_view_only.content
     assert from_hidden.status_code == 404, from_hidden.content
     assert without_digits(from_hidden) == without_digits(from_missing)
     # Copying a document into its own collection is skipped, not refused.
     assert allowed.status_code == 201, allowed.content
-    assert DocumentMetadata.objects.filter(source_collection=editable.collection).count() == 1
+    assert DocumentMetadata.objects.filter(source_collection=editable.collection).count() == 2
 
 
 # ---- import from storage ----

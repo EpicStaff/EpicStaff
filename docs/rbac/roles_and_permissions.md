@@ -1187,7 +1187,8 @@ execution callbacks.
 
 This release checks many writes per item and changes the action some of them need.
 Changing an item that already exists needs **Edit** rather than Create or Delete. A copy
-needs **Export** on what it copies. An item that belongs to an agent follows that agent.
+needs **View** on what it copies and Create where the copy goes; it never needs Export,
+because the copy stays in the organization. An item that belongs to an agent follows that agent.
 Referencing another item needs the action that referencing that kind of item requires.
 
 | Write or read | Needed before | Needs now |
@@ -1197,9 +1198,9 @@ Referencing another item needs the action that referencing that kind of item req
 | Create or delete the realtime part of an agent | Create / Delete on agents | Edit on agents |
 | Create or delete a tool configuration | Create / Delete on tools | Edit on tools |
 | Add documents (upload, import), create or update a RAG, initialize its configurations, delete any of them | Create / Delete on knowledge sources | Edit on knowledge sources |
-| Copy a flow, agent, tool or knowledge source | Create on its type | Create on its type and Export on the source |
-| Copy documents into a knowledge source | Create on knowledge sources | Edit on the target and Export on the documents |
-| Copy a file or folder | Edit on files | Export on what is copied and Create in the destination folder |
+| Copy a flow, agent, tool or knowledge source, or create a flow from a version | Create on its type | Create on its type and View on the source |
+| Copy documents into a knowledge source | Create on knowledge sources | Edit on the target and View on the documents |
+| Copy a file or folder | Edit on files | View on what is copied (a folder is copied with only what the caller can view in it) and Create in the destination folder |
 | Move a file or folder, or rename it into another folder | Edit on files | Edit on files and Create in the destination folder |
 | Import files from storage into a knowledge source | View on files | Export on each file |
 | Read a realtime chat or conversation recording | View on voice | View on voice and View on its agent |
@@ -1226,8 +1227,7 @@ To keep every custom role able to do what it could do before, migration
 |---|---|
 | Delete or Create on flows | Edit on flows |
 | Create or Delete on agents, tools or knowledge sources | Edit on that type |
-| Create on flows, agents, tools or knowledge sources | Export on that type |
-| Edit on files | Export and Create on files |
+| Edit on files | Create on files |
 | View on files and any of Create, Edit or Delete on knowledge sources | Export on files |
 | Delete on voice | Edit on voice |
 | View on voice, or View on surfaces | View on agents |

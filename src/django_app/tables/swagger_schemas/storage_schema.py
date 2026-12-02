@@ -188,9 +188,9 @@ STORAGE_MOVE_SWAGGER = {
 STORAGE_COPY_SWAGGER = {
     "summary": "Copy a file or folder",
     "description": (
-        "Creates a copy of a file or folder at the destination path. Needs Export on "
+        "Creates a copy of a file or folder at the destination path. Needs View on "
         "the source and Create in the destination folder; a folder is copied with only "
-        "what the caller may Export inside it. "
+        "what the caller may View inside it. "
         "To copy across organizations, provide both `source_org_id` and "
         "`destination_org_id`, two different organizations; this requires a superadmin. "
         "Within the active organization, omit both. Giving only one of them, or the same "

@@ -79,14 +79,14 @@ class _DocumentsByCollection:
     def __init__(self, entity_permissions: EntityPermissionResolver):
         self._entity_permissions = entity_permissions
         self._kind = kind_for(_KNOWLEDGE_SOURCE)
+        # Reach is the bulk delete's: a document is in reach when its collection is viewable.
+        self._reach = _ItemDeleteRule(entity_permissions, self._kind, root_path="source_collection")
 
     def collections_of_viewable(self, document_ids: Iterable[int]) -> dict[int, int]:
         """Return the collection id of each requested document in reach, by document id."""
-        viewable_collections = self._entity_permissions.accessible(self._kind).values("pk")
         return dict(
-            DocumentMetadata.objects.filter(
-                document_id__in=document_ids,
-                source_collection__in=viewable_collections,
+            self._reach.viewable(
+                DocumentMetadata.objects.filter(document_id__in=document_ids)
             ).values_list("document_id", "source_collection_id")
         )
 
@@ -336,7 +336,7 @@ class DocumentViewSet(
     - GET /source-collections/{collection_id}/documents/ - List collection documents
 
     A document follows its collection: reading needs View on it, removing one Edit,
-    downloading Export. Copying needs Export on every source collection and Edit on
+    downloading Export. Copying needs View on every source collection and Edit on
     the target.
     """
 
@@ -462,7 +462,7 @@ class DocumentViewSet(
                 Permission.UPDATE,
                 not_found=CollectionNotFoundException(collection_id),
             )
-            documents.assert_reachable(document_ids, Permission.EXPORT)
+            documents.assert_reachable(document_ids, Permission.READ)
             copied_documents, skipped_documents = (
                 DocumentManagementService.copy_documents_to_collection(
                     collection_id=collection_id,

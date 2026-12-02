@@ -14,7 +14,7 @@ from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION
 from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models.enums import Permission
-from rbac.scoping.entity_permission_mixins import _unowned_or_of_viewable_owner
+from rbac.scoping.entity_permission_mixins import _item_id_of, _unowned_or_of_viewable_owner
 from rbac.scoping.fields import OrgScopedPrimaryKeyRelatedField, _warn_missing_request
 
 
@@ -167,8 +167,7 @@ class _OwnerFollowingRelatedField(OrgScopedPrimaryKeyRelatedField):
         row = super().to_internal_value(data)
         if self._owner_action is None or row.pk in _referenced_now_by(self):
             return row
-        link = row._meta.get_field(self._owner_path.split("__")[0])
-        owner_id = getattr(row, link.attname)
+        owner_id = _item_id_of(row, self._owner_path)
         if owner_id is not None:
             EntityPermissionResolver.for_request(self.context["request"]).assert_can(
                 kind_for(self._owner_kind),

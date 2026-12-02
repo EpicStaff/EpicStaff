@@ -327,12 +327,14 @@ def test_import_replace_needs_edit_on_the_replaced_flow(support_client, support_
 # Each copy endpoint: its URL, by the kind of item it copies.
 COPY_URLS = {
     "flow": "/api/graphs/{id}/copy/",
+    "agent": "/api/agent-definitions/{id}/copy/",
+    "python_tool": "/api/python-code-tool/{id}/copy/",
     "knowledge_source": "/api/source-collections/{id}/copy/",
 }
 
 
 @pytest.mark.parametrize("kind_code", COPY_URLS)
-def test_copy_needs_export_on_the_source(support_client, items, kind_code):
+def test_copy_needs_view_on_the_source_and_never_export(support_client, items, kind_code):
     sources = items[kind_code]
     model = type(sources.A)
 
@@ -340,18 +342,28 @@ def test_copy_needs_export_on_the_source(support_client, items, kind_code):
         return support_client.post(COPY_URLS[kind_code].format(id=item_id), {}, format="json")
 
     before = model.objects.count()
-    view_only, hidden, missing = copy(sources.A.pk), copy(sources.C.pk), copy(MISSING_ID)
+    hidden, missing = copy(sources.C.pk), copy(MISSING_ID)
     assert model.objects.count() == before
-    exportable = copy(sources.B.pk)
+    # "A" has no own rule: View and Create by default, no Export.
+    view_only = copy(sources.A.pk)
 
-    assert view_only.status_code == 403, view_only.content
-    assert view_only.json()["denied_entities"] == [
-        {"entity_type": kind_code, "id": sources.A.pk, "name": f"{kind_code} A", "action": "export"}
-    ]
     assert hidden.status_code == 404, hidden.content
     assert without_digits(hidden) == without_digits(missing)
-    assert exportable.status_code == 201, exportable.content
+    assert view_only.status_code == 201, view_only.content
     assert model.objects.count() == before + 1
+
+
+def test_built_in_member_copies_a_flow_and_makes_one_from_a_version(member_only, acme):
+    flow = ITEM_FACTORIES["flow"](acme, "Order status")
+    version = GraphVersioningService().save_version(flow, "v1")
+    client = client_of(member_only, acme)
+
+    copied = client.post(f"/api/graphs/{flow.pk}/copy/", {}, format="json")
+    from_version = client.post(f"/api/graph-versions/{version.pk}/create-graph/")
+
+    assert copied.status_code == 201, copied.content
+    assert from_version.status_code == 201, from_version.content
+    assert Graph.objects.filter(org=acme).count() == 3
 
 
 def _flow_using_hidden_agent(items):

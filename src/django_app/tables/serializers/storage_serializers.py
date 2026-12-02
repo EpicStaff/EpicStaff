@@ -1,5 +1,6 @@
 import os
 
+from rbac.access.entity_permissions.resolver import _shown_reference
 from rbac.authorship import LastEditFieldsSerializerMixin
 from rest_framework import serializers
 from src.shared.epicstaff_storage.path_safety import sanitize_storage_path
@@ -377,9 +378,12 @@ class SessionOutputFileSerializer(serializers.Serializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        if instance.storage_file_id not in self.context["viewable_file_ids"]:
-            data["id"] = data["path"] = None
-        return data
+        viewable = instance.storage_file_id in self.context["viewable_file_ids"]
+        return {
+            **data,
+            **_shown_reference(data["id"], data["name"], viewable=viewable),
+            "path": data["path"] if viewable else None,
+        }
 
 
 class StorageRemoveFromGraphSerializer(serializers.Serializer):

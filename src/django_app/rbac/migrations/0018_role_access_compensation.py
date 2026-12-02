@@ -8,11 +8,10 @@ resource type, than before:
 - The realtime part of an agent, a tool configuration, and the documents, RAGs and
   configurations of a knowledge source need Edit on their type to create or delete
   (was Create or Delete).
-- Copying a flow, agent, tool or knowledge source needs Export on the source as well as
-  Create. Copying documents needs Edit on the target and Export on the documents.
-- Copying a file needs Export (was Edit). Copying, moving or renaming a file into
-  another folder needs Create in that folder. Importing files from storage into a
-  knowledge source needs Export on each file (was View on files).
+- Copying documents needs Edit on the target (was Create on knowledge sources).
+- Copying, moving or renaming a file into another folder needs Create in that folder.
+  Importing files from storage into a knowledge source needs Export on each file (was
+  View on files).
 - Realtime chats and conversation recordings follow their agent: reading them needs View
   on agents, deleting them Edit on voice and on agents (was Delete on voice).
 - A voice channel or a surface that answers as an agent follows that agent: reading it
@@ -94,14 +93,8 @@ _RULES = (
     _Rule({"agents": _CREATE | _DELETE}, {"agents": _UPDATE}),
     _Rule({"tools": _CREATE | _DELETE}, {"tools": _UPDATE}),
     _Rule({"knowledge_sources": _CREATE | _DELETE}, {"knowledge_sources": _UPDATE}),
-    # Copy needs Export on the source. Document copy, which needed Create on knowledge
-    # sources, now needs Edit (rule above) and Export (rule below) on them.
-    _Rule({"flows": _CREATE}, {"flows": _EXPORT}),
-    _Rule({"agents": _CREATE}, {"agents": _EXPORT}),
-    _Rule({"tools": _CREATE}, {"tools": _EXPORT}),
-    _Rule({"knowledge_sources": _CREATE}, {"knowledge_sources": _EXPORT}),
-    # File copy needs Export; copy, move and rename into a folder need Create in it.
-    _Rule({"files": _UPDATE}, {"files": _EXPORT | _CREATE}),
+    # Copy, move and rename into a folder need Create in it.
+    _Rule({"files": _UPDATE}, {"files": _CREATE}),
     # Import from storage needs Export on each file.
     _Rule({"knowledge_sources": _WRITE, "files": _READ}, {"files": _EXPORT}),
     # Realtime chats and recordings follow their agent; deleting one needs Edit on voice.

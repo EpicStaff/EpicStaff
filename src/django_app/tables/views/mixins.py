@@ -5,7 +5,6 @@ from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.resolver import PermissionResolver
 from rbac.authorship import resolve_author
 from rbac.models import ApiKey
-from rbac.models.enums import Permission
 from rest_framework import serializers, status
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound
@@ -55,9 +54,10 @@ class CopyActionMixin:
     Records the new copy as `copied`, the source's name as its previous name, like a
     storage or document copy.
 
-    For a viewset of `EntityPermissionQuerysetMixin`: copying needs Export on the source,
-    besides the action map's Create on the type. The copy is a new item, so the source's
-    own rules are not copied; the rules every new item gets are written with it.
+    Copying needs View on the source (its lookup: a source the caller cannot view is
+    answered like a missing one) and the action map's Create on the type; Export is
+    not asked, a copy stays inside the organization. The copy is a new item, so the
+    source's own rules are not copied; the rules every new item gets are written with it.
     """
 
     copy_service_class = None
@@ -66,7 +66,6 @@ class CopyActionMixin:
     @action(detail=True, methods=["post"], url_path="copy")
     def copy(self, request, pk: int):
         instance = self.get_object()
-        self.assert_entity_action([instance.pk], Permission.EXPORT)
         self.check_copy_allowed(request, instance)
         name = request.data.get("name") if isinstance(request.data, dict) else None
         # Org-scoped viewsets stamp the copy with the active org so the new row

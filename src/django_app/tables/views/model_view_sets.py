@@ -48,7 +48,6 @@ from rbac.models.enums import Permission, ResourceType
 from rbac.scoping.entity_permission_mixins import (
     EntityPermissionQuerysetMixin,
     _OptionalOwnerEntityPermissionMixin,
-    _unowned_or_of_viewable_owner,
 )
 from rbac.scoping.fields import resolve_active_org_id
 from rbac.scoping.mixins import (
@@ -439,16 +438,6 @@ class ContentHashPreconditionMixin:
         if incoming_hash is not None:
             serializer.instance._expected_hash = incoming_hash
         super().perform_update(serializer)
-
-
-def _combined_surface_shown_to(request, node) -> dict:
-    """The node's combined surface, without the surfaces of agents the caller cannot view."""
-    shown = node.surface_list.filter(
-        _unowned_or_of_viewable_owner(
-            EntityPermissionResolver.for_request(request), "agent", "owner_agent"
-        )
-    )
-    return NodeSurfaceService.build_combined_surface(node, _surfaces=shown)
 
 
 class _FlowContentViewSetMixin(EntityPermissionQuerysetMixin):
@@ -1213,7 +1202,7 @@ class GraphVersionViewSet(
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
     # A version is its flow's content: saving or removing one edits the flow. Creating a
-    # flow from a version copies its flow: Export on it and Create on flows.
+    # flow from a version copies its flow: View on it and Create on flows.
     rbac_action_map = {
         **DEFAULT_ACTION_MAP,
         "create": Permission.UPDATE,
@@ -1340,11 +1329,10 @@ class GraphVersionViewSet(
 
     @action(detail=True, methods=["post"], url_path="create-graph")
     def create_graph(self, request, *args, **kwargs):
+        # A flow made from a version is a copy of its flow: like copying the flow, it needs
+        # View on that flow (the lookup) and Create on the type (the action map). The new
+        # flow has no actions of its own yet: the Default Actions decide.
         version = self.get_object()
-        # A flow made from a version is a copy of its flow: it needs Export on that flow,
-        # as copying the flow does. The new flow has no actions of its own yet: the
-        # Default Actions decide.
-        self.assert_entity_action([version.graph_id], Permission.EXPORT)
         if self._snapshot_holds_trigger_nodes(version):
             trigger_node_access.assert_user_may_recreate(request.user, version.graph.org_id)
         result = GraphVersioningService().create_graph_from_version(version, user=request.user)
@@ -1500,7 +1488,10 @@ class TaskNodeViewSet(
         assert_org_permission(
             request.user, self.get_active_org_id(), ResourceType.SURFACES, Permission.READ
         )
-        return Response(_combined_surface_shown_to(request, node), status=status.HTTP_200_OK)
+        shown = NodeSurfaceService._combined_surface_shown_to(
+            node, EntityPermissionResolver.for_request(request)
+        )
+        return Response(shown, status=status.HTTP_200_OK)
 
 
 class AgentNodeViewSet(
@@ -1550,7 +1541,10 @@ class AgentNodeViewSet(
         assert_org_permission(
             request.user, self.get_active_org_id(), ResourceType.SURFACES, Permission.READ
         )
-        return Response(_combined_surface_shown_to(request, node), status=status.HTTP_200_OK)
+        shown = NodeSurfaceService._combined_surface_shown_to(
+            node, EntityPermissionResolver.for_request(request)
+        )
+        return Response(shown, status=status.HTTP_200_OK)
 
 
 class AgentNodeTaskViewSet(
