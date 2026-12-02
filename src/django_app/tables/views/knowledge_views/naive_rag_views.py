@@ -1,3 +1,4 @@
+from ai_models.models import EmbeddingConfig
 from django.db.models import Count
 from django.http import Http404
 from django_filters.rest_framework import DjangoFilterBackend
@@ -33,7 +34,6 @@ from tables.exceptions import (
     NoNaiveRagForCollectionException,
 )
 from tables.models import SourceCollection
-from tables.models.embedding_models import EmbeddingConfig
 from tables.models.knowledge_models import (
     NaiveRag,
     NaiveRagChunk,
@@ -494,6 +494,7 @@ class ProcessNaiveRagDocumentChunkingView(OrgScopedServiceViewSetMixin, APIView)
         serializer.is_valid(raise_exception=True)
 
         validated = serializer.validated_data
+        NaiveRagService.validate_additional_params(validated["additional_params"])
         chunking_config = ChunkingConfig(
             chunk_strategy=validated["chunk_strategy"],
             chunk_size=validated["chunk_size"],

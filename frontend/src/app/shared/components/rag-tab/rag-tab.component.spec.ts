@@ -102,22 +102,22 @@ describe('RagTabComponent validation', () => {
 });
 
 describe('RagTabComponent token limits', () => {
-    it('explains a GraphRAG with no LLM config and offers no retry', () => {
+    it.each([
+        ['graph_rag_llm_not_configured', 'This RAG has no LLM config. Select one in Update RAG.'],
+        ['graph_rag_embedder_not_configured', 'No embedder configured for this GraphRag.'],
+        ['graph_rag_llm_and_embedder_not_configured', 'No LLM config and embedder configured for this GraphRag.'],
+    ])('surfaces the user-facing message for %s and offers no retry', (code: string, message: string) => {
         const component = render(() =>
             throwError(
                 () =>
                     new HttpErrorResponse({
                         status: 409,
-                        error: {
-                            type: 'client_error',
-                            errors: [{ code: 'graph_rag_llm_not_configured', detail: '', attr: null, context: null }],
-                        },
+                        error: { type: 'client_error', errors: [{ code, detail: '', attr: null, context: null }] },
                     })
             )
         );
 
-        expect(component.tokenLimitsError()?.canRetry).toBe(false);
-        expect(component.tokenLimitsError()?.message).toBeTruthy();
+        expect(component.tokenLimitsError()).toEqual({ message, canRetry: false });
         expect(component.tokenLimitsLoading()).toBe(false);
     });
 });

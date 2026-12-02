@@ -371,4 +371,22 @@ def test_init_realtime_refuses_an_agent_without_a_usable_realtime_config(
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
     assert error_codes(response.json()) == ["realtime_agent_not_configured"]
     assert [item["attr"] for item in response.json()["errors"]] == ["agent_definition_id"]
+
+
+def test_init_realtime_refuses_an_llm_config_whose_settings_the_model_does_not_accept(
+    rt_agent_definition, auth_client, redis_client_mock, llm_config
+):
+    # The committed catalog caps gpt-4o's temperature at 2.
+    llm_config.parameters = {"temperature": 5}
+    llm_config.save()
+
+    response = auth_client.post(
+        reverse("init-realtime"), data={"agent_definition_id": rt_agent_definition.pk}, format="json"
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert error_codes(response.json()) == ["config_needs_review"]
+    message = response.json()["errors"][0]["detail"]
+    assert message.startswith(f"LLM config '{llm_config.custom_name}' has settings its model does not accept: temperature")
+    assert message.endswith("Edit the config in Settings → AI Models and try again.")
     redis_client_mock.publish.assert_not_called()

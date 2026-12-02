@@ -43,6 +43,6 @@ def test_server_error_answers_a_fixed_detail_and_logs_the_raw_error(client, kind
     assert response.status_code == 500
     assert response.json() == {
         "code": "internal_error",
-        "detail": "The request failed because of a server error.",
+        "detail": "The knowledge service failed to process the request.",
     }
     assert raw_text in "".join(logged)

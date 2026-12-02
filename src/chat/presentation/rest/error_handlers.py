@@ -1,16 +1,21 @@
 """Handlers for the chat service's own errors, registered with foundation's registry.
 
-Importing this module registers them. Litestar's refusals, request validation and the 500
-catch-all come from foundation, so every answer has the one shared error shape.
+Importing this module registers them. Litestar's refusals and request validation come
+from foundation, and `get_error_handlers` swaps foundation's 500 catch-all for chat's,
+which answers the same body but keeps database text out of the log, so every answer has
+the one shared error shape.
 """
 
+from collections.abc import Callable
+
+from common.logging import traceback_without_database_text
 from domain.errors import ChatError
-from foundation.schemas import ErrorDetailSchema
+from foundation.schemas import INTERNAL_ERROR_DETAIL, UNKNOWN_ERROR_CODE, ErrorDetailSchema
 from foundation.utils.litestar import error_handler
 from litestar import Request, Response, status_codes
 from loguru import logger
 
-__all__ = ["handle_chat_error", "handle_recursion_error"]
+__all__ = ["get_error_handlers", "handle_chat_error", "handle_recursion_error"]
 
 
 @error_handler.registry(ChatError)
@@ -20,16 +25,18 @@ def handle_chat_error(request: Request, error: ChatError) -> Response:
     The `field` an error names becomes `attr`; its other extras (a cap's `max`, a
     `retry_after`, a close reason, contract errors) become `context`.
     """
+    message = error.message
     if error.status_code >= 500:
         logger.error("{} {}: {}", request.method, request.url.path, error)
+        # A server error's own text is for the log: it can name an internal endpoint or status
+        # ("HTTP 500 from /api/auth/introspect/"). The caller gets the type's fixed message.
+        message = error.default_message
     context = dict(error.extra)
     attr = context.pop("field", None)
     return error_handler.create_response(
         status_code=error.status_code,
         errors=[
-            ErrorDetailSchema(
-                code=error.code, detail=error.message, attr=attr, context=context or None
-            )
+            ErrorDetailSchema(code=error.code, detail=message, attr=attr, context=context or None)
         ],
     )
 
@@ -43,3 +50,26 @@ def handle_recursion_error(request: Request, error: RecursionError) -> Response:
             ErrorDetailSchema(code="validation_error", detail="The body is nested too deeply.")
         ],
     )
+
+
+def handle_unexpected(request: Request, error: Exception) -> Response:
+    """Answer any error no other handler claims with foundation's fixed 500.
+
+    Replaces foundation's catch-all only to log differently: not `logger.exception`,
+    which prints a database error's message, and that quotes the failing row.
+    """
+    logger.error(
+        "Unhandled error on {} {}\n{}",
+        request.method,
+        request.url.path,
+        traceback_without_database_text(error),
+    )
+    return error_handler.create_response(
+        status_code=status_codes.HTTP_500_INTERNAL_SERVER_ERROR,
+        errors=[ErrorDetailSchema(code=UNKNOWN_ERROR_CODE, detail=INTERNAL_ERROR_DETAIL)],
+    )
+
+
+def get_error_handlers() -> dict[type[Exception], Callable[[Request, Exception], Response]]:
+    """Return foundation's registered handlers with chat's catch-all in place of its own."""
+    return {**error_handler.get_handlers(), Exception: handle_unexpected}

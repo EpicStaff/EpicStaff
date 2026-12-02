@@ -216,7 +216,7 @@ def test_the_upload_api_reports_manifest_problems_in_the_error_envelope(plugins_
     assert response.status_code == 400
     body = response.json()
     assert body["errors"][0]["code"] == "invalid_plugin"
-    assert body["status_code"] == 400
+    assert body["type"] == "client_error"
     assert {"attr": "manifest.id", "detail": "'admin' is reserved"} in attr_details(body)
     assert {error["attr"] for error in attr_details(body)} >= {"manifest.id", "manifest.user_permissions"}
 

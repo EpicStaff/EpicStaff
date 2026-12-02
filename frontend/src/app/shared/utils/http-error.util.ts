@@ -10,7 +10,8 @@ export function toApiErrors(body: unknown): ApiErrorDetail[] {
 }
 
 /**
- * Extracts a human-readable message from an HttpErrorResponse
+ * Extracts a human-readable message from an HttpErrorResponse: the server's own message, else `fallback`. Without a
+ * fallback, the error's own (technical) message, e.g. "Http failure response for …: 0 Unknown Error".
  */
 export function extractHttpErrorMessage(err: HttpErrorResponse, fallback?: string): string {
     const serverMessage = readServerMessage(err?.error);
@@ -21,7 +22,7 @@ export function extractHttpErrorMessage(err: HttpErrorResponse, fallback?: strin
         if (!HTML_DOCUMENT.test(err.error)) return simplifyKnownMessage(err.error);
         return fallback ?? (err.status >= 500 ? `Server error (${err.status})` : `Request failed (${err.status})`);
     }
-    return err?.message || (fallback ?? 'Unknown error');
+    return fallback ?? (err?.message || 'Unknown error');
 }
 
 /**

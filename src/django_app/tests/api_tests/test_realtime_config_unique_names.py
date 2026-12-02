@@ -10,6 +10,7 @@ from tables.models.realtime_models import (
     OpenAIRealtimeConfig,
 )
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tests.error_envelope import error_text
 
 pytestmark = pytest.mark.django_db
 
@@ -63,7 +64,7 @@ def test_duplicate_name_on_create_is_400_on_custom_name(acme_client, acme, model
     response = acme_client.post(_list_url(route), {"custom_name": "dup"}, format="json")
 
     assert response.status_code == 400
-    assert response.data["message"] == f"custom_name: {message}"
+    assert error_text(response.data) == f"custom_name: {message}"
     assert model.objects.filter(org=acme, custom_name="dup").count() == 1
 
 
@@ -86,7 +87,7 @@ def test_renaming_to_an_existing_name_is_400(acme_client, acme, model, route, me
     )
 
     assert response.status_code == 400
-    assert response.data["message"] == f"custom_name: {message}"
+    assert error_text(response.data) == f"custom_name: {message}"
     config.refresh_from_db()
     assert config.custom_name == "mine"
 
@@ -148,7 +149,7 @@ def test_put_keeping_a_duplicated_name_is_400(acme_client, acme, model, route, m
     )
 
     assert response.status_code == 400
-    assert response.data["message"] == f"custom_name: {message}"
+    assert error_text(response.data) == f"custom_name: {message}"
 
 
 @pytest.mark.parametrize("model, route, message", PROVIDERS)

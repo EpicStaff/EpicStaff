@@ -302,7 +302,7 @@ a boolean. Standard DRF field validation errors.
   "errors": [
     {
       "code": "permission_denied",
-      "detail": "You do not have permission to bulk_delete llm_configs.",
+      "detail": "You do not have permission to delete llm_configs.",
       "attr": null,
       "context": null
     }

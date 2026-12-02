@@ -138,7 +138,10 @@ def foundation_handle_server_error(request: Request, error: Exception) -> Respon
     can carry internals such as driver errors, paths or upstream responses.
     """
     logger.opt(exception=error).error(
-        "Unhandled error on {method} {path}", method=request.method, path=request.url.path
+        "Unhandled {error_type} on {method} {path}",
+        error_type=type(error).__name__,
+        method=request.method,
+        path=request.url.path,
     )
     return create_response(
         status_code=status_codes.HTTP_500_INTERNAL_SERVER_ERROR,

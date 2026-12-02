@@ -34,7 +34,7 @@ def _create(client, **fields):
 def _assert_invalid(response, field_name, code="invalid"):
     body = response.json()
     assert response.status_code == 400, body
-    assert body["status_code"] == 400
+    assert body["type"] == "client_error"
     assert body["errors"][0]["code"] == code
     assert field_name in body["errors"][0]["detail"]
 

@@ -178,6 +178,10 @@ def client_error_as_api_exception(exc: ClientError) -> APIException:
     service unavailable, which tells the caller the request is worth retrying. What is
     left - a timeout, an upstream 5xx, a response with no status at all - is this
     gateway's dependency failing, and is reported as a bad gateway.
+
+    Only a 4xx hands on the upstream's words: they describe what was wrong with the
+    caller's request. A bad gateway's body describes the upstream service itself, so
+    the caller gets a fixed message and the body goes to the server log.
     """
     upstream = _upstream_envelope(exc)
     if upstream is not None:

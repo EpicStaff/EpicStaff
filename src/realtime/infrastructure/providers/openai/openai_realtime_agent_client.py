@@ -9,6 +9,7 @@ from application.tool_manager_service import ToolManagerService
 from domain.error_messages import TOOL_CALL_FAILED
 from domain.models.realtime_tool import RealtimeTool
 from loguru import logger
+from src.shared.untrusted_content import wrap_untrusted_tool_result
 from utils.openai_endpoints import derive_realtime_ws_url
 
 from infrastructure.providers.base_realtime_agent_client import BaseRealtimeAgentClient
@@ -242,7 +243,7 @@ class OpenaiRealtimeAgentClient(BaseRealtimeAgentClient):
             )
             output = TOOL_CALL_FAILED
 
-        await self.send_function_result(call_id, output)
+        await self.send_function_result(call_id, wrap_untrusted_tool_result(output))
 
         if self.is_twilio:
             # Appending a function_call_output item does NOT by itself make the
