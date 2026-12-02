@@ -244,6 +244,7 @@ export const SEMANTIC_PROJECTIONS = {
             query: storedText(node.data?.query ?? ''),
             search_method: node.data?.search_method,
             search_configs: normalizeSearchConfigs(node.data?.search_configs),
+            continue_on_search_error: node.data?.continue_on_search_error ?? false,
         }),
         ignored: {},
     },

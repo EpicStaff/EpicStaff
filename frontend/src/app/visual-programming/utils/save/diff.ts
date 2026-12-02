@@ -280,6 +280,7 @@ function toKnowledgeRetrieverComparable(node: KnowledgeRetrieverNodeModel): unkn
         query: data?.query ?? '',
         search_method: data?.search_method ?? null,
         search_configs: data?.search_configs ?? null,
+        continue_on_search_error: data?.continue_on_search_error ?? false,
         metadata: toNodeMetadata(node),
     };
 }

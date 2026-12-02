@@ -221,6 +221,7 @@ class ConverterService(metaclass=SingletonMeta):
             embedder_parameters=rag_credentials.embedder_parameters,
             llm_connection=rag_credentials.llm_connection,
             llm_parameters=rag_credentials.llm_parameters,
+            continue_on_search_error=knowledge_node.continue_on_search_error,
         )
 
     @staticmethod

@@ -330,6 +330,7 @@ export const liveKnowledge: GetKnowledgeRetrieverNodeRequest = {
     search_method: null,
     rag_type: 'naive',
     rag_id: 8,
+    continue_on_search_error: true,
     content_hash: null,
 };
 export const liveKeyValue: GetKeyValueNodeRequest = {
