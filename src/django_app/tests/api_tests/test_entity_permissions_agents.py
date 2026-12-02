@@ -5,7 +5,8 @@ rule, so it is view-only; an own rule gives the role View, Edit and Delete on th
 "Refund agent"; an own rule with no actions hides the agent "Payroll agent". A surface
 owned by an agent follows that agent: reading needs View on it, any write Edit, and a
 surface of a hidden agent answers exactly like a missing one. A shared surface keeps the
-resource-type check on surfaces.
+resource-type check on surfaces. The same holds for a surface in the recycle bin, and for
+the chats, recordings and voice channels of an agent's realtime part.
 """
 
 import re
@@ -20,7 +21,13 @@ from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
 from tables.models import Graph
 from tables.models.graph_models import TaskNode
-from tables.models.realtime_models import RealtimeAgentDefinition
+from tables.models.realtime_models import (
+    ConversationRecording,
+    RealtimeAgentChat,
+    RealtimeAgentDefinition,
+)
+from tables.models.webhook_models import RealtimeChannel
+from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tables.views import views as realtime_views
 from tests.entity_permission_fixtures import client_of, give_rule, make_role
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
@@ -70,6 +77,7 @@ def support_role(acme, agents):
         **{
             ResourceType.AGENTS.value: int(READ),
             ResourceType.SURFACES.value: EVERY_SURFACE_ACTION,
+            ResourceType.VOICE.value: EVERY_SURFACE_ACTION,
             ResourceType.FLOWS.value: int(READ),
         },
     )
@@ -422,3 +430,126 @@ def test_surface_usage_shows_names_of_hidden_agents_and_flows(
         "hidden_agent_count": 0,
         "hidden_flow_count": 0,
     }
+
+
+# ---- a binned surface follows its agent like a live one ----
+
+
+@pytest.fixture
+def binned_surfaces(surfaces):
+    for surface in vars(surfaces).values():
+        move_to_recycle_bin(surface, None)
+    return surfaces
+
+
+@pytest.mark.django_db
+def test_surface_bin_lists_and_restores_only_by_the_owner_agent(
+    support_client, agents, binned_surfaces
+):
+    listed = support_client.get(f"{SURFACES_URL}recycle-bin/")
+    view_only = support_client.post(f"{SURFACES_URL}{binned_surfaces.of_order_desk.id}/restore/")
+    bulk = support_client.post(
+        f"{SURFACES_URL}recycle-bin/restore/",
+        {"ids": [binned_surfaces.of_refund_agent.id, binned_surfaces.of_order_desk.id]},
+        format="json",
+    )
+    with_edit = support_client.post(f"{SURFACES_URL}{binned_surfaces.of_refund_agent.id}/restore/")
+
+    assert listed.status_code == 200, listed.content
+    assert {entry["name"] for entry in listed.json()["results"]} == {
+        "Shared",
+        "Order desk notes",
+        "Refund notes",
+    }
+    assert view_only.status_code == 403, view_only.content
+    assert view_only.json()["denied_entities"] == denied(agents.order_desk, "update")
+    assert bulk.status_code == 403, bulk.content
+    assert bulk.json()["denied_entities"] == denied(agents.order_desk, "update")
+    assert with_edit.status_code == 200, with_edit.content
+    assert set(Surface.objects.values_list("name", flat=True)) == {"Refund notes"}
+
+
+# ---- chats, recordings and voice channels follow the agent of their realtime part ----
+
+
+@pytest.fixture
+def voice_rows(acme, realtime_parts):
+    """A chat with a recording and a voice channel for each agent, and a channel of no agent."""
+    rows = {}
+    for name, part in vars(realtime_parts).items():
+        chat = RealtimeAgentChat.objects.create(rt_agent_definition=part, connection_key=name)
+        rows[name] = SimpleNamespace(
+            chat=chat,
+            recording=ConversationRecording.objects.create(
+                rt_agent_chat=chat,
+                file=f"recordings/{name}.wav",
+                recording_type=ConversationRecording.RecordingType.INBOUND,
+            ),
+            channel=RealtimeChannel.objects.create(
+                org=acme, name=f"Line {name}", realtime_agent_definition=part
+            ),
+        )
+    RealtimeChannel.objects.create(org=acme, name="Line of no agent")
+    return SimpleNamespace(**rows)
+
+
+VOICE_ROUTES = {
+    "chat": "/api/realtime-agent-chats/",
+    "recording": "/api/conversation-recordings/",
+    "channel": "/api/realtime-channels/",
+}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("row", list(VOICE_ROUTES))
+def test_voice_row_delete_needs_edit_on_the_agent(support_client, agents, voice_rows, row):
+    def delete(owner):
+        return support_client.delete(f"{VOICE_ROUTES[row]}{getattr(owner, row).id}/")
+
+    view_only = delete(voice_rows.order_desk)
+    with_edit = delete(voice_rows.refund_agent)
+
+    assert view_only.status_code == 403, view_only.content
+    assert view_only.json()["denied_entities"] == denied(agents.order_desk, "update")
+    assert with_edit.status_code == 204, with_edit.content
+    model = type(getattr(voice_rows.order_desk, row))
+    assert model.objects.filter(pk=getattr(voice_rows.order_desk, row).pk).exists()
+    assert not model.objects.filter(pk=getattr(voice_rows.refund_agent, row).pk).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("row", list(VOICE_ROUTES))
+def test_voice_list_omits_the_rows_of_a_hidden_agent(support_client, voice_rows, row):
+    response = support_client.get(VOICE_ROUTES[row], {"limit": 100})
+
+    assert response.status_code == 200, response.content
+    listed = {item["id"] for item in rows_of(response)}
+    assert getattr(voice_rows.order_desk, row).id in listed
+    assert getattr(voice_rows.payroll_agent, row).id not in listed
+
+
+@pytest.mark.django_db
+def test_channel_of_no_agent_keeps_the_type_check_and_pointing_one_at_an_agent_needs_edit(
+    support_client, agents, realtime_parts, voice_rows
+):
+    unowned = RealtimeChannel.objects.get(name="Line of no agent")
+
+    def point_at(part):
+        return support_client.patch(
+            f"{VOICE_ROUTES['channel']}{unowned.id}/",
+            {"realtime_agent_definition": part.pk},
+            format="json",
+        )
+
+    renamed = support_client.patch(
+        f"{VOICE_ROUTES['channel']}{unowned.id}/", {"name": "Main line"}, format="json"
+    )
+    view_only = point_at(realtime_parts.order_desk)
+    with_edit = point_at(realtime_parts.refund_agent)
+
+    assert renamed.status_code == 200, renamed.content
+    assert view_only.status_code == 403, view_only.content
+    assert view_only.json()["denied_entities"] == denied(agents.order_desk, "update")
+    assert with_edit.status_code == 200, with_edit.content
+    unowned.refresh_from_db()
+    assert unowned.realtime_agent_definition_id == realtime_parts.refund_agent.pk

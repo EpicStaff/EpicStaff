@@ -101,12 +101,12 @@ def make_files_reader_client(default_org, django_user_model):
 
 
 @pytest.mark.parametrize(
-    ("other_permissions", "expect_graphs"),
+    ("other_permissions", "shows_the_id"),
     [({ResourceType.FLOWS: Permission.READ}, True), ({}, False)],
     ids=["with-flows-read", "without-flows-read"],
 )
-def test_info_lists_the_flows_using_the_file_only_for_a_caller_who_can_read_flows(
-    auth_client, make_files_reader_client, put, default_org, other_permissions, expect_graphs
+def test_info_names_the_flows_using_the_file_with_the_id_only_of_a_viewable_one(
+    auth_client, make_files_reader_client, put, default_org, other_permissions, shows_the_id
 ):
     put("f.txt", b"hello")
     graph = Graph.objects.create(name="secret-flow", org=default_org)
@@ -118,7 +118,9 @@ def test_info_lists_the_flows_using_the_file_only_for_a_caller_who_can_read_flow
     resp = make_files_reader_client(other_permissions).get("/api/storage/info/", {"path": "f.txt"})
 
     assert resp.status_code == status.HTTP_200_OK
-    assert resp.data["graphs"] == ([{"id": graph.id, "name": "secret-flow"}] if expect_graphs else [])
+    assert resp.data["graphs"] == [
+        {"id": graph.id if shows_the_id else None, "name": "secret-flow"}
+    ]
 
 
 @pytest.mark.parametrize(

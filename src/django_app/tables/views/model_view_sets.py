@@ -20,7 +20,6 @@ from drf_spectacular.utils import (
     OpenApiParameter,
     OpenApiResponse,
     extend_schema,
-    extend_schema_field,
     extend_schema_view,
     inline_serializer,
 )
@@ -44,7 +43,10 @@ from rbac.authorship import (
     resolve_author,
 )
 from rbac.models.enums import Permission, ResourceType
-from rbac.scoping.entity_permission_mixins import EntityPermissionQuerysetMixin
+from rbac.scoping.entity_permission_mixins import (
+    EntityPermissionQuerysetMixin,
+    _OptionalOwnerEntityPermissionMixin,
+)
 from rbac.scoping.fields import resolve_active_org_id
 from rbac.scoping.mixins import (
     BuiltInWriteProtectedMixin,
@@ -87,8 +89,8 @@ from tables.filters import (
     McpToolFilter,
     PythonCodeToolFilter,
     WebhookTriggerFilter,
-    _flow_id_filter,
     _FlowContentFilterBackend,
+    _item_id_filter,
 )
 from tables.graph_collab.notifications import GraphEditNotifier
 from tables.graph_versioning.serializers import (
@@ -588,14 +590,7 @@ class PythonCodeToolViewSet(
 
 
 class _PythonCodeToolConfigFilter(filters.FilterSet):
-    """Filters configurations by the id of their tool, read as a plain number.
-
-    A choice of tools would answer a tool that does not exist with a 400 and any other
-    with a list: then a tool the caller cannot view, or one of another organization,
-    would tell that it exists. As a number every id answers the same way.
-    """
-
-    tool = extend_schema_field(OpenApiTypes.INT)(filters.NumberFilter(field_name="tool_id"))
+    tool = _item_id_filter("tool_id")
 
     class Meta:
         model = PythonCodeToolConfig
@@ -1032,7 +1027,7 @@ class GraphLightViewSet(
 
 
 class _GraphVersionFilter(FilterSet):
-    graph_id = _flow_id_filter()
+    graph_id = _item_id_filter("graph_id")
 
 
 @extend_schema_view(
@@ -1521,9 +1516,7 @@ class AgentNodeTaskViewSet(
     filter_backends = [DjangoFilterBackend]
 
     class AgentNodeTaskFilter(FilterSet):
-        # Plain number, not ModelChoiceFilter: that validates against every org's
-        # agent nodes, so a foreign id (200, empty) would be distinguishable from a missing one (400).
-        agent_node = NumberFilter(field_name="agent_node_id")
+        agent_node = _item_id_filter("agent_node_id")
 
     filterset_class = AgentNodeTaskFilter
 
@@ -1705,21 +1698,34 @@ class RealtimeAgentDefinitionViewSet(
     serializer_class = RealtimeAgentDefinitionSerializer
 
 
-class RealtimeAgentChatViewSet(OrgScopedChildViewSetMixin, ReadOnlyModelViewSet):
+class _RealtimeAgentChatFilter(FilterSet):
+    rt_agent_definition = _item_id_filter("rt_agent_definition_id")
+
+
+class RealtimeAgentChatViewSet(
+    EntityPermissionQuerysetMixin, OrgScopedChildViewSetMixin, ReadOnlyModelViewSet
+):
     """
     ViewSet for reading and deleting RealtimeAgentChat instances.
 
     Scoped through the chat's realtime agent definition to its agent
     definition's org. Chats whose rt_agent_definition is NULL (orphaned) are
     not visible — acceptable for chat history.
+
+    A chat follows its agent: reading it needs View on the agent, deleting it Edit, and
+    a chat of an agent the caller cannot view is not found.
     """
 
     rbac_resource_type = ResourceType.VOICE
+    # Not about flows only: any write to a row that belongs to an item needs Edit on it.
+    rbac_action_map = FLOW_CONTENT_ACTION_MAP
+    entity_permission_kind = "agent"
+    entity_permission_root_path = "rt_agent_definition__agent_definition"
     org_filter_path = "rt_agent_definition__agent_definition__org_id"
     queryset = RealtimeAgentChat.objects.all()
     serializer_class = RealtimeAgentChatSerializer
     filter_backends = [DjangoFilterBackend]
-    filterset_fields = ["rt_agent_definition"]
+    filterset_class = _RealtimeAgentChatFilter
     permission_classes = [IsAuthenticated, HasOrgPermission]
 
     def destroy(self, request, *args, **kwargs):
@@ -1843,12 +1849,46 @@ class GeminiRealtimeConfigViewSet(
     serializer_class = GeminiRealtimeConfigSerializer
 
 
-class RealtimeChannelViewSet(OrgScopedViewSetMixin, RecycleBinActionsMixin, viewsets.ModelViewSet):
+class _RealtimeChannelFilter(FilterSet):
+    realtime_agent_definition = _item_id_filter("realtime_agent_definition_id")
+
+    class Meta:
+        model = RealtimeChannel
+        # realtime_agent is read-only for writes (serializer), but stays filterable so a
+        # stranded legacy row can still be located, and so an existing `?realtime_agent=`
+        # caller keeps getting a filtered result instead of the whole org's channels.
+        fields = [
+            "realtime_agent",
+            "realtime_agent_definition",
+            "channel_type",
+            "is_enabled",
+            "token",
+        ]
+
+
+class RealtimeChannelViewSet(
+    _OptionalOwnerEntityPermissionMixin,
+    OrgScopedViewSetMixin,
+    RecycleBinActionsMixin,
+    viewsets.ModelViewSet,
+):
+    """Voice channels of the active organization.
+
+    A channel that answers as an agent (`realtime_agent_definition`) follows that agent
+    (`_OptionalOwnerEntityPermissionMixin`): reading it needs View on the agent, any write
+    and a restore from the bin Edit, and a channel of an agent the caller cannot view is
+    not found. Pointing a channel at an agent, or at another one, needs Edit on it, and
+    the field answers an agent the caller cannot view like a missing one. A channel that
+    answers as no agent is decided by the resource-type check alone.
+    """
+
     permission_classes = [IsAuthenticated, HasOrgPermission]
 
     rbac_resource_type = ResourceType.VOICE
     rbac_action_map = {**DEFAULT_ACTION_MAP, **RECYCLE_BIN_ACTION_MAP}
     recycle_bin_resource_key = RecycleBinSource.REALTIME_CHANNEL
+    owner_kind = "agent"
+    owner_path = "realtime_agent_definition__agent_definition"
 
     queryset = RealtimeChannel.objects.select_related(
         "twilio__webhook_trigger__ngrok",
@@ -1860,17 +1900,31 @@ class RealtimeChannelViewSet(OrgScopedViewSetMixin, RecycleBinActionsMixin, view
     )
     serializer_class = RealtimeChannelSerializer
     filter_backends = [DjangoFilterBackend]
-    filterset_fields = [
-        # realtime_agent is read-only for writes (serializer), but stays
-        # filterable so a stranded legacy row can still be located, and so an
-        # existing `?realtime_agent=` caller keeps getting a filtered result
-        # instead of the whole org's channels.
-        "realtime_agent",
-        "realtime_agent_definition",
-        "channel_type",
-        "is_enabled",
-        "token",
-    ]
+    filterset_class = _RealtimeChannelFilter
+
+    def get_serializer(self, *args, **kwargs):
+        serializer = super().get_serializer(*args, **kwargs)
+        field = getattr(serializer, "child", serializer).fields.get("realtime_agent_definition")
+        # The schema is built without a request, so there is no caller to narrow for.
+        if field is not None and not getattr(self, "swagger_fake_view", False):
+            viewable = self._owner_resolver().accessible(kind_for(self.owner_kind))
+            field.queryset = field.queryset.filter(agent_definition__in=viewable.values("pk"))
+        return serializer
+
+    def perform_create(self, serializer):
+        self._assert_may_point_at_agent(serializer)
+        super().perform_create(serializer)
+
+    def perform_update(self, serializer):
+        self._assert_may_point_at_agent(serializer)
+        super().perform_update(serializer)
+
+    def _assert_may_point_at_agent(self, serializer) -> None:
+        """Require Edit on an agent the channel is newly pointed at; an unchanged one needs nothing."""
+        realtime_part = serializer.validated_data.get("realtime_agent_definition")
+        current_id = getattr(serializer.instance, "realtime_agent_definition_id", None)
+        if realtime_part is not None and realtime_part.pk != current_id:
+            self._assert_on_owners([realtime_part.agent_definition_id], Permission.UPDATE)
 
     @extend_schema(**REALTIME_CHANNEL_LOOKUP_BY_TOKEN_GET)
     @action(
@@ -1996,7 +2050,16 @@ class TwilioChannelViewSet(
         return Response({"results": numbers})
 
 
+class _ConversationRecordingFilter(FilterSet):
+    rt_agent_chat = _item_id_filter("rt_agent_chat_id")
+
+    class Meta:
+        model = ConversationRecording
+        fields = ["rt_agent_chat", "recording_type"]
+
+
 class ConversationRecordingViewSet(
+    EntityPermissionQuerysetMixin,
     OrgScopedChildViewSetMixin,
     mixins.CreateModelMixin,
     mixins.ListModelMixin,
@@ -2016,14 +2079,22 @@ class ConversationRecordingViewSet(
     `connection_key`, so the SYSTEM key itself is the authorization check — same
     trust model as `RealtimeAgentChatViewSet.end`. The serializer resolves the
     chat and checks the file.
+
+    For every other action a recording follows the agent of its chat: reading it needs
+    View on the agent, deleting it Edit, and a recording of an agent the caller cannot
+    view is not found.
     """
 
     queryset = ConversationRecording.objects.all()
     serializer_class = ConversationRecordingSerializer
     parser_classes = [MultiPartParser, FormParser]
     filter_backends = [DjangoFilterBackend]
-    filterset_fields = ["rt_agent_chat", "recording_type"]
+    filterset_class = _ConversationRecordingFilter
     rbac_resource_type = ResourceType.VOICE
+    # Not about flows only: any write to a row that belongs to an item needs Edit on it.
+    rbac_action_map = FLOW_CONTENT_ACTION_MAP
+    entity_permission_kind = "agent"
+    entity_permission_root_path = "rt_agent_chat__rt_agent_definition__agent_definition"
     org_filter_path = "rt_agent_chat__rt_agent_definition__agent_definition__org_id"
 
     permission_classes = [IsAuthenticated, HasOrgPermission]

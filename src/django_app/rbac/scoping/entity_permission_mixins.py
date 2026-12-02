@@ -3,7 +3,7 @@
 from collections.abc import Iterable, Sequence
 
 from django.core.exceptions import ImproperlyConfigured
-from django.db.models import Model
+from django.db.models import Model, Q
 from rest_framework.exceptions import NotFound
 from rest_framework.relations import PrimaryKeyRelatedField
 
@@ -191,3 +191,71 @@ class EntityPermissionQuerysetMixin:
             # (`_narrow_parent_field`), so this is a rule changed since validation.
             raise NotFound()
         self.check_object_permissions(self.request, item)
+
+
+# NOTE: private until its public name is approved; the surface and voice channel
+# viewsets use it.
+class _OptionalOwnerEntityPermissionMixin:
+    """Serves rows of their own resource type that may belong to an item: such a row follows
+    its item, one without an item is decided by the resource-type check alone.
+
+    Reading a row of an item needs View on that item, any write Edit; a row of an item the
+    caller cannot view answers like a missing one, in the recycle bin too, whether the item
+    is binned or not. Restoring a row writes it back, so it needs Edit on its item.
+
+    Place it before the org scoping mixin and `RecycleBinActionsMixin`. Not a view of
+    `EntityPermissionQuerysetMixin`: those always have an item, these rows may have none.
+
+    Attributes:
+        owner_kind: Code of the kind of the item (`EntityPermissionKind.code`).
+        owner_path: ORM path from a served row to its item, e.g. "owner_agent".
+    """
+
+    owner_kind: str
+    owner_path: str
+
+    def get_queryset(self):
+        return super().get_queryset().filter(self._unowned_or_of_viewable_owner())
+
+    def check_object_permissions(self, request, obj):
+        super().check_object_permissions(request, obj)
+        owner_id = self._owner_id_of(obj)
+        if owner_id is not None:
+            reads = self.rbac_action_map.get(self.action) == Permission.READ
+            self._assert_on_owners([owner_id], Permission.READ if reads else Permission.UPDATE)
+
+    def _binned(self):
+        return super()._binned().filter(self._unowned_or_of_viewable_owner(include_binned=True))
+
+    def _assert_may_restore(self, roots) -> None:
+        super()._assert_may_restore(roots)
+        owner_ids = {self._owner_id_of(row) for row in roots} - {None}
+        if owner_ids:
+            self._assert_on_owners(owner_ids, Permission.UPDATE)
+
+    def _owner_resolver(self) -> EntityPermissionResolver:
+        return EntityPermissionResolver.for_request(self.request)
+
+    def _unowned_or_of_viewable_owner(self, *, include_binned: bool = False) -> Q:
+        viewable = self._owner_resolver().accessible(
+            kind_for(self.owner_kind), include_binned=include_binned
+        )
+        link = self.owner_path.split("__")[0]
+        return Q(**{f"{link}__isnull": True}) | Q(
+            **{f"{self.owner_path}__in": viewable.values("pk")}
+        )
+
+    def _owner_id_of(self, row: Model) -> int | None:
+        *steps, last = self.owner_path.split("__")
+        holder = row
+        for step in steps:
+            holder = getattr(holder, step)
+            if holder is None:
+                return None
+        return getattr(holder, holder._meta.get_field(last).attname)
+
+    def _assert_on_owners(self, owner_ids: Iterable[int], action: Permission) -> None:
+        """Require `action` on every one of the items, all or nothing; a hidden one is a 404."""
+        self._owner_resolver().assert_can(
+            kind_for(self.owner_kind), owner_ids, action, not_found=NotFound()
+        )

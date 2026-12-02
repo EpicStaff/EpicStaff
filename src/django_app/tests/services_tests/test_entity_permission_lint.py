@@ -9,8 +9,10 @@ the code of `src/django_app` (tests and migrations left out) is either allow-lis
 here with its reason, or an open finding. An entry names the file, the function and the
 call, never a line, so unrelated edits do not break it.
 
-Calls that pass the resource type or the action in a variable are not judged: they
-cannot be read without running them.
+Not seen: a call that passes the resource type or the action in a variable (it cannot
+be read without running it), and one that names the enums through an alias or a module
+(`from rbac.models.enums import ResourceType as Types`, `enums.ResourceType.FLOWS`):
+only the bare names `ResourceType` and `Permission` are read.
 """
 
 import ast
@@ -48,8 +50,8 @@ ALLOWED = {
         "type gate first, then the conversation is looked up among viewable flows",
     ("tables/views/model_view_sets.py", "GraphViewSet.import_entity",
      "assert_org_permission", "FLOWS", "UPDATE"):
-        "type gate of a replacing import; Run on each replaced flow is asked when it is "
-        "written over (`GraphStrategy`)",
+        "type gate of a replacing import; Edit on each replaced flow, and Run when its entry "
+        "holds trigger nodes, are asked when it is written over (`GraphStrategy`)",
     ("tables/views/views.py", "InitRealtimeAPIView.post",
      "assert_org_permission", "AGENTS", "READ"):
         "type gate first, then View on the agent (`assert_can`)",
@@ -68,20 +70,19 @@ ALLOWED = {
         "no per-item rules and holds Use by default",
 }  # fmt: skip
 
-# Type-level checks that decide about one item. Reported, waiting for a fix; listed so
-# that the test still fails on any new one and on one that is fixed but not removed here.
+# Type-level checks that decide about one item, on endpoints Part 3 removes. Listed so
+# that the test still fails on any new one and on one that is gone but not removed here.
+_REMOVED_IN_PART_3 = "removed in Part 3: {}"
 OPEN_FINDINGS = {
     ("tables/views/storage_views.py", "StorageAPIView.add_to_graph",
-     "assert_org_permission", "FLOWS", "UPDATE"):
-        "attaches files to any flow of the organization, hidden or view-only (Part 3)",
+     "assert_org_permission", "FLOWS", "UPDATE"): _REMOVED_IN_PART_3.format(
+        "attaches files to any flow of the organization, hidden or view-only"),
     ("tables/views/storage_views.py", "StorageAPIView.remove_from_graph",
-     "assert_org_permission", "FLOWS", "UPDATE"):
-        "detaches files from any flow of the organization, hidden or view-only (Part 3)",
+     "assert_org_permission", "FLOWS", "UPDATE"): _REMOVED_IN_PART_3.format(
+        "detaches files from any flow of the organization, hidden or view-only"),
     ("tables/views/storage_views.py", "StorageAPIView.graph_files",
-     "assert_org_permission", "FLOWS", "READ"):
-        "lists the files of a hidden flow; answers it unlike a missing one (Part 3)",
-    ("tables/views/storage_views.py", "StorageAPIView.info", "can", "FLOWS", "READ"):
-        "a file's `graphs` carry the id of every flow it is attached to, hidden ones too",
+     "assert_org_permission", "FLOWS", "READ"): _REMOVED_IN_PART_3.format(
+        "lists the files of a hidden flow; answers it unlike a missing one"),
 }  # fmt: skip
 
 

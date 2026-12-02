@@ -129,6 +129,12 @@ class RecycleBinActionsMixin:
         resolver = EntityPermissionResolver.for_request(self.request)
         return resolver.accessible(kind, queryset=binned, include_binned=True)
 
+    def _assert_may_restore(self, roots) -> None:
+        """Refuse restoring `roots`, bin entries of `_binned()`, beyond the bin's own checks.
+
+        Nothing more by default. A viewset whose items follow another item overrides it.
+        """
+
     def _get_binned_or_404(self, pk):
         # DRF's get_object_or_404 turns a non-numeric pk into a 404, not a 500.
         return get_object_or_404(self._binned(), pk=pk)
@@ -167,6 +173,7 @@ class RecycleBinActionsMixin:
     @action(detail=True, methods=["post"], url_path="restore")
     def restore(self, request, pk=None):
         root = self._get_binned_or_404(pk)
+        self._assert_may_restore([root])
         trigger_node_access.assert_user_may_restore(request.user, self.get_active_org_id(), root)
         secret_code_access.assert_user_may_restore(request.user, self.get_active_org_id(), root)
         result = RestoreService.restore(root)
@@ -196,8 +203,10 @@ class RecycleBinActionsMixin:
     def bulk_restore(self, request):
         """Restore the selected items, or the whole bin with `all: true`. Failures are reported per item."""
         ids = self._bulk_ids(request)
+        binned = self._binned()
+        self._assert_may_restore(binned if ids is None else binned.filter(pk__in=ids))
         result = RecycleBinBulkService.restore_many(
-            self._bin_resource(), self.get_active_org_id(), ids, request.user, binned=self._binned()
+            self._bin_resource(), self.get_active_org_id(), ids, request.user, binned=binned
         )
         resource = self._bin_resource()
         return Response(

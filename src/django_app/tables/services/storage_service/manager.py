@@ -706,22 +706,21 @@ class StorageManager:
         return True
 
     def info(self, org_id: int, path: str) -> FileInfo | FolderInfo:
+        """Return the file at `path`, else the folder; a path ending with "/" names the folder only."""
         clean_path = path.rstrip("/")
         org_rows = _with_last_edit(StorageFile.objects.filter(org_id=org_id))
-        try:
-            row = org_rows.get(path=clean_path)
-            content_type, _ = mimetypes.guess_type(row.name)
+        file_row = None if path.endswith("/") else org_rows.filter(path=clean_path).first()
+        if file_row is not None:
+            content_type, _ = mimetypes.guess_type(file_row.name)
             return FileInfo(
-                id=row.id,
-                name=row.name,
-                path=row.path,
-                size=row.size or 0,
+                id=file_row.id,
+                name=file_row.name,
+                path=file_row.path,
+                size=file_row.size or 0,
                 content_type=content_type or "application/octet-stream",
-                modified=(row.s3_modified or row.created_at).isoformat(),
-                **_authorship_of(row),
+                modified=(file_row.s3_modified or file_row.created_at).isoformat(),
+                **_authorship_of(file_row),
             )
-        except StorageFile.DoesNotExist:
-            pass
 
         folder_path = clean_path + "/"
         try:

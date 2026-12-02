@@ -33,9 +33,13 @@ import pytest
 from agents.models import Surface
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.db.models import CASCADE
+from django_filters import ModelChoiceFilter, ModelMultipleChoiceFilter
+from django_filters.rest_framework import DjangoFilterBackend
 from django.urls import get_resolver, reverse
 from django.urls.resolvers import URLPattern, URLResolver
 
+from rbac.access.entity_permissions.registry import ENTITY_PERMISSION_KINDS
 from rbac.identity.tickets import sse_ticket_service
 from rbac.models import Organization, OrganizationUser
 from rbac.models.enums import Permission, ResourceType
@@ -55,6 +59,7 @@ from tables.models.graph_models import (
 )
 from tables.models.knowledge_models import NaiveRagChunk
 from tables.models.realtime_models import ConversationRecording, RealtimeAgentChat
+from tables.models.webhook_models import RealtimeChannel
 from tables.models.python_models import PythonCodeToolConfig
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tables.services.storage_service.db_sync import StorageFileSync
@@ -101,14 +106,20 @@ def _walk(patterns, prefix=""):
             yield prefix + str(entry.pattern), entry
 
 
-def _route_inventory() -> dict[str, URLPattern]:
-    """Every route of the root URLconf by its name; the format-suffix copies are left out."""
-    routes = {}
+def _route_inventory() -> tuple[dict[str, URLPattern], set[str]]:
+    """Every route of the root URLconf by its name, and the names two paths share.
+
+    The format-suffix copies are left out.
+    """
+    routes, paths, shared_names = {}, {}, set()
     for path, pattern in _walk(get_resolver().url_patterns):
         if "format" in pattern.pattern.regex.groupindex:
             continue
-        routes.setdefault(pattern.name or path, pattern)
-    return routes
+        name = pattern.name or path
+        if paths.setdefault(name, path) != path:
+            shared_names.add(name)
+        routes.setdefault(name, pattern)
+    return routes, shared_names
 
 
 def _methods_of(pattern: URLPattern) -> list[str]:
@@ -151,7 +162,8 @@ class _Case:
     a create). `binned` asks about roots in the recycle bin. `no_control` says why the
     visible twin is not asked. A `stream` is an event stream: each request carries a
     fresh one-shot SSE ticket. `remove` deletes what the value names when deleting the
-    root does not (a row the root points at).
+    root does not (a row the root points at). `state` reads what else of the hidden
+    item its requests must leave unchanged, besides the item itself.
     """
 
     kind: str
@@ -162,6 +174,7 @@ class _Case:
     masks: tuple[str, ...] = ()
     stream: bool = False
     remove: Callable[[Any], None] | None = None
+    state: Callable[[SimpleNamespace, Any], Any] | None = None
 
 
 def _child(route):
@@ -280,6 +293,10 @@ def _realtime_chat(world, root):
     ).pk
 
 
+def _realtime_part_with_a_chat(world, root):
+    return RealtimeAgentChat.objects.get(pk=_realtime_chat(world, root)).rt_agent_definition_id
+
+
 def _recording(world, root):
     return ConversationRecording.objects.create(
         rt_agent_chat_id=_realtime_chat(world, root),
@@ -376,8 +393,41 @@ def _conversation(world, root):
     return {"graph_id": root.pk, "conversation_id": conversation.pk}
 
 
-def _version(world, root):
-    return GraphVersion.objects.create(graph=root, name="v1", snapshot={}).pk
+def _flow_holding_a_report(world, root):
+    """The flow, with the visible report attached to it."""
+    report = StorageFile.objects.get(org=world.org, path="open/report.csv")
+    GraphStorageFile.objects.get_or_create(graph=root, storage_file=report)
+    return root.pk
+
+
+def _report_links_of(world, flow):
+    return sorted(GraphStorageFile.objects.filter(graph=flow).values_list("pk", flat=True))
+
+
+def _channel(world, root):
+    part = RealtimeAgentDefinition.objects.create(agent_definition=root)
+    return RealtimeChannel.objects.create(
+        org=root.org, name=f"Line of {root.name}", realtime_agent_definition=part
+    ).pk
+
+
+def _binned_channel(world, root):
+    channel = RealtimeChannel.objects.get(pk=_channel(world, root))
+    move_to_recycle_bin(channel, None)
+    return channel.pk
+
+
+def _realtime_part_with_a_channel(world, root):
+    return RealtimeChannel.objects.get(pk=_channel(world, root)).realtime_agent_definition_id
+
+
+def _remove_channel(channel_id):
+    # The link to the realtime part is cleared when the agent goes, so the channel itself goes.
+    RealtimeChannel.all_objects.filter(pk=channel_id).delete()
+
+
+def _remove_surface(surface_id):
+    Surface._base_manager.filter(pk=surface_id).delete()
 
 
 def _file(world, folder):
@@ -481,7 +531,7 @@ SWEPT: dict[str, _Case | tuple[_Case, ...]] = {
     "graphsessionmessage-list": _listing(
         "flow", names=_session_with_a_message, filter_by="session_id"
     ),
-    "graph-versions-detail": _detail("flow", names=_version),
+    "graph-versions-detail": _detail("flow", names=_child("graph-versions")),
     "graph-versions-list": _listing(
         "flow", names=_flow_holding("graph-versions"), filter_by="graph_id",
         create=lambda flow: {"graph_id": flow, "name": "v2"},
@@ -489,10 +539,10 @@ SWEPT: dict[str, _Case | tuple[_Case, ...]] = {
     "graph-versions-all": _listing(
         "flow", names=_flow_holding("graph-versions"), filter_by="graph_id"
     ),
-    "graph-versions-bulk-delete": _body("flow", _ids, names=_version),
-    "graph-versions-create-graph": _detail("flow", names=_version, bodies={"post": {}}),
-    "graph-versions-preview": _detail("flow", names=_version),
-    "graph-versions-restore": _detail("flow", names=_version, bodies={"post": {"save_version": 0}}),
+    "graph-versions-bulk-delete": _body("flow", _ids, names=_child("graph-versions")),
+    "graph-versions-create-graph": _detail("flow", names=_child("graph-versions"), bodies={"post": {}}),
+    "graph-versions-preview": _detail("flow", names=_child("graph-versions")),
+    "graph-versions-restore": _detail("flow", names=_child("graph-versions"), bodies={"post": {"save_version": 0}}),
     "session-detail": _detail("flow", names=_session),
     "session-get-session-warnings": _detail("flow", names=_session),
     "session-output-files": _detail("flow", names=_session),
@@ -551,8 +601,9 @@ SWEPT: dict[str, _Case | tuple[_Case, ...]] = {
     ),
     "storage-remove-from-graph": _body(
         "flow", lambda flow: {"paths": ["open/report.csv"], "graph_ids": [flow]},
+        names=_flow_holding_a_report, state=_report_links_of,
         no_control="a removal answers 204 whether or not there was a link",
-    ),
+    ),  # fmt: skip
     # ---- agents ----
     "agentdefinition-detail": _detail(
         "agent", bodies={"put": {"name": "x"}, "patch": {"name": "x"}}
@@ -572,6 +623,11 @@ SWEPT: dict[str, _Case | tuple[_Case, ...]] = {
     "surface-recycle-bin-contents": _detail("agent", names=_binned_owned_surface),
     "surface-restore": _detail("agent", names=_binned_owned_surface),
     "surface-bulk-restore": _body("agent", _ids, names=_binned_owned_surface),
+    "surface-recycle-bin": _Case(
+        "agent", lambda value, method: _Request(), names=_binned_owned_surface,
+        remove=_remove_surface,
+        no_control="a list names no item: the visible surface is listed before and after",
+    ),  # fmt: skip
     "surface-combine": _body(
         "agent", lambda surface: {"surface_ids": [surface]}, names=_owned_surface
     ),
@@ -583,14 +639,33 @@ SWEPT: dict[str, _Case | tuple[_Case, ...]] = {
         no_control="the visible agent would open a realtime session",
     ),  # fmt: skip
     "realtimeagentchat-detail": _detail("agent", names=_realtime_chat),
-    "realtimeagentchat-list": _listing("agent", names=_realtime_part, filter_by="rt_agent_definition"),
+    "realtimeagentchat-list": _listing(
+        "agent", names=_realtime_part_with_a_chat, filter_by="rt_agent_definition"
+    ),
     "conversationrecording-list": _listing(
         "agent", names=_chat_with_a_recording, filter_by="rt_agent_chat"
     ),
     "conversationrecording-detail": _detail("agent", names=_recording),
     "realtimechannel-list": _listing(
-        "agent", names=_realtime_part, filter_by="realtime_agent_definition"
+        "agent", names=_realtime_part_with_a_channel, filter_by="realtime_agent_definition",
+        create=lambda part: {"name": "Line", "realtime_agent_definition": part},
+    ),  # fmt: skip
+    "realtimechannel-detail": _detail(
+        "agent", names=_channel, remove=_remove_channel,
+        bodies={"put": {"name": "x"}, "patch": {"name": "x"}},
+    ),  # fmt: skip
+    "realtimechannel-recycle-bin-contents": _detail(
+        "agent", names=_binned_channel, remove=_remove_channel
     ),
+    "realtimechannel-restore": _detail("agent", names=_binned_channel, remove=_remove_channel),
+    "realtimechannel-bulk-restore": _body(
+        "agent", _ids, names=_binned_channel, remove=_remove_channel
+    ),
+    "realtimechannel-recycle-bin": _Case(
+        "agent", lambda value, method: _Request(), names=_binned_channel,
+        remove=_remove_channel,
+        no_control="a list names no item: the visible channel is listed before and after",
+    ),  # fmt: skip
     # ---- python tools ----
     "pythoncodetool-detail": _detail(
         "python_tool", bodies={"put": {"name": "x"}, "patch": {"name": "x"}}
@@ -787,45 +862,20 @@ _ARCHIVE = (
 _LABELS = "labels: type-level by decision"
 _FILTER_PRESETS = "filter presets: type-level by decision"
 
-# Swept cases that answer a hidden item unlike a missing one today, each reported and
-# waiting for a decision. Strict: a case that starts to pass fails until it leaves here.
-_STORAGE_FLOW_LINKS = (
-    "storage flow links are checked on the type only (carried to Part 3 as a merge "
-    "blocker): {}"
-)
-_SURFACE_BIN = (
-    "the surface recycle bin does not follow the owner agent: a binned surface of a "
-    "hidden agent is {}, a missing one is 404"
-)
-_CHATS = (
-    "realtime chats and their recordings do not follow their agent (voice type only): {}"
+# Swept cases that answer a hidden item unlike a missing one, left until Part 3 removes
+# their endpoints. Strict: a case that starts to pass fails until it leaves here.
+_REMOVED_IN_PART_3 = (
+    "removed in Part 3: storage flow links are checked on the flow type only; {}"
 )
 OPEN_FINDINGS: dict[str, str] = {
-    "storage-graph-files[flow]": _STORAGE_FLOW_LINKS.format(
+    "storage-graph-files[flow]": _REMOVED_IN_PART_3.format(
         "a hidden flow lists its files (200 []), a missing one is 404"
     ),
-    "storage-add-to-graph[flow]": _STORAGE_FLOW_LINKS.format(
+    "storage-add-to-graph[flow]": _REMOVED_IN_PART_3.format(
         "a file is attached to a hidden flow (201), a missing flow is 400"
     ),
-    "surface-recycle-bin-contents[agent]": _SURFACE_BIN.format("listed (200)"),
-    "surface-restore[agent]": _SURFACE_BIN.format("restored (200)"),
-    "surface-bulk-restore[agent]": _SURFACE_BIN.format("restored (200)"),
-    "realtimeagentchat-detail[agent]": _CHATS.format(
-        "a chat of a hidden agent is shown (200), a missing one is 404"
-    ),
-    "realtimeagentchat-list[agent]": _CHATS.format(
-        "?rt_agent_definition= of a hidden agent is 200, a missing one 400 (choice filter)"
-    ),
-    "conversationrecording-detail[agent]": _CHATS.format(
-        "a recording of a hidden agent's chat is shown (200), a missing one is 404"
-    ),
-    "conversationrecording-list[agent]": _CHATS.format(
-        "?rt_agent_chat= of a hidden agent's chat lists its recordings, a missing one []"
-    ),
-    "realtimechannel-list[agent]": (
-        "?realtime_agent_definition= of a hidden agent is 200, a missing one 400 (choice "
-        "filter); channels are their own voice items, so a number filter alone would list "
-        "the channels of the hidden agent"
+    "storage-remove-from-graph[flow]": _REMOVED_IN_PART_3.format(
+        "the links of a hidden flow are removed (204, like a missing flow)"
     ),
 }
 
@@ -837,7 +887,8 @@ ALLOW_LISTED: dict[str, str] = {
             "agentdefinition-bulk-purge", "pythoncodetool-purge", "pythoncodetool-bulk-purge",
             "mcptool-purge", "mcptool-bulk-purge", "sourcecollection-purge",
             "sourcecollection-bulk-purge", "secret-purge", "secret-bulk-purge", "surface-purge",
-            "surface-bulk-purge", "storage-purge",
+            "surface-bulk-purge", "storage-purge", "realtimechannel-purge",
+            "realtimechannel-bulk-purge",
         ],
         _SUPERADMIN_ONLY,
     ),
@@ -910,15 +961,15 @@ OUT_OF_SCOPE: dict[str, tuple[str, ...]] = {
         "geminirealtimeconfig-list", "geminirealtimeconfig-bulk-delete",
         "geminirealtimeconfig-detail", "realtime-voices", "twiliochannel-list",
         "twiliochannel-phone-numbers", "twiliochannel-detail", "twilio-configure-webhook",
-        "realtimesessionitem-list", "realtimesessionitem-detail", "default_models",
+        "default_models",
         "execution_timeout_limits", "quickstart", "quickstart_apply", "ai-models-models",
         "ai-models-providers", "ai-models-schemas",
     ),
-    "a voice channel: its own item, which references an agent's realtime part": (
-        "realtimechannel-detail", "realtimechannel-bulk-purge", "realtimechannel-bulk-restore",
-        "realtimechannel-lookup-by-token", "realtimechannel-purge", "realtimechannel-recycle-bin",
-        "realtimechannel-recycle-bin-contents", "realtimechannel-restore",
-        "realtimeagentchat-end",
+    "a voice item with no link to an item of the six kinds": (
+        "realtimesessionitem-list", "realtimesessionitem-detail",
+    ),
+    "the system API key of the realtime service only; no role, so nothing is hidden from it": (
+        "realtimeagentchat-end", "realtimechannel-lookup-by-token",
     ),
     "other resource types: key-value tables, webhook triggers, venvs, libraries, transfer jobs": (
         "key-value-tables-list", "key-value-tables-bulk-purge", "key-value-tables-bulk-restore",
@@ -938,7 +989,7 @@ OUT_OF_SCOPE: dict[str, tuple[str, ...]] = {
     "lists and creates that name no item (each kind's list-omits-hidden test covers them)": (
         "graphs-list", "graphs-light-list", "graphs-recycle-bin", "graphorganization-list",
         "graphorganizationuser-list", "agentdefinition-list", "agentdefinition-recycle-bin",
-        "surface-recycle-bin", "pythoncodetool-recycle-bin", "mcptool-list",
+        "pythoncodetool-recycle-bin", "mcptool-list",
         "mcptool-recycle-bin", "sourcecollection-list", "sourcecollection-recycle-bin",
         "secret-list", "secret-recycle-bin", "storage-recycle-bin", "storage-upload-limits",
         "recycle-bin-settings", "recycle-bin-empty", "graph-rag-table-link-pairs",
@@ -1048,12 +1099,14 @@ def _remove(world, case, root, value, backend):
         type(root)._base_manager.filter(pk=root.pk).delete()
 
 
-def _state(world, kind, root):
-    """The stored root as it is now: the whole row, or every row of a folder."""
-    if kind == "file":
+def _state(world, case, root):
+    """The stored root as it is now: the whole row, or every row of a folder, and the case's own state."""
+    if case.kind == "file":
         rows = StorageFile._base_manager.filter(org=world.org, path__startswith=root.path)
-        return list(rows.order_by("path").values())
-    return type(root)._base_manager.filter(pk=root.pk).values().first()
+        stored = list(rows.order_by("path").values())
+    else:
+        stored = type(root)._base_manager.filter(pk=root.pk).values().first()
+    return stored, case.state(world, root) if case.state else None
 
 
 def _send(world, case, route, method, request: _Request):
@@ -1095,7 +1148,7 @@ def _cases():
             yield pytest.param(route, case, id=case_id, marks=marks)
 
 
-ROUTES = _route_inventory()
+ROUTES, _SHARED_ROUTE_NAMES = _route_inventory()
 
 
 @pytest.mark.parametrize(("route", "case"), list(_cases()))
@@ -1114,9 +1167,9 @@ def test_a_hidden_item_answers_exactly_like_a_missing_one(world, storage, route,
         }
 
     controls = {} if case.no_control else send_all(visible, [m for m in methods if m != "options"])
-    before = _state(world, case.kind, roots.hidden)
+    before = _state(world, case, roots.hidden)
     hidden_answers = send_all(hidden, methods)
-    after = _state(world, case.kind, roots.hidden)
+    after = _state(world, case, roots.hidden)
     _remove(world, case, roots.hidden, hidden, storage)
     missing_answers = send_all(hidden, methods)
 
@@ -1151,24 +1204,57 @@ def test_every_route_is_classified():
     assert not unclassified, f"sweep, allow-list or rule out: {sorted(unclassified)}"
     assert not stale, f"no longer routes: {sorted(stale)}"
     assert not twice, f"in two lists: {sorted(twice)}"
+    # A route is classified by its name: two paths under one name would share one entry.
+    # The router roots of the three apps answer no item.
+    assert _SHARED_ROUTE_NAMES <= {"api-root"}, sorted(_SHARED_ROUTE_NAMES)
     assert set(OPEN_FINDINGS) <= {param.id for param in _cases()}, "a finding names no case"
+
+
+_ITEM_MODELS = {kind.model for kind in ENTITY_PERMISSION_KINDS.values()}
+
+
+def _belongs_to_an_item(model, hops: int = 3) -> bool:
+    """Whether rows of `model` are items of a kind, or go with one: deleted with an item
+    they belong to (a foreign key that cascades), or holding what an item runs (its code).
+
+    A row that only points at an item by a key that does not cascade (an LLM config's
+    secret) is a reference, not part of the item.
+    """
+    if model in _ITEM_MODELS or model is PythonCode:
+        return True
+    return hops > 0 and any(
+        _belongs_to_an_item(field.related_model, hops - 1)
+        for field in model._meta.concrete_fields
+        if field.is_relation and field.remote_field.on_delete is CASCADE
+    )
+
+
+def test_no_routed_list_filters_by_an_item_through_a_choice_of_items():
+    """A choice filter answers an id that does not exist with a 400 and any other with a
+    list, so it tells a hidden item from a missing one: filter by the id as a number."""
+    choice_filters = set()
+    for pattern in ROUTES.values():
+        view_class = getattr(pattern.callback, "cls", None)
+        for backend_class in getattr(view_class, "filter_backends", ()):
+            if not issubclass(backend_class, DjangoFilterBackend):
+                continue
+            filterset_class = backend_class().get_filterset_class(view_class(), view_class.queryset)
+            for name, item_filter in (filterset_class.base_filters if filterset_class else {}).items():
+                if isinstance(item_filter, ModelChoiceFilter | ModelMultipleChoiceFilter):
+                    model = item_filter.extra["queryset"].model
+                    if _belongs_to_an_item(model):
+                        choice_filters.add((view_class.__name__, name, model.__name__))
+
+    assert not choice_filters, sorted(choice_filters)
 
 
 # ---- a folder path ending with "/" and a hidden file of the same name ----
 
-_FOLDER_BEFORE_FILE = (
-    "StorageAccess resolves a path to the file of that name before the folder, also for a "
-    "path ending with '/': a hidden file 'reports' makes the viewable folder 'reports/' "
-    "answer 404 (tables/services/storage_service/access.py, _viewable_items_at); left to "
-    "the coordinator: path semantics of StorageAccess are not changed in this task"
-)
-
-
-@pytest.mark.xfail(strict=True, reason=_FOLDER_BEFORE_FILE)
 @pytest.mark.parametrize("route", ["storage-info", "storage-role-access", "storage-list-files"])
 def test_a_folder_asked_with_a_trailing_slash_answers_as_if_a_hidden_file_of_its_name_were_missing(
     world, storage, route
 ):
+    """A path ending with "/" names the folder only, so a hidden file of its name tells nothing."""
     folder, _, hidden_file = store(world.org, "reports/", "reports/q1.csv", "reports")
     for path in ("reports/q1.csv", "reports"):
         storage.put_bytes(storage_key(world.org.id, path), b"data")

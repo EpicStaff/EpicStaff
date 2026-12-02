@@ -309,8 +309,12 @@ class StorageAccess:
         }
         found = {}
         for path, name in names.items():
-            # The file at the path, else the folder: as the storage manager reads a path.
-            row = stored.get(name) or stored.get(f"{name}/")
+            # A path ending with "/" names the folder only; any other path the file at it,
+            # else the folder, as the storage manager reads a path.
+            if path.endswith("/"):
+                row = stored.get(f"{name}/")
+            else:
+                row = stored.get(name) or stored.get(f"{name}/")
             if row is not None and self._holds(
                 self._resolver.mask_of(self._kind, row), Permission.READ
             ):

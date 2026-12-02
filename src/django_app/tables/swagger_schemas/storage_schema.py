@@ -61,8 +61,8 @@ STORAGE_INFO_SWAGGER = {
     "summary": "Get file metadata",
     "description": (
         "Returns metadata for a single file (name, size, content_type, modified, created, etag) "
-        "and `graphs`, the flows using it by id and name. `graphs` is empty when the caller "
-        "lacks READ on flows."
+        "and `graphs`, the flows using it by id and name. The id of a flow the caller cannot "
+        "view is null; its name is shown."
     ),
     "parameters": [_STORAGE_PATH_PARAM],
     "responses": {

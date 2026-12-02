@@ -5,6 +5,7 @@ from functools import cached_property
 from django.http import HttpResponse
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rbac.access.asserts import assert_org_permission
+from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION
 from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.access.gates import HasOrgPermission
@@ -278,17 +279,20 @@ class StorageAPIView(OrgScopedResolverMixin, RoleAccessActionMixin, ViewSet):
         if isinstance(data, FolderInfo) and not graph_path.endswith("/"):
             graph_path = graph_path + "/"
 
-        effective_permissions = PermissionResolver().resolve(user=request.user, org_id=org_id)
-        # Flow names only for callers who could list those flows anyway.
-        if effective_permissions.can(ResourceType.FLOWS, Permission.READ):
-            response["graphs"] = list(
-                Graph.objects.filter(
-                    storage_files__storage_file__path=graph_path,
-                    storage_files__storage_file__org_id=org_id,
-                ).values("id", "name")
-            )
-        else:
-            response["graphs"] = []
+        # Names of related flows are always shown; the id only of a flow the caller may view.
+        attached_flows = Graph.objects.filter(
+            storage_files__storage_file__path=graph_path,
+            storage_files__storage_file__org_id=org_id,
+        )
+        rows = (
+            EntityPermissionResolver.for_request(request)
+            .with_actions(kind_for("flow"), attached_flows)
+            .values_list("id", "name", _MASK_ANNOTATION)
+        )
+        response["graphs"] = [
+            {"id": flow_id if mask & Permission.READ else None, "name": name}
+            for flow_id, name, mask in rows
+        ]
         return Response(response)
 
     @extend_schema(**_STORAGE_ROLE_ACCESS_SCHEMA)

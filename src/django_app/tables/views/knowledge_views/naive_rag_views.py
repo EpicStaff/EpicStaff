@@ -8,7 +8,6 @@ from drf_spectacular.utils import (
     OpenApiParameter,
     OpenApiResponse,
     extend_schema,
-    extend_schema_field,
 )
 from rbac.access.action_map import DEFAULT_ACTION_MAP, FLOW_CONTENT_ACTION_MAP
 from rbac.access.gates import HasOrgPermission
@@ -38,6 +37,7 @@ from tables.exceptions import (
     NaiveRagNotFoundException,
     RagException,
 )
+from tables.filters import _item_id_filter
 from tables.models import SourceCollection
 from tables.models.knowledge_models import (
     NaiveRag,
@@ -543,16 +543,7 @@ class NaiveRagDocumentConfigViewSet(
 
 
 class _NaiveRagChunkFilter(filters.FilterSet):
-    """Filters chunks by the id of their document config, read as a plain number.
-
-    A choice of configs would answer a config that does not exist with a 400 and any
-    other with a list: then a config of a collection the caller cannot View, or of
-    another organization, would tell that it exists. As a number every id answers alike.
-    """
-
-    naive_rag_document_config = extend_schema_field(OpenApiTypes.INT)(
-        filters.NumberFilter(field_name="naive_rag_document_config_id")
-    )
+    naive_rag_document_config = _item_id_filter("naive_rag_document_config_id")
 
     class Meta:
         model = NaiveRagChunk

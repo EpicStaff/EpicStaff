@@ -25,6 +25,12 @@ def _normalize_path(value: str) -> str:
     return path
 
 
+def _normalize_lookup_path(value: str) -> str:
+    """`_normalize_path`, keeping a trailing "/": a path ending with it names a folder only."""
+    path = _normalize_path(value)
+    return f"{path}/" if path and value.endswith("/") else path
+
+
 def _normalize_source_path(value: str) -> str:
     """A path an operation takes from: the org root itself can't be deleted, moved or copied."""
     path = _normalize_path(value)
@@ -37,11 +43,11 @@ class StoragePathQuerySerializer(serializers.Serializer):
     path = serializers.CharField(
         required=False,
         default="",
-        help_text="Storage path (e.g. `/` or `/reports/`)",
+        help_text="Storage path (e.g. `/` or `/reports/`); one ending with `/` names a folder only",
     )
 
     def validate_path(self, value: str) -> str:
-        return _normalize_path(value)
+        return _normalize_lookup_path(value)
 
 
 class StorageMkdirSerializer(serializers.Serializer):
@@ -404,7 +410,7 @@ class StorageTreeQuerySerializer(serializers.Serializer):
     max_depth = serializers.IntegerField(required=False, min_value=1, allow_null=True, default=None)
 
     def validate_path(self, value: str) -> str:
-        return _normalize_path(value)
+        return _normalize_lookup_path(value)
 
 
 class TreeNodeSerializer(AuthorshipResponseFieldsSerializer):
