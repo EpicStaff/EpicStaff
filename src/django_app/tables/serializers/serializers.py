@@ -280,7 +280,11 @@ class UsageRefSerializer(serializers.Serializer):
 
 
 class UsageBucketSerializer(serializers.Serializer):
-    """One resource type's references. The hidden total never reaches the wire."""
+    """One resource type's references, every one named.
+
+    `visible_count` counts them all, those the caller cannot view included (each with
+    a null `id` in `visible_sample`); `visible_sample` holds the first few.
+    """
 
     resource_type = serializers.ChoiceField(choices=ResourceType.choices)
     visible_count = serializers.IntegerField()

@@ -51,7 +51,12 @@ class UsageBucket:
 
     Every reference is listed by name; one the caller cannot view carries no id
     and blocks the delete (`has_hidden`), as nothing may be deleted from under an
-    item the caller cannot see. `total_count` never reaches the wire.
+    item the caller cannot see.
+
+    Attributes:
+        total_count: How many references there are; not sent, `visible_count` says it.
+        visible_refs: Every reference, named, in id order: the "visible" of the wire
+            keys means "shown", hidden items included without their id.
     """
 
     SAMPLE_LIMIT: ClassVar[int] = 5
@@ -62,6 +67,7 @@ class UsageBucket:
 
     @property
     def visible_count(self) -> int:
+        """How many references are shown: all of them."""
         return len(self.visible_refs)
 
     @property

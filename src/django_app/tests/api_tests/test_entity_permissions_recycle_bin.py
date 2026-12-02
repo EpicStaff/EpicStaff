@@ -10,13 +10,17 @@ from types import SimpleNamespace
 
 import pytest
 
-from rbac.models import OrganizationUser, RolePermission
+from rbac.access.effective import EffectivePermissions
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
+from rbac.models import OrganizationUser, Role, RolePermission
 from rbac.models.enums import Permission, ResourceType
 from tables.models import Graph, PythonCode, StorageFile, WebhookTrigger
 from tables.models.graph_models import SubGraphNode, WebhookTriggerNode
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tables.services.recycle_bin.purge_service import PurgeService
+from tables.services.storage_service.access import StorageAccess
 from tables.services.storage_service.db_sync import StorageFileSync
+from tables.services.storage_service.recycle_bin import StorageRecycleBinService
 from tables.services.webhook_trigger_service import WebhookTriggerService
 from tests.entity_permission_fixtures import client_of, give_rule, make_role, store
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
@@ -224,16 +228,22 @@ def test_restoring_a_webhook_trigger_needs_run_on_every_flow_it_reconnects(
     trigger.delete()
     grants = {FLOWS: int(READ | USE), WEBHOOKS: int(READ | CREATE | UPDATE | DELETE)}
     runs_both = make_role(acme, "Dispatcher", **grants)
-    hides_one = make_role(acme, "Support", **grants)
-    give_rule(hides_one, flows[1], 0)
+    # Views "Orders" without Run on it; "Payroll" is hidden.
+    runs_neither = make_role(acme, "Support", **grants)
+    give_rule(runs_neither, flows[0], READ)
+    give_rule(runs_neither, flows[1], 0)
     url = f"{TRIGGERS_URL}{trigger.id}/restore/"
 
-    refused = member_of(hides_one).post(url)
+    refused = member_of(runs_neither).post(url)
     still_binned = WebhookTrigger.all_objects.get(pk=trigger.pk).active is False
     restored = member_of(runs_both).post(url)
 
     assert refused.status_code == 403, refused.content
-    assert refused.json()["code"] == "flow_with_trigger_nodes_requires_use_permission"
+    assert refused.json()["code"] == "trigger_nodes_require_use_permission"
+    assert refused.json()["denied_entities"] == [
+        {"entity_type": "flow", "id": flows[0].id, "name": "Orders", "action": "use"}
+    ]
+    assert refused.json()["hidden_denied_count"] == 1
     assert still_binned
     assert restored.status_code == 200, restored.content
 
@@ -268,3 +278,91 @@ def test_binned_file_under_a_hidden_folder_is_not_listed(member_of, acme):
     assert (team["hidden_contents"], team["contents_total"]) == ([{"kind": "file", "count": 1}], 2)
     assert hidden_restore.status_code == 404, hidden_restore.content
     assert hidden_restore.json() == missing_restore.json()
+
+
+def bin_purgeable_by(role, org):
+    """The paths of the storage bin entries a quota purge may take for a holder of `role`."""
+    effective = EffectivePermissions.from_role(Role.objects.get(pk=role.pk))
+    access = StorageAccess(EntityPermissionResolver(effective, org.id))
+    entries = access.purgeable(StorageRecycleBinService.top_level(org.id))
+    return sorted(entries.values_list("path", flat=True))
+
+
+def test_a_binned_folder_does_not_take_the_rule_of_a_new_folder_at_its_path(member_of, acme):
+    """The role sees no files by default; its own rule lets it view and delete a new "reports"
+    folder made after the old one was binned. The old one comes back as "reports #2"."""
+    store(acme, "reports/", "reports/q1.csv")
+    StorageFileSync.on_soft_delete(acme.id, "reports/", user=None)
+    (new_reports,) = store(acme, "reports/")
+    role = make_role(acme, "Files uploader", **{FILES: int(CREATE)})
+    give_rule(role, new_reports, READ | DELETE)
+    client = member_of(role)
+    binned = StorageFile.deleted_objects.get(org=acme, path="reports/")
+
+    listed = client.get(STORAGE_BIN_URL)
+    contents = client.get(f"{STORAGE_BIN_URL}{binned.id}/contents/")
+    missing_contents = client.get(f"{STORAGE_BIN_URL}{MISSING_ID}/contents/")
+    restore = client.post(f"{STORAGE_BIN_URL}restore/", {"ids": [binned.id]}, format="json")
+    missing_restore = client.post(
+        f"{STORAGE_BIN_URL}restore/", {"ids": [MISSING_ID]}, format="json"
+    )
+
+    assert bin_names(listed) == []
+    assert contents.status_code == 404, contents.content
+    assert contents.json() == missing_contents.json()
+    assert restore.status_code == 404, restore.content
+    assert restore.json() == missing_restore.json()
+    assert bin_purgeable_by(role, acme) == []
+    assert StorageFile.deleted_objects.filter(org=acme, path="reports/").exists()
+
+
+def test_a_binned_folder_rule_does_not_reach_another_batch_at_its_path(member_of, acme):
+    """"team" was binned with the role's View rule on it, made again and binned again
+    without one: only the first comes back viewable, so only it is listed."""
+    first_team, _ = store(acme, "team/", "team/a.txt")
+    role = make_role(acme, "Files uploader", **{FILES: int(CREATE)})
+    give_rule(role, first_team, READ)
+    StorageFileSync.on_soft_delete(acme.id, "team/", user=None)
+    store(acme, "team/", "team/b.txt")
+    StorageFileSync.on_soft_delete(acme.id, "team/", user=None)
+
+    listed = member_of(role).get(STORAGE_BIN_URL)
+
+    assert listed.status_code == 200, listed.content
+    assert [(entry["id"], entry["contents"]) for entry in listed.json()["results"]] == [
+        (first_team.id, [{"name": "a.txt", "kind": "file"}])
+    ]
+
+
+def test_storage_restore_needs_create_in_every_folder_it_comes_back_to(member_of, acme):
+    """The role views files by default and may create only in "in"."""
+    _, far_file, in_folder, in_file, _, out_file = store(
+        acme, "far/", "far/z.txt", "in/", "in/y.txt", "out/", "out/x.txt"
+    )
+    role = make_role(acme, "Files reader", **{FILES: int(READ)})
+    give_rule(role, in_folder, READ | CREATE)
+    for binned in (far_file, in_file, out_file):
+        StorageFileSync.on_soft_delete(acme.id, binned.path, user=None)
+
+    response = member_of(role).post(
+        f"{STORAGE_BIN_URL}restore/",
+        {"ids": [far_file.id, in_file.id, out_file.id]},
+        format="json",
+    )
+
+    assert response.status_code == 403, response.content
+    denied = [(entry["name"], entry["action"]) for entry in response.json()["denied_entities"]]
+    assert denied == [("far", "create"), ("out", "create")]
+    assert StorageFile.deleted_objects.filter(org=acme).count() == 3
+
+
+def test_quota_purge_keeps_a_folder_holding_a_file_the_caller_cannot_delete(acme):
+    """The role may view and delete files by default; its own rule lets it only view
+    "docs/secret.txt", which went to the bin with its folder."""
+    _, secret, _ = store(acme, "docs/", "docs/secret.txt", "old.txt")
+    role = make_role(acme, "Files cleaner", **{FILES: int(READ | DELETE)})
+    give_rule(role, secret, READ)
+    for path in ("docs/", "old.txt"):
+        StorageFileSync.on_soft_delete(acme.id, path, user=None)
+
+    assert bin_purgeable_by(role, acme) == ["old.txt"]

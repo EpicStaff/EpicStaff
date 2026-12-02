@@ -1,6 +1,7 @@
 """Keeps a role's computed mask in step when own rules go with their item, not through the editor."""
 
 from django.db import transaction
+from utils.logger import logger
 
 from rbac.models import Role
 
@@ -23,8 +24,18 @@ class _RolesToRecompute:
         from rbac.access.entity_permissions.editor import RolePermissionEditor
 
         editor = RolePermissionEditor()
-        for role in Role.objects.using(self._using).filter(pk__in=self.role_ids):
-            editor.recompute_allowed(role)
+        try:
+            for role in Role.objects.using(self._using).filter(pk__in=self.role_ids):
+                editor.recompute_allowed(role)
+        except Exception:
+            # Runs after the commit, before the transaction's other callbacks (trash
+            # cleanup, purge logs): a failure here must not cost them. A mask left wide
+            # only opens the resource-type gate, every item is still checked on its own,
+            # and the next save of the role recomputes it.
+            logger.exception(
+                "Recomputing the computed mask of roles {} after their rules were deleted failed",
+                sorted(self.role_ids),
+            )
 
 
 def _recompute_after_rule_deleted(sender, instance, using, **kwargs) -> None:

@@ -791,8 +791,15 @@ class StorageAPIView(OrgScopedResolverMixin, ViewSet):
         the bin to them, and a missing Create refuses the whole request.
         """
         org_id = self.get_active_org_id()
-        entry_ids = self._restorable_entry_ids(org_id, self._bulk_ids(request))
-        result = StorageRecycleBinService(self.manager).restore_many(org_id, entry_ids)
+        entry_ids = self._bulk_ids(request)
+        checked_ids = self._restorable_entry_ids(org_id, entry_ids)
+        # With `all: true` only the checked entries go, and one restored or purged by
+        # someone else meanwhile is skipped rather than failing the request.
+        result = StorageRecycleBinService(self.manager).restore_many(
+            org_id,
+            entry_ids,
+            restorable=lambda entries: entries.filter(pk__in=checked_ids),
+        )
         return Response(
             RecycleBinBulkRestoreResponseSerializer(
                 {
@@ -843,12 +850,13 @@ class StorageAPIView(OrgScopedResolverMixin, ViewSet):
         return self._access.viewable(StorageRecycleBinService.top_level(org_id))
 
     def _restorable_entry_ids(self, org_id: int, entry_ids: list[int] | None) -> list[int]:
-        """The bin entries to restore: the ids asked for, or every viewable entry for None.
+        """The bin entries checked for a restore: the ids asked for, or every viewable entry for None.
 
         Raises:
             NotInRecycleBinError: an id isn't an entry of the org's bin the caller can view.
             EntityPermissionDeniedError: the caller may not create in a folder an entry
-                comes back to; nothing is restored.
+                comes back to; names every such folder they can view, and nothing is
+                restored.
         """
         viewable = self._viewable_bin_entries(org_id)
         if entry_ids is not None:
@@ -858,6 +866,5 @@ class StorageAPIView(OrgScopedResolverMixin, ViewSet):
         )
         if entry_ids is not None and len(entries) != len(set(entry_ids)):
             raise NotInRecycleBinError()
-        for parent_path in sorted({parent_path or "" for _, parent_path in entries}):
-            self._access.require_create_in(parent_path)
-        return [entry_id for entry_id, _ in entries] if entry_ids is None else entry_ids
+        self._access.require_create_in(*(parent_path or "" for _, parent_path in entries))
+        return [entry_id for entry_id, _ in entries]

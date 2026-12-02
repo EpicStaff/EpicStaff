@@ -116,23 +116,25 @@ class TriggerNodeAccess:
         Call it on the binned row, before restoring it. A restore that brings no
         trigger node back or live (`TriggerNodeInspector.restore_brings_back_any`)
         resolves nothing and always passes. A flow asks Run on itself; a webhook
-        trigger reconnects the live trigger nodes of the flows using it, so it asks
-        Run on every one of them, all or nothing, the flows the caller cannot view
-        included; any other root asks `assert_user_may_recreate`.
+        trigger reconnects the live trigger nodes of the flows using it, as editing it
+        does, so it asks what an edit asks (`assert_may_edit_shared_webhook`); any other
+        root asks `assert_user_may_recreate`.
 
         Raises:
             FlowWithTriggerNodesRequiresUsePermissionError (403): the restore brings
-                trigger nodes back or live and the role lacks Run on a flow they are
-                in, or by default.
+                trigger nodes back and the role lacks Run on the flow, or by default.
+            TriggerNodesRequireUsePermissionError (403): the restored webhook trigger
+                would reconnect a flow the role lacks Run on, all or nothing; names the
+                flows the caller can view and counts the others.
         """
         if not TriggerNodeInspector.restore_brings_back_any(root):
             return
         if isinstance(root, Graph):
             self._assert_may_recreate_into(self._entity_resolver(user, org_id), root)
         elif isinstance(root, WebhookTrigger):
-            reconnected = TriggerNodeInspector.graphs_attached_to_webhook_trigger(root)
-            if self._flows_without_run(self._entity_resolver(user, org_id), reconnected):
-                raise FlowWithTriggerNodesRequiresUsePermissionError()
+            self._assert_run_on_every(
+                user, org_id, TriggerNodeInspector.graphs_attached_to_webhook_trigger(root)
+            )
         else:
             self.assert_user_may_recreate(user, org_id)
 

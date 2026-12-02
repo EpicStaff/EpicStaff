@@ -3,13 +3,15 @@
 from collections.abc import Iterable
 from typing import NamedTuple
 
-from django.db.models import QuerySet
+from django.db.models import Exists, F, OuterRef, QuerySet
+from django.db.models.lookups import Exact
 from rbac.access.effective import EffectivePermissions
 from rbac.access.entity_permissions.errors import (
     DeniedEntity,
     EntityPermissionDeniedError,
     _denied_entities,
 )
+from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION
 from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models.enums import Permission
@@ -118,21 +120,24 @@ class StorageAccess:
             raise EntityPermissionDeniedError(denied=denied, hidden_denied_count=hidden_count)
         return found
 
-    def require_create_in(self, folder_path: str) -> None:
-        """Require Create in the folder at `folder_path`, stored or not; "" is the root.
+    def require_create_in(self, *folder_paths: str) -> None:
+        """Require Create in every folder at `folder_paths`, stored or not; "" is the root.
+
+        All or nothing: one refusal names every refused folder the caller can view.
 
         Raises:
-            EntityPermissionDeniedError: The caller may not put anything into the
-                folder. It is named only when the caller can view it.
+            EntityPermissionDeniedError: The caller may not put anything into one of
+                the folders. A folder is named only when the caller can view it.
         """
-        folder = _folder_form(folder_path)
-        if self.holds(folder, Permission.CREATE):
+        folders = dict.fromkeys(_folder_form(folder_path) for folder_path in folder_paths)
+        refused = [folder for folder in folders if not self.holds(folder, Permission.CREATE)]
+        if not refused:
             return
         named = [
             entry
             for row in self._resolver.with_actions(
-                self._kind, StorageFile.objects.filter(path=folder)
-            )
+                self._kind, StorageFile.objects.filter(path__in=refused)
+            ).order_by("path")
             if self._holds(self._resolver.mask_of(self._kind, row), Permission.READ)
             for entry in self._denied(row, Permission.CREATE)
         ]
@@ -203,6 +208,24 @@ class StorageAccess:
         Default Actions. A stored row is judged as everywhere else.
         """
         return self._resolver.accessible(self._kind, Permission.READ, rows, include_binned=True)
+
+    def purgeable(self, entries: QuerySet) -> QuerySet:
+        """Narrow top-level storage bin `entries` to those the caller may purge, in the database.
+
+        The caller must hold View and Delete on the entry and on everything deleted with
+        it, each judged as if restored, so whoever causes a purge may be told the name of
+        every entry it takes.
+        """
+        purge = int(Permission.DELETE | Permission.READ)
+        taken_along = StorageFile.deleted_objects.filter(
+            org_id=OuterRef("org_id"),
+            soft_delete_batch=OuterRef("soft_delete_batch"),
+            path__startswith=OuterRef("path"),
+        )
+        lacking = self._resolver.with_actions(self._kind, taken_along, include_binned=True).exclude(
+            Exact(F(_MASK_ANNOTATION).bitand(purge), purge)
+        )
+        return entries.exclude(Exists(lacking))
 
     def _appearance_of(self, path: str) -> _Appearance:
         mask = self._resolver.file_mask_for_path(path)

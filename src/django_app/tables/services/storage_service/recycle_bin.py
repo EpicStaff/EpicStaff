@@ -177,7 +177,8 @@ class StorageRecycleBinService:
         lines absolute.
         """
         rows = list(rows)
-        viewable_ids = cls._viewable_binned_ids(org_id, access)
+        folder_batches = {row[4] for row in rows if row[2] == "folder"}
+        viewable_ids = cls._viewable_binned_ids(org_id, folder_batches, access)
         parent_paths = {row[6] for row in rows if row[6]}
         live_folders = set(
             StorageFile.objects.filter(org_id=org_id, path__in=parent_paths).values_list(
@@ -284,18 +285,21 @@ class StorageRecycleBinService:
             org_id,
             row.path,
             row.soft_delete_batch,
-            viewable_ids=cls._viewable_binned_ids(org_id, access),
+            viewable_ids=cls._viewable_binned_ids(org_id, {row.soft_delete_batch}, access),
             limit=SHOW_ALL_LIMIT,
         )
 
     @staticmethod
-    def _viewable_binned_ids(org_id: int, access: "StorageAccess") -> QuerySet:
-        """The ids of the org's binned rows `access` can view, as a subquery.
+    def _viewable_binned_ids(
+        org_id: int, batches: set[uuid.UUID], access: "StorageAccess"
+    ) -> QuerySet:
+        """The ids of the binned rows of these batches `access` can view, as a subquery.
 
         Built once per list: the role's file rules are read when it is built, so each
         folder on a page reuses it instead of reading them again.
         """
-        return access.viewable(StorageFile.deleted_objects.filter(org_id=org_id)).values("pk")
+        rows = StorageFile.deleted_objects.filter(org_id=org_id, soft_delete_batch__in=batches)
+        return access.viewable(rows).values("pk")
 
     @staticmethod
     def _folder_contents(
@@ -340,7 +344,13 @@ class StorageRecycleBinService:
             total=counts["total"],
         )
 
-    def restore_many(self, org_id: int, row_ids: list[int] | None) -> BulkRestoreResult:
+    def restore_many(
+        self,
+        org_id: int,
+        row_ids: list[int] | None,
+        *,
+        restorable: _EntryNarrowing | None = None,
+    ) -> BulkRestoreResult:
         """Restore each id in order, or every binned row of the org when `row_ids` is None.
 
         An id an earlier folder restore already brought back is reported with
@@ -348,13 +358,17 @@ class StorageRecycleBinService:
         storage, which a later id's failure can't undo. A failing id (a restore
         conflict, say) is reported and the rest go on.
 
+        Args:
+            restorable: With `row_ids` None, narrows the top-level entries that are
+                restored; an entry restored or purged meanwhile is simply not among them.
+
         Raises:
             NotInRecycleBinError: an id isn't in this org's bin; nothing is restored.
         """
         # Each restored entry records itself; a request that restored none records nothing.
         mark_request_handled()
         result = BulkRestoreResult()
-        for row_id in self._target_ids(org_id, row_ids):
+        for row_id in self._target_ids(org_id, row_ids, restorable):
             row = StorageFile.all_objects.filter(org_id=org_id, pk=row_id).first()
             if row is None:
                 continue  # purged meanwhile
@@ -457,10 +471,12 @@ class StorageRecycleBinService:
                 break
         return result
 
-    def _target_ids(self, org_id: int, row_ids: list[int] | None) -> list[int]:
+    def _target_ids(
+        self, org_id: int, row_ids: list[int] | None, narrowing: _EntryNarrowing | None = None
+    ) -> list[int]:
         if row_ids is None:
             return list(
-                self.top_level(org_id)
+                self._top_level_narrowed(org_id, narrowing)
                 .order_by("-soft_deleted_at", "path", "pk")
                 .values_list("pk", flat=True)
             )
@@ -551,7 +567,7 @@ class StorageRecycleBinService:
         """
         if purgeable is None:
             return cls.binned(org_id).aggregate(total=Sum("size"))["total"] or 0
-        entries = cls._purge_candidates(org_id, purgeable).annotate(freed=cls._freed_bytes())
+        entries = cls._top_level_narrowed(org_id, purgeable).annotate(freed=cls._freed_bytes())
         return entries.aggregate(total=Sum("freed"))["total"] or 0
 
     def make_room(
@@ -717,10 +733,10 @@ class StorageRecycleBinService:
         return collector
 
     @classmethod
-    def _purge_candidates(cls, org_id: int, purgeable: _EntryNarrowing | None) -> QuerySet:
-        """The top-level entries a purge to make room may pick: those `purgeable` keeps."""
+    def _top_level_narrowed(cls, org_id: int, narrowing: _EntryNarrowing | None) -> QuerySet:
+        """The org's top-level entries `narrowing` keeps; all of them for None."""
         entries = cls.top_level(org_id)
-        return entries if purgeable is None else purgeable(entries)
+        return entries if narrowing is None else narrowing(entries)
 
     @staticmethod
     def _freed_bytes() -> Case:
@@ -757,7 +773,7 @@ class StorageRecycleBinService:
                 ones, free less.
         """
         entries = (
-            cls._purge_candidates(org_id, purgeable)
+            cls._top_level_narrowed(org_id, purgeable)
             .exclude(pk__in=skipped)
             .annotate(freed=cls._freed_bytes())
             .filter(freed__gt=0)

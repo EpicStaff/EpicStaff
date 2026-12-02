@@ -18,7 +18,13 @@ from django.db.models import (
 )
 from django.db.models.functions import Coalesce
 
-from rbac.access.entity_permissions._file_rules import _FOLDER, _RoleFileRules
+from rbac.access.entity_permissions._file_rules import (
+    _BATCH_ROOT,
+    _FOLDER,
+    _batch_root_expression,
+    _BinnedRow,
+    _RoleFileRules,
+)
 from rbac.access.entity_permissions.dependencies import ActionDependencies
 from rbac.models import Role
 from rbac.models.enums import Permission, ResourceType
@@ -195,7 +201,7 @@ class StorageEntityPermissionKind(EntityPermissionKind):
     """Files and folders: an item's own rule, else the rule of the nearest ancestor folder
     that has one, else the role's default actions."""
 
-    _rule_item_fields: ClassVar[tuple[str, ...]] = ("item_type", "path")
+    _rule_item_fields: ClassVar[tuple[str, ...]] = ("item_type", "path", "soft_delete_batch")
 
     def _is_folder(self, item: Model) -> bool:
         return item.item_type == _FOLDER
@@ -218,26 +224,43 @@ class StorageEntityPermissionKind(EntityPermissionKind):
     def _actions_a_rule_may_hold(self) -> Permission:
         return self._rule_actions(on_folder=True)
 
+    def _rule_point_rows(self) -> QuerySet:
+        # A binned point is judged within its batch (see `_RoleFileRules`).
+        return super()._rule_point_rows().annotate(**{_BATCH_ROOT: _batch_root_expression()})
+
     def _actions_by_rules(
         self, rules: Mapping[Model, int], *, default_mask: int
     ) -> Callable[[Model], int]:
-        # A binned folder's rule reaches what is restored with it; a stored item never
-        # takes it, though a new one may have its path (see `_RoleFileRules`).
+        # A binned folder's rule reaches what was binned with it; a stored item never
+        # takes it, though a new one may have its path (see `_RoleFileRules`). An item is
+        # a rule point, so a binned one carries its batch's top-level path.
         file_rules = _RoleFileRules(
             self,
             None,
             rule_rows=[
-                (item.org_id, item.path, item.item_type, item.active, mask)
+                (item.org_id, item.path, item.item_type, item.active, item.soft_delete_batch, mask)
                 for item, mask in rules.items()
             ],
         )
-        return lambda item: file_rules.mask_for_path(
-            item.org_id, item.path, default_mask=default_mask, binned=not item.active
-        )
+
+        def actions_on(item: Model) -> int:
+            binned_row = (
+                None
+                if item.active
+                else _BinnedRow(item.soft_delete_batch, getattr(item, _BATCH_ROOT, None))
+            )
+            return file_rules.mask_for_path(
+                item.org_id, item.path, default_mask=default_mask, binned_row=binned_row
+            )
+
+        return actions_on
 
     def with_actions(
         self, queryset: QuerySet, *, role: Role, default_mask: int, include_binned: bool = False
     ) -> QuerySet:
+        if include_binned:
+            # The rules of binned items reach within their batch, which this row names.
+            queryset = queryset.annotate(**{_BATCH_ROOT: _batch_root_expression()})
         # What a rule gives depends on the item: a folder rule may hold Create, a file
         # never takes it. So the flat formula does not apply and `_RoleFileRules` decides.
         # NOTE: the role's rules are read here on every call, one small query before the
