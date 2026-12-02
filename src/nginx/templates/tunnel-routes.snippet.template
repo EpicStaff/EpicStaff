@@ -1,15 +1,14 @@
-# The routes a webhook tunnel carries, included in EpicStaff's own server and in the tunnel listener
-# (default.conf.template), so the two cannot drift: the webhook service (generic webhooks and the
-# Telegram callback) and the realtime service's Twilio voice routes (the call webhook and its
-# MediaStream WebSocket). Add a route here only when an outside service must call it through the
-# tunnel: everything in this file is published on every organization's tunnel URL.
+# The routes outside services call on EpicStaff's public address (WEBHOOK_PUBLIC_BASE_URL),
+# included in EpicStaff's own server (default.conf.template): the webhook service (generic webhooks
+# and the Telegram callback) and the realtime service's Twilio voice routes (the call webhook and
+# its MediaStream WebSocket). These are the only routes an operator needs to make reachable from
+# outside; add one here only when an outside service must call it.
 #
 # X-Real-IP is the sender, $remote_addr, which the webhook service checks a trigger's allowed
 # senders against, and never a header of the caller's: the dash spelling is set here, the
-# underscore ones are blanked. On EpicStaff's server $remote_addr follows NGINX_REAL_IP_ENABLED like
-# every other route's (real-ip-true.snippet): the client's address behind a proxy in
-# NGINX_TRUSTED_PROXIES with it on, the proxy's with it off. On the tunnel listener it is the
-# address the ngrok agent puts in X-Forwarded-For, whatever the switch (default.conf.template).
+# underscore ones are blanked. $remote_addr follows NGINX_REAL_IP_ENABLED like every other route's
+# (real-ip-true.snippet): the client's address behind a proxy in NGINX_TRUSTED_PROXIES with it on,
+# the proxy's with it off.
 
 location ^~ /webhooks/ {
     proxy_pass http://webhook_server;
