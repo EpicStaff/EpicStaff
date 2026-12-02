@@ -400,7 +400,9 @@ def copy_task_node(
         **get_base_node_fields(node),
     )
     new_node.surface_list.set(node.surface_list.all())
-    copy_node_inline_surface(node, new_node, InlineSurface, "task_node", INLINE_SURFACE_CONTENT)
+    copy_node_inline_surface(
+        node, new_node, InlineSurface, "task_node", INLINE_SURFACE_CONTENT, actor
+    )
     return new_node
 
 
@@ -416,7 +418,7 @@ def copy_agent_node(
     )
     new_node.surface_list.set(node.surface_list.all())
     copy_node_inline_surface(
-        node, new_node, AgentInlineSurface, "agent_node", AGENT_INLINE_SURFACE_CONTENT
+        node, new_node, AgentInlineSurface, "agent_node", AGENT_INLINE_SURFACE_CONTENT, actor
     )
     copy_agent_node_tasks(node, new_node)
     return new_node

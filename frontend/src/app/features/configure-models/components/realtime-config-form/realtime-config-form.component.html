@@ -43,7 +43,7 @@
         <div>
             <!-- The edit dialog opens with the focus here: its provider is fixed, so this is its first field. -->
             <app-select
-                cdkFocusInitial
+                [autofocus]="true"
                 formControlName="api_key_secret_id"
                 label="Provider key"
                 variant="boxed"

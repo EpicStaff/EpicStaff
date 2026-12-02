@@ -5,7 +5,8 @@ while one fails, so their libraries ship inside the image like the predefined pa
 
     lock                Write system-venv-requirements/<key>.txt, every dependency pinned
                         by hash, from the pins in SYSTEM_VENV_LIBS. Needs the package index;
-                        run it (`make uv-lock-system-venvs`) after changing a pin.
+                        run it (`make uv-lock-system-venvs`) after changing a pin,
+                        including a built-in tool's requirements.txt.
     check WHEELHOUSE    Build each system venv from WHEELHOUSE alone, through the same
                         UVProvider call the manager makes at startup. Dockerfile.manager runs
                         it, so a pin changed without a new lock fails the image build instead
@@ -83,7 +84,7 @@ async def check(wheelhouse: Path) -> int:
     if failed:
         print(
             f"Missing wheels for {', '.join(failed)}: run `make uv-lock-system-venvs` "
-            "after changing SYSTEM_VENV_LIBS.",
+            "after changing SYSTEM_VENV_LIBS or a built-in tool's requirements.txt.",
             file=sys.stderr,
         )
         return 1

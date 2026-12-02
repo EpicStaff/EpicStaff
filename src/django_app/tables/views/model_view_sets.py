@@ -4,6 +4,7 @@ from dataclasses import asdict
 
 from agents.serializers.surface_serializers import SurfaceReadSerializer
 from agents.services.node_surface_service import NodeSurfaceService
+from agents.services.tool_connection_impact_service import ToolConnectionImpactService
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import NOT_PROVIDED, Count, Exists, F, OuterRef, Prefetch, Q, Value
@@ -76,8 +77,10 @@ from tables.constants.decision_table_constants import (
     CONDITION_INPUT_FIELDS,
 )
 from tables.exceptions import (
+    BuiltInToolCopyRequiresVenvCreateError,
     BuiltInToolModificationError,
     BulkSaveValidationError,
+    ToolUpdateBreaksConnectionsError,
 )
 from tables.filters import (
     KeyValueTableEntryOrderingFilter,
@@ -287,6 +290,7 @@ from tables.services.secrets.secret_code_inspector import (
     secret_code_access,
 )
 from tables.services.secrets.secret_use_checks import (
+    check_agent_node_write,
     check_elevenlabs_realtime_config_write,
     check_gemini_realtime_config_write,
     check_mcp_tool_write,
@@ -297,6 +301,7 @@ from tables.services.secrets.secret_use_checks import (
     check_realtime_config_write,
     check_realtime_transcription_config_write,
     check_system_one_config_write,
+    check_task_node_write,
     check_telegram_trigger_node_write,
     check_twilio_channel_write,
     check_webhook_trigger_node_write,
@@ -493,6 +498,24 @@ class PythonCodeToolViewSet(
         super().__init__(*args, **kwargs)
         self.import_export_service = ViewSetImportExportService(EntityType.PYTHON_CODE_TOOL)
 
+    @transaction.atomic
+    def perform_update(self, serializer):
+        """Save the tool, unless new variables break connections the caller didn't confirm.
+
+        Raises:
+            ToolUpdateBreaksConnectionsError: The new variables make a setting required
+                that some allowed connections don't set, and the request lacks
+                `?confirm_broken_connections=true`.
+        """
+        confirmed = self.request.query_params.get("confirm_broken_connections", "").lower()
+        if "variables" in serializer.validated_data and confirmed != "true":
+            broken = ToolConnectionImpactService.find_broken_connections(
+                serializer.instance, serializer.validated_data["variables"]
+            )
+            if broken:
+                raise ToolUpdateBreaksConnectionsError(broken)
+        super().perform_update(serializer)
+
     def get_queryset(self):
         # Only a user has favorites; any other caller (a plugin service account,
         # the system API key) sees none rather than a filter on a non-user.
@@ -528,6 +551,13 @@ class PythonCodeToolViewSet(
             secret_code_access.assert_user_may_recreate(
                 request.user, self.get_active_org_id(), declared
             )
+        # A copy of a built-in tool with libraries gets a venv with them in this org.
+        if instance.built_in and instance.libraries:
+            effective_permissions = PermissionResolver().resolve(
+                user=request.user, org_id=self.get_active_org_id()
+            )
+            if not effective_permissions.can(ResourceType.VENVS, Permission.CREATE):
+                raise BuiltInToolCopyRequiresVenvCreateError()
 
     @extend_schema(methods=["POST"], **PYTHON_CODE_TOOL_FAVORITE_POST)
     @extend_schema(methods=["DELETE"], **PYTHON_CODE_TOOL_FAVORITE_DELETE)
@@ -1335,6 +1365,7 @@ class AudioTranscriptionNodeViewSet(
 
 
 class TaskNodeViewSet(
+    SecretUseCheckedViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
     ContentHashPreconditionMixin,
@@ -1357,6 +1388,7 @@ class TaskNodeViewSet(
         "inline_surface__knowledge__graph_drift_search_config",
     )
     serializer_class = TaskNodeSerializer
+    secret_use_check = check_task_node_write
 
     @extend_schema(
         responses={
@@ -1381,6 +1413,7 @@ class TaskNodeViewSet(
 
 
 class AgentNodeViewSet(
+    SecretUseCheckedViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
     ContentHashPreconditionMixin,
@@ -1405,6 +1438,7 @@ class AgentNodeViewSet(
         "inline_surface__knowledge__graph_drift_search_config",
     )
     serializer_class = AgentNodeSerializer
+    secret_use_check = check_agent_node_write
 
     @extend_schema(
         responses={
