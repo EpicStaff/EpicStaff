@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from agents.models.agent_models import AgentDefinition
 from ai_models.domain.specs import ModelKind
 from ai_models.repository import CatalogRepository
+from django.conf import settings
 from django.core.validators import RegexValidator
 from rbac.authorship import (
     OMIT_AUTHORSHIP_CONTEXT_KEY,
@@ -26,7 +27,6 @@ from tables.models.realtime_models import (
 )
 from tables.models.secret_models import Secret
 from tables.models.webhook_models import (
-    LOCAL_ONLY_PROVIDERS,
     RealtimeChannel,
     TwilioChannel,
     WebhookTrigger,
@@ -44,6 +44,10 @@ from tables.services.twilio_service import (
     TwilioNoAnswerError,
     TwilioPhoneNumberClaimError,
     TwilioService,
+)
+from tables.services.webhook_reachability import (
+    TWILIO_NEEDS_PUBLIC_HTTPS,
+    trigger_has_public_https_url,
 )
 
 
@@ -331,17 +335,14 @@ class TwilioChannelSerializer(serializers.ModelSerializer):
         attrs = super().validate(attrs)
 
         wt = attrs.get("webhook_trigger")
-        provider_type = wt.provider_type if wt else None
 
-        if provider_type and provider_type in LOCAL_ONLY_PROVIDERS:
-            raise serializers.ValidationError(
-                {
-                    "webhook_trigger": (
-                        "Localhost webhook provider is not reachable by Twilio. "
-                        "Use ngrok or a publicly accessible provider."
-                    )
-                }
-            )
+        # Only a new or changed link: a channel already on a trigger the server can no
+        # longer serve stays editable, and `configure-webhook` still refuses it.
+        links_new_trigger = wt is not None and (
+            self.instance is None or wt.pk != self.instance.webhook_trigger_id
+        )
+        if links_new_trigger and not trigger_has_public_https_url(wt):
+            raise serializers.ValidationError({"webhook_trigger": TWILIO_NEEDS_PUBLIC_HTTPS})
 
         auth = getattr(wt, "auth", None) if wt else None
         if auth is not None and auth.kind not in (WebhookTriggerAuthKind.TWILIO,):
@@ -504,23 +505,48 @@ class RealtimeChannelInternalSerializer(RealtimeChannelSerializer):
         super().__init__(*args, **kwargs)
 
 
-class ConversationRecordingSerializer(serializers.ModelSerializer):
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        from tables.models.realtime_models import (
-            RealtimeAgentChat as _RealtimeAgentChat,
-        )
+def _has_wav_header(file) -> bool:
+    file.seek(0)
+    prefix = file.read(12)
+    # Left at its start, as the upload handler hands it over, for whatever reads it next.
+    file.seek(0)
+    # A WAV file opens with b"RIFF", a 4-byte chunk size, then b"WAVE".
+    return prefix[:4] == b"RIFF" and prefix[8:12] == b"WAVE"
 
-        self.fields["rt_agent_chat"] = serializers.PrimaryKeyRelatedField(
-            queryset=_RealtimeAgentChat.objects.all(),
-            required=False,
-            allow_null=True,
-        )
+
+class ConversationRecordingSerializer(serializers.ModelSerializer):
+    # The realtime service, the only creator, knows its chat only by connection_key.
+    connection_key = serializers.CharField(write_only=True)
 
     class Meta:
         model = ConversationRecording
         fields = "__all__"
-        read_only_fields = ["file_size", "audio_format", "created_at"]
+        read_only_fields = ["rt_agent_chat", "file_size", "audio_format", "created_at"]
+
+    def validate_file(self, file):
+        """Accept only a WAV file of at most MAX_VOICE_RECORDING_SIZE bytes."""
+        if file.size > settings.MAX_VOICE_RECORDING_SIZE:
+            raise serializers.ValidationError(
+                f"A recording may be at most {settings.MAX_VOICE_RECORDING_SIZE} bytes."
+            )
+        if not _has_wav_header(file):
+            raise serializers.ValidationError("A recording must be a WAV file.")
+        return file
+
+    def validate(self, attrs):
+        """Resolve connection_key to the recording's chat.
+
+        Here, before saving: an unknown key found only at save time would leave the file
+        written and no row to delete it.
+        """
+        connection_key = attrs.pop("connection_key")
+        try:
+            attrs["rt_agent_chat"] = RealtimeAgentChat.objects.get(connection_key=connection_key)
+        except RealtimeAgentChat.DoesNotExist as error:
+            raise serializers.ValidationError(
+                {"connection_key": "No matching RealtimeAgentChat found"}
+            ) from error
+        return attrs
 
 
 class RealtimeAgentReadSerializer(serializers.ModelSerializer):

@@ -76,10 +76,10 @@ function pressKey(target: HTMLElement, key: string, keyCode: number): void {
 
 describe('KeyValueTableListComponent row menu', () => {
     it.each([
-        { canRename: true, canDelete: true, labels: ['Rename', 'View Details', 'Delete'] },
-        { canRename: true, canDelete: false, labels: ['Rename', 'View Details'] },
-        { canRename: false, canDelete: true, labels: ['View Details', 'Delete'] },
-        { canRename: false, canDelete: false, labels: ['View Details'] },
+        { canRename: true, canDelete: true, labels: ['Rename', 'View details', 'Delete'] },
+        { canRename: true, canDelete: false, labels: ['Rename', 'View details'] },
+        { canRename: false, canDelete: true, labels: ['View details', 'Delete'] },
+        { canRename: false, canDelete: false, labels: ['View details'] },
     ])('lists $labels with rename $canRename and delete $canDelete', ({ canRename, canDelete, labels }) => {
         const list = renderList(canRename, canDelete);
         expect(list.trigger).not.toBeNull();
@@ -121,12 +121,12 @@ describe('KeyValueTableListComponent row menu', () => {
         expect(document.activeElement).toBe(list.trigger);
     });
 
-    it('opens the table details dialog with the table and the ⋮ to return focus to on "View Details"', () => {
+    it('opens the table details dialog with the table and the ⋮ to return focus to on "View details"', () => {
         const list = renderList(false, false);
         const open = vi.spyOn(TestBed.inject(AuthorshipDetailsDialogService), 'open');
 
         openMenu(list);
-        menuItem(list.overlay, 'View Details').click();
+        menuItem(list.overlay, 'View details').click();
         list.fixture.detectChanges();
 
         expect(open).toHaveBeenCalledExactlyOnceWith('Table Details', TABLE, list.trigger);
@@ -178,7 +178,7 @@ describe('KeyValueTableListComponent row menu', () => {
         pressKey(rename, 'Tab', TAB);
         list.fixture.detectChanges();
 
-        expect(document.activeElement).toBe(menuItem(list.overlay, 'View Details'));
+        expect(document.activeElement).toBe(menuItem(list.overlay, 'View details'));
         expect(menuItems(list.overlay)).toHaveLength(3);
     });
 
@@ -199,7 +199,7 @@ describe('KeyValueTableListComponent row menu', () => {
         const dialog = TestBed.inject(Dialog);
 
         openMenu(list);
-        menuItem(list.overlay, 'View Details').click();
+        menuItem(list.overlay, 'View details').click();
         list.fixture.detectChanges();
         expect(dialog.openDialogs).toHaveLength(1);
         expect(list.overlay.textContent).toContain('Table Details');
@@ -293,7 +293,7 @@ describe('KeyValueTableListComponent header', () => {
         const { fixture, addButton } = renderHeader(true);
         const createRequested = vi.fn();
         fixture.componentInstance.createRequested.subscribe(createRequested);
-        expect(addButton?.textContent?.trim()).toBe('Add');
+        expect(addButton?.textContent?.trim()).toBe('Create');
         addButton?.click();
         expect(createRequested).toHaveBeenCalledOnce();
     });

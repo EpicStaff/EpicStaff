@@ -163,15 +163,25 @@ describe('ClassificationDecisionTableNodeComponent header', () => {
 });
 
 const SYSTEM_ONE_MESSAGE = 'A System One entry needs a config';
-const LLM_MESSAGE = 'LLM config is missing or was deleted';
+const LLM_MESSAGE = 'Model configuration is missing or was deleted';
 
 describe('ClassificationDecisionTableNodeComponent config warnings', () => {
     const systemOneConfigs = signal<{ id: number }[]>([]);
     const systemOneLoaded = signal(false);
 
-    function nodeWith(prompts: Record<string, PromptConfig>): ClassificationDecisionTableNodeModel {
+    function nodeWith(
+        prompts: Record<string, PromptConfig>,
+        fallbackLlmConfig: number | null = null
+    ): ClassificationDecisionTableNodeModel {
         return {
-            data: { table: { prompts, condition_groups: [], default_llm_config: null } },
+            data: {
+                table: {
+                    prompts,
+                    condition_groups: [],
+                    default_llm_config: null,
+                    fallback_llm_config: fallbackLlmConfig,
+                },
+            },
         } as unknown as ClassificationDecisionTableNodeModel;
     }
 
@@ -189,9 +199,9 @@ describe('ClassificationDecisionTableNodeComponent config warnings', () => {
         return { ...llmPrompt(null), kind: 'system_one', system_one_config: config };
     }
 
-    function messagesFor(prompts: Record<string, PromptConfig>): string[] {
+    function messagesFor(prompts: Record<string, PromptConfig>, fallbackLlmConfig: number | null = null): string[] {
         const component = TestBed.runInInjectionContext(() => new ClassificationDecisionTableNodeComponent());
-        component.node = nodeWith(prompts);
+        component.node = nodeWith(prompts, fallbackLlmConfig);
         return component.errorMessages;
     }
 
@@ -250,6 +260,15 @@ describe('ClassificationDecisionTableNodeComponent config warnings', () => {
         expect(messagesFor({ check: llmPrompt(null) })).toEqual([LLM_MESSAGE]);
     });
 
+    // A deleted fallback (e.g. after restoring an old version) would fail the next save, like a deleted default.
+    it.each([
+        { case: 'no fallback LLM', fallback: null, expected: [] as string[] },
+        { case: 'a fallback LLM that exists', fallback: 2, expected: [] },
+        { case: 'a fallback LLM that was deleted', fallback: 99, expected: [LLM_MESSAGE] },
+    ])('warns about a missing LLM config only when it is gone: $case', ({ fallback, expected }) => {
+        expect(messagesFor({ check: llmPrompt(2) }, fallback)).toEqual(expected);
+    });
+
     describe('header badge', () => {
         function render(prompts: Record<string, PromptConfig>): HTMLElement {
             const fixture = TestBed.createComponent(ClassificationDecisionTableNodeComponent);
@@ -276,7 +295,7 @@ describe('ClassificationDecisionTableNodeComponent config warnings', () => {
             const [badge] = badges(render({ check: llmPrompt(null) }));
 
             expect(badge.textContent!.trim()).toBe('⚠ 1 issue');
-            expect(tooltipOf(badge)).toBe('1. LLM config is missing or was deleted.');
+            expect(tooltipOf(badge)).toBe('1. Model configuration is missing or was deleted.');
         });
 
         it('lists several errors one bulleted line each in one chip', () => {

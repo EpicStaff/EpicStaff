@@ -39,7 +39,7 @@ const LABEL_BY_FIELD: Readonly<Record<string, string>> = {
     result_variable: 'Result variable',
     prompt_text: 'Prompt text',
     output_schema: 'Output schema',
-    system_one_config: 'System One config',
+    system_one_config: 'System One configuration',
     input_map: 'Input to classify',
     questions: 'Questions',
     // No field of its own in the card: the card's mark is its only one.

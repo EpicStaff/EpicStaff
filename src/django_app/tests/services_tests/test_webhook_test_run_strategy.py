@@ -1,8 +1,11 @@
+from dataclasses import replace
+
 import pytest
 
 from tables.models import Graph, PythonCode, WebhookTrigger
 from tables.models.graph_models import WebhookTriggerNode
 from tables.models.session_models import SessionTrigger
+from tables.models.webhook_models import ProviderType
 from tables.services.trigger_test_run.registry import TEST_RUN_STRATEGIES
 from tables.services.trigger_test_run.telegram_trigger_strategy import (
     TelegramTriggerTestRunStrategy,
@@ -59,7 +62,7 @@ class TestWebhookTriggerTestRunStrategy:
         # The strategy mirrors `handle_webhook_trigger`; renaming the run variable
         # or changing the trigger in only one of them must fail here.
         webhook_node.webhook_trigger = WebhookTrigger.objects.create(
-            path="strategy-handler-link", org=default_org
+            path="strategy-handler-link", org=default_org, provider_type=ProviderType.DIRECT
         )
         webhook_node.save()
         webhook_trigger_service = WebhookTriggerService()
@@ -69,15 +72,21 @@ class TestWebhookTriggerTestRunStrategy:
         payload = {"order": 1, "items": [{"sku": "A-1"}]}
         strategy = WebhookTriggerTestRunStrategy()
 
+        config_id = f"direct:{default_org.id}:strategy-handler-link"
+
         webhook_trigger_service.handle_webhook_trigger(
-            path="strategy-handler-link", payload=payload
+            path="strategy-handler-link", payload=payload, config_id=config_id
         )
 
         run_session.assert_called_once()
         handler_kwargs = run_session.call_args.kwargs
         assert handler_kwargs["graph_id"] == webhook_node.graph_id
         assert handler_kwargs["variables"] == strategy.build_variables(payload)
-        assert handler_kwargs["trigger"] == strategy.build_trigger(webhook_node, payload)
+        test_run_trigger = strategy.build_trigger(webhook_node, payload)
+        # A test run arrives through no tunnel, so only the config id differs.
+        assert handler_kwargs["trigger"] == replace(
+            test_run_trigger, extra={**test_run_trigger.extra, "config_id": config_id}
+        )
 
 
 def test_registry_maps_each_canvas_node_type_to_its_strategy():

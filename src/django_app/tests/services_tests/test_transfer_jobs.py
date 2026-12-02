@@ -52,6 +52,7 @@ from tables.services.transfer_jobs.runner import (
 )
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tests.storage_backend_fake import FakeStorageBackend
+from tests.storage_tests.in_memory_backend import InMemoryStorageBackend
 
 pytestmark = pytest.mark.django_db
 
@@ -620,9 +621,13 @@ def test_deleting_an_organization_removes_its_transfer_archives(
     job = _export_job(flow, regular_user)
     store.upload_file(job.id, EXPORT_ARCHIVE_NAME, io.BytesIO(b"archive"))
     monkeypatch.setattr(organization_deletion, "TransferArchiveStore", lambda: store)
-    # The org's own files are another cleanup's business.
+    # The org's own files are another purge's business.
     monkeypatch.setattr(
-        TablesOrganizationDeletion, "_clean_up_external_artifacts", staticmethod(lambda *args: None)
+        organization_deletion,
+        "get_storage_backend",
+        lambda organization_prefix, **_: InMemoryStorageBackend(
+            organization_prefix=organization_prefix
+        ),
     )
 
     clean_up = TablesOrganizationDeletion().sweep(flow.org)

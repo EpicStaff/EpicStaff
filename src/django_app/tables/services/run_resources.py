@@ -128,6 +128,7 @@ RUN_REFERENCES: tuple[FollowField | FollowChildren, ...] = (
     FollowChildren("tables.KnowledgeNodeGraphRagDriftSearchConfig", "knowledge_node"),
     FollowField("tables.KeyValueNode", "key_value_table"),
     FollowField("tables.ClassificationDecisionTableNode", "default_llm_config"),
+    FollowField("tables.ClassificationDecisionTableNode", "fallback_llm_config"),
     FollowField("tables.ClassificationDecisionTableNode", "pre_python_code"),
     FollowField("tables.ClassificationDecisionTableNode", "post_python_code"),
     FollowChildren("tables.ClassificationDecisionTablePrompt", "cdt_node"),
@@ -206,6 +207,9 @@ RUN_REFERENCES: tuple[FollowField | FollowChildren, ...] = (
     # Tools and code.
     FollowField("tables.PythonCodeTool", "python_code"),
     FollowField("tables.PythonCode", "secrets"),
+    # The venv the code runs in. Its custom libraries are not reached: a venv names them
+    # inside the sandbox, by name, with no link in this database for the walk to follow.
+    FollowField("tables.PythonCode", "venv"),
     FollowField("tables.McpTool", "auth_secret"),
     # Knowledge: every RAG of a collection, not only the one a node picks.
     FollowChildren("tables.BaseRagType", "source_collection"),
@@ -226,7 +230,7 @@ RUN_REFERENCES: tuple[FollowField | FollowChildren, ...] = (
     FollowField("tables.WebhookTriggerAuth", "secret"),
     FollowChildren("tables.NgrokWebhookConfig", "trigger"),
     FollowField("tables.NgrokWebhookConfig", "auth_token_secret"),
-    FollowChildren("tables.LocalhostWebhookConfig", "trigger"),
+    FollowChildren("tables.DirectWebhookConfig", "trigger"),
     # Voice channels.
     FollowField("tables.RealtimeChannel", "realtime_agent_definition"),
     FollowChildren("tables.TwilioChannel", "channel"),
@@ -291,6 +295,7 @@ RUN_TRAVERSAL_STOPS: Mapping[tuple[str, str], str] = MappingProxyType(
         ("tables.TaskMcpTools", "tool"): "A legacy crew-task link.",
         ("tables.PythonCodeToolFavorite", "tool"): "A person's favourites.",
         ("tables.McpToolFavorite", "tool"): "A person's favourites.",
+        ("ai_models.LLMModelFavorite", "llm_model"): "A person's favourites.",
     }
 )
 
@@ -301,6 +306,8 @@ RUN_START_MODELS: Mapping[RunKind, str] = MappingProxyType(
         RunKind.REALTIME: "agents.AgentDefinition",
         RunKind.VOICE_CHANNEL: "tables.RealtimeChannel",
         RunKind.CODE: "tables.PythonCode",
+        RunKind.LLM_CONFIG: "ai_models.LLMConfig",
+        RunKind.EMBEDDING_CONFIG: "ai_models.EmbeddingConfig",
     }
 )
 

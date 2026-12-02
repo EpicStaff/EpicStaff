@@ -46,13 +46,14 @@
                     for="collection-name"
                     class="select-rag__config-label"
                 >
-                    LLM Model
+                    AI Model
                 </label>
 
                 <app-llm-model-selector
                     class="select-rag__config-select"
-                    [placeholder]="'Select LLM config'"
+                    [placeholder]="'Select model configuration'"
                     [(ngModel)]="selectedLLM"
+                    [ngModelOptions]="{ standalone: true }"
                 />
             </div>
         }

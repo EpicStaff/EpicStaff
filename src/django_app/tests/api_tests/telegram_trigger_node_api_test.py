@@ -11,6 +11,7 @@ from tables.services.telegram_trigger_service import TelegramTriggerService
 from tables.models import Secret
 from tables.models.graph_models import Graph, TelegramTriggerNode
 from tables.models.webhook_models import (
+    DirectWebhookConfig,
     NgrokWebhookConfig,
     ProviderType,
     WebhookTrigger,
@@ -20,6 +21,12 @@ from tables.models.webhook_models import (
 from tables.services.secrets import secret_encryption, secret_service
 from tables.services.webhook_trigger_service import WebhookTriggerService
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+
+
+def _direct_trigger(org, path: str) -> WebhookTrigger:
+    trigger = WebhookTrigger.objects.create(path=path, provider_type=ProviderType.DIRECT, org=org)
+    DirectWebhookConfig.objects.create(trigger=trigger)
+    return trigger
 
 
 @pytest.mark.django_db
@@ -143,29 +150,23 @@ class TestTelegramTriggerViewSet:
         # service should still be called (signal)
         mock_telegram_service.assert_called()
 
-    def test_create_telegram_trigger_node_rejects_localhost_provider(
-        self, auth_client, graph, default_org
+    def test_create_telegram_trigger_node_rejects_direct_trigger_without_public_https(
+        self, auth_client, graph, default_org, server_without_public_https
     ):
-        """
-        POST must 400 when the linked webhook_trigger uses the
-        localhost provider — Telegram's setWebhook API requires a public
-        HTTPS URL and can never reach a localhost tunnel. Mirrors
-        TwilioChannelSerializer.validate() rejecting localhost for Twilio.
-        """
-        from tables.models.webhook_models import LocalhostWebhookConfig, ProviderType
+        """Telegram only calls a public https address, so a direct trigger on a server
+        without one cannot take a Telegram node."""
+        from tables.models.webhook_models import DirectWebhookConfig, ProviderType
 
         trigger = WebhookTrigger.objects.create(
-            path="tg-create-localhost",
-            provider_type=ProviderType.LOCALHOST,
+            path="tg-create-direct",
+            provider_type=ProviderType.DIRECT,
             org=default_org,
         )
-        LocalhostWebhookConfig.objects.create(
-            trigger=trigger, name="tg-localhost", domain="localhost:8009"
-        )
+        DirectWebhookConfig.objects.create(trigger=trigger)
 
         url = reverse("telegramtriggernode-list")
         data = {
-            "node_name": "TelegramLocalhostRejected",
+            "node_name": "TelegramDirectRejected",
             "telegram_bot_api_key": "123456:ABC-DEF",
             "graph": graph.id,
             "webhook_trigger": trigger.id,
@@ -175,10 +176,114 @@ class TestTelegramTriggerViewSet:
         response = auth_client.post(url, data, format="json")
 
         assert response.status_code == 400, response.json()
-        assert "localhost" in str(response.json()).lower()
+        assert response.json()["message"] == (
+            "webhook_trigger: Telegram needs a public https address. "
+            "Set WEBHOOK_PUBLIC_BASE_URL to this server's https address, or use Ngrok."
+        )
         assert not TelegramTriggerNode.objects.filter(
-            node_name="TelegramLocalhostRejected"
+            node_name="TelegramDirectRejected"
         ).exists()
+
+    def test_create_telegram_trigger_node_accepts_direct_trigger_with_public_https(
+        self, auth_client, graph, default_org, mock_telegram_service, server_with_public_https
+    ):
+        trigger = WebhookTrigger.objects.create(
+            path="tg-create-direct-public",
+            provider_type=ProviderType.DIRECT,
+            org=default_org,
+        )
+        DirectWebhookConfig.objects.create(trigger=trigger)
+        secret = secret_service.create(
+            text="123456:ABC-DEF", org=graph.org, name="tg-create-direct-public-key"
+        )
+
+        response = auth_client.post(
+            reverse("telegramtriggernode-list"),
+            {
+                "node_name": "TelegramDirectAccepted",
+                "telegram_bot_api_key_secret_id": secret.id,
+                "graph": graph.id,
+                "webhook_trigger": trigger.id,
+                "fields": [],
+            },
+            format="json",
+        )
+
+        assert response.status_code == 201, response.json()
+        assert response.json()["webhook_trigger"] == trigger.id
+        assert TelegramTriggerNode.objects.get(node_name="TelegramDirectAccepted").webhook_trigger == trigger
+
+    def test_a_node_already_on_a_direct_trigger_stays_editable_without_public_https(
+        self, auth_client, graph, default_org, mock_telegram_service, server_without_public_https
+    ):
+        """Linked while the server had a public https address; the `public_url_not_https`
+        registration blocker reports it now, and the node can still be saved."""
+        trigger = _direct_trigger(default_org, "tg-direct-kept")
+        node = TelegramTriggerNode.objects.create(
+            node_name="Bot", graph=graph, webhook_trigger=trigger
+        )
+
+        response = auth_client.patch(
+            reverse("telegramtriggernode-detail", args=[node.id]),
+            {"node_name": "Renamed", "webhook_trigger": trigger.id},
+            format="json",
+        )
+
+        assert response.status_code == 200, response.json()
+        node.refresh_from_db()
+        assert (node.node_name, node.webhook_trigger_id) == ("Renamed", trigger.id)
+
+    def test_linking_an_existing_node_to_a_direct_trigger_is_refused_without_public_https(
+        self, auth_client, graph, default_org, mock_telegram_service, server_without_public_https
+    ):
+        trigger = _direct_trigger(default_org, "tg-direct-new-link")
+        node = TelegramTriggerNode.objects.create(node_name="Bot", graph=graph)
+
+        response = auth_client.patch(
+            reverse("telegramtriggernode-detail", args=[node.id]),
+            {"webhook_trigger": trigger.id},
+            format="json",
+        )
+
+        assert response.status_code == 400, response.json()
+        assert response.json()["message"] == (
+            "webhook_trigger: Telegram needs a public https address. "
+            "Set WEBHOOK_PUBLIC_BASE_URL to this server's https address, or use Ngrok."
+        )
+        node.refresh_from_db()
+        assert node.webhook_trigger_id is None
+
+    def test_the_flow_save_keeps_a_node_on_a_direct_trigger_without_public_https(
+        self, auth_client, graph, default_org, mock_telegram_service, server_without_public_https
+    ):
+        """The flow save sends the node's trigger with every change to the node."""
+        trigger = _direct_trigger(default_org, "tg-direct-flow-save")
+        node = TelegramTriggerNode.objects.create(
+            node_name="Bot", graph=graph, webhook_trigger=trigger
+        )
+        graph.refresh_from_db()
+
+        response = auth_client.post(
+            reverse("graphs-save-flow", args=[graph.id]),
+            {
+                "save_version": graph.save_version,
+                "telegram_trigger_node_list": [
+                    {
+                        "id": node.id,
+                        "graph": graph.id,
+                        "node_name": "Renamed",
+                        "metadata": {},
+                        "fields": [],
+                        "webhook_trigger": trigger.id,
+                    }
+                ],
+            },
+            format="json",
+        )
+
+        assert response.status_code == 200, response.content
+        node.refresh_from_db()
+        assert (node.node_name, node.webhook_trigger_id) == ("Renamed", trigger.id)
 
     def test_get_telegram_trigger_node_expands_nested_trigger_info(
         self, auth_client, graph, mock_telegram_service, default_org
@@ -188,10 +293,8 @@ class TestTelegramTriggerViewSet:
         expand `webhook_trigger` to its full nested representation, not just
         the bare id — write side (POST/PATCH) is unaffected.
 
-        Uses an ngrok-backed trigger (not localhost) — this rejects
-        localhost trigger config on TelegramTriggerNode create/update, so a
-        localhost trigger can no longer be used here; ngrok is a publicly
-        reachable equivalent for exercising the nested-expansion behavior.
+        Uses an ngrok-backed trigger: a direct trigger takes a Telegram node only
+        on a server with a public https address, and ngrok always has one.
         """
         from tables.models.webhook_models import NgrokWebhookConfig, ProviderType
 
@@ -241,28 +344,27 @@ class TestTelegramTriggerViewSet:
 
 
 @pytest.mark.django_db
-class TestTelegramTriggerServiceLocalhostGuard:
-    """TelegramTriggerService.register_telegram_trigger() must reject
-    localhost-provider webhook triggers before ever calling Telegram's
-    setWebhook API, mirroring TwilioChannel.validate_provider()."""
+class TestTelegramTriggerServicePublicAddressGuard:
+    """Registration refuses a direct trigger on a server without a public https address
+    before it calls Telegram."""
 
-    def test_register_telegram_trigger_rejects_localhost_provider(self, default_org):
+    def test_register_telegram_trigger_rejects_direct_trigger_without_public_https(
+        self, default_org, server_without_public_https
+    ):
         from tables.exceptions import RegisterTelegramTriggerError
-        from tables.models.webhook_models import LocalhostWebhookConfig, ProviderType
+        from tables.models.webhook_models import DirectWebhookConfig, ProviderType
 
         trigger = WebhookTrigger.objects.create(
-            path="tg-localhost-reject",
-            provider_type=ProviderType.LOCALHOST,
+            path="tg-direct-reject",
+            provider_type=ProviderType.DIRECT,
             org=default_org,
         )
-        LocalhostWebhookConfig.objects.create(
-            trigger=trigger, name="tg-localhost", domain="localhost:8009"
-        )
+        DirectWebhookConfig.objects.create(trigger=trigger)
         secret = secret_service.create(
-            text="123456:fake", org=default_org, name="tg-localhost-reject-key"
+            text="123456:fake", org=default_org, name="tg-direct-reject-key"
         )
         node = TelegramTriggerNode(
-            node_name="LocalhostNode",
+            node_name="DirectNode",
             telegram_bot_api_key_secret=secret,
             webhook_trigger=trigger,
         )
@@ -270,13 +372,13 @@ class TestTelegramTriggerServiceLocalhostGuard:
         with pytest.raises(RegisterTelegramTriggerError) as exc_info:
             TelegramTriggerService().register_telegram_trigger(node)
 
-        assert "localhost" in str(exc_info.value).lower()
+        assert "public https address" in str(exc_info.value.detail)
 
     def test_register_telegram_trigger_succeeds_with_ngrok_provider(
         self, default_org, mocker
     ):
         """Regression: an ngrok-backed trigger must still register normally
-        after the localhost guard was added."""
+        after the public-address guard was added."""
         from tables.models.webhook_models import (
             NgrokWebhookConfig,
             ProviderType,
@@ -334,7 +436,7 @@ class TestTelegramTriggerServiceLocalhostGuard:
         mock_call.assert_called_once()
         _, kwargs = mock_call.call_args
         assert kwargs["params"]["url"] == (
-            "https://abcd1234.ngrok-free.app/webhooks/tg-ngrok-ok/"
+            f"https://abcd1234.ngrok-free.app/webhooks/{trigger.public_id.hex}/tg-ngrok-ok/"
         )
 
         # C4: a resync of the SAME node/trigger (e.g. another
@@ -344,7 +446,9 @@ class TestTelegramTriggerServiceLocalhostGuard:
             "tables.services.telegram_trigger_service.requests.request",
             return_value=_telegram_response(
                 "https://api.telegram.org",
-                body=_webhook_info_body("https://abcd1234.ngrok-free.app/webhooks/tg-ngrok-ok/"),
+                body=_webhook_info_body(
+                    f"https://abcd1234.ngrok-free.app/webhooks/{trigger.public_id.hex}/tg-ngrok-ok/"
+                ),
             ),
         )
         mock_call.reset_mock()
@@ -384,6 +488,11 @@ def _webhook_info_body(url, **extra):
 
 def _webhook_info_url(node_id):
     return reverse("telegramtriggernode-webhook-info", args=[node_id])
+
+
+def _callback_url(trigger, base_url=TUNNEL_URL):
+    """The URL Telegram must call for `trigger`: its public id and path, with a slash."""
+    return f"{base_url}/webhooks/{trigger.public_id.hex}/{trigger.path}/"
 
 
 @pytest.fixture
@@ -429,6 +538,8 @@ def _make_node(
                     text="ngrok-token", org=org, name=f"{path}-ngrok-secret"
                 ),
             )
+        if provider_type == ProviderType.DIRECT:
+            DirectWebhookConfig.objects.create(trigger=trigger)
         if telegram_secret_token is not None:
             WebhookTriggerService().set_trigger_auth_secret(
                 trigger,
@@ -456,14 +567,14 @@ class TestTelegramTriggerNodeWebhookInfo:
         # Node saves resync tunnels over Redis and call setWebhook; neither is under test here.
         mocker.patch.object(WebhookTriggerService, "register_webhooks", return_value=True)
 
-    @pytest.mark.parametrize(
-        "registered_url",
-        [f"{TUNNEL_URL}/webhooks/tg-info-path/", f"{TUNNEL_URL}/webhooks/tg-info-path"],
-    )
+    @pytest.mark.parametrize("strip_trailing_slash", [False, True])
     def test_registered_url_equal_to_own_callback_is_a_match(
-        self, auth_client, default_org, tunnel_url, telegram_api, registered_url
+        self, auth_client, default_org, tunnel_url, telegram_api, strip_trailing_slash
     ):
         node = _make_node(default_org)
+        registered_url = _callback_url(node.webhook_trigger)
+        if strip_trailing_slash:
+            registered_url = registered_url.rstrip("/")
         telegram_api.return_value = _telegram_response(
             "https://api.telegram.org", body=_webhook_info_body(registered_url)
         )
@@ -473,7 +584,7 @@ class TestTelegramTriggerNodeWebhookInfo:
         assert response.status_code == 200, response.content
         assert response.json() == {
             "registered_url": registered_url,
-            "expected_url": f"{TUNNEL_URL}/webhooks/tg-info-path/",
+            "expected_url": _callback_url(node.webhook_trigger),
             "is_match": True,
             "pending_update_count": 0,
             "last_error_message": None,
@@ -505,11 +616,30 @@ class TestTelegramTriggerNodeWebhookInfo:
         assert response.status_code == 200, response.content
         body = response.json()
         assert body["registered_url"] == other_url
-        assert body["expected_url"] == f"{TUNNEL_URL}/webhooks/tg-info-path/"
+        assert body["expected_url"] == _callback_url(node.webhook_trigger)
         assert body["is_match"] is False
         assert body["pending_update_count"] == 3
         assert body["last_error_message"] == "Wrong response from the webhook: 404 Not Found"
         assert body["last_error_date"] == "2023-11-14T22:13:20Z"
+
+    def test_a_bot_still_registered_at_the_old_url_is_a_mismatch(
+        self, auth_client, default_org, tunnel_url, telegram_api
+    ):
+        """The webhook service still serves the old URL while the trigger has its legacy
+        route, so nothing breaks on upgrade; the mismatch lets the panel offer to register
+        the bot at the new URL."""
+        node = _make_node(default_org)
+        old_url = f"{TUNNEL_URL}/webhooks/tg-info-path/"
+        telegram_api.return_value = _telegram_response(
+            "https://api.telegram.org", body=_webhook_info_body(old_url)
+        )
+
+        response = auth_client.get(_webhook_info_url(node.id))
+
+        assert response.status_code == 200, response.content
+        assert response.json()["registered_url"] == old_url
+        assert response.json()["expected_url"] == _callback_url(node.webhook_trigger)
+        assert response.json()["is_match"] is False
 
     def test_no_webhook_registered_returns_null_url_and_no_match(
         self, auth_client, default_org, tunnel_url, telegram_api
@@ -523,7 +653,7 @@ class TestTelegramTriggerNodeWebhookInfo:
 
         assert response.status_code == 200, response.content
         assert response.json()["registered_url"] is None
-        assert response.json()["expected_url"] == f"{TUNNEL_URL}/webhooks/tg-info-path/"
+        assert response.json()["expected_url"] == _callback_url(node.webhook_trigger)
         assert response.json()["is_match"] is False
 
     def test_unavailable_tunnel_returns_null_expected_url_but_still_the_registered_url(
@@ -531,7 +661,7 @@ class TestTelegramTriggerNodeWebhookInfo:
     ):
         mocker.patch.object(WebhookTriggerService, "get_tunnel_url_for_trigger", return_value=None)
         node = _make_node(default_org)
-        registered_url = f"{TUNNEL_URL}/webhooks/tg-info-path/"
+        registered_url = _callback_url(node.webhook_trigger)
         telegram_api.return_value = _telegram_response(
             "https://api.telegram.org", body=_webhook_info_body(registered_url)
         )
@@ -560,13 +690,13 @@ class TestTelegramTriggerNodeWebhookInfo:
         assert response.json()["registered_url"] is None
         assert response.json()["is_match"] is None
 
-    def test_localhost_trigger_has_no_expected_url_even_with_a_tunnel(
-        self, auth_client, default_org, tunnel_url, telegram_api
+    def test_direct_trigger_without_public_https_has_no_expected_url(
+        self, auth_client, default_org, tunnel_url, telegram_api, server_without_public_https
     ):
         node = _make_node(
-            default_org, provider_type=ProviderType.LOCALHOST, telegram_secret_token=None
+            default_org, provider_type=ProviderType.DIRECT, telegram_secret_token=None
         )
-        registered_url = f"{TUNNEL_URL}/webhooks/tg-info-path/"
+        registered_url = _callback_url(node.webhook_trigger)
         telegram_api.return_value = _telegram_response(
             "https://api.telegram.org", body=_webhook_info_body(registered_url)
         )
@@ -577,6 +707,22 @@ class TestTelegramTriggerNodeWebhookInfo:
         assert response.json()["expected_url"] is None
         assert response.json()["is_match"] is None
         tunnel_url.assert_not_called()
+
+    def test_direct_trigger_with_public_https_expects_the_server_address(
+        self, auth_client, default_org, telegram_api, server_with_public_https
+    ):
+        node = _make_node(default_org, provider_type=ProviderType.DIRECT)
+        expected_url = _callback_url(node.webhook_trigger, base_url="https://staff.example.com")
+        telegram_api.return_value = _telegram_response(
+            "https://api.telegram.org", body=_webhook_info_body(expected_url)
+        )
+
+        response = auth_client.get(_webhook_info_url(node.id))
+
+        assert response.status_code == 200, response.content
+        assert response.json()["expected_url"] == expected_url
+        assert response.json()["is_match"] is True
+        assert response.json()["registration_blocker"] is None
 
     def test_trigger_without_telegram_secret_reports_the_blocker_next_to_live_info(
         self, auth_client, default_org, tunnel_url, telegram_api
@@ -602,7 +748,7 @@ class TestTelegramTriggerNodeWebhookInfo:
         }
         # The bot key is fine, so Telegram's live state is still reported.
         assert body["registered_url"] == registered_url
-        assert body["expected_url"] == f"{TUNNEL_URL}/webhooks/tg-info-path/"
+        assert body["expected_url"] == _callback_url(node.webhook_trigger)
         assert body["is_match"] is False
         # The blocker itself costs no Telegram call: only the one getWebhookInfo.
         assert telegram_api.call_count == 1
@@ -613,15 +759,22 @@ class TestTelegramTriggerNodeWebhookInfo:
         [
             ("no_webhook_trigger", {"with_webhook_trigger": False}),
             ("no_tunnel_provider", {"provider_type": None}),
-            # Telegram auth cannot be set on a localhost trigger at all.
+            # Telegram auth cannot be set on such a trigger at all.
             (
-                "localhost_provider",
-                {"provider_type": ProviderType.LOCALHOST, "telegram_secret_token": None},
+                "public_url_not_https",
+                {"provider_type": ProviderType.DIRECT, "telegram_secret_token": None},
             ),
         ],
     )
     def test_trigger_configuration_blocker_is_reported(
-        self, auth_client, default_org, tunnel_url, telegram_api, blocker_code, node_options
+        self,
+        auth_client,
+        default_org,
+        tunnel_url,
+        telegram_api,
+        server_without_public_https,
+        blocker_code,
+        node_options,
     ):
         node = _make_node(default_org, **node_options)
         telegram_api.return_value = _telegram_response(
@@ -906,8 +1059,6 @@ class _StatefulTelegramApi:
 
 @pytest.mark.django_db
 class TestTelegramTriggerNodeRegisterWebhook:
-    EXPECTED_URL = f"{TUNNEL_URL}/webhooks/tg-info-path/"
-
     @pytest.fixture(autouse=True)
     def _stub_tunnel_resync(self, mocker):
         mocker.patch.object(WebhookTriggerService, "register_webhooks", return_value=True)
@@ -932,13 +1083,14 @@ class TestTelegramTriggerNodeRegisterWebhook:
         self, auth_client, default_org, tunnel_url, telegram
     ):
         node = self._create_node(default_org)
+        expected_url = _callback_url(node.webhook_trigger)
 
         response = auth_client.post(_register_webhook_url(node.id))
 
         assert response.status_code == 200, response.content
         assert response.json() == {
-            "registered_url": self.EXPECTED_URL,
-            "expected_url": self.EXPECTED_URL,
+            "registered_url": expected_url,
+            "expected_url": expected_url,
             "is_match": True,
             "pending_update_count": 0,
             "last_error_message": None,
@@ -947,19 +1099,20 @@ class TestTelegramTriggerNodeRegisterWebhook:
         }
         assert telegram.endpoints == ["setWebhook", "getWebhookInfo"]
         node.webhook_trigger.auth.refresh_from_db()
-        assert node.webhook_trigger.auth.registered_webhook_url == self.EXPECTED_URL
+        assert node.webhook_trigger.auth.registered_webhook_url == expected_url
         assert BOT_TOKEN not in response.content.decode()
 
     def test_takes_the_bot_key_over_from_another_trigger(
         self, auth_client, default_org, tunnel_url, telegram
     ):
         node = self._create_node(default_org)
+        expected_url = _callback_url(node.webhook_trigger)
         telegram.registered_url = f"{TUNNEL_URL}/webhooks/other-node-path/"
 
         response = auth_client.post(_register_webhook_url(node.id))
 
         assert response.status_code == 200, response.content
-        assert response.json()["registered_url"] == self.EXPECTED_URL
+        assert response.json()["registered_url"] == expected_url
         assert response.json()["is_match"] is True
         assert telegram.endpoints.count("setWebhook") == 1
 
@@ -1103,6 +1256,7 @@ class TestTelegramTriggerNodeRegisterWebhook:
         self, auth_client, default_org, tunnel_url, telegram, captured_logs
     ):
         node = self._create_node(default_org)
+        expected_url = _callback_url(node.webhook_trigger)
         set_webhook = telegram.__call__
 
         def _webhook_info_unreachable(method, url, params=None, **kwargs):
@@ -1119,8 +1273,8 @@ class TestTelegramTriggerNodeRegisterWebhook:
 
         assert response.status_code == 200, response.content
         assert response.json() == {
-            "registered_url": self.EXPECTED_URL,
-            "expected_url": self.EXPECTED_URL,
+            "registered_url": expected_url,
+            "expected_url": expected_url,
             "is_match": True,
             "pending_update_count": None,
             "last_error_message": None,

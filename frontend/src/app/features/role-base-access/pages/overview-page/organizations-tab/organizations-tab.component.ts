@@ -117,7 +117,7 @@ export class OrganizationsTabComponent {
         { key: 'actions', label: 'Actions', width: 'max-content', pinned: 'end' },
     ];
 
-    organizations = this.organizationStorage.organizations;
+    organizations = this.organizationStorage.listedOrganizations;
 
     tableData = computed<TableRow[]>(() => this.organizations().map((org) => this.orgToRow(org)));
 
@@ -134,7 +134,7 @@ export class OrganizationsTabComponent {
                 tap(() => this.isLoading.set(true)),
                 switchMap(([statusFilter, searchTerm]) =>
                     this.organizationStorage
-                        .getOrganizations(true, {
+                        .listOrganizations({
                             is_active: statusFilter.length ? statusFilter : undefined,
                             search: searchTerm || undefined,
                         })

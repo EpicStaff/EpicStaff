@@ -38,30 +38,30 @@ function itemLabels(host: HTMLElement): string[] {
     return menuItems(host).map((item) => item.textContent?.trim() ?? '');
 }
 
-describe('FlowMenuComponent "View Details" item', () => {
+describe('FlowMenuComponent "View details" item', () => {
     it('sits between Export and Delete, after every other item', () => {
         const rendered = render(() => true);
         openMenu(rendered);
 
         expect(itemLabels(rendered.host)).toEqual([
-            'View Sessions',
+            'View sessions',
             'Run',
             'Edit',
             'Copy',
             'Export',
-            'View Details',
+            'View details',
             'Delete',
         ]);
     });
 
     it("emits each item's own action", () => {
         const expected: Record<string, FlowMenuAction> = {
-            'View Sessions': 'viewSessions',
+            'View sessions': 'viewSessions',
             Run: 'run',
             Edit: 'rename',
             Copy: 'copy',
             Export: 'export',
-            'View Details': 'viewDetails',
+            'View details': 'viewDetails',
             Delete: 'delete',
         };
         const rendered = render(() => true);
@@ -82,7 +82,7 @@ describe('FlowMenuComponent "View Details" item', () => {
         openMenu(rendered);
 
         menuItems(rendered.host)
-            .find((item) => item.textContent?.trim() === 'View Details')!
+            .find((item) => item.textContent?.trim() === 'View details')!
             .click();
         rendered.fixture.detectChanges();
 
@@ -97,7 +97,7 @@ describe('FlowMenuComponent "Run" item', () => {
         const rendered = render((resource, action) => resource === ResourceCode.Flows && action === ActionCode.Use);
         openMenu(rendered);
 
-        expect(itemLabels(rendered.host)).toEqual(['View Sessions', 'Run', 'View Details']);
+        expect(itemLabels(rendered.host)).toEqual(['View sessions', 'Run', 'View details']);
     });
 
     it('is hidden from a user who cannot run flows, leaving every other item', () => {
@@ -105,11 +105,11 @@ describe('FlowMenuComponent "Run" item', () => {
         openMenu(rendered);
 
         expect(itemLabels(rendered.host)).toEqual([
-            'View Sessions',
+            'View sessions',
             'Edit',
             'Copy',
             'Export',
-            'View Details',
+            'View details',
             'Delete',
         ]);
     });

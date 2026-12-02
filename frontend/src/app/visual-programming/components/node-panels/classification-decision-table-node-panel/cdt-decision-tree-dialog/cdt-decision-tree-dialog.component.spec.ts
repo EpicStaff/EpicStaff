@@ -465,7 +465,9 @@ describe('CdtDecisionTreeDialogComponent — explanations', () => {
                 21,
                 expect.objectContaining({ llm_config: MODEL })
             );
-            expect(detailText()).toBe('The selected model has no API key. Choose another model or add a key.');
+            expect(detailText()).toBe(
+                'The selected model has no provider key. Choose another model or add a provider key.'
+            );
         });
 
         it('asks about a model the picker does not list, and lets the endpoint say it is gone', () => {
@@ -507,6 +509,7 @@ describe('CdtDecisionTreeDialogComponent — explanations', () => {
             ['cdt_explain_llm_config_not_found', CDT_TREE_COPY.explainModelGone],
             ['cdt_explain_llm_config_missing_key', CDT_TREE_COPY.explainNoApiKey],
             ['cdt_explain_upstream_failed', CDT_TREE_COPY.explainUpstreamFailed],
+            ['cdt_explain_timed_out', CDT_TREE_COPY.explainTimedOut],
             ['something_else', CDT_TREE_COPY.explainFailed],
             // Not a key of the lookup, however it is spelt.
             ['constructor', CDT_TREE_COPY.explainFailed],
@@ -523,7 +526,7 @@ describe('CdtDecisionTreeDialogComponent — explanations', () => {
         // The developer-approved wording, pinned: a rewording has to be a decision, not a drive-by.
         it('says the approved sentences for a missing key and a missing model', () => {
             expect(explainErrorMessage(missingKeyError())).toBe(
-                'The selected model has no API key. Choose another model or add a key.'
+                'The selected model has no provider key. Choose another model or add a provider key.'
             );
             expect(
                 explainErrorMessage(
@@ -697,6 +700,7 @@ describe('CdtDecisionTreeDialogComponent — explanations', () => {
             ['cdt_explain_llm_config_not_found', 404, CDT_TREE_COPY.explainModelGone],
             ['cdt_explain_llm_config_missing_key', 422, CDT_TREE_COPY.explainNoApiKey],
             ['cdt_explain_upstream_failed', 502, CDT_TREE_COPY.explainUpstreamFailed],
+            ['cdt_explain_timed_out', 504, CDT_TREE_COPY.explainTimedOut],
         ])('reads a failed request’s %s the way Explain Step does', (code, status, message) => {
             mountMixed();
             explainApi.explain.mockReturnValue(throwError(() => new HttpErrorResponse({ status, error: { code } })));
@@ -749,7 +753,9 @@ describe('CdtDecisionTreeDialogComponent — explanations', () => {
             clickExplainAll();
 
             expect(explainApi.explain).toHaveBeenCalledTimes(1);
-            expect(notice()).toBe('The selected model has no API key. Choose another model or add a key.');
+            expect(notice()).toBe(
+                'The selected model has no provider key. Choose another model or add a provider key.'
+            );
         });
 
         it('counts an explanation too long to save among the steps that could not be explained', () => {

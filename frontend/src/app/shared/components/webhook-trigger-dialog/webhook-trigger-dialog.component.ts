@@ -14,8 +14,9 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormBuilder, FormGroup, ReactiveFormsModule } from '@angular/forms';
 import { EnterSubmitDirective } from '@shared/directives';
 import { WebhookTriggerModel } from '@shared/models';
-import { extractHttpErrorMessage, isClientError } from '@shared/utils';
+import { extractHttpErrorMessage, isClientError, showTelegramRegistrationWarning } from '@shared/utils';
 
+import { ToastService } from '../../../services/notifications';
 import { WebhookTriggerService } from '../../services/webhook-trigger/webhook-trigger.service';
 import { ButtonComponent } from '../buttons';
 import { ErrorBannerComponent } from '../error-banner/error-banner.component';
@@ -43,9 +44,12 @@ export interface WebhookTriggerDialogData {
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class WebhookTriggerDialogComponent implements OnInit {
+    private readonly triggerField = viewChild.required(WebhookTriggerFieldComponent);
+
     private fb = inject(FormBuilder);
     private dialogRef = inject(DialogRef<WebhookTriggerModel | null>);
     private service = inject(WebhookTriggerService);
+    private toastService = inject(ToastService);
     private destroyRef = inject(DestroyRef);
     private readonly field = viewChild(WebhookTriggerFieldComponent);
 
@@ -76,8 +80,10 @@ export class WebhookTriggerDialogComponent implements OnInit {
             this.form.markAllAsTouched();
             return;
         }
-        const trigger = this.form.value.webhook_trigger as WebhookTriggerModel | null;
-        if (!trigger) {
+        // Built by the field, not taken from the form control: an untouched control still holds the trigger as loaded,
+        // and saving that would send its loaded state back, undoing a switch made since it was loaded.
+        const trigger = this.triggerField().currentValue();
+        if (trigger == null || typeof trigger === 'number') {
             return;
         }
 
@@ -87,7 +93,10 @@ export class WebhookTriggerDialogComponent implements OnInit {
         const request$ = trigger.id ? this.service.update(trigger.id, trigger) : this.service.create(trigger);
 
         request$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
-            next: (saved) => this.dialogRef.close(saved),
+            next: (saved) => {
+                showTelegramRegistrationWarning(this.toastService, saved);
+                this.dialogRef.close(saved);
+            },
             error: (err: HttpErrorResponse) => {
                 const fallback = 'Failed to save webhook trigger.';
                 this.errorMessage.set(isClientError(err) ? extractHttpErrorMessage(err, fallback) : fallback);

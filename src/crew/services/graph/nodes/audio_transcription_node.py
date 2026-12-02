@@ -2,6 +2,13 @@ from services.graph.nodes.python_node import PythonNode
 from src.shared.models import PythonCodeData
 from src.shared.models.storage_scope import StorageCredentials
 
+# The Whisper model the sandbox worker image carries (src/sandbox_new/Dockerfile.worker
+# downloads it at a fixed revision when the image is built). The node loads it from here
+# and never by name: a name makes faster-whisper fetch the model from Hugging Face on
+# every run, which fails when the sandbox blocks the network, and fetches whatever
+# revision the model repository holds at that moment.
+WHISPER_MODEL_DIR = "/usr/share/epicstaff/models/faster-whisper-small"
+
 
 class AudioTranscriptionNode(PythonNode):
     TYPE = "AUDIO_TRANSCRIPTION"
@@ -53,6 +60,8 @@ import tempfile
 from epicstaff_storage import storage
 from pydub import AudioSegment
 
+WHISPER_MODEL_DIR = {WHISPER_MODEL_DIR!r}
+
 
 def transcribe_audio(file_data_path: str):
     from faster_whisper import WhisperModel
@@ -72,7 +81,13 @@ def transcribe_audio(file_data_path: str):
         os.remove(input_path)
 
     try:
-        model = WhisperModel("small", device="cpu", compute_type="int8")
+        if not os.path.isdir(WHISPER_MODEL_DIR):
+            raise RuntimeError(
+                f"The Whisper model is missing from {{WHISPER_MODEL_DIR}}: rebuild the sandbox worker image."
+            )
+        model = WhisperModel(
+            WHISPER_MODEL_DIR, device="cpu", compute_type="int8", local_files_only=True
+        )
 
         segments, info = model.transcribe(
             wav_path,

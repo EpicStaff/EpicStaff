@@ -41,7 +41,7 @@ const GUIDANCE_MAX_HEIGHT_PX = 400;
 /**
  * The "Basics" of the selected collection: the name, saved as the user types; the guidance for agents, saved
  * when the field loses focus (a toast per typing pause would be noisy for long text); and the ⋮ menu with
- * "View Details" and "Delete". Both fields are read-only without KnowledgeSources Update. Saving is
+ * "View details" and "Delete". Both fields are read-only without KnowledgeSources Update. Saving is
  * {@link CollectionFieldSaveService}'s, so it outlives this component.
  */
 @Component({

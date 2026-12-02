@@ -10,7 +10,7 @@ from tables.models.graph_models import (
 )
 from tables.models.python_models import PythonCode
 from tables.models.session_models import Session, SessionTrigger
-from tables.models.webhook_models import WebhookTrigger
+from tables.models.webhook_models import ProviderType, WebhookTrigger
 from tables.services.schedule_trigger_service import ScheduleTriggerService
 from tables.services.session_manager_service import SessionManagerService
 from tables.services.telegram_trigger_service import TelegramTriggerService
@@ -60,7 +60,9 @@ def test_schedule_trigger_creates_session_trigger_row(default_org, monkeypatch):
 @pytest.mark.django_db
 def test_webhook_trigger_creates_session_trigger_row(default_org, monkeypatch):
     graph = Graph.objects.create(name="wh", org=default_org)
-    webhook_trigger = WebhookTrigger.objects.create(path="wpath", org=default_org)
+    webhook_trigger = WebhookTrigger.objects.create(
+        path="wpath", org=default_org, provider_type=ProviderType.DIRECT
+    )
     python_code = PythonCode.objects.create(code="def main(): return None")
     node = WebhookTriggerNode.objects.create(
         graph=graph,
@@ -72,7 +74,9 @@ def test_webhook_trigger_creates_session_trigger_row(default_org, monkeypatch):
 
     _stub_publish(monkeypatch)
 
-    WebhookTriggerService().handle_webhook_trigger(path="wpath", payload={"a": 1})
+    WebhookTriggerService().handle_webhook_trigger(
+        path="wpath", payload={"a": 1}, config_id=f"direct:{default_org.id}:wpath"
+    )
 
     session = Session.objects.filter(graph=graph).order_by("-id").first()
     trigger = session.trigger
@@ -80,7 +84,7 @@ def test_webhook_trigger_creates_session_trigger_row(default_org, monkeypatch):
     assert trigger.trigger_type == SessionTrigger.TriggerType.WEBHOOK
     assert trigger.webhook_trigger_node_id == node.id
     assert trigger.node_name == "my_webhook #4"
-    assert trigger.extra == {"path": "wpath", "config_id": None}
+    assert trigger.extra == {"path": "wpath", "config_id": f"direct:{default_org.id}:wpath"}
     assert session.entrypoint == f"my_webhook #4 #{node.id}"
 
 
@@ -89,7 +93,9 @@ def test_telegram_trigger_creates_session_trigger_row_with_chat_id(
     default_org, monkeypatch
 ):
     graph = Graph.objects.create(name="tg", org=default_org)
-    webhook_trigger = WebhookTrigger.objects.create(path="tgpath", org=default_org)
+    webhook_trigger = WebhookTrigger.objects.create(
+        path="tgpath", org=default_org, provider_type=ProviderType.DIRECT
+    )
     node = TelegramTriggerNode.objects.create(
         graph=graph, node_name="my_telegram", node_number=5, webhook_trigger=webhook_trigger
     )
@@ -97,7 +103,9 @@ def test_telegram_trigger_creates_session_trigger_row_with_chat_id(
     _stub_publish(monkeypatch)
 
     payload = {"message": {"chat": {"id": 555}, "text": "hi"}}
-    TelegramTriggerService().handle_telegram_trigger(path="tgpath", payload=payload)
+    TelegramTriggerService().handle_telegram_trigger(
+        path="tgpath", payload=payload, config_id=f"direct:{default_org.id}:tgpath"
+    )
 
     session = Session.objects.filter(graph=graph).order_by("-id").first()
     trigger = session.trigger
@@ -137,7 +145,9 @@ def test_telegram_trigger_extracts_chat_id_from_callback_query(
     default_org, monkeypatch
 ):
     graph = Graph.objects.create(name="tg2", org=default_org)
-    webhook_trigger = WebhookTrigger.objects.create(path="tgpath2", org=default_org)
+    webhook_trigger = WebhookTrigger.objects.create(
+        path="tgpath2", org=default_org, provider_type=ProviderType.DIRECT
+    )
     TelegramTriggerNode.objects.create(
         graph=graph, node_name="cb_telegram", webhook_trigger=webhook_trigger
     )
@@ -145,7 +155,9 @@ def test_telegram_trigger_extracts_chat_id_from_callback_query(
     _stub_publish(monkeypatch)
 
     payload = {"callback_query": {"message": {"chat": {"id": 999}}}}
-    TelegramTriggerService().handle_telegram_trigger(path="tgpath2", payload=payload)
+    TelegramTriggerService().handle_telegram_trigger(
+        path="tgpath2", payload=payload, config_id=f"direct:{default_org.id}:tgpath2"
+    )
 
     session = Session.objects.filter(graph=graph).order_by("-id").first()
     assert session.trigger.extra == {"chat_id": 999}
@@ -154,7 +166,9 @@ def test_telegram_trigger_extracts_chat_id_from_callback_query(
 @pytest.mark.django_db
 def test_telegram_trigger_omits_chat_id_when_absent(default_org, monkeypatch):
     graph = Graph.objects.create(name="tg3", org=default_org)
-    webhook_trigger = WebhookTrigger.objects.create(path="tgpath3", org=default_org)
+    webhook_trigger = WebhookTrigger.objects.create(
+        path="tgpath3", org=default_org, provider_type=ProviderType.DIRECT
+    )
     TelegramTriggerNode.objects.create(
         graph=graph, node_name="no_chat_telegram", webhook_trigger=webhook_trigger
     )
@@ -162,7 +176,9 @@ def test_telegram_trigger_omits_chat_id_when_absent(default_org, monkeypatch):
     _stub_publish(monkeypatch)
 
     TelegramTriggerService().handle_telegram_trigger(
-        path="tgpath3", payload={"unrelated": True}
+        path="tgpath3",
+        payload={"unrelated": True},
+        config_id=f"direct:{default_org.id}:tgpath3",
     )
 
     session = Session.objects.filter(graph=graph).order_by("-id").first()

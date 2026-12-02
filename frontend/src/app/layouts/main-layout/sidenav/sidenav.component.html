@@ -8,10 +8,9 @@
             (click)="onLogoClick()"
         >
             <span class="logo-mark">
-                <!-- The visible product name names the logo when expanded; otherwise the image does. -->
-                <img
-                    src="assets/icons/llm-providers-logos/logo.svg"
-                    [alt]="isExpanded() ? '' : productName"
+                <!-- The visible product name names the logo when expanded; otherwise the logo does. -->
+                <app-logo-mark
+                    [label]="isExpanded() ? '' : productName"
                     class="logo-svg static-logo"
                 />
 
@@ -496,12 +495,13 @@
                         #popoverTrap
                         class="sidenav-popover"
                         role="dialog"
-                        aria-label="Guides"
+                        aria-label="Help"
                         cdkTrapFocus
                     >
                         <app-help-menu
                             variant="popover"
                             (tourChosen)="onTourChosen($event, helpRow)"
+                            (aboutOpened)="closeLists()"
                         />
                     </div>
                 </ng-template>
@@ -514,6 +514,7 @@
                     <app-help-menu
                         variant="inline"
                         (tourChosen)="onTourChosen($event, helpRow)"
+                        (aboutOpened)="closeLists()"
                     />
                 </li>
             }
@@ -557,8 +558,8 @@
                                 <span
                                     class="account-role text-body-small"
                                     appTooltipOnOverflow
-                                    [matTooltip]="membership.role.name"
-                                    >{{ membership.role.name }}</span
+                                    [matTooltip]="membership.role.name | roleDisplayName"
+                                    >{{ membership.role.name | roleDisplayName }}</span
                                 >
                             </span>
                         }
@@ -586,6 +587,12 @@
                         [(isUserMenuOpen)]="isUserMenuOpen"
                     />
                 }
+            </li>
+        }
+
+        @if (systemInfo()) {
+            <li class="sidenav-version">
+                <app-version-label [compact]="!isExpanded()" />
             </li>
         }
     </ul>

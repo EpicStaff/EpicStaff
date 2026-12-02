@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 import requests
+from django.db import transaction
 from loguru import logger
 from requests.exceptions import (
     ConnectionError,
@@ -27,7 +28,6 @@ from tables.exceptions import (
 )
 from tables.models.graph_models import TelegramTriggerNode
 from tables.models.webhook_models import (
-    LOCAL_ONLY_PROVIDERS,
     WebhookTrigger,
     WebhookTriggerAuth,
     WebhookTriggerAuthKind,
@@ -37,7 +37,11 @@ from tables.services.secrets import secret_resolver
 from tables.services.secrets.exceptions import SecretResolutionError
 from tables.services.session_manager_service import SessionManagerService
 from tables.services.trigger_spec import TriggerSpec
-from tables.services.webhook_trigger_service import WebhookTriggerService
+from tables.services.webhook_reachability import (
+    TELEGRAM_NEEDS_PUBLIC_HTTPS,
+    trigger_has_public_https_url,
+)
+from tables.services.webhook_trigger_service import WebhookTriggerService, build_webhook_url
 from tables.validators.telegram_secret_token_validator import (
     validate_telegram_secret_token,
 )
@@ -53,9 +57,13 @@ TELEGRAM_API_TIMEOUT_SECONDS = 10
 WEBHOOK_INFO_CONNECT_READ_TIMEOUT_SECONDS = (3, 5)
 
 
-def build_telegram_callback_url(tunnel_url: str, webhook_trigger_path: str) -> str:
-    """Return the URL Telegram must call for a trigger path: `<tunnel>/webhooks/<path>/`."""
-    return f"{tunnel_url}/webhooks/{webhook_trigger_path}/"
+def build_telegram_callback_url(tunnel_url: str, webhook_trigger: WebhookTrigger) -> str:
+    """Return the URL Telegram must call for a trigger: `<tunnel>/webhooks/<public id>/<path>/`.
+
+    A bot still registered at the old `<tunnel>/webhooks/<path>/` keeps being served while
+    the trigger has its legacy route, and the webhook-info panel reports it as a mismatch.
+    """
+    return f"{build_webhook_url(tunnel_url, webhook_trigger)}/"
 
 
 def _is_same_callback_url(registered_url: str, expected_url: str) -> bool:
@@ -63,13 +71,15 @@ def _is_same_callback_url(registered_url: str, expected_url: str) -> bool:
 
 
 # Registration logs these and returns quietly instead of raising: a node saved
-# half-configured in the editor is normal, not an error.
+# half-configured in the editor is normal, not an error, and so is a node on a trigger
+# switched offline on purpose.
 _SILENT_REGISTRATION_BLOCKERS = frozenset(
     {
         TelegramRegistrationBlockerCode.NO_BOT_KEY,
         TelegramRegistrationBlockerCode.BOT_KEY_IN_RECYCLE_BIN,
         TelegramRegistrationBlockerCode.NO_WEBHOOK_TRIGGER,
         TelegramRegistrationBlockerCode.WEBHOOK_TRIGGER_IN_RECYCLE_BIN,
+        TelegramRegistrationBlockerCode.WEBHOOK_TRIGGER_OFFLINE,
         TelegramRegistrationBlockerCode.NO_TUNNEL_PROVIDER,
     }
 )
@@ -145,16 +155,22 @@ def _resolve_registration_secret_or_blocker(
             TelegramRegistrationBlockerCode.WEBHOOK_TRIGGER_IN_RECYCLE_BIN,
             "This node's webhook trigger is in the recycle bin.",
         ), None
+    # The webhook service does not serve an offline trigger, so Telegram would get 404.
+    # Checked after the recycle bin: a restore must come before switching it back on.
+    if not webhook_trigger.is_enabled:
+        return TelegramRegistrationBlocker(
+            TelegramRegistrationBlockerCode.WEBHOOK_TRIGGER_OFFLINE,
+            "This node's webhook trigger is offline.",
+        ), None
     if webhook_trigger.provider_type is None:
         return TelegramRegistrationBlocker(
             TelegramRegistrationBlockerCode.NO_TUNNEL_PROVIDER,
             "This node's webhook trigger has no tunnel provider configured.",
         ), None
-    if webhook_trigger.provider_type in LOCAL_ONLY_PROVIDERS:
+
+    if not trigger_has_public_https_url(webhook_trigger):
         return TelegramRegistrationBlocker(
-            TelegramRegistrationBlockerCode.LOCALHOST_PROVIDER,
-            "Localhost webhook provider is not reachable by Telegram. "
-            "Use ngrok or a publicly accessible provider.",
+            TelegramRegistrationBlockerCode.PUBLIC_URL_NOT_HTTPS, TELEGRAM_NEEDS_PUBLIC_HTTPS
         ), None
 
     trigger_auth: WebhookTriggerAuth | None = getattr(webhook_trigger, "auth", None)
@@ -374,9 +390,9 @@ class TelegramTriggerService(metaclass=SingletonMeta):
 
         Raises:
             TelegramRegistrationPreconditionError: A configuration blocker
-                other than a missing bot key, a missing or binned webhook
-                trigger, or a missing tunnel provider (400). Its message is
-                safe to log.
+                other than a missing bot key, a missing, binned or offline
+                webhook trigger, or a missing tunnel provider (400). Its message
+                is safe to log.
             SecretResolutionError: The bot key secret cannot be read.
             RegisterTelegramTriggerError: The tunnel URL is unavailable (503),
                 or `setWebhook` failed. A failed `setWebhook`'s detail can
@@ -429,7 +445,7 @@ class TelegramTriggerService(metaclass=SingletonMeta):
                 status_code=503,
             )
 
-        telegram_webhook_url = build_telegram_callback_url(webhook_tunnel_url, webhook_trigger.path)
+        telegram_webhook_url = build_telegram_callback_url(webhook_tunnel_url, webhook_trigger)
 
         recorded_as_registered = (
             not force
@@ -501,13 +517,144 @@ class TelegramTriggerService(metaclass=SingletonMeta):
 
         return result
 
-    def unregister_telegram_trigger(self, telegram_bot_api_key: str):
-        try:
-            return self._call_telegram_api(
-                method="POST", api_key=telegram_bot_api_key, endpoint="deleteWebhook"
+    def retire_bot_webhook_after_commit(
+        self,
+        webhook_trigger_id: int | None,
+        bot_api_key_secret_id: int | None,
+        retiring_node_id: int,
+    ) -> None:
+        """Delete, once the transaction commits, the webhook of a bot a node stopped using.
+
+        Telegram keeps one webhook per bot key and goes on posting to it with the
+        trigger's `secret_token`, so a bot a node was repointed away from, or a
+        deleted node's bot, would keep starting every flow on the trigger's path.
+
+        Deferred to commit, so a rolled-back save or delete leaves Telegram as
+        the database still describes it, and no Telegram call holds the
+        transaction's locks. The URL the trigger was registered at is read now:
+        registering the node's new bot in the same transaction overwrites it.
+        Call this before that registration, and before queuing the trigger's
+        orphaned-auth cleanup, which deletes the record the retirement updates.
+
+        Args:
+            webhook_trigger_id: The trigger the bot was registered for.
+            bot_api_key_secret_id: The secret holding the bot key the node stopped using.
+            retiring_node_id: The node that stopped using the bot; used in logs.
+        """
+        if webhook_trigger_id is None or bot_api_key_secret_id is None:
+            return
+        registered_webhook_url = (
+            WebhookTriggerAuth.all_objects.filter(
+                trigger_id=webhook_trigger_id, kind=WebhookTriggerAuthKind.TELEGRAM
             )
-        except Exception:
-            return {"ok": False, "description": "Unregistration failed"}
+            .values_list("registered_webhook_url", flat=True)
+            .first()
+        )
+        if not registered_webhook_url:
+            # Nothing was ever registered for this trigger, so no webhook can point at it.
+            return
+        transaction.on_commit(
+            functools.partial(
+                self._retire_bot_webhook,
+                webhook_trigger_id,
+                bot_api_key_secret_id,
+                retiring_node_id,
+                registered_webhook_url,
+            ),
+            robust=True,
+        )
+
+    def _retire_bot_webhook(
+        self,
+        webhook_trigger_id: int,
+        bot_api_key_secret_id: int,
+        retiring_node_id: int,
+        registered_webhook_url: str,
+    ) -> None:
+        # Never raises: the save or delete has committed, and a Telegram failure
+        # must not turn it into an error. A failure is logged by type only,
+        # because its text can carry the bot token.
+        try:
+            self._delete_bot_webhook_unless_still_used(
+                webhook_trigger_id, bot_api_key_secret_id, retiring_node_id, registered_webhook_url
+            )
+        except Exception as error:
+            logger.warning(
+                "[TelegramTrigger] Could not retire the previous bot webhook of node "
+                "{node_id} on webhook trigger {trigger_id}: {error_type}",
+                node_id=retiring_node_id,
+                trigger_id=webhook_trigger_id,
+                error_type=type(error).__name__,
+            )
+
+    def _delete_bot_webhook_unless_still_used(
+        self,
+        webhook_trigger_id: int,
+        bot_api_key_secret_id: int,
+        retiring_node_id: int,
+        registered_webhook_url: str,
+    ) -> None:
+        # Committed state: the retiring node counts only if it uses the bot again
+        # (switched back later in the same transaction); binned nodes do not.
+        bot_still_used_on_trigger = TelegramTriggerNode.objects.filter(
+            webhook_trigger_id=webhook_trigger_id,
+            telegram_bot_api_key_secret_id=bot_api_key_secret_id,
+        ).exists()
+        if bot_still_used_on_trigger:
+            return
+
+        trigger_auth = (
+            WebhookTriggerAuth.all_objects.select_related("trigger")
+            .filter(trigger_id=webhook_trigger_id, kind=WebhookTriggerAuthKind.TELEGRAM)
+            .first()
+        )
+        if trigger_auth is None:
+            return
+
+        bot_api_key = secret_resolver.resolve(
+            secret_id=bot_api_key_secret_id,
+            org_id=trigger_auth.trigger.org_id,
+            context="TelegramTriggerNode.telegram_bot_api_key (retired bot)",
+        )
+        webhook_info = self._fetch_webhook_info(bot_api_key, retiring_node_id)
+        bot_webhook_url = webhook_info.get("url") or ""
+        if not bot_webhook_url or not _is_same_callback_url(
+            bot_webhook_url, registered_webhook_url
+        ):
+            logger.info(
+                "[TelegramTrigger] The previous bot of node {node_id} no longer posts to "
+                "webhook trigger {trigger_id}; keeping its webhook.",
+                node_id=retiring_node_id,
+                trigger_id=webhook_trigger_id,
+            )
+            return
+
+        self._call_telegram_api(
+            method="POST",
+            api_key=bot_api_key,
+            endpoint="deleteWebhook",
+            single_attempt=True,
+        )
+        logger.info(
+            "[TelegramTrigger] Deleted the previous bot webhook of node {node_id} on "
+            "webhook trigger {trigger_id}.",
+            node_id=retiring_node_id,
+            trigger_id=webhook_trigger_id,
+        )
+
+        if trigger_auth.registered_bot_api_key_secret_id == bot_api_key_secret_id:
+            # The record described the registration just deleted; clearing it makes
+            # the next registration on this trigger send `setWebhook` again.
+            trigger_auth.registered_webhook_url = None
+            trigger_auth.registered_bot_api_key_secret_id = None
+            trigger_auth.registered_secret_id = None
+            trigger_auth.save(
+                update_fields=[
+                    "registered_webhook_url",
+                    "registered_bot_api_key_secret_id",
+                    "registered_secret_id",
+                ]
+            )
 
     def register_and_log(self, telegram_trigger_instance: TelegramTriggerNode) -> None:
         """Register the node's Telegram webhook; a failure is logged, never raised.
@@ -532,6 +679,49 @@ class TelegramTriggerService(metaclass=SingletonMeta):
             )
         except Exception:
             logger.exception("Error registering telegram bot {id_}", id_=node_id)
+
+    def reregister_trigger_nodes(self, trigger: WebhookTrigger, saved_change: str) -> str | None:
+        """Register the trigger's live Telegram nodes again after a saved change to the trigger.
+
+        A change to the URL or the secret must reach Telegram's `setWebhook` at once, not on
+        the next unrelated node save. The change is already saved and stays saved, so a
+        failure is reported, not raised. Call it outside a transaction: it makes HTTP calls
+        to Telegram, and the webhook service must already serve the URL it registers.
+
+        Args:
+            saved_change: Names the change in the warning and the log, e.g. "The new path".
+
+        Returns:
+            A warning naming every node that failed, for the API response; None if none did.
+        """
+        registration_failures: list[str] = []
+        for node in trigger.telegram_trigger_nodes.all():
+            try:
+                self.register_telegram_trigger(telegram_trigger_instance=node)
+            except Exception as error:
+                # An APIException detail is a message we wrote; the text of
+                # any other exception is unvetted and may carry a secret.
+                message = (
+                    str(error.detail) if isinstance(error, APIException) else type(error).__name__
+                )
+                logger.warning(
+                    "[WebhookTrigger] Telegram re-registration failed for node {} "
+                    "(trigger {}): {}. {} was still saved; registration will need "
+                    "to be retried.",
+                    node.pk,
+                    trigger.pk,
+                    message,
+                    saved_change,
+                )
+                registration_failures.append(f"node {node.pk}: {message}")
+
+        if not registration_failures:
+            return None
+        return (
+            f"{saved_change} was saved, but re-registering it with Telegram "
+            "failed for one or more nodes and will need to be retried: "
+            + "; ".join(registration_failures)
+        )
 
     def handle_telegram_trigger(
         self,
@@ -803,9 +993,9 @@ class TelegramTriggerService(metaclass=SingletonMeta):
 
     def _get_expected_callback_url(self, telegram_trigger_node: TelegramTriggerNode) -> str | None:
         webhook_trigger = telegram_trigger_node.webhook_trigger
-        if webhook_trigger is None or webhook_trigger.provider_type in LOCAL_ONLY_PROVIDERS:
+        if webhook_trigger is None or not trigger_has_public_https_url(webhook_trigger):
             return None
         tunnel_url = self.webhook_trigger_service.get_tunnel_url_for_trigger(webhook_trigger)
         if not tunnel_url:
             return None
-        return build_telegram_callback_url(tunnel_url, webhook_trigger.path)
+        return build_telegram_callback_url(tunnel_url, webhook_trigger)

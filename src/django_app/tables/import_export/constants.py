@@ -1,8 +1,8 @@
 import re
 
-from tables.import_export.enums import EntityType
+from tables.import_export.enums import EntityType, NodeType
 
-IMPORT_VERSION = 6
+IMPORT_VERSION = 7
 # The first version an export can be a zip archive; an import job takes nothing older.
 ARCHIVE_IMPORT_VERSION = 6
 
@@ -21,9 +21,17 @@ NODE_MAPPING_KEY = "node"
 # newest, that copy is inside the window on the next import. Never a wrong reuse.
 MAX_REUSE_CANDIDATES = 50
 
+# Most surface copies one file may make for agents that use a surface another
+# agent owns, by count and by summed JSON size. Each copy is a full Surface row,
+# so without a bound a small file can write gigabytes. A file over either bound is rejected.
+MAX_BORROWED_SURFACE_COPIES = 500
+MAX_BORROWED_SURFACE_COPY_BYTES = 5 * 1024 * 1024
+
 # Import-time only, never written to a file: the Surface entries an
 # AgentDefinition entry owns, attached by nest_owned_surface_entries.
 OWNED_SURFACE_ENTRIES_KEY = "owned_surface_entries"
+
+NODE_ENTITY_TYPES = frozenset(EntityType(node_type) for node_type in NodeType)
 
 # Entities will be imported from top to bottom based on this list
 DEPENDENCY_ORDER = (

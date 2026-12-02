@@ -99,7 +99,7 @@ export class PluginSuspendDialogComponent implements OnInit {
     protected readonly ownedHeading = `What ${this.data.pluginName} owns in ${this.organizationName}`;
     protected readonly organizationFlowsEmptyText = `None. No flow of ${this.organizationName} uses anything ${this.data.pluginName} owns.`;
     protected readonly pluginFlowsHeading = `${this.data.pluginName}'s own flows`;
-    protected readonly defaultModelsHeading = `Default-model settings that use ${this.data.pluginName}'s configs`;
+    protected readonly defaultModelsHeading = `Default-model settings that use ${this.data.pluginName}'s model configurations`;
     protected readonly titleId = PLUGIN_SUSPEND_DIALOG_TITLE_ID;
 
     private readonly dialogRef = inject<DialogRef<PluginGrant>>(DialogRef);

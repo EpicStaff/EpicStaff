@@ -55,10 +55,10 @@ export class RealtimeConfigDialogComponent implements OnInit {
     protected readonly isIssuesPanelOpen = signal(false);
 
     protected readonly data = inject<RealtimeConfigDialogData>(DIALOG_DATA);
-    protected readonly title = `${this.data.config ? 'Edit' : 'Add'} Voice Configuration`;
+    protected readonly title = `${this.data.config ? 'Edit' : 'Create'} Voice Configuration`;
     protected readonly saveLabel = computed(() => {
         if (this.isSaving()) return 'Saving…';
-        return this.data.config ? 'Save Changes' : 'Add Voice';
+        return this.data.config ? 'Save changes' : 'Create configuration';
     });
 
     private readonly dialogRef = inject(DialogRef);

@@ -6,7 +6,7 @@
     >
         <div class="dialog__header">
             <h2 class="dialog__title">
-                {{ data.action === 'create' ? 'Add Channel' : 'Edit Channel' }}
+                {{ data.action === 'create' ? 'Create Channel' : 'Edit Channel' }}
             </h2>
             <div class="dialog__header-actions">
                 @if (issues().length > 0) {
@@ -84,7 +84,6 @@
                 formControlName="phone_number"
                 [items]="phoneNumberItems()"
                 [loading]="phoneNumbersLoading()"
-                [disabled]="phoneNumberSelectDisabled()"
                 placeholder="Select a phone number"
                 [tooltipText]="
                     phoneNumberSelectDisabled()
@@ -105,17 +104,19 @@
             />
 
             <div class="dialog__section-divider">
-                <span class="dialog__section-label">Webhook Tunnel</span>
+                <span class="dialog__section-label">Incoming Webhook</span>
             </div>
 
             <app-webhook-trigger-field
                 formControlName="webhook_trigger"
                 [pathRequired]="false"
-                [allowedProviders]="['ngrok']"
                 [showAuth]="false"
                 [existingAuthKindFilter]="'twilio'"
                 (triggerResolved)="onTriggerResolved($event)"
             ></app-webhook-trigger-field>
+            @if (offlineTriggerNote(); as note) {
+                <app-hint-message>{{ note }}</app-hint-message>
+            }
         </form>
 
         <div class="dialog__actions">

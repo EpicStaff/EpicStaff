@@ -761,7 +761,7 @@ class GraphVersioningManager:
             existing_ids = set(candidates.values_list("id", flat=True))
 
             # set as missing webhook triggers without any tunnel config
-            # (provider_type=None means no NgrokWebhookConfig or LocalhostWebhookConfig attached)
+            # (provider_type=None means no NgrokWebhookConfig or DirectWebhookConfig attached)
             if entity_type_value == EntityType.WEBHOOK_TRIGGER.value:
                 unconfigured_ids = set(
                     WebhookTrigger.objects.filter(

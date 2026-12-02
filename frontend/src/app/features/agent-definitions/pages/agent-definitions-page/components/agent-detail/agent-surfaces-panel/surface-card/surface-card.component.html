@@ -52,6 +52,7 @@
                     matTooltip="Surface name"
                     [ngModel]="name()"
                     (ngModelChange)="onNameInput($event)"
+                    [ngModelOptions]="{ standalone: true }"
                     appEnterBlur
                     (focus)="onNameFocus()"
                     (blur)="commitRename()"
@@ -184,7 +185,7 @@
                                                 class="surface-card__menu-item"
                                                 (click)="onHeaderAction('makeShared', $event)"
                                             >
-                                                Make Shared
+                                                Make shared
                                             </button>
                                         } @else if (showSharedInAgentMenu()) {
                                             <button
@@ -193,7 +194,7 @@
                                                 class="surface-card__menu-item"
                                                 (click)="onHeaderAction('makeCopy', $event)"
                                             >
-                                                Make Agent-Specific Copy
+                                                Make agent-specific copy
                                             </button>
                                         } @else if (showSharedSurfacesMenu()) {
                                             <button
@@ -212,7 +213,7 @@
                                                 class="surface-card__menu-item"
                                                 (click)="onViewDetails($event)"
                                             >
-                                                View Details
+                                                View details
                                             </button>
                                         }
                                         @if (showSharedInAgentMenu()) {
@@ -286,6 +287,7 @@
                             rows="3"
                             [ngModel]="instructions()"
                             (ngModelChange)="instructions.set($event)"
+                            [ngModelOptions]="{ standalone: true }"
                             appEnterBlur
                             (focus)="onInstructionsFocus()"
                             (blur)="onInstructionsBlur()"
@@ -522,7 +524,7 @@
                                 icon="check"
                                 size="16px"
                             />
-                            Select All
+                            Select all
                         </button>
                     </div>
                 }

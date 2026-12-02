@@ -92,6 +92,7 @@
                     aria-label="Search object"
                     [ngModel]="searchTerm()"
                     (ngModelChange)="searchTerm.set($event)"
+                    [ngModelOptions]="{ standalone: true }"
                 />
             </div>
 

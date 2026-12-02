@@ -184,7 +184,7 @@ describe('PluginReviewPanelComponent', () => {
         it('shows the signer, the default roles and that it declares no access', () => {
             expect(element.textContent).toContain('release');
             expect(element.textContent).toContain('0123456789abcdef');
-            expect(element.textContent).toContain('Org Admin, Member');
+            expect(element.textContent).toContain('Org Admin, Editor');
             expect(element.textContent).toContain('None. The plugin cannot read or change anything in EpicStaff.');
         });
 

@@ -216,7 +216,7 @@ describe('CreateCustomToolDialogComponent execution timeout', () => {
 
         expect(customTools.updatePythonCodeToolV2).not.toHaveBeenCalled();
         expect(toast.warning).toHaveBeenCalledExactlyOnceWith(
-            `Execution timeout must be at least ${TEST_EXECUTION_TIMEOUT_LIMITS.minSeconds} seconds`
+            `Code timeout must be at least ${TEST_EXECUTION_TIMEOUT_LIMITS.minSeconds} seconds`
         );
     });
 
@@ -233,10 +233,12 @@ describe('CreateCustomToolDialogComponent execution timeout', () => {
         expect(dialogRef.close).not.toHaveBeenCalled();
     });
 
-    it('shows the timeout of a built-in tool read-only', () => {
+    it('shows the timeout of a built-in tool read-only, as plain text', () => {
         open({ ...STORED_TOOL, built_in: true });
 
-        expect(timeoutInput()?.disabled).toBe(true);
+        const field = (fixture.nativeElement as HTMLElement).querySelector('app-execution-timeout-field');
+        expect(timeoutInput()).toBeNull();
+        expect(field?.querySelector('.execution-timeout__readonly-value')?.textContent?.trim()).toBe('00:05:00');
     });
 
     it('opens without the field when the limits cannot be loaded, and keeps the stored timeout on save', () => {
@@ -249,7 +251,7 @@ describe('CreateCustomToolDialogComponent execution timeout', () => {
 
         expect(timeoutInput()).toBeNull();
         expect(toast.error).toHaveBeenCalledExactlyOnceWith(
-            'Could not load the execution timeout limits, so the timeout cannot be edited.'
+            'Could not load the code timeout limits, so the timeout cannot be edited.'
         );
 
         fixture.componentInstance.submit();

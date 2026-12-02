@@ -102,7 +102,7 @@ RESOURCE_TYPE_METADATA = [
     },
     {
         "code": ResourceType.KNOWLEDGE_SOURCES.value,
-        "label": "Knowledge Sources",
+        "label": "Knowledge",
         "group": "workspace",
         "description": "RAG collections and embeddings",
         "applicable_actions": ["create", "read", "update", "delete", "export"],
@@ -348,6 +348,8 @@ RECOMMENDED_WITH: dict[str, dict[str, tuple[tuple[str, str], ...]]] = {
     ResourceType.CHATS.value: {
         # No flows:read for read: the inbox shows a run's id as text without it.
         "use": (("chats", "read"),),
+        # flows:read, not flows:use, by design: binding a flow to a desk is a publishing
+        # decision. See `_check` in src/chat/application/orchestrators/bindings.py.
         "create": (("chats", "read"), ("flows", "read")),
         "update": (("chats", "read"), ("flows", "read")),
         "delete": (("chats", "read"),),

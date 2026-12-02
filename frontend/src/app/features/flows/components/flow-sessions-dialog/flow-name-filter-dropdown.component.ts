@@ -125,10 +125,10 @@ interface FlowOption {
                         <button
                             type="button"
                             class="clear-filter-btn"
-                            matTooltip="Clear Filter"
+                            matTooltip="Clear filter"
                             (click)="onClear()"
                         >
-                            Clear Filter
+                            Clear filter
                         </button>
                         <button
                             type="button"
@@ -141,10 +141,10 @@ interface FlowOption {
                         <button
                             type="button"
                             class="save-btn"
-                            matTooltip="Save Changes"
+                            matTooltip="Save changes"
                             (click)="onSave()"
                         >
-                            Save Changes
+                            Save changes
                         </button>
                     </div>
                 </div>

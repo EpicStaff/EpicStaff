@@ -663,14 +663,15 @@ describe('The value box each newly marked form component draws its mark on', () 
             label: 'app-tooltip',
             ...READ_ONLY_TEXT_BOX,
         },
+        // The trigger select is the first row of the trigger card, which is its box: the mark sits in the card and draws
+        // on it. The field's label is above the card, outside the mark.
         {
             panel: WEBHOOK,
             change: fieldChange('webhook_trigger', 5, 77),
-            box: '.wts__trigger',
-            label: 'app-tooltip',
-            // Read-only, the trigger keeps only its top and bottom padding, the button's.
-            marked: { paddingTop: '8px' },
-            plain: { paddingTop: '12px' },
+            box: '.trigger-card',
+            label: null,
+            marked: { position: 'relative' },
+            plain: { position: 'static' },
         },
         {
             panel: KEY_VALUE,
@@ -694,10 +695,24 @@ describe('The value box each newly marked form component draws its mark on', () 
 
     it.each(BOXES)('$panel.name $change.field: on $box', ({ panel, change, box, label, marked }) => {
         const mark = open(panel, [change]).querySelector('app-diff-field-mark.diff-field-mark--shown')!;
-        const valueBox = mark.querySelector(box)!;
+        // Inside the mark, or around it for a box that holds more than the marked field (the trigger card).
+        const valueBox = mark.querySelector(box) ?? mark.closest(box)!;
 
         expect(stylesOf(valueBox, marked)).toEqual(marked);
         if (label) expect(valueBox.contains(mark.querySelector(label))).toBe(false);
+    });
+
+    // Only the card draws the mark: the trigger select, its first row, draws no marked box of its own inside it; a second
+    // box there would sit inside the card's. The padding is what shows a drawn box (jsdom does not expand the border
+    // shorthand, whose colour is a CSS variable).
+    it('Webhook webhook_trigger: draws no second box on the trigger field inside the marked card', () => {
+        const mark = open(WEBHOOK, [fieldChange('webhook_trigger', 5, 77)]).querySelector(
+            'app-diff-field-mark.diff-field-mark--shown'
+        )!;
+
+        expect(getComputedStyle(mark.querySelector('.wts__trigger')!).paddingTop).toBe('0px');
+        // The field the mark watches is the one the select edits: the card's template and its field constant agree.
+        expect(mark.querySelector('[formcontrolname]')?.getAttribute('formcontrolname')).toBe('webhook_trigger');
     });
 
     it.each(BOXES)('$panel.name: leaves $box as it is without a change', ({ panel, box, plain }) => {

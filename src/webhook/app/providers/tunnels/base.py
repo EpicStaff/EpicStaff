@@ -7,11 +7,11 @@ class AbstractTunnelProvider(abc.ABC):
     Defines the "contract" for any tunnel provider (Ngrok, Cloudflare, SSH, etc.).
     """
 
-    def __init__(self, port: int, auth_token: str | None = None, domain: str | None = None):
+    def __init__(self, auth_token: str | None = None, domain: str | None = None):
         """
-        Initialize the provider with the target port and optional credentials.
+        Keep the optional credentials and public domain. Where a provider forwards to (a host
+        and port) is its own business: a provider that opens no tunnel has no target.
         """
-        self._port = port
         self._auth_token = auth_token
         self._domain = domain
         self._public_url: str | None = None
@@ -25,6 +25,10 @@ class AbstractTunnelProvider(abc.ABC):
         """
         Entry point to start the tunnel service.
         Implementation should set self._is_running to True.
+
+        Returns only once the provider can receive requests, with its URL published if it
+        has one of its own; otherwise raises, and the caller must still disconnect() the
+        tunnel to release what the attempt left.
         """
         raise NotImplementedError
 
@@ -50,10 +54,3 @@ class AbstractTunnelProvider(abc.ABC):
         Note: This reflects the intended state, not necessarily the network health.
         """
         return self._is_running
-
-    @property
-    def is_connected(self) -> bool:
-        """
-        Check if the tunnel is physically established (has a public URL).
-        """
-        return self._public_url is not None
