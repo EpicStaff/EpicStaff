@@ -1180,3 +1180,40 @@ config.
 `template-agents`, `environment/config` (deprecating); `memory`, `realtime-session-items`,
 `python-code-result` (opaque runtime — pending a denormalized org); and the run/voice/trigger
 execution callbacks.
+
+---
+
+## Release notes — access widened on upgrade
+
+Several writes inside an item now need **Edit** (or **Export**) on their resource type
+instead of the action they needed before, because they change an item that already
+exists rather than create or delete one:
+
+| Resource type | Write | Needed before | Needs now |
+|---|---|---|---|
+| Flows | delete a session or a version | Delete | Edit |
+| Agents | create or delete the realtime part of an agent | Create / Delete | Edit |
+| Tools | create or delete a tool configuration | Create / Delete | Edit |
+| Knowledge Sources | add documents (upload, import, copy), create or update a RAG, initialize its configurations, delete any of them | Create / Delete | Edit |
+| Voice | delete a realtime chat or a conversation recording | Delete | Edit |
+| Files | copy a file or folder | Edit | Export |
+| Files | import files from storage into a knowledge source | View | Export on each file |
+
+So that no custom role loses a write it could do, migration
+`rbac/0018_role_access_compensation` widens every **custom** role on upgrade:
+
+- **Flows, Agents, Tools, Knowledge Sources:** a role holding Create or Delete gains Edit.
+- **Voice:** a role holding Delete gains Edit.
+- **Files:** a role holding Edit gains Export; a role holding View on files and any of
+  Create, Edit or Delete on knowledge sources gains Export.
+- View is added next to every added action that lacks it, because every action requires
+  View.
+
+Each added action goes into the role's Default Actions and therefore applies to every
+item of that type that has no own rule. The migration never removes an action and does
+not change own rules on single items. A role may now be able to do slightly more than
+before (for example, Edit on every flow where it only needed to delete sessions);
+administrators who want it narrower can remove the action afterwards. Every widened role
+is logged as a warning (`Access kept on upgrade: added=…`) with its role and
+organization, so it can be reviewed. Built-in roles are not touched by the migration;
+the built-in role seeder keeps them current.
