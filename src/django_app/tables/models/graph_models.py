@@ -253,6 +253,11 @@ class KnowledgeNode(GraphAuthorModel, BaseNode, NodeIdentityMixin, SoftDeleteFie
         blank=True,
         default=None,
     )
+    # A search the knowledge service cannot answer for now (unreachable, timed out, 5xx,
+    # 408, 429, or a RAG not ready yet: 409) outputs "" and lets the flow go on. A rejected
+    # request (any other 4xx, such as a deleted RAG), an empty query or a bad search
+    # config still fails the run.
+    continue_on_search_error = models.BooleanField(default=False)
 
     class Meta:
         default_manager_name = "objects"
