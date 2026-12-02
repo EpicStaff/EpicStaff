@@ -469,6 +469,42 @@ def test_surface_bin_lists_and_restores_only_by_the_owner_agent(
     assert set(Surface.objects.values_list("name", flat=True)) == {"Refund notes"}
 
 
+@pytest.mark.django_db
+def test_surface_of_an_agent_in_the_bin_restores_shared_by_edit_on_that_agent(
+    support_client, agents, surfaces
+):
+    """The owner is judged as if it were restored; the surface comes back without it."""
+    for surface in (surfaces.of_order_desk, surfaces.of_refund_agent):
+        move_to_recycle_bin(surface, None)
+    for agent in (agents.order_desk, agents.refund_agent):
+        move_to_recycle_bin(agent, None)
+
+    view_only = support_client.post(f"{SURFACES_URL}{surfaces.of_order_desk.id}/restore/")
+    with_edit = support_client.post(f"{SURFACES_URL}{surfaces.of_refund_agent.id}/restore/")
+
+    assert view_only.status_code == 403, view_only.content
+    assert view_only.json()["denied_entities"] == denied(agents.order_desk, "update")
+    assert with_edit.status_code == 200, with_edit.content
+    restored = Surface.objects.get(pk=surfaces.of_refund_agent.pk)
+    assert restored.owner_agent_id is None
+
+
+@pytest.mark.django_db
+def test_whole_surface_bin_restores_with_an_owner_agent_in_the_bin(
+    support_client, agents, surfaces
+):
+    for surface in (surfaces.shared, surfaces.of_refund_agent):
+        move_to_recycle_bin(surface, None)
+    move_to_recycle_bin(agents.refund_agent, None)
+
+    response = support_client.post(
+        f"{SURFACES_URL}recycle-bin/restore/", {"all": True}, format="json"
+    )
+
+    assert response.status_code == 200, response.content
+    assert {entry["name"] for entry in response.json()["restored"]} == {"Shared", "Refund notes"}
+
+
 # ---- chats, recordings and voice channels follow the agent of their realtime part ----
 
 

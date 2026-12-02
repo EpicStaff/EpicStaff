@@ -2,10 +2,10 @@ import json
 from collections.abc import Iterator
 from functools import cached_property
 
+from django.db.models import Exists, OuterRef
 from django.http import HttpResponse
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rbac.access.asserts import assert_org_permission
-from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION
 from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.access.gates import HasOrgPermission
@@ -284,14 +284,13 @@ class StorageAPIView(OrgScopedResolverMixin, RoleAccessActionMixin, ViewSet):
             storage_files__storage_file__path=graph_path,
             storage_files__storage_file__org_id=org_id,
         )
-        rows = (
-            EntityPermissionResolver.for_request(request)
-            .with_actions(kind_for("flow"), attached_flows)
-            .values_list("id", "name", _MASK_ANNOTATION)
-        )
+        viewable = EntityPermissionResolver.for_request(request).accessible(kind_for("flow"))
+        rows = attached_flows.annotate(
+            viewable=Exists(viewable.filter(pk=OuterRef("pk")))
+        ).values_list("id", "name", "viewable")
         response["graphs"] = [
-            {"id": flow_id if mask & Permission.READ else None, "name": name}
-            for flow_id, name, mask in rows
+            {"id": flow_id if is_viewable else None, "name": name}
+            for flow_id, name, is_viewable in rows
         ]
         return Response(response)
 

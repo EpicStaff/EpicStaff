@@ -1250,9 +1250,20 @@ def test_no_routed_list_filters_by_an_item_through_a_choice_of_items():
 
 # ---- a folder path ending with "/" and a hidden file of the same name ----
 
-@pytest.mark.parametrize("route", ["storage-info", "storage-role-access", "storage-list-files"])
+@pytest.mark.parametrize(
+    ("route", "folder_status"),
+    [
+        ("storage-info", 200),
+        ("storage-role-access", 200),
+        ("storage-list-files", 200),
+        ("storage-tree", 200),
+        # A folder has no content to serve: the file of its name is never served instead.
+        ("storage-download", 404),
+        ("storage-preview", 404),
+    ],
+)
 def test_a_folder_asked_with_a_trailing_slash_answers_as_if_a_hidden_file_of_its_name_were_missing(
-    world, storage, route
+    world, storage, route, folder_status
 ):
     """A path ending with "/" names the folder only, so a hidden file of its name tells nothing."""
     folder, _, hidden_file = store(world.org, "reports/", "reports/q1.csv", "reports")
@@ -1266,7 +1277,7 @@ def test_a_folder_asked_with_a_trailing_slash_answers_as_if_a_hidden_file_of_its
     storage.delete(storage_key(world.org.id, "reports"))
     alone = world.client.get(url, {"path": "reports/"})
 
-    assert alone.status_code == 200, alone.content
+    assert alone.status_code == folder_status, alone.content
     assert (beside_a_hidden_file.status_code, beside_a_hidden_file.content) == (
         alone.status_code,
         alone.content,

@@ -60,8 +60,8 @@ class StorageAccess:
 
     Every path reaches the resolver in the form `StorageFile.path` holds it: a stored
     item by its row's own path, a folder nothing is stored at ending with "/". A request
-    names a path without its final "/" and means the file there, else the folder, as the
-    storage manager reads it.
+    path without a final "/" means the file there, else the folder, as the storage
+    manager reads it; one ending with "/" means the folder only.
 
     An item the caller cannot view is answered like a missing one; one they can view but
     lack the action on is refused by name.

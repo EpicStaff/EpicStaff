@@ -190,17 +190,17 @@ class TestSurfaceTab:
     def test_bin_contents_show_names_but_no_details_of_hidden_related_items(
         self, custom_role_user, client_as, acme
     ):
-        """The role reads surfaces, tools and files by default; its own rules hide the tool
-        "Search tool", the file "docs/plan.txt" and the owner agent "Owner"."""
+        """The role reads surfaces, tools, files and agents by default; its own rules hide
+        the tool "Search tool" and the file "docs/plan.txt". A binned surface follows its
+        owner agent like a live one, so the role needs View on "Owner" to see it at all."""
         surface = _binned_surface_with_tools(acme)
-        readable = (ResourceType.SURFACES, ResourceType.TOOLS, ResourceType.FILES)
+        readable = (ResourceType.SURFACES, ResourceType.TOOLS, ResourceType.FILES, ResourceType.AGENTS)
         user = custom_role_user(acme, "bin-hidden-related@example.com", dict.fromkeys(readable, READ))
         role = OrganizationUser.objects.get(user=user, org=acme).role
         client = client_as(user)
         client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
         give_rule(role, PythonCodeTool.all_objects.get(name="Search tool"), 0)
         give_rule(role, StorageFile.objects.get(org=acme, path="docs/plan.txt"), 0)
-        give_rule(role, AgentDefinition.all_objects.get(name="Owner"), 0)
 
         entry = _bin(client, SURFACES_URL)[0]
         show_all = _show_all(client, SURFACES_URL, surface.pk)
@@ -219,8 +219,13 @@ class TestSurfaceTab:
 
     def test_with_every_read_everything_is_named(self, client_reading, acme):
         _binned_surface_with_tools(acme)
+        # A binned surface follows its owner agent, so the role reads agents too.
         client = client_reading(
-            ResourceType.SURFACES, ResourceType.TOOLS, ResourceType.KNOWLEDGE_SOURCES, ResourceType.FILES
+            ResourceType.SURFACES,
+            ResourceType.TOOLS,
+            ResourceType.KNOWLEDGE_SOURCES,
+            ResourceType.FILES,
+            ResourceType.AGENTS,
         )
 
         entry = _bin(client, SURFACES_URL)[0]
@@ -293,7 +298,8 @@ class TestWebhookTriggerNotices:
             channel.delete()
             trigger.delete()
 
-            without = _details(_bin(client_reading(ResourceType.VOICE), CHANNELS_URL)[0])
+            # A channel of an agent follows that agent, so both callers read agents.
+            without = _details(_bin(client_reading(ResourceType.VOICE, ResourceType.AGENTS), CHANNELS_URL)[0])
             with_read = _details(
                 _bin(client_reading(ResourceType.VOICE, ResourceType.WEBHOOKS, ResourceType.AGENTS), CHANNELS_URL)[0]
             )

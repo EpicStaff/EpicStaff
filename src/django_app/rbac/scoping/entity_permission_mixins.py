@@ -231,7 +231,9 @@ class _OptionalOwnerEntityPermissionMixin:
         super()._assert_may_restore(roots)
         owner_ids = {self._owner_id_of(row) for row in roots} - {None}
         if owner_ids:
-            self._assert_on_owners(owner_ids, Permission.UPDATE)
+            # An owner in the bin is judged as if it were restored, as the bin list judges
+            # View: the row comes back without it (shared), still only by its Edit.
+            self._assert_on_owners(owner_ids, Permission.UPDATE, include_binned=True)
 
     def _owner_resolver(self) -> EntityPermissionResolver:
         return EntityPermissionResolver.for_request(self.request)
@@ -246,16 +248,22 @@ class _OptionalOwnerEntityPermissionMixin:
         )
 
     def _owner_id_of(self, row: Model) -> int | None:
-        *steps, last = self.owner_path.split("__")
-        holder = row
-        for step in steps:
-            holder = getattr(holder, step)
-            if holder is None:
-                return None
-        return getattr(holder, holder._meta.get_field(last).attname)
+        """The id of the row's item, read off the row's link without loading what it points at.
 
-    def _assert_on_owners(self, owner_ids: Iterable[int], action: Permission) -> None:
+        Every step of `owner_path` after the first must be a link whose primary key is the
+        next row's (a realtime part's primary key is its agent).
+        """
+        link = row._meta.get_field(self.owner_path.split("__")[0])
+        return getattr(row, link.attname)
+
+    def _assert_on_owners(
+        self, owner_ids: Iterable[int], action: Permission, *, include_binned: bool = False
+    ) -> None:
         """Require `action` on every one of the items, all or nothing; a hidden one is a 404."""
         self._owner_resolver().assert_can(
-            kind_for(self.owner_kind), owner_ids, action, not_found=NotFound()
+            kind_for(self.owner_kind),
+            owner_ids,
+            action,
+            not_found=NotFound(),
+            include_binned=include_binned,
         )

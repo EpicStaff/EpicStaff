@@ -329,10 +329,16 @@ class StorageManager:
         }
 
     def download(self, org_id: int, path: str, range_header: str | None = None) -> FileDownload:
-        clean_path = path.rstrip("/")
-        file_exists = StorageFile.objects.filter(
-            org_id=org_id, path=clean_path, item_type="file"
-        ).exists()
+        """Return the content of the file at `path`; a path ending with "/" names a folder, never a file.
+
+        Raises:
+            FileNotFoundError: No file is stored at `path`.
+        """
+        # As access checks read it: the file "reports" is not reached through "reports/".
+        file_exists = (
+            not path.endswith("/")
+            and StorageFile.objects.filter(org_id=org_id, path=path, item_type="file").exists()
+        )
         if not file_exists:
             raise FileNotFoundError(f"File does not exist: {path}")
         key = self._build_storage_key(org_id, path)

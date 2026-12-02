@@ -182,6 +182,7 @@ class EntityPermissionResolver:
         action: Permission,
         *,
         not_found: APIException,
+        include_binned: bool = False,
     ) -> None:
         """Require `action` on every one of the items, all or nothing, in one query.
 
@@ -192,6 +193,7 @@ class EntityPermissionResolver:
             entity_ids: Primary keys as whole numbers or as the digits a request
                 carries; a repeated id counts once.
             not_found: What the caller raises for an id that does not exist.
+            include_binned: Judge items in the recycle bin too, as if they were restored.
 
         Raises:
             not_found: An id is missing, out of reach, not viewable by the principal
@@ -201,7 +203,7 @@ class EntityPermissionResolver:
         """
         requested_ids = _PrimaryKeys(kind.model).read(entity_ids, not_found=not_found)
         viewable_rows = (
-            self.accessible(kind)
+            self.accessible(kind, include_binned=include_binned)
             .filter(pk__in=requested_ids)
             .values_list("pk", kind.name_field, _MASK_ANNOTATION)
         )
