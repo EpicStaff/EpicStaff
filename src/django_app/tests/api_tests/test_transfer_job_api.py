@@ -72,6 +72,11 @@ def flow(acme):
 
 
 def _job(user, org, **fields) -> TransferJob:
+    if "request" not in fields:
+        # Stored as `build_request` stores every export: the ids of what it exports. A
+        # download asks Export on each of them again.
+        exported = Graph.objects.create(name=f"Exported flow {uuid.uuid4().hex}", org=org)
+        fields["request"] = {"ids": [exported.id]}
     return TransferJob.objects.create(
         org=org,
         created_by=user,

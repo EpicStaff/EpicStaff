@@ -545,7 +545,9 @@ def test_restore_needs_use_on_a_bot_token_the_flow_does_not_hold(
     support_client, support_role, acme, items, case
 ):
     rule, held_now, status = BOT_TOKENS[case]
-    flow = items["flow"].B
+    # A Telegram trigger lands in the flow restored into, which needs Run on it: flow A
+    # takes Edit and Run from the Default Actions.
+    flow = items["flow"].A
     token = ITEM_FACTORIES["secret"](acme, "Bot key")
     give_rule(support_role, token, rule)
     trigger = TelegramTriggerNode.objects.create(
@@ -571,6 +573,31 @@ def test_restore_needs_use_on_a_bot_token_the_flow_does_not_hold(
         assert not held.exists()
     else:
         assert held.count() == 1
+
+
+def test_restore_without_run_on_the_flow_is_refused_before_its_bot_token(
+    support_client, support_role, acme, items
+):
+    """Both refuse: Run on the flow restored into answers, as on every restore path."""
+    flow = items["flow"].B
+    token = ITEM_FACTORIES["secret"](acme, "Bot key")
+    give_rule(support_role, token, READ)
+    trigger = TelegramTriggerNode.objects.create(
+        graph=flow, node_name="bot", telegram_bot_api_key_secret=token
+    )
+    version = GraphVersioningService().save_version(graph=flow, name="with the bot")
+    trigger.delete()
+    flow.refresh_from_db()
+
+    response = support_client.post(
+        f"/api/graph-versions/{version.id}/restore/",
+        {"save_version": flow.save_version},
+        format="json",
+    )
+
+    assert response.status_code == 403, response.content
+    assert response.json()["code"] == "flow_with_trigger_nodes_requires_use_permission"
+    assert not TelegramTriggerNode.objects.filter(graph=flow).exists()
 
 
 # ---- what a flow copy references ----
