@@ -5,6 +5,7 @@ from ai_models.domain.specs import ModelKind
 from ai_models.repository import CatalogRepository
 from django.conf import settings
 from django.core.validators import RegexValidator
+from rbac.access.entity_permissions.registry import kind_for
 from rbac.authorship import (
     OMIT_AUTHORSHIP_CONTEXT_KEY,
     AuthorStampingSerializerMixin,
@@ -39,7 +40,11 @@ from tables.models.webhook_models import (
 )
 from tables.serializers.base_serializer import OpenAIRealtimeModelNameValidationMixin
 from tables.serializers.base_serializers import WebhookTriggerNestedSerializer
-from tables.serializers.utils.reference_names import ReferenceNamesSerializerMixin
+from tables.serializers.utils.reference_names import (
+    ReferenceNamesSerializerMixin,
+    _rendered_objects,
+    _shown_id,
+)
 from tables.serializers.utils.soft_delete_fields import (
     ExcludeSoftDeleteFieldsMixin,
     KeptLinkPrimaryKeyRelatedField,
@@ -420,6 +425,16 @@ class _TwilioChannelReadSerializer(serializers.ModelSerializer):
             "phone_number",
             "webhook_trigger",
         ]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data["auth_token_secret_id"] = _shown_id(
+            self,
+            kind_for("secret"),
+            instance.auth_token_secret_id,
+            lambda: (twilio.auth_token_secret_id for twilio in _rendered_objects(self) or []),
+        )
+        return data
 
 
 class RealtimeChannelSerializer(

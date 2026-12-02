@@ -1,12 +1,12 @@
 """Names of the items an object references, shown even when the caller cannot view them."""
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from types import MappingProxyType
 from typing import NamedTuple
 
 from django.db.models.manager import BaseManager
 from drf_spectacular.utils import extend_schema_field
-from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION
+from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION, EntityPermissionKind
 from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.authorship import OMIT_AUTHORSHIP_CONTEXT_KEY
@@ -97,6 +97,32 @@ def _rendered_objects(serializer) -> list | None:
 def _renders_for_a_person(context) -> bool:
     """Whether a caller will read this render: not without a request, nor a change-detection state."""
     return context.get("request") is not None and not context.get(OMIT_AUTHORSHIP_CONTEXT_KEY)
+
+
+def _shown_id(
+    holder,
+    kind: EntityPermissionKind,
+    entity_id: int | None,
+    rendered_ids: Callable[[], Iterable[int]],
+) -> int | None:
+    """`entity_id` as the reader of this render may see it: None for an item they cannot View.
+
+    `holder` is the field or serializer rendering the id, and keeps the answers: the
+    first id it renders is judged in one query together with `rendered_ids()`, the ids
+    it renders for every other object of the response, so a list asks once. An item in
+    the recycle bin is judged as if restored, so an edit can send its id back. A render
+    no person reads (no request, change detection, internal lookups) shows every id.
+    """
+    if entity_id is None or not _renders_for_a_person(holder.context):
+        return entity_id
+    viewability = holder.__dict__.setdefault("_viewability_of_shown_ids", {})
+    if entity_id not in viewability:
+        wanted = ({entity_id} | set(rendered_ids())) - viewability.keys()
+        viewable = EntityPermissionResolver.for_request(holder.context["request"])._viewable_ids(
+            kind, wanted, include_binned=True
+        )
+        viewability.update({wanted_id: wanted_id in viewable for wanted_id in wanted})
+    return entity_id if viewability[entity_id] else None
 
 
 @extend_schema_field(

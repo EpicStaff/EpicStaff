@@ -1,7 +1,6 @@
 from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rbac.access.entity_permissions.registry import kind_for
-from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.authorship import AuthorStampingSerializerMixin, LastEditFieldsSerializerMixin
 from rbac.scoping.entity_permission_fields import _persisted_ids
 from rbac.scoping.fields import (
@@ -18,7 +17,7 @@ from tables.models.webhook_models import (
     webhook_path_validator,
 )
 from tables.serializers.utils.list_fields import BoundedListField
-from tables.serializers.utils.reference_names import _rendered_objects, _renders_for_a_person
+from tables.serializers.utils.reference_names import _rendered_objects, _shown_id
 from tables.serializers.utils.soft_delete_fields import KeptLinkPrimaryKeyRelatedField
 from tables.services.webhook_allowed_senders import (
     MAX_RAW_ALLOWED_SENDER_ENTRIES,
@@ -254,26 +253,19 @@ class WebhookTriggerNestedSerializer(
     def _shown_secret_id(self, secret_id: int | None) -> int | None:
         """The id of a secret the trigger names, or None when the reader cannot View it.
 
-        A secret in the recycle bin is judged as if restored: its id is shown to a reader
-        who could View it, so an edit can send it back (`_requested_auth`). The secrets
-        of every trigger rendered next to this one are judged together, in one query.
-        A render no person reads (internal lookups, change detection) shows every id.
+        The secrets of every trigger rendered next to this one are judged together.
         """
-        if secret_id is None or not _renders_for_a_person(self.context):
-            return secret_id
-        viewability = self.__dict__.setdefault("_secret_viewability", {})
-        if secret_id not in viewability:
-            wanted = {secret_id} | {
+        return _shown_id(
+            self,
+            kind_for("secret"),
+            secret_id,
+            lambda: {
                 entity_id
                 for trigger in _rendered_objects(self) or []
                 for path in _WEBHOOK_TRIGGER_SECRET_PATHS
                 for entity_id in _persisted_ids(trigger, path)
-            } - viewability.keys()
-            viewable = EntityPermissionResolver.for_request(self.context["request"])._viewable_ids(
-                kind_for("secret"), wanted, include_binned=True
-            )
-            viewability.update({entity_id: entity_id in viewable for entity_id in wanted})
-        return secret_id if viewability[secret_id] else None
+            },
+        )
 
     def get_current_secret_reference(self, source):
         """The persisted secret on this trigger's auth row, for the `auth_secret_id` kept-link field.

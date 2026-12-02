@@ -634,6 +634,70 @@ def test_a_caller_who_views_the_secret_can_still_clear_it(support_client, acme, 
     assert stored_secrets(trigger) == (None, None)
 
 
+def python_tool_reading(org, *secrets):
+    code = PythonCode.objects.create(code=PLAIN_CODE, entrypoint="main")
+    code.secrets.set(secrets)
+    return PythonCodeTool.objects.create(name="Refund helper", description="", python_code=code, org=org)
+
+
+def secret_list_update(client, tool, secret_ids):
+    return client.patch(
+        f"{PYTHON_TOOLS_URL}{tool.id}/",
+        {"python_code": {"code": PLAIN_CODE, "entrypoint": "main", "secret_ids": secret_ids}},
+        format="json",
+    )
+
+
+def listed_secret_ids(tool):
+    return {secret.pk for secret in PythonCode.objects.get(pk=tool.python_code_id).linked_secrets()}
+
+
+@pytest.mark.django_db
+def test_a_secret_list_keeps_the_hidden_secret_it_leaves_out_and_drops_a_viewable_one(
+    support_client, admin_acme, acme, secrets
+):
+    tool = python_tool_reading(acme, secrets.hidden, secrets.view_only)
+
+    shown = support_client.get(f"{PYTHON_TOOLS_URL}{tool.id}/").json()["python_code"]["secrets"]
+    # The read is echoed back: the hidden secret comes back as null and stays linked.
+    echoed = secret_list_update(support_client, tool, [None, secrets.view_only.id])
+    after_echo = listed_secret_ids(tool)
+    emptied = secret_list_update(support_client, tool, [])
+    after_emptying = listed_secret_ids(tool)
+    # Whoever may view the secret removes it like any other.
+    removed_by_a_viewer = secret_list_update(client_of(admin_acme, acme), tool, [])
+
+    assert sorted(shown, key=lambda secret: secret["name"]) == [
+        {"id": None, "name": "Payroll key"},
+        {"id": secrets.view_only.id, "name": "Stripe key"},
+    ]
+    assert echoed.status_code == 200, echoed.content
+    assert after_echo == {secrets.hidden.id, secrets.view_only.id}
+    assert emptied.status_code == 200, emptied.content
+    assert after_emptying == {secrets.hidden.id}
+    assert removed_by_a_viewer.status_code == 200, removed_by_a_viewer.content
+    assert listed_secret_ids(tool) == set()
+
+
+@pytest.mark.django_db
+def test_a_config_shows_a_hidden_secret_by_name_only(support_client, acme, secrets, gpt_4o_llm):
+    hidden = LLMConfig.objects.create(
+        custom_name="Payroll model", model=gpt_4o_llm, api_key_secret=secrets.hidden, org=acme
+    )
+    shown = LLMConfig.objects.create(
+        custom_name="Refunds model", model=gpt_4o_llm, api_key_secret=secrets.view_only, org=acme
+    )
+
+    detail = support_client.get(f"{LLM_CONFIGS_URL}{hidden.id}/")
+    listed = {row["id"]: row for row in rows_of(support_client.get(LLM_CONFIGS_URL))}
+
+    assert detail.status_code == 200, detail.content
+    for row in (detail.json(), listed[hidden.id]):
+        assert row["api_key_secret_id"] is None
+        assert row["reference_names"] == {"api_key_secret_id": "Payroll key"}
+    assert listed[shown.id]["api_key_secret_id"] == secrets.view_only.id
+
+
 # ---- a secret out of sight answers before any secret is named ----
 
 

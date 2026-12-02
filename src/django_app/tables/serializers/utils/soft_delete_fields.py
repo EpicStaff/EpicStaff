@@ -4,10 +4,13 @@ from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION
 from rbac.access.entity_permissions.registry import kind_for_model
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models.enums import Permission
+from rbac.scoping.entity_permission_fields import _persisted_ids
 from rbac.scoping.fields import OrgScopedPrimaryKeyRelatedField
 from rest_framework import serializers
+from rest_framework.relations import MANY_RELATION_KWARGS
 from tables.models.base_models import SOFT_DELETE_FIELD_NAMES, without_internal_rows
 from tables.serializers.utils.persisted_links import current_linked_ids
+from tables.serializers.utils.reference_names import _rendered_objects, _shown_id
 
 
 class ExcludeSoftDeleteFieldsMixin:
@@ -49,10 +52,20 @@ class KeptLinkPrimaryKeyRelatedField(OrgScopedPrimaryKeyRelatedField):
     resolves it through its hooks (`parent_attribute`, `get_current_secret_reference`).
     Works as a single FK and as the child of `many=True`.
 
-    A single link to an item the caller cannot view is theirs to keep, not to change:
-    the read shows it as null, so null (an echo of that read) keeps the link, and any
-    other value is refused, naming the item without its id.
+    A link to an item the caller cannot view is theirs to keep, not to change: the read
+    shows it as null. A single field takes null (an echo of that read) as keeping the
+    link, and refuses any other value, naming the item without its id. A list
+    (`many=True`, `_KeptLinkListField`) keeps every such link whatever it sends: the caller
+    adds and removes only the items they may view.
     """
+
+    @classmethod
+    def many_init(cls, *args, **kwargs):
+        list_kwargs = {"child_relation": cls(*args, **kwargs)}
+        list_kwargs.update(
+            (key, value) for key, value in kwargs.items() if key in MANY_RELATION_KWARGS
+        )
+        return _KeptLinkListField(**list_kwargs)
 
     def __init__(self, *args, queryset=None, **kwargs):
         if queryset is not None:
@@ -77,29 +90,54 @@ class KeptLinkPrimaryKeyRelatedField(OrgScopedPrimaryKeyRelatedField):
             )
         return row
 
+    def to_representation(self, value):
+        entity_id = super().to_representation(value)
+        kind = kind_for_model(self.queryset.model)
+        if kind is None:
+            return entity_id
+        return _shown_id(self, kind, entity_id, self._ids_of_every_rendered_object)
+
+    def _ids_of_every_rendered_object(self) -> frozenset:
+        """What this field links to on every object its response renders, as stored now."""
+        owner, _ = self._owner()
+        source_attrs = (
+            self.parent.source_attrs
+            if isinstance(self.parent, serializers.ManyRelatedField)
+            else self.source_attrs
+        )
+        return frozenset().union(
+            *(_persisted_ids(rendered, source_attrs) for rendered in _rendered_objects(owner) or [])
+        )
+
     def _hidden_current_link(self) -> Model | None:
         """The item this single field links to now, when the caller may not view it; else None.
 
+        The child of `many=True` has none: `_KeptLinkListField` keeps those links itself.
+        """
+        if isinstance(self.parent, serializers.ManyRelatedField):
+            return None
+        return next(iter(self._hidden_current_links()), None)
+
+    def _hidden_current_links(self) -> list[Model]:
+        """The items this field links to now that the caller may not view, in one query.
+
         An item in the recycle bin is judged as if restored, as the read judges it. A row
-        the model keeps internal, or a field that is the child of `many=True`, has none.
+        the model keeps internal is never counted.
         """
         request = self.context.get("request")
         kind = kind_for_model(self.queryset.model) if self.queryset is not None else None
-        if request is None or kind is None or isinstance(self.parent, serializers.ManyRelatedField):
-            return None
+        if request is None or kind is None:
+            return []
         owner, source = self._owner()
         linked_ids = current_linked_ids(serializer=owner, source=source) if owner else frozenset()
         if not linked_ids:
-            return None
+            return []
         linked = (
             EntityPermissionResolver.for_request(request)
             .with_actions(kind, self.queryset.model._base_manager.all(), include_binned=True)
             .filter(pk__in=linked_ids)
-            .first()
         )
-        if linked is None or getattr(linked, _MASK_ANNOTATION) & Permission.READ:
-            return None
-        return linked
+        return [row for row in linked if not getattr(row, _MASK_ANNOTATION) & Permission.READ]
 
     def get_queryset(self):
         queryset = super().get_queryset()
@@ -164,3 +202,21 @@ class KeptLinkPrimaryKeyRelatedField(OrgScopedPrimaryKeyRelatedField):
         if isinstance(parent, serializers.ManyRelatedField):
             return parent.parent, parent.source
         return parent, self.source
+
+
+class _KeptLinkListField(serializers.ManyRelatedField):
+    """The `many=True` form of KeptLinkPrimaryKeyRelatedField.
+
+    The linked items the caller cannot view are kept whatever the list says: the read
+    shows each as null, so a null in the list stands for one, and leaving one out
+    removes nothing. Items the caller may view are added and removed as sent; a new
+    item they cannot view is refused by the child like a missing one.
+    """
+
+    def to_internal_value(self, data):
+        hidden = self.child_relation._hidden_current_links()
+        if hidden and isinstance(data, list):
+            data = [item for item in data if item is not None]
+        rows = super().to_internal_value(data)
+        sent_ids = {row.pk for row in rows}
+        return [*rows, *(row for row in hidden if row.pk not in sent_ids)]
