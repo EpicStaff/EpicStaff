@@ -2,6 +2,7 @@
 
 import pytest
 from django.urls import reverse
+from src.shared.models import trigger_config_id
 from plugins.models import GrantState
 from rest_framework.test import APIClient
 from tables.models import (
@@ -207,7 +208,7 @@ def test_a_webhook_into_the_plugin_s_flow_starts_nothing(grant, acme, redis_clie
         )
 
     WebhookTriggerService().handle_webhook_trigger(
-        path="weather-hook", payload={}, config_id=f"direct:{acme.id}:weather-hook"
+        path="weather-hook", payload={}, config_id=trigger_config_id(acme.id, "weather-hook")
     )
 
     assert list(Session.objects.values_list("graph_id", flat=True)) == [plain.pk]

@@ -350,8 +350,8 @@ class TestTelegramTriggerServicePublicAddressGuard:
     def test_register_telegram_trigger_calls_setwebhook_on_the_servers_address(
         self, default_org, mocker, redis_client_mock
     ):
-        """A trigger with no provider of any kind registers at the server's own public
-        https address, with no tunnel to wait for and nothing read from Redis."""
+        """A trigger registers at the server's own public https address, with nothing
+        read from Redis."""
         trigger = _trigger(default_org, "tg-public-ok")
         secret = secret_service.create(
             text="123456:fake", org=default_org, name="tg-public-ok-key"

@@ -7,6 +7,7 @@ from django.core.validators import RegexValidator
 from django.db import models
 from rbac.models.last_edit import LastEditTrackedModel
 from rbac.models.org_scoped import OrgScopedModel
+from src.shared.models import trigger_config_id
 
 from tables.models.base_models import (
     ActiveManager,
@@ -167,14 +168,14 @@ class WebhookTrigger(OrgScopedModel, LastEditTrackedModel, EnabledToggleFields, 
         """
         return settings.WEBHOOK_PUBLIC_BASE_URL
 
-    def get_redis_key(self) -> str:
-        """Return the id the webhook service registers this trigger's config under.
+    def get_config_id(self) -> str:
+        """Return the id the webhook service serves this trigger under: `"<org_id>:<path>"`.
 
-        Must stay byte-for-byte equal to `BaseTunnelConfigData.unique_id` of the config
-        sent for this trigger (src/shared/models/ai_providers.py): the webhook service
-        passes it back with each event, and Django reads the organization and path from it.
+        Built by the shared `trigger_config_id`, as is `WebhookTriggerConfigData.config_id`
+        of the config sent for this trigger: the webhook service passes the id back with
+        each event, and Django reads the organization and the path from it.
         """
-        return f"direct:{self.org_id}:{self.path}"
+        return trigger_config_id(self.org_id, self.path)
 
     def __str__(self):
         return self.path
@@ -330,7 +331,7 @@ class TwilioChannel(SoftDeleteFields):
     def __str__(self):
         return f"Twilio/{self.phone_number or self.account_sid}"
 
-    def validate_provider(self) -> str | None:
+    def webhook_trigger_error(self) -> str | None:
         """Check that Twilio can call this channel's webhook trigger.
 
         Returns an error message when the channel has no live trigger or the server's

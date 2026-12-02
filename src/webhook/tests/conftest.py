@@ -1,7 +1,6 @@
 import asyncio
 import json
 import os
-from collections import Counter
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -30,13 +29,14 @@ for _variable, _value in {
 
 from app.core.settings import settings
 from app.main import create_app
-from app.providers.provider_factory import get_provider
-from app.providers.tunnels.base import AbstractTunnelProvider
 from app.services.redis_service import RedisService, get_redis_service
-from app.services.tunnel_config_listener import TunnelConfigListener, get_tunnel_config_listener
-from app.services.tunnel_registry import TunnelRegistry, get_tunnel_registry
-from src.shared.models import WebhookConfigData
-from transport_secrets import TRANSPORT_KEY, sealing_cryptographer
+from app.services.trigger_config_listener import (
+    TriggerConfigListener,
+    get_trigger_config_listener,
+)
+from app.services.trigger_registry import TriggerRegistry, get_trigger_registry
+from transport_secrets import TRANSPORT_KEY
+from trigger_sets import serve
 
 
 @pytest.fixture(autouse=True)
@@ -84,36 +84,36 @@ async def received_events(redis_service):
 
 
 @pytest.fixture
-def tunnel_registry():
-    return TunnelRegistry(sealing_cryptographer())
+def trigger_registry():
+    return TriggerRegistry()
 
 
 @pytest.fixture
-def tunnel_config_listener(redis_service, tunnel_registry):
+def trigger_config_listener(redis_service, trigger_registry):
     """A listener that is never run: healthy until it has been unsynced too long."""
-    return TunnelConfigListener(redis_service, tunnel_registry)
+    return TriggerConfigListener(redis_service, trigger_registry)
 
 
 @pytest.fixture
-async def unsynced_client(redis_service, tunnel_registry, tunnel_config_listener):
+async def unsynced_client(redis_service, trigger_registry, trigger_config_listener):
     """HTTP client for the app before Django's first config set reached the registry.
 
-    No lifespan runs, so no tunnel or listener starts.
+    No lifespan runs, so no listener starts.
     """
     app = create_app()
     app.dependency_overrides[get_redis_service] = lambda: redis_service
-    app.dependency_overrides[get_tunnel_registry] = lambda: tunnel_registry
-    app.dependency_overrides[get_tunnel_config_listener] = lambda: tunnel_config_listener
+    app.dependency_overrides[get_trigger_registry] = lambda: trigger_registry
+    app.dependency_overrides[get_trigger_config_listener] = lambda: trigger_config_listener
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://webhook") as http_client:
         yield http_client
 
 
 @pytest.fixture
-async def client(unsynced_client, tunnel_registry):
+async def client(unsynced_client, trigger_registry):
     """HTTP client for the app once Django's first config set, an empty one, was applied;
-    tests register their webhooks on `tunnel_registry` themselves."""
-    await tunnel_registry.register_many(WebhookConfigData())
+    tests serve their triggers on `trigger_registry` themselves (see `trigger_sets.serve`)."""
+    serve(trigger_registry)
     return unsynced_client
 
 
@@ -128,91 +128,6 @@ def lifespan_dependencies(redis_service):
     with (
         patch("app.main.get_redis_service", new=AsyncMock(return_value=redis_service)),
         patch("app.main.close_redis_connection", new=close_redis_connection),
-        patch("app.main.TunnelConfigListener.run", new=AsyncMock()),
+        patch("app.main.TriggerConfigListener.run", new=AsyncMock()),
     ):
         yield close_redis_connection
-
-
-class _ControlledTunnel(AbstractTunnelProvider):
-    """A tunnel whose start fails or hangs when the test says so."""
-
-    def __init__(self, failure: Exception | None, hold: tuple[asyncio.Event, asyncio.Event] | None):
-        super().__init__()
-        self._failure = failure
-        self._hold = hold
-
-    async def connect(self):
-        if self._hold is not None:
-            started, release = self._hold
-            started.set()
-            await release.wait()
-        if self._failure is not None:
-            raise self._failure
-        self._is_running = True
-
-    async def disconnect(self):
-        self._is_running = False
-
-
-class TunnelProviders:
-    """Stands in for the provider factory, keyed by config id.
-
-    A config gets its real provider unless the test made its starts fail (`fail`) or hang
-    until released (`hold`). Counts every start and every disconnect per config id, so a
-    test can tell a tunnel that kept running from one that was restarted.
-    """
-
-    def __init__(self):
-        self.starts: Counter[str] = Counter()
-        self.disconnects: Counter[str] = Counter()
-        self._failing: set[str] = set()
-        self._held: dict[str, tuple[asyncio.Event, asyncio.Event]] = {}
-
-    def fail(self, unique_id: str) -> None:
-        """From now on, starting this config's tunnel raises."""
-        self._failing.add(unique_id)
-
-    def succeed(self, unique_id: str) -> None:
-        """From now on, this config's tunnel starts again."""
-        self._failing.discard(unique_id)
-
-    def hold(self, unique_id: str) -> tuple[asyncio.Event, asyncio.Event]:
-        """From now on, starting this config's tunnel hangs until the returned `release`
-        is set; `started` is set once it hangs."""
-        self._held[unique_id] = (asyncio.Event(), asyncio.Event())
-        return self._held[unique_id]
-
-    def release_all(self) -> None:
-        for _, release in self._held.values():
-            release.set()
-
-    def __call__(self, config):
-        unique_id = config.unique_id
-        self.starts[unique_id] += 1
-        failure = (
-            RuntimeError(f"tunnel for {unique_id} failed to start")
-            if unique_id in self._failing
-            else None
-        )
-        hold = self._held.get(unique_id)
-        if failure is None and hold is None:
-            tunnel = get_provider(config)
-        else:
-            tunnel = _ControlledTunnel(failure, hold)
-        disconnect = tunnel.disconnect
-
-        async def counted_disconnect():
-            self.disconnects[unique_id] += 1
-            await disconnect()
-
-        tunnel.disconnect = counted_disconnect
-        return tunnel
-
-
-@pytest.fixture
-def tunnel_providers():
-    """The provider factory every registry in the test uses; see `TunnelProviders`."""
-    providers = TunnelProviders()
-    with patch("app.services.tunnel_registry.get_provider", new=providers):
-        yield providers
-    providers.release_all()

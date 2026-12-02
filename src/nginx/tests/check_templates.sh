@@ -68,7 +68,7 @@
 #     whatever the client claims; and, with NGINX_REAL_IP_ENABLED on, that the client address is
 #     the last X-Forwarded-For entry from a trusted proxy only, and that an address in it never
 #     makes a caller one of the plugins network;
-#   - a webhook's sender, the X-Real-IP of the tunnel routes (/webhooks/ and /voice/): rendered,
+#   - a webhook's sender, the X-Real-IP of the public routes (/webhooks/ and /voice/): rendered,
 #     the only real-IP lines are the http level's, which follow NGINX_REAL_IP_ENABLED; live, the
 #     address every other route of EpicStaff's server is told (the connection's, or with
 #     NGINX_REAL_IP_ENABLED on and from a proxy in NGINX_TRUSTED_PROXIES the last X-Forwarded-For
@@ -1232,7 +1232,7 @@ trusted_proxy_geo_entries() {
     inside && NF { sub(/^[[:space:]]+/, ""); print }'
 }
 # The real-IP module: the http level's lines follow NGINX_REAL_IP_ENABLED (real-ip-true.snippet)
-# and so reach every server, the tunnel routes of EpicStaff's own too. No server or location
+# and so reach every server, the public routes of EpicStaff's own too. No server or location
 # declares any of its own, which would replace the http level's list there. Prints every real-IP
 # directive of the last rendered configuration, sorted: "http <directive>" outside any server,
 # otherwise "<server> <location, or server> <directive>", <server> being main (EpicStaff's) or
@@ -1277,7 +1277,7 @@ if expect_valid "NGINX_TRUSTED_PROXIES with a list is accepted" PLUGINS_ENABLED=
   else
     fail "NGINX_TRUSTED_PROXIES with a list renders the geo block [$geo_entries]"
   fi
-  expect_real_ip_directives "NGINX_TRUSTED_PROXIES with a list, NGINX_REAL_IP_ENABLED=false: no X-Forwarded-For is believed anywhere, the tunnel routes of EpicStaff's server included"
+  expect_real_ip_directives "NGINX_TRUSTED_PROXIES with a list, NGINX_REAL_IP_ENABLED=false: no X-Forwarded-For is believed anywhere, the public routes of EpicStaff's server included"
 fi
 if expect_valid "NGINX_TRUSTED_PROXIES=None is accepted" "NGINX_TRUSTED_PROXIES= None "; then
   geo_entries=$(trusted_proxy_geo_entries | paste -sd '|' -)

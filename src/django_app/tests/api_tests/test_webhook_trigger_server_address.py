@@ -11,12 +11,11 @@ import itertools
 import json
 
 import pytest
-from django.conf import settings as django_settings
 from django.db import transaction
 from django.urls import reverse
 from rbac.models import Organization
 from rest_framework import status
-from src.shared.models import WebhookConfigData
+from src.shared.models import TRIGGER_CONFIG_CHANNEL, WebhookConfigData
 
 from tables.import_export.enums import EntityType
 from tables.import_export.preparation import convert_to_current_version
@@ -48,7 +47,7 @@ ROTATED_TELEGRAM_SECRET_TOKEN = "RotatedTelegramToken_abcdefghijklmnopqrstuvwxyz
 # What a client built for the provider-era API still sends; the API ignores both.
 PROVIDER_ERA_FIELDS = {
     "provider_type": "ngrok",
-    "ngrok_config": {"name": "tunnel", "auth_token_secret_id": 1, "domain": "my.ngrok.app"},
+    "ngrok_config": {"name": "old-config", "auth_token_secret_id": 1, "domain": "my.ngrok.app"},
 }
 
 _secret_name_counter = itertools.count(1)
@@ -102,7 +101,7 @@ def _config_messages(redis_client_mock) -> list[str]:
     return [
         call.kwargs["message"]
         for call in redis_client_mock.publish.call_args_list
-        if call.kwargs.get("channel") == django_settings.REDIS_TUNNEL_CONFIG_CHANNEL
+        if call.kwargs.get("channel") == TRIGGER_CONFIG_CHANNEL
     ]
 
 
@@ -111,7 +110,7 @@ def _published_config_ids(redis_client_mock) -> set[str]:
     config_messages = _config_messages(redis_client_mock)
     assert config_messages, "the webhook service was sent no config set"
     config_set = WebhookConfigData.model_validate_json(config_messages[-1])
-    return {config.unique_id for config in config_set.direct_configs}
+    return {config.config_id for config in config_set.triggers}
 
 
 @pytest.mark.django_db
@@ -128,7 +127,7 @@ class TestCreatingATrigger:
         assert body["live_url"] == _live_url(trigger)
         # A new trigger never answers on the old one-segment URL.
         assert body["legacy_url"] is None
-        assert _published_config_ids(redis_client_mock) == {f"direct:{default_org.id}:orders"}
+        assert _published_config_ids(redis_client_mock) == {f"{default_org.id}:orders"}
 
     def test_a_new_telegram_auth_is_refused_on_the_auth_kind_without_public_https(
         self, auth_client, default_org, server_without_public_https
@@ -238,8 +237,29 @@ class TestEveryLiveOnlineTriggerIsPublished:
         assert WebhookTriggerService().register_webhooks() is True
 
         config_message = _config_messages(redis_client_mock)[-1]
-        assert _published_config_ids(redis_client_mock) == {live.get_redis_key()}
+        assert _published_config_ids(redis_client_mock) == {live.get_config_id()}
         assert "ngrok_configs" not in json.loads(config_message)
+
+    def test_the_config_set_is_published_in_the_shape_the_webhook_service_reads(
+        self, default_org, redis_client_mock
+    ):
+        """The channel and the keys are the wire contract: a webhook service still on the
+        old shape must hear nothing rather than read an empty set."""
+        trigger = _trigger(default_org, "orders")
+
+        WebhookTriggerService().register_webhooks()
+
+        published = redis_client_mock.publish.call_args_list[-1].kwargs
+        assert published["channel"] == "webhook_trigger_configs"
+        message = json.loads(published["message"])
+        assert set(message) == {"triggers"}
+        [wire_trigger] = message["triggers"]
+        assert (wire_trigger["path"], wire_trigger["org_id"], wire_trigger["public_id"]) == (
+            "orders",
+            default_org.id,
+            trigger.public_id.hex,
+        )
+        assert "name" not in wire_trigger
 
 
 def _bin(trigger):
@@ -316,7 +336,7 @@ class TestTriggerChangesPublishTheConfigsAfterCommit:
             callback()
 
         assert _published_config_ids(redis_client_mock) == {
-            f"direct:{default_org.id}:{path}" for path in served_paths
+            f"{default_org.id}:{path}" for path in served_paths
         }
 
     def test_creating_is_published_after_commit(
@@ -325,7 +345,7 @@ class TestTriggerChangesPublishTheConfigsAfterCommit:
         with django_capture_on_commit_callbacks(execute=True):
             trigger = _trigger(default_org, "orders")
 
-        assert _published_config_ids(redis_client_mock) == {trigger.get_redis_key()}
+        assert _published_config_ids(redis_client_mock) == {trigger.get_config_id()}
 
     @pytest.mark.parametrize(
         "change", [None, _rename, _bin, _purge], ids=["create", "rename", "bin", "purge"]
@@ -361,8 +381,8 @@ class TestTriggerChangesPublishTheConfigsAfterCommit:
         config_set = WebhookConfigData.model_validate_json(
             _config_messages(redis_client_mock)[-1]
         )
-        assert [(config.unique_id, config.legacy_path_route) for config in config_set.direct_configs] == [
-            (trigger.get_redis_key(), False)
+        assert [(config.config_id, config.legacy_path_route) for config in config_set.triggers] == [
+            (f"{default_org.id}:orders", False)
         ]
 
 
@@ -380,8 +400,8 @@ class TestRenamedTriggerReachesTheWebhookService:
 
         assert response.status_code == 200, response.json()
         registered = _published_config_ids(redis_client_mock)
-        assert f"direct:{default_org.id}:invoices" in registered
-        assert f"direct:{default_org.id}:orders" not in registered
+        assert f"{default_org.id}:invoices" in registered
+        assert f"{default_org.id}:orders" not in registered
 
 
 @pytest.mark.django_db
@@ -595,8 +615,8 @@ class TestTriggerAddress:
 
         wire_config = service.converter_service.convert_webhook_trigger_to_pydantic(trigger)
 
-        assert wire_config.unique_id == trigger.get_redis_key() == f"direct:{default_org.id}:orders"
-        assert service.get_trigger_filters(path="orders", config_id=wire_config.unique_id) == {
+        assert wire_config.config_id == trigger.get_config_id() == f"{default_org.id}:orders"
+        assert service.get_trigger_filters(path="orders", config_id=wire_config.config_id) == {
             "webhook_trigger__path": "orders",
             "webhook_trigger__active": True,
             "webhook_trigger__is_enabled": True,
@@ -644,7 +664,7 @@ class TestTriggerImport:
 
         assert imported.org_id == other_org.id
         assert WebhookTriggerService().get_public_base_url(imported) == PUBLIC_BASE_URL
-        assert f"direct:{other_org.id}:orders" in _published_config_ids(redis_client_mock)
+        assert f"{other_org.id}:orders" in _published_config_ids(redis_client_mock)
 
     @pytest.mark.parametrize("version", [6, 7])
     @pytest.mark.parametrize("provider_type", ["ngrok", "localhost", "direct"])

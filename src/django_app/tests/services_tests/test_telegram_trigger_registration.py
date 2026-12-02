@@ -1,10 +1,7 @@
 """
-Prefix-based exclusivity routing for webhook/telegram triggers has
-been removed in favor of DB-driven fan-out. `WebhookTrigger`s no longer carry
-a `telegram-trigger/`-prefixed tunnel-registration name -- both
-`WebhookTriggerNode` and `TelegramTriggerNode` register and resolve under the
-same bare `WebhookTrigger.path`, and a single `WebhookTrigger` may legitimately
-be attached to both node types at once (zero, one, or both fan out).
+`WebhookTriggerNode` and `TelegramTriggerNode` are served and resolved under the
+same `WebhookTrigger.path`, and a single `WebhookTrigger` may legitimately be
+attached to both node types at once (zero, one, or both fan out).
 
 This suite proves:
 
@@ -21,7 +18,7 @@ import uuid
 from unittest.mock import patch
 
 import pytest
-from src.shared.models import GraphData, SessionData
+from src.shared.models import GraphData, SessionData, trigger_config_id
 import requests
 from loguru import logger as loguru_logger
 
@@ -122,12 +119,12 @@ def test_config_is_keyed_by_the_path_and_organization_whatever_nodes_are_attache
     pydantic_config = ConverterService().convert_webhook_trigger_to_pydantic(trigger)
 
     assert (
-        pydantic_config.name,
+        pydantic_config.path,
         pydantic_config.org_id,
         pydantic_config.public_id,
         pydantic_config.legacy_path_route,
     ) == (trigger.path, trigger.org_id, trigger.public_id.hex, False)
-    assert pydantic_config.unique_id == f"direct:{trigger.org_id}:{trigger.path}" == trigger.get_redis_key()
+    assert pydantic_config.config_id == trigger_config_id(trigger.org_id, trigger.path) == trigger.get_config_id()
 
 
 WEBHOOK_AUTH_PLAINTEXT = "webhook-auth-secret-" + "w" * 20
@@ -192,7 +189,7 @@ def test_inbound_event_starts_a_session_per_attached_node(
             # Telegram's registered setWebhook URL ends in a slash; the handler normalizes it.
             "path": f"{trigger.path}/",
             "payload": {"message": {"text": "hi"}},
-            "config_id": trigger.get_redis_key(),
+            "config_id": trigger.get_config_id(),
         })
     })
 

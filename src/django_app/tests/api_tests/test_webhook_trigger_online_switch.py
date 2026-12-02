@@ -16,7 +16,13 @@ import requests
 from django.conf import settings as django_settings
 from django.urls import reverse
 from rest_framework import status
-from src.shared.models import GraphData, SessionData, WebhookConfigData
+from src.shared.models import (
+    TRIGGER_CONFIG_CHANNEL,
+    GraphData,
+    SessionData,
+    WebhookConfigData,
+    trigger_config_id,
+)
 
 from rbac.models.enums import Permission, ResourceType
 from tables.models import Graph, PythonCode
@@ -73,21 +79,21 @@ def _published_config_sets(redis_client_mock) -> list[WebhookConfigData]:
     return [
         WebhookConfigData.model_validate_json(call.kwargs["message"])
         for call in redis_client_mock.publish.call_args_list
-        if call.kwargs.get("channel") == django_settings.REDIS_TUNNEL_CONFIG_CHANNEL
+        if call.kwargs.get("channel") == TRIGGER_CONFIG_CHANNEL
     ]
 
 
 def _routing_of(config_set: WebhookConfigData) -> set[tuple[str, str, str, bool]]:
     """(config id, public id, path, legacy route) of every config in the set."""
     return {
-        (config.unique_id, config.public_id, config.name, config.legacy_path_route)
-        for config in config_set.direct_configs
+        (config.config_id, config.public_id, config.path, config.legacy_path_route)
+        for config in config_set.triggers
     }
 
 
 def _routing_entry(trigger: WebhookTrigger) -> tuple[str, str, str, bool]:
     return (
-        f"direct:{trigger.org_id}:{trigger.path}",
+        trigger_config_id(trigger.org_id, trigger.path),
         trigger.public_id.hex,
         trigger.path,
         trigger.legacy_path_route,
@@ -339,7 +345,7 @@ class TestEventsForAnOfflineTrigger:
             webhook_trigger=trigger,
             python_code=PythonCode.objects.create(code="def main(**kwargs): ..."),
         )
-        config_id = f"direct:{default_org.id}:orders"
+        config_id = trigger_config_id(default_org.id, "orders")
 
         WebhookTriggerService().handle_webhook_trigger("orders", {"m": 1}, config_id)
         sessions_while_offline = Session.objects.filter(graph=graph).count()
@@ -355,7 +361,7 @@ class TestEventsForAnOfflineTrigger:
         trigger = _trigger(default_org, "bot", is_enabled=False)
         graph = Graph.objects.create(name="Support bot", org=default_org)
         TelegramTriggerNode.objects.create(node_name="bot", graph=graph, webhook_trigger=trigger)
-        config_id = f"direct:{default_org.id}:bot"
+        config_id = trigger_config_id(default_org.id, "bot")
 
         TelegramTriggerService().handle_telegram_trigger("bot", {"m": 1}, config_id)
         sessions_while_offline = Session.objects.filter(graph=graph).count()

@@ -48,7 +48,7 @@ def webhook_trigger_auth_post_save_handler(sender, instance: WebhookTriggerAuth,
     API) and `TelegramTriggerService.register_telegram_trigger`
     (telegram-kind) both persist this row directly via the ORM -- no re-push
     to the `webhook` service on their own -- so a freshly set/rotated
-    credential never reaches the running service's cached `TunnelRegistry`
+    credential never reaches the webhook service's trigger registry
     state until something unrelated happens to trigger one.
     `register_webhooks()` rebuilds the full config from scratch on every
     call, so firing this unconditionally is safe.
@@ -212,7 +212,7 @@ def realtime_channel_post_delete_handler(sender, instance: RealtimeChannel, **_)
     transaction.on_commit(lambda: _invalidate_realtime_channel_cache(token))
 
 
-def _secret_feeds_tunnels(secret_id: int) -> bool:
+def _secret_feeds_triggers(secret_id: int) -> bool:
     """A trigger's auth uses the secret: the webhook service's registry holds its value."""
     return WebhookTriggerAuth.all_objects.filter(secret_id=secret_id).exists()
 
@@ -221,10 +221,10 @@ def _secret_feeds_tunnels(secret_id: int) -> bool:
 def secret_post_save_handler(sender, instance: Secret, created: bool = False, **_):
     """A secret's value never changes: a save after the first is a bin or a restore.
 
-    Its tunnels keep the link either way, so re-push the registry: a binned
+    Its triggers keep the link either way, so re-push the registry: a binned
     secret drops out of it, a restored one comes back.
     """
-    if created or not _secret_feeds_tunnels(instance.pk):
+    if created or not _secret_feeds_triggers(instance.pk):
         return
     _re_register_webhooks(sender, instance)
 
@@ -232,11 +232,11 @@ def secret_post_save_handler(sender, instance: Secret, created: bool = False, **
 @receiver(pre_delete, sender=Secret)
 def secret_pre_delete_handler(sender, instance: Secret, **_):
     # Checked before the purge, while the links still point at the secret.
-    instance._fed_tunnels = _secret_feeds_tunnels(instance.pk)
+    instance._feeds_triggers = _secret_feeds_triggers(instance.pk)
 
 
 @receiver(post_delete, sender=Secret)
 def secret_post_delete_handler(sender, instance: Secret, **_):
-    if not getattr(instance, "_fed_tunnels", False):
+    if not getattr(instance, "_feeds_triggers", False):
         return
     _re_register_webhooks(sender, instance)

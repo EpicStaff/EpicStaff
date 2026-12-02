@@ -535,12 +535,12 @@ class TwilioService(metaclass=SingletonMeta):
             )
             raise TwilioValidationError("No webhook trigger configured for this channel")
 
-        provider_error = twilio.validate_provider()
-        if provider_error:
+        trigger_error = twilio.webhook_trigger_error()
+        if trigger_error:
             logger.warning(
-                f"configure-webhook: provider validation failed for channel {channel.id}: {provider_error}"
+                f"configure-webhook: webhook trigger check failed for channel {channel.id}: {trigger_error}"
             )
-            raise TwilioValidationError(provider_error)
+            raise TwilioValidationError(trigger_error)
 
         base_url = webhook_trigger.get_webhook_url()
         logger.info("configure-webhook: base_url={}", base_url)

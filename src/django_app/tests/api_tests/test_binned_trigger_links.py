@@ -17,7 +17,7 @@ PYTHON_CODE_DATA = {"code": "def main(**kwargs): ...", "entrypoint": "main", "li
 
 
 @pytest.fixture(autouse=True)
-def _no_tunnel_calls():
+def _no_webhook_service_calls():
     with patch(REGISTER, return_value=True):
         yield
 

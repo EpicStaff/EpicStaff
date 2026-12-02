@@ -25,7 +25,7 @@ MAX_QUERIES = 15
 
 @pytest.fixture(autouse=True)
 def republished(mocker, mock_telegram_service):
-    """Attaching a trigger node republishes tunnels and registers Telegram; both mocked."""
+    """Attaching a trigger node republishes the trigger configs and registers Telegram; both mocked."""
     mocker.patch.object(WebhookTriggerService, "register_webhooks", return_value=True)
 
 

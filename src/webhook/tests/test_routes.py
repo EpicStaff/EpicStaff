@@ -1,16 +1,12 @@
 import pytest
 import redis.exceptions
 from app.core.settings import settings
-from app.services import tunnel_config_listener as tunnel_config_listener_module
-from app.services.tunnel_registry import ConfigsFailedToRegisterError
+from app.services import trigger_config_listener as trigger_config_listener_module
 from foundation.cryptographer import FernetRotatedCryptographer
 from loguru import logger
-from src.shared.models import (
-    DirectConfigData,
-    WebhookConfigData,
-    WebhookTriggerAuthData,
-)
+from src.shared.models import WebhookTriggerAuthData, WebhookTriggerConfigData
 from transport_secrets import TRANSPORT_HKDF_INFO, seal
+from trigger_sets import serve
 
 PREVIOUS_TRANSPORT_KEY = "webhook-tests-previous-transport-key"
 # Public ids as Django sends them: uuid4().hex.
@@ -32,30 +28,27 @@ def _auth(kind: str, secret: str) -> WebhookTriggerAuthData:
     )
 
 
-async def _register(
-    registry,
+def _trigger(
     path: str,
     auth=None,
     org_id: int = 1,
     public_id: str = TRIGGER_ID,
     legacy_path_route: bool = False,
-) -> DirectConfigData:
-    config = DirectConfigData(
-        name=path,
+) -> WebhookTriggerConfigData:
+    return WebhookTriggerConfigData(
+        path=path,
         org_id=org_id,
         public_id=public_id,
         legacy_path_route=legacy_path_route,
         auth=auth,
     )
-    await registry.register(config)
-    return config
 
 
 @pytest.mark.parametrize("kind", ["webhook", "telegram"])
 async def test_authenticated_webhook_is_forwarded_to_django(
-    client, tunnel_registry, received_events, kind
+    client, trigger_registry, received_events, kind
 ):
-    config = await _register(tunnel_registry, "telegram-bot", auth=_auth(kind, "secret"))
+    serve(trigger_registry, _trigger("telegram-bot", auth=_auth(kind, "secret")))
 
     response = await client.post(
         f"/webhooks/{TRIGGER_ID}/telegram-bot/",
@@ -64,10 +57,11 @@ async def test_authenticated_webhook_is_forwarded_to_django(
     )
 
     assert response.status_code == 200
-    assert response.json()["config_id"] == config.unique_id
-    # The event names the trigger path, which Django matches against `config_id`.
+    assert response.json()["config_id"] == "1:telegram-bot"
+    # The event names the trigger path and the trigger's config id, from which Django reads
+    # the organization and the path.
     assert await received_events() == [
-        {"path": "telegram-bot", "payload": {"update_id": 1}, "config_id": config.unique_id}
+        {"path": "telegram-bot", "payload": {"update_id": 1}, "config_id": "1:telegram-bot"}
     ]
 
 
@@ -80,14 +74,14 @@ def previous_key_sealer(monkeypatch):
 
 
 async def test_secret_sealed_under_a_previous_key_still_authenticates(
-    previous_key_sealer, client, tunnel_registry, received_events
+    previous_key_sealer, client, trigger_registry, received_events
 ):
     auth = WebhookTriggerAuthData(
         kind="webhook",
         header_name="EPICSTAFF_API_KEY",
         secret=previous_key_sealer.encrypt("rotated-out-secret"),
     )
-    await _register(tunnel_registry, "authed-hook", auth=auth)
+    serve(trigger_registry, _trigger("authed-hook", auth=auth))
 
     response = await client.post(
         f"/webhooks/{TRIGGER_ID}/authed-hook",
@@ -111,10 +105,10 @@ async def test_secret_sealed_under_a_previous_key_still_authenticates(
     ids=["missing-header", "wrong-secret", "empty-header", "path-without-auth"],
 )
 async def test_unauthenticated_webhook_is_rejected_with_401(
-    client, tunnel_registry, received_events, secret, headers
+    client, trigger_registry, received_events, secret, headers
 ):
     auth = None if secret is None else _auth("webhook", secret)
-    await _register(tunnel_registry, "authed-hook", auth=auth)
+    serve(trigger_registry, _trigger("authed-hook", auth=auth))
 
     response = await client.post(
         f"/webhooks/{TRIGGER_ID}/authed-hook", json={"a": 1}, headers=headers
@@ -128,14 +122,15 @@ async def test_unauthenticated_webhook_is_rejected_with_401(
     "stored_secret", ["raw-secret", "gAAAAAforged-secret"], ids=["plaintext", "forged"]
 )
 async def test_secret_that_cannot_be_decrypted_rejects_like_failed_auth(
-    client, tunnel_registry, received_events, stored_secret
+    client, trigger_registry, received_events, stored_secret
 ):
     """Even a token equal to the stored value is refused: only a sealed secret counts,
     and neither the value nor the token is logged."""
     auth = WebhookTriggerAuthData(
         kind="webhook", header_name="EPICSTAFF_API_KEY", secret=stored_secret
     )
-    config = await _register(tunnel_registry, "authed-hook", auth=auth)
+    config = _trigger("authed-hook", auth=auth)
+    serve(trigger_registry, config)
     logged: list[str] = []
     sink_id = logger.add(logged.append, format="{message}")
     try:
@@ -150,15 +145,15 @@ async def test_secret_that_cannot_be_decrypted_rejects_like_failed_auth(
     assert response.status_code == 401
     assert response.json() == {"detail": "Webhook authentication failed"}
     assert await received_events() == []
-    assert any(config.unique_id in line and "could not be decrypted" in line for line in logged)
+    assert any(config.config_id in line and "could not be decrypted" in line for line in logged)
     assert all(stored_secret not in line for line in logged)
 
 
 async def test_presenting_the_sealed_secret_itself_is_rejected(
-    client, tunnel_registry, received_events
+    client, trigger_registry, received_events
 ):
     auth = _auth("webhook", "correct-secret")
-    await _register(tunnel_registry, "authed-hook", auth=auth)
+    serve(trigger_registry, _trigger("authed-hook", auth=auth))
 
     response = await client.post(
         f"/webhooks/{TRIGGER_ID}/authed-hook",
@@ -177,16 +172,41 @@ async def test_unregistered_path_returns_404(client, received_events):
     assert await received_events() == []
 
 
-async def test_two_triggers_sharing_a_path_each_answer_only_on_their_own_url(
-    client, tunnel_registry, received_events
+async def test_a_404_names_neither_the_served_triggers_nor_their_organizations(
+    client, trigger_registry
 ):
-    acme = await _register(tunnel_registry, "orders", auth=_auth("webhook", "acme-secret"))
-    beta = await _register(
-        tunnel_registry,
-        "orders",
-        auth=_auth("webhook", "beta-secret"),
-        org_id=2,
-        public_id=OTHER_TRIGGER_ID,
+    """Every organization's triggers share this service: a request for an unknown path must
+    not reveal, in the answer or the log, which triggers the others have."""
+    serve(
+        trigger_registry,
+        _trigger("orders", auth=_auth("webhook", "secret"), org_id=7),
+        _trigger("invoices", auth=_auth("webhook", "secret"), org_id=8, public_id=OTHER_TRIGGER_ID),
+    )
+    logged: list[str] = []
+    sink_id = logger.add(logged.append, format="{message}")
+    try:
+        response = await client.post("/webhooks/never-registered", json={"a": 1})
+    finally:
+        logger.remove(sink_id)
+
+    assert response.status_code == 404
+    for served in ("7:orders", "8:invoices", TRIGGER_ID, OTHER_TRIGGER_ID):
+        assert served not in response.text
+        assert all(served not in line for line in logged)
+
+
+async def test_two_triggers_sharing_a_path_each_answer_only_on_their_own_url(
+    client, trigger_registry, received_events
+):
+    serve(
+        trigger_registry,
+        _trigger("orders", auth=_auth("webhook", "acme-secret")),
+        _trigger(
+            "orders",
+            auth=_auth("webhook", "beta-secret"),
+            org_id=2,
+            public_id=OTHER_TRIGGER_ID,
+        ),
     )
 
     acme_response = await client.post(
@@ -199,27 +219,29 @@ async def test_two_triggers_sharing_a_path_each_answer_only_on_their_own_url(
     )
 
     assert acme_response.status_code == 200
-    assert acme_response.json()["config_id"] == acme.unique_id
+    assert acme_response.json()["config_id"] == "1:orders"
     assert beta_response.status_code == 200
-    assert beta_response.json()["config_id"] == beta.unique_id
+    assert beta_response.json()["config_id"] == "2:orders"
     assert await received_events() == [
-        {"path": "orders", "payload": {"a": 1}, "config_id": acme.unique_id},
-        {"path": "orders", "payload": {"a": 2}, "config_id": beta.unique_id},
+        {"path": "orders", "payload": {"a": 1}, "config_id": "1:orders"},
+        {"path": "orders", "payload": {"a": 2}, "config_id": "2:orders"},
     ]
 
 
 async def test_one_segment_url_reaches_only_the_legacy_webhook_of_that_path(
-    client, tunnel_registry, received_events
+    client, trigger_registry, received_events
 ):
     """Old URLs name no trigger id; only the trigger that kept its old URL answers."""
-    await _register(tunnel_registry, "orders", auth=_auth("webhook", "acme-secret"))
-    legacy = await _register(
-        tunnel_registry,
-        "orders",
-        auth=_auth("webhook", "beta-secret"),
-        org_id=2,
-        public_id=OTHER_TRIGGER_ID,
-        legacy_path_route=True,
+    serve(
+        trigger_registry,
+        _trigger("orders", auth=_auth("webhook", "acme-secret")),
+        _trigger(
+            "orders",
+            auth=_auth("webhook", "beta-secret"),
+            org_id=2,
+            public_id=OTHER_TRIGGER_ID,
+            legacy_path_route=True,
+        ),
     )
 
     response = await client.post(
@@ -227,7 +249,7 @@ async def test_one_segment_url_reaches_only_the_legacy_webhook_of_that_path(
     )
 
     assert response.status_code == 200
-    assert response.json()["config_id"] == legacy.unique_id
+    assert response.json()["config_id"] == "2:orders"
     assert [event["path"] for event in await received_events()] == ["orders"]
 
 
@@ -267,15 +289,17 @@ async def test_one_segment_url_reaches_only_the_legacy_webhook_of_that_path(
     ],
 )
 async def test_url_naming_no_trigger_returns_404(
-    client, tunnel_registry, received_events, url
+    client, trigger_registry, received_events, url
 ):
-    await _register(tunnel_registry, "orders", auth=_auth("webhook", "secret"))
-    await _register(
-        tunnel_registry,
-        "invoices",
-        auth=_auth("webhook", "secret"),
-        org_id=2,
-        public_id=OTHER_TRIGGER_ID,
+    serve(
+        trigger_registry,
+        _trigger("orders", auth=_auth("webhook", "secret")),
+        _trigger(
+            "invoices",
+            auth=_auth("webhook", "secret"),
+            org_id=2,
+            public_id=OTHER_TRIGGER_ID,
+        ),
     )
 
     response = await client.post(url, json={"a": 1}, headers={"EPICSTAFF_API_KEY": "secret"})
@@ -285,9 +309,9 @@ async def test_url_naming_no_trigger_returns_404(
 
 
 async def test_trigger_id_in_uppercase_reaches_the_trigger(
-    client, tunnel_registry, received_events
+    client, trigger_registry, received_events
 ):
-    config = await _register(tunnel_registry, "orders", auth=_auth("webhook", "secret"))
+    serve(trigger_registry, _trigger("orders", auth=_auth("webhook", "secret")))
 
     response = await client.post(
         f"/webhooks/{TRIGGER_ID.upper()}/orders",
@@ -296,24 +320,16 @@ async def test_trigger_id_in_uppercase_reaches_the_trigger(
     )
 
     assert response.status_code == 200
-    assert response.json()["config_id"] == config.unique_id
+    assert response.json()["config_id"] == "1:orders"
 
 
 async def test_old_url_answers_404_once_a_config_set_clears_its_legacy_route(
-    client, tunnel_registry, received_events
+    client, trigger_registry, received_events
 ):
     """Stopping the old URL changes only the routes: the new URL keeps working."""
-    legacy = DirectConfigData(
-        name="orders",
-        org_id=1,
-        public_id=TRIGGER_ID,
-        legacy_path_route=True,
-        auth=_auth("webhook", "secret"),
-    )
-    await tunnel_registry.register_many(WebhookConfigData(direct_configs=[legacy]))
-    await tunnel_registry.register_many(
-        WebhookConfigData(direct_configs=[legacy.model_copy(update={"legacy_path_route": False})])
-    )
+    legacy = _trigger("orders", auth=_auth("webhook", "secret"), legacy_path_route=True)
+    serve(trigger_registry, legacy)
+    serve(trigger_registry, legacy.model_copy(update={"legacy_path_route": False}))
 
     old_url = await client.post(
         "/webhooks/orders", json={"a": 1}, headers={"EPICSTAFF_API_KEY": "secret"}
@@ -337,11 +353,12 @@ async def test_old_url_answers_404_once_a_config_set_clears_its_legacy_route(
     ids=["trigger-id-url", "legacy-url", "listed-with-spaces-and-slashes"],
 )
 async def test_empty_json_paths_match_the_trigger_path_on_both_url_forms(
-    client, tunnel_registry, received_events, monkeypatch, empty_json_paths, url
+    client, trigger_registry, received_events, monkeypatch, empty_json_paths, url
 ):
     monkeypatch.setattr(settings, "WEBHOOK_EMPTY_JSON_PATHS", empty_json_paths)
-    await _register(
-        tunnel_registry, "orders", auth=_auth("webhook", "secret"), legacy_path_route=True
+    serve(
+        trigger_registry,
+        _trigger("orders", auth=_auth("webhook", "secret"), legacy_path_route=True),
     )
 
     response = await client.post(url, json={"a": 1}, headers={"EPICSTAFF_API_KEY": "secret"})
@@ -352,10 +369,10 @@ async def test_empty_json_paths_match_the_trigger_path_on_both_url_forms(
 
 
 async def test_listing_the_url_path_with_the_trigger_id_is_not_an_empty_json_path(
-    client, tunnel_registry, received_events, monkeypatch
+    client, trigger_registry, received_events, monkeypatch
 ):
     monkeypatch.setattr(settings, "WEBHOOK_EMPTY_JSON_PATHS", f"{TRIGGER_ID}/orders")
-    config = await _register(tunnel_registry, "orders", auth=_auth("webhook", "secret"))
+    serve(trigger_registry, _trigger("orders", auth=_auth("webhook", "secret")))
 
     response = await client.post(
         f"/webhooks/{TRIGGER_ID}/orders", json={"a": 1}, headers={"EPICSTAFF_API_KEY": "secret"}
@@ -364,7 +381,7 @@ async def test_listing_the_url_path_with_the_trigger_id_is_not_an_empty_json_pat
     assert response.json() == {
         "status": "success",
         "message": "Webhook received",
-        "config_id": config.unique_id,
+        "config_id": "1:orders",
     }
 
 
@@ -372,18 +389,18 @@ async def test_listing_the_url_path_with_the_trigger_id_is_not_an_empty_json_pat
     "url", [f"/webhooks/{TRIGGER_ID}/orders", "/webhooks/orders/"], ids=["trigger-id", "legacy"]
 )
 async def test_a_route_two_configs_answer_on_is_refused_with_a_retry(
-    client, tunnel_registry, received_events, url
+    client, trigger_registry, received_events, url
 ):
-    """Django never sends two configs on one route; should a set hold them anyway, routing
+    """Django never sends two triggers on one route; should a set hold them anyway, routing
     to either could check the request against the wrong one."""
     auth = _auth("webhook", "secret")
-    one, other = (
-        DirectConfigData(
-            name="orders", org_id=org_id, public_id=TRIGGER_ID, legacy_path_route=True, auth=auth
-        )
-        for org_id in (1, 2)
+    serve(
+        trigger_registry,
+        *(
+            _trigger("orders", auth=auth, org_id=org_id, legacy_path_route=True)
+            for org_id in (1, 2)
+        ),
     )
-    await tunnel_registry.register_many(WebhookConfigData(direct_configs=[one, other]))
 
     response = await client.post(url, json={"a": 1}, headers={"EPICSTAFF_API_KEY": "secret"})
 
@@ -394,15 +411,17 @@ async def test_a_route_two_configs_answer_on_is_refused_with_a_retry(
 
 @pytest.mark.parametrize("url", ["/webhooks/bot-updates/", "/webhooks/bot-updates"])
 async def test_a_bot_registered_before_the_upgrade_reaches_its_legacy_trigger(
-    client, tunnel_registry, received_events, url
+    client, trigger_registry, received_events, url
 ):
     """Telegram bots registered before URLs carried the trigger id call the old URL with
     the trailing slash setWebhook was given."""
-    config = await _register(
-        tunnel_registry,
-        "bot-updates",
-        auth=_auth("telegram", "bot-secret"),
-        legacy_path_route=True,
+    serve(
+        trigger_registry,
+        _trigger(
+            "bot-updates",
+            auth=_auth("telegram", "bot-secret"),
+            legacy_path_route=True,
+        ),
     )
 
     response = await client.post(
@@ -412,17 +431,17 @@ async def test_a_bot_registered_before_the_upgrade_reaches_its_legacy_trigger(
     )
 
     assert response.status_code == 200
-    assert response.json()["config_id"] == config.unique_id
+    assert response.json()["config_id"] == "1:bot-updates"
     assert await received_events() == [
-        {"path": "bot-updates", "payload": {"update_id": 7}, "config_id": config.unique_id}
+        {"path": "bot-updates", "payload": {"update_id": 7}, "config_id": "1:bot-updates"}
     ]
 
 
 @pytest.mark.parametrize("requested", ["my-hook", "my-hook/"])
 async def test_path_matching_ignores_surrounding_slashes(
-    client, tunnel_registry, received_events, requested
+    client, trigger_registry, received_events, requested
 ):
-    await _register(tunnel_registry, "/my-hook/", auth=_auth("webhook", "secret"))
+    serve(trigger_registry, _trigger("/my-hook/", auth=_auth("webhook", "secret")))
 
     response = await client.post(
         f"/webhooks/{TRIGGER_ID}/{requested}",
@@ -434,10 +453,10 @@ async def test_path_matching_ignores_surrounding_slashes(
     assert len(await received_events()) == 1
 
 
-async def test_returns_503_when_no_received_events_receives_the_event(client, tunnel_registry):
+async def test_returns_503_when_no_received_events_receives_the_event(client, trigger_registry):
     """Telegram only redelivers an update after a non-2xx response, so a 200 for an
     event that reached no listener would lose the chat message."""
-    await _register(tunnel_registry, "telegram-bot", auth=_auth("telegram", "tg-secret"))
+    serve(trigger_registry, _trigger("telegram-bot", auth=_auth("telegram", "tg-secret")))
 
     response = await client.post(
         f"/webhooks/{TRIGGER_ID}/telegram-bot/",
@@ -453,11 +472,11 @@ async def test_returns_503_when_no_received_events_receives_the_event(client, tu
     "redis_error", [redis.exceptions.ConnectionError, redis.exceptions.TimeoutError]
 )
 async def test_returns_503_when_redis_fails_on_publish(
-    client, tunnel_registry, redis_service, monkeypatch, redis_error
+    client, trigger_registry, redis_service, monkeypatch, redis_error
 ):
     """Redis down or past its socket timeout: the event was not handed over, so the
     sender must be asked to retry, not handed a 500."""
-    await _register(tunnel_registry, "telegram-bot", auth=_auth("telegram", "tg-secret"))
+    serve(trigger_registry, _trigger("telegram-bot", auth=_auth("telegram", "tg-secret")))
 
     async def failing_publish(channel, message):
         raise redis_error("Redis is unreachable")
@@ -489,15 +508,10 @@ async def test_webhook_before_the_first_config_sync_returns_503_not_404(
     assert await received_events() == []
 
 
-async def test_webhook_registered_by_the_first_config_sync_is_forwarded(
-    unsynced_client, tunnel_registry, received_events
+async def test_webhook_served_by_the_first_config_sync_is_forwarded(
+    unsynced_client, trigger_registry, received_events
 ):
-    auth = _auth("webhook", "secret")
-    await tunnel_registry.register_many(
-        WebhookConfigData(
-            direct_configs=[DirectConfigData(name="hook", org_id=1, public_id=TRIGGER_ID, auth=auth)]
-        )
-    )
+    serve(trigger_registry, _trigger("hook", auth=_auth("webhook", "secret")))
 
     response = await unsynced_client.post(
         f"/webhooks/{TRIGGER_ID}/hook", json={"a": 1}, headers={"EPICSTAFF_API_KEY": "secret"}
@@ -517,29 +531,8 @@ async def test_health_check_fails_once_the_config_listener_is_unsynced_too_long(
     client, monkeypatch
 ):
     # The client's listener never ran, so it has been unsynced since it was created.
-    monkeypatch.setattr(tunnel_config_listener_module, "UNHEALTHY_AFTER_UNSYNCED_SECONDS", 0)
+    monkeypatch.setattr(trigger_config_listener_module, "UNHEALTHY_AFTER_UNSYNCED_SECONDS", 0)
 
     response = await client.get("/")
 
     assert response.status_code == 503
-
-
-async def test_a_webhook_whose_registration_failed_answers_503(
-    client, tunnel_registry, received_events, tunnel_providers
-):
-    """The webhook still exists in Django, so the sender is asked to retry rather than to
-    drop the URL, and no event gets through."""
-    hook = DirectConfigData(
-        name="hook", org_id=1, public_id=TRIGGER_ID, auth=_auth("webhook", "secret")
-    )
-    tunnel_providers.fail(hook.unique_id)
-    with pytest.raises(ConfigsFailedToRegisterError):
-        await tunnel_registry.register_many(WebhookConfigData(direct_configs=[hook]))
-
-    response = await client.post(
-        f"/webhooks/{TRIGGER_ID}/hook", json={"a": 1}, headers={"EPICSTAFF_API_KEY": "secret"}
-    )
-
-    assert response.status_code == 503
-    assert response.headers["Retry-After"] == "30"
-    assert await received_events() == []

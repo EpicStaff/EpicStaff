@@ -5,6 +5,7 @@ from unittest import mock
 import pytest
 from django.urls import reverse
 
+from src.shared.models import trigger_config_id
 from tables.models.graph_models import Graph, TelegramTriggerNode, WebhookTriggerNode
 from rbac.models import Organization, OrganizationUser, Role, RolePermission
 from rbac.models.enums import BuiltInRole
@@ -962,7 +963,7 @@ class TestCrossTypeTriggerNodeConflictValidation:
                 {
                     "path": trigger.path,
                     "payload": {"m": 1},
-                    "config_id": f"direct:{default_org.id}:{trigger.path}",
+                    "config_id": trigger_config_id(default_org.id, trigger.path),
                 }
             )
         }

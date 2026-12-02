@@ -14,12 +14,11 @@ from unittest.mock import patch
 
 import pytest
 import requests
-from django.conf import settings as django_settings
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from rest_framework import status
-from src.shared.models import WebhookConfigData
+from src.shared.models import TRIGGER_CONFIG_CHANNEL, WebhookConfigData, trigger_config_id
 
 from rbac.models.enums import Permission, ResourceType
 from tables.models import Graph, PythonCode
@@ -56,15 +55,15 @@ def _published_config_sets(redis_client_mock) -> list[WebhookConfigData]:
     return [
         WebhookConfigData.model_validate_json(call.kwargs["message"])
         for call in redis_client_mock.publish.call_args_list
-        if call.kwargs.get("channel") == django_settings.REDIS_TUNNEL_CONFIG_CHANNEL
+        if call.kwargs.get("channel") == TRIGGER_CONFIG_CHANNEL
     ]
 
 
 def _routing_of(config_set: WebhookConfigData) -> set[tuple[str, str, str, bool]]:
     """(config id, public id, path, legacy route) of every config in the set."""
     return {
-        (config.unique_id, config.public_id, config.name, config.legacy_path_route)
-        for config in config_set.direct_configs
+        (config.config_id, config.public_id, config.path, config.legacy_path_route)
+        for config in config_set.triggers
     }
 
 
@@ -85,8 +84,8 @@ class TestPublishedConfigs:
 
         [config_set] = _published_config_sets(redis_client_mock)
         assert _routing_of(config_set) == {
-            (f"direct:{acme.id}:orders", acme_trigger.public_id.hex, "orders", True),
-            (f"direct:{beta.id}:orders", beta_trigger.public_id.hex, "orders", False),
+            (trigger_config_id(acme.id, "orders"), acme_trigger.public_id.hex, "orders", True),
+            (trigger_config_id(beta.id, "orders"), beta_trigger.public_id.hex, "orders", False),
         }
 
     def test_the_query_count_does_not_grow_with_the_number_of_triggers(
@@ -204,7 +203,7 @@ class TestStopLegacyUrl:
         assert trigger.legacy_path_route is False
         [config_set] = _published_config_sets(redis_client_mock)
         assert _routing_of(config_set) == {
-            (f"direct:{acme.id}:orders", trigger.public_id.hex, "orders", False)
+            (trigger_config_id(acme.id, "orders"), trigger.public_id.hex, "orders", False)
         }
 
     def test_a_second_call_changes_nothing_and_answers_the_same(

@@ -1,22 +1,21 @@
 """Which trigger nodes a webhook event starts: `WebhookTriggerService.get_trigger_filters`.
 
-1. `config_id` is the id the webhook service registered the trigger's config under,
-   `"direct:<org_id>:<registered_path>"` (== `BaseTunnelConfigData.unique_id`,
-   src/shared/models/ai_providers.py, and == `WebhookTrigger.get_redis_key()`). It can
+1. `config_id` is the id the webhook service serves the trigger's config under,
+   `"<org_id>:<registered_path>"` (built by the shared `trigger_config_id`, the same id
+   as `WebhookTriggerConfigData.config_id` and `WebhookTrigger.get_config_id()`). It can
    never replace the requested path: when the registered path differs from the path in
    the URL, the request reached the wrong config and no flow may start, even if another
    trigger holds the requested path.
 
 2. `WebhookTrigger.path` is unique per organization, so two organizations can hold the
    same path. The filter is always scoped to the organization named in `config_id`, and
-   fails CLOSED -- returns None, no dispatch -- when `config_id` is missing, empty, has
-   no colon, a prefix other than `direct` (an `ngrok:` id from an older webhook service
-   during a rolling deploy included), or a missing/unparseable org segment, rather than
-   falling back to an org-unscoped filter.
+   fails CLOSED -- returns None, no dispatch -- when `config_id` is missing, empty or not
+   in that form (a `direct:` or `ngrok:` id from an older webhook service during a rolling
+   deploy included), rather than falling back to an org-unscoped filter.
 """
 
 import pytest
-from src.shared.models import GraphData, SessionData
+from src.shared.models import GraphData, SessionData, trigger_config_id
 
 from rbac.models import Organization
 from tables.models.graph_models import Graph, TelegramTriggerNode, WebhookTriggerNode
@@ -89,12 +88,13 @@ class TestGetTriggerFilters:
         published_config = ConverterService().convert_webhook_trigger_to_pydantic(trigger)
 
         assert (
-            published_config.unique_id
-            == trigger.get_redis_key()
-            == f"direct:{default_org.id}:valid_path"
+            published_config.config_id
+            == trigger.get_config_id()
+            == trigger_config_id(default_org.id, "valid_path")
+            == f"{default_org.id}:valid_path"
         )
         assert WebhookTriggerService().get_trigger_filters(
-            path="valid_path", config_id=published_config.unique_id
+            path="valid_path", config_id=published_config.config_id
         ) == {
             "webhook_trigger__path": "valid_path",
             "webhook_trigger__active": True,
@@ -111,7 +111,7 @@ class TestGetTriggerFilters:
         )
 
         filters = WebhookTriggerService().get_trigger_filters(
-            path="requested_path", config_id=registered_trigger.get_redis_key()
+            path="requested_path", config_id=registered_trigger.get_config_id()
         )
 
         assert filters is None
@@ -129,38 +129,26 @@ class TestGetTriggerFilters:
         assert filters is None
 
     @pytest.mark.parametrize(
-        "config_id",
+        "config_id_template",
         [
-            # An older webhook service still running during a rolling deploy.
-            "ngrok:1:valid_path",
-            "unknown-provider:1:valid_path",
-            "unknown-provider:some-name",
+            # The first two come from older webhook services still running during a
+            # rolling deploy.
+            "direct:{org_id}:valid_path",
+            "ngrok:{org_id}:valid_path",
+            "direct:valid_path",
+            "not-an-int:valid_path",
+            "+{org_id}:valid_path",
+            "07:valid_path",
         ],
-        ids=["ngrok", "unknown-with-org", "unknown-without-org"],
+        ids=["direct", "ngrok", "pre-org", "org-not-an-int", "signed-org", "leading-zero-org"],
     )
-    def test_a_prefix_other_than_direct_fails_closed(self, default_org, config_id):
-        """An id of a kind this code doesn't serve must never fall back to an
-        org-unscoped match, even when a trigger holds the path."""
+    def test_an_id_not_in_the_org_and_path_form_fails_closed(self, default_org, config_id_template):
+        """An id this code doesn't build must never fall back to an org-unscoped match,
+        even when a trigger holds the path."""
         WebhookTrigger.objects.create(path="valid_path", org=default_org)
 
         filters = WebhookTriggerService().get_trigger_filters(
-            path="valid_path", config_id=config_id
-        )
-
-        assert filters is None
-
-    def test_a_direct_config_id_without_the_org_segment_fails_closed(self):
-        """The pre-org 2-part shape is rejected outright, never treated as an
-        org-unscoped path-only match."""
-        filters = WebhookTriggerService().get_trigger_filters(
-            path="valid_path", config_id="direct:valid_path"
-        )
-
-        assert filters is None
-
-    def test_config_id_with_unparseable_org_segment_fails_closed(self):
-        filters = WebhookTriggerService().get_trigger_filters(
-            path="valid_path", config_id="direct:not-an-int:valid_path"
+            path="valid_path", config_id=config_id_template.format(org_id=default_org.id)
         )
 
         assert filters is None
@@ -173,7 +161,7 @@ class TestHandleWebhookTriggerConfigIsolation:
 
     def test_a_config_registered_for_another_path_starts_no_flow(self, default_org, monkeypatch):
         """The request reached the config registered for path 'p2' (config_id
-        'direct:<org>:p2'), but the URL path is 'p1'. Even though a trigger with path
+        '<org>:p2'), but the URL path is 'p1'. Even though a trigger with path
         'p1' DOES exist, it wasn't reached through its own config -- no flow may start."""
         graph_1 = Graph.objects.create(name="graph-1", org=default_org)
         graph_2 = Graph.objects.create(name="graph-2", org=default_org)
@@ -184,7 +172,7 @@ class TestHandleWebhookTriggerConfigIsolation:
         WebhookTriggerService().handle_webhook_trigger(
             path="p1",
             payload={"m": 1},
-            config_id=f"direct:{default_org.id}:p2",
+            config_id=trigger_config_id(default_org.id, "p2"),
         )
 
         assert Session.objects.filter(graph=graph_1).count() == 0
@@ -200,13 +188,34 @@ class TestHandleWebhookTriggerConfigIsolation:
         WebhookTriggerService().handle_webhook_trigger(
             path="p1",
             payload={"m": 1},
-            config_id=f"direct:{default_org.id}:p1",
+            config_id=trigger_config_id(default_org.id, "p1"),
         )
 
         assert Session.objects.filter(graph=graph_1).count() == 1
         assert Session.objects.filter(graph=graph_2).count() == 0
 
-    def test_an_ngrok_config_id_starts_no_flow(self, default_org, monkeypatch):
+    def test_a_trigger_stored_with_a_colon_in_its_path_still_starts_its_flow(
+        self, default_org, monkeypatch
+    ):
+        """Before path validation existed a path could hold ':'; such a trigger is still
+        served, so its events must not be dropped. The update mirrors that legacy row."""
+        graph = Graph.objects.create(name="graph-colon", org=default_org)
+        node = _make_webhook_trigger_node(graph=graph, path="legacy")
+        WebhookTrigger.objects.filter(pk=node.webhook_trigger_id).update(path="orders:extra")
+        _stub_publish(monkeypatch)
+
+        WebhookTriggerService().handle_webhook_trigger(
+            path="orders:extra",
+            payload={"m": 1},
+            config_id=f"{default_org.id}:orders:extra",
+        )
+
+        assert Session.objects.filter(graph=graph).count() == 1
+
+    @pytest.mark.parametrize("old_prefix", ["direct", "ngrok"])
+    def test_an_id_from_an_older_webhook_service_starts_no_flow(
+        self, default_org, monkeypatch, old_prefix
+    ):
         """An event from an older webhook service during a rolling deploy is dropped."""
         graph = Graph.objects.create(name="graph-old-id", org=default_org)
         _make_webhook_trigger_node(graph=graph, path="p1")
@@ -215,7 +224,7 @@ class TestHandleWebhookTriggerConfigIsolation:
         WebhookTriggerService().handle_webhook_trigger(
             path="p1",
             payload={"m": 1},
-            config_id=f"ngrok:{default_org.id}:p1",
+            config_id=f"{old_prefix}:{default_org.id}:p1",
         )
 
         assert Session.objects.filter(graph=graph).count() == 0
@@ -228,7 +237,7 @@ class TestHandleWebhookTriggerConfigIsolation:
         WebhookTriggerService().handle_webhook_trigger(
             path="invalid_path",
             payload={"m": 1},
-            config_id=f"direct:{default_org.id}:invalid_path",
+            config_id=trigger_config_id(default_org.id, "invalid_path"),
         )
 
         assert Session.objects.filter(graph=graph_valid).count() == 0
@@ -263,7 +272,7 @@ class TestHandleTelegramTriggerConfigIsolation:
         TelegramTriggerService().handle_telegram_trigger(
             path="tg-p1",
             payload={"m": 1},
-            config_id=f"direct:{default_org.id}:tg-p2",
+            config_id=trigger_config_id(default_org.id, "tg-p2"),
         )
 
         assert Session.objects.filter(graph=graph_1).count() == 0
@@ -277,7 +286,7 @@ class TestHandleTelegramTriggerConfigIsolation:
         TelegramTriggerService().handle_telegram_trigger(
             path="tg-p1b",
             payload={"m": 1},
-            config_id=f"direct:{default_org.id}:tg-p1b",
+            config_id=trigger_config_id(default_org.id, "tg-p1b"),
         )
 
         assert Session.objects.filter(graph=graph_1).count() == 1
@@ -318,7 +327,7 @@ class TestUnrestrictedFanOutAcrossSharedPath:
         WebhookTriggerService().handle_webhook_trigger(
             path="fanout-wh-shared",
             payload={"m": 1},
-            config_id=f"direct:{default_org.id}:fanout-wh-shared",
+            config_id=trigger_config_id(default_org.id, "fanout-wh-shared"),
         )
 
         assert Session.objects.filter(graph=graph).count() == 2
@@ -339,7 +348,7 @@ class TestUnrestrictedFanOutAcrossSharedPath:
         TelegramTriggerService().handle_telegram_trigger(
             path="fanout-tg-shared",
             payload={"m": 1},
-            config_id=f"direct:{default_org.id}:fanout-tg-shared",
+            config_id=trigger_config_id(default_org.id, "fanout-tg-shared"),
         )
 
         assert Session.objects.filter(graph=graph).count() == 2
@@ -363,7 +372,7 @@ class TestCrossOrgPathCollisionIsolation:
         WebhookTriggerService().handle_webhook_trigger(
             path="collision-shared-path",
             payload={"m": 1},
-            config_id=f"direct:{other_org.id}:collision-shared-path",
+            config_id=trigger_config_id(other_org.id, "collision-shared-path"),
         )
 
         assert Session.objects.filter(graph=graph_other).count() == 1

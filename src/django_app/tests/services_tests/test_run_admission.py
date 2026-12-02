@@ -13,6 +13,7 @@ from django.urls import reverse
 from django.utils import timezone
 from loguru import logger
 
+from src.shared.models import trigger_config_id
 from agents.models import AgentDefinition
 from rbac.models import OrganizationUser
 from tables.models import Graph, PythonCode, PythonCodeResult, PythonNode, Session
@@ -689,10 +690,10 @@ def test_a_refused_webhook_node_is_logged_once_and_the_other_node_still_runs(
     _stub_publish(monkeypatch)
 
     WebhookTriggerService().handle_webhook_trigger(
-        path="admission-hook", payload={}, config_id=f"direct:{default_org.id}:admission-hook"
+        path="admission-hook", payload={}, config_id=trigger_config_id(default_org.id, "admission-hook")
     )
     WebhookTriggerService().handle_webhook_trigger(
-        path="admission-hook", payload={}, config_id=f"direct:{default_org.id}:admission-hook"
+        path="admission-hook", payload={}, config_id=trigger_config_id(default_org.id, "admission-hook")
     )
 
     assert not Session.objects.filter(graph=refused).exists()
@@ -725,10 +726,10 @@ def test_a_refused_telegram_node_is_logged_once_and_the_other_node_still_runs(
     _stub_publish(monkeypatch)
 
     TelegramTriggerService().handle_telegram_trigger(
-        path="admission-bot", payload={}, config_id=f"direct:{default_org.id}:admission-bot"
+        path="admission-bot", payload={}, config_id=trigger_config_id(default_org.id, "admission-bot")
     )
     TelegramTriggerService().handle_telegram_trigger(
-        path="admission-bot", payload={}, config_id=f"direct:{default_org.id}:admission-bot"
+        path="admission-bot", payload={}, config_id=trigger_config_id(default_org.id, "admission-bot")
     )
 
     assert not Session.objects.filter(graph=refused).exists()

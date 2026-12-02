@@ -35,7 +35,7 @@ class RedisService:
             decode_responses=True,
             # Without these a command on a dead connection, or a connect to an unreachable
             # host, waits for the kernel to give up (minutes; about 15 for a command on
-            # Linux), and the tunnel config listener hangs that long in its sync request
+            # Linux), and the trigger config listener hangs that long in its sync request
             # instead of resubscribing. A read given its own timeout, as the listener's
             # polls are, uses that one instead of socket_timeout.
             socket_timeout=REDIS_SOCKET_TIMEOUT_SECONDS,

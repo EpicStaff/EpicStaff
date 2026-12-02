@@ -1,5 +1,5 @@
 import pytest
-from src.shared.models import GraphData, SessionData
+from src.shared.models import GraphData, SessionData, trigger_config_id
 from django.db import IntegrityError
 
 from tables.models.graph_models import (
@@ -75,7 +75,7 @@ def test_webhook_trigger_creates_session_trigger_row(default_org, monkeypatch):
     _stub_publish(monkeypatch)
 
     WebhookTriggerService().handle_webhook_trigger(
-        path="wpath", payload={"a": 1}, config_id=f"direct:{default_org.id}:wpath"
+        path="wpath", payload={"a": 1}, config_id=trigger_config_id(default_org.id, "wpath")
     )
 
     session = Session.objects.filter(graph=graph).order_by("-id").first()
@@ -84,7 +84,7 @@ def test_webhook_trigger_creates_session_trigger_row(default_org, monkeypatch):
     assert trigger.trigger_type == SessionTrigger.TriggerType.WEBHOOK
     assert trigger.webhook_trigger_node_id == node.id
     assert trigger.node_name == "my_webhook #4"
-    assert trigger.extra == {"path": "wpath", "config_id": f"direct:{default_org.id}:wpath"}
+    assert trigger.extra == {"path": "wpath", "config_id": trigger_config_id(default_org.id, "wpath")}
     assert session.entrypoint == f"my_webhook #4 #{node.id}"
 
 
@@ -104,7 +104,7 @@ def test_telegram_trigger_creates_session_trigger_row_with_chat_id(
 
     payload = {"message": {"chat": {"id": 555}, "text": "hi"}}
     TelegramTriggerService().handle_telegram_trigger(
-        path="tgpath", payload=payload, config_id=f"direct:{default_org.id}:tgpath"
+        path="tgpath", payload=payload, config_id=trigger_config_id(default_org.id, "tgpath")
     )
 
     session = Session.objects.filter(graph=graph).order_by("-id").first()
@@ -156,7 +156,7 @@ def test_telegram_trigger_extracts_chat_id_from_callback_query(
 
     payload = {"callback_query": {"message": {"chat": {"id": 999}}}}
     TelegramTriggerService().handle_telegram_trigger(
-        path="tgpath2", payload=payload, config_id=f"direct:{default_org.id}:tgpath2"
+        path="tgpath2", payload=payload, config_id=trigger_config_id(default_org.id, "tgpath2")
     )
 
     session = Session.objects.filter(graph=graph).order_by("-id").first()
@@ -178,7 +178,7 @@ def test_telegram_trigger_omits_chat_id_when_absent(default_org, monkeypatch):
     TelegramTriggerService().handle_telegram_trigger(
         path="tgpath3",
         payload={"unrelated": True},
-        config_id=f"direct:{default_org.id}:tgpath3",
+        config_id=trigger_config_id(default_org.id, "tgpath3"),
     )
 
     session = Session.objects.filter(graph=graph).order_by("-id").first()

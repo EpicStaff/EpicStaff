@@ -8,9 +8,8 @@ tested here through the endpoint, their only interface.
 import time
 
 import pytest
-from django.conf import settings as django_settings
 from django.urls import reverse
-from src.shared.models import DirectConfigData, WebhookConfigData
+from src.shared.models import TRIGGER_CONFIG_CHANNEL, WebhookConfigData, WebhookTriggerConfigData
 
 from tables.constants.webhook_source_presets import SOURCE_PRESETS
 from tables.models.webhook_models import (
@@ -66,16 +65,16 @@ def _published_configs(redis_client_mock) -> dict[str, dict]:
     messages = [
         call.kwargs["message"]
         for call in redis_client_mock.publish.call_args_list
-        if call.kwargs.get("channel") == django_settings.REDIS_TUNNEL_CONFIG_CHANNEL
+        if call.kwargs.get("channel") == TRIGGER_CONFIG_CHANNEL
     ]
     assert messages, "the webhook service was sent no config set"
     config_set = WebhookConfigData.model_validate_json(messages[-1])
     return {
-        config.name: {
+        config.path: {
             "source_mode": config.source_mode,
             "allowed_source_cidrs": [str(network) for network in config.allowed_source_cidrs],
         }
-        for config in config_set.direct_configs
+        for config in config_set.triggers
     }
 
 
@@ -521,8 +520,8 @@ def test_every_preset_is_made_of_networks_the_webhook_service_accepts(preset_nam
     # The wire model parses networks strictly, so a range with host bits set, which
     # expansion would skip, must not ship in a preset.
     assert expanded == SOURCE_PRESETS[preset_name]
-    config = DirectConfigData(
-        name="hook",
+    config = WebhookTriggerConfigData(
+        path="hook",
         org_id=1,
         public_id="0" * 32,
         source_mode="list",

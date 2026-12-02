@@ -30,9 +30,6 @@ class Settings:
     REDIS_PASSWORD: str = env.str("REDIS_PASSWORD")
 
     # --- Channels ---
-    REDIS_TUNNEL_CONFIG_CHANNEL: str = env.str(
-        "REDIS_TUNNEL_CONFIG_CHANNEL", "REDIS_TUNNEL_CONFIG_CHANNEL"
-    )
     REQUEST_WEBHOOK_UPDATE_CHANNEL: str = env.str(
         "REQUEST_WEBHOOK_UPDATE_CHANNEL", "REQUEST_WEBHOOK_UPDATE_CHANNEL"
     )

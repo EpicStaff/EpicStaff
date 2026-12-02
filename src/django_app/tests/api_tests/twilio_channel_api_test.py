@@ -329,7 +329,7 @@ class TestTwilioChannelWebhookTrigger:
         ],
         ids=["live-with-public-https", "without-public-https", "no-trigger", "binned-trigger"],
     )
-    def test_validate_provider_accepts_only_a_live_trigger_on_public_https(
+    def test_webhook_trigger_error_accepts_only_a_live_trigger_on_public_https(
         self, db, default_org, settings, public_base_url, make_trigger, error
     ):
         rc = _make_realtime_channel(db, default_org)
@@ -338,7 +338,7 @@ class TestTwilioChannelWebhookTrigger:
         settings.WEBHOOK_PUBLIC_BASE_URL = public_base_url
         tc.refresh_from_db()
 
-        message = tc.validate_provider()
+        message = tc.webhook_trigger_error()
 
         if error is None:
             assert message is None

@@ -1,5 +1,5 @@
 import pytest
-from src.shared.models import GraphData, SessionData
+from src.shared.models import GraphData, SessionData, trigger_config_id
 
 from storage_credentials.services.session_credential_service import (
     session_credential_service,
@@ -101,7 +101,7 @@ def test_telegram_trigger_merges_org_and_keeps_payload(default_org, monkeypatch)
     _stub_publish(monkeypatch)
 
     TelegramTriggerService().handle_telegram_trigger(
-        path="tgpath", payload={"m": 1}, config_id=f"direct:{default_org.id}:tgpath"
+        path="tgpath", payload={"m": 1}, config_id=trigger_config_id(default_org.id, "tgpath")
     )
 
     session = Session.objects.filter(graph=graph).order_by("-id").first()
@@ -130,7 +130,7 @@ def test_telegram_trigger_payload_sets_org_path_declared_under_its_key(
     TelegramTriggerService().handle_telegram_trigger(
         path="tgpath",
         payload={"last_event": "new"},
-        config_id=f"direct:{default_org.id}:tgpath",
+        config_id=trigger_config_id(default_org.id, "tgpath"),
     )
 
     session = Session.objects.get(graph=graph)
@@ -155,7 +155,7 @@ def test_webhook_trigger_payload_sets_org_path_declared_under_its_key(
     WebhookTriggerService().handle_webhook_trigger(
         path="whpath",
         payload={"last_event": "new"},
-        config_id=f"direct:{default_org.id}:whpath",
+        config_id=trigger_config_id(default_org.id, "whpath"),
     )
 
     session = Session.objects.get(graph=graph)

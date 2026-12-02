@@ -22,7 +22,6 @@ from src.shared.models import (
     ConditionData,
     ConditionGroupData,
     DecisionTableNodeData,
-    DirectConfigData,
     EdgeData,
     EmbedderConfigData,
     EmbedderData,
@@ -46,6 +45,7 @@ from src.shared.models import (
     TelegramTriggerNodeData,
     TelegramTriggerNodeFieldData,
     WebhookTriggerAuthData,
+    WebhookTriggerConfigData,
     WebhookTriggerNodeData,
     variables_to_args_schema,
 )
@@ -1218,7 +1218,9 @@ class ConverterService(metaclass=SingletonMeta):
             output_variable_path=subgraph_node.output_variable_path,
         )
 
-    def convert_webhook_trigger_to_pydantic(self, trigger: WebhookTrigger) -> DirectConfigData:
+    def convert_webhook_trigger_to_pydantic(
+        self, trigger: WebhookTrigger
+    ) -> WebhookTriggerConfigData:
         """Build the config the webhook service serves `trigger` from.
 
         Raises:
@@ -1228,8 +1230,8 @@ class ConverterService(metaclass=SingletonMeta):
         source_mode, allowed_source_cidrs = published_allowed_senders(
             trigger.id, trigger.source_mode, trigger.allowed_source_cidrs
         )
-        return DirectConfigData(
-            name=trigger.path,
+        return WebhookTriggerConfigData(
+            path=trigger.path,
             org_id=trigger.org_id,
             public_id=trigger.public_id.hex,
             legacy_path_route=trigger.legacy_path_route,

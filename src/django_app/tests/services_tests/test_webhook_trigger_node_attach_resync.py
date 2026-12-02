@@ -1,6 +1,6 @@
 """Bug fix: `WebhookTriggerNode` had no `post_save`/`post_delete` signal
 receiver, unlike `TelegramTriggerNode` (`telegram_signals.py`'s
-`_resync_tunnel_registration`) and `WebhookTriggerAuth` (`webhook_signals.py`).
+`_republish_trigger_configs`) and `WebhookTriggerAuth` (`webhook_signals.py`).
 
 The realistic ordering: a `WebhookTrigger` is created FIRST and registered
 (no `WebhookTriggerNode` exists yet -- the serializer/API can only pick an

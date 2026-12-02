@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from src.shared.models import trigger_config_id
 from tables.models import (
     Graph,
     PythonCode,
@@ -132,7 +133,7 @@ def test_a_twilio_channel_keeps_its_trigger_through_bin_and_restore_and_loses_it
         trigger.delete()
         twilio.refresh_from_db()
         assert twilio.webhook_trigger_id == trigger.pk
-        assert twilio.validate_provider() == "No webhook trigger configured for this channel"
+        assert twilio.webhook_trigger_error() == "No webhook trigger configured for this channel"
 
         RestoreService.restore(WebhookTrigger.all_objects.get(pk=trigger.pk))
         twilio.refresh_from_db()
@@ -186,7 +187,7 @@ def test_a_binned_trigger_starts_no_flow_once_its_path_is_reused(acme, beta):
         reused = _trigger(beta)
         reused_node = _node(beta, reused, "new")
 
-    routed = _routed_nodes("orders", f"direct:{beta.pk}:orders")
+    routed = _routed_nodes("orders", trigger_config_id(beta.pk, "orders"))
 
     assert binned_node.pk not in routed
     assert routed == {reused_node.pk}
@@ -200,7 +201,7 @@ def test_a_binned_trigger_starts_no_flow_after_its_org_makes_a_new_one(acme):
         new_node = _node(acme, _trigger(acme), "new")
 
     # The binned node shares the org and path, so equality also shows it is left out.
-    assert _routed_nodes("orders", f"direct:{acme.pk}:orders") == {new_node.pk}
+    assert _routed_nodes("orders", trigger_config_id(acme.pk, "orders")) == {new_node.pk}
 
 
 def test_restoring_a_trigger_registers_its_telegram_bots_again(

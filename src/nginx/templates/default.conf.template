@@ -275,8 +275,8 @@ server {
         proxy_set_header X-Forwarded-Proto $forwarded_proto;
     }
 
-    # /webhooks/ and /voice/: the routes outside services call (tunnel-routes.snippet).
-    include /etc/nginx/conf.d/tunnel-routes.snippet;
+    # /webhooks/ and /voice/: the routes outside services call (public-routes.snippet).
+    include /etc/nginx/conf.d/public-routes.snippet;
 
     location /realtime/ {
         proxy_pass http://realtime_server;

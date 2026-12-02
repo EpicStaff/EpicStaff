@@ -3,6 +3,7 @@
 import pytest
 from loguru import logger
 
+from src.shared.models import trigger_config_id
 from rbac.models import Organization
 from tables.models import Graph, PythonCode, Session
 from tables.models.graph_models import StartNode, WebhookTriggerNode
@@ -88,7 +89,7 @@ def test_a_webhook_of_a_deactivated_organization_starts_no_session(acme_flow, mo
         WebhookTriggerService().handle_webhook_trigger(
             path="inactive-org-hook",
             payload={},
-            config_id=f"direct:{acme_flow.org_id}:inactive-org-hook",
+            config_id=trigger_config_id(acme_flow.org_id, "inactive-org-hook"),
         )
     finally:
         logger.remove(sink_id)

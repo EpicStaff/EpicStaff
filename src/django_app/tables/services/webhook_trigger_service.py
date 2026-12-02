@@ -2,11 +2,14 @@ from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING
 
-from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from loguru import logger
-from src.shared.models import WebhookConfigData
+from src.shared.models import (
+    TRIGGER_CONFIG_CHANNEL,
+    WebhookConfigData,
+    parse_trigger_config_id,
+)
 from tables.import_export.utils import ensure_unique_slug
 from tables.models.graph_models import WebhookTriggerNode
 from tables.models.secret_models import Secret
@@ -134,72 +137,44 @@ class WebhookTriggerService(metaclass=SingletonMeta):
         """Build the ORM filter kwargs selecting the trigger nodes a webhook event starts.
 
         Shared by `WebhookTriggerNode` and `TelegramTriggerNode`. `config_id` is the
-        `BaseTunnelConfigData.unique_id` (`"direct:<org_id>:<path>"`, the same id as
-        `WebhookTrigger.get_redis_key()`) of the config the `webhook` service resolved from
+        `WebhookTriggerConfigData.config_id` (`"<org_id>:<path>"`, the same id as
+        `WebhookTrigger.get_config_id()`) of the config the `webhook` service resolved from
         the request's URL path, never from the spoofable Host header. The filter is always
         scoped to that config's organization: paths are unique only within an
         organization, so a path alone would start flows in every organization that holds it.
 
         Returns:
-            None (start nothing) when `config_id` is missing, empty or malformed (no
-            colon, a prefix other than `direct`, no org segment, an org segment that is
-            not an int), or names a path other than `path`. Otherwise the filter kwargs.
+            None (start nothing) when `config_id` is missing or not an id
+            `parse_trigger_config_id` accepts (an id from an older webhook service, such
+            as `"direct:<org_id>:<path>"`, included), or names a path other than `path`.
+            Otherwise the filter kwargs.
         """
-        if not config_id or ":" not in config_id:
-            # The webhook service always sends one; an event without it names no
-            # organization, so it may not reach any.
+        parsed = parse_trigger_config_id(config_id) if config_id else None
+        if parsed is None:
+            # Never fall back to the path alone: an event whose id names no
+            # organization may not reach any.
             logger.error(
-                "Webhook event for path '{}' carries no config id ({!r}) -- starting nothing.",
+                "Webhook event for path '{}' carries no valid config id ({!r}) "
+                "-- starting nothing.",
                 path,
                 config_id,
             )
+            return None
+
+        org_id, registered_path = parsed
+        if registered_path != path:
             return None
 
         # Live triggers only: flow nodes keep their link to a binned trigger, and its
         # path is free for a new trigger while it's in the recycle bin. Online ones only:
         # an event the webhook service accepted just before the trigger went offline
         # must not start a flow after it.
-        filters = {
+        return {
             "webhook_trigger__path": path,
             "webhook_trigger__active": True,
             "webhook_trigger__is_enabled": True,
+            "webhook_trigger__org_id": org_id,
         }
-
-        parts = config_id.split(":", 2)
-        prefix = parts[0]
-        # Any other prefix (an id from an older webhook service during a rolling deploy)
-        # is dropped, never matched on the path alone.
-        if prefix != "direct":
-            logger.error(
-                "Unknown config id prefix '{}' for config '{}' "
-                "-- rejecting for org-scoping safety rather than falling back "
-                "to an unscoped path-only match.",
-                prefix,
-                config_id,
-            )
-            return None
-
-        if len(parts) != 3:
-            logger.error(
-                f"config_id '{config_id}' is missing the org segment "
-                "(expected 'direct:<org_id>:<path>') -- rejecting for "
-                "org-scoping safety."
-            )
-            return None
-
-        _, org_id_str, registered_path = parts
-        if registered_path != path:
-            return None
-
-        try:
-            org_id = int(org_id_str)
-        except ValueError:
-            logger.error(f"Unparseable org segment in config_id '{config_id}' -- rejecting.")
-            return None
-
-        filters["webhook_trigger__org_id"] = org_id
-
-        return filters
 
     def handle_webhook_trigger(
         self,
@@ -249,20 +224,18 @@ class WebhookTriggerService(metaclass=SingletonMeta):
         Returns:
             Whether any webhook service instance received the message.
         """
-        direct_configs = []
+        triggers = []
         for trigger in WebhookTrigger.enabled_objects.select_related("auth", "auth__secret"):
             try:
-                direct_configs.append(
-                    self.converter_service.convert_webhook_trigger_to_pydantic(trigger)
-                )
+                triggers.append(self.converter_service.convert_webhook_trigger_to_pydantic(trigger))
             except SecretResolutionError as e:
                 logger.error("Error converting webhook trigger {}: {}", trigger.pk, e)
 
-        data = WebhookConfigData(direct_configs=direct_configs)
+        data = WebhookConfigData(triggers=triggers)
 
         redis_client = self.redis_service.redis_client
         delivered_n = redis_client.publish(
-            channel=settings.REDIS_TUNNEL_CONFIG_CHANNEL, message=data.model_dump_json()
+            channel=TRIGGER_CONFIG_CHANNEL, message=data.model_dump_json()
         )
         return delivered_n > 0
 
