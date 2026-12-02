@@ -206,6 +206,9 @@
                                             @if (!readonly() || isChecked(resource.code, action.code)) {
                                                 <app-checkbox
                                                     [class.recommended]="isRecommended(resource.code, action.code)"
+                                                    [attr.data-test]="
+                                                        'role-permission-' + resource.code + '-' + action.code
+                                                    "
                                                     color="secondary"
                                                     [ariaLabel]="cellAriaLabel(resource, action.code)"
                                                     [checked]="isChecked(resource.code, action.code)"

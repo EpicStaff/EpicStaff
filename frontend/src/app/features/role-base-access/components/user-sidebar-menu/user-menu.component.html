@@ -60,6 +60,7 @@
                     <button
                         type="button"
                         class="org-row"
+                        data-test="account-menu-organization"
                         [class.active]="activeOrgService.activeOrgId() === org.organization.id"
                         [class.disabled]="switching()"
                         [disabled]="switching()"

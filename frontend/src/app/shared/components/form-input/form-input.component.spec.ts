@@ -28,6 +28,16 @@ class InitiallyDisabledControlHostComponent {
 })
 class DisabledInputHostComponent {}
 
+@Component({
+    selector: 'app-labelled-inputs-host',
+    imports: [CustomInputComponent],
+    template: `
+        <app-custom-input label="Email" />
+        <app-custom-input label="Password" />
+    `,
+})
+class LabelledInputsHostComponent {}
+
 describe('CustomInputComponent', () => {
     let fixture: ComponentFixture<HostComponent>;
 
@@ -78,5 +88,14 @@ describe('CustomInputComponent', () => {
 
         const disabledInput: HTMLInputElement = disabledFixture.nativeElement.querySelector('input');
         expect(disabledInput.disabled).toBe(true);
+    });
+
+    it('ties each label to its own input when the caller sets no id', () => {
+        const labelledFixture = TestBed.createComponent(LabelledInputsHostComponent);
+        labelledFixture.detectChanges();
+
+        const labels: HTMLLabelElement[] = Array.from(labelledFixture.nativeElement.querySelectorAll('label'));
+        const inputs: HTMLInputElement[] = Array.from(labelledFixture.nativeElement.querySelectorAll('input'));
+        expect(labels.map((label) => label.control)).toEqual(inputs);
     });
 });

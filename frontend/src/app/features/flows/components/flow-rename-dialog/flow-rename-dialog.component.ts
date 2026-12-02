@@ -32,6 +32,7 @@ interface FlowRenameData {
     template: `
         <div
             class="dialog-container"
+            data-test="flow-rename-dialog"
             (appEnterSubmit)="save()"
             [appEnterSubmitDisabled]="isSubmitting || !newName || !newName.trim().length"
         >
@@ -42,6 +43,7 @@ interface FlowRenameData {
                     <input
                         type="text"
                         id="flowName"
+                        data-test="flow-rename-name-input"
                         matTooltip="Flow Name"
                         class="form-control"
                         [(ngModel)]="newName"
@@ -83,6 +85,7 @@ interface FlowRenameData {
                 >
                 <app-button
                     type="primary"
+                    data-test="flow-rename-save-button"
                     [disabled]="isSubmitting || !newName || !newName.trim().length"
                     (click)="save()"
                     >Save</app-button

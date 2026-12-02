@@ -8,7 +8,10 @@
                 (retry)="facade.loadTree()"
             />
         } @else if (facade.isInitialLoading()) {
-            <div class="storage-page__loading">
+            <div
+                class="storage-page__loading"
+                data-test="storage-loading"
+            >
                 <app-spinner
                     [text]="'Loading storage...'"
                     [accentColor]="'#6562f5'"
