@@ -4,6 +4,7 @@ from dataclasses import asdict
 
 from agents.serializers.surface_serializers import SurfaceReadSerializer
 from agents.services.node_surface_service import NodeSurfaceService
+from agents.services.tool_connection_impact_service import ToolConnectionImpactService
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import NOT_PROVIDED, Count, Exists, F, OuterRef, Prefetch, Q, Value
@@ -76,8 +77,10 @@ from tables.constants.decision_table_constants import (
     CONDITION_INPUT_FIELDS,
 )
 from tables.exceptions import (
+    BuiltInToolCopyRequiresVenvCreateError,
     BuiltInToolModificationError,
     BulkSaveValidationError,
+    ToolUpdateBreaksConnectionsError,
 )
 from tables.filters import (
     KeyValueTableEntryOrderingFilter,
@@ -217,6 +220,7 @@ from tables.serializers.model_serializers import (
     RealtimeTranscriptionModelSerializer,
     ScheduleTriggerNodeSerializer,
     SecretSerializer,
+    SecretValueSerializer,
     StartNodeSerializer,
     SubGraphNodeSerializer,
     TaskNodeSerializer,
@@ -280,12 +284,14 @@ from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tables.services.recycle_bin.sources import RecycleBinSource
 from tables.services.redis_service import RedisService
 from tables.services.run_admission import RunKind, RunSubject, assert_run_admitted
-from tables.services.secrets import secret_resolver, secret_usage_service
+from tables.services.secrets import secret_resolver, secret_service, secret_usage_service
+from tables.services.secrets.request_actor import actor_from_request
 from tables.services.secrets.secret_code_inspector import (
     SecretCodeInspector,
     secret_code_access,
 )
 from tables.services.secrets.secret_use_checks import (
+    check_agent_node_write,
     check_elevenlabs_realtime_config_write,
     check_gemini_realtime_config_write,
     check_mcp_tool_write,
@@ -296,6 +302,7 @@ from tables.services.secrets.secret_use_checks import (
     check_realtime_config_write,
     check_realtime_transcription_config_write,
     check_system_one_config_write,
+    check_task_node_write,
     check_telegram_trigger_node_write,
     check_twilio_channel_write,
     check_webhook_trigger_node_write,
@@ -337,7 +344,7 @@ from tables.swagger_schemas.knowledge_schemas.graph_bulk_save_schemas import (
     SAVE_FLOW_SWAGGER as _SAVE_FLOW_SWAGGER,
 )
 from tables.swagger_schemas.partial_import_schemas import PARTIAL_IMPORT_SWAGGER
-from tables.swagger_schemas.secret_schemas import SECRET_USAGE_GET
+from tables.swagger_schemas.secret_schemas import SECRET_USAGE_GET, SECRET_VALUE_PUT
 from tables.swagger_schemas.tools_schemas import (
     MCP_TOOL_BULK_DELETE_POST,
     MCP_TOOL_COPY_POST,
@@ -492,6 +499,24 @@ class PythonCodeToolViewSet(
         super().__init__(*args, **kwargs)
         self.import_export_service = ViewSetImportExportService(EntityType.PYTHON_CODE_TOOL)
 
+    @transaction.atomic
+    def perform_update(self, serializer):
+        """Save the tool, unless new variables break connections the caller didn't confirm.
+
+        Raises:
+            ToolUpdateBreaksConnectionsError: The new variables make a setting required
+                that some allowed connections don't set, and the request lacks
+                `?confirm_broken_connections=true`.
+        """
+        confirmed = self.request.query_params.get("confirm_broken_connections", "").lower()
+        if "variables" in serializer.validated_data and confirmed != "true":
+            broken = ToolConnectionImpactService.find_broken_connections(
+                serializer.instance, serializer.validated_data["variables"]
+            )
+            if broken:
+                raise ToolUpdateBreaksConnectionsError(broken)
+        super().perform_update(serializer)
+
     def get_queryset(self):
         # Only a user has favorites; any other caller (a plugin service account,
         # the system API key) sees none rather than a filter on a non-user.
@@ -527,6 +552,13 @@ class PythonCodeToolViewSet(
             secret_code_access.assert_user_may_recreate(
                 request.user, self.get_active_org_id(), declared
             )
+        # A copy of a built-in tool with libraries gets a venv with them in this org.
+        if instance.built_in and instance.libraries:
+            effective_permissions = PermissionResolver().resolve(
+                user=request.user, org_id=self.get_active_org_id()
+            )
+            if not effective_permissions.can(ResourceType.VENVS, Permission.CREATE):
+                raise BuiltInToolCopyRequiresVenvCreateError()
 
     @extend_schema(methods=["POST"], **PYTHON_CODE_TOOL_FAVORITE_POST)
     @extend_schema(methods=["DELETE"], **PYTHON_CODE_TOOL_FAVORITE_DELETE)
@@ -1334,6 +1366,7 @@ class AudioTranscriptionNodeViewSet(
 
 
 class TaskNodeViewSet(
+    SecretUseCheckedViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
     ContentHashPreconditionMixin,
@@ -1356,6 +1389,7 @@ class TaskNodeViewSet(
         "inline_surface__knowledge__graph_drift_search_config",
     )
     serializer_class = TaskNodeSerializer
+    secret_use_check = check_task_node_write
 
     @extend_schema(
         responses={
@@ -1380,6 +1414,7 @@ class TaskNodeViewSet(
 
 
 class AgentNodeViewSet(
+    SecretUseCheckedViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
     ContentHashPreconditionMixin,
@@ -1404,6 +1439,7 @@ class AgentNodeViewSet(
         "inline_surface__knowledge__graph_drift_search_config",
     )
     serializer_class = AgentNodeSerializer
+    secret_use_check = check_agent_node_write
 
     @extend_schema(
         responses={
@@ -2735,7 +2771,7 @@ class SecretViewSet(
     mixins.DestroyModelMixin,
     viewsets.GenericViewSet,
 ):
-    """Create / read / delete only — a Secret's name and value are immutable.
+    """Create / read / delete, and change a value in place — a Secret's name is immutable.
 
     Closed to USER and SYSTEM API keys; a plugin service account passes when its
     declared access grants the action. No caller ever reads a value back.
@@ -2743,7 +2779,12 @@ class SecretViewSet(
 
     permission_classes = [IsAuthenticated, DenyPersonalAndSystemApiKeys, HasOrgPermission]
     rbac_resource_type = ResourceType.SECRETS
-    rbac_action_map = {**DEFAULT_ACTION_MAP, **RECYCLE_BIN_ACTION_MAP, "usage": Permission.READ}
+    rbac_action_map = {
+        **DEFAULT_ACTION_MAP,
+        **RECYCLE_BIN_ACTION_MAP,
+        "usage": Permission.READ,
+        "value": Permission.UPDATE,
+    }
     recycle_bin_resource_key = RecycleBinSource.SECRET
     # system=True rows (e.g. org-level MinIO credentials) are internal to
     # storage_credentials and must never be visible through this API — not
@@ -2759,6 +2800,20 @@ class SecretViewSet(
         secret = self.get_object()
         effective = PermissionResolver().resolve(user=request.user, org_id=self.get_active_org_id())
         return Response(secret_usage_service.summary(secret=secret, effective=effective))
+
+    @extend_schema(**SECRET_VALUE_PUT)
+    @action(detail=True, methods=["put"], url_path="value")
+    def value(self, request, pk=None):
+        """Change this secret's value; its id and name, and so every binding, stay."""
+        secret = self.get_object()
+        serializer = SecretValueSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        secret_service.change_value(
+            secret=secret,
+            text=serializer.validated_data["value"],
+            actor=actor_from_request(request),
+        )
+        return Response(self.get_serializer(secret).data)
 
 
 @extend_schema(**AUDIT_FILTER_PRESET_DOMAIN)

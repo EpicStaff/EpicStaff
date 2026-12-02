@@ -1330,7 +1330,7 @@ class TestWebhookTriggerAuthAPI:
     def test_webhook_kind_secret_shorter_than_minimum_length_is_rejected(
         self, auth_client, default_org
     ):
-        """`AUTH_SECRET_MIN_LENGTH = 32` (`WebhookTriggerService.set_trigger_auth_secret`)
+        """`AUTH_SECRET_MIN_LENGTH = 32` (`validate_trigger_auth_plaintext`)
         rejects any user-settable `kind=webhook` secret shorter than that,
         regardless of the Telegram charset validator."""
         short_secret = _make_secret(default_org, "short-webhook-secret-29-chars")
@@ -1356,7 +1356,8 @@ class TestWebhookTriggerAuthAPI:
         self, auth_client, default_org
     ):
         """Same `AUTH_SECRET_MIN_LENGTH = 32` floor applies to `kind=telegram`
-        secrets, checked before the Telegram charset validator runs."""
+        secrets, checked by `validate_trigger_auth_plaintext` before the Telegram
+        charset validator runs."""
         short_secret = _make_secret(default_org, "TelegramShort1")
 
         response = auth_client.post(

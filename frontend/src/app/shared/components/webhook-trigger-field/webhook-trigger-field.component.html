@@ -43,7 +43,7 @@
             label="Webhook Path"
             formControlName="path"
             placeholder="e.g. my-webhook"
-            [required]="true"
+            [required]="pathRequired()"
             [activeColor]="activeColor()"
             [readonly]="readonly()"
         ></app-custom-input>

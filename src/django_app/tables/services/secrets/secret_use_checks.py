@@ -315,6 +315,91 @@ def check_python_code_tool_config_write(actor: SecretActor | None, instance, dat
     )
 
 
+def check_surface_write(actor: SecretActor | None, instance, data: dict) -> None:
+    """Gate a Surface write: the settings of its python tool connections.
+
+    See `_check_connection_settings`. A write that leaves `python_tools` out needs nothing.
+    """
+    if "python_tools" not in data:
+        return
+    current_rows = list(instance.python_tools.all()) if instance is not None else []
+    _check_connection_settings(actor, current_rows, data["python_tools"], ("python_tools",))
+
+
+def check_task_node_write(actor: SecretActor | None, instance, data: dict) -> None:
+    """Gate a TaskNode write: the connection settings of its inline surface."""
+    _check_inline_surface_write(actor, instance, data)
+
+
+def check_agent_node_write(actor: SecretActor | None, instance, data: dict) -> None:
+    """Gate an AgentNode write: the connection settings of its inline surface."""
+    _check_inline_surface_write(actor, instance, data)
+
+
+def _check_inline_surface_write(actor: SecretActor | None, node, data: dict) -> None:
+    inline_data = data.get("inline_surface")
+    if not inline_data:
+        return
+    inline_surface = _one_to_one_row(node, "inline_surface")
+    current_rows = list(inline_surface.python_tools.all()) if inline_surface is not None else []
+    _check_connection_settings(
+        actor, current_rows, inline_data.get("python_tools", []), ("inline_surface", "python_tools")
+    )
+
+
+def check_new_connection_settings(
+    actor: SecretActor | None, connections: list[dict], field_path: tuple[str, ...]
+) -> None:
+    """Gate python tool connections created outside a surface write: a copy or an import.
+
+    Each one is new, so it is checked as a connection without a persisted row (see
+    `_check_connection_settings`). `connections` hold the tool row under
+    `python_tool` and the connection's `settings`.
+    """
+    _check_connection_settings(actor, [], connections, field_path)
+
+
+def _check_connection_settings(
+    actor: SecretActor | None, current_rows: list, items: list[dict], field_path: tuple[str, ...]
+) -> None:
+    """Gate the settings of python tool connections, each against its persisted row.
+
+    A connection is matched to its row by `id`; a new one, or an id of another surface,
+    starts from empty settings. Two gates apply, as for the headers of a model config and
+    the configuration of a tool config:
+    - a secret marker a connection's settings gain is a new secret reference;
+    - changed settings of a tool whose code declares a secret are gated like that code,
+      since they override the code's globals at run time.
+    """
+    rows_by_id = {row.pk: row for row in current_rows}
+    for index, item in enumerate(items):
+        item_path = (*field_path, str(index), "settings")
+        row = rows_by_id.get(item.get("id"))
+        tool = item["python_tool"]
+        current_settings = row.settings if row is not None else {}
+        incoming_settings = item.get("settings") or {}
+        secret_use_service.check_markers(
+            actor,
+            field_path=item_path,
+            current_headers=current_settings,
+            incoming_headers=incoming_settings,
+        )
+
+        current = (row.python_tool_id, current_settings) if row is not None else (tool.pk, {})
+        incoming = (tool.pk, incoming_settings)
+        if current == incoming:
+            continue
+        secret_ids = _declared_secret_ids(tool.python_code)
+        secret_use_service.check_code(
+            actor,
+            field_path=item_path,
+            declares_secret=bool(secret_ids),
+            current=current,
+            incoming=incoming,
+            secret_ids=secret_ids,
+        )
+
+
 def check_venv_write(
     actor: SecretActor | None, binding, data: dict, *, read_current_libs: Callable[[], list]
 ) -> None:

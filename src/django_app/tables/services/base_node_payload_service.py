@@ -91,9 +91,7 @@ class BaseNodePayloadService:
         `X-Organization-Id` header of sandbox callback tools. When None, the
         converter reads it from `graph_id` itself.
         """
-        allowed_python_tool_ids = [
-            entry.python_tool for entry in combined_surface.python_tools if entry.mode == "allow"
-        ]
+        connections = [entry for entry in combined_surface.python_tools if entry.mode == "allow"]
         allowed_mcp_tool_ids = [
             entry.mcp_tool for entry in combined_surface.mcp_tools if entry.mode == "allow"
         ]
@@ -101,12 +99,19 @@ class BaseNodePayloadService:
 
         tools: list[BaseToolData] = []
 
-        python_tools = (
-            PythonCodeTool.objects.filter(pk__in=allowed_python_tool_ids)
+        python_tools_by_id = {
+            python_tool.pk: python_tool
+            for python_tool in PythonCodeTool.objects.filter(
+                pk__in={connection.python_tool for connection in connections}
+            )
             .select_related("python_code__venv")
             .prefetch_related(secret_names_prefetch("python_code__secrets"))
-        )
-        for python_tool in python_tools:
+        }
+        # One payload per connection: a tool connected twice runs twice, each with its settings.
+        for connection in connections:
+            python_tool = python_tools_by_id.get(connection.python_tool)
+            if python_tool is None:
+                continue
             tools.append(
                 self.converter_service.convert_tool_to_base_tool_pydantic(
                     python_tool,
@@ -117,6 +122,7 @@ class BaseNodePayloadService:
                         org_id
                     ),
                     org_id_override=org_id,
+                    connection=connection,
                 )
             )
 

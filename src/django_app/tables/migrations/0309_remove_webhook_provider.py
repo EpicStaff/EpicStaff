@@ -15,7 +15,7 @@ class Migration(migrations.Migration):
     """
 
     dependencies = [
-        ('tables', '0306_webhook_trigger_is_enabled'),
+        ('tables', '0308_knowledge_node_continue_on_search_error'),
     ]
 
     operations = [

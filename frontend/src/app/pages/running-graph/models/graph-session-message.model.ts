@@ -136,6 +136,8 @@ export interface ExtractedChunksMessageData {
     answer?: string | null;
     /** Missing or `{}` on old saved messages. */
     token_usage?: KnowledgeSearchTokenUsage;
+    /** Only on a failed search: public text with a log reference id; `chunks` is then `[]`. */
+    error?: string;
     message_type: MessageType.EXTRACTED_CHUNKS;
     rag_search_config: RagSearchConfig;
 }

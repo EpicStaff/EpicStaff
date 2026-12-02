@@ -11,10 +11,10 @@ from agents.validators.surface_validator import SurfaceValidator
 
 
 class InlineSurfaceService:
-    """Owns create / full-replace / delete of a TaskNode's InlineSurface.
+    """Owns create / update / delete of a TaskNode's InlineSurface.
 
     `data=None` deletes the inline surface (and its content, via CASCADE).
-    A dict upserts the scalar fields and fully replaces every content list.
+    A dict upserts the scalar fields and syncs every content list (see SurfaceContentService).
     """
 
     @staticmethod
@@ -31,19 +31,19 @@ class InlineSurfaceService:
             },
         )
 
-        SurfaceContentService.replace_python_tools(
+        SurfaceContentService.sync_python_tools(
             inline, data.get("python_tools", []), INLINE_SURFACE_CONTENT
         )
-        SurfaceContentService.replace_mcp_tools(
+        SurfaceContentService.sync_mcp_tools(
             inline, data.get("mcp_tools", []), INLINE_SURFACE_CONTENT
         )
         SurfaceValidator.validate_storage_items_org(
             data.get("storage_items", []), task_node.graph.org_id
         )
-        SurfaceContentService.replace_storage_items(
+        SurfaceContentService.sync_storage_items(
             inline, data.get("storage_items", []), INLINE_SURFACE_CONTENT
         )
-        SurfaceContentService.replace_knowledge(
+        SurfaceContentService.sync_knowledge(
             inline, data.get("knowledge", []), INLINE_SURFACE_CONTENT
         )
 

@@ -1,4 +1,4 @@
-"""tables 0307 drops the webhook provider: every trigger survives it unchanged.
+"""tables 0309 drops the webhook provider: every trigger survives it unchanged.
 
 The migration converts no data, so what it must not touch is the trigger itself: its
 path, public id, Online switch, recycle-bin state and auth. Going back restores the empty
@@ -10,8 +10,8 @@ from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.utils import timezone
 
-BEFORE = [("tables", "0306_webhook_trigger_is_enabled")]
-AFTER = [("tables", "0307_remove_webhook_provider")]
+BEFORE = [("tables", "0308_knowledge_node_continue_on_search_error")]
+AFTER = [("tables", "0309_remove_webhook_provider")]
 
 
 def _migrate(targets):

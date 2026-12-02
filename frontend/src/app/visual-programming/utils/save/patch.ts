@@ -1,5 +1,7 @@
 import { NodeType } from '@shared/models';
+import { deepEqual } from '@shared/utils';
 
+import { SurfacePythonTool } from '../../../features/agent-definitions/models/surface.model';
 import { GraphDto } from '../../../features/flows/models/graph.model';
 import { AgentNode, AgentNodeTaskUi } from '../../core/models/agent-node.model';
 import { PromptConfig } from '../../core/models/classification-decision-table.model';
@@ -195,6 +197,53 @@ function dropStaleStorageItems<T extends AgentNodeModel | TaskNodeModel>(node: T
     };
 }
 
+/** The python tool connections each saved agent/task node's inline surface holds now, by backend node id. */
+function buildResponseConnectionsByBackendId(responseGraph: GraphDto): Map<number, SurfacePythonTool[]> {
+    const connectionsByBackendId = new Map<number, SurfacePythonTool[]>();
+    for (const responseNode of [...(responseGraph.agent_node_list ?? []), ...(responseGraph.task_node_list ?? [])]) {
+        connectionsByBackendId.set(responseNode.id, responseNode.inline_surface?.python_tools ?? []);
+    }
+    return connectionsByBackendId;
+}
+
+/**
+ * The node with the ids the server gave its new inline-surface connections; the same object when it gained none.
+ * A connection without an id gets the id of a saved connection with the same content that no other local connection
+ * holds. Without the id, the next save would delete the saved connection and create it again.
+ */
+function fillConnectionIds<T extends AgentNodeModel | TaskNodeModel>(node: T, saved: SurfacePythonTool[]): T {
+    const surface = node.data.inline_surface;
+    if (!surface?.python_tools.some((connection) => connection.id == null)) return node;
+
+    const claimedIds = new Set(
+        surface.python_tools.flatMap((connection) => (connection.id != null ? [connection.id] : []))
+    );
+    const unclaimed = saved.filter((connection) => connection.id != null && !claimedIds.has(connection.id));
+    let changed = false;
+    const pythonTools = surface.python_tools.map((connection) => {
+        if (connection.id != null) return connection;
+        const match = unclaimed.findIndex((candidate) =>
+            deepEqual(connectionContent(candidate), connectionContent(connection))
+        );
+        if (match === -1) return connection;
+        changed = true;
+        const [savedConnection] = unclaimed.splice(match, 1);
+        return { ...connection, id: savedConnection.id };
+    });
+    if (!changed) return node;
+    return { ...node, data: { ...node.data, inline_surface: { ...surface, python_tools: pythonTools } } };
+}
+
+function connectionContent(connection: SurfacePythonTool): unknown {
+    return {
+        python_tool: connection.python_tool,
+        mode: connection.mode,
+        name: connection.name ?? '',
+        description: connection.description ?? '',
+        settings: connection.settings ?? {},
+    };
+}
+
 function patchWithBackendIds(
     currentFlow: FlowModel,
     previousFlow: FlowModel,
@@ -204,6 +253,7 @@ function patchWithBackendIds(
 ): FlowModel {
     const uiToBackendId = buildCreatedNodeIdMap(previousFlow, nodeDiff, responseGraph);
     const staleStorageFilesByNodeId = buildStaleStorageFilesByNodeId(nodeDiff, uiToBackendId, responseGraph);
+    const responseConnectionsByBackendId = buildResponseConnectionsByBackendId(responseGraph);
     const numberByBackendId = buildNodeNumberByBackendId(responseGraph);
 
     const scheduleDataByBackendId = new Map<
@@ -240,6 +290,9 @@ function patchWithBackendIds(
         if (patched.type === NodeType.AGENT || patched.type === NodeType.TASK) {
             const staleFiles = staleStorageFilesByNodeId.get(patched.id);
             if (staleFiles) patched = dropStaleStorageItems(patched, staleFiles);
+            const backendId = mappedBackendId ?? patched.backendId;
+            const savedConnections = backendId != null ? responseConnectionsByBackendId.get(backendId) : undefined;
+            if (savedConnections) patched = fillConnectionIds(patched, savedConnections);
         }
 
         if (patched.type === NodeType.SCHEDULE_TRIGGER) {

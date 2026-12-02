@@ -77,6 +77,9 @@ BULK_SAVE_SECRET_USE_CHECK_BY_LIST_KEY: dict[str, str] = {
     "webhook_trigger_node_list": "check_webhook_trigger_node_write",
     "classification_decision_table_node_list": "check_cdt_node_write",
     "telegram_trigger_node_list": "check_telegram_trigger_node_write",
+    # The secret markers in the settings of the inline surface's python tool connections.
+    "task_node_list": "check_task_node_write",
+    "agent_node_list": "check_agent_node_write",
 }
 
 # The OrgScoped* mixins whose perform_create saves without calling super().

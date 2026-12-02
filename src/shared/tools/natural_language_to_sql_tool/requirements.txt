@@ -1,0 +1,9 @@
+# create_sql_agent from langchain-community runs on langchain's agent executor.
+langchain==1.5.2
+langchain-community==0.4.2
+langchain-litellm==0.10.0
+litellm==1.100.5
+# The drivers of the postgresql+psycopg2:// and mysql+pymysql:// URIs the tool is configured with.
+psycopg2-binary==2.9.13
+pymysql==1.2.4
+sqlalchemy==2.1.8

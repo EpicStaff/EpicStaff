@@ -1,6 +1,7 @@
 from agents.services.surface_content_service import SurfaceContentModels, SurfaceContentService
 from django.core.exceptions import ObjectDoesNotExist
 from tables.models import AgentNode, AgentNodeTask
+from tables.services.secrets.secret_use_service import SecretActor
 
 
 def copy_node_inline_surface(
@@ -9,6 +10,7 @@ def copy_node_inline_surface(
     surface_model,
     node_fk_name: str,
     content: SurfaceContentModels,
+    actor: SecretActor | None,
 ) -> None:
     """Deep-copy a TaskNode/AgentNode inline surface and its content rows.
 
@@ -26,7 +28,7 @@ def copy_node_inline_surface(
         **{node_fk_name: new_node},
     )
     SurfaceContentService.copy_content(
-        source_surface, new_surface, content, org_id=new_node.graph.org_id
+        source_surface, new_surface, content, org_id=new_node.graph.org_id, actor=actor
     )
 
 

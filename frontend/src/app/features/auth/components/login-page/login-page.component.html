@@ -20,6 +20,7 @@
         >
             <div>
                 <app-custom-input
+                    data-test="login-email-input"
                     label="Email"
                     placeholder="example@gmail.com"
                     formControlName="email"
@@ -29,6 +30,7 @@
 
             <div>
                 <app-custom-input
+                    data-test="login-password-input"
                     label="Password"
                     type="password"
                     placeholder="Enter password"
@@ -59,7 +61,10 @@
         </form>
 
         @if (serverErrors.formLevelErrors().length > 0 || throttleSecondsLeft() > 0) {
-            <div class="server-error">
+            <div
+                class="server-error"
+                data-test="login-error-message"
+            >
                 @if (throttleSecondsLeft() > 0) {
                     Too many login attempts. Please try again in {{ throttleSecondsLeft() }}s.
                 } @else {
@@ -72,6 +77,7 @@
 
         <app-button
             class="btn"
+            data-test="login-submit-button"
             (click)="onSubmit()"
             [disabled]="form.invalid || throttleSecondsLeft() > 0"
             [ariaDisabled]="loading()"
