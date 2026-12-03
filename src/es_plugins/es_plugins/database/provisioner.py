@@ -164,11 +164,15 @@ class DatabaseProvisioner:
             # The migrations ran as the owner, which may grant on its own database.
             problems = await self._assertions.permission_problems(admin, desired)
             if problems:
-                raise DatabaseProvisioningError(
+                error = DatabaseProvisioningError(
                     "assertion",
                     "the plugin database's permissions changed during its migrations: "
                     + "; ".join(problems),
                 )
+                # The migrations committed: without their ledger, django_app compares the old one
+                # and still lets the upgrade be cancelled.
+                error.ledger = run.ledger
+                raise error
             size_bytes = await database_size(admin, desired.database_name)
         return created_database, run, size_bytes
 
