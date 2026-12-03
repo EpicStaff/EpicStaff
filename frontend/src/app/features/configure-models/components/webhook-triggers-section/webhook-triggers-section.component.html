@@ -57,11 +57,7 @@
                             </span>
                             @if (trigger.auth) {
                                 <span class="trigger-card__badge">
-                                    {{
-                                        trigger.auth.kind === 'twilio' && trigger.auth.secret_tail == null
-                                            ? 'twilio (reserved)'
-                                            : trigger.auth.kind
-                                    }}
+                                    {{ trigger.auth.kind }}
                                 </span>
                             }
                             @if (trigger.sendersBadge) {
