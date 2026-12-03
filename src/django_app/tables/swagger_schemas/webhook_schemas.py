@@ -33,7 +33,7 @@ _WEBHOOK_TRIGGER_AUTH_DESCRIPTION = (
     "strategy secret (write-only; the resolved state is echoed back "
     "read-only as `auth`: `{kind, secret_id, secret_tail}`, or null when the trigger "
     "has no auth; `secret_id` and `secret_tail` are null when the auth row has no "
-    "secret, e.g. a bare `twilio` reservation. `secret_id` is the id only -- send it "
+    "secret. `secret_id` is the id only -- send it "
     "back unchanged as `auth_secret_id` to keep the current secret, which needs no "
     "secrets:USE permission). `auth_kind` picks which "
     "strategy -- `webhook` (`EPICSTAFF_API_KEY`, default if omitted and no "
@@ -41,8 +41,7 @@ _WEBHOOK_TRIGGER_AUTH_DESCRIPTION = (
     "must be 1-256 characters using only `A-Z a-z 0-9 _ -`, a constraint "
     "from Telegram's own Bot API). Setting a `telegram` secret immediately "
     "resyncs (re-calls `setWebhook` for) any Telegram trigger nodes already "
-    "attached to this trigger. A trigger already used by a Twilio channel "
-    "manages its own auth automatically and rejects `auth_secret_id`. "
+    "attached to this trigger. "
     "There is no disable toggle: auth is mandatory once a secret is set. "
     "If a `telegram` secret update saves successfully but the immediate "
     "`setWebhook` resync fails for one or more attached nodes (e.g. a "
@@ -51,8 +50,8 @@ _WEBHOOK_TRIGGER_AUTH_DESCRIPTION = (
     "string field describing which node(s) failed and that a retry is "
     "needed -- the request is not failed outright since the user's secret "
     "was correctly saved. Changing `path` re-registers the attached Telegram trigger "
-    "nodes the same way, with the same warning when that fails. Setting a `telegram` or "
-    "`twilio` auth while `WEBHOOK_PUBLIC_BASE_URL` is not a public https address is "
+    "nodes the same way, with the same warning when that fails. Setting a `telegram` "
+    "auth while `WEBHOOK_PUBLIC_BASE_URL` is not a public https address is "
     "refused with a 400 before anything is saved."
 )
 
@@ -77,8 +76,7 @@ _ALLOWED_SENDERS_DESCRIPTION = (
     "Docker or Podman, IPv6 clients on an IPv4 bridge), every outside client arrives from "
     "the Docker gateway address, so a list refuses them all unless that address is listed, "
     "and listing it accepts them all. The setting limits senders; it does not replace the "
-    "secret and does not separate organizations on one server. Only requests on "
-    "`/webhooks/` are checked: calls to a Twilio channel that uses the trigger are not."
+    "secret and does not separate organizations on one server."
 )
 
 _ONLINE_OFFLINE_DESCRIPTION = (
@@ -93,14 +91,8 @@ _ONLINE_OFFLINE_DESCRIPTION = (
     "`webhook_trigger_offline`. Switching back on registers the attached Telegram nodes "
     "again (a node whose registration is still current is not sent again), so a secret, "
     "path or public address changed while offline reaches Telegram; a failure leaves the "
-    "trigger online and is returned as `telegram_registration_warning`. Calls to a Twilio "
-    "channel that uses an offline trigger are refused: the realtime "
-    "service answers the call's voice webhook with 404 (Twilio plays its application-error "
-    "message and hangs up) and refuses a media stream opened after the switch. It is told "
-    "of the switch when it is saved; if that notice is lost, its cached channel config "
-    "expires within 60 seconds. `configure-webhook` still sets a phone number's voice URL "
-    "while the trigger is offline; calls are refused until it is back online. The "
-    "recycle bin keeps the value."
+    "trigger online and is returned as `telegram_registration_warning`. The recycle bin "
+    "keeps the value."
 )
 
 WEBHOOK_TRIGGER_CREATE = {

@@ -216,7 +216,7 @@ export class SecretUsageDialogComponent implements OnInit {
                 }
                 this.dialog.open<boolean, AddEditChannelDialogData>(AddEditChannelDialogComponent, {
                     disableClose: true,
-                    data: { channel: match, action: 'update' },
+                    data: { channel: match, action: 'update', voiceUrlError: match.twilio?.voice_url_error ?? null },
                 });
             });
     }

@@ -1,13 +1,16 @@
 import { Dialog, DialogRef } from '@angular/cdk/dialog';
 import { ESCAPE } from '@angular/cdk/keycodes';
 import { OverlayContainer } from '@angular/cdk/overlay';
+import { HttpErrorResponse } from '@angular/common/http';
 import { ApplicationRef } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { MatTooltip } from '@angular/material/tooltip';
+import { By } from '@angular/platform-browser';
 import { provideRouter, Router } from '@angular/router';
 import { AuthorshipDetailsDialogService, ConfirmationDialogService } from '@shared/components';
-import { RealtimeChannel, WebhookTriggerModel } from '@shared/models';
-import { RealtimeChannelService, WebhookTriggerService } from '@shared/services';
-import { of, Subject } from 'rxjs';
+import { RealtimeChannel, TwilioChannel, UpdateRealtimeChannelRequest } from '@shared/models';
+import { RealtimeChannelService } from '@shared/services';
+import { of, Subject, throwError } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
@@ -46,8 +49,6 @@ function configure(canWrite: boolean, channels: RealtimeChannel[], open?: Return
             { provide: ConfirmationDialogService, useValue: {} },
             { provide: ToastService, useValue: {} },
             { provide: PermissionsService, useValue: { can: () => canWrite } },
-            // The cards only show their triggers' URLs; nothing here changes a trigger.
-            { provide: WebhookTriggerService, useValue: {} },
             ...(open ? [{ provide: AuthorshipDetailsDialogService, useValue: { open } }] : []),
         ],
     });
@@ -95,94 +96,189 @@ class ResizeObserverStub {
 beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
 afterEach(() => vi.unstubAllGlobals());
 
-describe('VoiceSettingsSectionComponent Twilio channel card URLs', () => {
-    const LIVE_URL = 'https://epicstaff.example.com/webhooks/0123456789abcdef0123456789abcdef/voice';
-    const OLD_URL = 'https://epicstaff.example.com/webhooks/voice';
+describe('VoiceSettingsSectionComponent Twilio channel card voice address', () => {
+    const TWILIO_NEEDS_PUBLIC_HTTPS =
+        "Twilio needs a public https address. Set WEBHOOK_PUBLIC_BASE_URL to this server's https address.";
 
-    function twilioChannel(webhookTrigger: WebhookTriggerModel): RealtimeChannel {
-        return channel(8, {
+    function twilioChannel(id: number, twilio: Partial<TwilioChannel> = {}): RealtimeChannel {
+        const token = `tok-${id}`;
+        return channel(id, {
+            token,
             twilio: {
-                channel: 8,
+                channel: id,
                 account_sid: 'AC123',
                 auth_token_secret_id: null,
                 phone_number: '+15550100',
-                webhook_trigger: webhookTrigger,
+                voice_url: `https://staff.example.com/voice/${token}`,
+                voice_url_error: null,
+                ...twilio,
             },
         });
     }
 
-    const TRIGGER: WebhookTriggerModel = {
-        id: 4,
-        path: 'voice',
-        live_url: LIVE_URL,
-        is_enabled: true,
-    };
+    function textOf(element: Element | null | undefined): string | undefined {
+        return element?.textContent?.replace(/\s+/g, ' ').trim();
+    }
 
-    it('shows the old URL the channel trigger still answers on, with no Stop button', () => {
-        const { fixture } = render(true, [twilioChannel({ ...TRIGGER, legacy_url: OLD_URL, legacy_path_route: true })]);
-        const card = (fixture.nativeElement as HTMLElement).querySelector('.channel-card')!;
+    function voiceUrlItems(host: HTMLElement): HTMLElement[] {
+        return Array.from(host.querySelectorAll<HTMLElement>('.channel-card__meta-item')).filter(
+            (item) => textOf(item.querySelector('.channel-card__meta-label')) === 'Voice URL'
+        );
+    }
 
-        expect(card.textContent).toContain(LIVE_URL);
-        expect(card.textContent).toContain('Old URL still active');
-        expect(card.textContent).toContain(OLD_URL);
-        expect(card.textContent).not.toContain('Stop old URL');
+    it('shows the voice address from voice_url on a Twilio card', () => {
+        const { fixture } = render(true, [twilioChannel(1)]);
+        const host = fixture.nativeElement as HTMLElement;
+
+        const [item] = voiceUrlItems(host);
+        expect(textOf(item?.querySelector('.channel-card__meta-value'))).toBe('https://staff.example.com/voice/tok-1');
+        expect(textOf(host.querySelector('.channel-card__stream-url code'))).toBe(
+            'wss://staff.example.com/voice/tok-1/stream'
+        );
+        expect(host.textContent).not.toContain('Webhook URL');
+        expect(host.textContent).not.toContain('Offline');
+        expect(host.textContent).not.toContain('Old URL');
     });
 
-    it('shows no old URL line for a trigger without one', () => {
-        const { fixture } = render(true, [twilioChannel({ ...TRIGGER, legacy_url: null, legacy_path_route: false })]);
+    it('warns above the list and marks each Twilio card when voice_url_error is set', () => {
+        const { fixture } = render(true, [
+            twilioChannel(1, { voice_url_error: TWILIO_NEEDS_PUBLIC_HTTPS }),
+            twilioChannel(2, { voice_url_error: TWILIO_NEEDS_PUBLIC_HTTPS }),
+        ]);
+        const host = fixture.nativeElement as HTMLElement;
 
-        expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('Old URL still active');
+        const alerts = host.querySelectorAll('[role="alert"]');
+        expect(alerts).toHaveLength(1);
+        expect(textOf(alerts[0])).toBe(TWILIO_NEEDS_PUBLIC_HTTPS);
+        expect(
+            alerts[0].compareDocumentPosition(host.querySelector('.channel-list')!) & Node.DOCUMENT_POSITION_FOLLOWING
+        ).toBeTruthy();
+
+        const marks = voiceUrlItems(host).map((item) => item.querySelector('[role="img"]'));
+        expect(marks).toHaveLength(2);
+        expect(marks.map((mark) => mark?.getAttribute('aria-label'))).toEqual([
+            TWILIO_NEEDS_PUBLIC_HTTPS,
+            TWILIO_NEEDS_PUBLIC_HTTPS,
+        ]);
+        const tooltips = fixture.debugElement
+            .queryAll(By.directive(MatTooltip))
+            .filter((element) => element.nativeElement.getAttribute('role') === 'img')
+            .map((element) => element.injector.get(MatTooltip).message);
+        expect(tooltips).toEqual([TWILIO_NEEDS_PUBLIC_HTTPS, TWILIO_NEEDS_PUBLIC_HTTPS]);
     });
 
-    it('shows the stream URL on the server host, without the trigger path', () => {
-        const twilio = twilioChannel({ ...TRIGGER, legacy_url: null });
-        const { fixture } = render(true, [twilio]);
-        const streamUrl = (fixture.nativeElement as HTMLElement).querySelector('.channel-card__stream-url code')!;
+    it.each<[string, RealtimeChannel[]]>([
+        ['when voice_url_error is null', [twilioChannel(1)]],
+        ['while no channel has Twilio settings yet', [channel(1)]],
+    ])('shows no warning and no mark %s', (_case, channels) => {
+        const { fixture } = render(true, channels);
+        const host = fixture.nativeElement as HTMLElement;
 
-        expect(streamUrl.textContent?.trim()).toBe(`wss://epicstaff.example.com/voice/${twilio.token}/stream`);
+        expect(host.querySelector('[role="alert"]')).toBeNull();
+        expect(host.querySelector('.channel-card [role="img"]')).toBeNull();
     });
 
-    describe('of an offline trigger', () => {
-        const CALLS_REFUSED_NOTE = 'This trigger is offline. Calls to the channel are refused until it is back online.';
+    it('hands its warning to the dialog for a new channel', () => {
+        configure(true, [twilioChannel(1, { voice_url_error: TWILIO_NEEDS_PUBLIC_HTTPS })]);
+        const open = vi
+            .spyOn(TestBed.inject(Dialog), 'open')
+            .mockReturnValue({ closed: of(false) } as unknown as DialogRef<unknown, unknown>);
+        const fixture = TestBed.createComponent(VoiceSettingsSectionComponent);
+        fixture.detectChanges();
 
-        function webhookUrlItem(host: HTMLElement): HTMLElement | null {
-            return (
-                Array.from(host.querySelectorAll<HTMLElement>('.channel-card__meta-item')).find(
-                    (item) => item.querySelector('.channel-card__meta-label')?.textContent?.trim() === 'Webhook URL'
-                ) ?? null
-            );
-        }
+        const createButton = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('button')).find(
+            (button) => textOf(button) === 'Create channel'
+        )!;
+        createButton.click();
 
-        function textOf(element: Element | null | undefined): string | undefined {
-            return element?.textContent?.replace(/\s+/g, ' ').trim();
-        }
+        expect(open).toHaveBeenCalledExactlyOnceWith(
+            AddEditChannelDialogComponent,
+            expect.objectContaining({
+                data: { channel: null, action: 'create', voiceUrlError: TWILIO_NEEDS_PUBLIC_HTTPS },
+            })
+        );
+    });
+});
 
-        it('shows "Offline" beside the URL the trigger keeps, and that calls are refused', () => {
-            const { fixture } = render(true, [twilioChannel({ ...TRIGGER, is_enabled: false })]);
-            const host = fixture.nativeElement as HTMLElement;
-
-            const item = webhookUrlItem(host);
-            expect(textOf(item?.querySelector('.channel-card__meta-value'))).toContain(LIVE_URL);
-            expect(textOf(item?.querySelector('app-webhook-trigger-offline-tag'))).toBe('Offline');
-            expect(textOf(host.querySelector('.channel-card__note'))).toBe(CALLS_REFUSED_NOTE);
+describe('VoiceSettingsSectionComponent online switch', () => {
+    it('updates the card after the switch', () => {
+        TestBed.configureTestingModule({
+            providers: [
+                provideRouter([]),
+                {
+                    provide: RealtimeChannelService,
+                    useValue: {
+                        getChannels: () => of([CHANNEL]),
+                        channelsChanged$: new Subject<void>(),
+                        updateChannel: (data: UpdateRealtimeChannelRequest) => of({ ...CHANNEL, ...data }),
+                    },
+                },
+                { provide: AgentDefinitionsApiService, useValue: { getAgentDefinitions: () => of([]) } },
+                { provide: ConfirmationDialogService, useValue: { confirm: () => of(true) } },
+                { provide: PermissionsService, useValue: { can: () => true } },
+            ],
         });
+        const fixture = TestBed.createComponent(VoiceSettingsSectionComponent);
+        fixture.detectChanges();
+        const onlineSwitch = (fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>(
+            '.channel-card input[aria-label="Support line 8 online"]'
+        )!;
+        expect(onlineSwitch.checked).toBe(true);
 
-        it('shows no URL while no public base URL is known, and still that calls are refused', () => {
-            const { fixture } = render(true, [twilioChannel({ ...TRIGGER, live_url: null, is_enabled: false })]);
-            const host = fixture.nativeElement as HTMLElement;
+        onlineSwitch.click();
+        fixture.detectChanges();
 
-            expect(webhookUrlItem(host)).toBeNull();
-            expect(textOf(host.querySelector('.channel-card__note'))).toBe(CALLS_REFUSED_NOTE);
+        expect(onlineSwitch.checked).toBe(false);
+        expect((fixture.nativeElement as HTMLElement).querySelector('.channel-card [role="alert"]')).toBeNull();
+    });
+
+    it('shows the reason on the card and keeps the channel online when the server refuses the switch', () => {
+        TestBed.configureTestingModule({
+            providers: [
+                provideRouter([]),
+                {
+                    provide: RealtimeChannelService,
+                    useValue: {
+                        getChannels: () => of([CHANNEL]),
+                        channelsChanged$: new Subject<void>(),
+                        updateChannel: () =>
+                            throwError(
+                                () =>
+                                    new HttpErrorResponse({
+                                        status: 400,
+                                        error: {
+                                            type: 'client_error',
+                                            errors: [
+                                                {
+                                                    code: 'invalid',
+                                                    detail: 'Channel is locked.',
+                                                    attr: null,
+                                                    context: null,
+                                                },
+                                            ],
+                                        },
+                                    })
+                            ),
+                    },
+                },
+                { provide: AgentDefinitionsApiService, useValue: { getAgentDefinitions: () => of([]) } },
+                { provide: ConfirmationDialogService, useValue: { confirm: () => of(true) } },
+                { provide: PermissionsService, useValue: { can: () => true } },
+            ],
         });
+        const fixture = TestBed.createComponent(VoiceSettingsSectionComponent);
+        fixture.detectChanges();
+        const onlineSwitch = (fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>(
+            '.channel-card input[aria-label="Support line 8 online"]'
+        )!;
 
-        it('marks nothing for a trigger that is online', () => {
-            const { fixture } = render(true, [twilioChannel(TRIGGER)]);
-            const host = fixture.nativeElement as HTMLElement;
+        onlineSwitch.click();
+        fixture.detectChanges();
 
-            expect(textOf(webhookUrlItem(host)?.querySelector('.channel-card__meta-value'))).toBe(LIVE_URL);
-            expect(host.querySelector('app-webhook-trigger-offline-tag')).toBeNull();
-            expect(host.querySelector('.channel-card__note')).toBeNull();
-        });
+        expect(onlineSwitch.checked).toBe(true);
+        expect(
+            (fixture.nativeElement as HTMLElement).querySelector('.channel-card [role="alert"]')?.textContent?.trim()
+        ).toBe('Channel is locked.');
     });
 });
 
@@ -258,7 +354,7 @@ describe('VoiceSettingsSectionComponent ?channelId= deep link', () => {
 
         expect(open).toHaveBeenCalledExactlyOnceWith(
             AddEditChannelDialogComponent,
-            expect.objectContaining({ data: { channel: CHANNEL, action: 'update' } })
+            expect.objectContaining({ data: { channel: CHANNEL, action: 'update', voiceUrlError: null } })
         );
         expect(router.url).toBe('/');
     });

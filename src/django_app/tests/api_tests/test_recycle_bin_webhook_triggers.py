@@ -9,9 +9,7 @@ from tables.models import (
     Graph,
     PythonCode,
     TelegramTriggerNode,
-    RealtimeChannel,
     Secret,
-    TwilioChannel,
     WebhookTrigger,
     WebhookTriggerAuth,
     WebhookTriggerNode,
@@ -120,29 +118,6 @@ def test_a_legacy_trigger_comes_back_without_the_old_url_another_legacy_trigger_
     assert (restored["name"], restored["renamed_from"]) == ("orders", None)
     assert (trigger.active, trigger.path, trigger.legacy_path_route) == (True, "orders", False)
     assert taker.legacy_path_route is True
-
-
-def test_a_twilio_channel_keeps_its_trigger_through_bin_and_restore_and_loses_it_on_purge(acme):
-    with patch(REGISTER, return_value=True):
-        trigger = WebhookTrigger.objects.create(org=acme, path="calls")
-        channel = RealtimeChannel.objects.create(org=acme, name="Line")
-        twilio = TwilioChannel.objects.create(
-            channel=channel, account_sid="AC1", webhook_trigger=trigger
-        )
-
-        trigger.delete()
-        twilio.refresh_from_db()
-        assert twilio.webhook_trigger_id == trigger.pk
-        assert twilio.webhook_trigger_error() == "No webhook trigger configured for this channel"
-
-        RestoreService.restore(WebhookTrigger.all_objects.get(pk=trigger.pk))
-        twilio.refresh_from_db()
-        assert twilio.webhook_trigger_id == trigger.pk
-
-        trigger.delete()
-        WebhookTrigger.all_objects.get(pk=trigger.pk).purge()
-        twilio.refresh_from_db()
-        assert twilio.webhook_trigger_id is None
 
 
 def test_a_telegram_node_on_a_binned_trigger_isnt_registered(acme):
@@ -255,8 +230,6 @@ def test_a_binned_trigger_says_what_still_uses_it(acme_admin_client, acme):
     with patch(REGISTER, return_value=True):
         trigger = _trigger(acme, path="calls")
         _node(acme, trigger, "hook")
-        channel = RealtimeChannel.objects.create(org=acme, name="Line")
-        TwilioChannel.objects.create(channel=channel, account_sid="AC1", webhook_trigger=trigger)
         unused = _trigger(acme, path="spare")
         acme_admin_client.delete(f"{TRIGGERS_URL}{trigger.pk}/")
         acme_admin_client.delete(f"{TRIGGERS_URL}{unused.pk}/")
@@ -264,7 +237,7 @@ def test_a_binned_trigger_says_what_still_uses_it(acme_admin_client, acme):
         entries = acme_admin_client.get(f"{TRIGGERS_URL}recycle-bin/").json()["results"]
 
     used_by = {entry["name"]: _labels(entry)["Used by"]["value"] for entry in entries}
-    assert used_by == {"calls": "1 flow, 1 voice channel", "spare": None}
+    assert used_by == {"calls": "1 flow", "spare": None}
 
 
 def test_a_binned_trigger_shows_its_auth_type(acme_admin_client, acme):
@@ -279,20 +252,6 @@ def test_a_binned_trigger_shows_its_auth_type(acme_admin_client, acme):
 
     auth = {entry["name"]: _labels(entry)["Auth"]["value"] for entry in entries}
     assert auth == {"signed": "Telegram", "plain": None}
-
-
-def test_a_binned_channel_warns_when_its_trigger_is_binned_too(acme_admin_client, acme):
-    with patch(REGISTER, return_value=True):
-        trigger = WebhookTrigger.objects.create(org=acme, path="calls")
-        channel = RealtimeChannel.objects.create(org=acme, name="Line")
-        TwilioChannel.objects.create(channel=channel, account_sid="AC1", webhook_trigger=trigger)
-        channel.delete()
-        trigger.delete()
-
-        warning = _bin_details(acme_admin_client, "/api/realtime-channels/")["Comes back"]
-
-    assert warning["format"] == "notice"
-    assert 'until its webhook trigger "calls" is restored' in warning["value"]
 
 
 def test_a_binned_flow_warns_when_its_trigger_node_points_at_a_binned_trigger(acme_admin_client, acme):

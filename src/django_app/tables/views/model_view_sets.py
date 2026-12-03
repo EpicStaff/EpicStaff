@@ -1786,12 +1786,8 @@ class RealtimeChannelViewSet(OrgScopedViewSetMixin, RecycleBinActionsMixin, view
     rbac_action_map = {**DEFAULT_ACTION_MAP, **RECYCLE_BIN_ACTION_MAP}
     recycle_bin_resource_key = RecycleBinSource.REALTIME_CHANNEL
 
-    queryset = RealtimeChannel.objects.select_related(
-        "twilio__webhook_trigger",
-    ).prefetch_related(
-        *authorship_prefetches(),
-        # The nested webhook trigger renders its author and last edit.
-        *authorship_prefetches("twilio__webhook_trigger"),
+    queryset = RealtimeChannel.objects.select_related("twilio").prefetch_related(
+        *authorship_prefetches()
     )
     serializer_class = RealtimeChannelSerializer
     filter_backends = [DjangoFilterBackend]
@@ -1838,9 +1834,7 @@ class RealtimeChannelViewSet(OrgScopedViewSetMixin, RecycleBinActionsMixin, view
             raise NotFound() from error
 
         channel = (
-            RealtimeChannel.enabled_objects.select_related("twilio__webhook_trigger")
-            .filter(token=token)
-            .first()
+            RealtimeChannel.enabled_objects.select_related("twilio").filter(token=token).first()
         )
         if channel is None:
             raise NotFound()
@@ -1854,7 +1848,7 @@ class TwilioChannelViewSet(
     permission_classes = [IsAuthenticated, HasOrgPermission]
     org_filter_path = "channel__org_id"
     secret_use_check = check_twilio_channel_write
-    queryset = TwilioChannel.objects.select_related("webhook_trigger")
+    queryset = TwilioChannel.objects.select_related("channel")
     rbac_resource_type = ResourceType.VOICE
     rbac_action_map = {**DEFAULT_ACTION_MAP, "phone_numbers": Permission.READ}
     serializer_class = TwilioChannelSerializer

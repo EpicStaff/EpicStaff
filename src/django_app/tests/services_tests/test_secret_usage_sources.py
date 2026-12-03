@@ -392,8 +392,8 @@ class TestDeclarationSources:
 @pytest.mark.django_db
 class TestWebhookTriggerAuthSources:
     """`WebhookTriggerAuth` attaches to the `WebhookTrigger`, one row per
-    trigger regardless of `kind` -- a single registry entry covers all three
-    kinds (webhook/telegram/twilio)."""
+    trigger regardless of `kind` -- a single registry entry covers both
+    kinds (webhook/telegram)."""
 
     def test_attached_row_reports_its_trigger_path(self, org, secret, ids):
         trigger = WebhookTrigger.objects.create(

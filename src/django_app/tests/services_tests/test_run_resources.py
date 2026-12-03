@@ -333,13 +333,8 @@ class World:
         )
         self.make("tables.ScheduleTriggerNode", graph=graph, node_name=self.name("schedule"))
 
-    def voice_channel(self, *, auth_token: bool = True, webhook_trigger: bool = True):
-        """A voice channel with Twilio settings.
-
-        Saving a Twilio channel copies its auth token secret onto its webhook trigger's
-        auth, so a test that needs to see the walk follow each of the two on its own
-        builds a channel with only one of them.
-        """
+    def voice_channel(self):
+        """A voice channel with Twilio settings."""
         channel = self.make(
             "tables.RealtimeChannel",
             name=self.name("channel"),
@@ -351,12 +346,7 @@ class World:
             channel=channel,
             account_sid="AC_test",
             phone_number=self.name("+1555"),
-            auth_token_secret=self.secret() if auth_token else None,
-            webhook_trigger=(
-                self.make("tables.WebhookTrigger", path=self.name("voice"), org=self.org)
-                if webhook_trigger
-                else None
-            ),
+            auth_token_secret=self.secret(),
         )
         return channel
 
@@ -388,10 +378,8 @@ def _expected_targets(world: World, row: FollowField | FollowChildren) -> set[Re
 def test_every_reference_row_brings_its_targets_into_the_walk(world):
     subflow = world.flow()
     flow = world.flow(subflow=subflow)
-    channels = [world.voice_channel(webhook_trigger=False), world.voice_channel(auth_token=False)]
-    reached = _collect(RunKind.FLOW, flow).refs.union(
-        *(_collect(RunKind.VOICE_CHANNEL, channel).refs for channel in channels)
-    )
+    channel = world.voice_channel()
+    reached = _collect(RunKind.FLOW, flow).refs | _collect(RunKind.VOICE_CHANNEL, channel).refs
     unqueried = unqueried_child_references()
 
     rows_without_a_case = [row for row in RUN_REFERENCES if not _expected_targets(world, row)]
@@ -603,7 +591,6 @@ def test_a_voice_channel_start_walks_its_agent_and_its_twilio_settings(world):
         ref(agent.llm_config),
         ref(twilio),
         ref(twilio.auth_token_secret),
-        ref(twilio.webhook_trigger),
     } <= reached
 
 

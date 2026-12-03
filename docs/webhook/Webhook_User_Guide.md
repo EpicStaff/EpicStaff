@@ -112,18 +112,6 @@ new secret or path) take effect. If that registration fails, the
 trigger is still switched Online and you see a warning; register the bot again from the
 node's webhook panel.
 
-Twilio: while the trigger is Offline, phone calls to every Twilio channel that uses it are
-refused. The caller hears Twilio's "an application
-error has occurred" message and the call ends. Calls are refused from the moment you switch
-the trigger Offline; at worst, if the platform misses the change, it takes up to 60 seconds.
-A call already in progress is not cut off. Switching the trigger back Online lets calls
-through again, at worst within the same 60 seconds. You can still set up a phone number's webhook while the trigger is Offline,
-as long as `WEBHOOK_PUBLIC_BASE_URL` is a public https address; calls to it start working
-once the trigger is Online.
-
-A Twilio channel also has its own "Is enabled" switch. It still works and stops calls to
-that one channel only; the trigger's switch stops every channel that uses the trigger.
-
 Who may switch it: anyone who may edit the trigger. When a flow's trigger node uses the
 trigger, that also needs permission to use flows, as for any other change to the trigger.
 Moving a trigger to the recycle bin and restoring it keeps its switch. Flow export and
@@ -167,8 +155,8 @@ What the list can and cannot do:
   organizations that share one EpicStaff server.
 - A range that covers the server's own Docker networks (often inside `172.16.0.0/12` or
   `192.168.0.0/16`) also lets in EpicStaff's own services, which send from those addresses.
-- The list applies to webhook requests only. Calls to a Twilio channel that uses the trigger
-  are not checked against it.
+- The list applies to webhook requests only. Calls to a Twilio channel do not go through a
+  webhook trigger and are not checked against it.
 
 Upgrade from a release with tunnel providers
 --------------------------------------------
@@ -182,8 +170,7 @@ Every webhook trigger is now reached on the server's own public address,
    changes.
 4. If the address is new: give each sender the new URL, press **Register** on each
    Telegram Trigger node, and run configure webhook on each Twilio channel (saving the
-   channel in its dialog runs it only when the channel has a phone number and a webhook
-   trigger).
+   channel in its dialog runs it when the channel has a phone number).
 5. EpicStaff ships no tunnel and no tunnel port. Only `/webhooks/` and `/voice/` need to
    be reachable from outside. Your own tunnel or reverse proxy must forward only those two
    paths: forwarding the whole site to nginx makes the login, API and admin of every

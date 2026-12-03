@@ -13,7 +13,6 @@ from unittest.mock import patch
 
 import pytest
 import requests
-from django.conf import settings as django_settings
 from django.urls import reverse
 from rest_framework import status
 from src.shared.models import (
@@ -29,8 +28,6 @@ from tables.models import Graph, PythonCode
 from tables.models.graph_models import TelegramTriggerNode, WebhookTriggerNode
 from tables.models.session_models import Session
 from tables.models.webhook_models import (
-    RealtimeChannel,
-    TwilioChannel,
     WebhookTrigger,
     WebhookTriggerAuth,
     WebhookTriggerAuthKind,
@@ -655,94 +652,3 @@ class TestTelegramWhenSwitchedBackOnline:
         assert offline.status_code == status.HTTP_200_OK, offline.content
         assert "telegram_registration_warning" not in offline.json()
         assert telegram_api.endpoints == calls_before
-
-
-def _published_channel_invalidations(redis_client_mock) -> list[str]:
-    """Tokens of the channels whose cached config the realtime service was told to drop."""
-    return [
-        json.loads(call.args[1])["token"]
-        for call in redis_client_mock.publish.call_args_list
-        if call.args and call.args[0] == django_settings.REALTIME_CHANNELS_INVALIDATE_CHANNEL
-    ]
-
-
-@pytest.mark.django_db
-class TestTwilioOnAnOfflineTrigger:
-    """`/voice/` does not pass through the webhook service: the realtime service refuses
-    the call itself when the channel's trigger is Offline, reading the switch from the
-    channel lookup, whose cached copy it drops when the switch flips. Configuring the
-    number still works while Offline, given a public address the trigger keeps."""
-
-    @staticmethod
-    def _twilio_channel_on(trigger: WebhookTrigger) -> RealtimeChannel:
-        channel = RealtimeChannel.objects.create(name="phone line", org=trigger.org)
-        TwilioChannel.objects.create(
-            channel=channel,
-            account_sid="AC" + "0" * 32,
-            auth_token_secret=secret_service.create(
-                text="twilio-auth-token",
-                org=trigger.org,
-                name=f"{trigger.path}-twilio-token-{channel.pk}",
-            ),
-            webhook_trigger=trigger,
-        )
-        return channel
-
-    def _configure(self, client, channel: RealtimeChannel):
-        with patch("tables.services.twilio_service._twilio_request") as twilio_request:
-            response = client.post(
-                reverse("twilio-configure-webhook"),
-                {"phone_sid": "PN" + "0" * 32, "channel_token": str(channel.token)},
-                format="json",
-            )
-        return response, twilio_request
-
-    def test_an_offline_trigger_still_configures_the_servers_address(
-        self, admin_client, acme, redis_client_mock
-    ):
-        channel = self._twilio_channel_on(_trigger(acme, "calls", is_enabled=False))
-
-        response, twilio_request = self._configure(admin_client, channel)
-
-        assert response.status_code == status.HTTP_200_OK, response.content
-        assert twilio_request.call_args.kwargs["data"]["VoiceUrl"] == (
-            f"{PUBLIC_BASE_URL}/voice/{channel.token}"
-        )
-
-    @pytest.mark.parametrize("is_enabled", [True, False], ids=["online", "offline"])
-    def test_the_channel_lookup_carries_the_triggers_switch(
-        self, api_client, acme, env_api_key, redis_client_mock, is_enabled
-    ):
-        channel = self._twilio_channel_on(_trigger(acme, "calls", is_enabled=is_enabled))
-        raw_key, _key = env_api_key
-        api_client.credentials(HTTP_X_API_KEY=raw_key)
-
-        response = api_client.get(
-            reverse("realtimechannel-lookup-by-token"), {"token": str(channel.token)}
-        )
-
-        assert response.status_code == status.HTTP_200_OK, response.content
-        assert response.json()["twilio"]["webhook_trigger"]["is_enabled"] is is_enabled
-
-    @pytest.mark.parametrize(
-        ("is_enabled_before", "switched_to"),
-        [(True, False), (False, True)],
-        ids=["going-offline", "going-online"],
-    )
-    def test_switching_drops_the_cached_config_of_every_channel_on_the_trigger(
-        self, patch_trigger, acme, redis_client_mock, is_enabled_before, switched_to
-    ):
-        trigger = _trigger(acme, "calls", is_enabled=is_enabled_before)
-        channels = [self._twilio_channel_on(trigger) for _ in range(2)]
-        channel_on_another_trigger = self._twilio_channel_on(_trigger(acme, "other"))
-        redis_client_mock.publish.reset_mock()
-
-        response = patch_trigger(trigger, {"is_enabled": switched_to})
-
-        assert response.status_code == status.HTTP_200_OK, response.content
-        assert sorted(_published_channel_invalidations(redis_client_mock)) == sorted(
-            str(channel.token) for channel in channels
-        )
-        assert str(channel_on_another_trigger.token) not in (
-            _published_channel_invalidations(redis_client_mock)
-        )

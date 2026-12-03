@@ -622,11 +622,6 @@ describe('WebhookTriggersSectionComponent old URL', () => {
             { kind: 'webhook', secret_tail: 'a1b2', secret_id: 3 },
             'Senders still using the old URL will get 404. This cannot be undone.',
         ],
-        [
-            'a Twilio trigger',
-            { kind: 'twilio', secret_tail: 'a1b2', secret_id: 3 },
-            'Senders still using the old URL will get 404. This cannot be undone.',
-        ],
     ])('asks with the confirmation text for %s', (_label, auth, message) => {
         open([{ ...UPGRADED_TRIGGER, auth }]);
 

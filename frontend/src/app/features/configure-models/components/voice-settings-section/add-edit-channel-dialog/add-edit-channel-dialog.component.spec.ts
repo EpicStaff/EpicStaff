@@ -1,14 +1,10 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, forwardRef, input, output } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { ControlValueAccessor, NG_VALUE_ACCESSOR } from '@angular/forms';
-import { WebhookTriggerFieldComponent } from '@shared/components';
-import { CreateTwilioChannelRequest, RealtimeChannel, TwilioChannel, WebhookTriggerModel } from '@shared/models';
-import { RealtimeChannelService, SecretsApiService, TwilioPhoneNumber, WebhookTriggerService } from '@shared/services';
+import { CreateTwilioChannelRequest, RealtimeChannel, TwilioChannel } from '@shared/models';
+import { RealtimeChannelService, SecretsApiService, TwilioPhoneNumber } from '@shared/services';
 import { NEVER, Observable, of, Subject, throwError } from 'rxjs';
 
-import { ToastService } from '../../../../../services/notifications';
 import { AgentDefinitionsApiService } from '../../../../agent-definitions/services/agent-definitions-api.service';
 import { AddEditChannelDialogComponent } from './add-edit-channel-dialog.component';
 
@@ -47,12 +43,12 @@ const SECRET_USE_REFUSAL = new HttpErrorResponse({
 const TWILIO_NEEDS_PUBLIC_HTTPS =
     "Twilio needs a public https address. Set WEBHOOK_PUBLIC_BASE_URL to this server's https address.";
 
-/** The 400 the backend sends when this server has no public https address for the picked trigger. */
-const UNREACHABLE_TRIGGER_REFUSAL = new HttpErrorResponse({
+/** The 400 the Twilio setup step answers while this server has no public https address. */
+const PUBLIC_HTTPS_REFUSAL = new HttpErrorResponse({
     status: 400,
     error: {
         type: 'client_error',
-        errors: [{ code: 'invalid', detail: TWILIO_NEEDS_PUBLIC_HTTPS, attr: 'webhook_trigger', context: null }],
+        errors: [{ code: 'twilio_invalid_request', detail: TWILIO_NEEDS_PUBLIC_HTTPS, attr: null, context: null }],
     },
 });
 
@@ -64,6 +60,8 @@ const SERVER_ERROR = new HttpErrorResponse({
     },
 });
 
+const VOICE_URL = 'https://staff.example.com/voice/channel-token';
+
 // jsdom has no ResizeObserver; app-button's overflow directive only needs it to exist.
 class ResizeObserverStub {
     observe(): void {}
@@ -71,27 +69,7 @@ class ResizeObserverStub {
     disconnect(): void {}
 }
 
-/** Stands in for the webhook trigger field, which loads triggers and secrets of its own; none play a part here. */
-@Component({
-    selector: 'app-webhook-trigger-field',
-    template: '',
-    providers: [
-        { provide: NG_VALUE_ACCESSOR, useExisting: forwardRef(() => WebhookTriggerFieldStubComponent), multi: true },
-    ],
-})
-class WebhookTriggerFieldStubComponent implements ControlValueAccessor {
-    readonly pathRequired = input(true);
-    readonly showAuth = input(true);
-    readonly existingAuthKindFilter = input<string | null>(null);
-    readonly triggerResolved = output<WebhookTriggerModel | null>();
-
-    writeValue(): void {}
-    registerOnChange(): void {}
-    registerOnTouched(): void {}
-}
-
-type TwilioRowSent = Omit<TwilioChannel, 'webhook_trigger'>;
-type TwilioSave = (row: TwilioRowSent) => Observable<TwilioChannel>;
+type TwilioSave = (row: CreateTwilioChannelRequest) => Observable<TwilioChannel>;
 type PhoneNumberLookup = () => Observable<TwilioPhoneNumber[]>;
 
 const SUPPORT_PHONE: TwilioPhoneNumber = {
@@ -101,12 +79,16 @@ const SUPPORT_PHONE: TwilioPhoneNumber = {
     voice_url: null,
 };
 
-const TRIGGER = { id: 7 } as WebhookTriggerModel;
+/** The server saves the Twilio row as sent and answers with the voice address and this verdict on it. */
+function saveAs(voiceUrlError: string | null): TwilioSave {
+    return (row) =>
+        of({ ...row, phone_number: row.phone_number ?? null, voice_url: VOICE_URL, voice_url_error: voiceUrlError });
+}
 
-/** The server saves the Twilio row as sent, with the trigger attached. */
-const saveAsSent: TwilioSave = (row) => of({ ...row, webhook_trigger: TRIGGER });
+/** The server saves the Twilio row as sent; Twilio can reach the voice address. */
+const saveAsSent: TwilioSave = saveAs(null);
 
-/** A channel saved earlier with its Twilio number and trigger, as the edit dialog opens it. */
+/** A channel saved earlier with its Twilio number, as the edit dialog opens it. */
 const EDITED_CHANNEL: RealtimeChannel = {
     ...CREATED_CHANNEL,
     twilio: {
@@ -114,41 +96,35 @@ const EDITED_CHANNEL: RealtimeChannel = {
         account_sid: 'AC123',
         auth_token_secret_id: 5,
         phone_number: '+15550100',
-        webhook_trigger: TRIGGER,
+        voice_url: VOICE_URL,
+        voice_url_error: null,
     },
 };
 
 interface DialogSetup {
     /** Opens the dialog to edit this channel; without it the dialog is for a new channel. */
     channel?: RealtimeChannel;
+    /** The public-https verdict the Voice section hands the dialog. */
+    voiceUrlError?: string | null;
     getPhoneNumbersForChannel?: PhoneNumberLookup;
     configureWebhook?: () => Observable<unknown>;
-    /** Answers saving the trigger edited in the dialog; left out, that save stays in flight. */
-    updateWebhookTrigger?: () => Observable<WebhookTriggerModel>;
-    /** Answers creating a trigger from the dialog's inline draft; left out, that save stays in flight. */
-    createWebhookTrigger?: () => Observable<WebhookTriggerModel>;
-    /** Renders the real webhook trigger field instead of its stand-in. */
-    realTriggerField?: boolean;
-    /** The triggers the real field lists. */
-    triggers?: WebhookTriggerModel[];
+    /** Answers updating an existing Twilio row; saved as sent when left out. */
+    updateTwilioChannel?: TwilioSave;
 }
 
 /**
  * Renders the dialog. For a new channel, creating the channel succeeds, the Twilio settings save answers through
  * `createTwilioChannel`, and updating a channel saved by an earlier attempt stays in flight. For an edited channel,
- * both updates are saved as sent. The phone number lookup and the webhook setup answer through `setup`; trigger 7
- * resolves to `TRIGGER`.
+ * both updates are saved as sent. The phone number lookup and the webhook setup answer through `setup`.
  */
 function render(
     createTwilioChannel: TwilioSave,
     {
         channel,
+        voiceUrlError = null,
         getPhoneNumbersForChannel = () => of([]),
         configureWebhook = () => of({}),
-        updateWebhookTrigger = () => NEVER,
-        createWebhookTrigger = () => NEVER,
-        realTriggerField = false,
-        triggers = [],
+        updateTwilioChannel = saveAsSent,
     }: DialogSetup = {}
 ): ComponentFixture<AddEditChannelDialogComponent> {
     TestBed.configureTestingModule({
@@ -159,7 +135,9 @@ function render(
             },
             {
                 provide: DIALOG_DATA,
-                useValue: channel ? { channel, action: 'update' } : { channel: null, action: 'create' },
+                useValue: channel
+                    ? { channel, action: 'update', voiceUrlError }
+                    : { channel: null, action: 'create', voiceUrlError },
             },
             {
                 provide: RealtimeChannelService,
@@ -167,7 +145,7 @@ function render(
                     createChannel: () => of(CREATED_CHANNEL),
                     updateChannel: () => (channel ? of({}) : NEVER),
                     createTwilioChannel,
-                    updateTwilioChannel: saveAsSent,
+                    updateTwilioChannel,
                     getPhoneNumbersForChannel,
                     configureWebhook,
                     channelsChanged$: new Subject<void>(),
@@ -175,27 +153,11 @@ function render(
             },
             { provide: AgentDefinitionsApiService, useValue: { getAgentDefinitions: () => of([]) } },
             {
-                provide: WebhookTriggerService,
-                useValue: {
-                    getById: () => of(TRIGGER),
-                    update: updateWebhookTrigger,
-                    create: createWebhookTrigger,
-                    list: () => of(triggers),
-                    changed$: new Subject<void>(),
-                },
-            },
-            {
                 provide: SecretsApiService,
                 useValue: { getSecrets: () => of([]), getBinnedSecrets: () => of([]) } as unknown as SecretsApiService,
             },
         ],
     });
-    if (!realTriggerField) {
-        TestBed.overrideComponent(AddEditChannelDialogComponent, {
-            remove: { imports: [WebhookTriggerFieldComponent] },
-            add: { imports: [WebhookTriggerFieldStubComponent] },
-        });
-    }
     const fixture = TestBed.createComponent(AddEditChannelDialogComponent);
     fixture.detectChanges();
     if (!channel) {
@@ -231,15 +193,6 @@ describe('AddEditChannelDialogComponent save errors', () => {
             'Auth token secret: Changing the secrets referenced here requires the "Use" permission on Secrets. ' +
                 'The existing selection was left unchanged. Ask an organization admin to grant it.'
         );
-        expect(TestBed.inject(DialogRef).close).not.toHaveBeenCalled();
-    });
-
-    it('says why Twilio cannot reach the picked trigger instead of the generic failure', () => {
-        const fixture = render(() => throwError(() => UNREACHABLE_TRIGGER_REFUSAL));
-
-        submit(fixture);
-
-        expect(bannerText(fixture)).toBe(`Webhook trigger: ${TWILIO_NEEDS_PUBLIC_HTTPS}`);
         expect(TestBed.inject(DialogRef).close).not.toHaveBeenCalled();
     });
 
@@ -300,10 +253,13 @@ describe('AddEditChannelDialogComponent webhook setup on save', () => {
     beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
     afterEach(() => vi.unstubAllGlobals());
 
-    /** Saves a new channel with a phone number and a trigger picked, before the dialog has loaded any numbers. */
-    function saveBeforeNumbersLoaded(setup: DialogSetup): ComponentFixture<AddEditChannelDialogComponent> {
-        const fixture = render(saveAsSent, setup);
-        fixture.componentInstance.form.patchValue({ phone_number: '+15550100', webhook_trigger: TRIGGER.id });
+    /** Saves a new channel with a phone number picked, before the dialog has loaded any numbers. */
+    function saveBeforeNumbersLoaded(
+        setup: DialogSetup,
+        createTwilioChannel: TwilioSave = saveAsSent
+    ): ComponentFixture<AddEditChannelDialogComponent> {
+        const fixture = render(createTwilioChannel, setup);
+        fixture.componentInstance.form.patchValue({ phone_number: '+15550100' });
         submit(fixture);
         return fixture;
     }
@@ -370,128 +326,86 @@ describe('AddEditChannelDialogComponent webhook setup on save', () => {
         );
         expect(TestBed.inject(DialogRef).close).not.toHaveBeenCalled();
     });
-});
 
-describe('AddEditChannelDialogComponent saving a trigger Telegram has to be told about', () => {
-    const REGISTRATION_WARNING =
-        'The new path was saved, but re-registering it with Telegram failed for one or more nodes and will need ' +
-        'to be retried: node 12: Telegram answered 401 Unauthorized.';
+    it('saves but leaves Twilio alone when the saved row has a voice_url_error', () => {
+        const configureWebhook = vi.fn(() => of({}));
 
-    beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
-    afterEach(() => vi.unstubAllGlobals());
+        saveBeforeNumbersLoaded(
+            { getPhoneNumbersForChannel: () => of([SUPPORT_PHONE]), configureWebhook },
+            saveAs(TWILIO_NEEDS_PUBLIC_HTTPS)
+        );
 
-    /** The warning toasts the app shows now. */
-    function warningToasts(): string[] {
-        let shown: string[] = [];
-        TestBed.inject(ToastService)
-            .toasts$.subscribe((toasts) => {
-                shown = toasts.filter((toast) => toast.type === 'warning').map((toast) => toast.message);
-            })
-            .unsubscribe();
-        return shown;
-    }
-
-    it.each<[string, WebhookTriggerModel, string[]]>([
-        [
-            'warns once with the server text when registering the bot again failed',
-            { ...TRIGGER, path: 'voice-v2', telegram_registration_warning: REGISTRATION_WARNING },
-            [REGISTRATION_WARNING],
-        ],
-        ['shows no warning when registering worked', { ...TRIGGER, path: 'voice-v2' }, []],
-    ])('%s', (_case, saved, expectedWarnings) => {
-        const fixture = render(saveAsSent, {
-            channel: EDITED_CHANNEL,
-            getPhoneNumbersForChannel: () => of([SUPPORT_PHONE]),
-            updateWebhookTrigger: () => of(saved),
-        });
-        fixture.componentInstance.form.patchValue({ webhook_trigger: { ...TRIGGER, path: 'voice-v2' } });
-
-        submit(fixture);
-
-        expect(warningToasts()).toEqual(expectedWarnings);
+        expect(configureWebhook).not.toHaveBeenCalled();
         expect(TestBed.inject(DialogRef).close).toHaveBeenCalledWith(true);
     });
-});
 
-describe('AddEditChannelDialogComponent offline trigger', () => {
-    const CALLS_REFUSED_NOTE = 'This trigger is offline. Calls to the channel are refused until it is back online.';
-    const LIVE_URL = 'https://epicstaff.example.com/webhooks/0123456789abcdef0123456789abcdef/voice';
-    const VOICE_TRIGGER: WebhookTriggerModel = {
-        id: 7,
-        path: 'voice',
-        live_url: LIVE_URL,
-        auth: { kind: 'twilio', secret_tail: 'a1b2', secret_id: null },
-        is_enabled: true,
-    };
-
-    beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
-    afterEach(() => vi.unstubAllGlobals());
-
-    function open(trigger: WebhookTriggerModel): HTMLElement {
-        const fixture = render(saveAsSent, {
-            channel: { ...EDITED_CHANNEL, twilio: { ...EDITED_CHANNEL.twilio!, webhook_trigger: trigger } },
-            realTriggerField: true,
-            triggers: [trigger],
+    it('keeps the dialog open with the server text when Twilio setup is refused for the address', () => {
+        const fixture = saveBeforeNumbersLoaded({
+            getPhoneNumbersForChannel: () => of([SUPPORT_PHONE]),
+            configureWebhook: () => throwError(() => PUBLIC_HTTPS_REFUSAL),
         });
-        fixture.detectChanges();
-        return fixture.nativeElement as HTMLElement;
-    }
 
-    function textOf(element: Element | null): string | undefined {
-        return element?.textContent?.replace(/\s+/g, ' ').trim();
-    }
-
-    it('shows "Offline" beside the URL the trigger keeps, and that calls are refused', () => {
-        const host = open({ ...VOICE_TRIGGER, is_enabled: false });
-
-        expect(textOf(host.querySelector('.wt-hint--with-tag span'))).toBe(`URL: ${LIVE_URL}`);
-        expect(host.textContent).not.toContain('Live URL');
-        expect(textOf(host.querySelector('app-webhook-trigger-offline-tag'))).toBe('Offline');
-        expect(textOf(host.querySelector('app-hint-message'))).toBe(CALLS_REFUSED_NOTE);
-    });
-
-    it('shows no URL while no public base URL is known, and still that calls are refused', () => {
-        const host = open({ ...VOICE_TRIGGER, live_url: null, is_enabled: false });
-
-        expect(host.textContent).not.toContain('URL:');
-        expect(textOf(host.querySelector('app-hint-message'))).toBe(CALLS_REFUSED_NOTE);
-    });
-
-    it('shows the live URL and no offline note for an online trigger, and offers no switch here', () => {
-        const host = open(VOICE_TRIGGER);
-
-        expect(host.textContent).toContain(`Live URL: ${LIVE_URL}`);
-        expect(host.querySelector('app-webhook-trigger-offline-tag')).toBeNull();
-        expect(host.querySelector('app-hint-message')).toBeNull();
-        expect(host.querySelector('.wt-online')).toBeNull();
+        expect(bannerText(fixture)).toBe(TWILIO_NEEDS_PUBLIC_HTTPS);
+        expect(TestBed.inject(DialogRef).close).not.toHaveBeenCalled();
     });
 });
 
-describe('AddEditChannelDialogComponent inline trigger without a path', () => {
+describe('AddEditChannelDialogComponent Twilio settings sent', () => {
     beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
     afterEach(() => vi.unstubAllGlobals());
 
-    it('creates no trigger from a sender list chosen before a path is typed, and saves the channel without one', () => {
-        const createWebhookTrigger = vi.fn(() => of(TRIGGER));
-        // The save stand-in is typed without the trigger it attaches; the dialog sends one, as the request type says.
-        const twilioRowsSent: CreateTwilioChannelRequest[] = [];
-        const fixture = render(
-            (row) => {
-                twilioRowsSent.push(row as CreateTwilioChannelRequest);
-                return saveAsSent(row);
-            },
-            { realTriggerField: true, createWebhookTrigger }
-        );
-        const host = fixture.nativeElement as HTMLElement;
-        fixture.detectChanges();
+    it.each<[string, RealtimeChannel | undefined]>([
+        ['for a new channel', undefined],
+        ['for an edited channel', EDITED_CHANNEL],
+    ])('sends no webhook_trigger %s', (_case, channel) => {
+        const rowsSent: object[] = [];
+        const record: TwilioSave = (row) => {
+            rowsSent.push(row);
+            return saveAsSent(row);
+        };
+        const fixture = render(record, { channel, updateTwilioChannel: record });
 
-        Array.from(host.querySelectorAll<HTMLButtonElement>('.wt-senders .segmented__option'))
-            .find((option) => option.textContent?.trim() === 'Only these addresses')!
-            .click();
-        fixture.detectChanges();
         submit(fixture);
 
-        expect(createWebhookTrigger).not.toHaveBeenCalled();
-        expect(twilioRowsSent.map((row) => row.webhook_trigger)).toEqual([null]);
+        expect(rowsSent).toHaveLength(1);
+        expect(rowsSent[0]).not.toHaveProperty('webhook_trigger');
+    });
+});
+
+describe('AddEditChannelDialogComponent public https warning', () => {
+    beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+    afterEach(() => vi.unstubAllGlobals());
+
+    function warningText(fixture: ComponentFixture<AddEditChannelDialogComponent>): string | null {
+        const warning = (fixture.nativeElement as HTMLElement).querySelector('app-hint-message[role="alert"]');
+        return warning ? (warning.textContent ?? '').trim() : null;
+    }
+
+    function editedWith(voiceUrlError: string | null): RealtimeChannel {
+        return { ...EDITED_CHANNEL, twilio: { ...EDITED_CHANNEL.twilio!, voice_url_error: voiceUrlError } };
+    }
+
+    it('shows the public-https warning of the channel being edited', () => {
+        const fixture = render(saveAsSent, { channel: editedWith(TWILIO_NEEDS_PUBLIC_HTTPS), voiceUrlError: null });
+
+        expect(warningText(fixture)).toBe(TWILIO_NEEDS_PUBLIC_HTTPS);
+    });
+
+    it('shows the warning passed in for a new channel', () => {
+        const fixture = render(saveAsSent, { voiceUrlError: TWILIO_NEEDS_PUBLIC_HTTPS });
+
+        expect(warningText(fixture)).toBe(TWILIO_NEEDS_PUBLIC_HTTPS);
+    });
+
+    it.each<[string, DialogSetup]>([
+        [
+            'an edited channel whose own address is fine, whatever was passed in',
+            { channel: editedWith(null), voiceUrlError: TWILIO_NEEDS_PUBLIC_HTTPS },
+        ],
+        ['a new channel with nothing passed in', { voiceUrlError: null }],
+    ])('shows no warning for %s', (_case, setup) => {
+        const fixture = render(saveAsSent, setup);
+
+        expect(warningText(fixture)).toBeNull();
     });
 });

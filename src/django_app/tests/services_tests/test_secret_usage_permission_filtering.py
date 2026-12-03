@@ -7,8 +7,6 @@ from rbac.models import Organization
 from tables.models import Secret
 from tables.models.graph_models import Graph, WebhookTriggerNode
 from tables.models.webhook_models import (
-    RealtimeChannel,
-    TwilioChannel,
     WebhookTrigger,
     WebhookTriggerAuth,
     WebhookTriggerAuthKind,
@@ -171,47 +169,6 @@ def test_referencing_node_in_another_org_does_not_grant_visibility(
     )
 
     assert result == {"channels:webhook_trigger_auth:referenced": False}
-
-
-@pytest.fixture
-def twilio_referenced_trigger_auth(default_org, secret):
-    """A trigger auth whose trigger only a Twilio channel references.
-
-    Saving the channel gives its trigger a kind=twilio auth on the channel's token.
-    """
-    trigger = WebhookTrigger.objects.create(path="voiceline", org=default_org)
-    channel = RealtimeChannel.objects.create(name="Voice line", org=default_org)
-    TwilioChannel.objects.create(
-        channel=channel,
-        account_sid="AC_test",
-        auth_token_secret=secret,
-        webhook_trigger=trigger,
-    )
-    return WebhookTriggerAuth.objects.get(trigger=trigger)
-
-
-def test_twilio_reference_grants_voice_but_not_flows(
-    default_org, secret, twilio_referenced_trigger_auth
-):
-    """The voice conditional path is independent of the two flow paths."""
-    source = _trigger_auth_source()
-    key = "channels:webhook_trigger_auth:voiceline"
-
-    with_voice = _is_readable_map(
-        source=source,
-        org_id=default_org.id,
-        secret_ids={secret.pk},
-        readable_types=frozenset({"voice"}),
-    )
-    with_flows = _is_readable_map(
-        source=source,
-        org_id=default_org.id,
-        secret_ids={secret.pk},
-        readable_types=frozenset({"flows"}),
-    )
-
-    assert with_voice[key] is True
-    assert with_flows[key] is False
 
 
 def _effective(*, readable_types):
