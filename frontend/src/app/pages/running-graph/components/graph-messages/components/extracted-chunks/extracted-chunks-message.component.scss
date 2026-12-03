@@ -83,6 +83,8 @@
     padding: 0.15rem 0.65rem;
     border-radius: 999px;
     font-size: 0.8rem;
+    // A long query squeezes the header; the query wraps, a chip never does.
+    white-space: nowrap;
 }
 
 // The RAG type uses the system purple; the chunk-count chip keeps the indigo.

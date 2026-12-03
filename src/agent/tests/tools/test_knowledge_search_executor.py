@@ -15,6 +15,7 @@ import httpx
 import pytest
 import settings
 from app.emitters.redis_tool_events import RedisStreamToolEventEmitter
+from app.tools.executors import knowledge_search as knowledge_search_module
 from app.tools.executors.knowledge_search import (
     GraphKnowledgeSearchExecutor,
     KnowledgeSearchExecutor,
@@ -70,15 +71,41 @@ def _make_graph_targets() -> dict[str, KnowledgeSearchTarget]:
     return {"basic": basic, "local": local}
 
 
+class FakeClock:
+    def __init__(self):
+        self.now = 100.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    fake = FakeClock()
+    monkeypatch.setattr(knowledge_search_module, "monotonic", fake.monotonic)
+    return fake
+
+
 class FakeKnowledgeClient:
-    def __init__(self, response=None, raises: Exception | None = None, usage: SearchUsage | None = None):
+    def __init__(
+        self,
+        response=None,
+        raises: Exception | None = None,
+        usage: SearchUsage | None = None,
+        clock: FakeClock | None = None,
+        takes_s: float = 0.0,
+    ):
         self.response = response if response is not None else []
         self.raises = raises
         self.usage = usage or SearchUsage()
+        self.clock = clock
+        self.takes_s = takes_s
         self.searches: list[tuple[KnowledgeSearchTarget, str, float]] = []
 
     async def search_with_usage(self, target, query, timeout):
         self.searches.append((target, query, timeout))
+        if self.clock is not None:
+            self.clock.now += self.takes_s
         if self.raises is not None:
             raise self.raises
         return SearchOutcome(result=self.response, usage=self.usage)
@@ -89,10 +116,12 @@ class RecordingSink:
         self.raises = raises
         self.events: list[tuple] = []
         self.usages: list[SearchUsage | None] = []
+        self.durations: list[int | None] = []
 
-    async def on_knowledge_search(self, target, query, result, error=None, usage=None):
+    async def on_knowledge_search(self, target, query, result, error=None, usage=None, duration_ms=None):
         self.events.append((target, query, result, error))
         self.usages.append(usage)
+        self.durations.append(duration_ms)
         if self.raises is not None:
             raise self.raises
 
@@ -270,6 +299,16 @@ async def test_sink_receives_no_usage_when_the_search_fails():
     await _naive_executor(FakeKnowledgeClient(raises=RuntimeError("down")), sink=sink)({"query": "test"})
 
     assert sink.usages == [None]
+
+
+@pytest.mark.parametrize("raises", [None, RuntimeError("down")], ids=["success", "failure"])
+async def test_sink_is_told_how_long_the_search_took(clock, raises):
+    sink = RecordingSink()
+    client = FakeKnowledgeClient(raises=raises, clock=clock, takes_s=0.25)
+
+    await _naive_executor(client, sink=sink)({"query": "test"})
+
+    assert sink.durations == [250]
 
 
 async def test_failing_sink_logs_class_name_and_digest_only():

@@ -17,7 +17,7 @@ from __future__ import annotations
 import asyncio
 import json
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 
 import litellm
@@ -93,7 +93,10 @@ def _safe_context_window(model_str: str) -> int | None:
 
 
 def _open_sealed_extra_headers(
-    extra_headers: dict[str, str], llm_name: str, cryptographer: AbstractCryptographer
+    extra_headers: dict[str, str],
+    llm_name: str,
+    cryptographer: AbstractCryptographer,
+    register_secret: Callable[[str], None],
 ) -> dict[str, str]:
     """Return ``extra_headers`` with their transport-sealed secret markers opened.
 
@@ -101,13 +104,16 @@ def _open_sealed_extra_headers(
         SecretDecryptionError: A sealed value does not open with the transport key.
     """
     try:
-        return decrypt_header_markers(extra_headers, cryptographer)
+        return decrypt_header_markers(extra_headers, cryptographer, register_secret=register_secret)
     except CryptographerError:
         raise SecretDecryptionError(llm_name, "extra_headers") from None
 
 
 def _open_sealed_connection(
-    llm_config: LLMConfigData, llm_name: str, cryptographer: AbstractCryptographer
+    llm_config: LLMConfigData,
+    llm_name: str,
+    cryptographer: AbstractCryptographer,
+    register_secret: Callable[[str], None],
 ) -> dict[str, str]:
     """Return ``llm_config.connection_kwargs()`` with its transport-sealed values opened.
 
@@ -124,15 +130,22 @@ def _open_sealed_connection(
             opened["api_key"] = cryptographer.decrypt(llm_config.api_key)
         except CryptographerError:
             raise SecretDecryptionError(llm_name, "api_key") from None
+        register_secret(opened["api_key"])
     if llm_config.connection:
         try:
-            opened["connection"] = decrypt_header_markers(llm_config.connection, cryptographer)
+            opened["connection"] = decrypt_header_markers(
+                llm_config.connection, cryptographer, register_secret=register_secret
+            )
         except CryptographerError:
             raise SecretDecryptionError(llm_name, "connection") from None
     return llm_config.model_copy(update=opened).connection_kwargs()
 
 
-def _build_model_config(context: AgentContext, cryptographer: AbstractCryptographer) -> dict:
+def _build_model_config(
+    context: AgentContext,
+    cryptographer: AbstractCryptographer,
+    register_secret: Callable[[str], None],
+) -> dict:
     """Build the litellm-compatible model_config dict from the active LLM spec.
 
     Prefixes ``model`` with ``provider/`` when the provider name is not
@@ -142,6 +155,8 @@ def _build_model_config(context: AgentContext, cryptographer: AbstractCryptograp
     The only place the agent's own LLM secrets are decrypted: ``api_key`` and the
     ``extra_headers`` and ``connection`` secret markers arrive sealed with the transport
     key and leave here as plaintext. The ``LLMData`` itself keeps the sealed values.
+    Each opened value is also handed to ``register_secret`` (the run's
+    ``Emitter.register_secret``), which keeps it out of the live tool events.
 
     Raises:
         SecretDecryptionError: The api_key or an extra_headers or connection marker
@@ -156,12 +171,12 @@ def _build_model_config(context: AgentContext, cryptographer: AbstractCryptograp
         # RouterPool puts these on the Router deployment; LiteLLMClient never sends them
         # as call kwargs. They hold the decrypted secrets.
         CONNECTION_KEY: _open_sealed_connection(
-            llm_config, _llm_name(context.active_llm), cryptographer
+            llm_config, _llm_name(context.active_llm), cryptographer, register_secret
         ),
     }
     if llm_config.extra_headers is not None:
         config["extra_headers"] = _open_sealed_extra_headers(
-            llm_config.extra_headers, _llm_name(context.active_llm), cryptographer
+            llm_config.extra_headers, _llm_name(context.active_llm), cryptographer, register_secret
         )
     for field_name in _PRICING_FIELDS:
         value = getattr(llm_config, field_name)
@@ -330,7 +345,9 @@ class DefaultAgentLoop(AgentLoop):
                 context,
                 emitter,
                 tools=tools.tool_specs(),
-                model_config=_build_model_config(context, self._cryptographer),
+                model_config=_build_model_config(
+                    context, self._cryptographer, emitter.register_secret
+                ),
             ):
                 await emitter.on_chunk(chunk)
                 chunks.append(chunk)
@@ -559,7 +576,7 @@ class DefaultAgentLoop(AgentLoop):
         )
         await emitter.on_llm_fallback(primary, context.active_llm, primary_error)
 
-        fallback_config = _build_model_config(context, self._cryptographer)
+        fallback_config = _build_model_config(context, self._cryptographer, emitter.register_secret)
 
         if "tool_choice" not in model_config:
             fallback_config.pop("tool_choice", None)
@@ -655,7 +672,7 @@ class DefaultAgentLoop(AgentLoop):
         """
         context.append_message({"role": "user", "content": reason})
 
-        model_config = _build_model_config(context, self._cryptographer)
+        model_config = _build_model_config(context, self._cryptographer, emitter.register_secret)
         model_config.pop("tool_choice", None)
 
         text_buf = ""

@@ -19,6 +19,7 @@ from app.loop.result import LoopResult
 from shared.bench_log import BENCH_LEVEL
 from shared.models.agent_service import AgentRequest, ToolResult
 from shared.redis_streams import RedisStreamClient, StreamEnvelope, agent_result_stream
+from shared.secret_scrubber import compile_scrubber
 
 _RESULT_PASSTHROUGH_KEYS = {
     "tool_invocations",
@@ -73,6 +74,12 @@ class RedisStreamBatchEmitter(Emitter):
     Invariant: ``on_final`` and ``on_error`` each publish exactly one
     message to the per-run stream; they must not both be called for the same
     run.
+
+    The secrets the run opened (``register_secret``) are masked out of
+    ``agent.error``, which the session shows, but never out of
+    ``agent.result``: that is flow data the next nodes consume.
+    ``self._scrub_secrets`` is compiled once per newly registered value, not
+    per publish.
     """
 
     def __init__(
@@ -87,6 +94,27 @@ class RedisStreamBatchEmitter(Emitter):
         self._result_stream_ttl_s = result_stream_ttl_s
         self._correlation_id = correlation_id
         self._warnings: list[str] = []
+        self._secret_values: set[str] = set()
+        self._scrub_secrets = compile_scrubber(values=())
+
+    def register_secret(self, value: str) -> None:
+        """Mask ``value`` out of every envelope this run publishes from now on,
+        except ``agent.result``."""
+        if not value or value in self._secret_values:
+            return
+        self._secret_values.add(value)
+        self._scrub_secrets = compile_scrubber(values=self._secret_values)
+
+    def _without_secrets(self, value):
+        """Return ``value`` with the registered secrets masked in every string, dict
+        keys excepted."""
+        if isinstance(value, dict):
+            return {key: self._without_secrets(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [self._without_secrets(item) for item in value]
+        if isinstance(value, str):
+            return self._scrub_secrets(value)
+        return value
 
     async def _publish(self, envelope: StreamEnvelope) -> None:
         await self._client.publish(
@@ -161,15 +189,15 @@ class RedisStreamBatchEmitter(Emitter):
         """Publish a single ``agent.error`` envelope carrying a user-safe ``{code, detail}``.
 
         A failed loop run sends why it failed; any other failure sends the generic
-        "The agent failed." The exception's own text is only logged.
+        "The agent failed." The exception's own text is only logged. The registered
+        secrets are masked in the payload too.
         """
         envelope = StreamEnvelope(
             type="agent.error",
             correlation_id=self._correlation_id,
-            payload={
-                "error": run_error_detail(error).model_dump(),
-                "warnings": self._warnings,
-            },
+            payload=self._without_secrets(
+                {"error": run_error_detail(error).model_dump(), "warnings": self._warnings}
+            ),
         )
         await self._publish(envelope)
         logger.log(

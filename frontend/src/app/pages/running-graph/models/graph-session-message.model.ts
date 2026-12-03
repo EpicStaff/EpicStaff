@@ -139,6 +139,8 @@ export interface ExtractedChunksMessageData {
     token_usage?: KnowledgeSearchTokenUsage;
     /** Only on a failed search: public text with a log reference id; `chunks` is then `[]`. */
     error?: string;
+    /** Whole milliseconds the agent's search took; missing on Knowledge-node messages and on old saved ones. */
+    duration_ms?: number | null;
     message_type: MessageType.EXTRACTED_CHUNKS;
     rag_search_config: RagSearchConfig;
 }
@@ -302,6 +304,8 @@ export interface NodeStreamToolResultData {
     truncated?: boolean;
     token_usage?: Record<string, number>;
     task?: NodeStreamTaskRef;
+    /** Whole milliseconds from the call to its result; null when the call was never seen, missing on old messages. */
+    duration_ms?: number | null;
 }
 
 export interface NodeStreamTaskStartData {

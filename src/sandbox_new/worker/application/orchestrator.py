@@ -5,6 +5,24 @@ per-execution directory is removed and the result (and any captured mutations) a
 sent back. Storage credentials are not revoked here -- they are issued and revoked
 by django_app, which owns them. The pipeline never raises -- a failed run lands in
 the context -- so a result is always produced and sent.
+
+It is also where injected secret values are scrubbed from the output
+(src/shared/secret_scrubber.py). This is the last point that holds both the
+plaintext values and the process's output, so scrubbing here covers every
+downstream consumer -- PythonCodeResult, GraphSessionMessage, the SSE stream, the
+tool observation handed to the LLM, and both container logs -- with no change in
+Django or crew.
+
+Masking of the job's user secrets is gated by the SANDBOX_MASK_SECRET environment
+variable (default on), parsed into settings.MASK_SECRET and handed in as
+mask_secrets. Only an explicit false value turns it off; a malformed one fails
+startup. When it is false the user secrets are left out, so debugging can see real
+values -- and those plaintext credentials then reach every consumer listed above,
+including persisted rows and container logs. It is a development affordance, not
+something to carry into an environment holding real credentials. The flag does not
+cover values a pipeline step registers through ExecutionContext.mask_always() -- the
+per-run storage credentials -- which the author never chose to see and which are
+masked whatever the flag says.
 """
 
 import asyncio
@@ -13,11 +31,11 @@ import shutil
 from common.failure_codes import SandboxFailureCode
 from loguru import logger
 from src.shared.bench_log import BENCH_LEVEL
+from src.shared.secret_scrubber import scrub
 
 from worker.application.context import ExecutionContext
 from worker.application.pipeline import Pipeline
 from worker.application.ports.result_sink import AbstractResultSink
-from worker.application.secret_scrubber import scrub
 from worker.domain.models import ExecutionResult, Job
 
 __all__ = ["ExecutionOrchestrator"]
