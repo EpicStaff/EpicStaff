@@ -1,11 +1,13 @@
-"""What changing a python tool's code, or a virtual environment's libraries, requires (spec 8.2).
+"""What changing what python code executes requires (spec 8.2): a tool's code, a venv's libraries
+and a custom library's versions.
 
 A python tool that uses storage runs with the file rows of every machine it is allowed
 in: an agent or task node, through the catalog surfaces it lists and its own surface, and
 an agent's realtime chat, through its default and owned surfaces. Changing what the tool
 executes therefore needs every file action those rows allow. Code in a virtual
 environment runs with its libraries, so they are locked by the rows of every code that
-runs there: code node slots and python tools.
+runs there: code node slots and python tools. A venv still to be built installs whatever
+versions of a custom library it allows, so those versions are locked by the same rows.
 """
 
 from collections.abc import Callable, Hashable, Iterable
@@ -46,6 +48,10 @@ _INLINE_TOOL_CONNECTIONS: dict[type[Model], type[Model]] = {
 _VENV_LIBRARIES_LOCKED = (
     "Code that runs in this virtual environment has file access you don't have. "
     "You can rename it, but not change its libraries."
+)
+_CUSTOM_LIBRARY_VERSIONS_LOCKED = (
+    "Code that runs in a virtual environment still to install this library has file "
+    "access you don't have. You can't add or delete its versions."
 )
 
 
@@ -256,6 +262,41 @@ class PythonToolCodeLock:
         refusal = self._ceiling.refusal(before=(), after=rows)
         if refusal is not None:
             raise _RunsWithFileAccessDeniedError(refusal=refusal, message=_VENV_LIBRARIES_LOCKED)
+
+    def _assert_may_change_custom_library_versions(
+        self,
+        venv_ids: Iterable[int],
+        org_id: int,
+        *,
+        read_venvs_taking_any_version: Callable[[Iterable[int]], Iterable[int]],
+    ) -> None:
+        """Refuse a new or deleted version of a custom library code with rows may still install.
+
+        A venv's build installs whichever stored version its entry allows, and stamps that
+        version onto the entry: once built, the venv keeps it (the sandbox refuses to delete
+        a stamped version). An entry with no version yet, of a venv still to be built,
+        takes whatever versions exist when the build runs, so the upload or delete decides
+        what code waiting in that venv executes. `read_venvs_taking_any_version` answers,
+        out of the venvs code with rows runs in, which ones hold such an entry for the
+        library; it is called only when there is one.
+
+        Raises:
+            MachineFileAccessDeniedError: Such a venv exists and the saver lacks an action
+                of a row of code running in it.
+        """
+        rows_by_venv = self.rows_reached_by_venv(venv_ids, org_id)
+        if not rows_by_venv:
+            return
+        rows = [
+            row
+            for venv_id in read_venvs_taking_any_version(rows_by_venv)
+            for row in rows_by_venv[venv_id]
+        ]
+        refusal = self._ceiling.refusal(before=(), after=list(dict.fromkeys(rows)))
+        if refusal is not None:
+            raise _RunsWithFileAccessDeniedError(
+                refusal=refusal, message=_CUSTOM_LIBRARY_VERSIONS_LOCKED
+            )
 
 
 def _save_changes_what_tool_runs(tool: PythonCodeTool, validated_data: dict) -> bool:

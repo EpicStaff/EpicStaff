@@ -2,19 +2,21 @@
 
 Code in a venv runs with its libraries, so changing them changes what code run with
 file access executes: the caller must hold every file action of the rows that code runs
-with. `libs_lock` tells them why they may not; a rename needs nothing. The sandbox is the
-external boundary and the only thing replaced.
+with. `libs_lock` tells them why they may not; a rename needs nothing. A venv still to be
+built takes whatever versions of a custom library exist, so adding or deleting one is locked
+the same way. The sandbox is the external boundary and the only thing replaced.
 """
 
 from unittest.mock import patch
 
 import pytest
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework import status
 
-from proxies.sandbox.models import SandboxVenvBinding
+from proxies.sandbox.models import SandboxCustomLibraryBinding, SandboxVenvBinding
 from rbac.models.enums import Permission, ResourceType
 from tables.models import Graph, PythonCode
 from tables.models.graph_models import (
@@ -346,3 +348,77 @@ def test_changing_the_libraries_needs_every_file_action_of_the_code(
     assert refused.data["message"] == LOCKED
     assert allowed.status_code == status.HTTP_200_OK, allowed.content
     assert sandbox_client.update.call_count == 1
+
+
+# ---- the versions of a custom library ----
+
+LIBRARY_LOCKED = (
+    "Code that runs in a virtual environment still to install this library has file "
+    "access you don't have. You can't add or delete its versions."
+)
+# A venv not built yet names the library by a range; its build stamps the version it took.
+TAKES_ANY_VERSION = {"name": "Acme_Parser", "specification": ">=1.0", "is_custom": True}
+
+
+@pytest.fixture
+def library_client():
+    with patch("proxies.sandbox.services.CustomLibraryService.client_class") as client_class:
+        client = client_class.return_value.__enter__.return_value
+        client.retrieve.return_value = {"id": 9001, "name": "acme-parser"}
+        client.upload_wheel.return_value = {"id": 5, "version": "1.3.0"}
+        yield client
+
+
+def _library_user(custom_role_user, acme, email, files):
+    return custom_role_user(
+        acme,
+        email,
+        {ResourceType.CUSTOM_LIBRARIES: ALL_PERMISSIONS, ResourceType.FILES: files},
+    )
+
+
+def _change_a_version(client, library, method):
+    url = f"/api/custom-libraries/{library.pk}/wheels/"
+    if method == "upload":
+        wheel = SimpleUploadedFile("acme_parser-1.3.0-py3-none-any.whl", b"PK\x03\x04zip")
+        return client.post(url, {"file": wheel}, format="multipart")
+    return client.delete(f"{url}5/")
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("method", ["upload", "delete"])
+@pytest.mark.parametrize(
+    ("entry", "locked"),
+    [
+        (TAKES_ANY_VERSION, True),
+        ({**TAKES_ANY_VERSION, "version": "1.2.0"}, False),
+        ({**TAKES_ANY_VERSION, "name": "other-parser"}, False),
+        ({**TAKES_ANY_VERSION, "is_custom": False}, False),
+    ],
+    ids=["unbuilt venv takes any version", "built venv", "another library", "index package"],
+)
+def test_a_new_or_deleted_version_needs_every_file_action_of_code_in_a_venv_still_to_take_one(
+    method, entry, locked, client_as, custom_role_user, acme, locked_and_free,
+    sandbox_client, library_client,
+):
+    venv, _ = locked_and_free
+    sandbox_client.list.side_effect = lambda **kwargs: {
+        **_upstream(venv),
+        "result": [_upstream_venv(venv, [entry])],
+    }
+    library = SandboxCustomLibraryBinding.objects.create(org_id=acme.id, resource_id="9001")
+    no_delete = _library_user(
+        custom_role_user, acme, "library-no-delete@example.com",
+        Permission.READ | Permission.CREATE | Permission.UPDATE,
+    )
+    full_files = _library_user(custom_role_user, acme, "library-full@example.com", ALL_PERMISSIONS)
+    succeeded = status.HTTP_201_CREATED if method == "upload" else status.HTTP_204_NO_CONTENT
+
+    response = _change_a_version(_client(client_as, no_delete, acme), library, method)
+
+    if locked:
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+        assert response.data["message"] == LIBRARY_LOCKED
+        assert not library_client.upload_wheel.called and not library_client.remove_wheel.called
+        response = _change_a_version(_client(client_as, full_files, acme), library, method)
+    assert response.status_code == succeeded, response.content

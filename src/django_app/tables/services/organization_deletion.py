@@ -60,6 +60,9 @@ TABLES_RESOURCE_NAMES: dict[str, str] = {
     "tables.RealtimeChannel": "realtime_channels",
     "tables.KeyValueTable": "key_value_tables",
     "tables.AuditFilterPreset": "audit_filter_presets",
+    # A venv or custom library lives in the sandbox; its binding is what the organization holds.
+    "proxies.SandboxVenvBinding": "venvs",
+    "proxies.SandboxCustomLibraryBinding": "custom_libraries",
     # org cascade -- swept (deprecated, SET_NULL-only reachable, removed by
     # TablesOrganizationDeletion.sweep, not the Collector)
     "tables.Task": "tasks",
@@ -122,6 +125,10 @@ TABLES_EXCLUDED_RESOURCE_LABELS: frozenset[str] = frozenset(
         "tables.AgentSessionMessage",
         "tables.TaskSessionMessage",
         "tables.UserSessionMessage",
+        "tables.SessionCallback",
+        # A run's short-lived file storage credentials (of a session, a code run or a
+        # voice chat), implied by "sessions":
+        "storage_credentials.TemporaryStorageAccount",
         # FlowAssistant is a 1:1 extension of Graph, implied by "flow":
         "tables.FlowAssistant",
         # The organization's default-model settings row, not a resource of its
@@ -214,6 +221,10 @@ TABLES_EXCLUDED_RESOURCE_LABELS: frozenset[str] = frozenset(
         # shortcuts on the user row -- part of the deleted user, not a resource
         # to report:
         "tables.UserTourProgress",
+        # A person's own saved flow-list or tool-list filter, never shared (unlike an
+        # audit filter preset) -- a UI preference, not a resource to report:
+        "tables.FlowFilterPreset",
+        "tables.ToolFilterPreset",
     }
 )
 

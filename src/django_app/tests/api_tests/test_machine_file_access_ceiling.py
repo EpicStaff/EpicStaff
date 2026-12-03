@@ -249,6 +249,31 @@ def test_a_folder_refusal_names_what_inside_the_saver_sees_and_counts_the_rest(
     assert body["hidden_denied_count"] == 1
 
 
+@pytest.mark.django_db
+def test_files_of_another_org_under_the_same_folder_path_are_never_counted_or_named(
+    django_user_model, acme, beta, flow
+):
+    # Files are out of reach by default and the folder's rule gives what lies inside it, so
+    # a file of the other organization, were it counted, would lack every action.
+    role = _role(acme, "Payroll keeper", 0)
+    folder, hidden, viewable = store(acme, "payroll/", "payroll/a.csv", "payroll/b.csv")
+    give_rule(role, folder, READ | CREATE | UPDATE | DELETE)
+    give_rule(role, hidden, 0)
+    give_rule(role, viewable, READ)
+    store(beta, "payroll/", "payroll/a.csv", "payroll/c.csv")
+    keeper = client_of(_member(django_user_model, acme, role, "payroll-keeper@example.com"), acme)
+
+    response = _create_python_node(keeper, flow, _row(folder, can_edit=ALLOW))
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    body = response.json()
+    assert body["denied_entities"] == [
+        {"entity_type": "file", "id": viewable.pk, "name": "b.csv", "action": "update"},
+        {"entity_type": "file", "id": folder.pk, "name": "payroll", "action": "update"},
+    ]
+    assert body["hidden_denied_count"] == 1
+
+
 @pytest.fixture
 def hr_folder(acme, viewer_role):
     """The folder "hr/" the viewer may view, holding a file their own rule hides."""

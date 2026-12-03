@@ -53,6 +53,7 @@ from tables.models.llm_models import (
     RealtimeModel,
     RealtimeTranscriptionConfig,
     RealtimeTranscriptionModel,
+    SystemOneConfig,
 )
 from tables.models.realtime_models import (
     ElevenLabsRealtimeConfig,
@@ -115,6 +116,9 @@ ROOTS = {
     "ai_models.LLMConfig": lambda organization: llm_config(organization, _unique("Weather summaries")),
     "ai_models.EmbeddingConfig": lambda organization: EmbeddingConfig.objects.create(
         org=organization, custom_name=_unique("Weather embeddings")
+    ),
+    "tables.SystemOneConfig": lambda organization: SystemOneConfig.objects.create(
+        org=organization, custom_name=_unique("Weather System One"), provider=SystemOneConfig.Provider.TYPESAFE
     ),
     "tables.RealtimeConfig": _realtime_config,
     "tables.RealtimeTranscriptionConfig": _transcription_config,

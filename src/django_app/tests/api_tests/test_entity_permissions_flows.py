@@ -9,6 +9,8 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
+from rest_framework.test import APIClient
+from rest_framework_simplejwt.tokens import RefreshToken
 
 from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
@@ -20,7 +22,7 @@ from tables.import_export.services.partial_export_service import (
 )
 from tables.models import Graph, PythonCode
 from tables.models.graph_models import PythonNode
-from tests.entity_permission_fixtures import client_of, give_rule, make_role
+from tests.entity_permission_fixtures import client_of, give_rule, make_role, without_digits
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -218,3 +220,35 @@ def test_partial_import_with_edit_on_the_flow_passes(support_client, flows, one_
     assert [node["node_name"] for node in response.json()["content"]["python_node_list"]] == [
         "work"
     ]
+
+
+# ---- the chat service's check of a desk's flow ----
+
+
+@pytest.mark.django_db
+def test_the_chat_check_of_a_hidden_flow_answers_like_a_missing_or_foreign_one(
+    django_user_model, acme, beta, flows
+):
+    # The chat service checks the flow a desk binds (`?graph_id=`) by reading it from here as
+    # the operator: their own token, in the organization the desk belongs to.
+    role = make_role(acme, "Support", **{FLOWS: int(READ)})
+    give_rule(role, flows.payroll, 0)
+    operator = django_user_model.objects.create_user(
+        email="operator@example.com", password="StrongPass123!"
+    )
+    OrganizationUser.objects.create(user=operator, org=acme, role=role)
+    chat_service = APIClient()
+    chat_service.credentials(
+        HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(operator).access_token}",
+        HTTP_X_ORGANIZATION_ID=str(acme.id),
+    )
+    foreign = Graph.objects.create(name="Beta flow", org=beta)
+
+    def read(flow_id):
+        return chat_service.get(f"{GRAPHS_URL}{flow_id}/")
+
+    assert read(flows.order_status.id).status_code == 200
+    hidden = read(flows.payroll.id)
+    assert hidden.status_code == 404
+    assert without_digits(hidden) == without_digits(read(MISSING_ID))
+    assert without_digits(hidden) == without_digits(read(foreign.id))

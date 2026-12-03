@@ -58,6 +58,8 @@ NOT_OWNABLE_MODELS = {
     "tables.PythonCodeToolConfig": "a configuration of one Python tool, deleted with the tool: not a root",
     "tables.RealtimeSessionItem": "conversation data the realtime service writes",
     "tables.TransferJob": "a user's own export or import job; refused to plugin credentials",
+    "tables.FlowFilterPreset": "a person's own saved flow-list filter, private to its author and deleted with them",
+    "tables.ToolFilterPreset": "a person's own saved tool-list filter, private to its author and deleted with them",
 }
 # Each `bulk_create` (or the `_insert` it is built on) of an ownable root outside tests, by file
 # and function, and how its rows get owned (or why they never need to be).

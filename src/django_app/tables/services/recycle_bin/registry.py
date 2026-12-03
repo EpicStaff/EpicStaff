@@ -132,7 +132,7 @@ def bin_resources() -> dict[RecycleBinSource, BinResource]:
     from tables.models.mcp_models import McpTool
     from tables.models.python_models import PythonCodeTool
     from tables.services.machine_file_access.default_surfaces import (
-        _assert_restore_may_reach_realtime,
+        _assert_restore_may_give_back_file_access,
     )
     from tables.services.recycle_bin.purge_hooks import delete_flow_sessions
     from tables.services.recycle_bin.restore_hooks import (
@@ -160,7 +160,7 @@ def bin_resources() -> dict[RecycleBinSource, BinResource]:
             "name",
             "org",
             ResourceType.AGENTS,
-            _assert_may_restore_file_access=_assert_restore_may_reach_realtime,
+            _assert_may_restore_file_access=_assert_restore_may_give_back_file_access,
         ),
         RecycleBinSource.SURFACE: BinResource(
             Surface,
@@ -168,7 +168,7 @@ def bin_resources() -> dict[RecycleBinSource, BinResource]:
             "org",
             ResourceType.SURFACES,
             owner_field="owner_agent",
-            _assert_may_restore_file_access=_assert_restore_may_reach_realtime,
+            _assert_may_restore_file_access=_assert_restore_may_give_back_file_access,
         ),
         RecycleBinSource.KEY_VALUE_TABLE: BinResource(
             KeyValueTable, "name", "org", ResourceType.KEY_VALUE_TABLES, case_insensitive_names=True

@@ -276,6 +276,7 @@ RUN_REFERENCE_EXEMPTIONS: Mapping[tuple[str, str], str] = MappingProxyType(
 )
 
 # Child rows of a model the walk reaches that it does not follow: (child model, fk).
+_ROLE_RULE_ON_ITEM = "A role's own rule on the item: who may use it, never what a run reads."
 RUN_TRAVERSAL_STOPS: Mapping[tuple[str, str], str] = MappingProxyType(
     {
         ("tables.CrewNode", "graph"): "Crew nodes are never part of a run.",
@@ -302,6 +303,13 @@ RUN_TRAVERSAL_STOPS: Mapping[tuple[str, str], str] = MappingProxyType(
         ("tables.PythonCodeToolFavorite", "tool"): "A person's favourites.",
         ("tables.McpToolFavorite", "tool"): "A person's favourites.",
         ("ai_models.LLMModelFavorite", "llm_model"): "A person's favourites.",
+        ("rbac.RoleFlowEntityPermission", "graph"): _ROLE_RULE_ON_ITEM,
+        ("rbac.RoleAgentEntityPermission", "agent_definition"): _ROLE_RULE_ON_ITEM,
+        ("rbac.RolePythonToolEntityPermission", "python_code_tool"): _ROLE_RULE_ON_ITEM,
+        ("rbac.RoleMcpToolEntityPermission", "mcp_tool"): _ROLE_RULE_ON_ITEM,
+        ("rbac.RoleKnowledgeSourceEntityPermission", "source_collection"): _ROLE_RULE_ON_ITEM,
+        ("rbac.RoleSecretEntityPermission", "secret"): _ROLE_RULE_ON_ITEM,
+        ("rbac.RoleFileEntityPermission", "storage_file"): _ROLE_RULE_ON_ITEM,
     }
 )
 

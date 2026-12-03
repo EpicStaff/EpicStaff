@@ -1,9 +1,10 @@
 from collections.abc import Sequence
 
 from django.conf import settings
-from django.db.models import Exists, OuterRef, Value
+from django.db.models import Exists, OuterRef, QuerySet, Value
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
+from packaging.utils import canonicalize_name
 from rbac.access.action_map import DEFAULT_ACTION_MAP
 from rbac.access.gates import DenyPluginCredential, HasOrgPermission
 from rbac.authorship.policy import resolve_author
@@ -304,6 +305,8 @@ class SandboxWheelViewSet(OrgScopedServiceViewSetMixin, GenericViewSet):
     library that the caller already had to own.
 
     An upload or a delete is recorded as an update of the library (`_record_library_change`).
+    Either one decides what a venv still to be built installs, so both are locked by the
+    file access of the code running in such a venv (`_assert_may_change_versions`).
     """
 
     service_class = CustomLibraryService
@@ -325,12 +328,15 @@ class SandboxWheelViewSet(OrgScopedServiceViewSetMixin, GenericViewSet):
         Raises:
             Http404: No library with this id in the active org.
             ValidationError: The request carries no file.
+            MachineFileAccessDeniedError: Code that a venv still to install the library
+                runs has file access the caller lacks (403).
         """
         binding = self._get_library_or_404(library_pk)
         file = request.FILES.get("file")
         if file is None:
             raise ValidationError({"file": "No file was uploaded."})
         service = self.service_class()
+        _assert_may_change_versions(request, binding, service)
         wheel = service.upload_wheel(binding, file)
         _record_library_change(service, binding)
         return Response(wheel, status=status.HTTP_201_CREATED)
@@ -338,6 +344,7 @@ class SandboxWheelViewSet(OrgScopedServiceViewSetMixin, GenericViewSet):
     def destroy(self, request: Request, library_pk: str, pk: str) -> Response:
         binding = self._get_library_or_404(library_pk)
         service = self.service_class()
+        _assert_may_change_versions(request, binding, service)
         service.remove_wheel(binding, pk)
         _record_library_change(service, binding)
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -354,6 +361,40 @@ class SandboxWheelViewSet(OrgScopedServiceViewSetMixin, GenericViewSet):
 
     def _get_library_or_404(self, library_pk: str) -> SandboxCustomLibraryBinding:
         return self.get_in_active_org_or_404(SandboxCustomLibraryBinding, library_pk)
+
+
+def _assert_may_change_versions(
+    request: Request, library: SandboxCustomLibraryBinding, service: CustomLibraryService
+) -> None:
+    venvs = SandboxVenvBinding.objects.filter(org_id=library.org_id)
+    PythonToolCodeLock(_ceiling_for_request(request))._assert_may_change_custom_library_versions(
+        venvs.values_list("pk", flat=True),
+        library.org_id,
+        read_venvs_taking_any_version=lambda venv_ids: _venvs_taking_any_version(
+            service.name(library), venvs.filter(pk__in=venv_ids)
+        ),
+    )
+
+
+def _venvs_taking_any_version(
+    library_name: str | None, venvs: QuerySet[SandboxVenvBinding]
+) -> set[int]:
+    """The binding ids of `venvs` whose entry of the custom library carries no version yet.
+
+    The sandbox matches a venv's custom entry to a stored library by canonical name. A
+    library whose name the sandbox could not tell counts as taken by every such venv
+    that has an unversioned custom entry, rather than by none.
+    """
+    library = canonicalize_name(library_name) if library_name else None
+    _page, pairs = VenvService().list_page(venvs)
+    return {
+        binding.pk
+        for venv, binding in pairs
+        for entry in venv.get("libs") or []
+        if entry.get("is_custom")
+        and entry.get("version") is None
+        and library in (None, canonicalize_name(entry.get("name") or ""))
+    }
 
 
 def _record_binding_action(

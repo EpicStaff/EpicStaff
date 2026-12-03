@@ -95,7 +95,7 @@ def _assert_old_owner_may_lose(
         raise refusal
 
 
-def _assert_restore_may_reach_realtime(user, org_id: int, root: Model) -> None:
+def _assert_restore_may_give_back_file_access(user, org_id: int, root: Model) -> None:
     """Check a recycle-bin restore of a surface or an agent against what it gives machines back.
 
     The restore brings back every surface, agent and default-surface row binned in the
