@@ -2,9 +2,7 @@ from dataclasses import dataclass
 
 from src.shared.models.storage_scope import StorageAction
 from tables.models.graph_models import (
-    AudioTranscriptionNode,
     ClassificationDecisionTableNode,
-    FileExtractorNode,
     PythonNode,
     WebhookTriggerNode,
 )
@@ -38,14 +36,9 @@ class GrantSlot:
         return tuple(f"{self.prefix}storage_grant_{name}" for _, name in GRANT_ACTION_NAMES)
 
 
-# What a nested PythonCode changes about the run: its source, its entrypoint, the arguments
-# it is called with and the environment it runs in (which is where its libraries come from).
-PYTHON_CODE_STEERING_FIELDS: tuple[str, ...] = ("code", "entrypoint", "global_kwargs", "venv")
-
 # Every model carrying grants. Adding a code-running node type: give it
 # `StorageGrantFields` (or per-slot columns), add its slots here, and nothing else
-# changes: the write check, the import and copy caps, the flow-wide requirements and
-# the bulk save all read this table.
+# changes: the import cap and the flow-wide requirements read this table.
 STORAGE_GRANT_SLOTS: dict[type, tuple[GrantSlot, ...]] = {
     PythonNode: (GrantSlot(steering_fields=("input_map",), code_fields=("python_code",)),),
     WebhookTriggerNode: (GrantSlot(code_fields=("python_code",)),),
@@ -62,7 +55,3 @@ STORAGE_GRANT_SLOTS: dict[type, tuple[GrantSlot, ...]] = {
         ),
     ),
 }
-
-# Nodes that carry no grant but always read the flow's attached files: creating or
-# changing one needs the Files permission behind Read, and deleting one needs nothing.
-FILE_NODE_MODELS: tuple[type, ...] = (FileExtractorNode, AudioTranscriptionNode)

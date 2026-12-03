@@ -4,7 +4,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 from agents.models.surface_models import StorageAccess
-from rbac.access.entity_permissions.kinds import _FILE_ACCESS_FLAGS
+from rbac.access.entity_permissions.kinds import FILE_ACCESS_FLAGS
 from src.shared.models.storage_scope import StorageAccessEntry
 
 # One row of a file access list: (path, item_type, can_list, can_view, can_edit,
@@ -63,7 +63,7 @@ class MachineFileAccessCompiler:
         for rows in row_sets:
             for path, item_type, *flag_values in rows:
                 strongest = flag_values_by_path.setdefault(
-                    _entry_path(path, item_type), [StorageAccess.UNSET] * len(_FILE_ACCESS_FLAGS)
+                    _entry_path(path, item_type), [StorageAccess.UNSET] * len(FILE_ACCESS_FLAGS)
                 )
                 for index, value in enumerate(flag_values):
                     if _PRECEDENCE[value] > _PRECEDENCE[strongest[index]]:
@@ -88,7 +88,7 @@ def _entry(path: str, flag_values: Sequence[str]) -> StorageAccessEntry:
     def actions_set_to(value: str) -> frozenset:
         return frozenset(
             flag.storage_action
-            for flag, flag_value in zip(_FILE_ACCESS_FLAGS, flag_values, strict=True)
+            for flag, flag_value in zip(FILE_ACCESS_FLAGS, flag_values, strict=True)
             if flag_value == value
         )
 

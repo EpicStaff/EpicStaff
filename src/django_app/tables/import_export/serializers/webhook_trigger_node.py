@@ -25,5 +25,6 @@ class WebhookTriggerNodeImportSerializer(ExcludeSoftDeleteFieldsMixin, serialize
 
     class Meta:
         model = WebhookTriggerNode
-        exclude = ["created_at", "updated_at", "created_by"]
+        # File access lists are never exported or imported: an imported node reaches no files.
+        exclude = ["created_at", "updated_at", "created_by", "storage_access_list"]
         extra_kwargs = {"test_payload": {"validators": [validate_trigger_payload]}}

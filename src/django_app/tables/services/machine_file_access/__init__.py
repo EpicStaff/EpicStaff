@@ -6,5 +6,9 @@ else:
 
 - `compiler`: lists into the entries a credential grants (`MachineFileAccessCompiler`).
 - `size`: the check that a list still fits in one credential.
+- `ceiling`: the delegation ceiling, a machine gets only the file actions its configurer
+  holds (`MachineFileAccessCeiling`).
+- `lists`: every write of a list, checked against the ceiling: node saves, surface
+  saves and copies.
 - `errors`: the errors of this package.
 """

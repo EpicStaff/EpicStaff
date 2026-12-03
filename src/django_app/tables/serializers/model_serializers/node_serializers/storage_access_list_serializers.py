@@ -1,0 +1,100 @@
+"""A node's file access lists on the wire: `[{storage_file, can_list, can_view, can_edit, can_delete}]`."""
+
+from agents.models.surface_models import StorageAccess
+from agents.serializers.surface_serializers import (
+    SurfaceStorageItemListSerializer,
+    SurfaceStorageItemWriteSerializer,
+)
+from django.db import transaction
+from rest_framework import serializers
+from tables.serializers.utils.reference_names import ReferenceNamesSerializerMixin
+from tables.services.machine_file_access.lists import (
+    _ceiling_for_request,
+    _prepare_node_lists,
+    _take_node_lists,
+    _write_node_lists,
+)
+
+
+class _StorageAccessRowsSerializer(SurfaceStorageItemListSerializer):
+    """The rows of one of a node's lists; a node without the list has none."""
+
+    def get_attribute(self, instance):
+        access_list = getattr(instance, self.source_attrs[0])
+        return [] if access_list is None else access_list.storage_items.all()
+
+
+class _StorageAccessItemSerializer(
+    ReferenceNamesSerializerMixin, SurfaceStorageItemWriteSerializer
+):
+    """One row: a file or folder and what the machine may do with it.
+
+    A file the caller cannot view keeps its integer id and shows its name in
+    `reference_names`; starting to reference a file needs View on it.
+    """
+
+    reference_name_fields = {"storage_file": "file"}
+
+    class Meta:
+        list_serializer_class = _StorageAccessRowsSerializer
+
+
+class _ViewOnlyStorageAccessItemSerializer(_StorageAccessItemSerializer):
+    """A row of a File Extractor or Audio node, which may only read: every other flag stays unset."""
+
+    class Meta:
+        list_serializer_class = _StorageAccessRowsSerializer
+
+    def validate(self, attrs):
+        set_flags = sorted(
+            name
+            for name in ("can_list", "can_edit", "can_delete")
+            if attrs.get(name, StorageAccess.UNSET) != StorageAccess.UNSET
+        )
+        if set_flags:
+            raise serializers.ValidationError(
+                dict.fromkeys(set_flags, "This node can only view files.")
+            )
+        return attrs
+
+
+def _storage_access_rows_field(list_field: str, *, view_only: bool = False):
+    """The serializer field of one of a node's lists, named like the node's list field."""
+    item_serializer = (
+        _ViewOnlyStorageAccessItemSerializer if view_only else _StorageAccessItemSerializer
+    )
+    return item_serializer(many=True, required=False, source=f"{list_field}.storage_items")
+
+
+class _StorageAccessListsSerializerMixin:
+    """Saves a node's file access lists with the node, under the delegation ceiling.
+
+    Every write path of a node saves through its serializer (its viewset, the flow bulk
+    save, the classification table service), so the check cannot be skipped. A list left
+    out of the data is unchanged. A serializer that writes the node itself calls
+    `_take_storage_access_lists` before and `_write_storage_access_lists` after.
+    """
+
+    def create(self, validated_data):
+        with transaction.atomic():
+            incoming = self._take_storage_access_lists(None, validated_data)
+            node = super().create(validated_data)
+            self._write_storage_access_lists(node, incoming)
+        return node
+
+    def update(self, instance, validated_data):
+        with transaction.atomic():
+            incoming = self._take_storage_access_lists(instance, validated_data)
+            node = super().update(instance, validated_data)
+            self._write_storage_access_lists(node, incoming)
+        return node
+
+    def _take_storage_access_lists(self, instance, validated_data: dict) -> dict:
+        ceiling = _ceiling_for_request(self.context.get("request"))
+        incoming = _take_node_lists(ceiling, self.Meta.model, instance, validated_data)
+        _prepare_node_lists(instance, validated_data, incoming)
+        return incoming
+
+    @staticmethod
+    def _write_storage_access_lists(node, incoming: dict) -> None:
+        _write_node_lists(node, incoming)

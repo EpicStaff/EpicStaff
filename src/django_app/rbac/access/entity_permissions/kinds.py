@@ -418,7 +418,7 @@ class _FileAccessFlag:
 
 # The one mapping between a machine's file access flags, storage actions and the file
 # actions of a role, in the order of the flags on a row. List and View both need View.
-_FILE_ACCESS_FLAGS: tuple[_FileAccessFlag, ...] = (
+FILE_ACCESS_FLAGS: tuple[_FileAccessFlag, ...] = (
     _FileAccessFlag("can_list", StorageAction.LIST, Permission.READ),
     _FileAccessFlag("can_view", StorageAction.READ, Permission.READ),
     _FileAccessFlag(

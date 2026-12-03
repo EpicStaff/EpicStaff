@@ -17,8 +17,6 @@ from tables.services.classification_decision_table_node_children import (
 )
 from tables.services.secrets.request_actor import actor_from_request
 from tables.services.secrets.secret_use_checks import check_cdt_node_write
-from tables.services.storage_grants.actor import GrantActor
-from tables.services.storage_grants.write_checks import check_storage_grant_write
 
 # The node's children, written next to its own fields and synced outside its serializer.
 _CHILD_KEYS = ("condition_groups", "sections", "prompt_configs")
@@ -81,14 +79,9 @@ class ClassificationDecisionTableNodeService:
             request=request,
         )
 
-        # After every validation, so a malformed payload reports its own errors first.
+        # After every validation, so a malformed payload reports its own errors first. The
+        # node's file access lists are checked as the serializer saves them.
         check_cdt_node_write(actor_from_request(request), instance, serializer.validated_data)
-        check_storage_grant_write(
-            GrantActor.for_request(request) if request is not None else None,
-            ClassificationDecisionTableNode,
-            instance,
-            serializer.validated_data,
-        )
 
         node = serializer.save()
 

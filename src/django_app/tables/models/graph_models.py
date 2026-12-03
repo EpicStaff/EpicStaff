@@ -24,6 +24,7 @@ from tables.models.base_models import (
     SoftDeleteMixin,
     TestPayloadMixin,
     TimestampMixin,
+    _storage_access_rows_for_hash,
     node_uuid_unique_constraint,
     soft_delete_consistency_constraint,
 )
@@ -260,6 +261,7 @@ class PythonNode(
         nested_python_code_hash = self.python_code.content_hash
 
         data["python_code"] = nested_python_code_hash
+        data.update(_storage_access_rows_for_hash(self))
 
         data_string = json.dumps(data, sort_keys=True, default=str).encode("utf-8")
         return hashlib.sha256(data_string).hexdigest()
@@ -741,6 +743,7 @@ class WebhookTriggerNode(
         nested_python_code_hash = self.python_code.content_hash
 
         data["python_code"] = nested_python_code_hash
+        data.update(_storage_access_rows_for_hash(self))
 
         data_string = json.dumps(data, sort_keys=True, default=str).encode("utf-8")
         return hashlib.sha256(data_string).hexdigest()

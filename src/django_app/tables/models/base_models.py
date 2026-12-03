@@ -517,6 +517,29 @@ class TestPayloadMixin(models.Model):
         abstract = True
 
 
+def _storage_access_rows_for_hash(instance: models.Model) -> dict[str, list]:
+    """The rows of each file access list `instance` owns, by field, as its content hash reads them.
+
+    A list is hashed by its rows (path and flags), not by its id: replacing a list with
+    an equal one keeps the hash, editing a row changes it. Read through `.all()`, so a
+    prefetch of `<field>__storage_items__storage_file` answers it.
+    """
+    rows_by_field = {}
+    for field in instance._meta.fields:
+        if (
+            field.related_model is None
+            or field.related_model._meta.label != "tables.NodeStorageAccessList"
+        ):
+            continue
+        access_list = getattr(instance, field.name)
+        items = [] if access_list is None else access_list.storage_items.all()
+        rows_by_field[field.name] = sorted(
+            [item.storage_file.path, item.can_list, item.can_view, item.can_edit, item.can_delete]
+            for item in items
+        )
+    return rows_by_field
+
+
 class ContentHashMixin(models.Model):
     class Meta:
         abstract = True
@@ -557,6 +580,7 @@ class ContentHashMixin(models.Model):
             for f in self._meta.fields
             if f.name not in excluded_fields
         }
+        data.update(_storage_access_rows_for_hash(self))
 
         data_string = json.dumps(data, sort_keys=True, default=str).encode("utf-8")
         return hashlib.sha256(data_string).hexdigest()

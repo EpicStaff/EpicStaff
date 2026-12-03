@@ -399,7 +399,6 @@ from tables.views.role_access_mixin import RoleAccessActionMixin
 from tables.views.secret_use import (
     SecretUseCheckedViewSetMixin,
 )
-from tables.views.storage_grants import StorageGrantCheckedViewSetMixin
 from user_audit.context import mark_request_handled
 from user_audit.read_only import not_a_user_change, reads_only
 from user_audit.recorder import record_copy, record_user_action
@@ -408,6 +407,10 @@ from utils.logger import logger
 from utils.pagination import DefaultLimitOffsetPagination
 
 redis_service = RedisService()
+
+
+# The rows of a node's file access list, as its serializer and its content hash read them.
+_STORAGE_ACCESS_ROWS = "storage_access_list__storage_items__storage_file"
 
 
 @extend_schema_view(bulk_delete=extend_schema(**SYSTEM_ONE_CONFIG_BULK_DELETE_POST))
@@ -733,21 +736,26 @@ class GraphViewSet(
                 Prefetch(
                     "python_node_list",
                     queryset=PythonNode.objects.select_related("python_code").prefetch_related(
-                        linked_secrets_prefetch("python_code")
+                        linked_secrets_prefetch("python_code"), _STORAGE_ACCESS_ROWS
                     ),
                 ),
-                Prefetch("file_extractor_node_list", queryset=FileExtractorNode.objects.all()),
+                Prefetch(
+                    "file_extractor_node_list",
+                    queryset=FileExtractorNode.objects.prefetch_related(_STORAGE_ACCESS_ROWS),
+                ),
                 Prefetch("key_value_node_list", queryset=KeyValueNode.objects.all()),
                 Prefetch(
                     "audio_transcription_node_list",
-                    queryset=AudioTranscriptionNode.objects.all(),
+                    queryset=AudioTranscriptionNode.objects.prefetch_related(_STORAGE_ACCESS_ROWS),
                 ),
                 Prefetch("edge_list", queryset=Edge.objects.all()),
                 Prefetch(
                     "webhook_trigger_node_list",
                     queryset=WebhookTriggerNode.objects.select_related(
                         "python_code"
-                    ).prefetch_related(linked_secrets_prefetch("python_code")),
+                    ).prefetch_related(
+                        linked_secrets_prefetch("python_code"), _STORAGE_ACCESS_ROWS
+                    ),
                 ),
                 Prefetch("decision_table_node_list", queryset=DecisionTableNode.objects.all()),
                 Prefetch(
@@ -757,6 +765,8 @@ class GraphViewSet(
                     ).prefetch_related(
                         linked_secrets_prefetch("pre_python_code"),
                         linked_secrets_prefetch("post_python_code"),
+                        f"pre_{_STORAGE_ACCESS_ROWS}",
+                        f"post_{_STORAGE_ACCESS_ROWS}",
                     ),
                 ),
                 Prefetch(
@@ -1358,7 +1368,6 @@ class GraphVersionViewSet(
 
 class PythonNodeViewSet(
     SecretUseCheckedViewSetMixin,
-    StorageGrantCheckedViewSetMixin,
     _FlowContentViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
@@ -1369,13 +1378,12 @@ class PythonNodeViewSet(
     rbac_resource_type = ResourceType.FLOWS
     rbac_action_map = FLOW_CONTENT_ACTION_MAP
     org_filter_path = "graph__org_id"
-    queryset = PythonNode.objects.prefetch_related(*authorship_prefetches())
+    queryset = PythonNode.objects.prefetch_related(*authorship_prefetches(), _STORAGE_ACCESS_ROWS)
     serializer_class = PythonNodeSerializer
     secret_use_check = check_python_node_write
 
 
 class FileExtractorNodeViewSet(
-    StorageGrantCheckedViewSetMixin,
     _FlowContentViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
@@ -1386,7 +1394,9 @@ class FileExtractorNodeViewSet(
     rbac_resource_type = ResourceType.FLOWS
     rbac_action_map = FLOW_CONTENT_ACTION_MAP
     org_filter_path = "graph__org_id"
-    queryset = FileExtractorNode.objects.prefetch_related(*authorship_prefetches())
+    queryset = FileExtractorNode.objects.prefetch_related(
+        *authorship_prefetches(), _STORAGE_ACCESS_ROWS
+    )
     serializer_class = FileExtractorNodeSerializer
 
 
@@ -1425,7 +1435,6 @@ class KnowledgeNodeViewSet(
 
 
 class AudioTranscriptionNodeViewSet(
-    StorageGrantCheckedViewSetMixin,
     _FlowContentViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
@@ -1436,7 +1445,9 @@ class AudioTranscriptionNodeViewSet(
     rbac_resource_type = ResourceType.FLOWS
     rbac_action_map = FLOW_CONTENT_ACTION_MAP
     org_filter_path = "graph__org_id"
-    queryset = AudioTranscriptionNode.objects.prefetch_related(*authorship_prefetches())
+    queryset = AudioTranscriptionNode.objects.prefetch_related(
+        *authorship_prefetches(), _STORAGE_ACCESS_ROWS
+    )
     serializer_class = AudioTranscriptionNodeSerializer
 
 
@@ -2345,6 +2356,8 @@ class ClassificationDecisionTableNodeModelViewSet(
         linked_secrets_prefetch("pre_python_code"),
         linked_secrets_prefetch("post_python_code"),
         *authorship_prefetches(),
+        f"pre_{_STORAGE_ACCESS_ROWS}",
+        f"post_{_STORAGE_ACCESS_ROWS}",
     )
     serializer_class = ClassificationDecisionTableNodeSerializer
     filter_backends = [_FlowContentFilterBackend]
@@ -2617,7 +2630,6 @@ class GraphOrganizationUserViewSet(
 )
 class WebhookTriggerNodeViewSet(
     SecretUseCheckedViewSetMixin,
-    StorageGrantCheckedViewSetMixin,
     TriggerNodeUsePermissionMixin,
     _FlowContentViewSetMixin,
     OrgScopedChildViewSetMixin,
@@ -2635,6 +2647,7 @@ class WebhookTriggerNodeViewSet(
         *authorship_prefetches(),
         # The read serializer nests the trigger with its author and last edit.
         *authorship_prefetches("webhook_trigger"),
+        _STORAGE_ACCESS_ROWS,
     )
     serializer_class = WebhookTriggerNodeSerializer
     secret_use_check = check_webhook_trigger_node_write

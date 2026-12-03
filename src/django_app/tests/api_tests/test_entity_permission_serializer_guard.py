@@ -56,6 +56,7 @@ CANNOT_BE_BUILT_BARE = {
     "PolymorphicProxySerializer": "drf-spectacular schema helper, needs components",
     "SecretUsageCountListSerializer": "list wrapper, needs a child",
     "SurfaceStorageItemListSerializer": "list wrapper of SurfaceStorageItemWriteSerializer",
+    "_StorageAccessRowsSerializer": "list wrapper of a node's file access rows",
 }
 
 

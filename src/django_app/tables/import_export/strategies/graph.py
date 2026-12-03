@@ -46,13 +46,12 @@ from tables.models import (
 )
 from tables.models.graph_models import ClassificationDecisionTablePrompt
 from tables.models.label_models import Label
+from tables.services.machine_file_access.lists import _file_ids_in_node_lists
 from tables.services.node_number_service import NodeNumberService, source_order_key
 from tables.services.secrets.pinned_principal_rules import pinned_principal_of_user
 from tables.services.secrets.secret_code_inspector import SecretCodeInspector
 from tables.services.storage_grants.actor import grant_actor_for
 from tables.services.storage_grants.capping import cap_grant_data
-from tables.services.storage_grants.slots import FILE_NODE_MODELS
-from tables.services.storage_grants.write_checks import assert_can_write_file_node
 from tables.services.trigger_nodes import TriggerNodeInspector, trigger_node_access
 
 # Every reverse relation on Graph that holds its content (nodes, notes, edges).
@@ -178,8 +177,8 @@ class GraphStrategy(EntityImportExportStrategy):
         """Return the items with own rules the flow's nodes reference, by kind code.
 
         What a copy of the flow references anew: its subflows, agents, tools, knowledge
-        sources, the files of its nodes' tool sets, and the secrets its code declares
-        and its Telegram triggers hold.
+        sources, the files of its nodes' tool sets and file access lists, and the secrets
+        its code declares and its Telegram triggers hold.
         """
         dependencies = self.extract_dependencies_from_instance(instance)
         references = {
@@ -191,14 +190,18 @@ class GraphStrategy(EntityImportExportStrategy):
                 telegram_bot_api_key_secret=None
             ).values_list("telegram_bot_api_key_secret_id", flat=True)
         )
-        references["file"] = set(
-            InlineSurfaceStorageItem.objects.filter(
-                inline_surface__task_node__graph=instance
-            ).values_list("storage_file_id", flat=True)
-        ) | set(
-            AgentInlineSurfaceStorageItem.objects.filter(
-                agent_inline_surface__agent_node__graph=instance
-            ).values_list("storage_file_id", flat=True)
+        references["file"] = (
+            set(
+                InlineSurfaceStorageItem.objects.filter(
+                    inline_surface__task_node__graph=instance
+                ).values_list("storage_file_id", flat=True)
+            )
+            | set(
+                AgentInlineSurfaceStorageItem.objects.filter(
+                    agent_inline_surface__agent_node__graph=instance
+                ).values_list("storage_file_id", flat=True)
+            )
+            | _file_ids_in_node_lists(instance)
         )
         return references
 
@@ -588,10 +591,8 @@ class GraphStrategy(EntityImportExportStrategy):
 
             strategy = entity_registry.get_strategy(entity_type)
             node_model = strategy.serializer_class.Meta.model
-            # A user is checked for creating a node that reads the flow's files; an import
-            # with no acting user is internal and has no one whose permissions could be short.
-            if user is not None and node_model in FILE_NODE_MODELS:
-                assert_can_write_file_node(grant_actor)
+            # File access lists are never imported (an import's nodes reach no files), so
+            # they need no check; the old flags are still capped until their columns go.
             node_data = cap_grant_data(node_data, grant_actor, model=node_model)
 
             # Node strategies resolve their parent graph via

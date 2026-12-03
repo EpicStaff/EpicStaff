@@ -44,6 +44,10 @@ from tables.serializers.base_serializer import (
     ContentHashWritableMixin,
 )
 from tables.serializers.knowledge_serializers import NestedSearchConfigSerializer
+from tables.serializers.model_serializers.node_serializers.storage_access_list_serializers import (
+    _storage_access_rows_field,
+    _StorageAccessListsSerializerMixin,
+)
 from tables.serializers.model_serializers.python_serializers import PythonCodeSerializer
 from tables.serializers.utils.mixins import (
     NestedPythonCodeMixin,
@@ -52,6 +56,10 @@ from tables.serializers.utils.mixins import (
 from tables.serializers.utils.reference_names import ReferenceNamesSerializerMixin
 from tables.serializers.utils.soft_delete_fields import ExcludeSoftDeleteFieldsMixin
 from tables.services.key_value_table_service import KeyValueTableService
+from tables.services.machine_file_access.lists import (
+    _assert_node_surfaces_may_be_set,
+    _ceiling_for_request,
+)
 from tables.services.rag_assignment_service import SearchConfigService
 from tables.validators.key_value_entries_validator import KeyValueEntriesValidator
 from utils.logger import logger
@@ -124,6 +132,7 @@ def validate_output_schema(value):
 
 
 class PythonNodeSerializer(
+    _StorageAccessListsSerializerMixin,
     ExcludeSoftDeleteFieldsMixin,
     AuthorStampingSerializerMixin,
     LastEditFieldsSerializerMixin,
@@ -133,13 +142,18 @@ class PythonNodeSerializer(
 ):
     python_code = PythonCodeSerializer()
     graph = OrgScopedPrimaryKeyRelatedField(queryset=Graph.objects.all())
+    storage_access_list = _storage_access_rows_field("storage_access_list")
 
     class Meta:
         model = PythonNode
         fields = "__all__"
+        # The code reaches files through `storage_access_list` alone; the old flags are
+        # shown until their columns go.
+        read_only_fields = ["storage_grant_read", "storage_grant_write", "storage_grant_delete"]
 
 
 class FileExtractorNodeSerializer(
+    _StorageAccessListsSerializerMixin,
     ExcludeSoftDeleteFieldsMixin,
     AuthorStampingSerializerMixin,
     LastEditFieldsSerializerMixin,
@@ -147,6 +161,7 @@ class FileExtractorNodeSerializer(
     serializers.ModelSerializer,
 ):
     graph = OrgScopedPrimaryKeyRelatedField(queryset=Graph.objects.all())
+    storage_access_list = _storage_access_rows_field("storage_access_list", view_only=True)
 
     class Meta:
         model = FileExtractorNode
@@ -295,6 +310,7 @@ class KnowledgeNodeWriteSerializer(KnowledgeNodeSerializer):
 
 
 class AudioTranscriptionNodeSerializer(
+    _StorageAccessListsSerializerMixin,
     ExcludeSoftDeleteFieldsMixin,
     AuthorStampingSerializerMixin,
     LastEditFieldsSerializerMixin,
@@ -302,6 +318,7 @@ class AudioTranscriptionNodeSerializer(
     serializers.ModelSerializer,
 ):
     graph = OrgScopedPrimaryKeyRelatedField(queryset=Graph.objects.all())
+    storage_access_list = _storage_access_rows_field("storage_access_list", view_only=True)
 
     class Meta:
         model = AudioTranscriptionNode
@@ -376,6 +393,18 @@ class SurfaceReadGateMixin:
                 }
             ) from None
 
+    def _assert_surface_file_access_may_be_set(self, instance, validated_data) -> None:
+        """Refuse a save that gives the node's agent file access the saver does not hold.
+
+        Runs before anything is written (`_assert_node_surfaces_may_be_set`).
+        """
+        _assert_node_surfaces_may_be_set(
+            _ceiling_for_request(self.context.get("request")),
+            self.Meta.model,
+            instance,
+            validated_data,
+        )
+
     def _redact_surfaces(self, data):
         """Blank the surface fields of a rendered node; call last in `to_representation`."""
         if not self._can_read_surfaces():
@@ -442,6 +471,7 @@ class TaskNodeSerializer(
         return attrs
 
     def create(self, validated_data):
+        self._assert_surface_file_access_may_be_set(None, validated_data)
         has_inline = "inline_surface" in validated_data
         surfaces_change = has_inline or "surface_list" in validated_data
         inline_data = validated_data.pop("inline_surface", None)
@@ -459,6 +489,7 @@ class TaskNodeSerializer(
         return node
 
     def update(self, instance, validated_data):
+        self._assert_surface_file_access_may_be_set(instance, validated_data)
         has_inline = "inline_surface" in validated_data
         surfaces_change = has_inline or "surface_list" in validated_data
         inline_data = validated_data.pop("inline_surface", None)
@@ -633,6 +664,7 @@ class AgentNodeSerializer(
                     )
 
     def create(self, validated_data):
+        self._assert_surface_file_access_may_be_set(None, validated_data)
         tasks_data = validated_data.pop("tasks", [])
         has_inline = "inline_surface" in validated_data
         surfaces_change = has_inline or "surface_list" in validated_data
@@ -654,6 +686,7 @@ class AgentNodeSerializer(
         return node
 
     def update(self, instance, validated_data):
+        self._assert_surface_file_access_may_be_set(instance, validated_data)
         has_tasks = "tasks" in validated_data
         tasks_data = validated_data.pop("tasks", None)
         has_inline = "inline_surface" in validated_data

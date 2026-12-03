@@ -1,9 +1,10 @@
-"""Storage grants across copy, export/import, partial import and version snapshots.
+"""Storage grants across export/import, partial import and version snapshots.
 
-Every path that carries a flow's nodes keeps the grant flags, reads a flag that an old
-file or version does not carry as ticked, lowers the ones the acting user may not hand out,
-and a version restore needs every box of the flow it replaces. Exercised over HTTP with the
-real services.
+Every path that carries a flow's nodes through an export or a snapshot keeps the grant
+flags, reads a flag that an old file or version does not carry as ticked, lowers the ones
+the acting user may not hand out, and a version restore needs every box of the flow it
+replaces. A copy carries file access lists instead (`test_machine_file_access_ceiling`).
+Exercised over HTTP with the real services.
 """
 
 import pytest
@@ -21,10 +22,8 @@ from tables.import_export.services.partial_export_service import (
 )
 from tables.models import Graph, PythonCode
 from tables.models.graph_models import (
-    AudioTranscriptionNode,
     ClassificationDecisionTableNode,
     Edge,
-    FileExtractorNode,
     PythonNode,
     StartNode,
     WebhookTriggerNode,
@@ -112,16 +111,6 @@ def source(acme):
 
 
 @pytest.fixture
-def file_nodes_flow(acme):
-    """A flow whose only content is a File Extractor and an Audio to Text node."""
-    graph = Graph.objects.create(name="file-nodes-flow", org=acme)
-    StartNode.objects.create(graph=graph, variables={})
-    FileExtractorNode.objects.create(graph=graph)
-    AudioTranscriptionNode.objects.create(graph=graph)
-    return graph
-
-
-@pytest.fixture
 def target(acme):
     graph = Graph.objects.create(name="target-flow", org=acme)
     StartNode.objects.create(graph=graph, variables={})
@@ -146,12 +135,6 @@ def no_files_client(client_as, custom_role_user, acme):
     client = client_as(custom_role_user(acme, "nofiles-flow@example.com", permissions))
     client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
     return client
-
-
-def _copy(client, graph):
-    response = client.post(reverse("graphs-copy", args=[graph.id]), {}, format="json")
-    assert response.status_code == status.HTTP_201_CREATED, response.content
-    return Graph.objects.get(pk=response.data["id"])
 
 
 def _export(graph):
@@ -219,7 +202,6 @@ def _restore(client, version, graph):
 
 
 PATHS = {
-    "copy": lambda client, source, target: _copy(client, source),
     "export_import": lambda client, source, target: _import(client, source),
     "partial_import": lambda client, source, target: _partial_import(client, source, target),
     "create_from_version": lambda client, source, target: _create_from_version(client, source),
@@ -420,92 +402,3 @@ def test_a_version_from_before_grants_restores_for_a_partial_holder_with_the_box
         True,
         False,
     )
-
-
-# ---- file nodes: Files: Read to create them, on every path that carries a flow ----
-
-
-FILE_NODES_NEED_READ = (
-    "Creating or changing a node that reads the flow's files requires Files: Read, "
-    "which you don't have. Contact an admin to change it."
-)
-
-
-def _file_node_counts(graph) -> tuple[int, int]:
-    return graph.file_extractor_node_list.count(), graph.audio_transcription_node_list.count()
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("path", ["copy", "export_import", "create_from_version"])
-def test_a_flow_with_file_nodes_needs_files_read_to_copy_import_or_branch_from_a_version(
-    path, file_nodes_flow, target, no_files_client, make_files_client
-):
-    reader = make_files_client(Permission.READ)
-    flows_before = Graph.objects.count()
-
-    refused_by = None
-    try:
-        PATHS[path](no_files_client, file_nodes_flow, target)
-    except AssertionError as error:
-        refused_by = str(error)
-    result = PATHS[path](reader, file_nodes_flow, target)
-
-    assert refused_by is not None and "403" in refused_by
-    assert "Files: Read" in refused_by
-    assert _file_node_counts(result) == (1, 1)
-    assert Graph.objects.count() == flows_before + 1
-
-
-@pytest.mark.django_db
-def test_a_partial_import_of_file_nodes_needs_files_read(
-    file_nodes_flow, target, no_files_client, make_files_client
-):
-    reader = make_files_client(Permission.READ)
-    refs = [
-        NodeRef(entity_type=EntityType.FILE_EXTRACTOR_NODE, node_id=n.pk)
-        for n in file_nodes_flow.file_extractor_node_list.all()
-    ]
-    result = GraphPartialExportService(entity_registry).export(
-        refs, org_id=file_nodes_flow.org_id, policy=UNRESTRICTED_EXPORT_POLICY
-    )
-    url = reverse("graphs-partial-import", args=[target.id])
-
-    def attempt(client):
-        return client.post(
-            url,
-            {"file": data_to_json_file(data=result.data, filename="nodes.json")},
-            format="multipart",
-        )
-
-    refused = attempt(no_files_client)
-    allowed = attempt(reader)
-
-    assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
-    assert refused.data["message"] == FILE_NODES_NEED_READ
-    assert allowed.status_code == status.HTTP_200_OK, allowed.content
-
-
-@pytest.mark.django_db
-def test_restoring_a_version_with_file_nodes_needs_files_read(
-    file_nodes_flow, no_files_client, make_files_client
-):
-    version = GraphVersioningService().save_version(graph=file_nodes_flow, name="files")
-    reader = make_files_client(Permission.READ)
-
-    refused = _restore(no_files_client, version, file_nodes_flow)
-    allowed = _restore(reader, version, file_nodes_flow)
-
-    assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
-    assert refused.data["message"] == FILE_NODES_NEED_READ
-    assert allowed.status_code == status.HTTP_200_OK, allowed.content
-    assert _file_node_counts(file_nodes_flow) == (1, 1)
-
-
-@pytest.mark.django_db
-def test_a_refused_restore_leaves_the_file_nodes_in_place(file_nodes_flow, no_files_client):
-    version = GraphVersioningService().save_version(graph=file_nodes_flow, name="files")
-
-    _restore(no_files_client, version, file_nodes_flow)
-
-    assert _file_node_counts(file_nodes_flow) == (1, 1)
-

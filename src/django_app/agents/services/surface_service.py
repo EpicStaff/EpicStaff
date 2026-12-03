@@ -3,6 +3,7 @@ from __future__ import annotations
 from django.core import exceptions as dj_exceptions
 from django.db import transaction
 from rbac.authorship import resolve_author
+from tables.services.machine_file_access.lists import _ceiling_for_user
 from tables.services.secrets.secret_use_service import SecretActor
 
 from agents.exceptions import SurfaceValidationError
@@ -123,8 +124,9 @@ class SurfaceService:
         """Create a copy of `source` named `name` and owned by `owner_agent`, with its content.
 
         Tools, storage files and knowledge collections are re-linked, not cloned, so
-        no code is copied. The clone is never grouped: only shared surfaces may be.
-        The caller picks a free `name` and records the last edit.
+        no code is copied; a storage file keeps only the flags `user` may hand out. The
+        clone is never grouped: only shared surfaces may be. The caller picks a free
+        `name` and records the last edit.
         """
         clone = Surface.objects.create(
             org_id=source.org_id,
@@ -140,6 +142,7 @@ class SurfaceService:
             CATALOG_SURFACE_CONTENT,
             org_id=source.org_id,
             actor=SecretActor.for_user(user, source.org_id),
+            ceiling=_ceiling_for_user(user, source.org_id),
         )
         return clone
 

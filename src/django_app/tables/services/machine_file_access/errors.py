@@ -1,3 +1,4 @@
+from rbac.access.entity_permissions.errors import EntityPermissionDeniedError
 from storage_credentials.exceptions import TemporaryPolicyTooLargeError
 
 
@@ -9,3 +10,12 @@ class MachineFileAccessTooLargeError(TemporaryPolicyTooLargeError):
     """
 
     default_detail = "Too many single files — grant their folder instead"
+
+
+class MachineFileAccessDeniedError(EntityPermissionDeniedError):
+    """A save would hand a machine a file action the saver does not hold (403).
+
+    The body is every refusal's: `denied_entities` names the files and folders the saver
+    can view, and `hidden_denied_count` counts the others, the items inside a folder
+    that lack the action included.
+    """

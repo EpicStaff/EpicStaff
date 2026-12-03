@@ -11,7 +11,6 @@ the edit lock:
 - `slots`: which models carry grants and which of their fields steer the code.
 - `errors`: the 403 raised when the actor lacks a permission the grant stands for.
 - `actor`: the permissions of whoever writes.
-- `write_checks`: the check run before any write of a node.
 - `flow_checks`: what a whole flow's grants require (restoring a version).
 - `capping`: lowering flags to what an importer or copier holds.
 - `tool_lock`: the venv check for graph code sites: what editing a virtualenv requires,
