@@ -11,6 +11,7 @@ from tables.exceptions import (
 )
 from tables.models import Session, SubGraphNode
 from tables.models.session_models import SessionPrincipal, SessionTrigger
+from tables.services.plugin_run_scope import run_as_plugin
 from tables.services.run_admission import RunAdmissionRefusedError
 from tables.services.secrets import UndeclaredSecretError
 from tables.services.session_manager_service import SessionManagerService
@@ -308,23 +309,15 @@ class SubflowDispatchService:
         started it now: it must still be able to call in the organization, act for the
         parent's person and run flows there, and run admission sees its service account as the caller, so the plugin run
         guard applies its rules and the child's principal is the plugin's."""
-        # Imported here: plugins imports tables, never the other way round at load time.
-        from plugins.identity.principals import service_account_principal_if_callable
-        from plugins.ownership.request_scope import request_scope
-
-        principal = service_account_principal_if_callable(
+        with run_as_plugin(
             parent_principal.plugin_identifier, org_id, person_id=parent_principal.user_id
-        )
-        if principal is None or not (
-            PermissionResolver()
-            .resolve(user=principal, org_id=org_id)
-            .can(ResourceType.FLOWS, Permission.USE)
-        ):
-            raise _DispatchRefusedError(DispatchError.PLUGIN_CANNOT_START_FLOWS)
-        # A scope of its own, reset on the way out: the request crew makes has one already
-        # (`PluginRequestScopeMiddleware`), which must not end up holding the plugin.
-        with request_scope() as scope:
-            scope.principal = principal
+        ) as principal:
+            if principal is None or not (
+                PermissionResolver()
+                .resolve(user=principal, org_id=org_id)
+                .can(ResourceType.FLOWS, Permission.USE)
+            ):
+                raise _DispatchRefusedError(DispatchError.PLUGIN_CANNOT_START_FLOWS)
             return self.session_manager_service.run_session(
                 subflow_id,
                 variables=variables,

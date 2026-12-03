@@ -10,6 +10,7 @@ from rbac.models import OrganizationUser
 from tables.models import Edge, EndNode, Graph, Session, StartNode, SubGraphNode
 from tables.models.graph_models import ClassificationDecisionTableNode
 from tables.models.session_models import SessionPrincipal, SessionTrigger
+from tables.services import plugin_run_scope
 from tables.services.session_manager_service import SessionManagerService
 from tables.services.subflow_dispatch_service import SubflowDispatchService
 from tables.services.trigger_spec import TriggerSpec
@@ -195,6 +196,19 @@ def test_a_plugin_that_can_no_longer_call_dispatches_nothing(
 
 @pytest.mark.parametrize("weather_access", [[FLOWS_READ_ONLY, SECRETS]], ids=["flows_read_only"])
 def test_a_plugin_that_may_no_longer_run_flows_dispatches_nothing(weather, parent_flow, child_flow, received_by_crew):
+    parent = _started_by_weather(parent_flow)
+
+    result = _dispatch(parent, child_flow)
+
+    assert (result.started, result.session_id, result.error) == (False, None, PLUGIN_CANNOT_START_FLOWS)
+    assert not _children_of(parent).exists()
+    assert received_by_crew == []
+
+
+def test_without_the_plugins_app_a_plugin_s_session_dispatches_nothing(
+    weather, parent_flow, child_flow, received_by_crew, monkeypatch
+):
+    monkeypatch.setattr(plugin_run_scope, "_registered_scope", None)
     parent = _started_by_weather(parent_flow)
 
     result = _dispatch(parent, child_flow)
