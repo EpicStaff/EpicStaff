@@ -3,6 +3,7 @@ import { RouterLink } from '@angular/router';
 import { FetchErrorStateComponent, LoadingSpinnerComponent } from '@shared/components';
 import { formatFileSize, formatTokens } from '@shared/utils';
 
+import { ConfigService } from '../../../../services/config';
 import { ActiveTriggersCardComponent } from '../../components/active-triggers-card/active-triggers-card.component';
 import { FirstReportStateComponent } from '../../components/first-report-state/first-report-state.component';
 import { KpiCardComponent } from '../../components/kpi-card/kpi-card.component';
@@ -45,6 +46,7 @@ export class DashboardOverviewTabComponent {
     protected readonly report = this.reportService.report;
 
     protected readonly live = inject(DashboardLiveService).live;
+    private readonly pluginsEnabled = inject(ConfigService).isPluginsEnabled;
 
     protected readonly activeTriggersTotal = computed(() => {
         const report = this.report();
@@ -58,8 +60,10 @@ export class DashboardOverviewTabComponent {
 
     protected readonly resourceCards = computed(() => {
         const totals = this.report()?.totals;
-        return totals ? toResourceCards(totals) : [];
+        return totals ? toResourceCards(totals, this.pluginsEnabled) : [];
     });
+
+    protected readonly resourceColumns = computed(() => Math.ceil(this.resourceCards().length / 2));
 
     protected readonly stats = inject(DashboardStatsService).resource;
     protected readonly filters = inject(DashboardFiltersService).filters;
@@ -99,7 +103,7 @@ export class DashboardOverviewTabComponent {
     }
 }
 
-function toResourceCards(totals: DashboardTotals): DashboardResourceCard[] {
+function toResourceCards(totals: DashboardTotals, pluginsEnabled: boolean): DashboardResourceCard[] {
     return [
         { icon: 'ti-robot', label: 'Agents', value: totals.agents, details: [], link: '/agents' },
         { icon: 'ti-share', label: 'Flows', value: totals.flows, details: [], link: '/flows' },
@@ -153,6 +157,8 @@ function toResourceCards(totals: DashboardTotals): DashboardResourceCard[] {
             ],
             link: '/tools',
         },
-        { icon: 'ti-puzzle', label: 'Plugins', value: totals.plugins, details: [], link: '/workspace/plugins' },
+        ...(pluginsEnabled
+            ? [{ icon: 'ti-puzzle', label: 'Plugins', value: totals.plugins, details: [], link: '/workspace/plugins' }]
+            : []),
     ];
 }

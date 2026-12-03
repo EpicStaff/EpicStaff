@@ -74,7 +74,10 @@
             <h2 class="overview__section-title">Resources</h2>
             <span class="overview__section-desc">Totals in this organization.</span>
         </div>
-        <div class="overview__resources">
+        <div
+            class="overview__resources"
+            [style.--resource-columns]="resourceColumns()"
+        >
             @for (card of resourceCards(); track card.label) {
                 <a
                     class="overview__resource-link"
