@@ -8,9 +8,13 @@ read through it, so a change of place is judged as the chat sees it.
 
 from collections.abc import Mapping
 
-from agents.models.agent_models import AgentDefaultSurface
-from django.db.models import Model
-from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling
+from agents.models.agent_models import AgentDefaultSurface, AgentDefinition
+from agents.models.surface_models import Surface
+from django.db.models import Model, Q
+from tables.services.machine_file_access.ceiling import (
+    MachineFileAccessCeiling,
+    _ceiling_for_user,
+)
 from tables.services.machine_file_access.compiler import FileAccessRow
 from tables.services.machine_file_access.rows import _rows_in, _surface_rows
 
@@ -57,6 +61,68 @@ def _assert_new_owner_may_get(
     ceiling.assert_may_set(
         before=_rows_in(stored_rows, before_ids),
         after=_rows_in({**stored_rows, surface_id: rows}, after_ids),
+    )
+
+
+def _assert_restore_may_reach_realtime(user, org_id: int, root: Model) -> None:
+    """Check a recycle-bin restore of a surface or an agent against what it gives realtime chats back.
+
+    The restore brings back every surface, agent and default-surface row binned in the
+    root's batch. Each agent that is live or comes back, and whose chat a surface of the
+    batch reaches or which comes back itself, is judged as one machine: the rows reaching
+    its chat now against those reaching it after the restore (`_newly_granted`). Task and
+    agent nodes get nothing back: binning a surface removes the links rows outside its
+    batch hold to it (a node's `surface_list`, another agent's default-surface row), so
+    no live node lists a binned surface. The bin resource's hook (`BinResource`); all or
+    nothing.
+
+    Raises:
+        MachineFileAccessDeniedError: The restorer lacks an action the restore gives back.
+    """
+    batch = root.soft_delete_batch
+    if batch is None:
+        return
+    in_batch_or_live = Q(active=True) | Q(soft_delete_batch=batch)
+    surface_owners = dict(
+        Surface.all_objects.filter(soft_delete_batch=batch).values_list("pk", "owner_agent_id")
+    )
+    agent_ids = {owner for owner in surface_owners.values() if owner is not None}
+    agent_ids |= set(
+        AgentDefinition.all_objects.filter(soft_delete_batch=batch).values_list("pk", flat=True)
+    )
+    agents = AgentDefinition.all_objects.filter(in_batch_or_live, pk__in=agent_ids)
+    restored_rows = _surface_rows(surface_owners, include_binned=True)
+    refusal = _ceiling_for_user(user, org_id)._refusal_of_each(
+        [_realtime_change_of_restore(agent, in_batch_or_live, restored_rows) for agent in agents]
+    )
+    if refusal is not None:
+        raise refusal
+
+
+def _realtime_change_of_restore(
+    agent: Model, in_batch_or_live: Q, restored_rows: Mapping[int, list[FileAccessRow]]
+) -> tuple[list[FileAccessRow], list[FileAccessRow]]:
+    """The rows reaching `agent`'s chat now and after the restore, as (before, after)."""
+    default_rows = list(
+        AgentDefaultSurface.all_objects.filter(
+            in_batch_or_live, agent_definition=agent
+        ).values_list("surface_id", "place", "active")
+    )
+    owned = list(
+        Surface.all_objects.filter(in_batch_or_live, owner_agent=agent).values_list("pk", "active")
+    )
+    before_ids = _reaching(
+        [(surface_id, place) for surface_id, place, active in default_rows if active],
+        [surface_id for surface_id, active in owned if active],
+    )
+    after_ids = _reaching(
+        [(surface_id, place) for surface_id, place, _ in default_rows],
+        [surface_id for surface_id, _ in owned],
+    )
+    live_rows = _surface_rows({*before_ids, *after_ids})
+    return (
+        _rows_in(live_rows, before_ids),
+        _rows_in({**live_rows, **restored_rows}, after_ids),
     )
 
 

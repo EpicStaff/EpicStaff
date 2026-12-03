@@ -86,6 +86,10 @@ class BinResource:
             root; None asks what copying a flow with trigger nodes asks
             (`TriggerNodeAccess.assert_user_may_recreate`). Private until a public
             name is approved.
+        _assert_may_restore_file_access: What the file access a restore gives back
+            asks of the caller (spec 8.2), called with the user, the org id and the
+            binned root before restoring; None when the restore gives no machine file
+            access back.
     """
 
     model: type[Model]
@@ -101,6 +105,9 @@ class BinResource:
     after_restore: Callable[[Model], None] | None = field(default=None)
     before_purge: Callable[[Model], None] | None = field(default=None)
     _assert_may_restore_trigger_nodes: Callable[[object, int, Model], None] | None = field(
+        default=None
+    )
+    _assert_may_restore_file_access: Callable[[object, int, Model], None] | None = field(
         default=None
     )
 
@@ -124,6 +131,9 @@ def bin_resources() -> dict[RecycleBinSource, BinResource]:
     )
     from tables.models.mcp_models import McpTool
     from tables.models.python_models import PythonCodeTool
+    from tables.services.machine_file_access.default_surfaces import (
+        _assert_restore_may_reach_realtime,
+    )
     from tables.services.recycle_bin.purge_hooks import delete_flow_sessions
     from tables.services.recycle_bin.restore_hooks import (
         drop_unavailable_phone_number,
@@ -145,9 +155,20 @@ def bin_resources() -> dict[RecycleBinSource, BinResource]:
             PythonCodeTool, "name", "org", ResourceType.TOOLS, also_taken=Q(built_in=True)
         ),
         RecycleBinSource.MCP_TOOL: BinResource(McpTool, "name", "org", ResourceType.TOOLS),
-        RecycleBinSource.AGENT: BinResource(AgentDefinition, "name", "org", ResourceType.AGENTS),
+        RecycleBinSource.AGENT: BinResource(
+            AgentDefinition,
+            "name",
+            "org",
+            ResourceType.AGENTS,
+            _assert_may_restore_file_access=_assert_restore_may_reach_realtime,
+        ),
         RecycleBinSource.SURFACE: BinResource(
-            Surface, "name", "org", ResourceType.SURFACES, owner_field="owner_agent"
+            Surface,
+            "name",
+            "org",
+            ResourceType.SURFACES,
+            owner_field="owner_agent",
+            _assert_may_restore_file_access=_assert_restore_may_reach_realtime,
         ),
         RecycleBinSource.KEY_VALUE_TABLE: BinResource(
             KeyValueTable, "name", "org", ResourceType.KEY_VALUE_TABLES, case_insensitive_names=True

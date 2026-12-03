@@ -60,6 +60,8 @@ class RecycleBinBulkService:
                     _assert_may_restore([root])
                 trigger_node_access.assert_user_may_restore(user, org_id, root)
                 secret_code_access.assert_user_may_restore(user, org_id, root)
+                if resource._assert_may_restore_file_access is not None:
+                    resource._assert_may_restore_file_access(user, org_id, root)
                 result.restored.append(RestoreService.restore(root))
             except Exception as error:  # one item mustn't stop the rest; reported per item
                 result.failed.append(cls._failure(resource, root, error))

@@ -13,7 +13,7 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from tables.services.machine_file_access.ceiling import _ceiling_for_request
-from tables.services.machine_file_access.surface_rows import _assert_surface_may_be_binned
+from tables.services.machine_file_access.surface_rows import _assert_surfaces_may_be_binned
 from tables.services.recycle_bin.sources import RecycleBinSource
 from tables.services.secrets.secret_use_checks import check_surface_write
 from tables.views.recycle_bin_mixins import RECYCLE_BIN_ACTION_MAP, RecycleBinActionsMixin
@@ -88,7 +88,7 @@ class SurfaceViewSet(
     @transaction.atomic
     def perform_destroy(self, instance):
         # A deny the surface takes away frees what it denied to every agent using it.
-        _assert_surface_may_be_binned(_ceiling_for_request(self.request), instance)
+        _assert_surfaces_may_be_binned(_ceiling_for_request(self.request), [instance])
         super().perform_destroy(instance)
 
     def get_serializer_class(self):

@@ -106,30 +106,49 @@ def _assert_surface_rows_may_be_set(
         _assert_new_owner_may_get(ceiling, new_owner, surface.pk, rows)
 
 
-def _assert_surface_may_be_binned(ceiling: MachineFileAccessCeiling, surface: Model) -> None:
-    """Check binning a surface: while something uses it, the denies it takes away free what they denied.
+def _assert_surfaces_may_be_binned(
+    ceiling: MachineFileAccessCeiling, surfaces: Iterable[Model], *, with_agent: Model | None = None
+) -> None:
+    """Check binning surfaces: while something uses one, the denies it takes away free what they denied.
 
     Used means a task or agent node lists it (binned nodes counted: they come back with
-    it), an agent has it as a default surface, or it has an owner agent. Its allows go
-    with it and need nothing.
+    it), an agent has it as a default surface, or it has an owner agent. What goes into
+    the bin with them (`with_agent`, binned with its owned surfaces) is not counted as
+    a user. Their allows go with them and need nothing. One refusal for all of them.
 
     Raises:
-        MachineFileAccessDeniedError: The saver lacks an action a deny of the surface holds back.
+        MachineFileAccessDeniedError: The saver lacks an action a deny of a used surface holds back.
     """
-    stored = _rows_of(SurfaceStorageItem.objects.filter(surface=surface))
-    if not any(StorageAccess.DENY in values for _, _, *values in stored):
+    owners = {surface.pk: surface.owner_agent_id for surface in surfaces}
+    rows_by_surface = _surface_rows(owners)
+    denying = {
+        surface_id
+        for surface_id, rows in rows_by_surface.items()
+        if any(StorageAccess.DENY in values for _, _, *values in rows)
+    }
+    if not denying:
         return
-    in_use = (
-        surface.owner_agent_id is not None
-        or AgentDefaultSurface.objects.filter(surface=surface).exists()
-        or any(
-            model._base_manager.filter(surface_list=surface).exists()
-            for model in _INLINE_SURFACE_ROWS
-        )
+    binned_agent_id = None if with_agent is None else with_agent.pk
+    used = {
+        surface_id for surface_id in denying if owners[surface_id] not in (None, binned_agent_id)
+    }
+    used |= set(
+        AgentDefaultSurface.objects.filter(surface_id__in=denying)
+        .exclude(agent_definition_id=binned_agent_id)
+        .values_list("surface_id", flat=True)
     )
-    if not in_use:
-        return
-    refusal = ceiling._refusal_of_each([(stored, [])], meets_unseen_allows=True)
+    for model in _INLINE_SURFACE_ROWS:
+        used |= (
+            set(
+                model._base_manager.filter(surface_list__in=denying).values_list(
+                    "surface_list", flat=True
+                )
+            )
+            & denying
+        )
+    refusal = ceiling._refusal_of_each(
+        [(rows_by_surface[surface_id], []) for surface_id in used], meets_unseen_allows=True
+    )
     if refusal is not None:
         raise refusal
 

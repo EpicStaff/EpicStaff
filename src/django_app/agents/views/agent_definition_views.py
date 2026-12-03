@@ -17,6 +17,8 @@ from tables.models import TransferJob
 from tables.serializers.serializers import ImportRequestSerializer
 from tables.serializers.transfer_job_serializers import KnowledgeExportJobCreateSerializer
 from tables.services.import_export_service import ViewSetImportExportService
+from tables.services.machine_file_access.ceiling import _ceiling_for_request
+from tables.services.machine_file_access.surface_rows import _assert_surfaces_may_be_binned
 from tables.services.recycle_bin.sources import RecycleBinSource
 from tables.services.transfer_jobs.export_definitions import export_definition
 from tables.swagger_schemas.tools_schemas import (
@@ -88,6 +90,15 @@ class AgentDefinitionViewSet(
         if self.action in ["list", "retrieve"]:
             return AgentDefinitionReadSerializer
         return AgentDefinitionWriteSerializer
+
+    @transaction.atomic
+    def perform_destroy(self, instance):
+        # The agent's owned surfaces go to the bin with it: a deny of one that a node or
+        # another agent uses frees what it denied there.
+        _assert_surfaces_may_be_binned(
+            _ceiling_for_request(self.request), instance.owned_surfaces.all(), with_agent=instance
+        )
+        super().perform_destroy(instance)
 
     @extend_schema(request=AgentDefinitionWriteSerializer, responses=AgentDefinitionReadSerializer)
     @transaction.atomic

@@ -25,6 +25,7 @@ from tables.import_export.services.export_service import ExportService
 from tables.models import Graph, PythonCode
 from tables.models.graph_models import FileExtractorNode, PythonNode, TaskNode
 from tables.models.node_storage_access_models import NodeStorageAccessItem, NodeStorageAccessList
+from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tests.entity_permission_fixtures import client_of, give_rule, make_role, store
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
@@ -542,6 +543,79 @@ def test_a_shared_surface_giving_up_a_deny_needs_the_action_it_frees(
         assert SurfaceStorageItem.objects.filter(
             surface=surface_denying_inside_a_shared_allow, can_edit=DENY
         ).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("files", "allowed"),
+    [
+        pytest.param(READ, False, id="files-viewer"),
+        pytest.param(READ | CREATE | UPDATE | DELETE, True, id="files-editor"),
+    ],
+)
+def test_restoring_an_owned_surface_needs_what_it_gives_its_live_owners_chat_back(
+    django_user_model, acme, report, files, allowed
+):
+    # Binning a surface removes the links live nodes and other agents hold to it, so its
+    # live owner agent's realtime chat is what a restore gives its rows back to.
+    agent = AgentDefinition.objects.create(org=acme, name="Clerk")
+    surface = Surface.objects.create(org=acme, name="Report editing", owner_agent=agent)
+    SurfaceStorageItem.objects.create(surface=surface, storage_file=report, can_edit=ALLOW)
+    move_to_recycle_bin(surface, None)
+    client = _agents_client(django_user_model, acme, files, f"restorer-{int(files)}@example.com")
+
+    response = client.post(reverse("surface-restore", args=[surface.pk]))
+
+    if allowed:
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert Surface.objects.filter(pk=surface.pk).exists()
+    else:
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+        assert not Surface.objects.filter(pk=surface.pk).exists()
+
+
+def _agents_client(django_user_model, acme, files, email):
+    role = make_role(
+        acme,
+        f"Agents {email}",
+        **{
+            ResourceType.FLOWS.value: int(EVERY_ACTION),
+            ResourceType.SURFACES.value: int(EVERY_ACTION),
+            ResourceType.AGENTS.value: int(EVERY_ACTION),
+            ResourceType.FILES.value: int(files),
+        },
+    )
+    return client_of(_member(django_user_model, acme, role, email), acme)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("files", "allowed"),
+    [
+        pytest.param(READ, False, id="files-viewer"),
+        pytest.param(READ | CREATE | UPDATE | DELETE, True, id="files-editor"),
+    ],
+)
+def test_binning_an_agent_whose_owned_surface_denies_under_another_surfaces_allow_needs_the_action(
+    django_user_model, acme, flow, files, allowed
+):
+    reports, final = store(acme, "reports/", "reports/final/")
+    agent = AgentDefinition.objects.create(org=acme, name="Clerk")
+    owned = Surface.objects.create(org=acme, name="Final locked", owner_agent=agent)
+    SurfaceStorageItem.objects.create(surface=owned, storage_file=final, can_edit=DENY)
+    allowing = Surface.objects.create(org=acme, name="Reports editing")
+    SurfaceStorageItem.objects.create(surface=allowing, storage_file=reports, can_edit=ALLOW)
+    TaskNode.objects.create(graph=flow, node_name="summarize").surface_list.set([owned, allowing])
+    client = _agents_client(django_user_model, acme, files, f"agents-{int(files)}@example.com")
+
+    response = client.delete(reverse("agentdefinition-detail", args=[agent.pk]))
+
+    if allowed:
+        assert response.status_code == status.HTTP_204_NO_CONTENT, response.content
+    else:
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+        assert AgentDefinition.objects.filter(pk=agent.pk).exists()
+        assert Surface.objects.filter(pk=owned.pk).exists()
 
 
 @pytest.fixture

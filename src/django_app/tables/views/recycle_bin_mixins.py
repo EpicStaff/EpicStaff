@@ -176,6 +176,9 @@ class RecycleBinActionsMixin:
         self._assert_may_restore([root])
         trigger_node_access.assert_user_may_restore(request.user, self.get_active_org_id(), root)
         secret_code_access.assert_user_may_restore(request.user, self.get_active_org_id(), root)
+        file_access_check = self._bin_resource()._assert_may_restore_file_access
+        if file_access_check is not None:
+            file_access_check(request.user, self.get_active_org_id(), root)
         result = RestoreService.restore(root)
         resource = self._bin_resource()
         restored = result.object
