@@ -3,8 +3,15 @@ from dataclasses import replace
 import pytest
 from ai_models.domain.specs import ModelKind
 from ai_models.management.commands import upload_models
-from ai_models.models import EmbeddingModel, LLMConfig, LLMModel, Provider
+from ai_models.models import (
+    EmbeddingModel,
+    LLMConfig,
+    LLMModel,
+    OrganizationModelPolicy,
+    Provider,
+)
 from ai_models.repository import CatalogRepository
+from ai_models.services.model_access import ModelAccessService
 from rbac.models import Organization
 
 from tests.ai_models_tests.factories import make_runtime_catalog
@@ -193,3 +200,108 @@ def test_committed_catalog_seeds_llm_and_embedding_rows():
         )
         assert model_class.objects.filter(org__isnull=True, is_visible=True).count() == expected
     assert LLMModel.objects.filter(llm_provider__name="anthropic", org__isnull=True).exists()
+
+
+# ---- organization model policies ----
+
+GPT_4O = {"provider": "openai", "model": "gpt-4o"}
+GPT_RETIRED = {"provider": "openai", "model": "gpt-retired"}
+EMBEDDING_SMALL = {"provider": "openai", "model": "text-embedding-3-small"}
+EMBEDDING_RETIRED = {"provider": "openai", "model": "text-embedding-retired"}
+POLICY_LISTS = (
+    "granted_llm_models",
+    "enabled_llm_models",
+    "granted_embedding_models",
+    "enabled_embedding_models",
+)
+
+
+def _policy_lists(org):
+    policy = OrganizationModelPolicy.objects.get(org=org)
+    return {field: getattr(policy, field) for field in POLICY_LISTS}
+
+
+@pytest.mark.django_db
+def test_upload_prunes_entries_that_left_the_catalog(catalog, org):
+    OrganizationModelPolicy.objects.create(
+        org=org,
+        granted_llm_models=[GPT_4O, GPT_RETIRED],
+        enabled_llm_models=[GPT_RETIRED, GPT_4O],
+        granted_embedding_models=[EMBEDDING_RETIRED, EMBEDDING_SMALL],
+        enabled_embedding_models=[EMBEDDING_SMALL, EMBEDDING_RETIRED],
+    )
+
+    _seed()
+
+    assert _policy_lists(org) == {
+        "granted_llm_models": [GPT_4O],
+        "enabled_llm_models": [GPT_4O],
+        "granted_embedding_models": [EMBEDDING_SMALL],
+        "enabled_embedding_models": [EMBEDDING_SMALL],
+    }
+
+
+@pytest.mark.django_db
+def test_upload_keeps_entries_of_deprecated_models(catalog, org):
+    deprecated = {"provider": "openai", "model": "gpt-3.5-turbo-0301"}
+    OrganizationModelPolicy.objects.create(
+        org=org, granted_llm_models=[deprecated], enabled_llm_models=[deprecated]
+    )
+
+    _seed()
+
+    assert _policy_lists(org)["granted_llm_models"] == [deprecated]
+    assert _policy_lists(org)["enabled_llm_models"] == [deprecated]
+
+
+@pytest.mark.django_db
+def test_empty_catalog_prunes_nothing(monkeypatch, org):
+    repository = CatalogRepository(replace(make_runtime_catalog(), models={}))
+    monkeypatch.setattr(CatalogRepository, "default", classmethod(lambda cls: repository))
+    stored = {
+        "granted_llm_models": [GPT_4O, GPT_RETIRED],
+        "enabled_llm_models": [GPT_RETIRED],
+        "granted_embedding_models": [EMBEDDING_RETIRED],
+        "enabled_embedding_models": [],
+    }
+    OrganizationModelPolicy.objects.create(org=org, **stored)
+
+    _seed()
+
+    assert _policy_lists(org) == stored
+
+
+@pytest.mark.django_db
+def test_unrestricted_lists_stay_none(catalog, org):
+    OrganizationModelPolicy.objects.create(org=org, granted_llm_models=[GPT_RETIRED])
+
+    _seed()
+
+    assert _policy_lists(org) == {
+        "granted_llm_models": [],
+        "enabled_llm_models": None,
+        "granted_embedding_models": None,
+        "enabled_embedding_models": None,
+    }
+
+
+@pytest.mark.django_db
+def test_upload_rewrites_kept_entries_to_their_canonical_form(catalog, org):
+    canonical = {"provider": "anthropic", "model": "claude-sonnet"}
+    OrganizationModelPolicy.objects.create(
+        org=org,
+        granted_llm_models=[
+            {"provider": "anthropic_ai", "model": "claude-sonnet"},
+            {"provider": "anthropic", "model": "anthropic/claude-sonnet"},
+        ],
+        enabled_llm_models=[{"provider": "anthropic_ai", "model": "claude-sonnet"}],
+    )
+
+    _seed()
+
+    assert _policy_lists(org)["granted_llm_models"] == [canonical]
+    assert _policy_lists(org)["enabled_llm_models"] == [canonical]
+    model = LLMModel.objects.select_related("llm_provider").get(
+        name="claude-sonnet", org__isnull=True
+    )
+    assert ModelAccessService().block_reason(ModelKind.LLM, model, org.pk) is None
