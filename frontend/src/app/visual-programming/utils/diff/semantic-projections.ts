@@ -231,7 +231,12 @@ export const SEMANTIC_PROJECTIONS = {
         ignored: {},
     },
     [NodeType.SUBGRAPH]: {
-        project: (node) => ({ node_name: nodeName(node), subgraph: node.data.id, ...inputOutput(node) }),
+        project: (node) => ({
+            node_name: nodeName(node),
+            subgraph: node.data.id,
+            ...inputOutput(node),
+            separate_session: node.separate_session ?? false,
+        }),
         ignored: {},
     },
     [NodeType.KNOWLEDGE_RETRIEVER]: {

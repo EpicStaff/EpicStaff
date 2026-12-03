@@ -429,6 +429,7 @@ def _storage_python_node_data(
 
 def _subgraph_node_data(node_name: str, subgraph_id: int, output_variable_path: str):
     return SubGraphNodeData(
+        id=1,
         node_name=node_name,
         subgraph_id=subgraph_id,
         input_map={},

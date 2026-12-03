@@ -185,6 +185,8 @@ class SessionManagerService(metaclass=SingletonMeta):
         api_key=None,
         callback_url: str | None = None,
         callback_secret: str | None = None,
+        principal_fields: dict | None = None,
+        on_session_created: Callable[[Session], None] | None = None,
     ) -> Session:
         if variables is None:
             variables = {}
@@ -223,7 +225,12 @@ class SessionManagerService(metaclass=SingletonMeta):
             )
             SessionTrigger.objects.create(session=session, **trigger.to_fields())
             SessionPrincipal.objects.create(
-                session=session, **self._resolve_principal_fields(user, api_key)
+                session=session,
+                **(
+                    principal_fields
+                    if principal_fields is not None
+                    else self._resolve_principal_fields(user, api_key)
+                ),
             )
             if callback_url is not None:
                 # Same transaction as the Session: the status listener must find the row
@@ -233,6 +240,8 @@ class SessionManagerService(metaclass=SingletonMeta):
                     url=callback_url,
                     encrypted_secret=secret_encryption.encrypt(text=callback_secret).encryptedtext,
                 )
+            if on_session_created is not None:
+                on_session_created(session)
         logger.log(
             BENCH_LEVEL, "bench {checkpoint}", checkpoint="session_created", session_id=session.pk
         )
@@ -307,6 +316,8 @@ class SessionManagerService(metaclass=SingletonMeta):
         callback_url: str | None = None,
         callback_secret: str | None = None,
         allow_persistent_override: bool = False,
+        principal_fields: dict | None = None,
+        on_session_created: Callable[[Session], None] | None = None,
     ) -> int:
         """Create a session and publish it to crew.
 
@@ -315,6 +326,14 @@ class SessionManagerService(metaclass=SingletonMeta):
 
         Once crew has received the session, nothing raises: the run is live, and a caller
         retrying the error would start it a second time.
+
+        Args:
+            principal_fields: `SessionPrincipal` fields to store as they are, instead of
+                deriving them from `user` and `api_key`. For a run started on behalf of
+                another session's principal.
+            on_session_created: Called with the new session inside the transaction that
+                writes its rows, before anything is built or published. An exception it
+                raises rolls the rows back and reaches the caller.
 
         Raises:
             RunAdmissionRefusedError: The run is refused. Before the session is created,
@@ -358,6 +377,8 @@ class SessionManagerService(metaclass=SingletonMeta):
             api_key=api_key,
             callback_url=callback_url,
             callback_secret=callback_secret,
+            principal_fields=principal_fields,
+            on_session_created=on_session_created,
         )
         try:
             violations = secret_declaration_validator.violations(graph_id=graph_id)

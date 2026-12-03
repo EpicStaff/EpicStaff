@@ -276,8 +276,10 @@ class ScheduleTriggerNodeData(BaseModel):
 
 
 class SubGraphNodeData(BaseModel):
+    id: int
     node_name: str
     subgraph_id: int
+    separate_session: bool = False
     input_map: dict[str, Any]
     output_variable_path: str | None = None
 
