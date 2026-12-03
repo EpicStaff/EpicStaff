@@ -94,6 +94,7 @@ export const FIELD_DISPLAY = {
     query: { label: 'Query', kind: 'text' },
     search_method: { label: 'Search method' },
     search_configs: { label: 'Search settings' },
+    continue_on_search_error: { label: 'Continue if search fails' },
     key_value_table: { label: 'Key-value table', kind: 'entityRef' },
     mode: { label: 'Mode' },
     entries: { label: 'Entries' },

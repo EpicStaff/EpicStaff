@@ -30,7 +30,7 @@ def org(db):
 
 
 def _make_trigger(org, path):
-    return WebhookTrigger.objects.create(path=path, provider_type=None, org=org)
+    return WebhookTrigger.objects.create(path=path, org=org)
 
 
 def _make_graph(org, name):

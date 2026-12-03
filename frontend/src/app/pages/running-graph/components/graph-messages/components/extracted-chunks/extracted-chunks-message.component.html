@@ -40,8 +40,18 @@
                 @if (ragTypeLabel) {
                     <span class="chip chip--rag-type">{{ ragTypeLabel }}</span>
                 }
-                @if (ragKind !== 'graph') {
+                @if (data.error) {
+                    <span class="chip chip--failed">Search failed</span>
+                } @else if (ragKind !== 'graph') {
                     <span class="chip">{{ chunkCountLabel }}</span>
+                }
+                @if (durationLabel(); as duration) {
+                    <span
+                        class="chip"
+                        matTooltip="Search time"
+                    >
+                        {{ duration }}
+                    </span>
                 }
             </div>
         </div>
@@ -91,7 +101,15 @@
                 </div>
 
                 <div class="chunks">
-                    @if (ragKind === 'graph') {
+                    @if (data.error) {
+                        <article class="chunk-card">
+                            <app-copy-button [text]="data.error" />
+                            <div class="chunk-header">
+                                <div class="chunk-order chunk-order--failed">Error</div>
+                            </div>
+                            <pre class="chunk-text">{{ data.error }}</pre>
+                        </article>
+                    } @else if (ragKind === 'graph') {
                         <article class="chunk-card">
                             @if (graphAnswer) {
                                 <app-copy-button [text]="graphAnswer" />

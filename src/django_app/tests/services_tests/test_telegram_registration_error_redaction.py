@@ -25,8 +25,6 @@ from tables.exceptions import RegisterTelegramTriggerError
 from tables.models import Secret
 from tables.models.graph_models import Graph, TelegramTriggerNode
 from tables.models.webhook_models import (
-    NgrokWebhookConfig,
-    ProviderType,
     WebhookTrigger,
     WebhookTriggerAuth,
     WebhookTriggerAuthKind,
@@ -135,7 +133,7 @@ def _raw_failure_text(fake_request: Callable) -> str:
     """Run a fake through the same `requests` calls the service makes and
     return everything the raw exception exposes."""
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/setWebhook"
-    params = {"url": "https://tunnel.test/webhooks/x/", "secret_token": SECRET_TOKEN}
+    params = {"url": "https://staff.example.com/webhooks/x/", "secret_token": SECRET_TOKEN}
     try:
         response = fake_request("POST", url, params=params, timeout=10)
         response.raise_for_status()
@@ -160,15 +158,11 @@ def captured_logs():
 
 
 @pytest.fixture
-def telegram_environment(monkeypatch):
-    """Stub the tunnel side (Redis) and the retry back-off; the Telegram HTTP
-    call itself is faked per test through `requests.request`."""
+def telegram_environment(monkeypatch, settings):
+    """A public https server, no config publish (Redis) and no retry back-off; the
+    Telegram HTTP call itself is faked per test through `requests.request`."""
+    settings.WEBHOOK_PUBLIC_BASE_URL = "https://staff.example.com"
     monkeypatch.setattr(WebhookTriggerService, "register_webhooks", lambda self: True)
-    monkeypatch.setattr(
-        WebhookTriggerService,
-        "wait_for_tunnel_url_for_trigger",
-        lambda self, webhook_trigger: "https://tunnel.test",
-    )
     monkeypatch.setattr(telegram_trigger_module.time, "sleep", lambda seconds: None)
 
 
@@ -185,14 +179,7 @@ def _fake_telegram(monkeypatch, fake_request: Callable) -> list[str]:
 
 def _create_telegram_trigger(org, path: str) -> WebhookTrigger:
     trigger = WebhookTrigger.objects.create(
-        path=path, provider_type=ProviderType.NGROK, org=org
-    )
-    NgrokWebhookConfig.objects.create(
-        name=f"cfg-{path}",
-        auth_token_secret=secret_service.create(
-            text="ngrok-token", org=org, name=f"{path}-ngrok-secret"
-        ),
-        trigger=trigger,
+        path=path, org=org
     )
     WebhookTriggerService().set_trigger_auth_secret(
         trigger,
@@ -308,40 +295,6 @@ class TestServiceRegistrationError:
         assert "Traceback" not in log_text
         _assert_contains_no_secret(log_text)
 
-    def test_tunnel_lookup_failure_returns_generic_503_without_its_text(
-        self, default_org, telegram_environment, monkeypatch, captured_logs
-    ):
-        internal_detail = "Error 111 connecting to redis-internal:6379. Connection refused."
-
-        def _tunnel_lookup_fails(self, webhook_trigger):
-            raise ConnectionError(internal_detail)
-
-        monkeypatch.setattr(
-            WebhookTriggerService, "wait_for_tunnel_url_for_trigger", _tunnel_lookup_fails
-        )
-        trigger = _create_telegram_trigger(default_org, "redact-svc-tunnel-lookup")
-        node = _create_node_without_registering(default_org, trigger)
-        requested_urls = _fake_telegram(monkeypatch, _connection_error)
-
-        with pytest.raises(RegisterTelegramTriggerError) as exc_info:
-            TelegramTriggerService().register_telegram_trigger(
-                telegram_trigger_instance=node
-            )
-
-        error = exc_info.value
-        assert error.status_code == 503
-        assert str(error.detail) == "Failed to fetch tunnel URL."
-        assert "redis-internal" not in repr(error)
-        assert error.__cause__ is None
-        log_text = "\n".join(captured_logs)
-        assert (
-            "[TelegramTrigger] Failed to fetch the tunnel URL for webhook trigger "
-            f"{trigger.pk}: ConnectionError"
-        ) in log_text
-        assert "Traceback" not in log_text
-        _assert_contains_no_secret(log_text)
-        assert requested_urls == []
-
     def test_undecryptable_bot_key_raises_resolution_error_without_secret(
         self, default_org, telegram_environment, monkeypatch, captured_logs
     ):
@@ -382,7 +335,7 @@ class TestServiceRegistrationError:
         assert requested_urls == [f"https://api.telegram.org/bot{BOT_TOKEN}/setWebhook"]
         auth = WebhookTriggerAuth.objects.get(trigger=trigger)
         assert auth.registered_webhook_url == (
-            f"https://tunnel.test/webhooks/{trigger.public_id.hex}/redact-svc-ok/"
+            f"https://staff.example.com/webhooks/{trigger.public_id.hex}/redact-svc-ok/"
         )
 
 

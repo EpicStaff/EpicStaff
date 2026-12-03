@@ -1,5 +1,6 @@
 <div
     class="dialog"
+    data-test="indexing-confirm-dialog"
     (appEnterSubmit)="onConfirm()"
 >
     <div class="dialog__header">
@@ -147,6 +148,7 @@
         </app-button>
         <app-button
             type="primary"
+            data-test="indexing-confirm-dialog-confirm-button"
             (click)="onConfirm()"
         >
             {{ confirmText }}

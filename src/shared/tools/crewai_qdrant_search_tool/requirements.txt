@@ -1,0 +1,2 @@
+openai==2.54.0
+qdrant-client==1.20.0

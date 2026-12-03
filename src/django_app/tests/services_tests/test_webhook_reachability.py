@@ -1,7 +1,7 @@
 """Which addresses Telegram and Twilio can call: public https only."""
 
 import pytest
-from tables.models.webhook_models import ProviderType, WebhookTrigger
+from tables.models.webhook_models import WebhookTrigger
 from tables.services.webhook_reachability import (
     is_public_https_url,
     trigger_has_public_https_url,
@@ -64,23 +64,15 @@ def test_address_the_internet_cannot_call_over_https_is_refused(url):
 
 
 @pytest.mark.parametrize(
-    ("provider_type", "public_base_url", "expected"),
+    ("public_base_url", "expected"),
     [
-        (ProviderType.DIRECT, "https://staff.example.com", True),
-        (ProviderType.DIRECT, "http://staff.example.com", False),
-        (ProviderType.DIRECT, "http://localhost", False),
-        # WEBHOOK_PUBLIC_BASE_URL is not set.
-        (ProviderType.DIRECT, None, False),
-        # A tunnel has its own public https address, whatever this server's is.
-        (ProviderType.NGROK, "http://localhost", True),
-        # No provider is another refusal's business, not this one's.
-        (None, "http://localhost", True),
+        ("https://staff.example.com", True),
+        ("http://staff.example.com", False),
+        ("http://localhost", False),
     ],
 )
-def test_only_a_direct_trigger_depends_on_the_server_address(
-    settings, provider_type, public_base_url, expected
-):
+def test_every_trigger_is_as_reachable_as_the_server_address(settings, public_base_url, expected):
     settings.WEBHOOK_PUBLIC_BASE_URL = public_base_url
-    trigger = WebhookTrigger(path="orders", provider_type=provider_type)
+    trigger = WebhookTrigger(path="orders")
 
     assert trigger_has_public_https_url(trigger) is expected

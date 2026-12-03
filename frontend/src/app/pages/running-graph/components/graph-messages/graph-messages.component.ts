@@ -42,6 +42,7 @@ import {
     StartSubflowMessageData,
     TaskNodeStreamMessageData,
 } from '../../models/graph-session-message.model';
+import { SessionWarningItem } from '../../models/warning-messages.model';
 import { RunSessionSSEService } from '../../services/graph-session-sse.service';
 import { RunGraphPageService } from '../../services/run-graph-page.service';
 import { WarningMessagesComponent } from '../warning-messages/warning-messages.component';
@@ -198,7 +199,7 @@ export class GraphMessagesComponent implements OnInit, OnDestroy, OnChanges, Aft
     private isLoading = true;
 
     // Warning messages
-    public warningMessages: string[] | null = null;
+    public warningMessages: SessionWarningItem[] | null = null;
 
     // Connection status
     public connectionStatus: 'connected' | 'connecting' | 'disconnected' | 'reconnecting' | 'manually_disconnected' =
@@ -543,7 +544,8 @@ export class GraphMessagesComponent implements OnInit, OnDestroy, OnChanges, Aft
             .pipe(takeUntil(this.destroy$))
             .subscribe({
                 next: (response) => {
-                    this.warningMessages = response?.messages ?? null;
+                    const messages = response?.messages;
+                    this.warningMessages = Array.isArray(messages) ? messages : null;
                     this.cdr.markForCheck();
                 },
                 error: (err) => {

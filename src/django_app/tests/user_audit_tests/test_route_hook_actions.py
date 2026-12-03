@@ -39,8 +39,6 @@ from tables.models.knowledge_models import (
     NaiveRagDocumentConfig,
 )
 from tables.models.webhook_models import (
-    NgrokWebhookConfig,
-    ProviderType,
     RealtimeChannel,
     TwilioChannel,
     WebhookTrigger,
@@ -57,6 +55,7 @@ from tables.views.knowledge_views.naive_rag_views import NaiveRagViewSet
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend, seed_file
 from user_audit.context import user_action_context
 from user_audit.middleware import UserActionMiddleware
+from tests.knowledge_content import stored_document_content
 
 pytestmark = pytest.mark.django_db
 
@@ -99,7 +98,7 @@ def _llm_config(org, name="Writer LLM") -> LLMConfig:
 def _document(collection, file_name="guide.txt") -> DocumentMetadata:
     return DocumentMetadata.objects.create(
         source_collection=collection,
-        document_content=DocumentContent.objects.create(content=b"text"),
+        document_content=stored_document_content(b"text"),
         file_name=file_name,
         file_type="txt",
         file_size=4,
@@ -712,19 +711,10 @@ def test_default_models_change_records_them_updated_once(
 
 
 def test_twilio_webhook_configuration_records_the_voice_channel_updated(
-    admin_client, acme, sent_events, django_capture_on_commit_callbacks
+    admin_client, acme, sent_events, django_capture_on_commit_callbacks, server_with_public_https
 ):
     channel = RealtimeChannel.objects.create(name="Support line", org=acme)
-    trigger = WebhookTrigger.objects.create(
-        path="support-voice", provider_type=ProviderType.NGROK, org=acme
-    )
-    NgrokWebhookConfig.objects.create(
-        trigger=trigger,
-        name="tunnel",
-        auth_token_secret=secret_service.create(text="ngrok", org=acme, name="NGROK_TOKEN"),
-        region=NgrokWebhookConfig.Region.EU,
-        domain="support.example.ngrok.io",
-    )
+    trigger = WebhookTrigger.objects.create(path="support-voice", org=acme)
     TwilioChannel.objects.create(
         channel=channel,
         account_sid="AC" + "0" * 32,

@@ -1,5 +1,6 @@
 from typing import Any, NamedTuple
 
+from agents.validators.surface_validator import agent_tool_name
 from ai_models.models import EmbeddingConfig, LLMConfig
 from ai_models.repository import CatalogRepository
 from ai_models.services.config_parameters import (
@@ -19,10 +20,10 @@ from src.shared.models import (
     BaseToolData,
     ClassificationConditionGroupData,
     ClassificationDecisionTableNodeData,
+    CombinedSurfacePythonToolData,
     ConditionData,
     ConditionGroupData,
     DecisionTableNodeData,
-    DirectConfigData,
     EdgeData,
     EmbedderConfigData,
     EmbedderData,
@@ -35,7 +36,6 @@ from src.shared.models import (
     LLMData,
     McpToolData,
     NaiveRagSearchConfig,
-    NgrokConfigData,
     PromptConfigData,
     PythonCodeData,
     PythonCodeToolData,
@@ -47,6 +47,7 @@ from src.shared.models import (
     TelegramTriggerNodeData,
     TelegramTriggerNodeFieldData,
     WebhookTriggerAuthData,
+    WebhookTriggerConfigData,
     WebhookTriggerNodeData,
     variables_to_args_schema,
 )
@@ -89,8 +90,6 @@ from tables.models.realtime_models import (
     RealtimeAgentChat,
 )
 from tables.models.webhook_models import (
-    DirectWebhookConfig,
-    NgrokWebhookConfig,
     WebhookTrigger,
     WebhookTriggerAuth,
 )
@@ -103,6 +102,7 @@ from tables.services.secrets import (
     secret_resolver,
 )
 from tables.services.secrets.declaration_validator import binned_secret_names
+from tables.services.secrets.secret_resolver import extract_secret_marker_names
 from tables.services.storage_grants.flags import storage_grant_of
 from tables.services.webhook_allowed_senders import published_allowed_senders
 from utils.graph_utils import (
@@ -218,6 +218,7 @@ class ConverterService(metaclass=SingletonMeta):
             embedder_parameters=rag_credentials.embedder_parameters,
             llm_connection=rag_credentials.llm_connection,
             llm_parameters=rag_credentials.llm_parameters,
+            continue_on_search_error=knowledge_node.continue_on_search_error,
         )
 
     @staticmethod
@@ -317,9 +318,19 @@ class ConverterService(metaclass=SingletonMeta):
         storage_allowed_paths_override: list[str] | None = None,
         storage_org_prefix_override: str | None = None,
         org_id_override: int | None = None,
+        connection: CombinedSurfacePythonToolData | None = None,
     ) -> BaseToolData:
+        """Convert a tool into its run payload.
+
+        `connection` applies to a PythonCodeTool only: its name, description and
+        settings replace the tool's own (see `convert_python_code_tool_to_pydantic`).
+        A named connection gets its own `unique_name`, so the agent keeps two
+        connections of one tool apart.
+        """
         if isinstance(tool, PythonCodeTool):
             unique_name = f"python-code-tool:{tool.pk}"
+            if connection is not None and connection.name:
+                unique_name = f"{unique_name}/{agent_tool_name(connection.name)}"
             data = self.convert_python_code_tool_to_pydantic(
                 tool,
                 graph_id=graph_id,
@@ -327,6 +338,7 @@ class ConverterService(metaclass=SingletonMeta):
                 storage_allowed_paths_override=storage_allowed_paths_override,
                 storage_org_prefix_override=storage_org_prefix_override,
                 org_id_override=org_id_override,
+                connection=connection,
             )
         elif isinstance(tool, PythonCodeToolConfig):
             unique_name = f"python-code-tool-config:{tool.pk}"
@@ -529,7 +541,16 @@ class ConverterService(metaclass=SingletonMeta):
         storage_allowed_paths_override: list[str] | None = None,
         storage_org_prefix_override: str | None = None,
         org_id_override: int | None = None,
+        connection: CombinedSurfacePythonToolData | None = None,
     ) -> PythonCodeToolData:
+        """Convert a python tool into its run payload, as `connection` configures it.
+
+        The connection's settings override the tool's user-set defaults. Their secret
+        markers stay in the code's globals as written, and each marker's secret name
+        joins `secret_names`, so the sandbox receives the secret the way declared
+        secrets travel and the tool reads it through `resolve_setting`. An empty name
+        or description falls back to the tool's own.
+        """
         storage_allowed_paths = None
         storage_org_prefix = None
         if python_code_tool.use_storage:
@@ -572,17 +593,21 @@ class ConverterService(metaclass=SingletonMeta):
             declared=set(python_code_data.secret_names),
             binned=binned_secret_names(python_code_tool.python_code),
         )
-        merged_kwargs = {**user_defaults, **(python_code_data.global_kwargs or {})}
+        settings = connection.settings if connection is not None else {}
+        merged_kwargs = {**user_defaults, **(python_code_data.global_kwargs or {}), **settings}
+        declared_names = python_code_data.secret_names
+        connection_names = sorted(extract_secret_marker_names(settings) - set(declared_names))
         python_code_data = PythonCodeData(
             **{**python_code_data.model_dump(), "global_kwargs": merged_kwargs},
             # model_dump() omits secret_names (exclude=True), so a plain re-splat
             # would silently drop the declaration for tools.
-            secret_names=python_code_data.secret_names,
+            secret_names=[*declared_names, *connection_names],
         )
         return PythonCodeToolData(
             id=python_code_tool.pk,
-            name=python_code_tool.name,
-            description=python_code_tool.description,
+            name=(connection.name if connection is not None else "") or python_code_tool.name,
+            description=(connection.description if connection is not None else "")
+            or python_code_tool.description,
             variables=variables,
             args_schema=ArgsSchema(**variables_to_args_schema(variables)),
             python_code=python_code_data,
@@ -1223,47 +1248,20 @@ class ConverterService(metaclass=SingletonMeta):
             output_variable_path=subgraph_node.output_variable_path,
         )
 
-    def convert_ngrok_webhook_config_to_pydantic(
-        self, ngrok_webhook_config: NgrokWebhookConfig
-    ) -> NgrokConfigData:
-        auth_token = (
-            secret_resolver.resolve_sealed(
-                secret_id=ngrok_webhook_config.auth_token_secret_id,
-                org_id=ngrok_webhook_config.trigger.org_id,
-                context="NgrokWebhookConfig.auth_token",
-            )
-            or ""
-        )
-        auth = self._convert_trigger_auth(ngrok_webhook_config.trigger)
+    def convert_webhook_trigger_to_pydantic(
+        self, trigger: WebhookTrigger
+    ) -> WebhookTriggerConfigData:
+        """Build the config the webhook service serves `trigger` from.
 
-        trigger = ngrok_webhook_config.trigger
+        Raises:
+            SecretResolutionError: The trigger's auth secret cannot be read.
+        """
+        auth = self._convert_trigger_auth(trigger)
         source_mode, allowed_source_cidrs = published_allowed_senders(
             trigger.id, trigger.source_mode, trigger.allowed_source_cidrs
         )
-        return NgrokConfigData(
-            name=trigger.path,
-            org_id=trigger.org_id,
-            public_id=trigger.public_id.hex,
-            legacy_path_route=trigger.legacy_path_route,
-            source_mode=source_mode,
-            allowed_source_cidrs=allowed_source_cidrs,
-            auth_token=auth_token,
-            domain=ngrok_webhook_config.domain,
-            region=ngrok_webhook_config.region,
-            auth=auth,
-        )
-
-    def convert_direct_webhook_config_to_pydantic(
-        self, direct_webhook_config: DirectWebhookConfig
-    ) -> DirectConfigData:
-        auth = self._convert_trigger_auth(direct_webhook_config.trigger)
-
-        trigger = direct_webhook_config.trigger
-        source_mode, allowed_source_cidrs = published_allowed_senders(
-            trigger.id, trigger.source_mode, trigger.allowed_source_cidrs
-        )
-        return DirectConfigData(
-            name=trigger.path,
+        return WebhookTriggerConfigData(
+            path=trigger.path,
             org_id=trigger.org_id,
             public_id=trigger.public_id.hex,
             legacy_path_route=trigger.legacy_path_route,

@@ -1,11 +1,15 @@
-import { ChangeDetectionStrategy, Component, Input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 import { AppSvgIconComponent } from '@shared/components';
+
+import { SessionWarningItem } from '../../models/warning-messages.model';
+
+const UNREADABLE_WARNING_TEXT = 'A warning was reported without a description.';
 
 @Component({
     selector: 'app-warning-messages',
     imports: [AppSvgIconComponent],
     template: `
-        @if (messages && messages.length > 0) {
+        @if (warningTexts().length > 0) {
             <div class="session-message warning-container">
                 <div
                     class="warning-header"
@@ -32,7 +36,7 @@ import { AppSvgIconComponent } from '@shared/components';
                             Warnings
                         </button>
                     </h3>
-                    <span class="warning-count">({{ messages.length }})</span>
+                    <span class="warning-count">({{ warningTexts().length }})</span>
                 </div>
                 <div
                     class="collapsible-content grid-collapsible"
@@ -40,10 +44,10 @@ import { AppSvgIconComponent } from '@shared/components';
                     [inert]="!isExpanded"
                 >
                     <div class="warning-content">
-                        @for (message of messages; track message; let i = $index) {
+                        @for (text of warningTexts(); track $index; let i = $index) {
                             <div class="warning-item">
                                 <span class="warning-bullet">{{ i + 1 }}.</span>
-                                <p class="warning-text">{{ message }}</p>
+                                <p class="warning-text">{{ text }}</p>
                             </div>
                         }
                     </div>
@@ -158,11 +162,26 @@ import { AppSvgIconComponent } from '@shared/components';
     ],
 })
 export class WarningMessagesComponent {
-    @Input() messages: string[] | null = null;
+    readonly messages = input<SessionWarningItem[] | null>(null);
+
+    protected readonly warningTexts = computed(() => (this.messages() ?? []).map((message) => this.toText(message)));
 
     isExpanded = true;
 
     toggleExpand(): void {
         this.isExpanded = !this.isExpanded;
+    }
+
+    private toText(message: unknown): string {
+        if (typeof message === 'string') {
+            return message;
+        }
+        if (typeof message === 'object' && message !== null && 'reason' in message) {
+            const reason = message.reason;
+            if (typeof reason === 'string' && reason.trim() !== '') {
+                return reason;
+            }
+        }
+        return UNREADABLE_WARNING_TEXT;
     }
 }

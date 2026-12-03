@@ -120,7 +120,7 @@ RUN_SESSION_TEST_POST = {
     "summary": "Test-run a flow from a trigger node",
     "description": (
         "Starts a session at the given trigger node as if `payload` had been delivered "
-        "to it, without the HTTP ingress, tunnel or webhook authentication. The node "
+        "to it, without the HTTP ingress or webhook authentication. The node "
         "must belong to `graph_id` in the active organization. The session is recorded "
         "with the node's trigger type and `is_test_run: true`. Requires both UPDATE and "
         "USE on flows. "
@@ -593,15 +593,80 @@ SESSION_BULK_DELETE_POST = {
 
 SESSION_WARNINGS_GET = {
     "summary": "Get session warnings",
-    "description": "Returns warning messages recorded for a session, if any.",
+    "description": (
+        "Returns the warnings recorded for a session when it started. When none were "
+        "recorded the response has an empty body; a session can also have an empty object "
+        "as `messages`.\n\n"
+        "`messages` is a list. A knowledge warning is an object with a `type` and a "
+        "human-readable `reason` to show the user; the other keys depend on the type:\n"
+        "- `knowledge_collection_without_search_config`: a node of the flow uses a knowledge "
+        "collection with no search configuration set, so the agent cannot search it. Keys: "
+        "`node_id`, `node_name`, `node_type`, `collection_id`, `collection_name`.\n"
+        "- `knowledge_rag_outdated`: a node of the flow or of one of its subflows searches a "
+        "RAG whose index is outdated. Keys: `node_id`, `node_name`, `node_type`, `flow_id`, "
+        "`flow_name` (the flow the node is in), `collection_id`, `collection_name`, "
+        "`rag_type` (`naive` or `graph`), `rag_id`, `outdated_reasons` (reason code to "
+        "detail).\n\n"
+        "`collection_name` and `flow_name` are null when the name could not be looked up. "
+        "An entry may also be a plain string: a warning about the run's variables, as "
+        "earlier versions recorded them. Show a string as it is."
+    ),
     "responses": {
         200: OpenApiResponse(
-            response=OpenApiTypes.STR,
+            response=OpenApiTypes.OBJECT,
             description="Session warnings retrieved successfully.",
             examples=[
                 OpenApiExample(
                     "Warnings present",
-                    value={"messages": ["user_vars_with_no_user"]},
+                    value={
+                        "messages": [
+                            {
+                                "type": "knowledge_collection_without_search_config",
+                                "node_id": 12,
+                                "node_name": "Answer question",
+                                "node_type": "TaskNode",
+                                "collection_id": 4,
+                                "collection_name": "Handbook",
+                                "reason": (
+                                    "Knowledge collection 'Handbook', used by 'Answer "
+                                    "question', has no search configuration set and will "
+                                    "not be available to the agent."
+                                ),
+                            },
+                            {
+                                "type": "knowledge_rag_outdated",
+                                "node_id": 31,
+                                "node_name": "Look up policy",
+                                "node_type": "KnowledgeNode",
+                                "flow_id": 9,
+                                "flow_name": "Lookup subflow",
+                                "collection_id": 4,
+                                "collection_name": "Handbook",
+                                "rag_type": "naive",
+                                "rag_id": 7,
+                                "outdated_reasons": {
+                                    "indexed_document_deleted": "Indexed document was deleted."
+                                },
+                                "reason": (
+                                    "The Naive RAG of knowledge collection 'Handbook', used "
+                                    "by 'Look up policy' in flow 'Lookup subflow', is "
+                                    "outdated (Indexed document was deleted). Re-index it so "
+                                    "that searches use the current documents."
+                                ),
+                            },
+                        ]
+                    },
+                    response_only=True,
+                    status_codes=["200"],
+                ),
+                OpenApiExample(
+                    "Warning recorded as text",
+                    description="A session recorded by an earlier version.",
+                    value={
+                        "messages": [
+                            "Current flow have user-persistent variables, but no user were provided"
+                        ]
+                    },
                     response_only=True,
                     status_codes=["200"],
                 ),

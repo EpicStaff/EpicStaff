@@ -14,20 +14,16 @@ from unittest.mock import patch
 
 import pytest
 import requests
-from django.conf import settings as django_settings
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from rest_framework import status
-from src.shared.models import WebhookConfigData
+from src.shared.models import TRIGGER_CONFIG_CHANNEL, WebhookConfigData, trigger_config_id
 
 from rbac.models.enums import Permission, ResourceType
 from tables.models import Graph, PythonCode
 from tables.models.graph_models import TelegramTriggerNode, WebhookTriggerNode
 from tables.models.webhook_models import (
-    DirectWebhookConfig,
-    NgrokWebhookConfig,
-    ProviderType,
     WebhookTrigger,
     WebhookTriggerAuth,
     WebhookTriggerAuthKind,
@@ -50,20 +46,8 @@ def public_base_url(settings):
     settings.WEBHOOK_PUBLIC_BASE_URL = PUBLIC_BASE_URL
 
 
-def _direct_trigger(org, path: str, *, legacy_path_route: bool = False) -> WebhookTrigger:
-    trigger = WebhookTrigger.objects.create(
-        path=path, provider_type=ProviderType.DIRECT, org=org, legacy_path_route=legacy_path_route
-    )
-    DirectWebhookConfig.objects.create(trigger=trigger)
-    return trigger
-
-
-def _ngrok_trigger(org, path: str, *, legacy_path_route: bool = False) -> WebhookTrigger:
-    trigger = WebhookTrigger.objects.create(
-        path=path, provider_type=ProviderType.NGROK, org=org, legacy_path_route=legacy_path_route
-    )
-    NgrokWebhookConfig.objects.create(trigger=trigger, name="tunnel", domain="my.ngrok.app")
-    return trigger
+def _trigger(org, path: str, *, legacy_path_route: bool = False) -> WebhookTrigger:
+    return WebhookTrigger.objects.create(path=path, org=org, legacy_path_route=legacy_path_route)
 
 
 def _published_config_sets(redis_client_mock) -> list[WebhookConfigData]:
@@ -71,15 +55,15 @@ def _published_config_sets(redis_client_mock) -> list[WebhookConfigData]:
     return [
         WebhookConfigData.model_validate_json(call.kwargs["message"])
         for call in redis_client_mock.publish.call_args_list
-        if call.kwargs.get("channel") == django_settings.REDIS_TUNNEL_CONFIG_CHANNEL
+        if call.kwargs.get("channel") == TRIGGER_CONFIG_CHANNEL
     ]
 
 
 def _routing_of(config_set: WebhookConfigData) -> set[tuple[str, str, str, bool]]:
-    """(provider id, public id, path, legacy route) of every config in the set."""
+    """(config id, public id, path, legacy route) of every config in the set."""
     return {
-        (config.unique_id, config.public_id, config.name, config.legacy_path_route)
-        for config in [*config_set.ngrok_configs, *config_set.direct_configs]
+        (config.config_id, config.public_id, config.path, config.legacy_path_route)
+        for config in config_set.triggers
     }
 
 
@@ -93,28 +77,28 @@ class TestPublishedConfigs:
         self, acme, beta, redis_client_mock
     ):
         """Two organizations' triggers on one path: the trigger id tells their URLs apart."""
-        acme_trigger = _direct_trigger(acme, "orders", legacy_path_route=True)
-        beta_trigger = _ngrok_trigger(beta, "orders")
+        acme_trigger = _trigger(acme, "orders", legacy_path_route=True)
+        beta_trigger = _trigger(beta, "orders")
 
         assert WebhookTriggerService().register_webhooks() is True
 
         [config_set] = _published_config_sets(redis_client_mock)
         assert _routing_of(config_set) == {
-            (f"direct:{acme.id}:orders", acme_trigger.public_id.hex, "orders", True),
-            (f"ngrok:{beta.id}:orders", beta_trigger.public_id.hex, "orders", False),
+            (trigger_config_id(acme.id, "orders"), acme_trigger.public_id.hex, "orders", True),
+            (trigger_config_id(beta.id, "orders"), beta_trigger.public_id.hex, "orders", False),
         }
 
     def test_the_query_count_does_not_grow_with_the_number_of_triggers(
         self, acme, redis_client_mock
     ):
-        _direct_trigger(acme, "first")
-        _ngrok_trigger(acme, "second")
+        _trigger(acme, "first")
+        _trigger(acme, "second")
         with CaptureQueriesContext(connection) as two_triggers:
             WebhookTriggerService().register_webhooks()
 
         for index in range(4):
-            _direct_trigger(acme, f"direct-{index}")
-            _ngrok_trigger(acme, f"ngrok-{index}")
+            _trigger(acme, f"more-{index}")
+            _trigger(acme, f"other-{index}")
         with CaptureQueriesContext(connection) as ten_triggers:
             WebhookTriggerService().register_webhooks()
 
@@ -126,8 +110,8 @@ class TestTriggerUrls:
     def test_live_url_carries_the_trigger_id_and_legacy_url_only_a_legacy_trigger(
         self, client_as, admin_acme, acme
     ):
-        legacy = _direct_trigger(acme, "legacy-orders", legacy_path_route=True)
-        current = _direct_trigger(acme, "orders")
+        legacy = _trigger(acme, "legacy-orders", legacy_path_route=True)
+        current = _trigger(acme, "orders")
         client = client_as(admin_acme)
         client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
 
@@ -161,8 +145,8 @@ class TestTriggerUrls:
     def test_two_organizations_triggers_on_one_path_get_different_urls(
         self, client_as, admin_acme, acme, beta
     ):
-        acme_trigger = _direct_trigger(acme, "orders")
-        beta_trigger = _direct_trigger(beta, "orders")
+        acme_trigger = _trigger(acme, "orders")
+        beta_trigger = _trigger(beta, "orders")
         client = client_as(admin_acme)
         client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
 
@@ -179,12 +163,12 @@ class TestTriggerUrls:
     ):
         client = client_as(admin_acme)
         client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
-        _direct_trigger(acme, "first")
+        _trigger(acme, "first")
         with CaptureQueriesContext(connection) as one_trigger:
             client.get(reverse("webhooktrigger-list"))
 
         for index in range(5):
-            _direct_trigger(acme, f"more-{index}", legacy_path_route=index % 2 == 0)
+            _trigger(acme, f"more-{index}", legacy_path_route=index % 2 == 0)
         with CaptureQueriesContext(connection) as six_triggers:
             response = client.get(reverse("webhooktrigger-list"))
 
@@ -204,7 +188,7 @@ class TestStopLegacyUrl:
     def test_stopping_clears_the_flag_and_tells_the_webhook_service(
         self, admin_client, acme, redis_client_mock, django_capture_on_commit_callbacks
     ):
-        trigger = _direct_trigger(acme, "orders", legacy_path_route=True)
+        trigger = _trigger(acme, "orders", legacy_path_route=True)
 
         with django_capture_on_commit_callbacks(execute=True):
             response = admin_client.post(_stop_url(trigger))
@@ -219,13 +203,13 @@ class TestStopLegacyUrl:
         assert trigger.legacy_path_route is False
         [config_set] = _published_config_sets(redis_client_mock)
         assert _routing_of(config_set) == {
-            (f"direct:{acme.id}:orders", trigger.public_id.hex, "orders", False)
+            (trigger_config_id(acme.id, "orders"), trigger.public_id.hex, "orders", False)
         }
 
     def test_a_second_call_changes_nothing_and_answers_the_same(
         self, admin_client, acme, redis_client_mock, django_capture_on_commit_callbacks
     ):
-        trigger = _direct_trigger(acme, "orders", legacy_path_route=True)
+        trigger = _trigger(acme, "orders", legacy_path_route=True)
         with django_capture_on_commit_callbacks(execute=True):
             first = admin_client.post(_stop_url(trigger))
 
@@ -239,7 +223,7 @@ class TestStopLegacyUrl:
     def test_a_trigger_that_never_had_the_old_url_is_a_no_op(
         self, admin_client, acme, redis_client_mock, django_capture_on_commit_callbacks
     ):
-        trigger = _direct_trigger(acme, "orders")
+        trigger = _trigger(acme, "orders")
 
         with django_capture_on_commit_callbacks(execute=True):
             response = admin_client.post(_stop_url(trigger))
@@ -251,7 +235,7 @@ class TestStopLegacyUrl:
     def test_a_viewer_without_update_permission_gets_403(
         self, client_as, viewer_only, acme, redis_client_mock
     ):
-        trigger = _direct_trigger(acme, "orders", legacy_path_route=True)
+        trigger = _trigger(acme, "orders", legacy_path_route=True)
         client = client_as(viewer_only)
         client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
 
@@ -263,7 +247,7 @@ class TestStopLegacyUrl:
         assert _published_config_sets(redis_client_mock) == []
 
     def test_another_organizations_trigger_is_404(self, admin_client, beta, redis_client_mock):
-        trigger = _direct_trigger(beta, "orders", legacy_path_route=True)
+        trigger = _trigger(beta, "orders", legacy_path_route=True)
 
         response = admin_client.post(_stop_url(trigger))
 
@@ -275,7 +259,7 @@ class TestStopLegacyUrl:
     def test_with_trigger_nodes_attached_it_needs_flows_use_like_an_update(
         self, custom_role_client, acme, redis_client_mock, mock_telegram_service
     ):
-        trigger = _direct_trigger(acme, "orders", legacy_path_route=True)
+        trigger = _trigger(acme, "orders", legacy_path_route=True)
         graph = Graph.objects.create(name="Inbound orders", org=acme)
         WebhookTriggerNode.objects.create(
             graph=graph,
@@ -307,7 +291,7 @@ class TestStopLegacyUrl:
     def test_with_trigger_nodes_attached_a_caller_with_flows_use_stops_it(
         self, custom_role_client, acme, redis_client_mock, mock_telegram_service
     ):
-        trigger = _direct_trigger(acme, "orders", legacy_path_route=True)
+        trigger = _trigger(acme, "orders", legacy_path_route=True)
         WebhookTriggerNode.objects.create(
             graph=Graph.objects.create(name="Inbound orders", org=acme),
             node_name="Incoming",
@@ -333,7 +317,7 @@ class TestStopLegacyUrl:
 def _bot_registered_at_the_old_url(org, path: str) -> TelegramTriggerNode:
     """A legacy trigger whose Telegram bot was registered at /webhooks/<path>/ before the
     upgrade, as nothing has registered it again since."""
-    trigger = _direct_trigger(org, path, legacy_path_route=True)
+    trigger = _trigger(org, path, legacy_path_route=True)
     WebhookTriggerService().set_trigger_auth_secret(
         trigger,
         secret=secret_service.create(

@@ -10,7 +10,7 @@ import pytest
 from loguru import logger as loguru_logger
 
 from tables.models.graph_models import Graph, TelegramTriggerNode
-from tables.models.webhook_models import NgrokWebhookConfig, ProviderType, WebhookTrigger
+from tables.models.webhook_models import WebhookTrigger
 from tables.services.secrets import secret_service
 from tables.services.telegram_trigger_service import TelegramTriggerService
 from tables.services.webhook_trigger_service import WebhookTriggerService
@@ -34,21 +34,17 @@ def captured_log_records():
 
 
 @pytest.fixture(autouse=True)
-def _stub_tunnel_resync(monkeypatch):
+def _stub_config_publish(monkeypatch):
     monkeypatch.setattr(WebhookTriggerService, "register_webhooks", lambda self: True)
 
 
+@pytest.fixture(autouse=True)
+def _reachable_server(server_with_public_https):
+    """Telegram can call the server, so the missing Telegram secret is the first blocker."""
+
+
 def _create_node_without_telegram_secret(org):
-    trigger = WebhookTrigger.objects.create(
-        path="signal-logging-path", provider_type=ProviderType.NGROK, org=org
-    )
-    NgrokWebhookConfig.objects.create(
-        trigger=trigger,
-        name="cfg-signal-logging",
-        auth_token_secret=secret_service.create(
-            text="ngrok-token", org=org, name="signal-logging-ngrok-secret"
-        ),
-    )
+    trigger = WebhookTrigger.objects.create(path="signal-logging-path", org=org)
     return TelegramTriggerNode.objects.create(
         node_name="signal-logging-node",
         graph=Graph.objects.create(name="signal-logging-graph", org=org),

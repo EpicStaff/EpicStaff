@@ -5,7 +5,9 @@
 # (set once when the tool is configured for an agent) rather than an
 # agent-callable argument. The sandbox executor injects configured values as
 # module-level globals before this function runs — see
-# `globals().get("api_key")` below.
+# `resolve_setting(globals(), "api_key")` below.
+
+from epicstaff_common import resolve_setting
 
 SERPER_SEARCH_URL = "https://google.serper.dev/search"
 DEFAULT_TIMEOUT_SECONDS = 15.0
@@ -83,7 +85,7 @@ def main(
         if not query or len(query) < MIN_QUERY_LENGTH:
             return f"Error: query must be at least {MIN_QUERY_LENGTH} characters long."
 
-        api_key = globals().get("api_key")
+        api_key = resolve_setting(globals(), "api_key")
         if not api_key:
             return (
                 "Error: Serper API key is missing. Configure the 'api_key' field "

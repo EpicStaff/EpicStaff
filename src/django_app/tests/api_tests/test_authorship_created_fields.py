@@ -147,13 +147,7 @@ CREATED_AT_RESOURCES = [
         "/api/gemini-realtime-configs/", GeminiRealtimeConfig, "custom_name", "renamed-gemini"
     ),
     CreatedAtResource("/api/realtime-channels/", RealtimeChannel, "name", "renamed-channel"),
-    CreatedAtResource(
-        "/api/webhook-triggers/",
-        WebhookTrigger,
-        "path",
-        "renamed-trigger-path",
-        extra_payload=lambda: {"provider_type": None},
-    ),
+    CreatedAtResource("/api/webhook-triggers/", WebhookTrigger, "path", "renamed-trigger-path"),
     CreatedAtResource("/api/agent-definitions/", AgentDefinition, "name", "renamed-agent"),
 ]
 

@@ -47,6 +47,7 @@
                             <button
                                 type="button"
                                 class="section-toggle"
+                                [attr.data-test]="'ai-models-section-toggle-' + section.key"
                                 [attr.aria-expanded]="expanded"
                                 [attr.aria-controls]="'ai-models-section-' + section.key"
                                 (click)="toggleSection(section.key)"

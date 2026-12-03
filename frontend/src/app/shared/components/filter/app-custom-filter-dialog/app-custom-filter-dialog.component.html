@@ -82,6 +82,7 @@
                 matTooltip="First value"
                 [ngModel]="primaryValue()"
                 (ngModelChange)="primaryValue.set($event)"
+                [ngModelOptions]="{ standalone: true }"
             />
         </div>
 
@@ -147,6 +148,7 @@
                 matTooltip="Second value"
                 [ngModel]="secondaryValue()"
                 (ngModelChange)="secondaryValue.set($event)"
+                [ngModelOptions]="{ standalone: true }"
             />
         </div>
     </div>

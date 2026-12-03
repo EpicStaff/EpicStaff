@@ -179,7 +179,10 @@ import { TriggerFilterDropdownComponent } from './trigger-filter-dropdown.compon
                         </tr>
                     } @else {
                         @for (session of sessions; track trackById($index, session)) {
-                            <tr [class.row-expanded]="!externalPreview && expandedSessionId() === session.id">
+                            <tr
+                                [attr.data-test]="'session-row-' + session.id"
+                                [class.row-expanded]="!externalPreview && expandedSessionId() === session.id"
+                            >
                                 <td
                                     class="col-select"
                                     *appHasPermission="[ResourceCode.Flows, [ActionCode.Export, ActionCode.Delete]]"
@@ -198,7 +201,10 @@ import { TriggerFilterDropdownComponent } from './trigger-filter-dropdown.compon
                                 >
                                     {{ runTypeLabels[getRunType(session.trigger)] }}
                                 </td>
-                                <td class="col-status">
+                                <td
+                                    class="col-status"
+                                    data-test="session-status"
+                                >
                                     <app-flow-session-status-badge
                                         [status]="session.status"
                                     ></app-flow-session-status-badge>
@@ -275,6 +281,7 @@ import { TriggerFilterDropdownComponent } from './trigger-filter-dropdown.compon
                                         <button
                                             type="button"
                                             class="icon-img-btn"
+                                            data-test="session-view-button"
                                             aria-label="View session"
                                             matTooltip="View session"
                                             matTooltipPosition="above"
@@ -297,6 +304,7 @@ import { TriggerFilterDropdownComponent } from './trigger-filter-dropdown.compon
                                         <ng-container *appHasPermission="[ResourceCode.Flows, ActionCode.Delete]">
                                             @if (!canStop(session.status)) {
                                                 <app-icon-button
+                                                    data-test="session-delete-button"
                                                     icon="x"
                                                     size="1.5rem"
                                                     ariaLabel="Delete session"

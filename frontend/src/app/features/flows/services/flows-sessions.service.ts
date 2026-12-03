@@ -161,8 +161,9 @@ export class GraphSessionService {
         return this.http.post<void>(`${this.apiUrl}${sessionId}/stop/`, {});
     }
 
-    getSessionWarnings(sessionId: string): Observable<WarningMessages> {
-        return this.http.get<WarningMessages>(`${this.apiUrl}${sessionId}/warnings/`);
+    /** Emits `null` when no warnings were stored for the session: the endpoint then answers with a `null` body. */
+    getSessionWarnings(sessionId: string): Observable<WarningMessages | null> {
+        return this.http.get<WarningMessages | null>(`${this.apiUrl}${sessionId}/warnings/`);
     }
 
     getSessionMessages(

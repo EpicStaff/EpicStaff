@@ -13,6 +13,7 @@ from unittest.mock import MagicMock
 
 import litellm
 import pytest
+from app.emitters import redis_tool_events
 from app.emitters.redis_tool_events import RedisStreamToolEventEmitter
 from app.llm.client import LLMChunk
 from shared.knowledge.target import KnowledgeSearchTarget
@@ -172,7 +173,7 @@ async def test_on_tool_result_resolves_name_from_prior_call():
     assert payload["truncated"] is False
 
 
-async def test_on_tool_result_without_prior_call_has_null_name():
+async def test_on_tool_result_without_prior_call_has_null_name_and_duration():
     emitter, published = _make_emitter()
     await emitter.on_tool_result(
         ToolResult(tool_call_id="unknown_call", content="x", is_error=False)
@@ -180,6 +181,240 @@ async def test_on_tool_result_without_prior_call_has_null_name():
 
     payload = _decode_payload(published[0])
     assert payload["name"] is None
+    assert payload["duration_ms"] is None
+
+
+# ---------------------------------------------------------------------------
+# Sensitive tool-call arguments
+# ---------------------------------------------------------------------------
+
+
+async def _published_arguments(arguments: str) -> str:
+    emitter, published = _make_emitter()
+    await emitter.on_tool_call({"id": "call_1", "name": "fetch", "arguments": arguments})
+    return _decode_payload(published[0])["arguments"]
+
+
+@pytest.mark.parametrize(
+    ("arguments", "expected"),
+    [
+        pytest.param(
+            '{"query": "weather", "api_key": "sk-live-1"}',
+            {"query": "weather", "api_key": "***"},
+            id="sensitive-key-masked-plain-key-kept",
+        ),
+        pytest.param(
+            '{"connection": {"password": "hunter2", "user": "bob"}, "items": [{"token": "t-1"}]}',
+            {"connection": {"password": "***", "user": "bob"}, "items": [{"token": "***"}]},
+            id="nested",
+        ),
+        pytest.param('[{"secret": "s-1", "id": 3}]', [{"secret": "***", "id": 3}], id="top-level-array"),
+    ],
+)
+async def test_tool_call_arguments_reach_the_session_with_sensitive_values_masked(arguments, expected):
+    assert json.loads(await _published_arguments(arguments)) == expected
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        pytest.param('{"apikey":"x123"}', {"apikey": "***"}, id="compact"),
+        pytest.param('{"api_key": "sk-live-abc", "q": 1}', {"api_key": "***", "q": 1}, id="plain-key-kept"),
+        pytest.param(
+            '{"credentials": {"user": "u", "pin": "4321"}}',
+            {"credentials": "***"},
+            id="object-under-a-sensitive-key",
+        ),
+    ],
+)
+async def test_json_inside_a_string_value_is_masked_by_key(body, expected):
+    published = json.loads(await _published_arguments(json.dumps({"body": body})))
+
+    assert json.loads(published["body"]) == expected
+
+
+async def test_non_ascii_arguments_stay_readable():
+    assert await _published_arguments('{"city": "Kraków"}') == '{"city": "Kraków"}'
+
+
+@pytest.mark.parametrize(
+    ("arguments", "expected"),
+    [
+        pytest.param(
+            "api_key=sk-live-1", "<hidden: not a JSON object or array, 17 characters>", id="not-json"
+        ),
+        pytest.param(
+            '"sk-live-1"', "<hidden: not a JSON object or array, 11 characters>", id="json-scalar"
+        ),
+        pytest.param(
+            "[" * 100_000 + "]" * 100_000,
+            "<hidden: could not be masked, 200000 characters>",
+            id="too-deeply-nested",
+        ),
+        pytest.param("", "", id="empty-has-nothing-to-hide"),
+    ],
+)
+async def test_arguments_that_cannot_be_masked_are_hidden(arguments, expected):
+    assert await _published_arguments(arguments) == expected
+
+
+# ---------------------------------------------------------------------------
+# Secrets the run opened, masked by value
+# ---------------------------------------------------------------------------
+
+# Holds an `&`, where the name rules (`api_key=…`) stop.
+_OPENED = "opened&value-42"
+
+
+@pytest.mark.parametrize(
+    ("arguments", "expected"),
+    [
+        pytest.param({"note": _OPENED}, {"note": "[REDACTED]"}, id="harmless-key"),
+        pytest.param(
+            {"items": [{"text": f"use {_OPENED} here"}], "page": 2},
+            {"items": [{"text": "use [REDACTED] here"}], "page": 2},
+            id="nested",
+        ),
+        pytest.param(
+            {"body": json.dumps({"key": _OPENED})},
+            {"body": '{"key": "[REDACTED]"}'},
+            id="json-inside-a-string",
+        ),
+        pytest.param(
+            {"url": f"https://example.com/data?api_key={_OPENED}"},
+            {"url": "https://example.com/data?api_key=***"},
+            id="before-the-name-rules",
+        ),
+    ],
+)
+async def test_a_secret_the_run_opened_is_masked_in_tool_call_arguments(arguments, expected):
+    emitter, published = _make_emitter()
+    emitter.register_secret(_OPENED)
+
+    await emitter.on_tool_call(
+        {"id": "call_1", "name": "fetch", "arguments": json.dumps(arguments)}
+    )
+
+    assert json.loads(_decode_payload(published[0])["arguments"]) == expected
+
+
+def _loop_result(final_text: str) -> LoopResult:
+    return LoopResult(
+        final_text=final_text,
+        tool_invocations=0,
+        iterations=1,
+        stop_reason="completed",
+        token_usage=TokenUsage(),
+    )
+
+
+@pytest.mark.parametrize(
+    ("publish", "field"),
+    [
+        pytest.param(
+            lambda emitter, text: emitter.on_tool_result(
+                ToolResult(tool_call_id="call_1", content=text, is_error=False)
+            ),
+            "content",
+            id="tool-result-content",
+        ),
+        pytest.param(
+            lambda emitter, text: emitter.on_task_finish("task_a", 0, _loop_result(text)),
+            "message",
+            id="task-finish-message",
+        ),
+    ],
+)
+async def test_a_secret_the_run_opened_is_masked_before_the_text_is_truncated(publish, field):
+    emitter, published = _make_emitter()
+    emitter.register_secret(_OPENED)
+
+    # The value straddles the 2000-character limit: masked first, no prefix of it is left.
+    await publish(emitter, "y" * 1995 + _OPENED)
+
+    assert _decode_payload(published[0])[field] == "y" * 1995 + "[REDA"
+
+
+async def test_a_secret_the_run_opened_is_masked_in_the_knowledge_query_before_name_rules():
+    emitter, published = _make_emitter()
+    emitter.register_secret(_OPENED)
+
+    # The name rule alone stops at the `&` and would leave the rest of the value.
+    await emitter.on_knowledge_search(_make_knowledge_target(), f"docs for api_key={_OPENED}", [])
+
+    assert _decode_payload(published[0])["knowledge_query"] == "docs for api_key=***"
+
+
+@pytest.mark.parametrize(
+    ("result", "error", "field", "expected"),
+    [
+        pytest.param(
+            [FoundChunk(order=0, similarity=0.9, text=f"the key is {_OPENED}")],
+            None,
+            "chunks",
+            [{"order": 0, "similarity": 0.9, "text": "the key is [REDACTED]", "source": "", "document_id": None}],
+            id="chunk-text",
+        ),
+        pytest.param(f"answer: {_OPENED}", None, "answer", "answer: [REDACTED]", id="graph-answer"),
+        pytest.param([], f"failed with {_OPENED}", "error", "failed with [REDACTED]", id="error"),
+    ],
+)
+async def test_a_secret_the_run_opened_is_masked_in_the_knowledge_search_result(
+    result, error, field, expected
+):
+    emitter, published = _make_emitter()
+    emitter.register_secret(_OPENED)
+
+    await emitter.on_knowledge_search(_make_knowledge_target(), "q", result, error=error)
+
+    assert _decode_payload(published[0])[field] == expected
+
+
+async def test_a_secret_the_run_opened_is_masked_in_the_agent_error():
+    emitter, published = _make_emitter()
+    emitter.register_secret(_OPENED)
+
+    await emitter.on_error(RuntimeError(f"provider rejected key {_OPENED}"))
+
+    assert published[0]["type"] == "agent.error"
+    assert _decode_payload(published[0])["error"] == "provider rejected key [REDACTED]"
+
+
+async def test_the_final_result_is_flow_data_and_keeps_what_the_agent_wrote():
+    emitter, published = _make_emitter()
+    emitter.register_secret(_OPENED)
+
+    await emitter.on_final(_loop_result(f"the key is {_OPENED}"))
+
+    assert published[0]["type"] == "agent.result"
+    assert _decode_payload(published[0])["final_text"] == f"the key is {_OPENED}"
+
+
+async def test_a_secret_the_run_opened_is_masked_in_a_held_back_knowledge_call():
+    emitter, published = _make_emitter()
+    emitter.register_knowledge_tool("search_docs_naive")
+    emitter.register_secret(_OPENED)
+
+    await emitter.on_tool_call(
+        {"id": "call_1", "name": "search_docs_naive", "arguments": json.dumps({"query": _OPENED})}
+    )
+    await emitter.on_tool_result(
+        ToolResult(tool_call_id="call_1", content="Tool timed out", is_error=True)
+    )
+
+    assert json.loads(_decode_payload(published[0])["arguments"]) == {"query": "[REDACTED]"}
+
+
+async def test_long_arguments_are_masked_before_they_are_truncated():
+    emitter, published = _make_emitter()
+    arguments = json.dumps({"api_key": "sk-live-1", "text": "x" * 3000})
+
+    await emitter.on_tool_call({"id": "call_1", "name": "fetch", "arguments": arguments})
+
+    payload = _decode_payload(published[0])
+    assert payload["arguments"].startswith('{"api_key": "***", "text": "xxx')
+    assert payload["truncated"] is True
+    assert "sk-live-1" not in published[0]["payload"]
 
 
 # ---------------------------------------------------------------------------
@@ -189,7 +424,7 @@ async def test_on_tool_result_without_prior_call_has_null_name():
 
 async def test_on_tool_call_truncates_long_arguments():
     emitter, published = _make_emitter()
-    long_arguments = "x" * 3000
+    long_arguments = json.dumps({"text": "x" * 3000})
     await emitter.on_tool_call({"id": "call_1", "name": "search", "arguments": long_arguments})
 
     payload = _decode_payload(published[0])
@@ -620,7 +855,9 @@ async def test_on_knowledge_search_publishes_full_payload_shape():
         )
     ]
 
-    await emitter.on_knowledge_search(_make_knowledge_target(), "what is epicstaff", chunks)
+    await emitter.on_knowledge_search(
+        _make_knowledge_target(), "what is epicstaff", chunks, duration_ms=250
+    )
 
     assert len(published) == 1
     assert published[0]["type"] == "agent.knowledge_search"
@@ -635,6 +872,7 @@ async def test_on_knowledge_search_publishes_full_payload_shape():
         "chunks": [chunks[0].model_dump()],
         "answer": None,
         "token_usage": {},
+        "duration_ms": 250,
     }
 
 
@@ -657,6 +895,7 @@ async def test_on_knowledge_search_error_payload_shape():
         "what is epicstaff",
         [],
         error="connection refused",
+        duration_ms=30000,
     )
 
     assert len(published) == 1
@@ -672,8 +911,17 @@ async def test_on_knowledge_search_error_payload_shape():
         "chunks": [],
         "answer": None,
         "token_usage": {},
+        "duration_ms": 30000,
         "error": "connection refused",
     }
+
+
+async def test_on_knowledge_search_masks_a_secret_named_in_the_query():
+    emitter, published = _make_emitter()
+
+    await emitter.on_knowledge_search(_make_knowledge_target(), "docs for api_key=sk-live-1", [])
+
+    assert _decode_payload(published[0])["knowledge_query"] == "docs for api_key=***"
 
 
 async def test_on_knowledge_search_success_payload_omits_error_key():
@@ -708,16 +956,56 @@ async def test_on_knowledge_search_publish_failure_does_not_propagate():
 # ---------------------------------------------------------------------------
 
 
-async def test_registered_knowledge_tool_suppresses_live_tool_events():
+async def test_reported_knowledge_search_suppresses_live_tool_events():
     emitter, published = _make_emitter()
     emitter.register_knowledge_tool("search_docs_naive")
 
     await emitter.on_tool_call({"id": "call_1", "name": "search_docs_naive", "arguments": "{}"})
+    await emitter.on_knowledge_search(_make_knowledge_target(), "q", [], duration_ms=40)
     await emitter.on_tool_result(
         ToolResult(tool_call_id="call_1", content="chunk text", is_error=False)
     )
 
-    assert published == []
+    assert [fields["type"] for fields in published] == ["agent.knowledge_search"]
+
+
+async def test_knowledge_search_that_never_reported_publishes_its_call_and_result(monkeypatch):
+    clock = {"now": 100.0}
+    monkeypatch.setattr(redis_tool_events, "monotonic", lambda: clock["now"])
+    emitter, published = _make_emitter()
+    emitter.register_knowledge_tool("search_docs_naive")
+    await emitter.on_task_start("task_a", 0)
+
+    await emitter.on_tool_call(
+        {
+            "id": "call_1",
+            "name": "search_docs_naive",
+            "arguments": '{"query": "refund policy", "token": "t-1"}',
+        }
+    )
+    # The tool timeout cancels the search before it reaches on_knowledge_search.
+    clock["now"] += 30
+    await emitter.on_tool_result(
+        ToolResult(
+            tool_call_id="call_1",
+            content="Tool 'search_docs_naive' timed out after 30s",
+            is_error=True,
+        )
+    )
+
+    assert [fields["type"] for fields in published] == [
+        "agent.task_start",
+        "agent.tool_call",
+        "agent.tool_result",
+    ]
+    call_payload = _decode_payload(published[1])
+    assert (call_payload["id"], call_payload["name"]) == ("call_1", "search_docs_naive")
+    assert json.loads(call_payload["arguments"]) == {"query": "refund policy", "token": "***"}
+    assert call_payload["task"] == {"name": "task_a", "order": 0}
+    result_payload = _decode_payload(published[2])
+    assert result_payload["content"] == "Tool 'search_docs_naive' timed out after 30s"
+    assert result_payload["is_error"] is True
+    assert result_payload["duration_ms"] == 30000
 
 
 async def test_unregistered_tool_still_publishes_live_events():
@@ -743,6 +1031,7 @@ async def test_suppressed_knowledge_tool_step_does_not_consume_usage_delta():
         LLMChunk(usage={"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15})
     )
     await emitter.on_tool_call({"id": "call_1", "name": "search_docs_naive", "arguments": "{}"})
+    await emitter.on_knowledge_search(_make_knowledge_target(), "q", [])
     await emitter.on_tool_result(
         ToolResult(tool_call_id="call_1", content="chunk text", is_error=False)
     )
@@ -752,8 +1041,8 @@ async def test_suppressed_knowledge_tool_step_does_not_consume_usage_delta():
     )
     await emitter.on_tool_call({"id": "call_2", "name": "other_tool", "arguments": "{}"})
 
-    assert len(published) == 1
-    payload = _decode_payload(published[0])
+    assert [fields["type"] for fields in published] == ["agent.knowledge_search", "agent.tool_call"]
+    payload = _decode_payload(published[1])
     # Neither the suppressed tool_call nor tool_result consumed a delta, so
     # the full accumulated usage from both chunks rolls into this event.
     assert payload["token_usage"] == {

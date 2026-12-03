@@ -4,6 +4,7 @@ from dataclasses import asdict
 
 from agents.serializers.surface_serializers import SurfaceReadSerializer
 from agents.services.node_surface_service import NodeSurfaceService
+from agents.services.tool_connection_impact_service import ToolConnectionImpactService
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import NOT_PROVIDED, Count, Exists, F, OuterRef, Prefetch, Q, Value
@@ -76,8 +77,10 @@ from tables.constants.decision_table_constants import (
     CONDITION_INPUT_FIELDS,
 )
 from tables.exceptions import (
+    BuiltInToolCopyRequiresVenvCreateError,
     BuiltInToolModificationError,
     BulkSaveValidationError,
+    ToolUpdateBreaksConnectionsError,
 )
 from tables.filters import (
     KeyValueTableEntryOrderingFilter,
@@ -163,7 +166,6 @@ from tables.models.realtime_models import (
 )
 from tables.models.tool_filter_preset_models import ToolFilterPreset
 from tables.models.webhook_models import (
-    ProviderType,
     RealtimeChannel,
     TwilioChannel,
     WebhookTrigger,
@@ -218,6 +220,7 @@ from tables.serializers.model_serializers import (
     RealtimeTranscriptionModelSerializer,
     ScheduleTriggerNodeSerializer,
     SecretSerializer,
+    SecretValueSerializer,
     StartNodeSerializer,
     SubGraphNodeSerializer,
     TaskNodeSerializer,
@@ -281,12 +284,14 @@ from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tables.services.recycle_bin.sources import RecycleBinSource
 from tables.services.redis_service import RedisService
 from tables.services.run_admission import RunKind, RunSubject, assert_run_admitted
-from tables.services.secrets import secret_resolver, secret_usage_service
+from tables.services.secrets import secret_resolver, secret_service, secret_usage_service
+from tables.services.secrets.request_actor import actor_from_request
 from tables.services.secrets.secret_code_inspector import (
     SecretCodeInspector,
     secret_code_access,
 )
 from tables.services.secrets.secret_use_checks import (
+    check_agent_node_write,
     check_elevenlabs_realtime_config_write,
     check_gemini_realtime_config_write,
     check_mcp_tool_write,
@@ -297,6 +302,7 @@ from tables.services.secrets.secret_use_checks import (
     check_realtime_config_write,
     check_realtime_transcription_config_write,
     check_system_one_config_write,
+    check_task_node_write,
     check_telegram_trigger_node_write,
     check_twilio_channel_write,
     check_webhook_trigger_node_write,
@@ -338,7 +344,7 @@ from tables.swagger_schemas.knowledge_schemas.graph_bulk_save_schemas import (
     SAVE_FLOW_SWAGGER as _SAVE_FLOW_SWAGGER,
 )
 from tables.swagger_schemas.partial_import_schemas import PARTIAL_IMPORT_SWAGGER
-from tables.swagger_schemas.secret_schemas import SECRET_USAGE_GET
+from tables.swagger_schemas.secret_schemas import SECRET_USAGE_GET, SECRET_VALUE_PUT
 from tables.swagger_schemas.tools_schemas import (
     MCP_TOOL_BULK_DELETE_POST,
     MCP_TOOL_COPY_POST,
@@ -493,6 +499,24 @@ class PythonCodeToolViewSet(
         super().__init__(*args, **kwargs)
         self.import_export_service = ViewSetImportExportService(EntityType.PYTHON_CODE_TOOL)
 
+    @transaction.atomic
+    def perform_update(self, serializer):
+        """Save the tool, unless new variables break connections the caller didn't confirm.
+
+        Raises:
+            ToolUpdateBreaksConnectionsError: The new variables make a setting required
+                that some allowed connections don't set, and the request lacks
+                `?confirm_broken_connections=true`.
+        """
+        confirmed = self.request.query_params.get("confirm_broken_connections", "").lower()
+        if "variables" in serializer.validated_data and confirmed != "true":
+            broken = ToolConnectionImpactService.find_broken_connections(
+                serializer.instance, serializer.validated_data["variables"]
+            )
+            if broken:
+                raise ToolUpdateBreaksConnectionsError(broken)
+        super().perform_update(serializer)
+
     def get_queryset(self):
         # Only a user has favorites; any other caller (a plugin service account,
         # the system API key) sees none rather than a filter on a non-user.
@@ -528,6 +552,13 @@ class PythonCodeToolViewSet(
             secret_code_access.assert_user_may_recreate(
                 request.user, self.get_active_org_id(), declared
             )
+        # A copy of a built-in tool with libraries gets a venv with them in this org.
+        if instance.built_in and instance.libraries:
+            effective_permissions = PermissionResolver().resolve(
+                user=request.user, org_id=self.get_active_org_id()
+            )
+            if not effective_permissions.can(ResourceType.VENVS, Permission.CREATE):
+                raise BuiltInToolCopyRequiresVenvCreateError()
 
     @extend_schema(methods=["POST"], **PYTHON_CODE_TOOL_FAVORITE_POST)
     @extend_schema(methods=["DELETE"], **PYTHON_CODE_TOOL_FAVORITE_DELETE)
@@ -1335,6 +1366,7 @@ class AudioTranscriptionNodeViewSet(
 
 
 class TaskNodeViewSet(
+    SecretUseCheckedViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
     ContentHashPreconditionMixin,
@@ -1357,6 +1389,7 @@ class TaskNodeViewSet(
         "inline_surface__knowledge__graph_drift_search_config",
     )
     serializer_class = TaskNodeSerializer
+    secret_use_check = check_task_node_write
 
     @extend_schema(
         responses={
@@ -1381,6 +1414,7 @@ class TaskNodeViewSet(
 
 
 class AgentNodeViewSet(
+    SecretUseCheckedViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
     ContentHashPreconditionMixin,
@@ -1405,6 +1439,7 @@ class AgentNodeViewSet(
         "inline_surface__knowledge__graph_drift_search_config",
     )
     serializer_class = AgentNodeSerializer
+    secret_use_check = check_agent_node_write
 
     @extend_schema(
         responses={
@@ -1761,8 +1796,7 @@ class RealtimeChannelViewSet(OrgScopedViewSetMixin, RecycleBinActionsMixin, view
     recycle_bin_resource_key = RecycleBinSource.REALTIME_CHANNEL
 
     queryset = RealtimeChannel.objects.select_related(
-        "twilio__webhook_trigger__ngrok",
-        "twilio__webhook_trigger__direct",
+        "twilio__webhook_trigger",
     ).prefetch_related(
         *authorship_prefetches(),
         # The nested webhook trigger renders its author and last edit.
@@ -1813,10 +1847,7 @@ class RealtimeChannelViewSet(OrgScopedViewSetMixin, RecycleBinActionsMixin, view
             return Response(status=status.HTTP_404_NOT_FOUND)
 
         channel = (
-            RealtimeChannel.enabled_objects.select_related(
-                "twilio__webhook_trigger__ngrok",
-                "twilio__webhook_trigger__direct",
-            )
+            RealtimeChannel.enabled_objects.select_related("twilio__webhook_trigger")
             .filter(token=token)
             .first()
         )
@@ -1832,9 +1863,7 @@ class TwilioChannelViewSet(
     permission_classes = [IsAuthenticated, HasOrgPermission]
     org_filter_path = "channel__org_id"
     secret_use_check = check_twilio_channel_write
-    queryset = TwilioChannel.objects.select_related(
-        "webhook_trigger__ngrok", "webhook_trigger__direct"
-    )
+    queryset = TwilioChannel.objects.select_related("webhook_trigger")
     rbac_resource_type = ResourceType.VOICE
     rbac_action_map = {**DEFAULT_ACTION_MAP, "phone_numbers": Permission.READ}
     serializer_class = TwilioChannelSerializer
@@ -2436,9 +2465,7 @@ class WebhookTriggerNodeViewSet(
     rbac_resource_type = ResourceType.FLOWS
     rbac_action_map = FLOW_CONTENT_ACTION_MAP
     org_filter_path = "graph__org_id"
-    queryset = WebhookTriggerNode.objects.select_related(
-        "webhook_trigger__ngrok", "webhook_trigger__direct"
-    ).prefetch_related(
+    queryset = WebhookTriggerNode.objects.select_related("webhook_trigger").prefetch_related(
         *authorship_prefetches(),
         # The read serializer nests the trigger with its author and last edit.
         *authorship_prefetches("webhook_trigger"),
@@ -2478,7 +2505,7 @@ class WebhookTriggerViewSet(
     # Ordered: without it Postgres lists an edited row last, so a trigger would change
     # places in the list each time it is switched or saved.
     queryset = (
-        WebhookTrigger.objects.select_related("ngrok", "direct", "auth", "auth__secret")
+        WebhookTrigger.objects.select_related("auth", "auth__secret")
         .prefetch_related(*authorship_prefetches())
         .order_by("id")
     )
@@ -2489,22 +2516,15 @@ class WebhookTriggerViewSet(
     # The flows action names at most this many flows; `flow_count` is always the total.
     flows_using_trigger_limit = 50
 
-    def _wait_for_tunnel_url(self, trigger):
-        # Only an ngrok tunnel has a URL to wait for: a direct trigger's address is a setting,
-        # and an offline trigger's tunnel is closed.
-        if trigger.provider_type == ProviderType.NGROK and trigger.is_enabled:
-            WebhookTriggerService().wait_for_tunnel_url(trigger)
-
     # Both overrides save without calling super(): the serializer stamps the org and
     # author itself, so the secret Use check is run here rather than by the mixin's
     # perform_create / perform_update.
     def perform_create(self, serializer):
         self.run_secret_use_check(None, serializer.validated_data)
-        trigger = serializer.save()
-        self._wait_for_tunnel_url(trigger)
+        serializer.save()
 
     def update(self, request, *args, **kwargs):
-        # Also serves partial_update. Re-keying, re-pathing or re-tunnelling a trigger
+        # Also serves partial_update. Re-keying or re-pathing a trigger
         # that nodes are attached to can bring them live (and Telegram `auth_kind`
         # re-registers every attached node), so it needs flows:USE like editing the
         # nodes. Checked after get_object (another org's trigger stays a 404) and
@@ -2522,8 +2542,7 @@ class WebhookTriggerViewSet(
 
     def perform_update(self, serializer):
         self.run_secret_use_check(serializer.instance, serializer.validated_data)
-        trigger = serializer.save()
-        self._wait_for_tunnel_url(trigger)
+        serializer.save()
 
     @extend_schema(**WEBHOOK_TRIGGER_STOP_LEGACY_URL_POST)
     @action(detail=True, methods=["post"], url_path="stop-legacy-url")
@@ -2590,9 +2609,7 @@ class TelegramTriggerNodeViewSet(
         "register_webhook": Permission.UPDATE,
     }
     org_filter_path = "graph__org_id"
-    queryset = TelegramTriggerNode.objects.select_related(
-        "webhook_trigger__ngrok", "webhook_trigger__direct"
-    ).prefetch_related(
+    queryset = TelegramTriggerNode.objects.select_related("webhook_trigger").prefetch_related(
         "fields",
         *authorship_prefetches(),
         # The read serializer nests the trigger with its author and last edit.
@@ -2754,7 +2771,7 @@ class SecretViewSet(
     mixins.DestroyModelMixin,
     viewsets.GenericViewSet,
 ):
-    """Create / read / delete only — a Secret's name and value are immutable.
+    """Create / read / delete, and change a value in place — a Secret's name is immutable.
 
     Closed to USER and SYSTEM API keys; a plugin service account passes when its
     declared access grants the action. No caller ever reads a value back.
@@ -2762,7 +2779,12 @@ class SecretViewSet(
 
     permission_classes = [IsAuthenticated, DenyPersonalAndSystemApiKeys, HasOrgPermission]
     rbac_resource_type = ResourceType.SECRETS
-    rbac_action_map = {**DEFAULT_ACTION_MAP, **RECYCLE_BIN_ACTION_MAP, "usage": Permission.READ}
+    rbac_action_map = {
+        **DEFAULT_ACTION_MAP,
+        **RECYCLE_BIN_ACTION_MAP,
+        "usage": Permission.READ,
+        "value": Permission.UPDATE,
+    }
     recycle_bin_resource_key = RecycleBinSource.SECRET
     # system=True rows (e.g. org-level MinIO credentials) are internal to
     # storage_credentials and must never be visible through this API — not
@@ -2778,6 +2800,20 @@ class SecretViewSet(
         secret = self.get_object()
         effective = PermissionResolver().resolve(user=request.user, org_id=self.get_active_org_id())
         return Response(secret_usage_service.summary(secret=secret, effective=effective))
+
+    @extend_schema(**SECRET_VALUE_PUT)
+    @action(detail=True, methods=["put"], url_path="value")
+    def value(self, request, pk=None):
+        """Change this secret's value; its id and name, and so every binding, stay."""
+        secret = self.get_object()
+        serializer = SecretValueSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        secret_service.change_value(
+            secret=secret,
+            text=serializer.validated_data["value"],
+            actor=actor_from_request(request),
+        )
+        return Response(self.get_serializer(secret).data)
 
 
 @extend_schema(**AUDIT_FILTER_PRESET_DOMAIN)
