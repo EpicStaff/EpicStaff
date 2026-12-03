@@ -39,15 +39,23 @@ def _assert_fits(rows: list[FileAccessRow]) -> None:
     assert_list_fits(_compiler.compile(rows))
 
 
-def _surface_rows(surface_ids: Iterable[int]) -> dict[int, list[FileAccessRow]]:
-    """The rows of each of these surfaces, by surface id, in one query; no ids, no query."""
+def _surface_rows(
+    surface_ids: Iterable[int], *, include_binned: bool = False
+) -> dict[int, list[FileAccessRow]]:
+    """The rows of each of these surfaces, by surface id, in one query; no ids, no query.
+
+    Args:
+        include_binned: Also the rows of surfaces in the recycle bin, which a restore
+            brings back with them.
+    """
     surface_ids = set(surface_ids)
     if not surface_ids:
         return {}
+    manager = SurfaceStorageItem.all_objects if include_binned else SurfaceStorageItem.objects
     rows: dict[int, list[FileAccessRow]] = {}
-    for surface_id, *row in SurfaceStorageItem.objects.filter(
-        surface_id__in=surface_ids
-    ).values_list("surface_id", *_ROW_COLUMNS):
+    for surface_id, *row in manager.filter(surface_id__in=surface_ids).values_list(
+        "surface_id", *_ROW_COLUMNS
+    ):
         rows.setdefault(surface_id, []).append(tuple(row))
     return rows
 

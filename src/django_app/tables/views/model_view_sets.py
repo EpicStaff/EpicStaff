@@ -246,6 +246,9 @@ from tables.serializers.model_serializers.key_value_serializers import (
     KeyValueTableSerializer,
 )
 from tables.serializers.model_serializers.llm_serializers import SystemOneConfigSerializer
+from tables.serializers.model_serializers.python_serializers import (
+    _CODE_EDIT_LOCK_CONTEXT_KEY,
+)
 from tables.serializers.model_serializers.realtime_serializers import (
     TwilioAuthTokenSecretSerializer,
 )
@@ -285,6 +288,11 @@ from tables.services.import_export_service import (
     read_sync_import_envelope,
 )
 from tables.services.key_value_table_service import KeyValueTableService
+from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling
+from tables.services.machine_file_access.tool_lock import (
+    PythonToolCodeLock,
+    _save_changes_what_tool_runs,
+)
 from tables.services.recycle_bin.sources import RecycleBinSource
 from tables.services.redis_service import RedisService
 from tables.services.run_admission import RunKind, RunSubject, assert_run_admitted
@@ -540,13 +548,18 @@ class PythonCodeToolViewSet(
 
     @transaction.atomic
     def perform_update(self, serializer):
-        """Save the tool, unless new variables break connections the caller didn't confirm.
+        """Save the tool, unless the caller may not change what it runs or new variables
+        break connections the caller didn't confirm.
 
         Raises:
+            MachineFileAccessDeniedError: The save changes what the tool runs with files
+                and the caller lacks a file action of a machine it is allowed in.
             ToolUpdateBreaksConnectionsError: The new variables make a setting required
                 that some allowed connections don't set, and the request lacks
                 `?confirm_broken_connections=true`.
         """
+        if _save_changes_what_tool_runs(serializer.instance, serializer.validated_data):
+            self._code_lock().assert_may_change_tool_code(serializer.instance)
         confirmed = self.request.query_params.get("confirm_broken_connections", "").lower()
         if "variables" in serializer.validated_data and confirmed != "true":
             broken, hidden_count = ToolConnectionImpactService.find_broken_connections(
@@ -557,6 +570,17 @@ class PythonCodeToolViewSet(
             if broken or hidden_count:
                 raise ToolUpdateBreaksConnectionsError(broken, hidden_count)
         super().perform_update(serializer)
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        # Only a response about one tool tells why its code is locked: a list would read
+        # the reach of every tool on the page.
+        if self.action in ("retrieve", "update", "partial_update"):
+            context[_CODE_EDIT_LOCK_CONTEXT_KEY] = self._code_lock()
+        return context
+
+    def _code_lock(self) -> PythonToolCodeLock:
+        return PythonToolCodeLock(MachineFileAccessCeiling(self.get_entity_permission_resolver()))
 
     def get_queryset(self):
         # Only a user has favorites; any other caller (a plugin service account,

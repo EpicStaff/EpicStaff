@@ -118,3 +118,26 @@ class _AttachedSurfacesCopyDeniedError(MachineFileAccessDeniedError):
             return f"Can't copy: the surface {names[0]} gives file access you don't hold."
         listed = f"{', '.join(names[:-1])} and {names[-1]}"
         return f"Can't copy: the surfaces {listed} give file access you don't hold."
+
+
+class _RunsWithFileAccessDeniedError(MachineFileAccessDeniedError):
+    """A change refused because the code it changes runs with file access the saver lacks (403).
+
+    The body names the files as every ceiling refusal does; the message says what may not
+    be changed and names nothing the saver cannot view (spec 8.2).
+
+    Args:
+        refusal: The ceiling's refusal of every row the code runs with.
+        message: The whole message.
+    """
+
+    def __init__(self, *, refusal: MachineFileAccessDeniedError, message: str):
+        self._message = message
+        super().__init__(
+            denied=refusal.denied,
+            denied_inside=refusal.denied_inside,
+            hidden_denied_count=refusal.hidden_denied_count,
+        )
+
+    def _wording(self, denied: Sequence[DeniedEntity], hidden_denied_count: int) -> str:
+        return self._message

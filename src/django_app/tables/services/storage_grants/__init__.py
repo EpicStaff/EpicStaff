@@ -13,6 +13,4 @@ the edit lock:
 - `actor`: the permissions of whoever writes.
 - `flow_checks`: what a whole flow's grants require (restoring a version).
 - `capping`: lowering flags to what an importer or copier holds.
-- `tool_lock`: the venv check for graph code sites: what editing a virtualenv requires,
-  from the code that runs in it.
 """

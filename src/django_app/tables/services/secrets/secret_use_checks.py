@@ -494,8 +494,8 @@ def check_venv_write(
         actor,
         field_path=("libs",),
         secret_ids=secret_ids,
-        current=_installed(read_current_libs()),
-        incoming=_installed(data["libs"]),
+        current=installed_libraries(read_current_libs()),
+        incoming=installed_libraries(data["libs"]),
     )
 
 
@@ -950,8 +950,8 @@ def _secret_ids_declared_in_venv(binding) -> frozenset:
     return frozenset(rows.values_list("pk", flat=True))
 
 
-def _installed(libs):
-    """What a list of libraries installs, comparable whatever their order."""
+def installed_libraries(libs):
+    """Return what a list of libraries installs, comparable whatever their order."""
     if not isinstance(libs, list) or not all(isinstance(lib, dict) for lib in libs):
         # A fresh object equals nothing, so an unreadable value always counts as a change.
         return object()

@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Mapping
+from collections.abc import Hashable, Iterable, Mapping
 from dataclasses import dataclass
 
 from agents.models.surface_models import StorageAccess
@@ -157,6 +157,36 @@ class MachineFileAccessCeiling:
                 dropped.append(DroppedFileAccess(path=path, flags=dropped_flags, source=source))
             kept.append((path, item_type, *lowered))
         return kept, dropped
+
+    def _keys_refused[Key: Hashable](
+        self, rows_by_key: Mapping[Key, Iterable[FileAccessRow]]
+    ) -> set[Key]:
+        """Return the keys whose rows allow a flag the saver may not hand out.
+
+        As `assert_holds_all` judges each key's rows, but in the ceiling's queries once
+        for every key, and without the refusal's wording: for a page telling which of its
+        items are locked. Whether a flag is held on a path depends on that flag alone, so
+        judging every key's flags together answers each key as judging it alone would.
+        """
+        granted_by_key = {key: _granted_by_path(rows) for key, rows in rows_by_key.items()}
+        every_granted: dict[str, _Granted] = {}
+        for granted_by_path in granted_by_key.values():
+            for path, granted in granted_by_path.items():
+                known = every_granted.get(path)
+                every_granted[path] = (
+                    granted
+                    if known is None
+                    else _Granted(granted.item_type, known.flags | granted.flags)
+                )
+        shortfalls = self._shortfalls(every_granted)
+        return {
+            key
+            for key, granted_by_path in granted_by_key.items()
+            if any(
+                path in shortfalls and granted.flags & shortfalls[path].flags
+                for path, granted in granted_by_path.items()
+            )
+        }
 
     def _shortfalls(self, granted_by_path: Mapping[str, _Granted]) -> dict[str, _Shortfall]:
         """Return what the saver lacks, by path, for the paths whose flags they cannot all hand out.

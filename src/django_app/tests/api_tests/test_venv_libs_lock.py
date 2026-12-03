@@ -1,8 +1,9 @@
-"""The `libs_lock` of a venv in the API: why the caller may not change its libraries.
+"""The libraries of a venv are locked by the file access of the code that runs in it (spec 8.2).
 
-Code that runs in a venv with a storage grant locks the venv's libraries for a caller who
-lacks the Files permission behind that grant. The sandbox is the external boundary and the
-only thing replaced.
+Code in a venv runs with its libraries, so changing them changes what code run with
+file access executes: the caller must hold every file action of the rows that code runs
+with. `libs_lock` tells them why they may not; a rename needs nothing. The sandbox is the
+external boundary and the only thing replaced.
 """
 
 from unittest.mock import patch
@@ -10,6 +11,7 @@ from unittest.mock import patch
 import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 from rest_framework import status
 
 from proxies.sandbox.models import SandboxVenvBinding
@@ -20,6 +22,8 @@ from tables.models.graph_models import (
     PythonNode,
     WebhookTriggerNode,
 )
+from tables.models.node_storage_access_models import NodeStorageAccessItem, NodeStorageAccessList
+from tests.entity_permission_fixtures import store
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 CLIENT_PATH = "proxies.sandbox.services.VenvService.client_class"
@@ -28,10 +32,12 @@ ALL_PERMISSIONS = (
     Permission.CREATE | Permission.READ | Permission.UPDATE | Permission.DELETE | Permission.LIST
 )
 
-DELETE_LOCK = (
-    "Code that runs in this virtual environment has Files: Delete, which you don't have. "
+LOCKED = (
+    "Code that runs in this virtual environment has file access you don't have. "
     "You can rename it, but not change its libraries."
 )
+DELETE_ROW = {"can_delete": "allow"}
+EDIT_ROW = {"can_edit": "allow"}
 
 
 @pytest.fixture
@@ -43,6 +49,11 @@ def sandbox_client():
 @pytest.fixture
 def flow(acme):
     return Graph.objects.create(name="venv-lock-flow", org=acme)
+
+
+@pytest.fixture
+def report(acme):
+    return store(acme, "report.csv")[0]
 
 
 @pytest.fixture
@@ -75,17 +86,18 @@ def _venv(org, resource_id):
     return SandboxVenvBinding.objects.create(org_id=org.id, resource_id=str(resource_id))
 
 
+def _upstream_venv(binding, libs=()):
+    return {
+        "id": int(binding.resource_id),
+        "name": f"venv-{binding.resource_id}",
+        "libs": list(libs),
+        "status": "completed",
+        "error": None,
+    }
+
+
 def _upstream(*bindings):
-    result = [
-        {
-            "id": int(binding.resource_id),
-            "name": f"venv-{binding.resource_id}",
-            "libs": [],
-            "status": "completed",
-            "error": None,
-        }
-        for binding in bindings
-    ]
+    result = [_upstream_venv(binding) for binding in bindings]
     return {
         "count": len(result),
         "limit": 0,
@@ -100,9 +112,20 @@ def _python_code(venv):
     return PythonCode.objects.create(code="def main(): return 1", entrypoint="main", venv=venv)
 
 
-def _run_python_node_in(flow, venv, *, name="py", **flags):
+def _access_list(storage_file, flags):
+    access_list = NodeStorageAccessList.objects.create()
+    NodeStorageAccessItem.objects.create(
+        access_list=access_list, storage_file=storage_file, **flags
+    )
+    return access_list
+
+
+def _run_python_node_in(flow, venv, storage_file, flags, *, name="py"):
     return PythonNode.objects.create(
-        graph=flow, node_name=name, python_code=_python_code(venv), **flags
+        graph=flow,
+        node_name=name,
+        python_code=_python_code(venv),
+        storage_access_list=_access_list(storage_file, flags),
     )
 
 
@@ -113,13 +136,11 @@ def _client(client_as, user, org):
 
 
 @pytest.fixture
-def locked_and_free(acme, flow):
+def locked_and_free(acme, flow, report):
     locked = _venv(acme, 7001)
     free = _venv(acme, 7002)
-    _run_python_node_in(flow, locked, storage_grant_delete=True)
-    _run_python_node_in(
-        flow, free, name="py-plain", storage_grant_read=False, storage_grant_write=False
-    )
+    _run_python_node_in(flow, locked, report, DELETE_ROW)
+    _run_python_node_in(flow, free, report, {"can_delete": "deny"}, name="py-denied")
     return locked, free
 
 
@@ -134,15 +155,15 @@ def test_list_marks_the_locked_venv_and_leaves_the_other_null(
 
     assert response.status_code == status.HTTP_200_OK
     locks = {item["id"]: item["libs_lock"] for item in response.data["result"]}
-    assert locks == {locked.pk: DELETE_LOCK, free.pk: None}
+    assert locks == {locked.pk: LOCKED, free.pk: None}
 
 
 @pytest.mark.django_db
 def test_list_reads_the_locks_in_a_bounded_number_of_queries(
-    client_as, no_delete_user, acme, flow, sandbox_client
+    client_as, no_delete_user, acme, flow, report, sandbox_client
 ):
     first = _venv(acme, 7101)
-    _run_python_node_in(flow, first, name="py-1", storage_grant_delete=True)
+    _run_python_node_in(flow, first, report, DELETE_ROW, name="py-1")
     listed = [first]
     # The gateway takes `result` off the page it is given, so every call needs a fresh one.
     sandbox_client.list.side_effect = lambda **kwargs: _upstream(*listed)
@@ -152,82 +173,109 @@ def test_list_reads_the_locks_in_a_bounded_number_of_queries(
 
     more = [_venv(acme, 7102 + offset) for offset in range(5)]
     for offset, venv in enumerate(more):
-        _run_python_node_in(flow, venv, name=f"py-{offset + 2}", storage_grant_delete=True)
+        _run_python_node_in(flow, venv, report, DELETE_ROW, name=f"py-{offset + 2}")
     listed.extend(more)
     with CaptureQueriesContext(connection) as six_venvs:
         six = client.get("/api/venvs/")
 
-    assert [item["libs_lock"] for item in one.data["result"]] == [DELETE_LOCK]
-    assert [item["libs_lock"] for item in six.data["result"]] == [DELETE_LOCK] * 6
+    assert [item["libs_lock"] for item in one.data["result"]] == [LOCKED]
+    assert [item["libs_lock"] for item in six.data["result"]] == [LOCKED] * 6
     assert len(six_venvs) == len(one_venv)
 
 
 @pytest.mark.django_db
 def test_retrieve_carries_the_lock(client_as, no_delete_user, acme, locked_and_free, sandbox_client):
     locked, _ = locked_and_free
-    sandbox_client.retrieve.return_value = _upstream(locked)["result"][0]
+    sandbox_client.retrieve.return_value = _upstream_venv(locked)
 
     response = _client(client_as, no_delete_user, acme).get(f"/api/venvs/{locked.pk}/")
 
-    assert response.data["libs_lock"] == DELETE_LOCK
+    assert response.data["libs_lock"] == LOCKED
 
 
 @pytest.mark.django_db
-def test_a_caller_holding_the_permissions_gets_null(
-    client_as, full_files_user, acme, locked_and_free, sandbox_client
+@pytest.mark.parametrize("holder", ["full_files_user", "superadmin"])
+def test_a_caller_holding_the_actions_gets_null(
+    holder, request, client_as, acme, locked_and_free, sandbox_client
 ):
-    locked, free = locked_and_free
-    sandbox_client.list.return_value = _upstream(locked, free)
-
-    response = _client(client_as, full_files_user, acme).get("/api/venvs/")
-
-    assert [item["libs_lock"] for item in response.data["result"]] == [None, None]
-
-
-@pytest.mark.django_db
-def test_a_superadmin_gets_null(client_as, superadmin, acme, locked_and_free, sandbox_client):
     locked, _ = locked_and_free
-    sandbox_client.retrieve.return_value = _upstream(locked)["result"][0]
+    sandbox_client.retrieve.return_value = _upstream_venv(locked)
 
-    response = _client(client_as, superadmin, acme).get(f"/api/venvs/{locked.pk}/")
+    response = _client(client_as, request.getfixturevalue(holder), acme).get(
+        f"/api/venvs/{locked.pk}/"
+    )
 
     assert response.data["libs_lock"] is None
 
 
 @pytest.mark.django_db
-def test_grants_of_every_code_slot_in_the_venv_are_combined(
-    client_as, no_delete_user, acme, flow, sandbox_client
+def test_rows_of_every_code_slot_in_the_venv_are_combined(
+    client_as, no_delete_user, acme, flow, report, sandbox_client
 ):
     venv = _venv(acme, 7201)
-    # Webhook code is granted Write, which the caller holds; the classification table's
-    # post slot is granted Delete, which they lack. Only the missing one is named.
+    # Webhook code may edit, which the caller holds; the classification table's post slot
+    # may delete, which they lack.
     WebhookTriggerNode.objects.create(
         graph=flow,
         node_name="hook",
         python_code=_python_code(venv),
-        storage_grant_write=True,
+        storage_access_list=_access_list(report, EDIT_ROW),
     )
     ClassificationDecisionTableNode.objects.create(
         graph=flow,
         node_name="cdt",
         post_python_code=_python_code(venv),
-        post_storage_grant_delete=True,
+        post_storage_access_list=_access_list(report, DELETE_ROW),
     )
-    sandbox_client.retrieve.return_value = _upstream(venv)["result"][0]
+    sandbox_client.retrieve.return_value = _upstream_venv(venv)
 
     response = _client(client_as, no_delete_user, acme).get(f"/api/venvs/{venv.pk}/")
 
-    assert response.data["libs_lock"] == DELETE_LOCK
+    assert response.data["libs_lock"] == LOCKED
 
 
 @pytest.mark.django_db
-def test_a_grant_in_another_org_does_not_lock_the_venv(
+def test_a_slot_locks_only_the_venv_its_own_code_runs_in(
+    client_as, no_delete_user, acme, flow, report, sandbox_client
+):
+    venv = _venv(acme, 7202)
+    ClassificationDecisionTableNode.objects.create(
+        graph=flow,
+        node_name="cdt",
+        pre_python_code=PythonCode.objects.create(code="x"),
+        post_python_code=_python_code(venv),
+        pre_storage_access_list=_access_list(report, DELETE_ROW),
+    )
+    sandbox_client.retrieve.return_value = _upstream_venv(venv)
+
+    response = _client(client_as, no_delete_user, acme).get(f"/api/venvs/{venv.pk}/")
+
+    assert response.data["libs_lock"] is None
+
+
+@pytest.mark.django_db
+def test_code_of_a_node_in_the_recycle_bin_still_locks_the_venv(
+    client_as, no_delete_user, acme, flow, report, sandbox_client
+):
+    # Restoring the node would run its code with the new libraries and its rows again.
+    venv = _venv(acme, 7203)
+    node = _run_python_node_in(flow, venv, report, DELETE_ROW)
+    PythonNode.all_objects.filter(pk=node.pk).update(active=False, soft_deleted_at=timezone.now())
+    sandbox_client.retrieve.return_value = _upstream_venv(venv)
+
+    response = _client(client_as, no_delete_user, acme).get(f"/api/venvs/{venv.pk}/")
+
+    assert response.data["libs_lock"] == LOCKED
+
+
+@pytest.mark.django_db
+def test_code_in_another_org_does_not_lock_the_venv(
     client_as, no_delete_user, acme, beta, sandbox_client
 ):
     venv = _venv(acme, 7301)
     foreign_flow = Graph.objects.create(name="foreign", org=beta)
-    _run_python_node_in(foreign_flow, venv, storage_grant_delete=True)
-    sandbox_client.retrieve.return_value = _upstream(venv)["result"][0]
+    _run_python_node_in(foreign_flow, venv, store(beta, "foreign.csv")[0], DELETE_ROW)
+    sandbox_client.retrieve.return_value = _upstream_venv(venv)
 
     response = _client(client_as, no_delete_user, acme).get(f"/api/venvs/{venv.pk}/")
 
@@ -257,7 +305,7 @@ def test_a_rename_succeeds_and_the_answer_still_reports_the_lock(
     client_as, no_delete_user, acme, locked_and_free, sandbox_client
 ):
     locked, _ = locked_and_free
-    current = _upstream(locked)["result"][0]
+    current = _upstream_venv(locked)
     sandbox_client.retrieve.return_value = current
     sandbox_client.update.return_value = {**current, "name": "renamed"}
 
@@ -267,4 +315,34 @@ def test_a_rename_succeeds_and_the_answer_still_reports_the_lock(
 
     assert response.status_code == status.HTTP_200_OK
     assert response.data["name"] == "renamed"
-    assert response.data["libs_lock"] == DELETE_LOCK
+    assert response.data["libs_lock"] == LOCKED
+
+
+REQUESTS = {"name": "requests", "version": "2.32.3"}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("stored", "libs"),
+    [
+        ([], [REQUESTS]),
+        # Where a library comes from is part of what it installs; the public one needs no upload.
+        ([{**REQUESTS, "is_custom": True}], [{**REQUESTS, "is_custom": False}]),
+    ],
+    ids=["add a library", "flip is_custom"],
+)
+def test_changing_the_libraries_needs_every_file_action_of_the_code(
+    stored, libs, client_as, no_delete_user, full_files_user, acme, locked_and_free, sandbox_client
+):
+    locked, _ = locked_and_free
+    sandbox_client.retrieve.return_value = _upstream_venv(locked, stored)
+    sandbox_client.update.return_value = _upstream_venv(locked, libs)
+    url = f"/api/venvs/{locked.pk}/"
+
+    refused = _client(client_as, no_delete_user, acme).patch(url, {"libs": libs}, format="json")
+    allowed = _client(client_as, full_files_user, acme).patch(url, {"libs": libs}, format="json")
+
+    assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
+    assert refused.data["message"] == LOCKED
+    assert allowed.status_code == status.HTTP_200_OK, allowed.content
+    assert sandbox_client.update.call_count == 1

@@ -16,6 +16,7 @@ from rbac.scoping.fields import (
 from rbac.serializers.entity_permission_fields import EntityActionsAllowedSerializerMixin
 from rest_framework import serializers
 from rest_framework.exceptions import APIException
+from rest_framework.fields import SkipField
 from tables.exceptions import (
     BuiltInToolModificationError,
     PythonCodeToolConfigSerializerError,
@@ -172,6 +173,27 @@ class PythonCodeSerializer(ContentHashWritableMixin, serializers.ModelSerializer
         return sorted(viewable.values_list("name", flat=True))
 
 
+# Where a view puts the `PythonToolCodeLock` of its caller, for a response about one tool.
+_CODE_EDIT_LOCK_CONTEXT_KEY = "python_tool_code_lock"
+
+
+class _CodeEditLockedReasonField(serializers.CharField):
+    """Why the caller may not change what the tool runs (spec 8.2), or null when they may.
+
+    Rendered only when the view put a lock in the context; left out otherwise, never
+    computed per row of a list.
+    """
+
+    def __init__(self):
+        super().__init__(read_only=True, allow_null=True)
+
+    def get_attribute(self, instance) -> str | None:
+        lock = self.context.get(_CODE_EDIT_LOCK_CONTEXT_KEY)
+        if lock is None:
+            raise SkipField()
+        return lock.lock_reason(instance)
+
+
 class PythonCodeToolSerializer(
     EntityActionsAllowedSerializerMixin,
     AuthorStampingSerializerMixin,
@@ -181,6 +203,7 @@ class PythonCodeToolSerializer(
     python_code = PythonCodeSerializer()
     built_in = serializers.ReadOnlyField()
     is_favorite = serializers.BooleanField(read_only=True, default=False)
+    code_edit_locked_reason = _CodeEditLockedReasonField()
     # Per-org unique name → clean 400 instead of a DB IntegrityError (500).
     name = serializers.CharField(
         validators=[
@@ -209,6 +232,7 @@ class PythonCodeToolSerializer(
             "is_favorite",
             "built_in",
             "use_storage",
+            "code_edit_locked_reason",
             "labels",
             "created_by",
             "created_at",
