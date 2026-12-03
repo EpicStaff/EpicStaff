@@ -6,9 +6,11 @@ one, a node save, a copy or an import, is judged here.
 
 from collections.abc import Iterable
 
+from agents.models.agent_models import AgentDefaultSurface
 from agents.models.surface_models import (
     AgentInlineSurfaceStorageItem,
     InlineSurfaceStorageItem,
+    StorageAccess,
     SurfaceStorageItem,
 )
 from django.db.models import Model
@@ -38,14 +40,15 @@ def _assert_node_surfaces_may_be_set(
     """Check a task or agent node's save against the rows its surfaces give its agent.
 
     The rows of every surface in the node's `surface_list` and of its own surface are
-    compared as one set before and after the save: only rows added or widened need the
-    saver's actions, so attaching a surface with rows the saver does not hold is refused
-    and an unchanged node always saves. The node's own surface, when the save carries
+    compared as one set before and after the save: only what becomes reachable needs the
+    saver's actions (`_newly_granted`: a new allow, or a deny taken away from under an
+    allow), so attaching a surface with rows the saver does not hold is refused and an
+    unchanged node always saves. The node's own surface, when the save carries
     it, must fit one credential. Runs before anything is written.
 
     Raises:
         MachineFileAccessTooLargeError: The node's own surface does not fit one credential.
-        MachineFileAccessDeniedError: The saver lacks an action a new or wider row needs.
+        MachineFileAccessDeniedError: The saver lacks an action the save makes reachable.
     """
     if "surface_list" not in validated_data and "inline_surface" not in validated_data:
         return
@@ -79,24 +82,56 @@ def _assert_surface_rows_may_be_set(
     """Check a surface save against the rows it gives: each agent using it gets them.
 
     Its own rows, when the save carries them, must fit one credential and need the
-    saver's actions where they are new or wider. Handing a stored surface to another
-    owner agent gives that agent's realtime chat its rows as saved
+    saver's actions for what they newly make reachable. The surface is one list among
+    others its agents combine, so a deny it gives up needs the action it denied, even
+    when the allow it held back comes from another surface. Handing a stored surface to
+    another owner agent gives that agent's realtime chat its rows as saved
     (`_assert_new_owner_may_get`). Runs before anything is written.
 
     Raises:
         MachineFileAccessTooLargeError: The rows do not fit one credential.
-        MachineFileAccessDeniedError: The saver lacks an action a new or wider row needs.
+        MachineFileAccessDeniedError: The saver lacks an action the save makes reachable.
     """
     stored = [] if surface is None else _rows_of(SurfaceStorageItem.objects.filter(surface=surface))
     rows = stored
     if "storage_items" in validated_data:
         rows = _rows_of_data(validated_data["storage_items"])
         _assert_fits(rows)
-        ceiling.assert_may_set(before=stored, after=rows)
+        refusal = ceiling._refusal_of_each([(stored, rows)], meets_unseen_allows=True)
+        if refusal is not None:
+            raise refusal
     new_owner = validated_data.get("owner_agent")
     # A new surface needs no owner check: every row of it was checked as added above.
     if surface is not None and new_owner is not None and new_owner.pk != surface.owner_agent_id:
         _assert_new_owner_may_get(ceiling, new_owner, surface.pk, rows)
+
+
+def _assert_surface_may_be_binned(ceiling: MachineFileAccessCeiling, surface: Model) -> None:
+    """Check binning a surface: while something uses it, the denies it takes away free what they denied.
+
+    Used means a task or agent node lists it (binned nodes counted: they come back with
+    it), an agent has it as a default surface, or it has an owner agent. Its allows go
+    with it and need nothing.
+
+    Raises:
+        MachineFileAccessDeniedError: The saver lacks an action a deny of the surface holds back.
+    """
+    stored = _rows_of(SurfaceStorageItem.objects.filter(surface=surface))
+    if not any(StorageAccess.DENY in values for _, _, *values in stored):
+        return
+    in_use = (
+        surface.owner_agent_id is not None
+        or AgentDefaultSurface.objects.filter(surface=surface).exists()
+        or any(
+            model._base_manager.filter(surface_list=surface).exists()
+            for model in _INLINE_SURFACE_ROWS
+        )
+    )
+    if not in_use:
+        return
+    refusal = ceiling._refusal_of_each([(stored, [])], meets_unseen_allows=True)
+    if refusal is not None:
+        raise refusal
 
 
 def _surfaces_refused_anew(

@@ -16,7 +16,7 @@ from rbac.access.entity_permissions.registry import _FILE_KIND_CODE, kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.exceptions import OrgMembershipRequiredError
 from rbac.models.enums import Permission
-from tables.services.machine_file_access.compiler import FileAccessRow
+from tables.services.machine_file_access.compiler import FileAccessRow, _entry_path
 from tables.services.machine_file_access.errors import MachineFileAccessDeniedError
 
 _FOLDER = "folder"
@@ -111,17 +111,27 @@ class MachineFileAccessCeiling:
         return self._refusal_of_each([(before, after)])
 
     def _refusal_of_each(
-        self, changes: Iterable[tuple[Iterable[FileAccessRow], Iterable[FileAccessRow]]]
+        self,
+        changes: Iterable[tuple[Iterable[FileAccessRow], Iterable[FileAccessRow]]],
+        *,
+        meets_unseen_allows: bool = False,
     ) -> MachineFileAccessDeniedError | None:
         """Return one refusal for several machines' changes, each a (before, after) pair, or None.
 
         Each machine is judged on its own rows (a deny of one never hides what another
         allows); what every machine newly gives is checked in one set of queries, so the
         refusal names everything once.
+
+        Args:
+            meets_unseen_allows: The rows are one list among others its machines combine
+                (a shared surface): see `_newly_granted`.
         """
         granted: dict[str, _Granted] = {}
         for before, after in changes:
-            _merge_into(granted, _newly_granted(list(before), list(after)))
+            _merge_into(
+                granted,
+                _newly_granted(list(before), list(after), meets_unseen_allows=meets_unseen_allows),
+            )
         shortfalls = self._shortfalls(granted)
         return self._denial(shortfalls) if shortfalls else None
 
@@ -319,7 +329,10 @@ class MachineFileAccessCeiling:
 
 
 def _newly_granted(
-    before: Sequence[FileAccessRow], after: Sequence[FileAccessRow]
+    before: Sequence[FileAccessRow],
+    after: Sequence[FileAccessRow],
+    *,
+    meets_unseen_allows: bool = False,
 ) -> dict[str, _Granted]:
     """The flags `after` makes reachable that `before` did not, by the path to check them on.
 
@@ -337,10 +350,20 @@ def _newly_granted(
     Denies of `after` are read only against `before`'s denies, never to hide an allow of
     `after`: rows merged from several machines (a python tool's) are never under-checked.
     With no `before`, every allowed flag is new, as `assert_holds_all` needs.
+
+    With `meets_unseen_allows` (a shared surface, whose machines combine it with lists
+    this change does not see), every deny of `before` that no deny of `after` still
+    covers is new on its path, whether or not these rows allow around it: the allow it
+    held back may come from another list. Fails closed.
+
+    Paths are compared as the credential writes them (`_entry_path`); the result is
+    keyed by the rows' own paths.
     """
-    # ponytail: pairwise scan of paths per flag, fine for lists of tens of rows; index by
+    # NOTE: pairwise scan of paths per flag, fine for lists of tens of rows; index by
     # prefix if lists grow to thousands.
-    item_types = {path: item_type for path, item_type, *_ in (*before, *after)}
+    stored_paths = {
+        _entry_path(path, item_type): (path, item_type) for path, item_type, *_ in (*before, *after)
+    }
     before_allowed, before_denied = _paths_by_flag(before)
     after_allowed, after_denied = _paths_by_flag(after)
     new_flags: dict[str, set[str]] = {}
@@ -362,16 +385,24 @@ def _newly_granted(
                         and not _covered(freed, denied_after)
                     ):
                         new_flags.setdefault(freed, set()).add(name)
-    return {path: _Granted(item_types[path], frozenset(flags)) for path, flags in new_flags.items()}
+        if meets_unseen_allows:
+            for freed in denied_before:
+                if not _covered(freed, denied_after):
+                    new_flags.setdefault(freed, set()).add(name)
+    return {
+        stored_paths[path][0]: _Granted(stored_paths[path][1], frozenset(flags))
+        for path, flags in new_flags.items()
+    }
 
 
 def _paths_by_flag(
     rows: Iterable[FileAccessRow],
 ) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
-    """The paths each flag is allowed on, and those it is denied on, by flag name."""
+    """The paths each flag is allowed on, and those it is denied on, by flag name, as `_entry_path` writes them."""
     allowed: dict[str, set[str]] = {}
     denied: dict[str, set[str]] = {}
-    for path, _, *values in rows:
+    for stored_path, item_type, *values in rows:
+        path = _entry_path(stored_path, item_type)
         for flag, value in zip(FILE_ACCESS_FLAGS, values, strict=True):
             if value == StorageAccess.ALLOW:
                 allowed.setdefault(flag.field_name, set()).add(path)

@@ -21,8 +21,9 @@ def _assert_agent_default_surfaces_may_be_set(
     """Check setting an agent's default surfaces against the rows they give its realtime chat.
 
     The rows of the surfaces reaching the chat are compared as one set before and after:
-    only rows added or widened need the saver's actions, so placing a surface for flows
-    only gives nothing, and moving it to realtime is checked. Runs before anything is
+    only what becomes reachable needs the saver's actions (`_newly_granted`: a new allow,
+    or a deny taken away from under an allow), so placing a surface for flows only gives
+    nothing, and moving it to realtime is checked. Runs before anything is
     written.
 
     Args:
@@ -30,7 +31,7 @@ def _assert_agent_default_surfaces_may_be_set(
         items: The validated default surfaces, each a `surface` and its `place`.
 
     Raises:
-        MachineFileAccessDeniedError: The saver lacks an action a new or wider row needs.
+        MachineFileAccessDeniedError: The saver lacks an action the change makes reachable.
     """
     default_rows, owned_ids = _realtime_inputs(agent)
     before_ids = _reaching(default_rows, owned_ids)

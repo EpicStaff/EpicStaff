@@ -15,7 +15,8 @@ from django.db.models import Model
 from rbac.access.entity_permissions.kinds import FILE_ACCESS_FLAGS
 from tables.import_export.constants import NODE_MAPPING_KEY
 from tables.import_export.id_mapper import IDMapper
-from tables.models import StorageFile
+from tables.import_export.strategies.nodes.node_maps import NODE_RELATIONS
+from tables.models import Graph, StorageFile
 from tables.models.node_storage_access_models import NodeStorageAccessItem, NodeStorageAccessList
 from tables.services.machine_file_access.ceiling import DroppedFileAccess, MachineFileAccessCeiling
 from tables.services.machine_file_access.compiler import FileAccessRow
@@ -132,6 +133,7 @@ class _NodeFileAccess:
 
     name: str
     uuid: str = ""
+    model: type[Model] | None = None
     snapshot: dict = field(default_factory=dict)
     lists: dict[str, list[_VersionRow]] = field(default_factory=dict)
     inline_rows: list[_VersionRow] = field(default_factory=list)
@@ -165,6 +167,7 @@ class _VersionFileAccess:
             nodes[node.get("id")] = _NodeFileAccess(
                 name=node.get("node_name") or node.get("node_type") or "",
                 uuid=str(node.get("uuid") or ""),
+                model=_model_of(node.get("node_type")),
                 snapshot=dict(node),
                 surface_ids=set(node.get("surface_list") or ()),
             )
@@ -184,7 +187,7 @@ class _VersionFileAccess:
         """Require the restorer to pass the ceiling for what restoring into `graph` hands out.
 
         Judged per machine as a save of that node is, against the node of the flow with
-        the same uuid (a restore keeps uuids): a list of a new node, or of a node whose
+        the same type and uuid (a restore keeps uuids): a list of a new node, or of a node whose
         code or steering fields the restore changes, needs every action it allows; any
         other list, and the rows a task or agent node gives its agent, need only what
         they newly make reachable. What the restore removes needs nothing. One refusal
@@ -203,18 +206,18 @@ class _VersionFileAccess:
         self, graph: Model
     ) -> Iterator[tuple[list[FileAccessRow], list[FileAccessRow]]]:
         """Each restored node list as (before, after); before is empty when every row needs the action."""
-        current_by_uuid: dict[str, Model] = {}
+        current_by_key: dict[tuple[type[Model], str], Model] = {}
         for model, slots in _MACHINE_SLOTS.items():
             code_fields = [code_field for slot in slots for code_field in slot.code_fields]
             for node in model._default_manager.filter(graph=graph).select_related(*code_fields):
-                current_by_uuid[str(node.uuid)] = node
+                current_by_key[(model, str(node.uuid))] = node
         rows_by_list: dict[int, list[FileAccessRow]] = {}
         for list_id, *row in NodeStorageAccessItem.objects.filter(
             _in_node_lists_of(graph)
         ).values_list("access_list_id", *_ROW_COLUMNS):
             rows_by_list.setdefault(list_id, []).append(tuple(row))
         for node in self._nodes.values():
-            current = current_by_uuid.get(node.uuid)
+            current = current_by_key.get((node.model, node.uuid))
             slots = {slot.list_field: slot for slot in _MACHINE_SLOTS.get(type(current), ())}
             for list_field, rows in node.lists.items():
                 after = [row for _, row in rows]
@@ -228,27 +231,27 @@ class _VersionFileAccess:
         self, graph: Model
     ) -> Iterator[tuple[list[FileAccessRow], list[FileAccessRow]]]:
         """Each restored task or agent node's surfaces and own-surface rows as (before, after)."""
-        current_surface_ids: dict[str, set[int]] = {}
-        current_inline_rows: dict[str, list[FileAccessRow]] = {}
+        current_surface_ids: dict[tuple[type[Model], str], set[int]] = {}
+        current_inline_rows: dict[tuple[type[Model], str], list[FileAccessRow]] = {}
         for model, (item_model, node_path) in _INLINE_SURFACE_ROWS.items():
             for uuid, surface_id in model._default_manager.filter(graph=graph).values_list(
                 "uuid", "surface_list"
             ):
-                surface_ids = current_surface_ids.setdefault(str(uuid), set())
+                surface_ids = current_surface_ids.setdefault((model, str(uuid)), set())
                 if surface_id is not None:
                     surface_ids.add(surface_id)
             for uuid, *row in item_model.objects.filter(
                 **{f"{node_path}__graph": graph}
             ).values_list(f"{node_path}__uuid", *_ROW_COLUMNS):
-                current_inline_rows.setdefault(str(uuid), []).append(tuple(row))
+                current_inline_rows.setdefault((model, str(uuid)), []).append(tuple(row))
         rows_by_surface = _surface_rows(
             {pk for ids in current_surface_ids.values() for pk in ids}
             | {pk for node in self._nodes.values() for pk in node.surface_ids}
         )
         for node in self._nodes.values():
             before = [
-                *_rows_in(rows_by_surface, current_surface_ids.get(node.uuid, ())),
-                *current_inline_rows.get(node.uuid, ()),
+                *_rows_in(rows_by_surface, current_surface_ids.get((node.model, node.uuid), ())),
+                *current_inline_rows.get((node.model, node.uuid), ()),
             ]
             after = [
                 *_rows_in(rows_by_surface, node.surface_ids),
@@ -356,6 +359,12 @@ def _rows_held_by(snapshot_nodes: list[dict]) -> Iterator[tuple[dict, str, list[
             inline_surface.get(_INLINE_ROWS_KEY), list
         ):
             yield node, _INLINE_SURFACE_KEY, inline_surface[_INLINE_ROWS_KEY]
+
+
+def _model_of(node_type: str | None) -> type[Model] | None:
+    """The node model a snapshot node type is stored in; None for a type that no longer exists."""
+    relation_name = NODE_RELATIONS.get(node_type)
+    return None if relation_name is None else Graph._meta.get_field(relation_name).related_model
 
 
 def _restore_changes_code(current: Model, snapshot: dict, slot: _MachineSlot) -> bool:

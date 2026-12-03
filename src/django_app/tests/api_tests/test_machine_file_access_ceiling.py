@@ -499,6 +499,52 @@ def test_removing_a_deny_row_under_a_shared_allow_needs_the_action_it_frees(
 
 
 @pytest.fixture
+def surface_denying_inside_a_shared_allow(acme, flow):
+    """A node with "Reports editing" (Edit on "reports/") and "Final locked" (deny Edit on "reports/final/")."""
+    reports, final = store(acme, "reports/", "reports/final/")
+    allowing = Surface.objects.create(org=acme, name="Reports editing")
+    SurfaceStorageItem.objects.create(surface=allowing, storage_file=reports, can_edit=ALLOW)
+    denying = Surface.objects.create(org=acme, name="Final locked")
+    SurfaceStorageItem.objects.create(surface=denying, storage_file=final, can_edit=DENY)
+    TaskNode.objects.create(graph=flow, node_name="summarize").surface_list.set(
+        [allowing, denying]
+    )
+    return denying
+
+
+def _drop_the_deny_row(client, surface):
+    return client.patch(
+        reverse("surface-detail", args=[surface.pk]), {"storage_items": []}, format="json"
+    )
+
+
+def _delete(client, surface):
+    return client.delete(reverse("surface-detail", args=[surface.pk]))
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("change", [_drop_the_deny_row, _delete], ids=["drop-deny-row", "delete"])
+@pytest.mark.parametrize(
+    ("caller", "allowed"),
+    [pytest.param("viewer_client", False, id="viewer"), pytest.param("editor_client", True, id="editor")],
+)
+def test_a_shared_surface_giving_up_a_deny_needs_the_action_it_frees(
+    request, surface_denying_inside_a_shared_allow, change, caller, allowed
+):
+    response = change(request.getfixturevalue(caller), surface_denying_inside_a_shared_allow)
+
+    if allowed:
+        assert response.status_code in (status.HTTP_200_OK, status.HTTP_204_NO_CONTENT), (
+            response.content
+        )
+    else:
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+        assert SurfaceStorageItem.objects.filter(
+            surface=surface_denying_inside_a_shared_allow, can_edit=DENY
+        ).exists()
+
+
+@pytest.fixture
 def folder_surface(acme, folder_with_a_hidden_file):
     """A shared surface granting Edit on the folder "finance/"."""
     surface = Surface.objects.create(org=acme, name="Finance editing")

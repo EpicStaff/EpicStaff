@@ -1,9 +1,11 @@
 """Flow versions keep each node's file access: a restore brings it back under the delegation ceiling.
 
 The custom role "Files viewer" may view every file; "Files editor" may view, create, edit
-and delete them. A restore is refused when the restorer could not hand out a file action
-it would bring back, or one the current flow's code runs with; a flow made from a version
-keeps only what its creator may hand out and says what it dropped.
+and delete them. A restore is judged per machine, against the node of the same type and
+uuid, as a save of that node is: it is refused when it makes reachable a file action the
+restorer does not hold (a new allow, a deny taken away from under an allow, or every row
+of a list whose code the restore changes). What it removes needs nothing. A flow made
+from a version keeps only what its creator may hand out and says what it dropped.
 """
 
 import pytest
