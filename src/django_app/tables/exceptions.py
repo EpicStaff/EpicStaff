@@ -528,6 +528,38 @@ class DocumentNotFoundException(DocumentUploadException):
         super().__init__(f"Document with id {document_id} not found")
 
 
+class DocumentContentMissingException(CustomAPIExeption):
+    """A document's content is gone from object storage although its database row remains.
+
+    404 rather than 500: the row points at an object someone removed (a cleaned bucket, a
+    database restored without its bucket), which no retry fixes.
+    """
+
+    status_code = 404
+    default_detail = "The content of this document is missing from storage."
+    default_code = "document_content_missing"
+
+
+class DocumentNotEditableException(CustomAPIExeption):
+    """The document's type or the new text cannot be saved as an edit."""
+
+    status_code = 400
+    default_code = "document_not_editable"
+
+
+class DocumentIndexingInProgressException(CustomAPIExeption):
+    """A document the edit would reach is being indexed."""
+
+    status_code = 409
+    default_code = "document_indexing_in_progress"
+
+    def __init__(self, collection_names: list[str]):
+        super().__init__(
+            "The document is being indexed in these collections: "
+            f"{', '.join(collection_names)}. Try again once indexing finishes."
+        )
+
+
 class InvalidCollectionIdException(DocumentUploadException):
     """Raised when collection_id parameter is invalid."""
 
@@ -1278,16 +1310,16 @@ class KeyValueSessionNotActiveError(CustomAPIExeption):
     status_code = 409
     default_code = "key_value_session_not_active"
 
-    def __init__(self, session_id: int):
-        super().__init__(f"Session {session_id} is not running.", code=self.default_code)
+    # The text reaches the Key-Value node's card in the session, so it names no id; the
+    # request's URL, which carries the ids, is in the log.
+    default_detail = "The session isn't running."
 
 
 class KeyValueTableNotFoundError(CustomAPIExeption):
     status_code = 404
     default_code = "key_value_table_not_found"
 
-    def __init__(self, table_id: int):
-        super().__init__(f"Key-value table {table_id} not found.", code=self.default_code)
+    default_detail = "The key-value table wasn't found."
 
 
 class InvalidTestRunPayloadError(CustomAPIExeption):

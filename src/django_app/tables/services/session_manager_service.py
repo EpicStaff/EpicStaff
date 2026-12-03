@@ -1,5 +1,7 @@
+from collections.abc import Callable
 from dataclasses import replace
 
+from agents.services.node_surface_service import NodeSurfaceService
 from django.db import transaction
 from django.db.models import Prefetch
 from django.utils import timezone
@@ -58,6 +60,10 @@ from tables.models.session_models import (
 )
 from tables.services.agent_node_payload_service import AgentNodePayloadService
 from tables.services.converter_service import ConverterService, secret_names_prefetch
+from tables.services.outdated_knowledge_warning_service import (
+    OutdatedKnowledgeWarning,
+    OutdatedKnowledgeWarningService,
+)
 from tables.services.persistent_variables_service import PersistentVariablesService
 from tables.services.redis_service import RedisService
 from tables.services.run_admission import (
@@ -74,6 +80,7 @@ from tables.services.secrets import (
 )
 from tables.services.session_callbacks.service import SessionCallbackService
 from tables.services.surface_knowledge_warning_service import (
+    KnowledgeSearchConfigWarning,
     SurfaceKnowledgeWarningService,
 )
 from tables.services.task_node_payload_service import TaskNodePayloadService
@@ -107,6 +114,7 @@ class SessionManagerService(metaclass=SingletonMeta):
         self.subgraph_validator = SubGraphValidator()
         self.persistent_variables_service = PersistentVariablesService()
         self.surface_knowledge_warning_service = SurfaceKnowledgeWarningService()
+        self.outdated_knowledge_warning_service = OutdatedKnowledgeWarningService()
 
     def get_session(self, session_id: int) -> Session:
         return Session.objects.get(id=session_id)
@@ -418,25 +426,76 @@ class SessionManagerService(metaclass=SingletonMeta):
             except Exception as exc:  # a callback failure must never mask the session error
                 logger.error("Session {} callback enqueue failed: {}", session.pk, exc)
 
-        self._save_warnings(session=session, graph=graph, run_warnings=run_vars.warnings)
+        self._save_warnings(
+            session=session,
+            graph=graph,
+            subflow_ids=[subflow.id for subflow in session_data.unique_subgraph_list],
+            run_warnings=run_vars.warnings,
+        )
         return session.pk
 
-    def _save_warnings(self, *, session: Session, graph: Graph, run_warnings: list) -> None:
+    def _save_warnings(
+        self, *, session: Session, graph: Graph, subflow_ids: list[int], run_warnings: list
+    ) -> None:
         # Best effort: the session is already published, so a failure here must not reach
-        # the caller. The savepoint keeps a failed query from aborting a transaction
-        # run_session runs inside (the schedule trigger's), which would roll back the live
-        # session's row.
+        # the caller, and each step is isolated so a failing one drops only its own warnings.
+        # The run's own warnings come as they are; each knowledge warning is a dict with a
+        # `type` and the human-readable `reason` the UI shows.
+        warnings: list[str | KnowledgeSearchConfigWarning | OutdatedKnowledgeWarning] = list(
+            run_warnings
+        )
+        # Loaded once for both knowledge checks: combining surfaces is the costly part.
+        # If loading fails, both knowledge checks are skipped and only the run's warnings stay.
+        node_surfaces = self._run_warning_step(
+            session,
+            "load the node surfaces",
+            lambda: NodeSurfaceService.load_combined_surfaces([graph.pk, *subflow_ids]),
+        )
+        if node_surfaces is not None:
+            warnings += (
+                self._run_warning_step(
+                    session,
+                    "build the knowledge search config warnings",
+                    lambda: self.surface_knowledge_warning_service.build_warnings(
+                        graph, node_surfaces
+                    ),
+                )
+                or []
+            )
+            warnings += (
+                self._run_warning_step(
+                    session,
+                    "build the outdated knowledge warnings",
+                    lambda: self.outdated_knowledge_warning_service.build_warnings(
+                        graph, subflow_ids, node_surfaces
+                    ),
+                )
+                or []
+            )
+        if warnings:
+            self._run_warning_step(
+                session,
+                "save the warnings",
+                lambda: SessionWarningMessage.objects.create(
+                    session_id=session.pk, messages=warnings
+                ),
+            )
+
+    @staticmethod
+    def _run_warning_step[T](session: Session, step: str, run: Callable[[], T]) -> T | None:
+        """Run one step of saving a session's warnings; on failure log it and return None.
+
+        The savepoint keeps a failed query from aborting a transaction run_session runs
+        inside (the schedule trigger's), which would roll back the live session's row.
+        """
         try:
             with transaction.atomic():
-                warnings = run_warnings + self.surface_knowledge_warning_service.build_warnings(
-                    graph
-                )
-                if warnings:
-                    SessionWarningMessage.objects.create(session_id=session.pk, messages=warnings)
+                return run()
         except Exception as error:
-            logger.error(
-                "Session {} started, but its warnings were not saved: {}", session.pk, error
+            logger.opt(exception=error).error(
+                "Session {} started, but could not {} for it", session.pk, step
             )
+            return None
 
     # message_type values handled generically by the branch below: this is a
     # plain GraphSessionMessage row + redis republish. "user" is the original

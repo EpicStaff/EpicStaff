@@ -340,6 +340,21 @@ describe('CreateCustomToolDialogComponent execution timeout', () => {
     });
 });
 
+/** The 409 a tool update gets when it would leave surface connections without a required setting. */
+function brokenConnectionsRefusal(brokenConnections: unknown[]): unknown {
+    return {
+        type: 'client_error',
+        errors: [
+            {
+                code: 'tool_update_breaks_connections',
+                detail: 'This change makes a setting required that some connections do not set.',
+                attr: null,
+                context: { broken_connections: brokenConnections },
+            },
+        ],
+    };
+}
+
 describe('CreateCustomToolDialogComponent save errors', () => {
     beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
     afterEach(() => vi.unstubAllGlobals());
@@ -379,18 +394,15 @@ describe('CreateCustomToolDialogComponent save errors', () => {
                 () =>
                     new HttpErrorResponse({
                         status: 409,
-                        error: {
-                            code: 'tool_update_breaks_connections',
-                            broken_connections: [
-                                {
-                                    surface: 'Shared',
-                                    flow: null,
-                                    node: null,
-                                    connection: 'production',
-                                    missing_settings: ['token'],
-                                },
-                            ],
-                        },
+                        error: brokenConnectionsRefusal([
+                            {
+                                surface: 'Shared',
+                                flow: null,
+                                node: null,
+                                connection: 'production',
+                                missing_settings: ['token'],
+                            },
+                        ]),
                     })
             )
         );
@@ -412,7 +424,7 @@ describe('CreateCustomToolDialogComponent save errors', () => {
                 () =>
                     new HttpErrorResponse({
                         status: 409,
-                        error: { code: 'tool_update_breaks_connections', broken_connections: [] },
+                        error: brokenConnectionsRefusal([]),
                     })
             )
         );

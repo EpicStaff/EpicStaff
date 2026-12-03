@@ -66,6 +66,8 @@ class KnowledgeErrorCode(StrEnum):
     GRAPH_ARTIFACTS_NOT_READY = "graph_artifacts_not_ready"
     ARTIFACT_STORAGE_FAILED = "artifact_storage_failed"
     ARTIFACT_SIZE_MISMATCH = "artifact_size_mismatch"
+    DOCUMENT_CONTENT_MISSING = "document_content_missing"
+    CONTENT_STORAGE_UNAVAILABLE = "content_storage_unavailable"
     ALL_DOCUMENTS_FAILED = "all_documents_failed"
     UNEXPECTED_ERROR = "unexpected_error"
 

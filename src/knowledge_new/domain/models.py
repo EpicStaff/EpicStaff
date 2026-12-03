@@ -1,4 +1,5 @@
 from collections.abc import Iterable
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +36,7 @@ __all__ = [
     "Embedding",
     "EmbeddingConfig",
     "FoundChunk",
+    "GraphDocument",
     "GraphPricingConfig",
     "GraphSearchConfig",
     "IndexRequest",
@@ -138,9 +140,14 @@ class Document(Entity):
     """
 
     name: str = Field(frozen=True)
-    content: bytes = Field(frozen=True)
+    # Where the file's bytes are stored; an `AbstractDocumentContentReader` reads them.
+    content_key: str = Field(frozen=True)
+    # SHA-256 of the file's bytes; None where the document was not loaded with it.
+    content_hash: str | None = Field(default=None, frozen=True)
     config: ChunkingConfig = Field(frozen=True)
     last_indexing_config: ChunkingConfig | None = None
+    # The `content_hash` of the file the last successful indexing read.
+    indexed_content_hash: str | None = None
     status: DocumentStatusEnum
     preview_chunks: list[PreviewChunk] = Field(default_factory=list)
     indexed_chunks: list[IndexedChunk] = Field(default_factory=list)
@@ -164,11 +171,26 @@ class Document(Entity):
         self.preview_chunks = []
         self.indexed_chunks = chunks
         self.last_indexing_config = self.config.model_copy(deep=True)
+        self.indexed_content_hash = self.content_hash
 
     def mark_as_failed(self, failure: IndexingFailure):
         self.status = DocumentStatusEnum.FAILED
         self.failure = failure
         self.error_message = None
+
+
+class GraphDocument(Entity):
+    """A file of a GraphRAG, located but not yet read: its text is extracted when indexed."""
+
+    name: str
+    # File extension with its dot, such as `.pdf`, which picks the text extractor.
+    extension: str
+    # Where the file's bytes are stored; an `AbstractDocumentContentReader` reads them.
+    content_key: str
+    # SHA-256 of the file's bytes; None where the document was not loaded with it.
+    content_hash: str | None = None
+    created_at: datetime
+    status: str
 
 
 class EmbeddingConfig(ValueObject):

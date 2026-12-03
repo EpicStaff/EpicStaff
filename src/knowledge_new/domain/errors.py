@@ -7,6 +7,8 @@ __all__ = [
     "ArtifactStorageError",
     "ChunkingError",
     "ChunksNotIndexedError",
+    "ContentStorageUnavailableError",
+    "DocumentContentMissingError",
     "DocumentNotFoundError",
     "EmbeddingConfigNotFoundError",
     "EmbeddingError",
@@ -199,3 +201,16 @@ class ArtifactSizeMismatchError(ArtifactStorageError):
     message_template = (
         "Object {key} size mismatch: expected {expected_size} bytes, wrote {written_size}."
     )
+
+
+class DocumentContentMissingError(KnowledgeError):
+    code = KnowledgeErrorCode.DOCUMENT_CONTENT_MISSING
+    server_side = False
+    message_template = "The content of {documents} is missing from storage."
+
+
+class ContentStorageUnavailableError(KnowledgeError):
+    code = KnowledgeErrorCode.CONTENT_STORAGE_UNAVAILABLE
+    # Answered as a 503 the caller retries, with its own text, not as the fixed 500.
+    server_side = False
+    message_template = "Document storage could not be reached."

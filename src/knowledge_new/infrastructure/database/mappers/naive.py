@@ -32,7 +32,9 @@ def naive_rag_doc_config_to_document(config: NaiveRagDocumentConfig) -> Document
     document = Document(
         id=config.naive_rag_document_id,
         name=metadata.file_name,
-        content=metadata.document_content.content,
+        content_key=metadata.document_content.object_key,
+        content_hash=metadata.document_content.content_hash,
+        indexed_content_hash=config.indexed_content_hash,
         config=ChunkingConfig(
             chunk_strategy=config.chunk_strategy,
             chunk_size=config.chunk_size,
@@ -98,6 +100,7 @@ def document_update_values(document: Document) -> dict:
         "indexed_chunk_size": config.chunk_size if config else None,
         "indexed_chunk_overlap": config.chunk_overlap if config else None,
         "indexed_additional_params": config.extra if config else None,
+        "indexed_content_hash": document.indexed_content_hash,
         "error_message": stored_error_message(document),
     }
 

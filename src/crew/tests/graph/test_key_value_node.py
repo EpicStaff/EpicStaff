@@ -679,8 +679,8 @@ async def _streamed_errors(mode: str, transport: httpx.MockTransport) -> list[st
         ),
         pytest.param(
             "read",
-            _django(404, **_envelope(404, "key_value_table_not_found", "Key-value table 3 not found.")),
-            'Key-Value node "persist_1": Key-value table 3 not found.',
+            _django(404, **_envelope(404, "key_value_table_not_found", "The key-value table wasn't found.")),
+            "Key-Value node \"persist_1\": The key-value table wasn't found.",
             id="table-not-found",
         ),
         pytest.param(

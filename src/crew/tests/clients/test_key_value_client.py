@@ -80,7 +80,7 @@ def _django_error(*items):
 
 
 def _respond_404(request):
-    return httpx.Response(404, json=_django_error((None, "Key-value table 3 not found.")))
+    return httpx.Response(404, json=_django_error((None, "The key-value table wasn't found.")))
 
 
 def _respond_400_field_errors(request):
@@ -109,7 +109,7 @@ def _time_out(request):
 @pytest.mark.parametrize(
     ("respond", "error", "message"),
     [
-        (_respond_404, ClientValidationError, "Key-value table 3 not found."),
+        (_respond_404, ClientValidationError, "The key-value table wasn't found."),
         (_respond_400_field_errors, ClientValidationError, "keys: This list may not be empty.; Table is read-only."),
         (_respond_500, ClientBadGatewayError, "boom"),
         # Only Django's error envelope is a reason; any other 4xx body is not one.

@@ -34,7 +34,7 @@ def _document() -> Document:
     return Document(
         id=7,
         name="doc.txt",
-        content=b"text",
+        content_key="knowledge/doc.txt",
         status=DocumentStatusEnum.PROCESSING,
         config=ChunkingConfig(
             chunk_strategy=ChunkStrategyEnum.CHARACTER, chunk_size=50, chunk_overlap=0

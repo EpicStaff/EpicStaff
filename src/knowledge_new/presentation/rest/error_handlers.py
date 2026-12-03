@@ -3,6 +3,8 @@ from dataclasses import dataclass
 from typing import Literal
 
 from domain.errors import (
+    ContentStorageUnavailableError,
+    DocumentContentMissingError,
     DocumentNotFoundError,
     EmbeddingConfigNotFoundError,
     EntityNotFoundError,
@@ -71,6 +73,14 @@ CLIENT_ERROR_ANSWERS: dict[type[KnowledgeError], ClientErrorAnswer] = {
     ),
     RagInProcessingError: ClientErrorAnswer(
         status_codes.HTTP_409_CONFLICT, "rag_in_processing", "INFO"
+    ),
+    # The row is there, its file is not: no retry helps, so it is a 404 with its own code.
+    DocumentContentMissingError: ClientErrorAnswer(
+        status_codes.HTTP_404_NOT_FOUND, "document_content_missing", "WARNING"
+    ),
+    # Storage that is down clears with time, so the caller is told to retry, not given a 500.
+    ContentStorageUnavailableError: ClientErrorAnswer(
+        status_codes.HTTP_503_SERVICE_UNAVAILABLE, "storage_unavailable", "WARNING"
     ),
 }
 
