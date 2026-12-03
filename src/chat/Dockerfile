@@ -5,7 +5,7 @@ FROM python:3.12.10-slim@sha256:fd95fa221297a88e1cf49c55ec1828edd7c5a428187e67b5
 # foundation is the one audited exception: a first-party, pure-Python local path
 # dependency with no wheel of its own, carved out via UV_NO_BINARY_PACKAGE below.
 # UV_PYTHON_DOWNLOADS=never keeps the digest-pinned interpreter above in use.
-RUN pip install --no-cache-dir uv==0.11.21
+RUN pip install --no-cache-dir uv==0.13.8
 
 # The venv lives at /app/.venv, beside the app dir (/app/src/chat), not inside it.
 ENV UV_NO_BUILD=1 \

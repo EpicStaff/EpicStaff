@@ -1,7 +1,7 @@
 # Secrets Endpoints
 
-The HTTP surface for managing credentials: `/api/secrets/` CRUD plus the
-deletion-safety usage endpoint. For how values are encrypted, resolved and delivered see
+The HTTP surface for managing credentials: `/api/secrets/` create / read / delete, the
+in-place value change, and the deletion-safety usage endpoint. For how values are encrypted, resolved and delivered see
 [DEV_secrets_backend_guide.md](DEV_secrets_backend_guide.md); for what the usage payload
 means see [secret_usage.md](secret_usage.md).
 
@@ -9,31 +9,40 @@ means see [secret_usage.md](secret_usage.md).
 
 ## The viewset
 
-`SecretViewSet` (`tables/views/model_view_sets.py`) is **create / read / delete only**:
+`SecretViewSet` (`tables/views/model_view_sets.py`) is **create / read / delete**, plus a
+dedicated action that changes a value in place:
 
 ```python
 class SecretViewSet(
     OrgScopedViewSetMixin,
+    RecycleBinActionsMixin,
     mixins.ListModelMixin,
     mixins.CreateModelMixin,
     mixins.RetrieveModelMixin,
     mixins.DestroyModelMixin,
     viewsets.GenericViewSet,
 ):
-    permission_classes = [IsAuthenticated, DenyApiKeyAuth, HasOrgPermission]
+    permission_classes = [IsAuthenticated, DenyPersonalAndSystemApiKeys, HasOrgPermission]
     rbac_resource_type = ResourceType.SECRETS
-    rbac_action_map = {**DEFAULT_ACTION_MAP, "usage": Permission.READ}
+    rbac_action_map = {
+        **DEFAULT_ACTION_MAP,
+        **RECYCLE_BIN_ACTION_MAP,
+        "usage": Permission.READ,
+        "value": Permission.UPDATE,
+    }
 ```
 
-Three things to note:
+Things to note:
 
-- **No PUT, no PATCH.** A `Secret`'s name and value are immutable; rotating means creating
-  a new one and repointing references. This is not an omission to be fixed.
-- **`DenyApiKeyAuth`.** These endpoints are JWT-only. An API key cannot enumerate or create
-  secrets even if its owner's role would allow it — the same treatment key-management
-  endpoints get.
-- **`usage` is mapped explicitly.** `HasOrgPermission` default-denies any custom `@action`
-  that is not in `rbac_action_map`, so the mapping is required, not decorative.
+- **No PUT, no PATCH on the secret itself.** The name is immutable. The value changes only
+  through `PUT /api/secrets/{id}/value/`, which keeps the id and the name, so nothing that
+  references the secret has to be repointed.
+- **`DenyPersonalAndSystemApiKeys`.** A personal or system API key cannot enumerate, create
+  or change secrets even if its owner's role would allow it — the same treatment
+  key-management endpoints get. A plugin's service account passes when its declared access
+  grants the action.
+- **`usage` and `value` are mapped explicitly.** `HasOrgPermission` default-denies any custom
+  `@action` that is not in `rbac_action_map`, so the mapping is required, not decorative.
 
 Because `OrgScopedViewSetMixin` comes first in the bases, the queryset is filtered to the
 active org and `org` / `created_by` are stamped on create. The active org comes from the
@@ -156,6 +165,47 @@ judgement for the user, not an error.
 
 Computes no usage at all, so it costs nothing beyond the lookup.
 
+## `PUT /api/secrets/{id}/value/`
+
+Replaces the value in place. The id and name stay, so everything bound to the secret — by
+FK, by name (`get_secret("NAME")`) or by an `epicstaff_secret(NAME)` header marker — uses the
+new value from its next run, with no node or config edited. A run already in progress keeps
+the value it resolved at its start.
+
+```json
+{ "value": "sk-live-51J..." }
+```
+
+The response is the secret, same shape as retrieve; the value is not echoed back.
+
+**Permission: `secrets:UPDATE` (shown as "Edit") only.** `secrets:USE` is not required, but
+the role editor recommends it alongside: an Edit holder changes the value for every
+integration bound to the secret. A plugin's service account may change only a secret it
+created.
+
+After the commit the change reaches the places that hold the value outside a run:
+
+| Holder | What happens |
+|---|---|
+| Webhook trigger registry | re-pushed by the secret's `post_save` handler |
+| Telegram triggers (auth secret or bot key) | re-registered with Telegram; the registration record is cleared in the same transaction, so a failed push is retried by the next ordinary registration |
+| Twilio realtime channels | channel-config cache invalidated |
+
+Replacing a Telegram bot key with a **different** bot's token leaves the previous bot's
+webhook pointing at EpicStaff; remove it in Telegram if that bot is retired.
+
+The change is recorded as one `UPDATED` user action and as the secret's last edit; neither
+carries the value or its tail.
+
+| Failure | Status | Detail |
+|---|---|---|
+| `value` missing or blank | 400 | field error under `value` |
+| `value` over 8192 bytes | 400 | `secret_too_large` |
+| A webhook trigger authenticated by this secret cannot accept the value (e.g. under 32 characters, or not a Telegram-safe token) | 400 | field error under `value` |
+| A plugin's service account changing a secret it did not create | 400 | field error under `value` |
+| Role lacks UPDATE on `secrets` | 403 | |
+| Another org's, a binned or a system secret | 404 | |
+
 ## `GET /api/secrets/{id}/usage/`
 
 Every resource in the active org that references this secret **and that the caller holds READ
@@ -223,7 +273,7 @@ Secrets are selected by **id**, never by sending a plaintext key. Two shapes:
 | `/api/elevenlabs-realtime-configs/`, `/api/gemini-realtime-configs/` | `api_key_secret_id` |
 | `/api/mcp-tools/` | `auth_secret_id` |
 | `/api/twilio-channels/` | `auth_token_secret_id` |
-| `/api/webhook-triggers/` | `auth_secret_id` (write-only), `ngrok_config.auth_token_secret_id` |
+| `/api/webhook-triggers/` | `auth_secret_id` (write-only) |
 | telegram trigger nodes | `telegram_bot_api_key_secret_id` |
 
 `/api/openai-realtime-configs/` is the only one carrying two — a realtime session can use a
@@ -279,10 +329,9 @@ the field as the item's `attr`:
 {"type": "client_error", "errors": [{"code": "invalid", "detail": "Changing the secrets referenced here requires the \"Use\" permission on Secrets. The existing selection was left unchanged. Ask an organization admin to grant it.", "attr": "auth_secret_id", "context": null}]}
 ```
 
-Nested fields are named along their dotted path (`ngrok_config.auth_token_secret_id`,
-`python_code.secret_ids`). `POST /api/graphs/{id}/save/` reports the same denial per node,
-the path starting with the node's list key and position
-(`python_node_list.0.python_code.secret_ids`).
+Nested fields are named along their dotted path (`python_code.secret_ids`).
+`POST /api/graphs/{id}/save/` reports the same denial per node, the path starting with the
+node's list key and position (`python_node_list.0.python_code.secret_ids`).
 
 An `extra_headers` or `connection` marker is a secret reference too: **adding** an
 `epicstaff_secret(<name>)` name to an LLM or embedding config's `extra_headers` or `connection`

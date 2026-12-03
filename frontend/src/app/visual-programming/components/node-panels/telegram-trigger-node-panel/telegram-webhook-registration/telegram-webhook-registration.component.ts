@@ -19,7 +19,6 @@ import {
     TELEGRAM_BOT_KEY_REJECTED_CODE,
     TELEGRAM_REGISTRATION_BLOCKED_CODE,
     TELEGRAM_REGISTRATION_FAILED_CODE,
-    TELEGRAM_TUNNEL_UNAVAILABLE_CODE,
     TELEGRAM_WEBHOOK_INFO_UNAVAILABLE_CODE,
     TelegramRegisterAttempt,
     TelegramWebhookCheck,
@@ -46,13 +45,9 @@ const BLOCKER_DESCRIPTIONS: Readonly<Record<TelegramRegistrationBlockerCode, { p
         problem: "This node's webhook trigger is offline, so Telegram messages are not received.",
         fix: 'Turn it back on with the Online switch in this panel.',
     },
-    no_tunnel_provider: {
-        problem: 'This webhook trigger has no provider, so Telegram has no public URL to deliver to.',
-        fix: 'In Settings > Webhook Triggers, edit this trigger and choose a provider, then press Check.',
-    },
     public_url_not_https: {
         problem: 'Telegram needs a public https address.',
-        fix: "Set WEBHOOK_PUBLIC_BASE_URL to this server's https address, or use Ngrok.",
+        fix: "Set WEBHOOK_PUBLIC_BASE_URL to this server's https address.",
     },
     auth_kind_conflict: {
         problem: 'This webhook trigger already uses another kind of authentication, so it cannot be used for Telegram.',
@@ -148,9 +143,6 @@ function toFailedRegistration(error: unknown, currentInfo: TelegramWebhookInfo):
     }
     if (error.status === HttpStatusCode.BadGateway && code === TELEGRAM_WEBHOOK_INFO_UNAVAILABLE_CODE) {
         return loaded(currentInfo, 'registered-unread');
-    }
-    if (error.status === HttpStatusCode.ServiceUnavailable && code === TELEGRAM_TUNNEL_UNAVAILABLE_CODE) {
-        return loaded(currentInfo, 'failed-tunnel');
     }
     if (isBotKeyRejected(error)) return loaded(currentInfo, 'failed-bot-key-rejected');
     return loaded(currentInfo, 'failed-other');
@@ -400,7 +392,6 @@ export class TelegramWebhookRegistrationComponent {
             case 'failed-bot-key-rejected':
                 return BOT_KEY_REJECTED_SUMMARY;
             case 'failed-telegram':
-            case 'failed-tunnel':
             case 'failed-other':
                 return "Couldn't register the webhook.";
             case 'idle':

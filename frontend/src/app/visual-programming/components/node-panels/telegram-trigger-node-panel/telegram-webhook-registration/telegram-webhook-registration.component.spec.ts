@@ -11,8 +11,8 @@ import {
 import { SidePanelService } from '../../../../services/side-panel.service';
 import { TelegramWebhookRegistrationComponent } from './telegram-webhook-registration.component';
 
-const REGISTERED_URL = 'https://other-tunnel.ngrok.app/webhooks/other-path/';
-const EXPECTED_URL = 'https://this-tunnel.ngrok.app/webhooks/this-path/';
+const REGISTERED_URL = 'https://bots.example.org/webhooks/other-path/';
+const EXPECTED_URL = 'https://epicstaff.example.com/webhooks/this-path/';
 const NODE_ID = 'telegram-1';
 const WARNING = '.telegram-registration__mismatch';
 const BLOCKER = '.telegram-registration__blocker';
@@ -25,8 +25,8 @@ const GENERIC_REGISTER_ERROR = "Couldn't register the webhook. Press Check to se
 const BOT_KEY_REJECTED_TEXT = 'Telegram rejected this bot key. Check the secret selected as the bot key on this node.';
 const BOT_KEY_REJECTED_BODY = envelope('telegram_bot_key_rejected', 'raw server text');
 // An upgraded trigger's old URL, as `legacy_url` gives it (no trailing slash) and as Telegram reports it (with one).
-const LEGACY_URL = 'https://this-tunnel.ngrok.app/webhooks/this-path';
-const OTHER_TRIGGER_LEGACY_URL = 'https://other-tunnel.ngrok.app/webhooks/other-path';
+const LEGACY_URL = 'https://epicstaff.example.com/webhooks/this-path';
+const OTHER_TRIGGER_LEGACY_URL = 'https://bots.example.org/webhooks/other-path';
 const LEGACY_REGISTRATION_TEXT =
     "This bot is registered at this trigger's old URL. It keeps receiving messages while the old URL is active.";
 const LEGACY_REGISTER_SENTENCE = 'Press Register to move it to the new URL.';
@@ -198,7 +198,7 @@ describe('TelegramWebhookRegistrationComponent', () => {
         fixture.destroy();
     });
 
-    // The panel's webhook status ("Tunnel connected" / "Webhook URL ready") already says it works, so the match is not repeated on screen.
+    // The panel's webhook trigger card already shows the trigger's URL, so the match is not repeated on screen.
     it('shows only the registered URL, labelled for screen readers, when the URLs match', () => {
         const { fixture, text, announcement } = setup({ backendId: 12, botKeySecretId: 5 });
 
@@ -608,10 +608,10 @@ describe('TelegramWebhookRegistrationComponent', () => {
                 "Couldn't register the webhook: Telegram did not accept it. Press Check to see the current status, then try again.",
             ],
             [
-                'a 503 tunnel error',
+                'a 503',
                 HttpStatusCode.ServiceUnavailable,
-                serverEnvelope('telegram_tunnel_unavailable', 'raw server text'),
-                "Couldn't register the webhook: the trigger's tunnel is not available yet. Check the trigger's tunnel and try again.",
+                serverEnvelope('service_unavailable', 'raw server text'),
+                GENERIC_REGISTER_ERROR,
             ],
             [
                 'a 502 with another code',
@@ -835,12 +835,8 @@ describe('TelegramWebhookRegistrationComponent', () => {
                 "This node's webhook trigger is offline, so Telegram messages are not received. Turn it back on with the Online switch in this panel.",
             ],
             [
-                'no_tunnel_provider',
-                'This webhook trigger has no provider, so Telegram has no public URL to deliver to. In Settings > Webhook Triggers, edit this trigger and choose a provider, then press Check.',
-            ],
-            [
                 'public_url_not_https',
-                "Telegram needs a public https address. Set WEBHOOK_PUBLIC_BASE_URL to this server's https address, or use Ngrok.",
+                "Telegram needs a public https address. Set WEBHOOK_PUBLIC_BASE_URL to this server's https address.",
             ],
             [
                 'auth_kind_conflict',
@@ -872,7 +868,6 @@ describe('TelegramWebhookRegistrationComponent', () => {
             'no_webhook_trigger',
             'webhook_trigger_in_recycle_bin',
             'webhook_trigger_offline',
-            'no_tunnel_provider',
             'public_url_not_https',
             'auth_kind_conflict',
             'no_telegram_secret',
@@ -959,7 +954,7 @@ describe('TelegramWebhookRegistrationComponent', () => {
                     webhookInfo({
                         registered_url: REGISTERED_URL,
                         is_match: false,
-                        registration_blocker: blocker('no_tunnel_provider'),
+                        registration_blocker: blocker('auth_kind_conflict'),
                     })
                 )
             );

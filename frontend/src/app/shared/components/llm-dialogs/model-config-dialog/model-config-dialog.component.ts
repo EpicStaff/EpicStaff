@@ -1,7 +1,6 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { NgTemplateOutlet } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, computed, DestroyRef, inject, OnInit, signal, viewChild } from '@angular/core';
+import { Component, computed, DestroyRef, ElementRef, inject, OnInit, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { DEFAULT_STEP_SIZE, TOKEN_PRICE_HINT } from '@shared/constants';
@@ -46,10 +45,10 @@ import { ButtonComponent, IconButtonComponent } from '../../buttons';
 import { ErrorBannerComponent } from '../../error-banner/error-banner.component';
 import { CustomInputComponent } from '../../form-input/form-input.component';
 import { HintMessageComponent } from '../../hint-message/hint-message.component';
+import { collectControlIssues, Issue, IssuesPanelComponent, scrollAndFocusControl } from '../../issues-panel';
 import { KeyValueListComponent } from '../../key-value-list/key-value-list.component';
 import { SchemaFormComponent } from '../../schema-form/schema-form.component';
 import { SelectComponent, SelectItem } from '../../select/select.component';
-import { WarningNoteComponent } from '../../warning-note/warning-note.component';
 
 /** The config kinds this dialog creates and edits; each has its own config table. */
 export type ModelConfigKind = Extract<ModelKind, 'llm' | 'embedding'>;
@@ -117,12 +116,11 @@ function favoriteKey(provider: string, model: string): string {
         HintMessageComponent,
         IconButtonComponent,
         InputNumberComponent,
+        IssuesPanelComponent,
         KeyValueListComponent,
-        NgTemplateOutlet,
         SchemaFormComponent,
         SelectComponent,
         ValidationErrorsComponent,
-        WarningNoteComponent,
     ],
     templateUrl: './model-config-dialog.component.html',
     styleUrls: ['./model-config-dialog.component.scss'],
@@ -185,6 +183,15 @@ export class ModelConfigDialogComponent implements OnInit {
     );
     /** Secret ids picked in this form: a picked secret in the recycle bin keeps its option. */
     private readonly pickedSecretIds = signal<number[]>([]);
+    /**
+     * Re-runs the `issues` computation on every form event. Reads from `form.events` rather than
+     * `merge(valueChanges, statusChanges)` so that `TouchedChangeEvent` — fired on blur and by
+     * `markAllAsTouched()` — also bumps the tick; `valueChanges`/`statusChanges` do not emit for a bare
+     * touched flip, which would leave the panel empty while per-field errors already show. A writable
+     * counter rather than `toSignal(...)` to avoid the `Object.is` dedupe that drops repeated same-value events.
+     */
+    private readonly formTick = signal(0);
+    protected readonly isIssuesPanelOpen = signal(false);
 
     protected readonly title = `${this.isEditMode ? 'Edit' : 'Add'} ${KIND_LABELS[this.kind]} Configuration`;
     protected readonly saveLabel = this.isEditMode ? 'Save changes' : 'Create configuration';
@@ -236,11 +243,45 @@ export class ModelConfigDialogComponent implements OnInit {
     protected readonly secretItems = computed<SelectItem[]>(() =>
         this.secretsStorage.selectItems(this.pickedSecretIds())
     );
+    /**
+     * The errors stopping a save, and the warnings the user should see before saving, as the issues panel lists them.
+     * Form errors are collected without waiting for a touch, so the panel's count reflects what a save attempt would
+     * refuse. Each has a `target` that resolves at click time, so a re-render cannot leave a stale reference.
+     */
+    protected readonly issues = computed<Issue[]>(() => {
+        this.formTick();
+        const items: Issue[] = [];
+        if (this.needsReview()) {
+            items.push({
+                id: 'info:needs-review',
+                type: 'info',
+                title: 'Configuration needs review',
+                message: this.reviewReasons().join(' ') || 'Open the dialog and confirm the settings before saving.',
+            });
+        }
+        const changeTitle = this.changesFromStored() ? 'Fitted to the model' : 'Changed for the new model';
+        for (const change of this.changes()) {
+            const [label, detail] = splitChangeText(change.text);
+            items.push({
+                id: `info:change:${change.name}`,
+                type: 'info',
+                label,
+                title: changeTitle,
+                message: detail,
+                path: change.name,
+            });
+        }
+        items.push(...collectControlIssues(this.form, CONTROL_LABELS, ERROR_MESSAGES));
+        items.push(...this.serverFieldErrorsAsIssues());
+        return items;
+    });
+
     protected readonly optionLabels = OPTION_LABELS;
     protected readonly connectionPlaceholders = CONNECTION_PLACEHOLDERS;
     protected readonly TOKEN_PRICE_HINT = TOKEN_PRICE_HINT;
     protected readonly DEFAULT_STEP_SIZE = DEFAULT_STEP_SIZE;
 
+    private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
     private readonly dialogRef = inject(DialogRef);
     private readonly catalog = inject(ModelCatalogService);
     private readonly llmConfigStorage = inject(LlmConfigStorageService);
@@ -261,6 +302,7 @@ export class ModelConfigDialogComponent implements OnInit {
     private undeclaredConnection: Record<string, unknown> = {};
 
     constructor() {
+        this.form.events.pipe(takeUntilDestroyed()).subscribe(() => this.formTick.update((tick) => tick + 1));
         this.modelSearches.pipe(debounceTime(MODEL_SEARCH_DEBOUNCE_MS), takeUntilDestroyed()).subscribe((search) => {
             if (this.loadedProvider) this.modelQueries.next({ provider: this.loadedProvider, search });
         });
@@ -392,6 +434,57 @@ export class ModelConfigDialogComponent implements OnInit {
 
     protected onCancel(): void {
         this.dialogRef.close();
+    }
+
+    protected toggleIssuesPanel(): void {
+        this.isIssuesPanelOpen.update((open) => !open);
+    }
+
+    protected closeIssuesPanel(): void {
+        this.isIssuesPanelOpen.set(false);
+    }
+
+    protected onScrollToIssue(issue: Issue): void {
+        if (!issue.path) return;
+        const target = this.findControl(issue.path);
+        if (!target) return;
+        scrollAndFocusControl(target);
+    }
+
+    /**
+     * The field's control in the DOM, if the form is shown. Looks up the full dotted path first via
+     * `[data-field-path]` (nested groups annotate their wrappers with it), then falls back to the schema-form
+     * `[data-field]` cell by leaf name, and finally to a `[formcontrolname]` wrapper. Scoped to the dialog
+     * host so an overlay (or another open dialog) cannot shadow the match.
+     */
+    private findControl(path: string): HTMLElement | null {
+        const element = this.host.nativeElement;
+        const byPath = element.querySelector<HTMLElement>(`[data-field-path="${CSS.escape(path)}"]`);
+        if (byPath) return byPath;
+        const leaf = path.split('.').pop() ?? path;
+        const byDataField = element.querySelector<HTMLElement>(`[data-field="${CSS.escape(leaf)}"]`);
+        if (byDataField) return byDataField;
+        return element.querySelector<HTMLElement>(`[formcontrolname="${CSS.escape(leaf)}"]`);
+    }
+
+    /**
+     * Server refusals of `parameters.*` / `connection.*` fields. The friendly name comes from the schema's `title`
+     * (the backend ships one per field); the reason is the server's own sentence; `path` carries the full dotted
+     * field so the host can locate the schema-form cell.
+     */
+    private serverFieldErrorsAsIssues(): Issue[] {
+        const schemas = this.schemas();
+        return this.fieldErrors().map((error) => {
+            const [root, name] = splitFieldPath(error.field);
+            const property = root && schemas ? schemas[root]?.properties[name] : undefined;
+            return {
+                id: `error:server:${error.field}`,
+                type: 'error',
+                label: property?.title ?? name,
+                title: error.reason,
+                path: error.field,
+            };
+        });
     }
 
     protected onSave(): void {
@@ -646,6 +739,41 @@ export class ModelConfigDialogComponent implements OnInit {
             })
         );
     }
+}
+
+/** The label the issues panel shows for each form control, matching the field's own `<app-custom-input label="...">`. */
+const CONTROL_LABELS: Record<string, string> = {
+    custom_name: 'Configuration Name',
+    provider: 'Provider',
+    model_name: 'Model',
+    api_key_secret_id: 'API Key',
+    timeout: 'Timeout',
+    extra_headers: 'Header Configuration',
+    input_price_per_million: 'Input price',
+    output_price_per_million: 'Output price',
+    pricing: 'Pricing',
+};
+
+const ERROR_MESSAGES: Record<string, (error: unknown) => string> = {
+    pricePair: () => "Set both the input and output price, or leave both empty to use the provider's pricing.",
+    keyValueList: () => 'Fill both the name and the value for every row, or remove the row.',
+};
+
+/** Splits a server error path like `parameters.temperature` into its root and the field name. */
+function splitFieldPath(path: string): ['parameters' | 'connection' | null, string] {
+    const separator = path.indexOf('.');
+    if (separator < 0) return [null, path];
+    const root = path.slice(0, separator);
+    const name = path.slice(separator + 1);
+    if (root === 'parameters' || root === 'connection') return [root, name];
+    return [null, path];
+}
+
+/** Splits a change line (`"Frequency penalty: added, set to 0"`) into its field label and the detail. */
+function splitChangeText(text: string): [string, string] {
+    const separator = text.indexOf(':');
+    if (separator < 0) return ['', text];
+    return [text.slice(0, separator).trim(), text.slice(separator + 1).trim()];
 }
 
 /** The errors of a refused save that name a field, as `field` (its dotted path) and `reason`. */

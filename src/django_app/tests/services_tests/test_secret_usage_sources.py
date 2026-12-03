@@ -25,7 +25,6 @@ from tables.models.graph_models import (
 from tables.models.llm_models import RealtimeModel, RealtimeTranscriptionModel
 from rbac.models import Organization
 from tables.models.webhook_models import (
-    NgrokWebhookConfig,
     RealtimeChannel,
     TwilioChannel,
     WebhookTrigger,
@@ -269,36 +268,6 @@ class TestChannelForeignKeySources:
             == []
         )
 
-    def test_ngrok_webhook_config_reports_its_own_name(self, org, secret, ids):
-        trigger = WebhookTrigger.objects.create(path="usage-hook", org=org)
-        NgrokWebhookConfig.objects.create(
-            name="usage tunnel", trigger=trigger, auth_token_secret=secret
-        )
-
-        hits = _hits(
-            source=_source(model=NgrokWebhookConfig), org_id=org.id, secret_ids=ids
-        )
-
-        assert [(hit.category, hit.resource_name) for hit in hits] == [
-            (CATEGORY_CHANNELS, "usage tunnel")
-        ]
-
-    def test_an_ngrok_config_in_another_orgs_scope_is_not_reported(
-        self, org, secret, ids
-    ):
-        other = Organization.objects.create(name="Org SecretUsageSources Ngrok Other")
-        trigger = WebhookTrigger.objects.create(path="foreign-hook", org=other)
-        NgrokWebhookConfig.objects.create(
-            name="foreign tunnel", trigger=trigger, auth_token_secret=secret
-        )
-
-        assert (
-            _hits(
-                source=_source(model=NgrokWebhookConfig), org_id=org.id, secret_ids=ids
-            )
-            == []
-        )
-
 
 @pytest.mark.django_db
 class TestDeclarationSources:
@@ -428,7 +397,7 @@ class TestWebhookTriggerAuthSources:
 
     def test_attached_row_reports_its_trigger_path(self, org, secret, ids):
         trigger = WebhookTrigger.objects.create(
-            path="usage-source-path", provider_type=None, org=org
+            path="usage-source-path", org=org
         )
         WebhookTriggerAuth.objects.create(
             trigger=trigger,
@@ -447,7 +416,7 @@ class TestWebhookTriggerAuthSources:
     def test_a_trigger_in_another_orgs_scope_is_not_reported(self, org, secret, ids):
         other = Organization.objects.create(name="Org WebhookTriggerAuth Other")
         trigger = WebhookTrigger.objects.create(
-            path="foreign-usage-source-path", provider_type=None, org=other
+            path="foreign-usage-source-path", org=other
         )
         WebhookTriggerAuth.objects.create(
             trigger=trigger,

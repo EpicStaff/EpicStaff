@@ -120,7 +120,7 @@ RUN_SESSION_TEST_POST = {
     "summary": "Test-run a flow from a trigger node",
     "description": (
         "Starts a session at the given trigger node as if `payload` had been delivered "
-        "to it, without the HTTP ingress, tunnel or webhook authentication. The node "
+        "to it, without the HTTP ingress or webhook authentication. The node "
         "must belong to `graph_id` in the active organization. The session is recorded "
         "with the node's trigger type and `is_test_run: true`. Requires both UPDATE and "
         "USE on flows. "

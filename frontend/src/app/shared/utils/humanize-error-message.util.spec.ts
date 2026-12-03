@@ -16,6 +16,7 @@ describe('humanizeErrorMessage', () => {
             "Allowed senders: Not an IP address or CIDR range: 'abc'.",
         ],
         ["source_mode: 'nearby' is not a valid choice.", "Allowed senders: 'nearby' is not a valid choice."],
+        ['auth_kind: Needs a public https address.', 'Auth strategy: Needs a public https address.'],
         [
             'webhook_trigger: allowed_source_cidrs: Not an IP address.',
             'Webhook trigger: Allowed senders: Not an IP address.',

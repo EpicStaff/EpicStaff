@@ -454,8 +454,8 @@ _OFFLINE_TRIGGER_DETAIL = "Channel not accepting calls: its webhook trigger is o
 def _webhook_trigger_is_offline(channel: dict) -> bool:
     """Whether the channel's Twilio config names a webhook trigger switched Offline.
 
-    An Offline trigger stops the channel's calls on every provider: a direct trigger's
-    address still reaches this service, so the call is refused here. Django's lookup
+    An Offline trigger stops the channel's calls: its address still reaches this
+    service, so the call is refused here. Django's lookup
     always sends `is_enabled` with the trigger, so a trigger without it counts as
     offline (fail closed). A channel with no trigger is not offline; it has no address
     to be called on and is refused for that instead.
@@ -510,13 +510,13 @@ async def _twilio_voice_webhook(
         base_url = (base_url or "").rstrip("/")
         if not base_url:
             logger.error(
-                "[voice_webhook] no tunnel domain resolved for this channel's "
+                "[voice_webhook] no public address resolved for this channel's "
                 "webhook_trigger -- cannot validate Twilio signature (fail "
                 "closed, no env-var fallback)"
             )
             raise HTTPException(
                 status_code=503,
-                detail="No tunnel domain configured for this channel -- cannot validate Twilio signature",
+                detail="No public address configured for this channel -- cannot validate Twilio signature",
             )
         path = request.url.path
         query = f"?{request.url.query}" if request.url.query else ""
@@ -758,32 +758,23 @@ async def twilio_voice_webhook_channel(channel_token: str, request: Request):
         logger.error("[voice] {}", exc)
         raise HTTPException(status_code=503, detail="Twilio auth not configured") from exc
     webhook_trigger = twilio_cfg.get("webhook_trigger") or {}
-    ngrok_cfg = webhook_trigger.get("ngrok_config") or {}
     live_url = webhook_trigger.get("live_url") or ""
-    ngrok_domain = ngrok_cfg.get("domain") or ""
-    logger.info(f"[voice] twilio_cfg keys={list(twilio_cfg.keys())} ngrok_domain={ngrok_domain}")
+    logger.info(
+        f"[voice] twilio_cfg keys={list(twilio_cfg.keys())} live_url present={bool(live_url)}"
+    )
 
-    if ngrok_domain:
-        # Bare domain — the correct source for the Media Stream WS URL.
-        voice_stream_url = f"wss://{ngrok_domain}/voice/{channel_token}/stream"
-    elif live_url:
-        parsed_live = urlparse(live_url)
-        voice_stream_url = f"wss://{parsed_live.netloc}/voice/{channel_token}/stream"
-    else:
+    if not live_url:
         raise HTTPException(
             status_code=503,
-            detail="No tunnel domain configured for this channel's webhook_trigger.",
+            detail="No public address configured for this channel's webhook_trigger.",
         )
 
+    # live_url carries the trigger's /webhooks/ path; only its scheme and host are the
+    # public address that Twilio signed and that the Media Stream connects to.
+    parsed_live = urlparse(live_url)
+    voice_stream_url = f"wss://{parsed_live.netloc}/voice/{channel_token}/stream"
+    base_url = f"{parsed_live.scheme}://{parsed_live.netloc}"
     logger.info("[voice] voice_stream_url configured")
-
-    if live_url:
-        parsed_live = urlparse(live_url)
-        base_url = f"{parsed_live.scheme}://{parsed_live.netloc}"
-    elif ngrok_domain:
-        base_url = f"https://{ngrok_domain}"
-    else:
-        base_url = ""
     return await _twilio_voice_webhook(
         request, auth_token, voice_stream_url, channel_token, base_url
     )

@@ -3923,9 +3923,9 @@ The cycle-removal helper in the same component follows [Douglas Crockford's cycl
 
 <!-- BEGIN GENERATED: backend -->
 <!-- AUTO-GENERATED — do not edit by hand -->
-<!-- generated: 2026-11-27T15:16:16Z UTC -->
-<!-- commit: 9e49162cc9c4efb2d07f7c16c6727b813bc4aa0b -->
-<!-- lock-hashes: agent:fc6db491b10362f7, auditor:95f43a3ab66cdd8b, chat:12069686ce0d3bf2, crew:d70ae5876449fdea, django_app:a46a1a072518e92d, es_plugins:dbaccc6cdbe28892, foundation:eb9639484fc6d726, knowledge_new:52b034c6d59b3142, manager:513718c9414fe824, plugin_sdk:2f2809aa77721c49, plugins_egress:9a5691273399ac26, realtime:eacb693cf9accb5e, sandbox:117c57af453053a0, sandbox_new:a43e19009b028dcd, shared:65c1a59f70ec0dc0, webhook:be4edcbb5252064a -->
+<!-- generated: 2026-12-03T10:52:21Z UTC -->
+<!-- commit: 29d25d5ba8bb40ac358d45de87c51e6c95591467 -->
+<!-- lock-hashes: agent:d9982077562f806f, auditor:934690caf51a8e58, chat:12069686ce0d3bf2, crew:c5669110eb1b8080, django_app:e2517075911c8821, es_plugins:dbaccc6cdbe28892, foundation:eb9639484fc6d726, knowledge_new:82855cdecb71af7d, manager:513718c9414fe824, plugin_sdk:2f2809aa77721c49, plugins_egress:9a5691273399ac26, realtime:eacb693cf9accb5e, sandbox:b74415d33bd6d42c, sandbox_new:a43e19009b028dcd, shared:65c1a59f70ec0dc0, webhook:61f6c555c70983d9 -->
 
 ## Backend (Python)
 
@@ -3936,7 +3936,7 @@ This section lists third-party Python packages bundled into EpicStaff backend mi
 | License | Packages |
 |---|---|
 | MIT License | 75 |
-| MIT | 74 |
+| MIT | 73 |
 | BSD-3-Clause | 55 |
 | Apache Software License | 27 |
 | Apache-2.0 | 25 |
@@ -3966,7 +3966,7 @@ This section lists third-party Python packages bundled into EpicStaff backend mi
 | MPL-2.0 AND MIT | 1 |
 | PSF-2.0 | 1 |
 | The Unlicense (Unlicense) | 1 |
-| **Total** | **308** |
+| **Total** | **307** |
 
 ### Python package index
 
@@ -3975,7 +3975,7 @@ This section lists third-party Python packages bundled into EpicStaff backend mi
 | `aiofile` | 3.12.3 | Apache-2.0 | Copyright [yyyy] [name of copyright owner] |
 | `aiofiles` | 25.1.0 | Apache Software License | copyright notice that is included in or attached to the work |
 | `aiohappyeyeballs` | 2.7.1 | Python Software Foundation License | Copyright (c) 1991 - 1995, Stichting Mathematisch Centrum Amsterdam, |
-| `aiohttp` | 3.14.3 | Apache-2.0 AND MIT | copyright notice that is included in or attached to the work |
+| `aiohttp` | 3.14.5 | Apache-2.0 AND MIT | copyright notice that is included in or attached to the work |
 | `aiohttp-retry` | 2.9.1 | MIT License | Copyright (c) 2020 aiohttp_retry Authors |
 | `aiosignal` | 1.4.0 | Apache Software License | copyright notice that is included in or attached to the work |
 | `alembic` | 1.20.0 | MIT | Copyright 2009-2026 Michael Bayer. |
@@ -4165,7 +4165,7 @@ This section lists third-party Python packages bundled into EpicStaff backend mi
 | `openapi-pydantic` | 0.6.0 | MIT License | Copyright (c) 2023 mike-oakley |
 | `opensearch-protobufs` | 1.2.0 | Apache Software License | copyright notice that is included in or attached to the work |
 | `opensearch-py` | 3.2.0 | Apache Software License | copyright notice that is included in or attached to the work |
-| `opentelemetry-api` | 1.44.0 | Apache-2.0 | copyright notice that is included in or attached to the work |
+| `opentelemetry-api` | 1.45.2 | Apache-2.0 | copyright notice that is included in or attached to the work |
 | `orjson` | 3.12.0 | MPL-2.0 AND (Apache-2.0 OR MIT) | copyright notice that is included in or attached to the work |
 | `ormsgpack` | 1.12.2 | Apache-2.0 OR MIT | copyright notice that is included in or attached to the work |
 | `packaging` | 24.0 | Apache-2.0 OR BSD-2-Clause | Copyright (c) Donald Stufft <donald@stufft.io> |
@@ -4206,7 +4206,6 @@ This section lists third-party Python packages bundled into EpicStaff backend mi
 | `Pygments` | 2.20.0 | BSD-2-Clause | Copyright (c) 2006-2022 by the respective authors (see AUTHORS file). |
 | `Pygments` | 2.21.0 | BSD-2-Clause | Copyright (c) 2006-2022 by the respective authors (see AUTHORS file). |
 | `PyJWT` | 2.15.1 | MIT | Copyright (c) 2015-2022 José Padilla |
-| `pyngrok` | 7.4.1 | MIT | Copyright (c) 2018-2025 Alex Laird |
 | `pypdfium2` | 5.12.1 | (Apache-2.0 OR BSD-3-Clause) AND BSD-3-Clause AND Apache-2.0 AND MIT AND BSD-2-Clause AND Zlib AND libpng-2.0 AND libtiff AND FTL AND IJG AND Unicode-3.0 | copyright notice that is included in or attached to the work |
 | `pyperclip` | 1.11.0 | BSD-3-Clause | Copyright (c) 2014, Al Sweigart |
 | `python-dateutil` | 2.9.0.post0 | Apache-2.0 AND BSD-3-Clause | Copyright 2017- Paul Ganssle <paul@ganssle.io> |
@@ -4277,7 +4276,7 @@ This section lists third-party Python packages bundled into EpicStaff backend mi
 | `wrapt` | 2.3.0 | BSD-2-Clause | Copyright (c) 2013-2026, Graham Dumpleton |
 | `xxhash` | 3.8.1 | BSD-2-Clause | Copyright (c) 2014-2024, Yue Du |
 | `xxhash` | 4.0.1 | BSD-2-Clause | Copyright (c) 2014-2026, Yue Du |
-| `yarl` | 1.24.5 | Apache-2.0 | copyright notice that is included in or attached to the work |
+| `yarl` | 1.25.1 | Apache-2.0 | copyright notice that is included in or attached to the work |
 | `zipp` | 4.1.0 | MIT | Copyright (c) 2026 <copyright holders> |
 | `zstandard` | 0.25.0 | BSD-3-Clause | Copyright (c) 2016, Gregory Szorc |
 
@@ -5218,7 +5217,7 @@ PERFORMANCE OF THIS SOFTWARE.
 
 > No NOTICE file shipped by upstream.
 
-#### aiohttp@3.14.3
+#### aiohttp@3.14.5
 
 - **License:** Apache-2.0 AND MIT
 - **Author:** UNKNOWN
@@ -24433,7 +24432,7 @@ Foundation (http://www.apache.org/).
 
 </details>
 
-#### opentelemetry-api@1.44.0
+#### opentelemetry-api@1.45.2
 
 - **License:** Apache-2.0
 - **Author:** OpenTelemetry Authors <cncf-opentelemetry-contributors@lists.cncf.io>
@@ -34499,41 +34498,6 @@ A full list of contributors can be found on GitHub’s `overview &lt;https://git
 
 > No NOTICE file shipped by upstream.
 
-#### pyngrok@7.4.1
-
-- **License:** MIT
-- **Author:** Alex Laird <contact@alexlaird.com>
-
-<details><summary>License text</summary>
-
-<pre>
-MIT License
-
-Copyright (c) 2018-2025 Alex Laird
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-</pre>
-
-</details>
-
-> No NOTICE file shipped by upstream.
-
 #### pypdfium2@5.12.1
 
 - **License:** (Apache-2.0 OR BSD-3-Clause) AND BSD-3-Clause AND Apache-2.0 AND MIT AND BSD-2-Clause AND Zlib AND libpng-2.0 AND libtiff AND FTL AND IJG AND Unicode-3.0
@@ -43460,7 +43424,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 > No NOTICE file shipped by upstream.
 
-#### yarl@1.24.5
+#### yarl@1.25.1
 
 - **License:** Apache-2.0
 - **Author:** Andrew Svetlov

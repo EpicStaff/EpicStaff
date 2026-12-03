@@ -1,11 +1,11 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { signal } from '@angular/core';
+import { ApplicationRef, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, withComponentInputBinding } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { ConfirmationDialogService } from '@shared/components';
-import { Secret } from '@shared/models';
+import { ActionCode, ResourceCode, Secret } from '@shared/models';
 import { of } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
@@ -66,7 +66,7 @@ class ResizeObserverStub {
 beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
 afterEach(() => vi.unstubAllGlobals());
 
-function render(): {
+function render(can: (resource: ResourceCode, action: ActionCode) => boolean = () => true): {
     fixture: ComponentFixture<SecretsSectionComponent>;
     http: HttpTestingController;
     toasts: ToastRecorder;
@@ -77,7 +77,7 @@ function render(): {
             provideHttpClient(),
             provideHttpClientTesting(),
             { provide: ConfigService, useValue: { apiUrl: API_URL } },
-            { provide: PermissionsService, useValue: { can: () => true, canAny: () => true } },
+            { provide: PermissionsService, useValue: { can, canAny: () => true } },
             { provide: ConfirmationDialogService, useValue: { confirm: () => of(true) } },
             { provide: RecycleBinSettingsService, useValue: { retentionDays: signal(7) } },
             { provide: ToastService, useValue: toasts },
@@ -321,5 +321,54 @@ describe('SecretsSectionComponent bulk delete', () => {
         http.expectOne({ method: 'DELETE', url: `${SECRETS_URL}1/` }).flush(null);
         answerListLoad(http, []);
         http.verify();
+    });
+});
+
+describe('SecretsSectionComponent change value', () => {
+    it.each([
+        ['update but not delete', [ActionCode.Read, ActionCode.Update], true, false],
+        ['delete but not update', [ActionCode.Read, ActionCode.Use, ActionCode.Delete], false, true],
+    ])(
+        'shows a user with %s on secrets only the row buttons those allow',
+        (_case, granted, changeShown, deleteShown) => {
+            const { fixture, http } = render(
+                (resource, action) => resource === ResourceCode.Secrets && granted.includes(action)
+            );
+            fixture.detectChanges();
+            answerListLoad(http, [OPENAI]);
+            fixture.detectChanges();
+
+            expect(host(fixture).querySelector('button[aria-label="Change value of OpenAI key"]') !== null).toBe(
+                changeShown
+            );
+            expect(host(fixture).querySelector('button[aria-label="Delete secret"]') !== null).toBe(deleteShown);
+        }
+    );
+
+    it('opens the clicked secret read-only and sends its new value to that secret', () => {
+        const { fixture, http } = render();
+        fixture.detectChanges();
+        answerListLoad(http, [OPENAI, ANTHROPIC]);
+        fixture.detectChanges();
+        const appRef = TestBed.inject(ApplicationRef);
+
+        host(fixture).querySelector<HTMLButtonElement>('button[aria-label="Change value of Anthropic key"]')!.click();
+        appRef.tick();
+
+        const dialog = document.querySelector<HTMLElement>('app-add-secret-dialog')!;
+        const nameInput = dialog.querySelector<HTMLInputElement>('input')!;
+        expect(dialog.querySelector('.add-secret-dialog__title')!.textContent!.trim()).toBe('Change value');
+        expect([nameInput.value, nameInput.disabled]).toEqual(['Anthropic key', true]);
+
+        const valueInput = dialog.querySelector<HTMLTextAreaElement>('textarea')!;
+        valueInput.value = 'sk-new-value';
+        valueInput.dispatchEvent(new Event('input'));
+        appRef.tick();
+        Array.from(dialog.querySelectorAll<HTMLButtonElement>('app-button button'))
+            .find((button) => button.textContent!.trim() === 'Save')!
+            .click();
+
+        const request = http.expectOne({ method: 'PUT', url: `${SECRETS_URL}2/value/` });
+        expect(request.request.body).toEqual({ value: 'sk-new-value' });
     });
 });

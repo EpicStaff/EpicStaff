@@ -66,8 +66,8 @@ const WEBHOOK: Panel = {
     load: () =>
         respond('webhook-triggers/', {
             results: [
-                { id: 77, provider_type: 'ngrok', ngrok_config: { name: 'orders-hook' } },
-                { id: 5, provider_type: 'ngrok', ngrok_config: { name: 'old-hook' } },
+                { id: 77, path: 'orders-hook' },
+                { id: 5, path: 'old-hook' },
             ],
         }),
 };
@@ -183,7 +183,7 @@ const FIELD_CASES: FieldCase[] = [
         panel: WEBHOOK,
         change: fieldChange('webhook_trigger', 5, 77),
         marked: 'webhook_trigger',
-        tooltip: '[old-hook (ngrok)]',
+        tooltip: '[old-hook]',
     },
     {
         panel: WEBHOOK,

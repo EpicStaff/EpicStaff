@@ -401,11 +401,6 @@ GUARDED_REFERENCES = [
     (secret_use_checks.check_mcp_tool_write, lambda secret: {"auth_secret": secret}, "auth_secret_id"),
     (secret_use_checks.check_webhook_trigger_write, lambda secret: {"auth_secret_id": secret}, "auth_secret_id"),
     (
-        secret_use_checks.check_webhook_trigger_write,
-        lambda secret: {"ngrok_config": {"auth_token_secret": secret}},
-        "auth_token_secret_id",
-    ),
-    (
         secret_use_checks.check_telegram_trigger_node_write,
         lambda secret: {"telegram_bot_api_key_secret": secret},
         "telegram_bot_api_key_secret_id",

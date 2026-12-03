@@ -13,6 +13,7 @@
             #menuTrigger="cdkMenuTriggerFor"
             type="button"
             class="basics__menu-trigger"
+            data-test="collection-basics-menu-button"
             aria-label="More actions"
             matTooltip="More actions"
             matTooltipPosition="left"
@@ -43,6 +44,7 @@
                     cdkMenuItem
                     type="button"
                     class="basics-menu__item"
+                    data-test="collection-basics-menu-delete"
                     (cdkMenuItemTriggered)="onDelete()"
                 >
                     Delete

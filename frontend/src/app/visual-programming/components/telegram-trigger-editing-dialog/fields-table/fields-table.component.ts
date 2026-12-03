@@ -1,19 +1,23 @@
 import { ChangeDetectionStrategy, Component, computed, input, model } from '@angular/core';
-import { CheckboxComponent } from '@shared/components';
+import { MatTooltip } from '@angular/material/tooltip';
+import { AppSvgIconComponent, CheckboxComponent } from '@shared/components';
 
 import { TableItem } from '../telegram-trigger-editing-dialog.component';
+import { telegramDocUrl } from './telegram-doc-url';
 import { VariablesInputComponent } from './variables-input/variables-input.component';
 
 @Component({
     selector: 'app-telegram-fields-table',
     templateUrl: './fields-table.component.html',
     styleUrls: ['./fields-table.component.scss'],
-    imports: [CheckboxComponent, VariablesInputComponent],
+    imports: [AppSvgIconComponent, CheckboxComponent, VariablesInputComponent, MatTooltip],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class TelegramTriggerFieldsTableComponent {
     tableItems = model<TableItem[]>([]);
     searchTerm = input<string>('');
+
+    readonly docUrl = telegramDocUrl;
 
     messageTableItems = computed(() => {
         return this.tableItems().filter((item) => {

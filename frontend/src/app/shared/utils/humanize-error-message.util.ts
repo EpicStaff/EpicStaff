@@ -19,10 +19,12 @@ const ACRONYMS: ReadonlyMap<string, string> = new Map([
 /**
  * Fields whose label on screen is not their API name in words. The two sender fields of a webhook trigger are one
  * control on screen, "Allowed senders", so a refusal of either names that control.
+ * The auth kind of a webhook trigger is the "Auth strategy" control on screen.
  */
 const FIELD_LABELS: ReadonlyMap<string, string> = new Map([
     ['allowed_source_cidrs', 'Allowed senders'],
     ['source_mode', 'Allowed senders'],
+    ['auth_kind', 'Auth strategy'],
 ]);
 
 /**

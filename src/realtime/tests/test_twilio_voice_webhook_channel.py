@@ -28,9 +28,9 @@ def _fake_request(
     (`{base_url}{url_path}` with no query, form params from `form_data`), so
     signature validation passes. `base_url` must match whatever
     `twilio_voice_webhook_channel` actually resolves for the given channel
-    fixture (live_url's host, else ngrok_domain) — signature validation binds
-    to that resolved tunnel URL, not to the caller-supplied request host, so
-    callers exercising a real ngrok/live_url tunnel must pass it explicitly.
+    fixture (the scheme and host of its live_url) — signature validation binds
+    to that resolved public address, not to the caller-supplied request host, so
+    callers must pass it explicitly.
     Pass `auth_token=None` to exercise the "no auth_token configured"
     (fail-closed 503) path.
     """
@@ -53,14 +53,12 @@ def _fake_request(
     )
 
 
-def _channel_with_nested_webhook_trigger(
-    live_url: str | None, ngrok_domain: str | None, is_enabled: bool = True
-):
+def _channel_with_nested_webhook_trigger(live_url: str | None, is_enabled: bool = True):
     """Mimics `RealtimeChannelInternalSerializer`/`_TwilioChannelInternalSerializer` output:
-    `ngrok_config` and `live_url` live under `twilio.webhook_trigger`, not directly on
-    `twilio` (see regression — they were previously read one level too shallow,
-    always resolving to an empty string and forcing a 503). `is_enabled` is the
-    trigger's Online / Offline switch.
+    `live_url` lives under `twilio.webhook_trigger`, not directly on `twilio` (see
+    regression — it was previously read one level too shallow, always resolving to an
+    empty string and forcing a 503). `is_enabled` is the trigger's Online / Offline
+    switch.
     """
     return {
         "realtime_agent_definition": 42,
@@ -71,8 +69,6 @@ def _channel_with_nested_webhook_trigger(
             "webhook_trigger": {
                 "id": 1,
                 "path": "abc123",
-                "provider_type": "ngrok",
-                "ngrok_config": {"name": "n1", "domain": ngrok_domain, "region": "eu"},
                 "live_url": live_url,
                 "is_enabled": is_enabled,
             },
@@ -81,7 +77,8 @@ def _channel_with_nested_webhook_trigger(
 
 
 OTHER_CHANNEL_TOKEN = "another-orgs-channel"
-FALLBACK_DOMAIN = "fallback.example.ngrok.io"
+PUBLIC_HOST = "staff.example.com"
+LIVE_URL = f"https://{PUBLIC_HOST}/webhooks/abc123"
 
 
 @pytest.fixture
@@ -105,7 +102,7 @@ async def _signed_call_stream_token() -> str:
     from api.main import twilio_voice_webhook_channel
 
     response = await twilio_voice_webhook_channel(
-        CHANNEL_TOKEN, request=_fake_request(base_url=f"https://{FALLBACK_DOMAIN}")
+        CHANNEL_TOKEN, request=_fake_request(base_url=f"https://{PUBLIC_HOST}")
     )
     (parameter,) = ET.fromstring(response.body).find("./Connect/Stream").findall("Parameter")
     return parameter.get("value")
@@ -126,24 +123,22 @@ def resolve_channel(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("live_url", "ngrok_domain", "signed_base_url", "stream_host"),
+    ("live_url", "signed_base_url", "stream_host"),
     [
-        # live_url belongs to the webhook microservice and carries a /webhooks/ prefix that
-        # nginx routes elsewhere, so the bare ngrok domain wins whenever it is set.
-        ("https://live.example.ngrok.io/webhooks/abc123", "fallback.example.ngrok.io", "https://live.example.ngrok.io", "fallback.example.ngrok.io"),
-        (None, "fallback.example.ngrok.io", "https://fallback.example.ngrok.io", "fallback.example.ngrok.io"),
-        # Free-tier ngrok has no static domain; live_url's host is the active tunnel.
-        ("https://random-abc123.ngrok-free.dev/webhooks/abc123", None, "https://random-abc123.ngrok-free.dev", "random-abc123.ngrok-free.dev"),
+        # live_url carries the trigger's /webhooks/ path, which is not part of the voice
+        # route: only its host is the address Twilio calls and the stream connects to.
+        ("https://staff.example.com/webhooks/abc123", "https://staff.example.com", "staff.example.com"),
+        ("https://staff.example.com:8443/webhooks/abc123", "https://staff.example.com:8443", "staff.example.com:8443"),
     ],
-    ids=["ngrok-domain-over-live-url", "ngrok-domain-only", "live-url-only"],
+    ids=["default-port", "explicit-port"],
 )
 async def test_signed_call_is_sent_to_the_channels_media_stream(
-    resolve_channel, live_url, ngrok_domain, signed_base_url, stream_host
+    resolve_channel, live_url, signed_base_url, stream_host
 ):
-    """A 200 proves the signature was checked against the right tunnel URL."""
+    """A 200 proves the signature was checked against the trigger's public address."""
     from api.main import twilio_voice_webhook_channel
 
-    resolve_channel(_channel_with_nested_webhook_trigger(live_url=live_url, ngrok_domain=ngrok_domain))
+    resolve_channel(_channel_with_nested_webhook_trigger(live_url=live_url))
 
     response = await twilio_voice_webhook_channel(CHANNEL_TOKEN, request=_fake_request(base_url=signed_base_url))
 
@@ -160,10 +155,10 @@ async def test_twilio_form_post_is_parsed_and_answered_with_twiml(resolve_channe
 
     from api.main import app
 
-    base_url = "https://fallback.example.ngrok.io"
+    base_url = f"https://{PUBLIC_HOST}"
     path = f"/voice/{CHANNEL_TOKEN}"
     call_parameters = {"CallSid": "CA123", "From": "+15550001111", "To": "+10000000000"}
-    resolve_channel(_channel_with_nested_webhook_trigger(live_url=None, ngrok_domain="fallback.example.ngrok.io"))
+    resolve_channel(_channel_with_nested_webhook_trigger(live_url=LIVE_URL))
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
         response = await client.post(
@@ -182,10 +177,10 @@ async def test_twiml_carries_one_single_use_stream_token_bound_to_the_channel(re
     <Parameter>, so the token travels in both, and they must be the same token."""
     from api.main import stream_token_repository, twilio_voice_webhook_channel
 
-    resolve_channel(_channel_with_nested_webhook_trigger(live_url=None, ngrok_domain="fallback.example.ngrok.io"))
+    resolve_channel(_channel_with_nested_webhook_trigger(live_url=LIVE_URL))
 
     response = await twilio_voice_webhook_channel(
-        CHANNEL_TOKEN, request=_fake_request(base_url="https://fallback.example.ngrok.io")
+        CHANNEL_TOKEN, request=_fake_request(base_url=f"https://{PUBLIC_HOST}")
     )
 
     # Parsing fails on any unescaped XML-special character in the URL or token.
@@ -206,7 +201,7 @@ async def test_signed_calls_filling_a_channels_quota_never_drop_another_channels
     """Every tenant holds its own channel's auth token and can sign any number of
     calls to its own route; that must only ever cost its own pending calls."""
     pending_token_of_another_channel = isolated_stream_token_repository.mint(bound_key=OTHER_CHANNEL_TOKEN)
-    resolve_channel(_channel_with_nested_webhook_trigger(live_url=None, ngrok_domain=FALLBACK_DOMAIN))
+    resolve_channel(_channel_with_nested_webhook_trigger(live_url=LIVE_URL))
 
     oldest, middle, newest = [await _signed_call_stream_token() for _ in range(3)]
 
@@ -222,25 +217,25 @@ def _legacy_only_channel():
 
 
 def _channel_without_auth_token():
-    channel = _channel_with_nested_webhook_trigger(live_url=None, ngrok_domain="fallback.example.ngrok.io")
+    channel = _channel_with_nested_webhook_trigger(live_url=LIVE_URL)
     channel["twilio"]["auth_token"] = None
     return channel
 
 
 def _channel_with_undecryptable_auth_token():
-    channel = _channel_with_nested_webhook_trigger(live_url=None, ngrok_domain="fallback.example.ngrok.io")
+    channel = _channel_with_nested_webhook_trigger(live_url=LIVE_URL)
     channel["twilio"]["auth_token"] = AUTH_TOKEN
     return channel
 
 
 def _channel_on_an_offline_trigger():
     return _channel_with_nested_webhook_trigger(
-        live_url="https://staff.example.com/webhooks/abc123", ngrok_domain=None, is_enabled=False
+        live_url=LIVE_URL, is_enabled=False
     )
 
 
 def _channel_without_webhook_trigger():
-    channel = _channel_with_nested_webhook_trigger(live_url=None, ngrok_domain=None)
+    channel = _channel_with_nested_webhook_trigger(live_url=None)
     channel["twilio"]["webhook_trigger"] = None
     return channel
 
@@ -254,8 +249,8 @@ OFFLINE_TRIGGER_DETAIL = "Channel not accepting calls: its webhook trigger is of
     [
         # Not signed by Twilio with this channel's auth token.
         (
-            lambda: _channel_with_nested_webhook_trigger(live_url=None, ngrok_domain="fallback.example.ngrok.io"),
-            {"auth_token": "someone-elses-token", "base_url": "https://fallback.example.ngrok.io"},
+            lambda: _channel_with_nested_webhook_trigger(live_url=LIVE_URL),
+            {"auth_token": "someone-elses-token", "base_url": f"https://{PUBLIC_HOST}"},
             403, "Invalid Twilio signature",
         ),
         # A missing auth token must fail closed, never skip signature validation.
@@ -263,17 +258,17 @@ OFFLINE_TRIGGER_DETAIL = "Channel not accepting calls: its webhook trigger is of
         # An auth token the transport key cannot open fails closed the same way.
         (
             _channel_with_undecryptable_auth_token,
-            {"base_url": "https://fallback.example.ngrok.io"},
+            {"base_url": f"https://{PUBLIC_HOST}"},
             503, "Twilio auth not configured",
         ),
         (
-            lambda: _channel_with_nested_webhook_trigger(live_url=None, ngrok_domain=None),
-            {}, 503, "No tunnel domain configured for this channel's webhook_trigger.",
+            lambda: _channel_with_nested_webhook_trigger(live_url=None),
+            {}, 503, "No public address configured for this channel's webhook_trigger.",
         ),
         # Django no longer accepts the removed legacy staff agent as a destination.
         (_legacy_only_channel, {}, 404, re.compile(r"(?i)legacy.*42|42.*legacy")),
-        # A trigger switched Offline stops the channel's calls on every provider, a direct
-        # one included (its address still reaches this service).
+        # A trigger switched Offline stops the channel's calls (its address still reaches
+        # this service).
         (
             _channel_on_an_offline_trigger,
             {"base_url": "https://staff.example.com"},
@@ -289,11 +284,11 @@ OFFLINE_TRIGGER_DETAIL = "Channel not accepting calls: its webhook trigger is of
         # No trigger is not an offline one: it has no address and is refused for that.
         (
             _channel_without_webhook_trigger,
-            {}, 503, "No tunnel domain configured for this channel's webhook_trigger.",
+            {}, 503, "No public address configured for this channel's webhook_trigger.",
         ),
     ],
     ids=[
-        "bad-signature", "no-auth-token", "undecryptable-auth-token", "no-tunnel",
+        "bad-signature", "no-auth-token", "undecryptable-auth-token", "no-live-url",
         "legacy-agent-only", "offline-trigger", "offline-trigger-unsigned", "no-webhook-trigger",
     ],
 )
@@ -329,7 +324,7 @@ async def test_an_undecryptable_auth_token_is_logged_by_field_name_only(resolve_
 
     with pytest.raises(HTTPException):
         await twilio_voice_webhook_channel(
-            CHANNEL_TOKEN, request=_fake_request(base_url="https://fallback.example.ngrok.io")
+            CHANNEL_TOKEN, request=_fake_request(base_url=f"https://{PUBLIC_HOST}")
         )
 
     logs = "\n".join(captured_log_messages)

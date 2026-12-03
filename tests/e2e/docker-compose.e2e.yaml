@@ -29,6 +29,17 @@ services:
       retries: 20
       start_period: 5s
 
+  # The main file gives knowledge_new no health check, so "running" came up to ~8 s before it
+  # listened (a cold LanceDB start) and the first indexing request got a 503. With one,
+  # wait_for_stack.py waits until it answers.
+  knowledge_new:
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:${KNOWLEDGE_PORT:?}/healthy/')"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 10s
+
 # The main file declares these as external, shared with the dev stack. Here they are
 # project-local, so `down -v` removes them and an e2e run never touches the dev database.
 volumes:

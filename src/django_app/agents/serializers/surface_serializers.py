@@ -76,7 +76,7 @@ from agents.validators.surface_validator import SurfaceValidator
 class SurfacePythonToolReadSerializer(serializers.ModelSerializer):
     class Meta:
         model = SurfacePythonTool
-        fields = ["python_tool", "mode"]
+        fields = ["id", "python_tool", "mode", "name", "description", "settings"]
 
 
 class SurfaceMcpToolReadSerializer(serializers.ModelSerializer):
@@ -189,8 +189,13 @@ class SurfaceKnowledgeReadSerializer(serializers.ModelSerializer):
 
 
 class SurfacePythonToolWriteSerializer(serializers.Serializer):
+    # Present for a connection the surface already has, absent for a new one.
+    id = serializers.IntegerField(required=False)
     python_tool = OrgVisiblePrimaryKeyRelatedField(queryset=PythonCodeTool.objects.all())
     mode = serializers.ChoiceField(choices=ToolMode.choices)
+    name = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+    description = serializers.CharField(required=False, allow_blank=True, default="")
+    settings = serializers.DictField(required=False, default=dict)
 
 
 class SurfaceMcpToolWriteSerializer(serializers.Serializer):

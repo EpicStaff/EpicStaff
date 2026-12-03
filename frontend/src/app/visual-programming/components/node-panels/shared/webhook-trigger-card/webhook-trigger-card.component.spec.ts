@@ -4,7 +4,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { Component, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { FormControl, FormGroup, ReactiveFormsModule } from '@angular/forms';
-import { ActionCode, ResourceCode, WebhookTriggerModel } from '@shared/models';
+import { ActionCode, ResourceCode, WebhookTriggerAuthKind, WebhookTriggerModel } from '@shared/models';
 
 import { ConfigService } from '../../../../../services/config';
 import { ToastService } from '../../../../../services/notifications';
@@ -31,6 +31,7 @@ class ResizeObserverStub {
             <app-webhook-trigger-card
                 [(trigger)]="trigger"
                 [readonly]="readonly()"
+                [disallowedAuthKinds]="disallowedAuthKinds()"
                 disallowedTriggerMessage="Not supported here."
                 (switched)="switched.push($event)"
             />
@@ -41,6 +42,7 @@ class PanelHostComponent {
     readonly form = new FormGroup({ webhook_trigger: new FormControl<number | null>(null) });
     readonly trigger = signal<WebhookTriggerModel | null>(null);
     readonly readonly = signal(false);
+    readonly disallowedAuthKinds = signal<WebhookTriggerAuthKind[]>([]);
     readonly switched: WebhookTriggerModel[] = [];
 }
 
@@ -51,18 +53,11 @@ describe('WebhookTriggerCardComponent', () => {
     const ONLINE: WebhookTriggerModel = {
         id: 7,
         path: 'invoices',
-        provider_type: 'direct',
-        ngrok_config: null,
         live_url: LIVE_URL,
         auth: { kind: 'webhook', secret_tail: 'a1b2', secret_id: 3 },
         is_enabled: true,
     };
     const OFFLINE: WebhookTriggerModel = { ...ONLINE, is_enabled: false };
-    const NGROK: WebhookTriggerModel = {
-        ...ONLINE,
-        provider_type: 'ngrok',
-        ngrok_config: { name: 'Invoices tunnel', auth_token_secret_id: 9, domain: null, region: 'eu' },
-    };
     const SHARED_TRIGGER_NOTE = 'This applies right away and to everything that uses this trigger, not only this flow.';
     const HINT = 'Applies immediately, to everything that uses this trigger.';
 
@@ -213,13 +208,13 @@ describe('WebhookTriggerCardComponent', () => {
             open(trigger);
 
             expect(statusDot()?.getAttribute('aria-label')).toBe(state);
-            expect(text(triggerField())).toBe('invoices (direct)');
+            expect(text(triggerField())).toBe('invoices');
             expect(fixture.componentInstance.trigger()).toEqual(trigger);
         });
 
         it.each<[string, WebhookTriggerModel | null, string]>([
-            ['an online trigger', ONLINE, 'Webhook Trigger Online invoices (direct)'],
-            ['an offline trigger', OFFLINE, 'Webhook Trigger Offline invoices (direct)'],
+            ['an online trigger', ONLINE, 'Webhook Trigger Online invoices'],
+            ['an offline trigger', OFFLINE, 'Webhook Trigger Offline invoices'],
             ['no trigger', null, 'Webhook Trigger Select a trigger'],
         ])('names the field after its label, then what it shows, for %s', (_case, trigger, name) => {
             open(trigger);
@@ -227,6 +222,17 @@ describe('WebhookTriggerCardComponent', () => {
 
             expect(referencedText(triggerField(), 'aria-labelledby')).toBe(name);
             host().remove();
+        });
+
+        it('shows the warning for a trigger this node does not support below the box, keeping both rows together', () => {
+            open(ONLINE);
+            fixture.componentInstance.disallowedAuthKinds.set(['webhook']);
+            fixture.detectChanges();
+
+            const warning = host().querySelector('[role="alert"]');
+            expect(text(warning)).toBe('Not supported here.');
+            expect(card().contains(warning)).toBe(false);
+            expect(card().children.length).toBe(2);
         });
 
         it('shows only the field, with no dot and no URL row, while no trigger is picked', () => {
@@ -301,12 +307,12 @@ describe('WebhookTriggerCardComponent', () => {
             triggerField().click();
             fixture.detectChanges();
             Array.from(overlay.querySelectorAll<HTMLButtonElement>('button'))
-                .find((button) => text(button).startsWith('orders (direct)'))!
+                .find((button) => text(button).startsWith('orders'))!
                 .click();
             fixture.detectChanges();
 
             expect(fixture.componentInstance.form.value.webhook_trigger).toBe(8);
-            expect(text(triggerField())).toBe('orders (direct)');
+            expect(text(triggerField())).toBe('orders');
             expect(statusDot()?.getAttribute('aria-label')).toBe('Offline');
             expect(host().textContent).toContain(other.live_url);
         });
@@ -346,16 +352,13 @@ describe('WebhookTriggerCardComponent', () => {
             host().remove();
         });
 
-        it.each<[string, WebhookTriggerModel, string]>([
-            ['a direct trigger by its path', ONLINE, 'Copy URL of invoices'],
-            ['an ngrok trigger by its tunnel name', NGROK, 'Copy URL of Invoices tunnel'],
-        ])('names %s on the copy button', (_case, trigger, label) => {
-            open(trigger);
+        it('names the trigger by its path on the copy button', () => {
+            open(ONLINE);
 
-            expect(copyButton()?.getAttribute('aria-label')).toBe(label);
+            expect(copyButton()?.getAttribute('aria-label')).toBe('Copy URL of invoices');
         });
 
-        it('keeps the URL of a direct trigger switched offline, beside a red dot', () => {
+        it('keeps the URL of a trigger switched offline, beside a red dot', () => {
             open(OFFLINE);
 
             expect(host().textContent).toContain(LIVE_URL);
@@ -365,15 +368,14 @@ describe('WebhookTriggerCardComponent', () => {
 
         it.each<[string, WebhookTriggerModel, string]>([
             [
-                'an ngrok trigger whose tunnel is down',
-                { ...NGROK, live_url: null },
-                'Tunnel not connected. Webhook service is not running.',
+                'an online trigger while no public base URL is known',
+                { ...ONLINE, live_url: null },
+                'Webhook URL not available.',
             ],
-            ['a direct trigger without a URL', { ...ONLINE, live_url: null }, 'Webhook URL not available.'],
             [
-                'an ngrok trigger switched offline, whose tunnel is closed',
-                { ...NGROK, live_url: null, is_enabled: false },
-                'No URL while the trigger is offline.',
+                'a trigger switched offline while no public base URL is known',
+                { ...ONLINE, live_url: null, is_enabled: false },
+                'Webhook URL not available.',
             ],
         ])('says why there is no URL for %s, with nothing to copy but the switch kept', (_case, trigger, reason) => {
             open(trigger);

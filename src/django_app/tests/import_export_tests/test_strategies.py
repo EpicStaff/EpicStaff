@@ -1394,7 +1394,7 @@ class TestWebhookTriggerStrategy:
         an org, which 500s on any DB since org_id is NOT NULL (see migration
         0206_webhook_trigger_org_not_null)."""
         strategy = _get_strategy(EntityType.WEBHOOK_TRIGGER)
-        data = {"path": "imported-webhook", "provider_type": None}
+        data = {"path": "imported-webhook"}
 
         trigger_count_before = WebhookTrigger.objects.count()
         new_trigger = strategy.create_entity(data, IDMapper(), org_id=default_org.id)

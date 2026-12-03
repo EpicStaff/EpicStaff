@@ -11,26 +11,22 @@ import { WebhookTriggerFieldComponent } from './webhook-trigger-field.component'
 
 const BOT_SECRET = { id: 7, name: 'Bot secret', tail: 'eqwe' } as Secret;
 const OTHER_SECRET = { id: 8, name: 'Other secret', tail: 'zzzz' } as Secret;
-/** TELEGRAM_TRIGGER's ngrok token (id 5), in the recycle bin. */
-const BINNED_TOKEN = { id: 5, name: 'Old tunnel token' };
+/** A secret in the recycle bin. */
+const BINNED_SECRET = { id: 5, name: 'Old bot secret' };
 
 const TELEGRAM_TRIGGER: WebhookTriggerModel = {
     id: 3,
     path: 'telegram-bot',
-    provider_type: 'ngrok',
-    ngrok_config: { name: 'bot-tunnel', auth_token_secret_id: 5, domain: null, region: 'eu' },
     auth: { kind: 'telegram', secret_tail: 'eqwe', secret_id: BOT_SECRET.id },
     is_enabled: true,
 };
 
 const NEW_TRIGGER: WebhookTriggerModel = { ...TELEGRAM_TRIGGER, id: undefined, auth: undefined };
 
-/** A direct trigger as the API returns it: no settings of its own, and its live URL known at once. */
-const DIRECT_TRIGGER: WebhookTriggerModel = {
+/** A trigger as the API returns it, its live URL known at once. */
+const INVOICES_TRIGGER: WebhookTriggerModel = {
     id: 4,
     path: 'invoices',
-    provider_type: 'direct',
-    ngrok_config: null,
     live_url: 'https://epicstaff.example.com/webhooks/invoices',
     auth: { kind: 'webhook', secret_tail: 'zzzz', secret_id: OTHER_SECRET.id },
     is_enabled: true,
@@ -82,11 +78,11 @@ function render(trigger: WebhookTriggerModel | null, options: RenderOptions = {}
                             value: secret.id,
                             tip: `••••${secret.tail}`,
                         })),
-                        ...(selected === BINNED_TOKEN.id
-                            ? [{ name: `${BINNED_TOKEN.name} (in the recycle bin)`, value: BINNED_TOKEN.id }]
+                        ...(selected === BINNED_SECRET.id
+                            ? [{ name: `${BINNED_SECRET.name} (in the recycle bin)`, value: BINNED_SECRET.id }]
                             : []),
                     ],
-                    isBinned: (id: number) => id === BINNED_TOKEN.id,
+                    isBinned: (id: number) => id === BINNED_SECRET.id,
                 },
             },
         ],
@@ -140,6 +136,9 @@ function pickOption(fixture: ComponentFixture<HostComponent>, controlName: strin
     fixture.detectChanges();
 }
 
+/** The hints about the trigger's auth, without the one line saying where requests reach it. */
+const AUTH_HINT = '.wt-hint:not([data-test="webhook-trigger-live-url"])';
+
 function text(fixture: ComponentFixture<HostComponent>, selector: string): string {
     fixture.detectChanges();
     return Array.from((fixture.nativeElement as HTMLElement).querySelectorAll(selector))
@@ -182,26 +181,11 @@ beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
 afterEach(() => vi.unstubAllGlobals());
 
 describe('WebhookTriggerFieldComponent', () => {
-    it('names a binned tunnel token, with the note, though the trigger was loaded without events', () => {
-        const { fixture } = render(TELEGRAM_TRIGGER);
+    it('names a binned auth secret, with the note, though the trigger was loaded without events', () => {
+        const { fixture } = render(withAuth({ kind: 'telegram', secret_tail: 'oldb', secret_id: BINNED_SECRET.id }));
 
-        expect(selectButtonText(fixture, 'ngrok_auth_token_secret_id')).toBe('Old tunnel token (in the recycle bin)');
+        expect(selectButtonText(fixture, 'auth_secret_id')).toBe('Old bot secret (in the recycle bin)');
         expect(text(fixture, '.binned-secret-note')).toContain('This secret is in the recycle bin');
-    });
-
-    it('still names the tunnel token as the current secret when it is missing from the secrets list', () => {
-        const { fixture } = render({
-            ...TELEGRAM_TRIGGER,
-            ngrok_config: { name: 'bot-tunnel', auth_token_secret_id: 42, domain: null, region: 'eu' },
-        });
-
-        expect(selectButtonText(fixture, 'ngrok_auth_token_secret_id')).toBe('Current secret');
-    });
-
-    it('never offers the binned tunnel token as an auth secret', () => {
-        const { field } = render(TELEGRAM_TRIGGER);
-
-        expect(field['authSecretItems']().map((item) => item.value)).not.toContain(BINNED_TOKEN.id);
     });
 
     describe('existing telegram trigger', () => {
@@ -212,7 +196,7 @@ describe('WebhookTriggerFieldComponent', () => {
             expect(field.form.controls.auth_secret_id.value).toBe(BOT_SECRET.id);
             expect(selectButtonText(fixture, 'auth_kind')).toBe('Telegram Node');
             expect(selectButtonText(fixture, 'auth_secret_id')).toBe('Bot secret');
-            expect(text(fixture, '.wt-hint')).toContain(
+            expect(text(fixture, AUTH_HINT)).toContain(
                 'Current secret: ****eqwe (its value is never shown). Choose a different secret only to replace it.'
             );
             expect(control.valid).toBe(true);
@@ -224,7 +208,7 @@ describe('WebhookTriggerFieldComponent', () => {
             expect(selectButton(fixture, 'auth_kind')?.disabled).toBe(true);
             expect(field.form.controls.auth_kind.enabled).toBe(true);
             expect(field.form.value.auth_kind).toBe('telegram');
-            expect(text(fixture, '.wt-hint')).toContain('The auth strategy of an existing trigger cannot be changed.');
+            expect(text(fixture, AUTH_HINT)).toContain('The auth strategy of an existing trigger cannot be changed.');
         });
 
         it('sends neither auth_kind nor auth_secret_id when the auth fields are left untouched', () => {
@@ -271,7 +255,7 @@ describe('WebhookTriggerFieldComponent', () => {
 
             expect(field.form.controls.auth_secret_id.value).toBe(99);
             expect(selectButtonText(fixture, 'auth_secret_id')).toBe('Current secret (****eqwe)');
-            expect(text(fixture, '.wt-hint')).toContain('Current secret: ****eqwe');
+            expect(text(fixture, AUTH_HINT)).toContain('Current secret: ****eqwe');
 
             field.form.controls.path.setValue('telegram-bot-renamed');
             expect('auth_secret_id' in emittedTrigger(control)).toBe(false);
@@ -296,7 +280,7 @@ describe('WebhookTriggerFieldComponent', () => {
             expect(field.form.controls.auth_kind.value).toBe('telegram');
             expect(field.form.controls.auth_secret_id.value).toBeNull();
             expect(selectButtonText(fixture, 'auth_secret_id')).toBe('Keep current secret (****eqwe)');
-            expect(text(fixture, '.wt-hint')).toContain('Leave Auth Secret empty to keep it');
+            expect(text(fixture, AUTH_HINT)).toContain('Leave Auth Secret empty to keep it');
 
             field.form.controls.path.setValue('telegram-bot-renamed');
             const payload = emittedTrigger(control);
@@ -311,57 +295,29 @@ describe('WebhookTriggerFieldComponent', () => {
             expect(field.form.controls.auth_kind.value).toBe('telegram');
             expect(field.form.controls.auth_secret_id.value).toBeNull();
         });
-
-        it('keeps its auth strategy and stays valid when the provider is switched to Direct', () => {
-            const { fixture, control } = render(TELEGRAM_TRIGGER);
-
-            pickOption(fixture, 'provider_type', 'Direct');
-
-            expect(selectButtonText(fixture, 'auth_kind')).toBe('Telegram Node');
-            expect(control.valid).toBe(true);
-            const payload = emittedTrigger(control);
-            expect(payload.provider_type).toBe('direct');
-            expect(payload.ngrok_config).toBeNull();
-        });
     });
 
-    describe('provider', () => {
-        it('offers Ngrok and Direct', () => {
-            const { fixture } = render(NEW_TRIGGER);
+    describe('new trigger', () => {
+        it("says requests reach it on the server's public address", () => {
+            const { fixture } = render(null);
 
-            expect(optionNames(fixture, 'provider_type')).toEqual(['Ngrok', 'Direct']);
-        });
-
-        it('asks for no tunnel settings on Direct and says it is reached on the server address', () => {
-            const { fixture } = render(NEW_TRIGGER);
-
-            pickOption(fixture, 'provider_type', 'Direct');
-
-            expect((fixture.nativeElement as HTMLElement).querySelector('[formcontrolname="ngrok_name"]')).toBeNull();
-            expect(selectButton(fixture, 'ngrok_auth_token_secret_id')).toBeNull();
-            expect(text(fixture, '.wt-hint')).toBe(
-                "Requests reach this trigger on this server's public address. No tunnel is needed."
+            expect(text(fixture, '[data-test="webhook-trigger-live-url"]')).toBe(
+                "Requests reach this trigger on this server's public address."
             );
         });
 
-        it('does not show the Direct note for an ngrok trigger', () => {
-            const { fixture } = render(NEW_TRIGGER);
+        it('is valid with only a path and an auth strategy', () => {
+            const { fixture, control } = render(null);
 
-            expect(text(fixture, '.wt-hint')).not.toContain('No tunnel is needed.');
-        });
+            typePath(fixture, 'orders');
+            pickOption(fixture, 'auth_kind', 'Webhook Node');
 
-        it('requires the tunnel name again when switched from Direct back to Ngrok', () => {
-            const { fixture, control } = render(DIRECT_TRIGGER);
             expect(control.valid).toBe(true);
-
-            pickOption(fixture, 'provider_type', 'Ngrok');
-
-            expect(control.errors).toEqual({ ngrokNameRequired: true });
+            expect(emittedTrigger(control)).toMatchObject({ path: 'orders', auth_kind: 'webhook' });
         });
 
-        it('offers every auth strategy on a new direct trigger and keeps the chosen one', () => {
+        it('offers every auth strategy and keeps the chosen one', () => {
             const { fixture, control } = render(NEW_TRIGGER);
-            pickOption(fixture, 'provider_type', 'Direct');
 
             expect(optionNames(fixture, 'auth_kind')).toEqual(['Webhook Node', 'Telegram Node', 'Twilio']);
             pickOption(fixture, 'auth_kind', 'Telegram Node');
@@ -406,11 +362,6 @@ describe('WebhookTriggerFieldComponent', () => {
     describe('read-only', () => {
         it.each<[string, string]>([
             ['path', 'telegram-bot'],
-            ['provider_type', 'Ngrok'],
-            ['ngrok_name', 'bot-tunnel'],
-            ['ngrok_auth_token_secret_id', 'Old tunnel token (in the recycle bin)'],
-            ['ngrok_domain', '—'],
-            ['ngrok_region', 'Europe (eu)'],
             ['auth_kind', 'Telegram Node'],
             ['auth_secret_id', 'Bot secret'],
         ])('shows %s as plain text', (controlName, value) => {
@@ -418,13 +369,6 @@ describe('WebhookTriggerFieldComponent', () => {
 
             expect(readonlyText(fixture, controlName)).toBe(value);
             expect(selectButton(fixture, controlName)).toBeNull();
-        });
-
-        it('shows a direct trigger as Direct, with no tunnel fields', () => {
-            const { fixture } = render(DIRECT_TRIGGER, { readonly: true });
-
-            expect(readonlyText(fixture, 'provider_type')).toBe('Direct');
-            expect((fixture.nativeElement as HTMLElement).querySelector('[formcontrolname^="ngrok_"]')).toBeNull();
         });
 
         it('leaves no input to type into, only the help buttons that explain the fields', () => {
@@ -439,7 +383,15 @@ describe('WebhookTriggerFieldComponent', () => {
         it('states the current secret without inviting a change', () => {
             const { fixture } = render(TELEGRAM_TRIGGER, { readonly: true });
 
-            expect(text(fixture, '.wt-hint')).toBe('Current secret: ****eqwe (its value is never shown).');
+            expect(text(fixture, AUTH_HINT)).toBe('Current secret: ****eqwe (its value is never shown).');
+        });
+
+        it('says a binned secret cannot be used without inviting another one', () => {
+            const { fixture } = render(
+                withAuth({ kind: 'telegram', secret_tail: 'oldb', secret_id: BINNED_SECRET.id }),
+                { readonly: true }
+            );
+
             expect(text(fixture, '.binned-secret-note')).toBe(
                 "This secret is in the recycle bin, so it can't be used."
             );
@@ -450,19 +402,12 @@ describe('WebhookTriggerFieldComponent', () => {
                 readonly: true,
             });
 
-            expect(text(fixture, '.wt-hint')).toBe('No secret is set for this trigger yet.');
+            expect(text(fixture, AUTH_HINT)).toBe('No secret is set for this trigger yet.');
         });
 
-        it('still names both current secrets when the secrets list is unavailable', () => {
-            const { fixture } = render(
-                {
-                    ...TELEGRAM_TRIGGER,
-                    ngrok_config: { name: 'bot-tunnel', auth_token_secret_id: 42, domain: null, region: 'eu' },
-                },
-                { secrets: [], readonly: true }
-            );
+        it('still names the current secret when the secrets list is unavailable', () => {
+            const { fixture } = render(TELEGRAM_TRIGGER, { secrets: [], readonly: true });
 
-            expect(readonlyText(fixture, 'ngrok_auth_token_secret_id')).toBe('Current secret');
             expect(readonlyText(fixture, 'auth_secret_id')).toBe('Current secret (****eqwe)');
         });
     });
@@ -472,22 +417,13 @@ describe('WebhookTriggerFieldComponent', () => {
             const { fixture, field, control } = render(TELEGRAM_TRIGGER, { showAuth: false });
 
             expect(selectButton(fixture, 'auth_kind')).toBeNull();
-            expect(text(fixture, '.wt-hint')).toBe('');
+            expect(text(fixture, AUTH_HINT)).toBe('');
 
             field.form.controls.path.setValue('telegram-bot-renamed');
             const payload = emittedTrigger(control);
             expect('auth_kind' in payload).toBe(false);
             expect('auth_secret_id' in payload).toBe(false);
             expect(control.valid).toBe(true);
-        });
-
-        it('offers Direct and accepts it, which a Twilio channel may use', () => {
-            const { fixture, control } = render(TELEGRAM_TRIGGER, { showAuth: false });
-
-            pickOption(fixture, 'provider_type', 'Direct');
-
-            expect(control.valid).toBe(true);
-            expect(emittedTrigger(control).provider_type).toBe('direct');
         });
 
         it('does not require an auth kind for a trigger without auth', () => {
@@ -498,26 +434,12 @@ describe('WebhookTriggerFieldComponent', () => {
     });
 
     describe('when no path is required and none is typed, so no trigger is made', () => {
-        it('does not block saving on the empty ngrok settings, and asks for them once a path is typed', () => {
-            const { fixture, control } = render(null, { pathRequired: false, showAuth: false });
-
-            pickOption(fixture, 'provider_type', 'Ngrok');
-
-            expect(control.valid).toBe(true);
-            expect(control.value).toBeNull();
-
-            typePath(fixture, 'calls');
-
-            expect(control.errors).toEqual({ ngrokNameRequired: true });
-        });
-
         it('does not block saving on an empty auth strategy, and asks for it once a path is typed', () => {
             const { fixture, control } = render(null, { pathRequired: false });
 
             expect(control.valid).toBe(true);
 
             typePath(fixture, 'calls');
-            pickOption(fixture, 'provider_type', 'Direct');
 
             expect(control.errors).toEqual({ authKindRequired: true });
         });
@@ -556,7 +478,7 @@ describe('WebhookTriggerFieldComponent with an existing trigger picked', () => {
 
     it('shows the old URL the trigger still answers on, under its live URL, with no Stop button', () => {
         const fixture = renderPicked({
-            ...DIRECT_TRIGGER,
+            ...INVOICES_TRIGGER,
             live_url: 'https://epicstaff.example.com/webhooks/0123456789abcdef0123456789abcdef/invoices',
             legacy_url: OLD_URL,
             legacy_path_route: true,
@@ -572,7 +494,7 @@ describe('WebhookTriggerFieldComponent with an existing trigger picked', () => {
     });
 
     it('shows no old URL line for a trigger without one', () => {
-        const fixture = renderPicked({ ...DIRECT_TRIGGER, legacy_url: null, legacy_path_route: false });
+        const fixture = renderPicked({ ...INVOICES_TRIGGER, legacy_url: null, legacy_path_route: false });
 
         expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('Old URL still active');
     });
@@ -582,7 +504,7 @@ describe('WebhookTriggerFieldComponent allowed senders', () => {
     const FIFTY_ADDRESSES = Array.from({ length: 50 }, (_, index) => `10.0.0.${index + 1}`);
 
     function listTrigger(entries: string[]): WebhookTriggerModel {
-        return { ...DIRECT_TRIGGER, source_mode: 'list', allowed_source_cidrs: entries };
+        return { ...INVOICES_TRIGGER, source_mode: 'list', allowed_source_cidrs: entries };
     }
 
     function host(fixture: ComponentFixture<HostComponent>): HTMLElement {
@@ -647,7 +569,7 @@ describe('WebhookTriggerFieldComponent allowed senders', () => {
     });
 
     it('shows the list editor for Only these addresses and needs an entry before it is valid', () => {
-        const { fixture, control } = render(DIRECT_TRIGGER);
+        const { fixture, control } = render(INVOICES_TRIGGER);
 
         pickSenderOption(fixture, 'Only these addresses');
 
@@ -810,7 +732,6 @@ describe('WebhookTriggerFieldComponent allowed senders', () => {
             pickSenderOption(fixture, 'Only these addresses');
 
             typePath(fixture, 'calls');
-            pickOption(fixture, 'provider_type', 'Direct');
 
             expect(control.errors).toEqual({ allowedSendersRequired: true });
         });
@@ -901,7 +822,7 @@ describe('WebhookTriggerFieldComponent allowed senders', () => {
     });
 
     it('accepts a list holding only Telegram', () => {
-        const { fixture, control } = render(DIRECT_TRIGGER);
+        const { fixture, control } = render(INVOICES_TRIGGER);
 
         pickSenderOption(fixture, 'Only these addresses');
         clickButton(fixture, '+ Add Telegram');
@@ -910,17 +831,14 @@ describe('WebhookTriggerFieldComponent allowed senders', () => {
         expect(emittedTrigger(control).allowed_source_cidrs).toEqual(['preset:telegram']);
     });
 
-    it.each<[string, WebhookTriggerModel]>([
-        ['a direct trigger', DIRECT_TRIGGER],
-        ['an ngrok trigger', TELEGRAM_TRIGGER],
-    ])('offers only Any sender and Only these addresses for %s', (_case, trigger) => {
-        const { fixture } = render(trigger);
+    it('offers only Any sender and Only these addresses', () => {
+        const { fixture } = render(INVOICES_TRIGGER);
 
         expect(senderOptionNames(fixture)).toEqual(['Any sender', 'Only these addresses']);
     });
 
     it('says under Only these addresses that other senders get 403 and the secret is still required', () => {
-        const { fixture } = render(DIRECT_TRIGGER);
+        const { fixture } = render(INVOICES_TRIGGER);
 
         pickSenderOption(fixture, 'Only these addresses');
 
@@ -929,30 +847,9 @@ describe('WebhookTriggerFieldComponent allowed senders', () => {
         );
     });
 
-    it.each<[string, WebhookTriggerModel, string]>([
-        ['Direct to Ngrok', listTrigger(['10.0.0.0/8', 'preset:telegram']), 'Ngrok'],
-        [
-            'Ngrok to Direct',
-            { ...TELEGRAM_TRIGGER, source_mode: 'list', allowed_source_cidrs: ['10.0.0.0/8', 'preset:telegram'] },
-            'Direct',
-        ],
-    ])('keeps a sender list and its entries when switched from %s', (_case, trigger, provider) => {
-        const { fixture, control } = render(trigger);
-
-        pickOption(fixture, 'provider_type', provider);
-
-        expect(pickedSenderOption(fixture)).toBe('Only these addresses');
-        expect(addressInputs(fixture).map((input) => input.value)).toEqual(['10.0.0.0/8']);
-        expect(text(fixture, '.wt-senders__preset-name')).toBe('Telegram (published ranges)');
-        expect(emittedTrigger(control)).toMatchObject({
-            source_mode: 'list',
-            allowed_source_cidrs: ['10.0.0.0/8', 'preset:telegram'],
-        });
-    });
-
     describe('a stored mode the app does not write', () => {
         const UNRECOGNISED_MODE_TRIGGER = {
-            ...DIRECT_TRIGGER,
+            ...INVOICES_TRIGGER,
             source_mode: 'unrecognised-mode',
             allowed_source_cidrs: ['10.0.0.0/8'],
         } as unknown as WebhookTriggerModel;
@@ -1003,8 +900,8 @@ describe('WebhookTriggerFieldComponent allowed senders', () => {
 
     describe('read-only', () => {
         it.each<[string, WebhookTriggerModel, string]>([
-            ['any', { ...DIRECT_TRIGGER, source_mode: 'any', allowed_source_cidrs: [] }, 'Any sender'],
-            ['no mode', DIRECT_TRIGGER, 'Any sender'],
+            ['any', { ...INVOICES_TRIGGER, source_mode: 'any', allowed_source_cidrs: [] }, 'Any sender'],
+            ['no mode', INVOICES_TRIGGER, 'Any sender'],
             [
                 'list',
                 listTrigger(['203.0.113.7/32', '10.0.0.0/8', 'preset:telegram']),
@@ -1017,5 +914,52 @@ describe('WebhookTriggerFieldComponent allowed senders', () => {
             expect(senderOptions(fixture)).toHaveLength(0);
             expect(host(fixture).querySelector('app-string-list')).toBeNull();
         });
+    });
+});
+
+describe('WebhookTriggerFieldComponent issues panel', () => {
+    it('reports an issue for path on an untouched new form with pathRequired', () => {
+        const { field } = render(null, { pathRequired: true });
+
+        const paths = field.issues().map((issue) => issue.path);
+        expect(paths).toContain('path');
+    });
+
+    it('recomputes issues on form.events, not just valueChanges (markAllAsTouched case)', () => {
+        const { field, fixture } = render(null, { pathRequired: true });
+        // Prime the computed so its result is memoized.
+        const before = field.issues();
+        expect(before.length).toBeGreaterThan(0);
+
+        // markAllAsTouched fires a TouchedChangeEvent on form.events, but no valueChanges.
+        // The issues computed must still re-execute: that is what the `form.events` subscription buys.
+        field.form.markAllAsTouched();
+        fixture.detectChanges();
+
+        // If the wiring were on valueChanges, the computed would hand back the cached array.
+        // With form.events, the formTick signal increments, so a fresh array comes out.
+        const after = field.issues();
+        expect(after).not.toBe(before);
+    });
+
+    it('scrollToIssue focuses the Webhook Path input', () => {
+        // jsdom has no scrollIntoView; the helper calls it before moving focus. Stub on
+        // Element.prototype (not HTMLElement.prototype) so we don't leave a shadowing
+        // `undefined` on HTMLElement.prototype that would break later specs which stub
+        // scrollIntoView on Element.prototype itself.
+        Element.prototype.scrollIntoView = (): void => {};
+        try {
+            const { field, fixture } = render(null, { pathRequired: true });
+
+            field.scrollToIssue({ id: 'go', type: 'error', label: 'Path', title: 'Required', path: 'path' });
+            fixture.detectChanges();
+
+            const pathInput = (fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>(
+                '[formcontrolname="path"] input'
+            );
+            expect(document.activeElement).toBe(pathInput);
+        } finally {
+            delete (Element.prototype as Partial<Element>).scrollIntoView;
+        }
     });
 });

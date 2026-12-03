@@ -26,8 +26,6 @@ import { WebhookTriggersSectionComponent } from './webhook-triggers-section.comp
 const TRIGGER: WebhookTriggerModel = {
     id: 4,
     path: 'orders',
-    provider_type: 'ngrok',
-    ngrok_config: { name: 'Orders tunnel', auth_token_secret_id: null, domain: null, region: 'eu' },
     live_url: null,
     auth: null,
     created_by: { id: 1, display_name: 'Ivan Bohun', avatar_url: null },
@@ -41,8 +39,6 @@ const TRIGGER: WebhookTriggerModel = {
 const TRIGGER_WITHOUT_AUTHORSHIP: WebhookTriggerModel = {
     id: 5,
     path: 'legacy',
-    provider_type: null,
-    ngrok_config: null,
     is_enabled: true,
 };
 
@@ -101,13 +97,11 @@ class ResizeObserverStub {
 beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
 afterEach(() => vi.unstubAllGlobals());
 
-describe('WebhookTriggersSectionComponent direct trigger card', () => {
-    // A direct trigger has no settings and its live URL is known at once: the server's public address.
-    const DIRECT_TRIGGER: WebhookTriggerModel = {
+describe('WebhookTriggersSectionComponent trigger card', () => {
+    // A trigger as the API returns it: its live URL is on the server's public address.
+    const INVOICES_TRIGGER: WebhookTriggerModel = {
         id: 6,
         path: 'invoices',
-        provider_type: 'direct',
-        ngrok_config: null,
         live_url: 'https://epicstaff.example.com/webhooks/invoices',
         auth: { kind: 'webhook', secret_tail: 'a1b2', secret_id: 3 },
         is_enabled: true,
@@ -118,7 +112,7 @@ describe('WebhookTriggersSectionComponent direct trigger card', () => {
     }
 
     it('shows the trigger by its path, with its auth badge and its live URL', () => {
-        const { fixture } = render(true, [DIRECT_TRIGGER]);
+        const { fixture } = render(true, [INVOICES_TRIGGER]);
         const host = fixture.nativeElement as HTMLElement;
 
         expect(cardText(host, '.trigger-card__name')).toEqual(['invoices']);
@@ -135,7 +129,7 @@ describe('WebhookTriggersSectionComponent direct trigger card', () => {
         // The name is measured on the next frame, run below once its sizes are set: jsdom lays nothing out.
         const frames: FrameRequestCallback[] = [];
         vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback));
-        const { fixture } = render(true, [DIRECT_TRIGGER]);
+        const { fixture } = render(true, [INVOICES_TRIGGER]);
         const name = fixture.debugElement
             .queryAll(By.directive(MatTooltip))
             .find((element) => (element.nativeElement as HTMLElement).textContent?.trim() === 'invoices');
@@ -167,7 +161,7 @@ describe('WebhookTriggersSectionComponent direct trigger card', () => {
             ['webhook', '1 allowed sender'],
         ],
     ])('shows %s', (_case, senders, badges) => {
-        const { fixture } = render(true, [{ ...DIRECT_TRIGGER, ...senders }]);
+        const { fixture } = render(true, [{ ...INVOICES_TRIGGER, ...senders }]);
 
         expect(cardText(fixture.nativeElement as HTMLElement, '.trigger-card__badge')).toEqual(badges);
     });
@@ -180,19 +174,8 @@ describe('WebhookTriggersSectionComponent "View details"', () => {
 
         expect(Array.from(actions, (action) => action.getAttribute('aria-label'))).toEqual([
             'More actions',
-            'Edit Orders tunnel',
-            'Delete Orders tunnel',
-        ]);
-    });
-
-    it('names Edit and Delete after the path shown on the card when the trigger has no tunnel name', () => {
-        const { fixture } = render(true, [TRIGGER_WITHOUT_AUTHORSHIP]);
-        const actions = (fixture.nativeElement as HTMLElement).querySelectorAll('.trigger-card__action');
-
-        expect(Array.from(actions, (action) => action.getAttribute('aria-label'))).toEqual([
-            'More actions',
-            'Edit legacy',
-            'Delete legacy',
+            'Edit orders',
+            'Delete orders',
         ]);
     });
 
@@ -306,9 +289,7 @@ describe('WebhookTriggersSectionComponent "Edit"', () => {
     afterEach(() => TestBed.inject(HttpTestingController).verify());
 
     function editButton(fixture: ComponentFixture<WebhookTriggersSectionComponent>): HTMLButtonElement {
-        return (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
-            '[aria-label="Edit Orders tunnel"]'
-        )!;
+        return (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('[aria-label="Edit orders"]')!;
     }
 
     function pressEdit(fixture: ComponentFixture<WebhookTriggersSectionComponent>): void {
@@ -482,8 +463,6 @@ describe('WebhookTriggersSectionComponent old URL', () => {
     const UPGRADED_TRIGGER: WebhookTriggerModel = {
         id: 7,
         path: 'invoices',
-        provider_type: 'direct',
-        ngrok_config: null,
         live_url: 'https://epicstaff.example.com/webhooks/0123456789abcdef0123456789abcdef/invoices',
         legacy_url: OLD_URL,
         legacy_path_route: true,
@@ -810,28 +789,23 @@ describe('WebhookTriggersSectionComponent old URL', () => {
 
 describe('WebhookTriggersSectionComponent Online / Offline switch', () => {
     const LIST_URL = '/api/webhook-triggers/';
-    const DIRECT_TRIGGER: WebhookTriggerModel = {
+    const INVOICES_TRIGGER: WebhookTriggerModel = {
         id: 7,
         path: 'invoices',
-        provider_type: 'direct',
-        ngrok_config: null,
         live_url: 'https://epicstaff.example.com/webhooks/0123456789abcdef0123456789abcdef/invoices',
         auth: { kind: 'webhook', secret_tail: 'a1b2', secret_id: 3 },
         is_enabled: true,
     };
-    const NGROK_TRIGGER: WebhookTriggerModel = {
+    const ORDERS_TRIGGER: WebhookTriggerModel = {
         id: 8,
         path: 'orders',
-        provider_type: 'ngrok',
-        ngrok_config: { name: 'Orders tunnel', auth_token_secret_id: 9, domain: null, region: 'eu' },
-        live_url: 'https://orders.ngrok.example/webhooks/fedcba9876543210fedcba9876543210/orders',
+        live_url: 'https://epicstaff.example.com/webhooks/fedcba9876543210fedcba9876543210/orders',
         auth: { kind: 'webhook', secret_tail: 'c3d4', secret_id: 4 },
         is_enabled: true,
     };
-    const DIRECT_URL = `/api/webhook-triggers/${DIRECT_TRIGGER.id}/`;
-    const DIRECT_FLOWS_URL = `/api/webhook-triggers/${DIRECT_TRIGGER.id}/flows/`;
+    const INVOICES_URL = `/api/webhook-triggers/${INVOICES_TRIGGER.id}/`;
+    const INVOICES_FLOWS_URL = `/api/webhook-triggers/${INVOICES_TRIGGER.id}/flows/`;
     const OFFLINE_CONSEQUENCE = 'Senders will get 404 until you turn it back on.';
-    const NGROK_CONSEQUENCE = 'Its ngrok tunnel closes and may get a new address when reopened.';
 
     let fixture: ComponentFixture<WebhookTriggersSectionComponent>;
     let httpMock: HttpTestingController;
@@ -909,7 +883,7 @@ describe('WebhookTriggersSectionComponent Online / Offline switch', () => {
 
     /** The answer to the switch, then the list reload the service's change notice starts. */
     function answerSwitch(answer: WebhookTriggerModel, reloaded: WebhookTriggerModel[]): void {
-        httpMock.expectOne(DIRECT_URL).flush(answer);
+        httpMock.expectOne(INVOICES_URL).flush(answer);
         fixture.detectChanges();
         httpMock.expectOne(LIST_URL).flush({ results: reloaded });
         fixture.detectChanges();
@@ -924,22 +898,22 @@ describe('WebhookTriggersSectionComponent Online / Offline switch', () => {
     }
 
     it('marks each trigger with an Online or Offline status dot, and shows each switch in its stored state', () => {
-        open([DIRECT_TRIGGER, { ...NGROK_TRIGGER, is_enabled: false, live_url: null }]);
+        open([INVOICES_TRIGGER, { ...ORDERS_TRIGGER, is_enabled: false }]);
 
         expect(statusDot('invoices')).toBe('Online');
-        expect(statusDot('Orders tunnel')).toBe('Offline');
+        expect(statusDot('orders')).toBe('Offline');
         // The dot replaced the text tag: the header no longer spells the state out.
-        expect(card('Orders tunnel').querySelector('.trigger-card__header')?.textContent).not.toContain('Offline');
+        expect(card('orders').querySelector('.trigger-card__header')?.textContent).not.toContain('Offline');
         expect(onlineSwitch('invoices').checked).toBe(true);
-        expect(onlineSwitch('Orders tunnel').checked).toBe(false);
+        expect(onlineSwitch('orders').checked).toBe(false);
     });
 
     // The status dot says whether it is offline; the label stays the same.
     it.each<[string, boolean]>([
         ['an online', true],
         ['an offline', false],
-    ])('labels the address of %s direct trigger "Live URL"', (_case, isEnabled) => {
-        open([{ ...DIRECT_TRIGGER, is_enabled: isEnabled }]);
+    ])('labels the address of %s trigger "Live URL"', (_case, isEnabled) => {
+        open([{ ...INVOICES_TRIGGER, is_enabled: isEnabled }]);
 
         const labels = Array.from(card('invoices').querySelectorAll('.trigger-card__meta-label'), (label) =>
             label.textContent?.trim()
@@ -948,7 +922,7 @@ describe('WebhookTriggersSectionComponent Online / Offline switch', () => {
     });
 
     it('puts the switch, named "Online", on the header row before the ⋮, Edit and Delete buttons', () => {
-        open([DIRECT_TRIGGER]);
+        open([INVOICES_TRIGGER]);
 
         const header = card('invoices').querySelector<HTMLElement>('.trigger-card__header')!;
         const controls = Array.from(header.querySelectorAll('input, button'), (control) =>
@@ -959,7 +933,7 @@ describe('WebhookTriggersSectionComponent Online / Offline switch', () => {
     });
 
     it('still gives a user who cannot update webhook triggers the disabled switch on the header row, with why', async () => {
-        open([DIRECT_TRIGGER], false);
+        open([INVOICES_TRIGGER], false);
         const header = card('invoices').querySelector<HTMLElement>('.trigger-card__header')!;
 
         const controls = Array.from(header.querySelectorAll('input, button'), (control) =>
@@ -978,34 +952,25 @@ describe('WebhookTriggersSectionComponent Online / Offline switch', () => {
         );
     });
 
-    it.each<[string, WebhookTriggerModel, string]>([
-        ['a direct trigger offline', DIRECT_TRIGGER, OFFLINE_CONSEQUENCE],
-        [
-            'an ngrok trigger offline, adding that its tunnel closes',
-            NGROK_TRIGGER,
-            `${OFFLINE_CONSEQUENCE} ${NGROK_CONSEQUENCE}`,
-        ],
-    ])('asks before taking %s', (_case, trigger, message) => {
-        open([trigger]);
-        const name = trigger.provider_type === 'ngrok' ? 'Orders tunnel' : 'invoices';
+    it('asks before taking a trigger offline, saying senders will get 404', () => {
+        open([INVOICES_TRIGGER]);
 
-        press(name);
+        press('invoices');
 
         expect(confirmationText()).toContain('Take this trigger offline?');
-        expect(confirmationText()).toContain(message);
-        if (trigger.provider_type !== 'ngrok') expect(confirmationText()).not.toContain('ngrok');
+        expect(confirmationText()).toContain(OFFLINE_CONSEQUENCE);
         // Still online while the question is open: the switch shows the stored state.
-        expect(onlineSwitch(name).checked).toBe(true);
+        expect(onlineSwitch('invoices').checked).toBe(true);
         answerConfirmation('cancel');
     });
 
     it('takes the trigger offline once confirmed: sends only is_enabled, then shows the badge and says so', () => {
-        open([DIRECT_TRIGGER]);
-        const offline = { ...DIRECT_TRIGGER, is_enabled: false };
+        open([INVOICES_TRIGGER]);
+        const offline = { ...INVOICES_TRIGGER, is_enabled: false };
 
         press('invoices');
         answerConfirmation('confirm');
-        const request = httpMock.expectOne(DIRECT_URL);
+        const request = httpMock.expectOne(INVOICES_URL);
         expect(request.request.method).toBe('PATCH');
         expect(request.request.body).toEqual({ is_enabled: false });
         request.flush(offline);
@@ -1020,45 +985,45 @@ describe('WebhookTriggersSectionComponent Online / Offline switch', () => {
     });
 
     it('sends nothing and stays online when the confirmation is cancelled', () => {
-        open([DIRECT_TRIGGER]);
+        open([INVOICES_TRIGGER]);
 
         press('invoices');
         answerConfirmation('cancel');
 
-        httpMock.expectNone(DIRECT_URL);
+        httpMock.expectNone(INVOICES_URL);
         expect(onlineSwitch('invoices').checked).toBe(true);
         expect(statusDot('invoices')).toBe('Online');
     });
 
     it('brings an offline trigger back online without asking', () => {
-        const offline = { ...DIRECT_TRIGGER, is_enabled: false };
+        const offline = { ...INVOICES_TRIGGER, is_enabled: false };
         open([offline]);
 
         press('invoices');
 
         expect(confirmationText()).not.toContain('Take this trigger offline?');
-        const request = httpMock.expectOne(DIRECT_URL);
+        const request = httpMock.expectOne(INVOICES_URL);
         expect(request.request.body).toEqual({ is_enabled: true });
-        request.flush(DIRECT_TRIGGER);
+        request.flush(INVOICES_TRIGGER);
         fixture.detectChanges();
         expect(statusDot('invoices')).toBe('Online');
         expect(onlineSwitch('invoices').checked).toBe(true);
         expect(successToasts()).toEqual(['invoices is online.']);
-        httpMock.expectOne(LIST_URL).flush({ results: [DIRECT_TRIGGER] });
+        httpMock.expectOne(LIST_URL).flush({ results: [INVOICES_TRIGGER] });
     });
 
     it('sends no second PATCH for a second press while the change is pending, and takes presses again after', () => {
-        const offline = { ...DIRECT_TRIGGER, is_enabled: false };
+        const offline = { ...INVOICES_TRIGGER, is_enabled: false };
         open([offline]);
 
         press('invoices');
         press('invoices');
 
-        const requests = httpMock.match(DIRECT_URL);
+        const requests = httpMock.match(INVOICES_URL);
         expect(requests).toHaveLength(1);
-        requests[0].flush(DIRECT_TRIGGER);
+        requests[0].flush(INVOICES_TRIGGER);
         fixture.detectChanges();
-        httpMock.expectOne(LIST_URL).flush({ results: [DIRECT_TRIGGER] });
+        httpMock.expectOne(LIST_URL).flush({ results: [INVOICES_TRIGGER] });
         fixture.detectChanges();
         expect(onlineSwitch('invoices').checked).toBe(true);
 
@@ -1068,7 +1033,7 @@ describe('WebhookTriggersSectionComponent Online / Offline switch', () => {
     });
 
     describe('keyboard focus', () => {
-        beforeEach(() => open([DIRECT_TRIGGER]));
+        beforeEach(() => open([INVOICES_TRIGGER]));
         afterEach(() => (fixture.nativeElement as HTMLElement).remove());
 
         function attachAndFocusSwitch(): void {
@@ -1083,8 +1048,8 @@ describe('WebhookTriggersSectionComponent Online / Offline switch', () => {
             answerConfirmation('confirm');
 
             expect(document.activeElement).toBe(onlineSwitch('invoices'));
-            const offline = { ...DIRECT_TRIGGER, is_enabled: false };
-            httpMock.expectOne(DIRECT_URL).flush(offline);
+            const offline = { ...INVOICES_TRIGGER, is_enabled: false };
+            httpMock.expectOne(INVOICES_URL).flush(offline);
             fixture.detectChanges();
             TestBed.inject(ApplicationRef).tick();
             httpMock.expectOne(LIST_URL).flush({ results: [offline] });
@@ -1110,8 +1075,8 @@ describe('WebhookTriggersSectionComponent Online / Offline switch', () => {
 
             press('invoices');
             answerConfirmation('confirm');
-            const offline = { ...DIRECT_TRIGGER, is_enabled: false };
-            httpMock.expectOne(DIRECT_URL).flush(offline);
+            const offline = { ...INVOICES_TRIGGER, is_enabled: false };
+            httpMock.expectOne(INVOICES_URL).flush(offline);
             fixture.detectChanges();
             TestBed.inject(ApplicationRef).tick();
             httpMock.expectOne(LIST_URL).flush({ results: [offline] });
@@ -1122,11 +1087,11 @@ describe('WebhookTriggersSectionComponent Online / Offline switch', () => {
     });
 
     it('shows the server message under the card and keeps the stored state when the switch is refused', () => {
-        const offline = { ...DIRECT_TRIGGER, is_enabled: false };
+        const offline = { ...INVOICES_TRIGGER, is_enabled: false };
         open([offline]);
 
         press('invoices');
-        httpMock.expectOne(DIRECT_URL).flush(
+        httpMock.expectOne(INVOICES_URL).flush(
             {
                 type: 'client_error',
                 errors: [
@@ -1150,10 +1115,10 @@ describe('WebhookTriggersSectionComponent Online / Offline switch', () => {
     });
 
     it('clears an earlier error once the next switch works', () => {
-        const offline = { ...DIRECT_TRIGGER, is_enabled: false };
+        const offline = { ...INVOICES_TRIGGER, is_enabled: false };
         open([offline]);
         press('invoices');
-        httpMock.expectOne(DIRECT_URL).flush(
+        httpMock.expectOne(INVOICES_URL).flush(
             {
                 type: 'client_error',
                 errors: [{ code: 'not_found', detail: 'Not found.', attr: null, context: null }],
@@ -1163,18 +1128,18 @@ describe('WebhookTriggersSectionComponent Online / Offline switch', () => {
         fixture.detectChanges();
 
         press('invoices');
-        answerSwitch(DIRECT_TRIGGER, [DIRECT_TRIGGER]);
+        answerSwitch(INVOICES_TRIGGER, [INVOICES_TRIGGER]);
 
         expect(alertText('invoices')).toBeNull();
     });
 
     it('shows the state, but no way to change it, to a user who cannot update webhook triggers', () => {
-        open([{ ...DIRECT_TRIGGER, is_enabled: false }], false);
+        open([{ ...INVOICES_TRIGGER, is_enabled: false }], false);
 
         expect(onlineSwitch('invoices').disabled).toBe(true);
         press('invoices');
 
-        httpMock.expectNone(DIRECT_URL);
+        httpMock.expectNone(INVOICES_URL);
         expect(onlineSwitch('invoices').checked).toBe(false);
     });
 
@@ -1186,7 +1151,7 @@ describe('WebhookTriggersSectionComponent Online / Offline switch', () => {
         ],
         ['adds no reason to a switch the user may use', true, null],
     ])('%s, on hover', async (_case, canUpdate, reason) => {
-        open([DIRECT_TRIGGER], canUpdate);
+        open([INVOICES_TRIGGER], canUpdate);
 
         // The disabled switch takes no mouse events, so the pointer enters the element around it.
         card('invoices').querySelector('.enabled-switch__tooltip-host')!.dispatchEvent(new MouseEvent('mouseenter'));
@@ -1200,14 +1165,14 @@ describe('WebhookTriggersSectionComponent Online / Offline switch', () => {
 
     describe('for a user who may update webhook triggers but not use flows', () => {
         it('explains instead of asking, and sends nothing, when flows use the trigger', () => {
-            open([DIRECT_TRIGGER], true, false);
+            open([INVOICES_TRIGGER], true, false);
 
             press('invoices');
-            httpMock.expectOne(DIRECT_FLOWS_URL).flush({ flow_count: 1, flows: [{ id: 3, name: 'Billing' }] });
+            httpMock.expectOne(INVOICES_FLOWS_URL).flush({ flow_count: 1, flows: [{ id: 3, name: 'Billing' }] });
             fixture.detectChanges();
 
             expect(confirmationText()).not.toContain('Take this trigger offline?');
-            httpMock.expectNone(DIRECT_URL);
+            httpMock.expectNone(INVOICES_URL);
             expect(alertText('invoices')).toBe(
                 "You can't take this trigger online or offline because flows use it and you don't have the Use permission on flows."
             );
@@ -1215,16 +1180,16 @@ describe('WebhookTriggersSectionComponent Online / Offline switch', () => {
         });
 
         it('asks and switches as usual when no flow uses the trigger', () => {
-            open([DIRECT_TRIGGER], true, false);
+            open([INVOICES_TRIGGER], true, false);
 
             press('invoices');
-            httpMock.expectOne(DIRECT_FLOWS_URL).flush({ flow_count: 0, flows: [] });
+            httpMock.expectOne(INVOICES_FLOWS_URL).flush({ flow_count: 0, flows: [] });
             // The answer arrives outside the zone; the confirmation renders on the app's render pass.
             TestBed.inject(ApplicationRef).tick();
             expect(confirmationText()).toContain('Take this trigger offline?');
             answerConfirmation('confirm');
 
-            answerSwitch({ ...DIRECT_TRIGGER, is_enabled: false }, [{ ...DIRECT_TRIGGER, is_enabled: false }]);
+            answerSwitch({ ...INVOICES_TRIGGER, is_enabled: false }, [{ ...INVOICES_TRIGGER, is_enabled: false }]);
             expect(statusDot('invoices')).toBe('Offline');
         });
     });
@@ -1234,24 +1199,20 @@ describe('WebhookTriggersSectionComponent copy URL', () => {
     const LIST_URL = '/api/webhook-triggers/';
     const LIVE_URL = 'https://epicstaff.example.com/webhooks/0123456789abcdef0123456789abcdef/invoices';
     const OLD_URL = 'https://epicstaff.example.com/webhooks/invoices';
-    const DIRECT_TRIGGER: WebhookTriggerModel = {
+    const INVOICES_TRIGGER: WebhookTriggerModel = {
         id: 7,
         path: 'invoices',
-        provider_type: 'direct',
-        ngrok_config: null,
         live_url: LIVE_URL,
         auth: { kind: 'webhook', secret_tail: 'a1b2', secret_id: 3 },
         is_enabled: true,
     };
-    // An offline ngrok trigger: its tunnel is closed, so it has no address to copy.
-    const OFFLINE_NGROK_TRIGGER: WebhookTriggerModel = {
+    // A trigger while the server knows no public base URL: it has no address to copy.
+    const TRIGGER_WITHOUT_URL: WebhookTriggerModel = {
         id: 8,
         path: 'orders',
-        provider_type: 'ngrok',
-        ngrok_config: { name: 'Orders tunnel', auth_token_secret_id: 9, domain: null, region: 'eu' },
         live_url: null,
         auth: null,
-        is_enabled: false,
+        is_enabled: true,
     };
 
     let fixture: ComponentFixture<WebhookTriggersSectionComponent>;
@@ -1313,7 +1274,7 @@ describe('WebhookTriggersSectionComponent copy URL', () => {
     }
 
     it('copies exactly the URL the card shows, and says so', async () => {
-        open([DIRECT_TRIGGER]);
+        open([INVOICES_TRIGGER]);
         const shownUrl = (fixture.nativeElement as HTMLElement).querySelector('.trigger-card__meta-value')?.textContent;
 
         copyButton('Copy URL of invoices')!.click();
@@ -1323,8 +1284,8 @@ describe('WebhookTriggersSectionComponent copy URL', () => {
         await vi.waitFor(() => expect(toastMessages('success')).toEqual(['Copied to clipboard!']));
     });
 
-    it('copies the kept address of an offline direct trigger', () => {
-        open([{ ...DIRECT_TRIGGER, is_enabled: false }]);
+    it('copies the kept address of an offline trigger', () => {
+        open([{ ...INVOICES_TRIGGER, is_enabled: false }]);
 
         copyButton('Copy URL of invoices')!.click();
 
@@ -1333,7 +1294,7 @@ describe('WebhookTriggersSectionComponent copy URL', () => {
 
     it('reports a failed copy instead of staying silent', async () => {
         writeText.mockRejectedValue(new DOMException('Write permission denied.', 'NotAllowedError'));
-        open([DIRECT_TRIGGER]);
+        open([INVOICES_TRIGGER]);
 
         copyButton('Copy URL of invoices')!.click();
 
@@ -1342,14 +1303,14 @@ describe('WebhookTriggersSectionComponent copy URL', () => {
     });
 
     it('offers no copy button for a trigger without a URL', () => {
-        open([OFFLINE_NGROK_TRIGGER]);
+        open([TRIGGER_WITHOUT_URL]);
 
-        expect(copyButton('Copy URL of Orders tunnel')).toBeNull();
+        expect(copyButton('Copy URL of orders')).toBeNull();
         expect((fixture.nativeElement as HTMLElement).querySelector('app-copy-button')).toBeNull();
     });
 
     it('offers the copy button to a user who cannot update webhook triggers', () => {
-        open([DIRECT_TRIGGER], false);
+        open([INVOICES_TRIGGER], false);
 
         expect((fixture.nativeElement as HTMLElement).querySelector('[aria-label="Edit invoices"]')).toBeNull();
         copyButton('Copy URL of invoices')!.click();
@@ -1358,7 +1319,7 @@ describe('WebhookTriggersSectionComponent copy URL', () => {
     });
 
     it('offers no copy button for the old URL of an upgraded trigger', () => {
-        open([{ ...DIRECT_TRIGGER, legacy_url: OLD_URL, legacy_path_route: true }]);
+        open([{ ...INVOICES_TRIGGER, legacy_url: OLD_URL, legacy_path_route: true }]);
 
         expect((fixture.nativeElement as HTMLElement).textContent).toContain(OLD_URL);
         expect(copyButton('Copy old URL')).toBeFalsy();

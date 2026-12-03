@@ -56,7 +56,7 @@ def test_an_organization_flow_using_a_suspended_plugin_s_row_is_refused_before_a
 ):
     reached = reach(acme)
     own(reached.row, grant)
-    # Building some rows publishes on their own (a trigger node's tunnel configuration).
+    # Building some rows publishes on their own (a trigger node's trigger configs).
     redis_client_mock.reset_mock()
 
     response = _run(olga, reached.flow)

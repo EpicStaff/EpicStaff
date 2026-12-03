@@ -11,8 +11,6 @@ import { WebhookTriggerService } from './webhook-trigger.service';
 const LOADED_DRAFT: WebhookTriggerDraft = {
     id: 5,
     path: 'orders',
-    provider_type: 'direct',
-    ngrok_config: null,
     live_url: 'https://epicstaff.example.com/webhooks/0123456789abcdef0123456789abcdef/orders',
     public_id: '0123456789abcdef0123456789abcdef',
     legacy_url: 'https://epicstaff.example.com/webhooks/orders',
@@ -58,12 +56,12 @@ describe('WebhookTriggerService payloads', () => {
 
     afterEach(() => httpMock.verify());
 
-    it('sends only the path and provider when a loaded direct trigger is updated as-is', () => {
+    it('sends only the path when a loaded trigger is updated as-is', () => {
         service.update(5, LOADED_DRAFT).subscribe();
 
         const request = httpMock.expectOne('/api/webhook-triggers/5/');
         expect(request.request.method).toBe('PATCH');
-        expect(request.request.body).toEqual({ path: 'orders', provider_type: 'direct' });
+        expect(request.request.body).toEqual({ path: 'orders' });
         for (const key of READ_ONLY_KEYS) {
             expect(request.request.body).not.toHaveProperty(key);
         }
@@ -81,50 +79,12 @@ describe('WebhookTriggerService payloads', () => {
         request.flush({ ...LOADED_TRIGGER, id: 6, path: 'orders-copy', legacy_url: null });
     });
 
-    it('creates a direct trigger without ngrok_config, which the backend refuses for it', () => {
-        service
-            .create({ path: 'orders', provider_type: 'direct', ngrok_config: null, auth_kind: 'webhook' })
-            .subscribe();
+    it('creates a trigger from its path and the auth keys the caller set, and nothing else', () => {
+        service.create({ path: 'telegram-bot', auth_kind: 'telegram', auth_secret_id: 12 }).subscribe();
 
         const request = httpMock.expectOne('/api/webhook-triggers/');
         expect(request.request.method).toBe('POST');
-        expect(request.request.body).toEqual({ path: 'orders', provider_type: 'direct', auth_kind: 'webhook' });
-        request.flush(LOADED_TRIGGER);
-    });
-
-    it('leaves out an ngrok_config left over on a trigger switched from ngrok to direct', () => {
-        service
-            .update(5, {
-                ...LOADED_DRAFT,
-                ngrok_config: { name: 'Old tunnel', auth_token_secret_id: 9, domain: null, region: 'eu' },
-            })
-            .subscribe();
-
-        const request = httpMock.expectOne('/api/webhook-triggers/5/');
-        expect(request.request.body).not.toHaveProperty('ngrok_config');
-        request.flush(LOADED_TRIGGER);
-    });
-
-    it('sends the ngrok_config of an ngrok trigger, and the auth keys only when the caller set them', () => {
-        service
-            .create({
-                path: 'telegram-bot',
-                provider_type: 'ngrok',
-                ngrok_config: { name: 'Bot tunnel', auth_token_secret_id: 9, domain: null, region: 'eu' },
-                auth_kind: 'telegram',
-                auth_secret_id: 12,
-            })
-            .subscribe();
-
-        const request = httpMock.expectOne('/api/webhook-triggers/');
-        expect(request.request.method).toBe('POST');
-        expect(request.request.body).toEqual({
-            path: 'telegram-bot',
-            provider_type: 'ngrok',
-            ngrok_config: { name: 'Bot tunnel', auth_token_secret_id: 9, domain: null, region: 'eu' },
-            auth_kind: 'telegram',
-            auth_secret_id: 12,
-        });
+        expect(request.request.body).toEqual({ path: 'telegram-bot', auth_kind: 'telegram', auth_secret_id: 12 });
         request.flush({ ...LOADED_TRIGGER, id: 6, path: 'telegram-bot' });
     });
 
@@ -132,8 +92,6 @@ describe('WebhookTriggerService payloads', () => {
         service
             .create({
                 path: 'orders',
-                provider_type: 'direct',
-                ngrok_config: null,
                 source_mode: 'list',
                 allowed_source_cidrs: ['203.0.113.7', '10.0.0.0/8', 'preset:telegram'],
             })
@@ -142,7 +100,6 @@ describe('WebhookTriggerService payloads', () => {
         const request = httpMock.expectOne('/api/webhook-triggers/');
         expect(request.request.body).toEqual({
             path: 'orders',
-            provider_type: 'direct',
             source_mode: 'list',
             allowed_source_cidrs: ['203.0.113.7', '10.0.0.0/8', 'preset:telegram'],
         });
@@ -157,7 +114,6 @@ describe('WebhookTriggerService payloads', () => {
         const request = httpMock.expectOne('/api/webhook-triggers/5/');
         expect(request.request.body).toEqual({
             path: 'orders',
-            provider_type: 'direct',
             source_mode: 'list',
             allowed_source_cidrs: ['203.0.113.7/32'],
         });

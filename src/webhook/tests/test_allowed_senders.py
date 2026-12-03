@@ -15,15 +15,11 @@ from app.core.settings import settings
 from app.main import create_app
 from app.services.redis_service import get_redis_service
 from app.services.sender_check import TrustedProxyResolver, parse_address
-from app.services.tunnel_config_listener import get_tunnel_config_listener
-from app.services.tunnel_registry import get_tunnel_registry
-from src.shared.models import (
-    DirectConfigData,
-    NgrokConfigData,
-    WebhookConfigData,
-    WebhookTriggerAuthData,
-)
+from app.services.trigger_config_listener import get_trigger_config_listener
+from app.services.trigger_registry import get_trigger_registry
+from src.shared.models import WebhookTriggerAuthData, WebhookTriggerConfigData
 from transport_secrets import seal
+from trigger_sets import serve
 
 TRIGGER_ID = "3f6c1a9e0b2d4c8e9a7f5b1d2e3c4a6b"
 SECRET = "correct-secret"
@@ -33,9 +29,11 @@ PUBLIC_SENDER = "203.0.113.5"
 CONTAINER = "172.18.0.7"
 
 
-def _config(source_mode: str = "any", allowed_source_cidrs=(), **fields) -> DirectConfigData:
-    return DirectConfigData(
-        name="hook",
+def _config(
+    source_mode: str = "any", allowed_source_cidrs=(), **fields
+) -> WebhookTriggerConfigData:
+    return WebhookTriggerConfigData(
+        path="hook",
         org_id=1,
         public_id=TRIGGER_ID,
         source_mode=source_mode,
@@ -79,10 +77,10 @@ class FakeClock:
 
 
 @pytest.fixture
-async def client_from(redis_service, tunnel_registry, tunnel_config_listener):
+async def client_from(redis_service, trigger_registry, trigger_config_listener):
     """Return `make(peer, trusted_proxy_host=PROXY_HOST)`: an HTTP client whose requests
     reach the app from TCP peer `peer`, once an empty config set was applied."""
-    await tunnel_registry.register_many(WebhookConfigData())
+    serve(trigger_registry)
     clients: list[httpx.AsyncClient] = []
 
     def make(peer: str, trusted_proxy_host: str | None = PROXY_HOST) -> httpx.AsyncClient:
@@ -91,8 +89,8 @@ async def client_from(redis_service, tunnel_registry, tunnel_config_listener):
             trusted_proxy_host, lookup=FakeLookup({PROXY_HOST: [NGINX]})
         )
         app.dependency_overrides[get_redis_service] = lambda: redis_service
-        app.dependency_overrides[get_tunnel_registry] = lambda: tunnel_registry
-        app.dependency_overrides[get_tunnel_config_listener] = lambda: tunnel_config_listener
+        app.dependency_overrides[get_trigger_registry] = lambda: trigger_registry
+        app.dependency_overrides[get_trigger_config_listener] = lambda: trigger_config_listener
         transport = httpx.ASGITransport(app=app, client=(peer, 50000))
         http_client = httpx.AsyncClient(transport=transport, base_url="http://webhook")
         clients.append(http_client)
@@ -123,8 +121,8 @@ def _assert_refused(response) -> None:
 
 
 @pytest.mark.parametrize("peer", [NGINX, CONTAINER, PUBLIC_SENDER])
-async def test_any_mode_accepts_every_sender(client_from, tunnel_registry, received_events, peer):
-    await tunnel_registry.register(_config("any"))
+async def test_any_mode_accepts_every_sender(client_from, trigger_registry, received_events, peer):
+    serve(trigger_registry, _config("any"))
 
     response = await _post(client_from(peer), real_ip=PUBLIC_SENDER)
 
@@ -154,10 +152,11 @@ async def test_any_mode_accepts_every_sender(client_from, tunnel_registry, recei
     ],
 )
 async def test_list_mode_accepts_only_senders_inside_a_listed_network(
-    client_from, tunnel_registry, received_events, sender, allowed
+    client_from, trigger_registry, received_events, sender, allowed
 ):
-    await tunnel_registry.register(
-        _config("list", ["203.0.113.0/24", "198.51.100.7/32", "2001:db8::/32"])
+    serve(
+        trigger_registry,
+        _config("list", ["203.0.113.0/24", "198.51.100.7/32", "2001:db8::/32"]),
     )
 
     response = await _post(client_from(NGINX), real_ip=sender)
@@ -172,9 +171,9 @@ async def test_list_mode_accepts_only_senders_inside_a_listed_network(
 
 @pytest.mark.parametrize("real_ip", [None, "", "not-an-address", "10.0.0.1, 10.0.0.2"])
 async def test_a_missing_or_malformed_sender_from_nginx_is_refused(
-    client_from, tunnel_registry, real_ip
+    client_from, trigger_registry, real_ip
 ):
-    await tunnel_registry.register(_config("list", ["0.0.0.0/1", "128.0.0.0/1"]))
+    serve(trigger_registry, _config("list", ["0.0.0.0/1", "128.0.0.0/1"]))
 
     response = await _post(client_from(NGINX), real_ip=real_ip)
 
@@ -185,10 +184,10 @@ async def test_a_missing_or_malformed_sender_from_nginx_is_refused(
     "real_ip", [None, "203.0.113.9"], ids=["without-x-real-ip", "claiming-a-listed-sender"]
 )
 async def test_a_list_trigger_refuses_a_request_that_did_not_come_through_nginx(
-    client_from, tunnel_registry, received_events, real_ip
+    client_from, trigger_registry, received_events, real_ip
 ):
     # The container's own address is listed too: a direct call is refused regardless.
-    await tunnel_registry.register(_config("list", ["203.0.113.0/24", "172.18.0.0/16"]))
+    serve(trigger_registry, _config("list", ["203.0.113.0/24", "172.18.0.0/16"]))
 
     response = await _post(client_from(CONTAINER), real_ip=real_ip)
 
@@ -197,9 +196,9 @@ async def test_a_list_trigger_refuses_a_request_that_did_not_come_through_nginx(
 
 
 async def test_a_refused_sender_gets_403_even_with_a_wrong_secret(
-    client_from, tunnel_registry, received_events
+    client_from, trigger_registry, received_events
 ):
-    await tunnel_registry.register(_config("list", ["203.0.113.0/24"]))
+    serve(trigger_registry, _config("list", ["203.0.113.0/24"]))
 
     response = await _post(client_from(NGINX), real_ip="192.0.2.1", secret="wrong-secret")
 
@@ -208,9 +207,9 @@ async def test_a_refused_sender_gets_403_even_with_a_wrong_secret(
 
 
 async def test_an_allowed_sender_with_a_wrong_secret_still_gets_401(
-    client_from, tunnel_registry
+    client_from, trigger_registry
 ):
-    await tunnel_registry.register(_config("list", ["203.0.113.0/24"]))
+    serve(trigger_registry, _config("list", ["203.0.113.0/24"]))
 
     response = await _post(client_from(NGINX), real_ip="203.0.113.9", secret="wrong-secret")
 
@@ -218,9 +217,9 @@ async def test_an_allowed_sender_with_a_wrong_secret_still_gets_401(
 
 
 async def test_the_legacy_route_checks_the_sender_too(
-    client_from, tunnel_registry, received_events
+    client_from, trigger_registry, received_events
 ):
-    await tunnel_registry.register(_config("list", ["198.51.100.0/24"], legacy_path_route=True))
+    serve(trigger_registry, _config("list", ["198.51.100.0/24"], legacy_path_route=True))
 
     response = await _post(client_from(NGINX), real_ip=PUBLIC_SENDER, path="/webhooks/hook")
 
@@ -228,8 +227,8 @@ async def test_the_legacy_route_checks_the_sender_too(
     assert await received_events() == []
 
 
-async def test_an_unknown_route_is_still_404_for_a_refused_sender(client_from, tunnel_registry):
-    await tunnel_registry.register(_config("list", ["198.51.100.0/24"]))
+async def test_an_unknown_route_is_still_404_for_a_refused_sender(client_from, trigger_registry):
+    serve(trigger_registry, _config("list", ["198.51.100.0/24"]))
 
     response = await _post(
         client_from(NGINX), real_ip=PUBLIC_SENDER, path=f"/webhooks/{TRIGGER_ID}/other"
@@ -239,10 +238,10 @@ async def test_an_unknown_route_is_still_404_for_a_refused_sender(client_from, t
 
 
 async def test_an_empty_json_path_still_answers_an_allowed_sender_with_an_empty_object(
-    client_from, tunnel_registry, received_events, monkeypatch
+    client_from, trigger_registry, received_events, monkeypatch
 ):
     monkeypatch.setattr(settings, "WEBHOOK_EMPTY_JSON_PATHS", "hook")
-    await tunnel_registry.register(_config("list", ["203.0.113.0/24"]))
+    serve(trigger_registry, _config("list", ["203.0.113.0/24"]))
 
     response = await _post(client_from(NGINX), real_ip="203.0.113.9")
 
@@ -255,9 +254,9 @@ async def test_an_empty_json_path_still_answers_an_allowed_sender_with_an_empty_
 )
 @pytest.mark.parametrize("peer", [NGINX, CONTAINER])
 async def test_without_a_resolvable_trusted_proxy_a_list_trigger_refuses_every_request(
-    client_from, tunnel_registry, received_events, trusted_proxy_host, peer
+    client_from, trigger_registry, received_events, trusted_proxy_host, peer
 ):
-    await tunnel_registry.register(_config("list", ["203.0.113.0/24", "172.18.0.0/16"]))
+    serve(trigger_registry, _config("list", ["203.0.113.0/24", "172.18.0.0/16"]))
 
     response = await _post(
         client_from(peer, trusted_proxy_host=trusted_proxy_host), real_ip="203.0.113.9"
@@ -271,9 +270,9 @@ async def test_without_a_resolvable_trusted_proxy_a_list_trigger_refuses_every_r
     "trusted_proxy_host", ["proxy.invalid", None], ids=["unresolvable", "none-configured"]
 )
 async def test_without_a_resolvable_trusted_proxy_an_any_trigger_still_accepts(
-    client_from, tunnel_registry, received_events, trusted_proxy_host
+    client_from, trigger_registry, received_events, trusted_proxy_host
 ):
-    await tunnel_registry.register(_config("any"))
+    serve(trigger_registry, _config("any"))
 
     response = await _post(client_from(NGINX, trusted_proxy_host=trusted_proxy_host))
 
@@ -281,27 +280,15 @@ async def test_without_a_resolvable_trusted_proxy_an_any_trigger_still_accepts(
     assert len(await received_events()) == 1
 
 
-async def test_changing_only_the_allowed_senders_keeps_the_ngrok_tunnel_and_applies_them(
-    client_from, tunnel_registry, received_events, ngrok_environment
+async def test_changing_only_the_allowed_senders_applies_them(
+    client_from, trigger_registry, received_events
 ):
-    def ngrok_config(source_mode: str, allowed_source_cidrs: list[str]) -> NgrokConfigData:
-        return NgrokConfigData(
-            **_config(source_mode, allowed_source_cidrs).model_dump(),
-            auth_token=seal("ngrok-token"),
-        )
-
-    await tunnel_registry.register_many(
-        WebhookConfigData(ngrok_configs=[ngrok_config("any", [])])
-    )
+    serve(trigger_registry, _config("any", []))
     http_client = client_from(NGINX)
     assert (await _post(http_client, real_ip="192.0.2.1")).status_code == 200
 
-    await tunnel_registry.register_many(
-        WebhookConfigData(ngrok_configs=[ngrok_config("list", ["203.0.113.0/24"])])
-    )
+    serve(trigger_registry, _config("list", ["203.0.113.0/24"]))
 
-    assert ngrok_environment.ngrok.connect.call_count == 1
-    ngrok_environment.ngrok.disconnect.assert_not_called()
     _assert_refused(await _post(http_client, real_ip="192.0.2.1"))
     assert (await _post(http_client, real_ip="203.0.113.9")).status_code == 200
 

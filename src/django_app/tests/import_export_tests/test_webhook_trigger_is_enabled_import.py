@@ -10,7 +10,6 @@ from tables.import_export.registry import entity_registry
 from tables.import_export.schemas import ImportSettings
 from tables.import_export.services.import_service import ImportService
 from tables.models import Graph, PythonCode, WebhookTrigger, WebhookTriggerNode
-from tables.models.webhook_models import ProviderType
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -18,7 +17,7 @@ from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 def _export_graph_with_trigger(export_service, org, *, is_enabled: bool) -> dict:
     graph = Graph.objects.create(name="online-switch-graph", org=org)
     trigger = WebhookTrigger.objects.create(
-        path="orders", org=org, provider_type=ProviderType.DIRECT, is_enabled=is_enabled
+        path="orders", org=org, is_enabled=is_enabled
     )
     code = PythonCode.objects.create(code="def main(): ...", entrypoint="main")
     WebhookTriggerNode.objects.create(
