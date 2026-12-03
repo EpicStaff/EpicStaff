@@ -232,7 +232,6 @@ RUN_REFERENCES: tuple[FollowField | FollowChildren, ...] = (
     FollowField("tables.RealtimeChannel", "realtime_agent_definition"),
     FollowChildren("tables.TwilioChannel", "channel"),
     FollowField("tables.TwilioChannel", "auth_token_secret"),
-    FollowField("tables.TwilioChannel", "webhook_trigger"),
 )
 
 # Every field whose markers a run resolves (`SecretResolver` fills each payload field whose
@@ -263,6 +262,10 @@ RUN_REFERENCE_EXEMPTIONS: Mapping[tuple[str, str], str] = MappingProxyType(
             "A display section of the same decision table."
         ),
         ("tables.AgentNodeTask", "context_tasks"): "Earlier tasks of the same agent node.",
+        ("tables.TwilioChannel", "webhook_trigger"): (
+            "A leftover link: a voice call no longer goes through a webhook trigger, and the "
+            "field is being dropped."
+        ),
     }
 )
 

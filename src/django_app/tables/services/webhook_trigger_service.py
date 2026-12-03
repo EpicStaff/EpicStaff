@@ -1,5 +1,4 @@
 from dataclasses import dataclass
-from functools import partial
 from typing import TYPE_CHECKING
 
 from django.core.exceptions import ValidationError
@@ -14,7 +13,6 @@ from tables.import_export.utils import ensure_unique_slug
 from tables.models.graph_models import WebhookTriggerNode
 from tables.models.secret_models import Secret
 from tables.models.webhook_models import (
-    RealtimeChannel,
     WebhookTrigger,
     WebhookTriggerAuth,
     WebhookTriggerAuthKind,
@@ -27,7 +25,6 @@ from tables.services.session_manager_service import SessionManagerService
 from tables.services.trigger_spec import TriggerSpec
 from tables.services.webhook_reachability import (
     TELEGRAM_NEEDS_PUBLIC_HTTPS,
-    TWILIO_NEEDS_PUBLIC_HTTPS,
     trigger_has_public_https_url,
 )
 from tables.validators.trigger_auth_secret_validator import validate_trigger_auth_plaintext
@@ -39,7 +36,6 @@ if TYPE_CHECKING:
 USER_SETTABLE_AUTH_KINDS = (
     WebhookTriggerAuthKind.WEBHOOK,
     WebhookTriggerAuthKind.TELEGRAM,
-    WebhookTriggerAuthKind.TWILIO,
 )
 
 WEBHOOK_TRIGGER_PATH_MAX_LENGTH = WebhookTrigger._meta.get_field("path").max_length
@@ -235,32 +231,13 @@ class WebhookTriggerService(metaclass=SingletonMeta):
         )
         return delivered_n > 0
 
-    def invalidate_realtime_channels_after_commit(self, webhook_trigger: WebhookTrigger) -> None:
-        """Have the realtime service drop its cached config of every channel on the trigger.
-
-        For a trigger switched Online or Offline: the realtime service refuses a call when
-        the channel's trigger is Offline, reading the switch from the channel lookup it
-        caches for 60 seconds. Published once the transaction is saved, one message per
-        channel (binned and disabled ones included: dropping an entry is harmless). A
-        failed publish is logged, not raised, as the switch is committed by then; that
-        channel's cached config then expires on its own.
-        """
-        channel_tokens = RealtimeChannel.all_objects.filter(
-            twilio__webhook_trigger_id=webhook_trigger.pk
-        ).values_list("token", flat=True)
-        for token in channel_tokens:
-            transaction.on_commit(
-                partial(self.redis_service.publish_channel_invalidation, token), robust=True
-            )
-
     def get_public_base_url(self, webhook_trigger: WebhookTrigger) -> str | None:
         """Return the address senders reach the trigger on, or None while it is binned.
 
         The one place that decides whether a trigger has an address to show: the API's
-        `live_url`, Twilio's configure-webhook and Telegram's expected callback URL all
-        read it here. A binned trigger has none; an offline trigger keeps its address,
-        only its routes stop answering. The caller appends the route (/webhooks/...,
-        /voice/...).
+        `live_url` and Telegram's expected callback URL both read it here. A binned
+        trigger has none; an offline trigger keeps its address, only its routes stop
+        answering. The caller appends the route (/webhooks/...).
         """
         # A forward FK reads binned rows too.
         if not webhook_trigger.active:
@@ -274,18 +251,14 @@ class WebhookTriggerService(metaclass=SingletonMeta):
         kind: str = WebhookTriggerAuthKind.WEBHOOK,
     ) -> WebhookTriggerAuth:
         """Create/update this trigger's user-settable auth strategy --
-        `kind=webhook` (`EPICSTAFF_API_KEY`), `kind=telegram`
-        (`X-Telegram-Bot-Api-Secret-Token`), or `kind=twilio`.
+        `kind=webhook` (`EPICSTAFF_API_KEY`) or `kind=telegram`
+        (`X-Telegram-Bot-Api-Secret-Token`).
         """
         if kind not in USER_SETTABLE_AUTH_KINDS:
             raise ValueError(f"kind='{kind}' auth is not user-settable via this endpoint.")
 
-        needs_public_https = {
-            WebhookTriggerAuthKind.TELEGRAM: TELEGRAM_NEEDS_PUBLIC_HTTPS,
-            WebhookTriggerAuthKind.TWILIO: TWILIO_NEEDS_PUBLIC_HTTPS,
-        }
-        if kind in needs_public_https and not trigger_has_public_https_url(trigger):
-            raise ValueError(needs_public_https[kind])
+        if kind == WebhookTriggerAuthKind.TELEGRAM and not trigger_has_public_https_url(trigger):
+            raise ValueError(TELEGRAM_NEEDS_PUBLIC_HTTPS)
 
         # all_objects: a trigger node in the recycle bin still holds its trigger.
         if (
@@ -303,20 +276,6 @@ class WebhookTriggerService(metaclass=SingletonMeta):
             raise ValueError(
                 "This trigger is attached to a webhook trigger node and "
                 "cannot use kind='telegram' auth; use kind='webhook' instead."
-            )
-        if kind == WebhookTriggerAuthKind.TWILIO and (
-            trigger.webhook_trigger_nodes(manager="all_objects").exists()
-            or trigger.telegram_trigger_nodes(manager="all_objects").exists()
-        ):
-            raise ValueError(
-                "This trigger already has a webhook or Telegram trigger node "
-                "attached and cannot be reserved for kind='twilio' auth."
-            )
-        if kind == WebhookTriggerAuthKind.TWILIO and secret is not None:
-            raise ValueError(
-                "kind='twilio' is a bare reservation and does not accept a "
-                "secret directly; it is filled in once a TwilioChannel "
-                "claims this trigger."
             )
 
         existing = getattr(trigger, "auth", None)
@@ -464,10 +423,6 @@ class WebhookTriggerService(metaclass=SingletonMeta):
         trigger.allowed_source_cidrs = allowed_source_cidrs
         trigger.is_enabled = is_enabled
         trigger.save()
-
-        if is_enabled_changed:
-            # Calls to a Twilio channel on the trigger stop or resume with the switch.
-            self.invalidate_realtime_channels_after_commit(trigger)
 
         telegram_nodes_reregistered, telegram_registration_warning = self._apply_requested_auth(
             trigger, auth
