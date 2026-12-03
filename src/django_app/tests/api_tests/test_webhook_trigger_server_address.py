@@ -34,10 +34,7 @@ from tables.models.webhook_models import (
 )
 from tables.services.recycle_bin.restore_service import RestoreService
 from tables.services.secrets import secret_service
-from tables.services.webhook_reachability import (
-    TELEGRAM_NEEDS_PUBLIC_HTTPS,
-    TWILIO_NEEDS_PUBLIC_HTTPS,
-)
+from tables.services.webhook_reachability import TELEGRAM_NEEDS_PUBLIC_HTTPS
 from tables.services.webhook_trigger_service import WebhookTriggerService
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
@@ -143,15 +140,13 @@ class TestCreatingATrigger:
         assert response.json()["message"] == f"auth_kind: {TELEGRAM_NEEDS_PUBLIC_HTTPS}"
         assert not WebhookTrigger.all_objects.filter(path="orders").exists()
 
-    def test_a_new_twilio_auth_is_refused_on_the_auth_kind_without_public_https(
-        self, auth_client, server_without_public_https
-    ):
+    def test_twilio_is_not_an_auth_kind(self, auth_client, default_org):
         response = auth_client.post(
             TRIGGERS_URL, {"path": "orders", "auth_kind": "twilio"}, format="json"
         )
 
         assert response.status_code == 400, response.json()
-        assert response.json()["message"] == f"auth_kind: {TWILIO_NEEDS_PUBLIC_HTTPS}"
+        assert '"twilio" is not a valid choice' in response.json()["message"]
         assert not WebhookTrigger.all_objects.filter(path="orders").exists()
 
 
@@ -441,18 +436,10 @@ class TestRenamedTriggerReachesTelegram:
 
 
 @pytest.mark.django_db
-class TestTelegramOrTwilioAuthWithoutPublicHttps:
+class TestTelegramAuthWithoutPublicHttps:
     """update() saves the path before the auth, outside a transaction, so an auth the
     server cannot serve is refused before anything is saved or sent."""
 
-    @pytest.mark.parametrize(
-        ("auth_kind", "sends_secret", "expected_message"),
-        [
-            ("telegram", True, f"auth_kind: {TELEGRAM_NEEDS_PUBLIC_HTTPS}"),
-            ("twilio", False, f"auth_kind: {TWILIO_NEEDS_PUBLIC_HTTPS}"),
-        ],
-        ids=["telegram", "twilio"],
-    )
     def test_a_rename_with_the_auth_is_refused_and_nothing_is_saved_or_sent(
         self,
         auth_client,
@@ -460,21 +447,20 @@ class TestTelegramOrTwilioAuthWithoutPublicHttps:
         redis_client_mock,
         django_capture_on_commit_callbacks,
         server_without_public_https,
-        auth_kind,
-        sends_secret,
-        expected_message,
     ):
         trigger = _trigger(default_org, "orders")
         redis_client_mock.publish.reset_mock()
-        payload = {"path": "invoices", "auth_kind": auth_kind}
-        if sends_secret:
-            payload["auth_secret_id"] = _make_secret(default_org, TELEGRAM_SECRET_TOKEN).id
+        payload = {
+            "path": "invoices",
+            "auth_kind": "telegram",
+            "auth_secret_id": _make_secret(default_org, TELEGRAM_SECRET_TOKEN).id,
+        }
 
         with django_capture_on_commit_callbacks(execute=True):
             response = auth_client.patch(_trigger_url(trigger), payload, format="json")
 
         assert response.status_code == 400, response.json()
-        assert response.json()["message"] == expected_message
+        assert response.json()["message"] == f"auth_kind: {TELEGRAM_NEEDS_PUBLIC_HTTPS}"
         trigger.refresh_from_db()
         assert trigger.path == "orders"
         assert not WebhookTriggerAuth.all_objects.filter(trigger=trigger).exists()
@@ -526,7 +512,7 @@ class TestTelegramOrTwilioAuthWithoutPublicHttps:
     def test_a_trigger_with_telegram_auth_can_still_be_renamed(
         self, auth_client, default_org, server_without_public_https
     ):
-        """Only a new Telegram or Twilio auth is refused: a trigger set up while the server
+        """Only a new Telegram auth is refused: a trigger set up while the server
         had a public https address stays editable."""
         trigger = _trigger(default_org, "orders")
         WebhookTriggerAuth.objects.create(trigger=trigger, kind=WebhookTriggerAuthKind.TELEGRAM)

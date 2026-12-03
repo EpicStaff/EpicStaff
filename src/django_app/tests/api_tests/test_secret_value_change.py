@@ -137,8 +137,6 @@ def test_a_blank_value_is_refused_under_the_value_field(admin_client, secret):
         (WebhookTriggerAuthKind.WEBHOOK, "x" * 31, 400),
         (WebhookTriggerAuthKind.WEBHOOK, "x" * 32, 200),
         (WebhookTriggerAuthKind.TELEGRAM, "not a telegram token!" + "x" * 32, 400),
-        # Twilio issues its auth token; EpicStaff does not judge its shape.
-        (WebhookTriggerAuthKind.TWILIO, "short", 200),
     ],
 )
 def test_a_value_must_still_fit_the_webhook_triggers_it_authenticates(

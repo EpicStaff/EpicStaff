@@ -21,7 +21,6 @@ from tables.services.webhook_allowed_senders import (
 )
 from tables.services.webhook_reachability import (
     TELEGRAM_NEEDS_PUBLIC_HTTPS,
-    TWILIO_NEEDS_PUBLIC_HTTPS,
     is_public_https_url,
 )
 from tables.services.webhook_trigger_service import (
@@ -49,7 +48,6 @@ class WebhookTriggerNestedSerializer(
         choices=[
             WebhookTriggerAuthKind.WEBHOOK,
             WebhookTriggerAuthKind.TELEGRAM,
-            WebhookTriggerAuthKind.TWILIO,
         ],
         required=False,
         write_only=True,
@@ -79,9 +77,8 @@ class WebhookTriggerNestedSerializer(
         required=False,
         help_text=(
             "Online (true, the default on create) or Offline. An offline trigger's URLs "
-            "answer 404, it starts no flow and calls to a Twilio channel that uses it are "
-            "refused; switching it back on serves the same URL again. Omitted on update: "
-            "unchanged."
+            "answer 404 and it starts no flow; switching it back on serves the same URL "
+            "again. Omitted on update: unchanged."
         ),
     )
 
@@ -256,8 +253,8 @@ class WebhookTriggerNestedSerializer(
         data["source_mode"] = source_mode
 
     def _refusal_to_set_auth_needing_public_https(self, data: dict) -> str | None:
-        """Why the requested Telegram or Twilio auth cannot be set: this server has no
-        public https address for them to call.
+        """Why the requested Telegram auth cannot be set: this server has no public https
+        address for Telegram to call.
 
         Judged before anything is saved, for a new trigger and an existing one alike;
         set_trigger_auth_secret refuses the same, but in update() only after the path and
@@ -272,8 +269,6 @@ class WebhookTriggerNestedSerializer(
         kind, _ = requested_auth
         if kind == WebhookTriggerAuthKind.TELEGRAM:
             return TELEGRAM_NEEDS_PUBLIC_HTTPS
-        if kind == WebhookTriggerAuthKind.TWILIO:
-            return TWILIO_NEEDS_PUBLIC_HTTPS
         return None
 
     class Meta:

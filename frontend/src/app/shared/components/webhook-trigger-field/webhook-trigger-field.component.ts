@@ -66,7 +66,6 @@ export const WEBHOOK_NAME_PATTERN = /^[A-Za-z0-9\-._~/]*$/;
 export const WEBHOOK_AUTH_KIND_ITEMS: SelectItem[] = [
     { name: 'Webhook Node', value: 'webhook' },
     { name: 'Telegram Node', value: 'telegram' },
-    { name: 'Twilio', value: 'twilio' },
 ];
 
 /** The label the issues panel shows for each form control, matching each field's own visible label. */
@@ -145,12 +144,7 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
 
     /** Allow choosing an existing trigger (reference by id). Off for the management create/edit dialog. */
     allowPickExisting = input<boolean>(true);
-    /** Require a trigger to be provided (gates the parent form). */
-    pathRequired = input<boolean>(true);
-    showAuth = input<boolean>(true);
     activeColor = input<string>('var(--accent-color)');
-    /** Restrict "Use existing" list to triggers with this auth kind. `null` = no restriction. */
-    existingAuthKindFilter = input<WebhookTriggerAuthKind | null>(null);
     /** Show every field as plain text, with no hints inviting a change. */
     readonly = input<boolean>(false);
     /**
@@ -233,8 +227,8 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
         () => SOURCE_MODE_OPTION_BY_VALUE[this.sourceModeValue()]
     );
     /**
-     * The issues the panel shows. Walks every leaf control with the shared helper, drops rows that
-     * the current mode hides (no `path` required, locked or hidden `auth_kind`), then appends the
+     * The issues the panel shows. Walks every leaf control with the shared helper, drops the row of a
+     * locked `auth_kind`, then appends the
      * cross-field errors `validate()` returns — the path pattern and the senders checks.
      */
     readonly issues = computed<Issue[]>(() => {
@@ -242,8 +236,8 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
         if (this.mode() === 'existing') return [];
 
         const leafIssues = collectControlIssues(this.form, CONTROL_LABELS, ERROR_MESSAGES).filter((issue) => {
-            if (issue.path === 'path') return this.pathRequired();
-            if (issue.path === 'auth_kind') return this.showAuth() && !this.authKindLocked();
+            if (issue.path === 'path') return true;
+            if (issue.path === 'auth_kind') return !this.authKindLocked();
             return false;
         });
         const out: Issue[] = [...leafIssues];
@@ -342,12 +336,9 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
     });
 
     existingItems = computed<SelectItem[]>(() => {
-        const authFilter = this.existingAuthKindFilter();
-        const items = this.triggers()
-            .filter((t) => !authFilter || t.auth?.kind === authFilter)
-            .map((t) => ({ name: webhookTriggerName(t), value: t.id as number }));
+        const items = this.triggers().map((t) => ({ name: webhookTriggerName(t), value: t.id as number }));
         const selected = this.selectedExistingId();
-        // Keep a referenced trigger visible even if it's missing or filtered out so we don't silently drop the binding.
+        // Keep a referenced trigger visible even if it's missing so we don't silently drop the binding.
         if (selected != null && !items.some((i) => i.value === selected)) {
             const known = this.triggers().find((t) => t.id === selected);
             items.unshift(
@@ -535,7 +526,6 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
         authKind: WebhookTriggerAuthKind | null,
         authSecretId: number | null
     ): Pick<WebhookTriggerModel, 'auth_kind' | 'auth_secret_id'> {
-        if (!this.showAuth()) return {};
         const existing = this.existingAuth();
 
         // New trigger (nothing to preserve): include whatever the user picked.
@@ -543,13 +533,13 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
             if (authKind == null) return {};
             return {
                 auth_kind: authKind,
-                ...(authKind !== 'twilio' && authSecretId != null ? { auth_secret_id: authSecretId } : {}),
+                ...(authSecretId != null ? { auth_secret_id: authSecretId } : {}),
             };
         }
 
         // Existing auth: the kind is locked (never sent); send the secret only when it was replaced.
         // The current secret is pre-selected, so re-sending it unchanged would be a needless write.
-        if (existing.kind !== 'twilio' && authSecretId != null && authSecretId !== (existing.secret_id ?? null)) {
+        if (authSecretId != null && authSecretId !== (existing.secret_id ?? null)) {
             return { auth_secret_id: authSecretId };
         }
         return {};
@@ -660,14 +650,12 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
     validate(): ValidationErrors | null {
         if (this.disabled()) return null;
         const value = this.currentValue();
-        if (this.pathRequired() && value == null) return { required: true };
+        if (value == null) return { required: true };
         if (this.mode() === 'new') {
             const path = (this.form.value.path ?? '').trim();
             if (path && !WEBHOOK_NAME_PATTERN.test(path)) return { pattern: true };
-            // With no path and no path required, no trigger is made, so none of its settings can block a save.
-            if (!this.pathRequired() && !path) return null;
             // An existing kind is pre-filled and locked, so an empty auth_kind means the trigger has no auth yet.
-            if (this.showAuth() && !this.form.value.auth_kind) {
+            if (!this.form.value.auth_kind) {
                 return { authKindRequired: true };
             }
             if (this.sourceModeValue() === 'list') {

@@ -82,25 +82,6 @@ def test_a_new_link_to_a_binned_secret_is_refused(
     assert llm_config_pointing_at_secret_a.api_key_secret_id != secret_b.id
 
 
-@pytest.mark.django_db
-def test_a_twilio_channel_keeps_its_binned_trigger(
-    no_use_client_6b, twilio_channel_pointing_at_secret_a, default_org
-):
-    channel = twilio_channel_pointing_at_secret_a
-    trigger = WebhookTrigger.objects.create(org=default_org, path="calls")
-    channel.webhook_trigger = trigger
-    channel.save()
-    trigger.delete()
-
-    response = no_use_client_6b.patch(
-        f"/api/twilio-channels/{channel.pk}/", {"webhook_trigger": trigger.id}, format="json"
-    )
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    channel.refresh_from_db()
-    assert channel.webhook_trigger_id == trigger.id
-
-
 def _python_node(graph, secrets):
     python_code = PythonCode.objects.create(code="def main(**kwargs): ...")
     python_code.secrets.set(secrets)

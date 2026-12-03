@@ -29,8 +29,7 @@ const SECRET_USE_REFUSAL = {
         'Secrets. The existing selection was left unchanged. Ask an organization admin to grant it.',
 };
 
-const TWILIO_NEEDS_PUBLIC_HTTPS =
-    "Twilio needs a public https address. Set WEBHOOK_PUBLIC_BASE_URL to this server's https address.";
+const AUTH_KIND_REFUSAL = 'Choose one of the supported auth strategies.';
 
 // jsdom has no ResizeObserver; the overflow directive behind <app-button> only needs it to exist.
 class ResizeObserverStub {
@@ -520,12 +519,12 @@ describe('WebhookTriggerDialogComponent', () => {
             save(setup);
             answer(
                 setup,
-                { status_code: 400, code: 'invalid', message: `auth_kind: ${TWILIO_NEEDS_PUBLIC_HTTPS}` },
+                { status_code: 400, code: 'invalid', message: `auth_kind: ${AUTH_KIND_REFUSAL}` },
                 400,
                 'Bad Request'
             );
 
-            expect(bannerText(setup.host)).toBe(`Auth strategy: ${TWILIO_NEEDS_PUBLIC_HTTPS}`);
+            expect(bannerText(setup.host)).toBe(`Auth strategy: ${AUTH_KIND_REFUSAL}`);
             expect(setup.close).not.toHaveBeenCalled();
         });
 

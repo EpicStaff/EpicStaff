@@ -89,9 +89,9 @@ Django
 
 2. **Attach the config to a `RealtimeAgent`** — set exactly one of `openai_config` / `elevenlabs_config` / `gemini_config` on the `RealtimeAgent`. Also set `voice`, and optionally `wake_word` / `stop_prompt`.
 
-3. **Set the public address** — `WEBHOOK_PUBLIC_BASE_URL` must be a public https address; a channel's webhook trigger is refused otherwise. Required for Twilio calls to reach the realtime service.
+3. **Set the public address** — `WEBHOOK_PUBLIC_BASE_URL` must be a public https address, or configure webhook is refused and the channel reports why in `voice_url_error`. Required for Twilio calls to reach the realtime service.
 
-4. **Add a channel** — in the Voice & Channel Settings section click Add Channel: set a name, `channel_type = twilio`, assign the `realtime_agent`, and enter Twilio credentials (`account_sid`, `auth_token_secret_id` referencing a `Secret`, `phone_number`, `webhook_trigger`). The server generates the `token`.
+4. **Add a channel** — in the Voice & Channel Settings section click Add Channel: set a name, `channel_type = twilio`, assign the `realtime_agent`, and enter Twilio credentials (`account_sid`, `auth_token_secret_id` referencing a `Secret`, `phone_number`). The server generates the `token`; the channel's address is `voice_url` (`{WEBHOOK_PUBLIC_BASE_URL}/voice/{token}`). A channel uses no webhook trigger.
 
 5. **Configure the webhook** — the dialog calls `POST /twilio/configure-webhook/` on save, which sets the Twilio number's `VoiceUrl` to `{WEBHOOK_PUBLIC_BASE_URL}/voice/{token}`. Can also be set manually in the Twilio console.
 
@@ -104,7 +104,7 @@ Django
 ## Data Model
 
 Model files:
-- `src/django_app/tables/models/webhook_models.py` — `RealtimeChannel`, `TwilioChannel`, `WebhookTrigger`
+- `src/django_app/tables/models/webhook_models.py` — `RealtimeChannel`, `TwilioChannel`
 - `src/django_app/tables/models/realtime_models.py` — provider configs, `RealtimeAgent`, `RealtimeAgentChat`, `ConversationRecording`
 
 ### `RealtimeChannel` (`db_table = "realtime_channel"`)
@@ -125,9 +125,8 @@ Model files:
 | `account_sid` | CharField(255) | Twilio account SID |
 | `auth_token_secret` | FK → `Secret` | `SET_NULL` nullable. Twilio auth token is no longer stored as plaintext — it's resolved through `Secret` at the point of use (e.g. to validate `X-Twilio-Signature`) |
 | `phone_number` | CharField(50) | nullable, `unique=True`, E.164 format e.g. `+15551234567` |
-| `webhook_trigger` | FK → `WebhookTrigger` | `SET_NULL` nullable. The shared `WebhookTrigger`, the same model backing generic/Telegram webhook triggers. Its `live_url` gives the channel's public address |
 
-`voice_stream_url` is **not** a database field — the frontend computes it as `wss://{host}/voice/{channel.token}/stream` from the host of the `live_url` nested under `channel.twilio.webhook_trigger`.
+The address Twilio calls is not stored: `RealtimeChannel.voice_url` builds it as `{WEBHOOK_PUBLIC_BASE_URL}/voice/{token}` (`None` when the setting is empty), and the API returns it as `twilio.voice_url`, with `twilio.voice_url_error` saying why Twilio cannot reach it (`None` when it can). The media stream URL `wss://{host of voice_url}/voice/{token}/stream` is not stored either.
 
 ### Provider config models
 
@@ -206,7 +205,7 @@ Full `ModelViewSet`. Permission: `IsAuthenticatedOrApiKey`. Queryset: `RealtimeC
 
 Filterable: `realtime_agent`, `channel_type`, `is_active`, `token`. The `?token=` filter is how the FastAPI service resolves a channel.
 
-Read serializer expands `twilio` inline, which further expands `webhook_trigger` to its nested `WebhookTrigger` representation — `{id, path, public_id, live_url, legacy_url, ...}` (see `WebhookTriggerNestedSerializer`).
+Read serializer expands `twilio` inline (`_TwilioChannelReadSerializer`), with the read-only `voice_url` and `voice_url_error`. The realtime service's by-token lookup (`lookup-by-token`) returns the same two fields under `twilio`.
 
 Example response item:
 ```json
@@ -222,14 +221,8 @@ Example response item:
     "account_sid": "AC...",
     "auth_token_secret_id": 7,
     "phone_number": "+15551234567",
-    "webhook_trigger": {
-      "id": 5,
-      "path": "myvoicebot123",
-      "public_id": "3f6c1a9e0b2d4c8e9a7f5b1d2e3c4a6b",
-      "live_url": "https://epicstaff.example.com/webhooks/3f6c1a9e0b2d4c8e9a7f5b1d2e3c4a6b/myvoicebot123",
-      "legacy_url": null,
-      "is_enabled": true
-    }
+    "voice_url": "https://epicstaff.example.com/voice/f2c1...uuid",
+    "voice_url_error": null
   }
 }
 ```
@@ -248,17 +241,14 @@ Full `ModelViewSet`. PK is `channel` (the `RealtimeChannel` id).
 
 Request body:
 ```json
-{ "channel": 12, "account_sid": "AC...", "auth_token_secret_id": 7, "phone_number": "+15551234567", "webhook_trigger": 5 }
+{ "channel": 12, "account_sid": "AC...", "auth_token_secret_id": 7, "phone_number": "+15551234567" }
 ```
 
 `auth_token_secret_id` (source `auth_token_secret`) points at a pre-existing
 `Secret` holding the plaintext Twilio auth token — the token itself is never
-accepted or returned as plaintext through this endpoint. Note: the write
-serializer (`TwilioChannelSerializer`) expects `webhook_trigger` as a plain
-id; the expanded read variant (`_TwilioChannelReadSerializer`, used on
-`RealtimeChannel`'s nested `twilio`) returns the full nested
-`WebhookTrigger` object shown above (including its `live_url`). Detail routes are keyed by
-`channel` id, e.g. `PATCH /twilio-channels/12/`.
+accepted or returned as plaintext through this endpoint. Responses carry the
+read-only `voice_url` and `voice_url_error`; a `webhook_trigger` sent in a write is
+ignored. Detail routes are keyed by `channel` id, e.g. `PATCH /twilio-channels/12/`.
 
 Choosing or changing `auth_token_secret_id` needs the `Use` permission on Secrets, including
 through the upsert in `create()`; a resend of the stored value does not. A denial is a `400`
@@ -302,8 +292,8 @@ Sets the Twilio number's `VoiceUrl` to point to the channel's voice webhook.
 Flow:
 1. Look up `RealtimeChannel` by `token` (404 if not found, or if it doesn't belong to the active org).
 2. Read the channel's Twilio credentials — 400 if `account_sid` is missing or `auth_token_secret_id` is `None`; the plaintext auth token is resolved on demand via `secret_resolver.resolve(...)`.
-3. Check the channel's webhook trigger with `TwilioChannel.webhook_trigger_error()`: 400 when the channel has no live trigger, or when `WEBHOOK_PUBLIC_BASE_URL` is not a public https address. `webhook_trigger` here is `TwilioChannel.webhook_trigger`, the same `WebhookTrigger` model backing generic/Telegram triggers.
-4. Compute `webhook_url = "{WEBHOOK_PUBLIC_BASE_URL}/voice/{channel_token}"` (from `webhook_trigger.get_webhook_url()`) and POST to Twilio `IncomingPhoneNumbers/{phone_sid}.json` with `VoiceUrl` + `VoiceMethod=POST`.
+3. Check the address with `webhook_reachability.twilio_voice_url_error()`: 400 when `WEBHOOK_PUBLIC_BASE_URL` is not a public https address.
+4. Take `webhook_url = channel.voice_url` (`{WEBHOOK_PUBLIC_BASE_URL}/voice/{channel_token}`) and POST to Twilio `IncomingPhoneNumbers/{phone_sid}.json` with `VoiceUrl` + `VoiceMethod=POST`.
 
 **Response:** `{ "webhook_url": "..." }`.
 
@@ -341,11 +331,11 @@ On startup: starts `redis_listener()` and `voice_settings_invalidation_listener(
 
 Called by Twilio on an inbound call.
 
-**Security:** Requests are validated using Twilio's `X-Twilio-Signature` header and the auth token resolved from `TwilioChannel.auth_token_secret`. Invalid signature → `403`. No auth token configured → `503` (fail closed). The URL for validation is the scheme and host of the trigger's `live_url` plus the request's path and query.
+**Security:** Requests are validated using Twilio's `X-Twilio-Signature` header and the auth token resolved from `TwilioChannel.auth_token_secret`. Invalid signature → `403`. No auth token configured → `503` (fail closed). The URL for validation is the scheme and host of the channel's `voice_url` plus the request's path and query.
 
 Flow:
 1. `get_channel_config(token)` fetches `GET /realtime-channels/?token={token}` from Django (60s cache). No `realtime_agent` in the result → `404`.
-2. Computes the MediaStream WS URL as `wss://{host of live_url}/voice/{token}/stream` from the trigger's `live_url` only. No `live_url` → `503`.
+2. Computes the MediaStream WS URL as `wss://{host of voice_url}/voice/{token}/stream` from the channel's `voice_url` only. No `voice_url` → `503`.
 3. Mints a single-use `stream_token` (`StreamTokenRepository.mint(bound_key=channel_token)`) and returns TwiML embedding it in a nested `<Parameter>`:
    ```xml
    <?xml version="1.0" encoding="UTF-8"?>
@@ -515,7 +505,7 @@ Note: the channel write path relies on the **60s TTL** expiry.
 |---|---|
 | Call returns 404 at `/voice/{token}` | Channel has no `realtime_agent` assigned, or token is wrong. Check `GET /realtime-channels/?token=...` |
 | 403 Invalid Twilio signature | The `Secret` referenced by `TwilioChannel.auth_token_secret` doesn't match the Twilio account's actual auth token; or Twilio calls a host other than the one in `WEBHOOK_PUBLIC_BASE_URL` (for example an old address). Run configure webhook again so the `VoiceUrl` in Twilio matches exactly |
-| 503 "No public address configured for this channel's webhook_trigger." | The channel's trigger has no `live_url`: no trigger, or a trigger in the recycle bin |
+| 503 at `/voice/{token}` | The channel has no `voice_url`: `WEBHOOK_PUBLIC_BASE_URL` is empty |
 | Stream connects then drops after ~2s | `VoiceCallService` polled `ConnectionRepository` and never found the snapshot. Check that `redis_listener` is running (`redis_listener: connected to Redis` on startup), and that `init-realtime` succeeded. The agent must have a provider config |
 | Stream WS closes immediately after `start` | `stream_token` missing/invalid/expired/already consumed. TTL is only `STREAM_TOKEN_TTL_SECONDS` (120s default) — a long delay between the TwiML response and Twilio opening the Media Stream WS, or a retried/duplicated call to the TwiML webhook, can exhaust it before the stream connects |
 | `init-realtime` returns 400 | `RealtimeAgent` has no `active_provider_config`, or `agent_id` is invalid |

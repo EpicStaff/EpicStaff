@@ -30,7 +30,7 @@ def _make_secret(org, text):
 
 @pytest.fixture(autouse=True)
 def _reachable_server(server_with_public_https):
-    """Telegram and Twilio can call this server unless a test asks for
+    """Telegram can call this server unless a test asks for
     `server_without_public_https`, which runs after this autouse fixture and so
     overrides it."""
 
@@ -375,95 +375,6 @@ def _trigger_detail(trigger):
 
 def _trigger(org, path):
     return WebhookTrigger.objects.create(path=path, org=org)
-
-
-@pytest.mark.django_db
-class TestWebhookTriggerTwilioOnlyVisibility:
-    """Corrected: /api/webhook-triggers/ exposes every
-    WebhookTrigger in the org regardless of what else references it.
-    WebhookTrigger is a standalone resource — a row also reused by
-    TwilioChannelSerializer (an AGENTS-domain concern) has no bearing on its
-    visibility through this Flows endpoint."""
-
-    def test_twilio_only_trigger_remains_visible(self, auth_client, default_org):
-        from tables.models.webhook_models import RealtimeChannel, TwilioChannel
-
-        twilio_only_trigger = WebhookTrigger.objects.create(
-            path="twilio-only-path", org=default_org
-        )
-        realtime_channel = RealtimeChannel.objects.create(
-            name="twilio-only-channel", org=default_org
-        )
-        TwilioChannel.objects.create(
-            channel=realtime_channel,
-            account_sid="AC_test",
-            auth_token_secret=_make_secret(default_org, "auth_test"),
-            webhook_trigger=twilio_only_trigger,
-        )
-
-        listing = auth_client.get(reverse("webhooktrigger-list"))
-        assert listing.status_code == 200
-        ids = [row["id"] for row in listing.json()["results"]]
-        assert twilio_only_trigger.id in ids
-
-        detail = auth_client.get(
-            reverse("webhooktrigger-detail", args=[twilio_only_trigger.id])
-        )
-        assert detail.status_code == 200
-
-    def test_trigger_with_flow_node_and_twilio_only_trigger_both_remain_visible(
-        self, auth_client, graph: Graph, default_org
-    ):
-        from tables.models.webhook_models import RealtimeChannel, TwilioChannel
-
-        # A Twilio-only trigger in the same org, to prove it stays visible too.
-        twilio_only_trigger = WebhookTrigger.objects.create(
-            path="twilio-only-sibling", org=default_org
-        )
-        realtime_channel = RealtimeChannel.objects.create(
-            name="twilio-only-sibling-channel", org=default_org
-        )
-        TwilioChannel.objects.create(
-            channel=realtime_channel,
-            account_sid="AC_test",
-            auth_token_secret=_make_secret(default_org, "auth_test"),
-            webhook_trigger=twilio_only_trigger,
-        )
-
-        # A real flow-owned trigger: created via /api/webhook-triggers/, then
-        # attached to a node by id (inline node creation was removed).
-        trigger_response = auth_client.post(
-            reverse("webhooktrigger-list"),
-            {"path": "flow-owned-path"},
-            format="json",
-        )
-        assert trigger_response.status_code == 201, trigger_response.json()
-        flow_owned_trigger_id = trigger_response.json()["id"]
-
-        node_response = auth_client.post(
-            reverse("webhooktriggernode-list"),
-            {
-                "node_name": "Flow owned trigger",
-                "graph": graph.id,
-                "python_code": {
-                    "libraries": [],
-                    "code": "def handler(event, context):\n    return event",
-                    "entrypoint": "handler",
-                    "global_kwargs": {},
-                },
-                "webhook_trigger": flow_owned_trigger_id,
-                "metadata": {},
-            },
-            format="json",
-        )
-        assert node_response.status_code == 201, node_response.json()
-        flow_owned_trigger = WebhookTrigger.objects.get(path="flow-owned-path")
-
-        listing = auth_client.get(reverse("webhooktrigger-list"))
-        assert listing.status_code == 200
-        ids = [row["id"] for row in listing.json()["results"]]
-        assert flow_owned_trigger.id in ids
-        assert twilio_only_trigger.id in ids
 
 
 @pytest.mark.django_db
@@ -1402,32 +1313,6 @@ class TestWebhookTriggerAuthAPI:
 
         assert response.status_code == 400, response.json()
 
-    def test_setting_auth_on_a_trigger_already_used_for_twilio_is_rejected(
-        self, auth_client, default_org
-    ):
-        from tables.models.webhook_models import WebhookTriggerAuth, WebhookTriggerAuthKind
-
-        create = auth_client.post(
-            reverse("webhooktrigger-list"),
-            {"path": "auth-twilio-conflict-path"},
-            format="json",
-        )
-        assert create.status_code == 201, create.json()
-        trigger_id = create.json()["id"]
-        trigger = WebhookTrigger.objects.get(id=trigger_id)
-        WebhookTriggerAuth.objects.create(
-            trigger=trigger, kind=WebhookTriggerAuthKind.TWILIO
-        )
-
-        secret = _make_secret(default_org, "should-not-be-applied")
-        response = auth_client.patch(
-            reverse("webhooktrigger-detail", args=[trigger_id]),
-            {"auth_secret_id": secret.id},
-            format="json",
-        )
-
-        assert response.status_code == 400, response.json()
-
     def test_updating_telegram_auth_secret_with_registration_failure_still_saves_secret(
         self, auth_client, graph: Graph, default_org, mock_telegram_service
     ):
@@ -1569,126 +1454,24 @@ class TestWebhookTriggerAuthAPI:
 
         assert response.status_code == 400, response.json()
 
-    def test_auth_kind_twilio_reservation_on_bare_trigger_succeeds(self, auth_client):
-        """`kind=twilio` may be reserved on a bare trigger (no node attached
-        yet, no secret) -- the real secret is filled in later once a
-        `TwilioChannel` claims the reservation."""
-        response = auth_client.post(
-            reverse("webhooktrigger-list"),
-            {
-                "path": "twilio-reservation-bare-path",
-                "auth_kind": "twilio",
-            },
-            format="json",
-        )
-
-        assert response.status_code == 201, response.json()
-        assert response.json()["auth"] == {
-            "kind": "twilio",
-            "secret_id": None,
-            "secret_tail": None,
-        }
-
-    def test_auth_kind_twilio_with_secret_is_rejected(self, auth_client, default_org):
-        """`kind=twilio` is a bare reservation -- it must not accept a
-        secret directly through this endpoint."""
-        secret = _make_secret(default_org, "should-not-be-applied-twilio-kind")
-
-        response = auth_client.post(
-            reverse("webhooktrigger-list"),
-            {
-                "path": "twilio-reservation-with-secret-path",
-                "auth_kind": "twilio",
-                "auth_secret_id": secret.id,
-            },
-            format="json",
-        )
-
-        assert response.status_code == 400, response.json()
-
     def test_a_create_refused_on_its_auth_leaves_no_trigger_behind(
         self, auth_client, default_org
     ):
-        secret = _make_secret(default_org, "should-not-be-applied-twilio-kind")
+        secret = _make_secret(default_org, "too-short")
 
         response = auth_client.post(
             reverse("webhooktrigger-list"),
             {
                 "path": "refused-auth-create-path",
-                "auth_kind": "twilio",
+                "auth_kind": "webhook",
                 "auth_secret_id": secret.id,
             },
             format="json",
         )
 
         assert response.status_code == 400, response.json()
-        assert "bare reservation" in response.json()["message"]
+        assert "at least 32 characters" in response.json()["message"]
         assert not WebhookTrigger.all_objects.filter(path="refused-auth-create-path").exists()
-
-    def test_reserved_twilio_trigger_rejects_telegram_node_attach(
-        self, auth_client, graph: Graph
-    ):
-        """A `kind=twilio`-reserved trigger never reaches `src/webhook`'s
-        generic ingress -- attaching a `TelegramTriggerNode` to it would
-        silently orphan that node."""
-        create = auth_client.post(
-            reverse("webhooktrigger-list"),
-            {
-                "path": "twilio-reserved-rejects-telegram-node",
-                "auth_kind": "twilio",
-            },
-            format="json",
-        )
-        assert create.status_code == 201, create.json()
-        trigger_id = create.json()["id"]
-
-        node_create = auth_client.post(
-            reverse("telegramtriggernode-list"),
-            {
-                "node_name": "Should Not Attach",
-                "graph": graph.id,
-                "fields": [],
-                "webhook_trigger": trigger_id,
-            },
-            format="json",
-        )
-
-        assert node_create.status_code == 400, node_create.json()
-
-    def test_reserved_twilio_trigger_rejects_webhook_node_attach(
-        self, auth_client, graph: Graph
-    ):
-        """Symmetric case: a `kind=twilio`-reserved trigger also rejects a
-        `WebhookTriggerNode` attach attempt."""
-        create = auth_client.post(
-            reverse("webhooktrigger-list"),
-            {
-                "path": "twilio-reserved-rejects-webhook-node",
-                "auth_kind": "twilio",
-            },
-            format="json",
-        )
-        assert create.status_code == 201, create.json()
-        trigger_id = create.json()["id"]
-
-        node_create = auth_client.post(
-            reverse("webhooktriggernode-list"),
-            {
-                "node_name": "Should Not Attach Webhook",
-                "graph": graph.id,
-                "python_code": {
-                    "libraries": [],
-                    "code": "def handler(event, context):\n    return event",
-                    "entrypoint": "handler",
-                    "global_kwargs": {},
-                },
-                "webhook_trigger": trigger_id,
-                "metadata": {},
-            },
-            format="json",
-        )
-
-        assert node_create.status_code == 400, node_create.json()
 
     def test_updating_webhook_kind_auth_secret_has_no_registration_warning_field(
         self, auth_client, default_org
@@ -1746,21 +1529,6 @@ class TestWebhookTriggerAuthAPI:
         assert response.json()["auth"]["kind"] == "telegram"
         auth = WebhookTriggerAuth.objects.get(trigger_id=response.json()["id"])
         assert (auth.kind, auth.secret_id) == (WebhookTriggerAuthKind.TELEGRAM, secret.id)
-
-    def test_auth_kind_twilio_rejected_without_public_https(
-        self, auth_client, server_without_public_https
-    ):
-        response = auth_client.post(
-            reverse("webhooktrigger-list"),
-            {
-                "path": "auth-twilio-no-https-path",
-                "auth_kind": "twilio",
-            },
-            format="json",
-        )
-
-        assert response.status_code == 400, response.json()
-        assert "public https address" in response.json()["message"]
 
     def test_auth_kind_webhook_allowed_without_public_https(
         self, auth_client, default_org, server_without_public_https
@@ -1922,11 +1690,3 @@ class TestBinnedTriggerNodeStillClaimsItsTrigger:
         )
 
         assert response.status_code == 400, response.json()
-
-    def test_twilio_cannot_reserve_a_trigger_held_by_a_binned_webhook_node(self, default_org):
-        trigger = WebhookTrigger.objects.create(path="twilio-held-by-binned", org=default_org)
-        self._bin_webhook_node_without_auth(default_org, trigger)
-
-        with pytest.raises(ValueError, match="already has a webhook or Telegram trigger node"):
-            # A Twilio reservation takes no secret; a TwilioChannel fills it in.
-            WebhookTriggerService().set_trigger_auth_secret(trigger, None, kind=WebhookTriggerAuthKind.TWILIO)

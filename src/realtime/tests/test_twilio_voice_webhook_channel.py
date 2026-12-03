@@ -28,7 +28,7 @@ def _fake_request(
     (`{base_url}{url_path}` with no query, form params from `form_data`), so
     signature validation passes. `base_url` must match whatever
     `twilio_voice_webhook_channel` actually resolves for the given channel
-    fixture (the scheme and host of its live_url) — signature validation binds
+    fixture (the scheme and host of its voice_url) — signature validation binds
     to that resolved public address, not to the caller-supplied request host, so
     callers must pass it explicitly.
     Pass `auth_token=None` to exercise the "no auth_token configured"
@@ -53,32 +53,18 @@ def _fake_request(
     )
 
 
-def _channel_with_nested_webhook_trigger(live_url: str | None, is_enabled: bool = True):
-    """Mimics `RealtimeChannelInternalSerializer`/`_TwilioChannelInternalSerializer` output:
-    `live_url` lives under `twilio.webhook_trigger`, not directly on `twilio` (see
-    regression — it was previously read one level too shallow, always resolving to an
-    empty string and forcing a 503). `is_enabled` is the trigger's Online / Offline
-    switch.
-    """
+def _twilio_channel(voice_url: str | None):
+    """Mimics the `twilio` part of Django's channel lookup: `voice_url` is the channel's own
+    public voice address, or None when no public base URL is configured."""
     return {
         "realtime_agent_definition": 42,
-        "twilio": {
-            "account_sid": "AC123",
-            "auth_token": seal(AUTH_TOKEN),
-            "phone_number": "+10000000000",
-            "webhook_trigger": {
-                "id": 1,
-                "path": "abc123",
-                "live_url": live_url,
-                "is_enabled": is_enabled,
-            },
-        },
+        "twilio": {"auth_token": seal(AUTH_TOKEN), "voice_url": voice_url},
     }
 
 
 OTHER_CHANNEL_TOKEN = "another-orgs-channel"
 PUBLIC_HOST = "staff.example.com"
-LIVE_URL = f"https://{PUBLIC_HOST}/webhooks/abc123"
+VOICE_URL = f"https://{PUBLIC_HOST}/voice/{CHANNEL_TOKEN}"
 
 
 @pytest.fixture
@@ -123,28 +109,43 @@ def resolve_channel(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("live_url", "signed_base_url", "stream_host"),
+    ("voice_url", "signed_base_url", "stream_host"),
     [
-        # live_url carries the trigger's /webhooks/ path, which is not part of the voice
-        # route: only its host is the address Twilio calls and the stream connects to.
-        ("https://staff.example.com/webhooks/abc123", "https://staff.example.com", "staff.example.com"),
-        ("https://staff.example.com:8443/webhooks/abc123", "https://staff.example.com:8443", "staff.example.com:8443"),
+        ("https://calls.example.com/voice/tok", "https://calls.example.com", "calls.example.com"),
+        ("https://calls.example.com:8443/voice/tok", "https://calls.example.com:8443", "calls.example.com:8443"),
     ],
     ids=["default-port", "explicit-port"],
 )
 async def test_signed_call_is_sent_to_the_channels_media_stream(
-    resolve_channel, live_url, signed_base_url, stream_host
+    resolve_channel, voice_url, signed_base_url, stream_host
 ):
-    """A 200 proves the signature was checked against the trigger's public address."""
+    """A 200 proves the signature was checked against the channel's public address."""
     from api.main import twilio_voice_webhook_channel
 
-    resolve_channel(_channel_with_nested_webhook_trigger(live_url=live_url))
+    resolve_channel(_twilio_channel(voice_url=voice_url))
 
     response = await twilio_voice_webhook_channel(CHANNEL_TOKEN, request=_fake_request(base_url=signed_base_url))
 
     assert response.status_code == 200
     stream_url = urlparse(ET.fromstring(response.body).find("./Connect/Stream").get("url"))
     assert (stream_url.scheme, stream_url.netloc, stream_url.path) == ("wss", stream_host, f"/voice/{CHANNEL_TOKEN}/stream")
+
+
+@pytest.mark.asyncio
+async def test_the_signature_uses_the_voice_url_host_and_the_requests_own_path(resolve_channel):
+    """A number still pointed at an older VoiceUrl reaches the route under another token;
+    only the host comes from the channel's voice_url, the path is the one Twilio called."""
+    from api.main import twilio_voice_webhook_channel
+
+    resolve_channel(_twilio_channel(voice_url="https://calls.example.com/voice/canonical-token"))
+    old_path = "/voice/token-from-an-old-voice-url"
+
+    response = await twilio_voice_webhook_channel(
+        CHANNEL_TOKEN,
+        request=_fake_request(url_path=old_path, base_url="https://calls.example.com"),
+    )
+
+    assert response.status_code == 200
 
 
 @pytest.mark.asyncio
@@ -158,7 +159,7 @@ async def test_twilio_form_post_is_parsed_and_answered_with_twiml(resolve_channe
     base_url = f"https://{PUBLIC_HOST}"
     path = f"/voice/{CHANNEL_TOKEN}"
     call_parameters = {"CallSid": "CA123", "From": "+15550001111", "To": "+10000000000"}
-    resolve_channel(_channel_with_nested_webhook_trigger(live_url=LIVE_URL))
+    resolve_channel(_twilio_channel(voice_url=VOICE_URL))
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
         response = await client.post(
@@ -177,7 +178,7 @@ async def test_twiml_carries_one_single_use_stream_token_bound_to_the_channel(re
     <Parameter>, so the token travels in both, and they must be the same token."""
     from api.main import stream_token_repository, twilio_voice_webhook_channel
 
-    resolve_channel(_channel_with_nested_webhook_trigger(live_url=LIVE_URL))
+    resolve_channel(_twilio_channel(voice_url=VOICE_URL))
 
     response = await twilio_voice_webhook_channel(
         CHANNEL_TOKEN, request=_fake_request(base_url=f"https://{PUBLIC_HOST}")
@@ -201,7 +202,7 @@ async def test_signed_calls_filling_a_channels_quota_never_drop_another_channels
     """Every tenant holds its own channel's auth token and can sign any number of
     calls to its own route; that must only ever cost its own pending calls."""
     pending_token_of_another_channel = isolated_stream_token_repository.mint(bound_key=OTHER_CHANNEL_TOKEN)
-    resolve_channel(_channel_with_nested_webhook_trigger(live_url=LIVE_URL))
+    resolve_channel(_twilio_channel(voice_url=VOICE_URL))
 
     oldest, middle, newest = [await _signed_call_stream_token() for _ in range(3)]
 
@@ -217,30 +218,15 @@ def _legacy_only_channel():
 
 
 def _channel_without_auth_token():
-    channel = _channel_with_nested_webhook_trigger(live_url=LIVE_URL)
+    channel = _twilio_channel(voice_url=VOICE_URL)
     channel["twilio"]["auth_token"] = None
     return channel
 
 
 def _channel_with_undecryptable_auth_token():
-    channel = _channel_with_nested_webhook_trigger(live_url=LIVE_URL)
+    channel = _twilio_channel(voice_url=VOICE_URL)
     channel["twilio"]["auth_token"] = AUTH_TOKEN
     return channel
-
-
-def _channel_on_an_offline_trigger():
-    return _channel_with_nested_webhook_trigger(
-        live_url=LIVE_URL, is_enabled=False
-    )
-
-
-def _channel_without_webhook_trigger():
-    channel = _channel_with_nested_webhook_trigger(live_url=None)
-    channel["twilio"]["webhook_trigger"] = None
-    return channel
-
-
-OFFLINE_TRIGGER_DETAIL = "Channel not accepting calls: its webhook trigger is offline"
 
 
 @pytest.mark.asyncio
@@ -249,7 +235,7 @@ OFFLINE_TRIGGER_DETAIL = "Channel not accepting calls: its webhook trigger is of
     [
         # Not signed by Twilio with this channel's auth token.
         (
-            lambda: _channel_with_nested_webhook_trigger(live_url=LIVE_URL),
+            lambda: _twilio_channel(voice_url=VOICE_URL),
             {"auth_token": "someone-elses-token", "base_url": f"https://{PUBLIC_HOST}"},
             403, "Invalid Twilio signature",
         ),
@@ -261,35 +247,11 @@ OFFLINE_TRIGGER_DETAIL = "Channel not accepting calls: its webhook trigger is of
             {"base_url": f"https://{PUBLIC_HOST}"},
             503, "Twilio auth not configured",
         ),
-        (
-            lambda: _channel_with_nested_webhook_trigger(live_url=None),
-            {}, 503, "No public address configured for this channel's webhook_trigger.",
-        ),
         # Django no longer accepts the removed legacy staff agent as a destination.
         (_legacy_only_channel, {}, 404, re.compile(r"(?i)legacy.*42|42.*legacy")),
-        # A trigger switched Offline stops the channel's calls (its address still reaches
-        # this service).
-        (
-            _channel_on_an_offline_trigger,
-            {"base_url": "https://staff.example.com"},
-            404, OFFLINE_TRIGGER_DETAIL,
-        ),
-        # Refused before the signature check, like a disabled channel Django no longer
-        # resolves: both are answered from the channel config alone.
-        (
-            _channel_on_an_offline_trigger,
-            {"auth_token": "someone-elses-token", "base_url": "https://staff.example.com"},
-            404, OFFLINE_TRIGGER_DETAIL,
-        ),
-        # No trigger is not an offline one: it has no address and is refused for that.
-        (
-            _channel_without_webhook_trigger,
-            {}, 503, "No public address configured for this channel's webhook_trigger.",
-        ),
     ],
     ids=[
-        "bad-signature", "no-auth-token", "undecryptable-auth-token", "no-live-url",
-        "legacy-agent-only", "offline-trigger", "offline-trigger-unsigned", "no-webhook-trigger",
+        "bad-signature", "no-auth-token", "undecryptable-auth-token", "legacy-agent-only",
     ],
 )
 async def test_call_is_refused_without_twiml(
@@ -312,6 +274,27 @@ async def test_call_is_refused_without_twiml(
         assert detail.search(refused.value.detail)
     else:
         assert refused.value.detail == detail
+    assert isolated_stream_token_repository.consume(pending_token, bound_key=CHANNEL_TOKEN) is True
+
+
+@pytest.mark.asyncio
+async def test_a_channel_without_a_voice_url_is_refused(resolve_channel, isolated_stream_token_repository):
+    """No public base URL is configured: there is no address to validate the signature
+    against, so the call fails closed and mints nothing."""
+    from fastapi import HTTPException
+
+    from api.main import twilio_voice_webhook_channel
+
+    pending_token = isolated_stream_token_repository.mint(bound_key=CHANNEL_TOKEN)
+    resolve_channel(_twilio_channel(voice_url=None))
+
+    with pytest.raises(HTTPException) as refused:
+        await twilio_voice_webhook_channel(CHANNEL_TOKEN, request=_fake_request())
+
+    assert (refused.value.status_code, refused.value.detail) == (
+        503,
+        "No public address configured for this channel.",
+    )
     assert isolated_stream_token_repository.consume(pending_token, bound_key=CHANNEL_TOKEN) is True
 
 

@@ -372,7 +372,7 @@ def _from_python_code_site(*, site: PythonCodeSite) -> UsageSource:
     )
 
 
-#: Flow and voice reach a WebhookTrigger only while a live row points at it; all three
+#: Flows reach a WebhookTrigger only while a live trigger node points at it; both
 #: back-references are SET_NULL, so deleting the referencing node produces an orphan.
 _WEBHOOK_CONDITIONAL_PATHS: tuple[ConditionalPath, ...] = (
     ConditionalPath(
@@ -390,13 +390,6 @@ _WEBHOOK_CONDITIONAL_PATHS: tuple[ConditionalPath, ...] = (
         outer_field="trigger_id",
         org_path="graph__org_id",
         extra_filter={"active": True},
-    ),
-    ConditionalPath(
-        resource_type=RBAC_VOICE,
-        model=TwilioChannel,
-        trigger_field="webhook_trigger_id",
-        outer_field="trigger_id",
-        org_path="channel__org_id",
     ),
 )
 

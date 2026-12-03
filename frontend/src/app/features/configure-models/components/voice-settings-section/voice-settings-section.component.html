@@ -28,20 +28,30 @@
             <p>No channels configured. Click <strong>Create channel</strong> to create one.</p>
         </div>
     } @else {
+        @if (voiceUrlError(); as error) {
+            <app-hint-message
+                class="tab__voice-url-warning"
+                tone="warning"
+                role="alert"
+                >{{ error }}</app-hint-message
+            >
+        }
         <div class="channel-list">
             @for (channel of channels(); track channel.id) {
                 <div class="channel-card">
                     <div class="channel-card__header">
                         <div class="channel-card__name-row">
                             <span class="channel-card__name">{{ channel.name }}</span>
-                            <span
-                                class="channel-card__badge"
-                                [class.channel-card__badge--active]="channel.is_enabled"
-                                [class.channel-card__badge--inactive]="!channel.is_enabled"
-                                >{{ channel.is_enabled ? 'Enabled' : 'Disabled' }}</span
-                            >
                         </div>
                         <div class="channel-card__actions">
+                            <!-- Not behind a permission: a read-only user sees the state, with why it is disabled. -->
+                            <app-channel-enabled-switch
+                                #enabledSwitch
+                                class="channel-card__switch"
+                                [channel]="channel"
+                                [canSwitch]="canUpdateChannels()"
+                                (switched)="onChannelSwitched($event)"
+                            />
                             <button
                                 #menuTriggerButton
                                 #menuTrigger="cdkMenuTriggerFor"
@@ -104,6 +114,15 @@
                         </div>
                     </div>
 
+                    @if (enabledSwitch.errorMessage(); as message) {
+                        <p
+                            class="channel-card__error"
+                            role="alert"
+                        >
+                            {{ message }}
+                        </p>
+                    }
+
                     <div class="channel-card__meta">
                         @if (
                             channel.realtime_agent_definition &&
@@ -122,25 +141,24 @@
                                 <span class="channel-card__meta-value">{{ channel.twilio!.phone_number }}</span>
                             </div>
                         }
-                        @if (channel.twilio?.webhook_trigger?.live_url) {
+                        @if (channel.twilio?.voice_url; as voiceUrl) {
                             <div class="channel-card__meta-item">
-                                <span class="channel-card__meta-label">Webhook URL</span>
-                                <span class="channel-card__meta-value channel-card__meta-value--with-tag">
-                                    {{ channel.twilio!.webhook_trigger!.live_url }}
-                                    @if (isTriggerOffline(channel)) {
-                                        <app-webhook-trigger-offline-tag />
+                                <span class="channel-card__meta-label">Voice URL</span>
+                                <span class="channel-card__meta-value channel-card__meta-value--with-mark">
+                                    {{ voiceUrl }}
+                                    @if (channel.twilio!.voice_url_error; as error) {
+                                        <i
+                                            class="ti ti-alert-circle channel-card__error-mark"
+                                            role="img"
+                                            tabindex="0"
+                                            [attr.aria-label]="error"
+                                            [matTooltip]="error"
+                                        ></i>
                                     }
                                 </span>
                             </div>
                         }
                     </div>
-                    @if (offlineTriggerNote(channel); as note) {
-                        <p class="channel-card__note">{{ note }}</p>
-                    }
-                    <!-- Shown only: the trigger is managed under Webhook Triggers, where its old URL can be stopped. -->
-                    @if (channel.twilio?.webhook_trigger; as trigger) {
-                        <app-webhook-legacy-url [trigger]="trigger" />
-                    }
 
                     @if (getStreamUrl(channel); as url) {
                         <div class="channel-card__stream-url">
