@@ -21,12 +21,11 @@ import {
     ButtonComponent,
     ConfirmationDialogService,
     FetchErrorStateComponent,
+    HintMessageComponent,
     LoadingSpinnerComponent,
-    WebhookLegacyUrlComponent,
-    WebhookTriggerOfflineTagComponent,
 } from '@shared/components';
 import { HasPermissionDirective } from '@shared/directives';
-import { ActionCode, isWebhookTriggerOffline, RealtimeChannel, ResourceCode } from '@shared/models';
+import { ActionCode, RealtimeChannel, ResourceCode } from '@shared/models';
 import { RealtimeChannelService } from '@shared/services';
 import { movedToRecycleBinMessage, takeQueryParams } from '@shared/utils';
 
@@ -36,7 +35,6 @@ import { ToastService } from '../../../../services/notifications';
 import { RecycleBinSettingsService } from '../../../../services/recycle-bin';
 import { AgentDefinition } from '../../../agent-definitions/models/agent-definition.model';
 import { AgentDefinitionsApiService } from '../../../agent-definitions/services/agent-definitions-api.service';
-import { TWILIO_OFFLINE_TRIGGER_NOTE } from '../../constants/twilio-offline-trigger-note.constant';
 import {
     AddEditChannelDialogComponent,
     AddEditChannelDialogData,
@@ -51,12 +49,11 @@ import {
         LoadingSpinnerComponent,
         HasPermissionDirective,
         FetchErrorStateComponent,
+        HintMessageComponent,
         CdkMenuTrigger,
         CdkMenu,
         CdkMenuItem,
         MatTooltip,
-        WebhookLegacyUrlComponent,
-        WebhookTriggerOfflineTagComponent,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -85,6 +82,14 @@ export class VoiceSettingsSectionComponent implements OnInit {
 
     agentDefinitionMap = computed<Map<number, string>>(
         () => new Map(this.agentDefinitions().map((d) => [d.id, d.name]))
+    );
+
+    /**
+     * Why Twilio cannot reach this server's voice addresses, in the server's words; `null` when it can. The verdict is
+     * the same for every channel, so the first Twilio channel speaks for all; with none there is nothing to warn about.
+     */
+    readonly voiceUrlError = computed<string | null>(
+        () => this.channels().find((channel) => channel.twilio)?.twilio?.voice_url_error ?? null
     );
 
     // Below the ⋮ button, right edges aligned; flips above when there is no room.
@@ -138,25 +143,12 @@ export class VoiceSettingsSectionComponent implements OnInit {
         if (channel && this.permissions.can(ResourceCode.Voice, ActionCode.Update)) this.onEditChannel(channel);
     }
 
-    /**
-     * The channel's webhook trigger is switched off: its URL answers 404 and the channel's calls are refused.
-     */
-    protected isTriggerOffline(channel: RealtimeChannel): boolean {
-        const trigger = channel.twilio?.webhook_trigger;
-        return trigger != null && isWebhookTriggerOffline(trigger);
-    }
-
-    /** What the offline trigger does to the channel's calls; `null` while it is online. */
-    protected offlineTriggerNote(channel: RealtimeChannel): string | null {
-        return this.isTriggerOffline(channel) ? TWILIO_OFFLINE_TRIGGER_NOTE : null;
-    }
-
     getStreamUrl(channel: RealtimeChannel): string | null {
-        const liveUrl = channel.twilio?.webhook_trigger?.live_url;
-        if (!liveUrl) return null;
-        // Only the host: the stream is served at the server's /voice/, not under the trigger's own URL.
+        const voiceUrl = channel.twilio?.voice_url;
+        if (!voiceUrl) return null;
+        // Only the host: the stream is always secure, whatever scheme the voice address has.
         try {
-            return `wss://${new URL(liveUrl).host}/voice/${channel.token}/stream`;
+            return `wss://${new URL(voiceUrl).host}/voice/${channel.token}/stream`;
         } catch {
             return null;
         }
@@ -165,7 +157,7 @@ export class VoiceSettingsSectionComponent implements OnInit {
     onAddChannel(): void {
         const ref = this.dialog.open<boolean, AddEditChannelDialogData>(AddEditChannelDialogComponent, {
             disableClose: true,
-            data: { channel: null, action: 'create' },
+            data: { channel: null, action: 'create', voiceUrlError: this.voiceUrlError() },
         });
         ref.closed.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((saved) => {
             if (saved) this.refreshChannels();
@@ -175,7 +167,7 @@ export class VoiceSettingsSectionComponent implements OnInit {
     onEditChannel(channel: RealtimeChannel): void {
         const ref = this.dialog.open<boolean, AddEditChannelDialogData>(AddEditChannelDialogComponent, {
             disableClose: true,
-            data: { channel, action: 'update' },
+            data: { channel, action: 'update', voiceUrlError: this.voiceUrlError() },
         });
         ref.closed.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((saved) => {
             if (saved) this.refreshChannels();

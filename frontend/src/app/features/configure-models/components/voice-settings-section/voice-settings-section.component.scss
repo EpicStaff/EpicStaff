@@ -46,6 +46,11 @@
         color: var(--fog-alpha-50);
         font-size: 0.875rem;
     }
+
+    // The tab's own gap already spaces it from the header.
+    &__voice-url-warning {
+        margin-top: 0;
+    }
 }
 
 .channel-list {
@@ -179,20 +184,19 @@
         color: var(--fog-alpha-80);
     }
 
-    // A URL with the Offline tag beside it.
-    &__meta-value--with-tag {
+    // A URL with the error mark beside it.
+    &__meta-value--with-mark {
         display: inline-flex;
         flex-wrap: wrap;
         align-items: center;
         gap: 8px;
     }
 
-    &__note {
-        margin: 0;
-        font-size: var(--text-body-small-size);
-        font-weight: var(--text-body-small-weight);
-        line-height: var(--text-body-small-line-height);
-        color: var(--color-ks-transparent-text-60);
+    &__error-mark {
+        font-size: 1rem;
+        line-height: 1;
+        color: var(--color-error);
+        cursor: help;
     }
 
     &__stream-url {

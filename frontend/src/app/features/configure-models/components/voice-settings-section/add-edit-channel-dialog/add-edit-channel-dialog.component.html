@@ -97,26 +97,18 @@
                     {{ phoneLoadError() }}
                 </p>
             }
+            @if (voiceUrlError(); as error) {
+                <app-hint-message
+                    tone="warning"
+                    role="alert"
+                    >{{ error }}</app-hint-message
+                >
+            }
 
             <app-toggle-switch
                 label="Is enabled"
                 formControlName="is_enabled"
             />
-
-            <div class="dialog__section-divider">
-                <span class="dialog__section-label">Incoming Webhook</span>
-            </div>
-
-            <app-webhook-trigger-field
-                formControlName="webhook_trigger"
-                [pathRequired]="false"
-                [showAuth]="false"
-                [existingAuthKindFilter]="'twilio'"
-                (triggerResolved)="onTriggerResolved($event)"
-            ></app-webhook-trigger-field>
-            @if (offlineTriggerNote(); as note) {
-                <app-hint-message>{{ note }}</app-hint-message>
-            }
         </form>
 
         <div class="dialog__actions">
