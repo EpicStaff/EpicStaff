@@ -41,7 +41,6 @@ from tables.models.knowledge_models import (
 from tables.models.webhook_models import (
     RealtimeChannel,
     TwilioChannel,
-    WebhookTrigger,
 )
 from tables.services.knowledge_services.graph_rag_service import GraphRagService
 from tables.services.secrets import secret_service
@@ -713,12 +712,10 @@ def test_twilio_webhook_configuration_records_the_voice_channel_updated(
     admin_client, acme, sent_events, django_capture_on_commit_callbacks, server_with_public_https
 ):
     channel = RealtimeChannel.objects.create(name="Support line", org=acme)
-    trigger = WebhookTrigger.objects.create(path="support-voice", org=acme)
     TwilioChannel.objects.create(
         channel=channel,
         account_sid="AC" + "0" * 32,
         auth_token_secret=secret_service.create(text="twilio", org=acme, name="TWILIO_TOKEN"),
-        webhook_trigger=trigger,
     )
 
     with patch("tables.services.twilio_service._twilio_request"):
