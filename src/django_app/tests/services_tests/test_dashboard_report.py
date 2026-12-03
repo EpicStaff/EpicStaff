@@ -74,16 +74,18 @@ def test_roles_are_split_into_builtin_and_custom(org):
     assert report.roles_builtin == Role.objects.filter(is_built_in=True).count()
 
 
-def test_collection_with_both_rag_types_counts_once_in_total(org):
+def test_collection_with_both_rag_types_counts_only_as_both(org):
     _collection(org, "both", BaseRagType.RagType.NAIVE, BaseRagType.RagType.GRAPH)
     _collection(org, "naive", BaseRagType.RagType.NAIVE)
+    _collection(org, "graph", BaseRagType.RagType.GRAPH)
     _collection(org, "empty")
 
     report = build_report(org.id)
 
-    assert report.knowledge_total == 3
-    assert report.knowledge_naive == 2
+    assert report.knowledge_total == 4
+    assert report.knowledge_naive == 1
     assert report.knowledge_graph == 1
+    assert report.knowledge_both == 1
     assert report.knowledge_not_indexed == 1
 
 

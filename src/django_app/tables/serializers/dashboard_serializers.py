@@ -30,6 +30,7 @@ TOTAL_FIELDS = (
     "knowledge_total",
     "knowledge_naive",
     "knowledge_graph",
+    "knowledge_both",
     "knowledge_not_indexed",
     "files",
     "files_bytes",

@@ -59,6 +59,7 @@ def count_totals(org_id: int) -> dict[str, int]:
         "knowledge_total": knowledge["total"],
         "knowledge_naive": knowledge["naive"],
         "knowledge_graph": knowledge["graph"],
+        "knowledge_both": knowledge["both"],
         "knowledge_not_indexed": knowledge["not_indexed"],
         "files": files["count"],
         "files_bytes": files["size"] or 0,
@@ -88,8 +89,9 @@ def _count_knowledge(org_id: int) -> dict[str, int]:
         )
         .aggregate(
             total=Count("pk"),
-            naive=Count("pk", filter=Q(has_naive=True)),
-            graph=Count("pk", filter=Q(has_graph=True)),
+            naive=Count("pk", filter=Q(has_naive=True, has_graph=False)),
+            graph=Count("pk", filter=Q(has_naive=False, has_graph=True)),
+            both=Count("pk", filter=Q(has_naive=True, has_graph=True)),
             not_indexed=Count("pk", filter=Q(has_naive=False, has_graph=False)),
         )
     )
