@@ -59,6 +59,7 @@ from helpers.timings import Timings
 # so every test file runs on its own and later flows reuse the same resources.
 pytest_plugins = [
     "fixtures.llm",
+    "fixtures.model_configs",
     "fixtures.knowledge",
     "fixtures.agents",
     "fixtures.orgs",

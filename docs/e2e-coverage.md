@@ -4,7 +4,7 @@ What the end-to-end suite in `tests/e2e/` covers, by behaviour.
 
 ✅ covered · ◐ partly covered (the cell says which part) · — not covered
 
-111 behaviours: ✅ 39 · ◐ 18 · — 54.
+111 behaviours: ✅ 45 · ◐ 15 · — 51.
 
 ## 1. Auth, organizations, RBAC
 
@@ -31,14 +31,14 @@ What the end-to-end suite in `tests/e2e/` covers, by behaviour.
 | # | Behaviour | Covered by |
 |---|---|---|
 | 2.1 | Quickstart creates secret-backed LLM + embedding bundle | ✅ test_llm_config, test_ui_settings |
-| 2.2 | Model catalog: providers, built-in models, custom model rows | ◐ test_llm_config |
-| 2.3 | LLM config: `parameters` validated against catalog, `connection` fields, 400 on removed flat fields | ◐ test_llm_config |
-| 2.4 | `needs_review` / `review_reasons` after catalog drift; a run of a config whose settings the model rejects is refused | — |
-| 2.5 | Embedding configs | ◐ (quickstart only) |
-| 2.6 | Extra headers, token prices per config | — |
-| 2.7 | Secrets CRUD; value never returned | ◐ test_ui_settings (add, delete; value never on the page) |
-| 2.8 | AI models settings page | ◐ test_ui_settings (add, rename, delete an LLM config) |
-| 2.9 | Default models | — |
+| 2.2 | Model catalog: providers, built-in models, custom model rows | ✅ test_model_catalog (providers, built-in models, custom LLM and embedding models; other organizations do not see them) |
+| 2.3 | LLM config: `parameters` validated against catalog, `connection` fields, 400 on removed flat fields | ✅ test_config_validation (parameters and connection checked against the catalog; removed flat fields refused) |
+| 2.4 | `needs_review` / `review_reasons` after catalog drift; a run of a config whose settings the model rejects is refused | ◐ test_config_validation (a config on a deprecated model shows needs_review with the reason; refusing a run after the catalog changed is not tested end to end) |
+| 2.5 | Embedding configs | ✅ test_embedding_config (create, update, delete, catalog checks; a naive RAG indexes through its own embedding config) |
+| 2.6 | Extra headers, token prices per config | ✅ test_llm_run_settings (extra headers reach the LLM; session cost = tokens × the config's prices) |
+| 2.7 | Secrets CRUD; value never returned | ✅ test_secrets_api, test_ui_settings (value never in a response; value changed in place, the next run uses it) |
+| 2.8 | AI models settings page | ✅ test_ui_settings, test_ui_ai_models (LLM, embedding and voice configs: create, rename, delete; an LLM setting changed in the dialog) |
+| 2.9 | Default models | ◐ test_default_models (read, set, clear, cross-org refused, Viewer cannot change; no flow node uses them at run time) |
 
 ## 3. Agents, tools, surfaces
 

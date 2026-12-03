@@ -47,7 +47,12 @@ PUT /__embeddings_delay?seconds=<0..30>
 
 GET /__calls
     Every request received so far (except `/health` and `/__calls`): method, path (without the
-    query string), parsed JSON body and timestamp.
+    query string), parsed JSON body, timestamp and `headers` (request header names lower-cased,
+    each with its last value). The values of `authorization`, `proxy-authorization`, `cookie`,
+    `x-api-key` and `api-key` are never stored: they read `<redacted>`. For a request that sent
+    `Authorization`, `authorization_fingerprint` is the first 12 hex characters of the SHA-256
+    of the whole header value, so a test can tell which key a call carried by comparing it
+    with the fingerprint of the key it set, without the log ever holding the key.
 
 DELETE /__calls
     Clear the log; answers `{"cleared": <number of removed entries>}`.
@@ -63,6 +68,7 @@ Run: `python server.py` (listens on 0.0.0.0, port `MOCK_LLM_PORT`, default 8080)
 """
 
 import base64
+import hashlib
 import json
 import os
 import re
@@ -70,6 +76,7 @@ import struct
 import threading
 import time
 import uuid
+from email.message import Message
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
@@ -78,8 +85,29 @@ DEFAULT_EMBEDDING_DIMENSION = 1536
 MAX_EMBEDDING_DIMENSION = 8192
 SEARCH_TOOL_PREFIX = "search_"
 DEFAULT_PORT = 8080
+REDACTED_HEADER_VALUE = "<redacted>"
+CREDENTIAL_HEADER_NAMES = frozenset(
+    {"authorization", "proxy-authorization", "cookie", "x-api-key", "api-key"}
+)
+FINGERPRINT_LENGTH = 12
 EMBEDDINGS_DELAY_PATH = "/__embeddings_delay"
 MAX_EMBEDDINGS_DELAY_SECONDS = 30.0
+
+
+def loggable_headers(headers: Message) -> dict[str, str]:
+    """Request headers for the call log: names lower-cased, credential values redacted."""
+    return {
+        name.lower(): REDACTED_HEADER_VALUE if name.lower() in CREDENTIAL_HEADER_NAMES else value
+        for name, value in headers.items()
+    }
+
+
+def authorization_fingerprint(headers: Message) -> str | None:
+    """First hex characters of the SHA-256 of the `Authorization` value; None when not sent."""
+    value = headers.get("Authorization")
+    if value is None:
+        return None
+    return hashlib.sha256(value.encode()).hexdigest()[:FINGERPRINT_LENGTH]
 
 
 class CallLog:
@@ -89,8 +117,17 @@ class CallLog:
         self._lock = threading.Lock()
         self._calls: list[dict] = []
 
-    def record(self, method: str, path: str, body: object) -> None:
-        call = {"method": method, "path": path, "body": body, "timestamp": time.time()}
+    def record(self, method: str, path: str, body: object, headers: Message) -> None:
+        call = {
+            "method": method,
+            "path": path,
+            "body": body,
+            "timestamp": time.time(),
+            "headers": loggable_headers(headers),
+        }
+        fingerprint = authorization_fingerprint(headers)
+        if fingerprint is not None:
+            call["authorization_fingerprint"] = fingerprint
         with self._lock:
             self._calls.append(call)
 
@@ -414,14 +451,14 @@ class MockLLMHandler(BaseHTTPRequestHandler):
         elif self.route == EMBEDDINGS_DELAY_PATH:
             self._send_json(HTTPStatus.OK, {"seconds": EMBEDDINGS_DELAY.seconds})
         else:
-            CALL_LOG.record("GET", self.route, None)
+            CALL_LOG.record("GET", self.route, None, self.headers)
             self._send_error(HTTPStatus.NOT_FOUND, f"Unknown path: {self.route}")
 
     def do_DELETE(self) -> None:
         if self.route == "/__calls":
             self._send_json(HTTPStatus.OK, {"cleared": CALL_LOG.clear()})
         else:
-            CALL_LOG.record("DELETE", self.route, None)
+            CALL_LOG.record("DELETE", self.route, None, self.headers)
             self._send_error(HTTPStatus.NOT_FOUND, f"Unknown path: {self.route}")
 
     def do_POST(self) -> None:
@@ -446,7 +483,7 @@ class MockLLMHandler(BaseHTTPRequestHandler):
         # case a client sent one anyway.
         self.close_connection = True
         if self.route != EMBEDDINGS_DELAY_PATH:
-            CALL_LOG.record("PUT", self.route, None)
+            CALL_LOG.record("PUT", self.route, None, self.headers)
             self._send_error(HTTPStatus.NOT_FOUND, f"Unknown path: {self.route}")
             return
         raw_seconds = parse_qs(urlsplit(self.path).query).get("seconds", [""])[-1]
@@ -467,7 +504,7 @@ class MockLLMHandler(BaseHTTPRequestHandler):
     def _read_json_object(self) -> dict:
         """Read and record the POST body; it must be a `Content-Length` JSON object."""
         if "chunked" in self.headers.get("Transfer-Encoding", "").lower():
-            CALL_LOG.record("POST", self.route, None)
+            CALL_LOG.record("POST", self.route, None, self.headers)
             raise RequestBodyError(
                 HTTPStatus.LENGTH_REQUIRED, "Chunked request bodies are not supported", True
             )
@@ -478,7 +515,7 @@ class MockLLMHandler(BaseHTTPRequestHandler):
             if length < 0:
                 raise ValueError
         except ValueError:
-            CALL_LOG.record("POST", self.route, None)
+            CALL_LOG.record("POST", self.route, None, self.headers)
             raise RequestBodyError(
                 HTTPStatus.BAD_REQUEST, f"Invalid Content-Length: {raw_length!r}", True
             ) from None
@@ -487,12 +524,12 @@ class MockLLMHandler(BaseHTTPRequestHandler):
         try:
             request = json.loads(raw_body or b"{}")
         except json.JSONDecodeError as error:
-            CALL_LOG.record("POST", self.route, raw_body.decode("utf-8", errors="replace"))
+            CALL_LOG.record("POST", self.route, raw_body.decode("utf-8", errors="replace"), self.headers)
             raise RequestBodyError(
                 HTTPStatus.BAD_REQUEST, f"Invalid JSON body: {error}", False
             ) from None
 
-        CALL_LOG.record("POST", self.route, request)
+        CALL_LOG.record("POST", self.route, request, self.headers)
         if not isinstance(request, dict):
             raise RequestBodyError(
                 HTTPStatus.BAD_REQUEST,
