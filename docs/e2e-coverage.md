@@ -4,27 +4,27 @@ What the end-to-end suite in `tests/e2e/` covers, by behaviour.
 
 ✅ covered · ◐ partly covered (the cell says which part) · — not covered
 
-111 behaviours: ✅ 28 · ◐ 24 · — 59.
+111 behaviours: ✅ 39 · ◐ 18 · — 54.
 
 ## 1. Auth, organizations, RBAC
 
 | # | Behaviour | Covered by |
 |---|---|---|
 | 1.1 | First-setup creates superadmin + org, then closes (409) | ✅ test_auth_rbac |
-| 1.2 | Login → access token; refresh via HttpOnly cookie | ◐ test_auth_rbac, test_ui_login (login page) |
-| 1.3 | Password change revokes existing sessions/tokens | — |
-| 1.4 | Sign-up, forgot / reset password (mail) | — |
-| 1.5 | Onboarding / unassigned user (no org) | — |
+| 1.2 | Login → access token; refresh via HttpOnly cookie | ✅ test_auth_sessions, test_auth_rbac, test_ui_login |
+| 1.3 | Password change revokes existing sessions/tokens | ✅ test_auth_sessions, test_auth_mail (reset by email) |
+| 1.4 | Sign-up, forgot / reset password (mail) | ✅ test_auth_mail (opt-in: `--with-mail`; no public sign-up exists: accounts come from first-setup or an admin) |
+| 1.5 | Onboarding / unassigned user (no org) | ✅ test_auth_sessions, test_ui_onboarding (unassigned page) |
 | 1.6 | Org switching (JWT + `X-Organization-Id`) | ✅ test_rbac_negative, test_ui_login |
 | 1.7 | Cross-org access → 404 (graphs, sessions, run, secrets) | ✅ test_rbac_negative, test_sse |
-| 1.8 | Custom role permissions enforced (viewer can't create) | ◐ test_rbac_negative (graphs only) |
-| 1.9 | `flows:use` gates running and trigger-node writes | — |
-| 1.10 | Secrets USE checked on write (400) | ◐ test_rbac_negative (cross-org only) |
+| 1.8 | Custom role permissions enforced (viewer can't create) | ✅ test_rbac_matrix (agents, tools, knowledge sources, files, LLM configs, secrets, flows, surfaces, key-value tables) |
+| 1.9 | `flows:use` gates running and trigger-node writes | ✅ test_rbac_matrix |
+| 1.10 | Secrets USE checked on write (400) | ✅ test_rbac_matrix, test_rbac_negative |
 | 1.11 | API keys: create, validate, act in own org, refused on JWT-only/admin | ✅ test_auth_rbac, test_rbac_negative |
-| 1.12 | Personal API keys scoped to one org: a key acts only in its org, an org's admin lists only its keys | ◐ test_rbac_negative |
-| 1.13 | Workspace admin: organizations, users, roles CRUD | ◐ test_ui_workspace (superadmin: deactivate/reactivate a user; create/edit/delete a role; create/deactivate/delete an org) |
-| 1.14 | Hard delete of user / org | ◐ test_ui_workspace (org, typed confirmation) |
-| 1.15 | Profile page, own API keys UI | — |
+| 1.12 | Personal API keys scoped to one org: a key acts only in its org, an org's admin lists only its keys | ✅ test_rbac_matrix, test_rbac_negative |
+| 1.13 | Workspace admin: organizations, users, roles CRUD | ✅ test_ui_workspace (users: create, change role, deactivate, delete; roles; organizations) |
+| 1.14 | Hard delete of user / org | ✅ test_ui_workspace (user and organization, typed confirmation) |
+| 1.15 | Profile page, own API keys UI | ✅ test_ui_profile (personal API keys: create, use, revoke, delete; display name) |
 
 ## 2. Models, providers, secrets
 

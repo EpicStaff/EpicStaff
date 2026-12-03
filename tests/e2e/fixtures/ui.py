@@ -185,11 +185,17 @@ def superadmin_page(page: Page, superadmin_client: ApiClient, bootstrap: Bootstr
 
 
 @pytest.fixture
-def viewer_page(
-    page: Page, superadmin_client: ApiClient, anonymous_client: ApiClient, org_id: int, viewer_role_id: int
-) -> Page:
+def viewer_account(
+    superadmin_client: ApiClient, anonymous_client: ApiClient, org_id: int, viewer_role_id: int
+) -> tuple[UiCredentials, int]:
+    """A fresh user with the built-in Viewer role (not logged in on the page): its credentials and id."""
+    return create_ui_user(superadmin_client, anonymous_client, org_id, viewer_role_id)
+
+
+@pytest.fixture
+def viewer_page(page: Page, viewer_account: tuple[UiCredentials, int]) -> Page:
     """The page, logged in as a fresh user with the built-in Viewer role."""
-    credentials, _ = create_ui_user(superadmin_client, anonymous_client, org_id, viewer_role_id)
+    credentials, _ = viewer_account
     log_in(page, credentials.email, credentials.password)
     return page
 

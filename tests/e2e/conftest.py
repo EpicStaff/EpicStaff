@@ -62,6 +62,8 @@ pytest_plugins = [
     "fixtures.knowledge",
     "fixtures.agents",
     "fixtures.orgs",
+    "fixtures.accounts",
+    "fixtures.mail",
     "fixtures.ui",
     "fixtures.webhooks",
 ]

@@ -78,7 +78,9 @@ make e2e ARGS="--from-checkout"                 # every image built from this ch
 
 **Chat (opt-in).** `make e2e ARGS="--with-chat -- -m chat"` starts the chat service and its database for that run and turns `CHAT_ENABLED` on; tests marked `chat` skip themselves otherwise. Both flags can be combined.
 
-**Full release check.** All tests take three runs, one stack at a time to keep memory down: `make e2e`, then `make e2e ARGS="--no-pull --with-chat -- -m chat"`, then `make e2e ARGS="--no-pull --with-audit -- -m audit"`.
+**Mail (opt-in).** `make e2e ARGS="--with-mail -- -m mail"` starts mailpit (the `dev` profile) and points Django's SMTP settings at it; tests read the emails through mailpit's API on `127.0.0.1:18025`. `e2e.env` turns SMTP off otherwise, and tests marked `mail` skip themselves. `--full` turns on audit, chat and mail together (heavy: on a 16 GB machine prefer separate runs).
+
+**Full release check.** All tests take three runs, one stack at a time to keep memory down: `make e2e`, then `make e2e ARGS="--no-pull --with-chat -- -m chat"`, then `make e2e ARGS="--no-pull --with-audit -- -m audit"`, then `make e2e ARGS="--no-pull --with-mail -- -m mail"`.
 
 `tests/e2e/scripts/run_e2e.py` (what `make e2e` runs) removes any previous e2e stack, pulls
 the images, builds the services named with `--build`, starts the stack, waits for it, runs
@@ -121,7 +123,7 @@ $DC down -v --remove-orphans           # fresh database for the next run
   lengthens the JWT lifetime, keeps first-setup open and turns SSL off.
 - `e2e.env` comes **after** `src/.env`, so its values win:
   - the mock LLM's embedding URL;
-  - no compose profiles (no mailpit);
+  - no compose profiles (no mailpit) and SMTP off (`DJANGO_EMAIL_HOST=none`);
   - a 2 h access-token lifetime: the suite logs in once per user because login is throttled;
   - first-setup over HTTP;
   - plain HTTP.
@@ -161,7 +163,12 @@ $DC down -v --remove-orphans           # fresh database for the next run
 | `test_audit_trail.py` | Marker `audit`, opt-in (`--with-audit`): a run's events are searchable through `/auditor/` with a Django-minted token, and export as JSON; search without a token is refused. Skipped when the stack has no audit trail. |
 | `test_telegram_trigger.py` | A Telegram update sent as a test run (`/api/run-session/test/`) reaches the flow: the node copies its selected fields into variables, a field the update lacks is empty, a field not selected is refused. Telegram itself cannot reach the stack (Telegram needs a public https address, and the bot is registered at the fixed api.telegram.org), so a real incoming update is not tested. |
 | `test_chat.py` | Marker `chat`, opt-in (`--with-chat`): a desk bound to an echo flow answers a visitor's message through the flow; the operator lists the conversation; a visitor from another Origin is refused; an ended conversation takes no more messages. |
-| `test_ui_workspace.py` | Browser (marker `ui`), as the superadmin (`superadmin_page`): deactivate and reactivate a user made through the API; create a role with Flows: View, add Agents: View, delete it; create an organization, deactivate it, delete it with the typed confirmation. Lists are searched down to one row first. |
+| `test_ui_workspace.py` | Browser (marker `ui`), as the superadmin (`superadmin_page`): deactivate and reactivate a user made through the API; create a role with Flows: View, add Agents: View, delete it; create an organization, deactivate it, delete it with the typed confirmation; create a user in the admin's organization through the Create User dialog, change its role, delete it permanently. Lists are searched down to one row first. |
+| `test_ui_profile.py` | Browser (marker `ui`), as a fresh Viewer: create a personal API key on the profile page, the key works against the API, revoke it and delete it, then the API refuses it; change the display name. |
+| `test_ui_onboarding.py` | Browser (marker `ui`): a user with no organization lands on the unassigned page, cannot open workspace pages, and can log out. |
+| `test_auth_sessions.py` | Login sets an HttpOnly refresh cookie; refresh rotates it and a replayed token is refused; logout revokes it; a password change revokes every earlier access token, refresh token and API key; a user with no organization gets no org data. |
+| `test_rbac_matrix.py` | Custom roles per resource (agents, tools, knowledge sources, files, LLM configs, secrets, flows, surfaces, key-value tables): read-only can list but not create, create can create; `flows:use` gates runs and trigger-node saves; secrets USE gates binding a secret; an org admin sees and deletes only its own org's API keys. |
+| `test_auth_mail.py` | Marker `mail`, opt-in (`--with-mail`): forgot password answers alike for known and unknown emails, the emailed link resets the password once and revokes earlier sessions, only the newest link works, a weak password keeps the link usable; the notify endpoint sends mail. Accounts cannot be created anonymously (no public sign-up). |
 | `test_ui_sessions.py` | Browser (marker `ui`): a finished run (made through the API) is listed as Completed in `/sessions` and opens in its run view with its Python step; a run is deleted from the list and gone from the server. |
 | `test_ui_storage.py` | Browser (marker `ui`): upload a file into a new folder through the Add files dialog, download it (same bytes), rename it, delete it; restore a deleted file from `/recycle-bin/files`. Tree items are found by their `storage-tree-item` test id and name; their menu opens on a right click. |
 

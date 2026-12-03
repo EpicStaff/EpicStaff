@@ -34,4 +34,5 @@ markers = [
     "ui: browser journeys (Playwright); run by default, deselect with -m 'not ui'",
     "audit: audit trail tests; skipped unless the stack runs it (run_e2e.py --with-audit)",
     "chat: chat service tests; skipped unless the stack runs it (run_e2e.py --with-chat)",
+    "mail: password-reset email tests; skipped unless the stack runs mailpit (run_e2e.py --with-mail)",
 ]

@@ -10,8 +10,9 @@ or directly, from the repository root:
     uv run --project tests/e2e python tests/e2e/scripts/run_e2e.py [options] [-- pytest args]
 
 Steps: remove the previous e2e stack and its volumes, pull the images (or, with
---from-checkout, build them all from this checkout), build the services named with --build, start the stack, wait for it, run pytest, save the
-container logs when a test failed, and remove the stack again (keep it with --keep).
+--from-checkout, build them all from this checkout), build the services named with --build,
+start the stack, wait for it, run pytest, save the container logs when a test failed, and
+remove the stack again (keep it with --keep).
 
 The stack runs under its own compose project (`epicstaff-e2e`) with its own volumes, so the
 dev database is never touched; but the containers have fixed names and publish port 80, so
@@ -48,6 +49,9 @@ COMPOSE_COMMAND = [
     f"{SUITE_DIRECTORY}/docker-compose.e2e.yaml",
 ]
 PUBLISHED_PORTS = (80, 18080)
+# Published only with --with-mail: mailpit's HTTP API on the host's loopback (18025, read by the
+# tests), and the SMTP and web UI ports the main compose file publishes for the dev stack.
+MAIL_PUBLISHED_PORTS = (18025, 1025, 8025)
 PYYAML_REQUIREMENTS = ".github/requirements/pyyaml.txt"
 LOGS_DIRECTORY = Path(SUITE_DIRECTORY) / ".logs"
 # The whole stack runs at once; with less, a run can stall or the machine run out of memory.
@@ -73,6 +77,15 @@ AUDIT_ENVIRONMENT = {
 # Chat service: its own Postgres (chatdb); it runs its migrations at start.
 CHAT_PROFILE = "chat"
 CHAT_ENVIRONMENT = {"CHAT_ENABLED": "true"}
+# Mail: the `dev` profile holds only mailpit, an SMTP catcher. e2e.env leaves Django without an SMTP
+# host (so the reset endpoint says "unavailable"); here Django mails mailpit, which takes plain SMTP.
+MAIL_PROFILE = "dev"
+MAIL_ENVIRONMENT = {
+    "DJANGO_EMAIL_HOST": "mailpit",
+    "DJANGO_EMAIL_PORT": "1025",
+    "DJANGO_EMAIL_USE_TLS": "false",
+    "DJANGO_EMAIL_USE_SSL": "false",
+}
 
 
 class RunnerError(Exception):
@@ -126,7 +139,21 @@ def parse_arguments() -> tuple[argparse.Namespace, list[str]]:
         action="store_true",
         help="also start the chat service (chat + chatdb, about 1.5 GB more) so the chat tests run",
     )
+    parser.add_argument(
+        "--with-mail",
+        action="store_true",
+        help="also start mailpit (a small SMTP catcher) and point Django's email at it so the password-reset "
+        "mail tests run",
+    )
+    parser.add_argument(
+        "--full",
+        action="store_true",
+        help="--with-audit, --with-chat and --with-mail together: every optional test runs in one pass; "
+        "needs a lot of memory (about 3 GB more than the base stack: give Docker 12 GB or more)",
+    )
     arguments, pytest_arguments = parser.parse_known_args()
+    if arguments.full:
+        arguments.with_audit = arguments.with_chat = arguments.with_mail = True
     if arguments.image_tag is None:
         arguments.image_tag = (
             CHECKOUT_IMAGE_TAG if arguments.from_checkout else os.environ.get("IMAGE_TAG", "developer")
@@ -156,10 +183,10 @@ def check_prerequisites(environment: dict[str, str]) -> None:
         )
 
 
-def check_ports_free() -> None:
+def check_ports_free(ports: tuple[int, ...]) -> None:
     """Another stack (usually the dev one) on the published ports would make `up` fail late."""
     busy = []
-    for port in PUBLISHED_PORTS:
+    for port in ports:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
             probe.settimeout(1)
             if probe.connect_ex(("127.0.0.1", port)) == 0:
@@ -228,6 +255,9 @@ def optional_stack_environment(arguments: argparse.Namespace) -> dict[str, str]:
     if arguments.with_chat:
         profiles.append(CHAT_PROFILE)
         environment.update(CHAT_ENVIRONMENT)
+    if arguments.with_mail:
+        profiles.append(MAIL_PROFILE)
+        environment.update(MAIL_ENVIRONMENT)
     if profiles:
         environment["COMPOSE_PROFILES"] = ",".join(profiles)
     return environment
@@ -248,7 +278,7 @@ def run_suite(arguments: argparse.Namespace, pytest_arguments: list[str], enviro
     prepare_environment_file(environment)
     ensure_network(environment)
     run([*COMPOSE_COMMAND, "down", "-v", "--remove-orphans"], environment)
-    check_ports_free()
+    check_ports_free(PUBLISHED_PORTS + (MAIL_PUBLISHED_PORTS if arguments.with_mail else ()))
     if arguments.from_checkout:
         # Every service with a build section; `up` pulls the third-party images it lacks.
         run([*COMPOSE_COMMAND, "build"], environment)

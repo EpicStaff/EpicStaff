@@ -108,4 +108,10 @@
    memory) and the auditor; the first start can take minutes.
  make e2e ARGS="--with-chat -- -m chat"
    Chat tests: also starts the chat service and its database.
+ make e2e ARGS="--with-mail -- -m mail"
+   Password-reset email tests: also starts mailpit and points
+   Django's mail at it.
+ make e2e ARGS="--full"
+   Everything at once (audit + chat + mail): needs a lot of
+   memory; on a 16 GB machine prefer separate runs.
 ================================================================
