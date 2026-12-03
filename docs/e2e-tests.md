@@ -205,6 +205,10 @@ $DC down -v --remove-orphans           # fresh database for the next run
 | `test_default_models.py` | The organization's default models: read, set, keep omitted fields, clear, refused for a config of another organization, read-only for a Viewer; a deleted default config clears the field. |
 | `test_ui_ai_models.py` | Browser (marker `ui`): create, rename and delete an embedding configuration and a voice configuration; an LLM configuration's temperature is kept inside the catalog's range in the dialog and the chosen value is stored. |
 | `test_ui_sessions.py` | Browser (marker `ui`): a finished run (made through the API) is listed as Completed in `/sessions` and opens in its run view with its Python step; a run is deleted from the list and gone from the server. |
+| `test_ui_session_filters.py` | Browser (marker `ui`): on `/sessions` the Flow name filter leaves only that flow's runs, then the Status filter leaves only the failed one. |
+| `test_session_filters.py` | Session list filters (flow id and name, status, trigger type, test runs, id search, date range, limit), newest first; delete one and bulk delete; another organization's sessions untouched; a read-only member refused. The per-flow status counts test is marked as an expected failure: the counts endpoint caps each status at 1. |
+| `test_sessions_recycle_bin.py` | A binned flow's sessions are hidden (404, not listed, not counted, not exportable) and come back on restore; purging the flow (superadmin only) deletes them. |
+| `test_session_transfer.py` | Session export as JSON and CSV matches the stored messages (variables and status data are not exported); export by flow; refused for another organization and without the export right. Sessions cannot be imported. |
 | `test_ui_storage.py` | Browser (marker `ui`): upload a file into a new folder through the Add files dialog, download it (same bytes), rename it, delete it; restore a deleted file from `/recycle-bin/files`. Tree items are found by their `storage-tree-item` test id and name; their menu opens on a right click. |
 
 Shared resources are session fixtures:

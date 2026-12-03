@@ -69,6 +69,7 @@ pytest_plugins = [
     "fixtures.webhooks",
     "fixtures.tools",
     "fixtures.control_flows",
+    "fixtures.sessions",
 ]
 
 

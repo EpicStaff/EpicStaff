@@ -4,7 +4,7 @@ What the end-to-end suite in `tests/e2e/` covers, by behaviour.
 
 ✅ covered · ◐ partly covered (the cell says which part) · — not covered
 
-111 behaviours: ✅ 72 · ◐ 13 · — 26.
+111 behaviours: ✅ 74 · ◐ 13 · — 24.
 
 ## 1. Auth, organizations, RBAC
 
@@ -102,11 +102,11 @@ What the end-to-end suite in `tests/e2e/` covers, by behaviour.
 |---|---|---|
 | 6.1 | SSE ticket: short-lived, one use, required | ✅ test_sse |
 | 6.2 | Live delivery in run order, replay after end | ✅ test_sse |
-| 6.3 | Session list / filter / delete | ◐ test_ui_sessions (list, status, delete) |
+| 6.3 | Session list / filter / delete | ✅ test_session_filters, test_ui_sessions, test_ui_session_filters (filters, delete, bulk delete; status counts per flow are wrong: capped at 1 per status) |
 | 6.4 | Session page (`graph/:id/session/:id`) renders messages | ✅ test_ui_sessions |
-| 6.5 | Sessions follow their flow into the recycle bin: hidden (404) while binned, back on restore, deleted on purge | — |
-| 6.6 | Session export / import | — |
-| 6.7 | Nightly retention purge | — |
+| 6.5 | Sessions follow their flow into the recycle bin: hidden (404) while binned, back on restore, deleted on purge | ✅ test_sessions_recycle_bin |
+| 6.6 | Session export / import | ◐ test_session_transfer (export as JSON and CSV; sessions have no import) |
+| 6.7 | Nightly retention purge | — (a scheduled job inside the manager container, 03:30; no HTTP endpoint triggers it) |
 
 ## 7. Knowledge and storage
 
