@@ -49,6 +49,7 @@ import { NODE_COLORS, NodeType, ShortcutParams } from '@shared/models';
 import { SECRET_CODE_COPY_NEEDS_USE_MESSAGE } from '@shared/utils';
 import { fromEvent, Subject } from 'rxjs';
 
+import { CREATE_FLOW_TOUR_ANCHORS } from '../../features/create-flow-tour/create-flow-tour-anchors';
 import { GetGraphLightRequest, GraphContentDto } from '../../features/flows/models/graph.model';
 import { PermissionsService } from '../../services/auth/permissions.service';
 import { ToastService } from '../../services/notifications';
@@ -259,6 +260,7 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
     protected readonly CONNECTION_DELETE_BUTTON_POSITION = 0.56;
     protected readonly eResizeHandleType = EFResizeHandleType;
     protected readonly NodeType = NodeType;
+    protected readonly createFlowTourAnchors = CREATE_FLOW_TOUR_ANCHORS;
 
     protected mouseCursorPosition: IPoint = { x: 0, y: 0 };
     protected contextMenuPosition = signal<IPoint>({ x: 0, y: 0 });

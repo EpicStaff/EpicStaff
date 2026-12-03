@@ -85,6 +85,7 @@ import {
 import { ToastService } from '../../../../services/notifications';
 import { RecycleBinSettingsService } from '../../../../services/recycle-bin';
 import { isUsableCondition } from '../../../audit/models/audit-filter.models';
+import { CREATE_FLOW_TOUR_ANCHORS } from '../../../create-flow-tour/create-flow-tour-anchors';
 import { CreateFlowDialogComponent } from '../../components/create-flow-dialog/create-flow-dialog.component';
 import { ImportFlowOptionsPopoverComponent } from '../../components/import-flow-options-popover/import-flow-options-popover.component';
 import { ImportResultDialogComponent } from '../../components/import-result-dialog/import-result-dialog.component';
@@ -661,4 +662,5 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
 
     protected readonly ResourceCode = ResourceCode;
     protected readonly ActionCode = ActionCode;
+    protected readonly tourAnchors = CREATE_FLOW_TOUR_ANCHORS;
 }

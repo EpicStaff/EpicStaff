@@ -179,7 +179,13 @@
                     }
                     <li
                         class="sidenav-nav-item"
-                        [attr.data-tour]="item.id === 'agents' ? createAgentTourAnchors.sidenavAgents : null"
+                        [attr.data-tour]="
+                            item.id === 'agents'
+                                ? createAgentTourAnchors.sidenavAgents
+                                : item.id === 'flows'
+                                  ? createFlowTourAnchors.sidenavFlows
+                                  : null
+                        "
                     >
                         <a
                             class="sidenav-nav-link"

@@ -18,6 +18,7 @@ import { AboutDialogComponent } from '../../../features/about/components/about-d
 import { SystemInfo } from '../../../features/about/models/system-info.model';
 import { ChatInboxStreamService } from '../../../features/chat/services/chat-inbox-stream.service';
 import { CREATE_AGENT_TOUR_ANCHORS } from '../../../features/create-agent-tour/create-agent-tour-anchors';
+import { CREATE_FLOW_TOUR_ANCHORS } from '../../../features/create-flow-tour/create-flow-tour-anchors';
 import { AvailablePlugin } from '../../../features/plugins/models/available-plugin.model';
 import { AppReturnUrlService } from '../../../features/plugins/services/app-return-url.service';
 import { AvailablePluginsStorageService } from '../../../features/plugins/services/available-plugins-storage.service';
@@ -458,6 +459,7 @@ describe('LeftSidebarComponent', () => {
 
         it.each([
             ['Agents', CREATE_AGENT_TOUR_ANCHORS.sidenavAgents],
+            ['Flows', CREATE_FLOW_TOUR_ANCHORS.sidenavFlows],
             ['Settings', QUICK_START_TOUR_ANCHORS.sidenavSettings],
         ])('marks the %s item, and only it, for its tour', (label, anchor) => {
             const marked = element.querySelectorAll(tourAnchorSelector(anchor));

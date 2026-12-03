@@ -37,6 +37,7 @@ import { SystemInfoService } from '../../../features/about/services/system-info.
 import { auditTabsFor } from '../../../features/audit/guards/audit-domain-enabled.guard';
 import { ChatInboxStreamService } from '../../../features/chat/services/chat-inbox-stream.service';
 import { CREATE_AGENT_TOUR_ANCHORS } from '../../../features/create-agent-tour/create-agent-tour-anchors';
+import { CREATE_FLOW_TOUR_ANCHORS } from '../../../features/create-flow-tour/create-flow-tour-anchors';
 import { AppsListComponent } from '../../../features/plugins/components/apps-list/apps-list.component';
 import { PluginIconComponent } from '../../../features/plugins/components/plugin-icon/plugin-icon.component';
 import { PluginMenuIconComponent } from '../../../features/plugins/components/plugin-menu-icon/plugin-menu-icon.component';
@@ -224,6 +225,7 @@ export class LeftSidebarComponent {
     public isUserMenuOpen = signal<boolean>(false);
     protected readonly quickStartTourAnchors = QUICK_START_TOUR_ANCHORS;
     protected readonly createAgentTourAnchors = CREATE_AGENT_TOUR_ANCHORS;
+    protected readonly createFlowTourAnchors = CREATE_FLOW_TOUR_ANCHORS;
     protected readonly backToEpicStaffLabel = BACK_TO_EPICSTAFF_LABEL;
     protected readonly jobsLabel = JOBS_LABEL;
     /** Names the account row when collapsed, and is its tooltip. */

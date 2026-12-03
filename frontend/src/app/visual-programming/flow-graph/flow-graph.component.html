@@ -303,6 +303,7 @@
                 <button
                     type="button"
                     class="domain-button"
+                    [attr.data-tour]="createFlowTourAnchors.domainButton"
                     [matTooltip]="keymap.withShortcut('Configure domain', 'flow.domain')"
                     matTooltipPosition="right"
                     (click)="onDomainClick()"
@@ -398,6 +399,7 @@
                     type="button"
                     class="arrange-btn settings-icon-btn"
                     data-hide-on-overflow
+                    [attr.data-tour]="createFlowTourAnchors.flowSettingsButton"
                     (click)="openSettings()"
                     aria-label="Flow settings"
                     [matTooltip]="keymap.withShortcut('Flow settings', 'flow.settings')"
