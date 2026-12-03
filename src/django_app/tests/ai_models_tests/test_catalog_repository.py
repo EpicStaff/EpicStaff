@@ -28,6 +28,12 @@ def test_providers_lists_runnable_providers_recommended_first_then_by_label(repo
     ]
 
 
+def test_providers_include_one_with_only_deprecated_models_on_request(repository):
+    names = _names(repository.providers(ModelKind.LLM, include_deprecated=True))
+
+    assert sorted(names) == ["anthropic", "bedrock", "legacy_ai", "ollama", "openai"]
+
+
 def test_providers_are_ordered_by_label_ignoring_case():
     providers = {
         name: make_provider(name=name, label=label, recommended=False)
