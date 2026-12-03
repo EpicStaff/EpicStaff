@@ -535,9 +535,7 @@ describe('WebhookTriggerDialogComponent', () => {
                 setup,
                 {
                     type: 'client_error',
-                    errors: [
-                        { code: 'invalid', detail: TWILIO_NEEDS_PUBLIC_HTTPS, attr: 'auth_kind', context: null },
-                    ],
+                    errors: [{ code: 'invalid', detail: TWILIO_NEEDS_PUBLIC_HTTPS, attr: 'auth_kind', context: null }],
                 },
                 400,
                 'Bad Request'
