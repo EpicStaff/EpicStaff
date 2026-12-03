@@ -10,6 +10,8 @@ export interface CatalogProvider {
     recommended: boolean;
     /** A model name the catalog does not know may be typed for this provider. */
     custom_models: boolean;
+    /** The provider takes custom models and the organization allows them. */
+    custom_models_allowed: boolean;
 }
 
 /** `GET ai-models/models/?kind=&provider=&search=`: one model; models past their deprecation date are left out. */
@@ -56,6 +58,8 @@ export interface CatalogConfigFields {
     needs_review: boolean;
     /** Read-only: why `needs_review` is set. */
     review_reasons: string[];
+    /** Read-only: the organization's allowed models include this config's model. A config without a model is allowed. */
+    model_allowed: boolean;
 }
 
 /**

@@ -159,7 +159,11 @@ export class ModelConfigDialogComponent implements OnInit {
     /** The server's refusal of the last save, per `parameters.*` / `connection.*` field the form shows. */
     protected readonly fieldErrors = signal<ConfigFieldError[]>([]);
     protected readonly providers = signal<CatalogProvider[]>([]);
+    /** The providers have arrived: an empty list then means the organization offers nothing to pick. */
+    protected readonly providersLoaded = signal(false);
     protected readonly catalogModels = signal<CatalogModel[]>([]);
+    /** The chosen provider's models, unsearched, have arrived and are none: only a typed name can be picked. */
+    protected readonly hasNoListedModels = signal(false);
     protected readonly schemas = signal<ModelSchemas | null>(null);
     protected readonly parameters = signal<Record<string, unknown>>({});
     protected readonly connection = signal<Record<string, unknown>>({});
@@ -228,8 +232,9 @@ export class ModelConfigDialogComponent implements OnInit {
         this.modelItems().some((item) => item.group === FAVORITES_GROUP)
     );
     protected readonly allowsCustomModel = computed(
-        () => this.providers().find((provider) => provider.name === this.providerName())?.custom_models ?? false
+        () => this.providers().find((provider) => provider.name === this.providerName())?.custom_models_allowed ?? false
     );
+    protected readonly hasNoProviders = computed(() => this.providersLoaded() && this.providers().length === 0);
     protected readonly hasConnectionFields = computed(
         () => Object.keys(this.schemas()?.connection.properties ?? {}).length > 0
     );
@@ -299,6 +304,8 @@ export class ModelConfigDialogComponent implements OnInit {
     private previousProperties: Record<string, JsonSchemaProperty> = {};
     /** Stored connection fields the config's own model does not list: resent unchanged while that model stays. */
     private undeclaredConnection: Record<string, unknown> = {};
+    /** The edited config's model is one the organization does not allow: it opens without it. */
+    private isModelBlocked = false;
 
     constructor() {
         this.form.events.pipe(takeUntilDestroyed()).subscribe(() => this.formTick.update((tick) => tick + 1));
@@ -308,11 +315,18 @@ export class ModelConfigDialogComponent implements OnInit {
         this.modelQueries
             .pipe(
                 switchMap(({ provider, search }) =>
-                    this.catalog.models(this.kind, provider, search).pipe(catchError(() => of([])))
+                    this.catalog.models(this.kind, provider, search).pipe(
+                        map((models) => ({ models, search })),
+                        // A failed load says nothing about which models the provider has.
+                        catchError(() => of({ models: [], search: null }))
+                    )
                 ),
                 takeUntilDestroyed()
             )
-            .subscribe((models) => this.catalogModels.set(models));
+            .subscribe(({ models, search }) => {
+                this.catalogModels.set(models);
+                if (search === '') this.hasNoListedModels.set(models.length === 0);
+            });
         this.schemaQueries
             .pipe(
                 switchMap((query) => {
@@ -343,7 +357,11 @@ export class ModelConfigDialogComponent implements OnInit {
             .providers(this.kind)
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
-                next: (providers) => this.providers.set(providers),
+                next: (providers) => {
+                    this.providers.set(providers);
+                    this.providersLoaded.set(true);
+                    this.clearUnlistedProvider();
+                },
                 error: () => this.errorMessage.set('Failed to load the providers.'),
             });
         if (this.configId !== undefined) this.loadConfig(this.configId);
@@ -368,6 +386,7 @@ export class ModelConfigDialogComponent implements OnInit {
         this.schemas.set(null);
         this.connection.set({});
         this.catalogModels.set([]);
+        this.hasNoListedModels.set(false);
         if (provider) this.modelQueries.next({ provider, search: '' });
     }
 
@@ -552,9 +571,11 @@ export class ModelConfigDialogComponent implements OnInit {
                     this.needsReview.set(config.needs_review);
                     this.reviewReasons.set(config.review_reasons);
                     this.loadedProvider = provider;
+                    this.isModelBlocked = !config.model_allowed;
                     this.isLoading.set(false);
+                    this.clearUnlistedProvider();
                     // A config whose model is gone has none to look up: the user picks one, as in a new config.
-                    if (!provider) return;
+                    if (!provider || !this.form.controls.provider.value) return;
                     this.form.controls.model_name.enable();
                     this.modelQueries.next({ provider, search: '' });
                     if (!modelName) return;
@@ -578,7 +599,14 @@ export class ModelConfigDialogComponent implements OnInit {
         const config$: Observable<GetLlmConfigRequest | EmbeddingConfig> = this.isLlm
             ? this.llmConfigStorage.getConfigById(configId)
             : this.embeddingConfigStorage.getConfigById(configId);
-        return config$.pipe(map((config) => ({ config, provider: config.provider, modelName: config.model_name })));
+        // A model the organization does not allow is not offered back: the user picks an allowed one.
+        return config$.pipe(
+            map((config) => ({
+                config,
+                provider: config.provider,
+                modelName: config.model_allowed ? config.model_name : null,
+            }))
+        );
     }
 
     private applySchemas(schemas: ModelSchemas, initial: boolean): void {
@@ -637,6 +665,18 @@ export class ModelConfigDialogComponent implements OnInit {
 
     private setFavoriteToggle(key: string, favorite: boolean): void {
         this.favoriteToggles.update((toggles) => new Map(toggles).set(key, favorite));
+    }
+
+    /**
+     * The blocked model's provider, once the providers show the organization no longer offers it, is cleared too: the
+     * user picks both again. A provider still listed is kept.
+     */
+    private clearUnlistedProvider(): void {
+        const provider = this.form.controls.provider.value;
+        if (!this.isModelBlocked || !this.providersLoaded() || !provider) return;
+        if (this.providers().some((listed) => listed.name === provider)) return;
+        this.form.controls.provider.setValue(null);
+        this.onProviderChange();
     }
 
     /** A model was chosen before: its settings are what a switch keeps. */

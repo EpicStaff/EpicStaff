@@ -7,7 +7,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ConfigService } from '../../../services/config';
 import { ModelCatalogService } from './model-catalog.service';
 
-const OPENAI: CatalogProvider = { name: 'openai', label: 'OpenAI', recommended: true, custom_models: true };
+const OPENAI: CatalogProvider = {
+    name: 'openai',
+    label: 'OpenAI',
+    recommended: true,
+    custom_models: true,
+    custom_models_allowed: true,
+};
 
 const GPT_4O: CatalogModel = {
     name: 'gpt-4o',
