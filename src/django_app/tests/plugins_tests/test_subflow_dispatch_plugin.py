@@ -94,7 +94,7 @@ def _started_by_weather(graph, person=None) -> Session:
 
 def _dispatch(parent: Session, child_flow):
     node = SubGraphNode.objects.create(
-        graph=parent.graph, subgraph=child_flow, node_name="notify", wait_for_result=False
+        graph=parent.graph, subgraph=child_flow, node_name="notify", separate_session=True
     )
     return SubflowDispatchService().dispatch(parent.pk, node.pk, {})
 
@@ -281,7 +281,7 @@ def test_the_endpoint_answers_a_plugin_refusal_as_a_refused_run(
 ):
     parent = _started_by_weather(parent_flow)
     set_state(grant, GrantState.SUSPENDED)
-    node = SubGraphNode.objects.create(graph=parent_flow, subgraph=child_flow, node_name="notify", wait_for_result=False)
+    node = SubGraphNode.objects.create(graph=parent_flow, subgraph=child_flow, node_name="notify", separate_session=True)
 
     response = system_client.post(
         f"/api/internal/sessions/{parent.pk}/subflow-dispatch/", {"node_id": node.pk, "input": {}}, format="json"

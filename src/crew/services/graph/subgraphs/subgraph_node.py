@@ -117,7 +117,7 @@ class SubGraphNode:
 
     async def run(self, state, writer: StreamWriter):
         """Execute the subgraph and handle input/output mapping."""
-        if not self.subgraph_node_data.wait_for_result:
+        if self.subgraph_node_data.separate_session:
             return await self._run_dispatch(state, writer)
 
         subgraph_execution_id = str(uuid4())

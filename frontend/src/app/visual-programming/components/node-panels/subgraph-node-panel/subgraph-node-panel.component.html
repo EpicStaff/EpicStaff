@@ -39,19 +39,19 @@
 
             <div class="field">
                 <app-diff-field-mark
-                    [diffField]="'wait_for_result'"
+                    [diffField]="'separate_session'"
                     [diffGroup]="true"
                 >
-                    <div class="wait-for-result-row">
-                        <label class="wait-for-result">
-                            <app-checkbox formControlName="wait_for_result" />
-                            Wait for result
+                    <div class="separate-session-row">
+                        <label class="separate-session">
+                            <app-checkbox formControlName="separate_session" />
+                            Separate session
                         </label>
                         <!-- data-own-tooltip: over its help icon only the help shows, not the field's diff tooltip. -->
                         <app-help-tooltip
                             data-own-tooltip
-                            [text]="waitForResultHelp"
-                            ariaLabel="Wait for result help"
+                            [text]="separateSessionHelp"
+                            ariaLabel="Separate session help"
                             size="1rem"
                             tooltipClass="multiline-tooltip"
                         />

@@ -198,11 +198,11 @@ describe('SubGraphNodePanelComponent', () => {
         });
     });
 
-    describe('Wait for result', () => {
-        const waitCheckbox = (): HTMLInputElement =>
-            element('.wait-for-result input[type="checkbox"]') as HTMLInputElement;
-        const untick = (): void => {
-            waitCheckbox().click();
+    describe('Separate session', () => {
+        const separateSessionCheckbox = (): HTMLInputElement =>
+            element('.separate-session input[type="checkbox"]') as HTMLInputElement;
+        const tick = (): void => {
+            separateSessionCheckbox().click();
             fixture.detectChanges();
         };
 
@@ -210,19 +210,19 @@ describe('SubGraphNodePanelComponent', () => {
             { initial: true, saved: false },
             { initial: false, saved: true },
         ])(
-            'saves $saved after the checkbox is clicked on a node with wait_for_result $initial',
+            'saves $saved after the checkbox is clicked on a node with separate_session $initial',
             ({ initial, saved }) => {
-                const panel = open({ ...ATTACHED_NODE, wait_for_result: initial });
+                const panel = open({ ...ATTACHED_NODE, separate_session: initial });
 
-                untick();
+                tick();
 
-                expect(panel.onSave()!.wait_for_result).toBe(saved);
+                expect(panel.onSave()!.separate_session).toBe(saved);
             }
         );
 
         it('reaches the bulk save payload, and changing only it makes the node an update', () => {
             const panel = open(ATTACHED_NODE);
-            untick();
+            tick();
             const saved = panel.onSave()!;
             const previous = { nodes: [ATTACHED_NODE], connections: [] } as unknown as FlowModel;
             const current = { nodes: [saved], connections: [] } as unknown as FlowModel;
@@ -239,7 +239,7 @@ describe('SubGraphNodePanelComponent', () => {
 
             expect(nodeDiff.subgraphNodes.toUpdate).toHaveLength(1);
             expect(payload['subgraph_node_list']).toEqual([
-                expect.objectContaining({ id: 22, wait_for_result: false }),
+                expect.objectContaining({ id: 22, separate_session: true }),
             ]);
         });
     });

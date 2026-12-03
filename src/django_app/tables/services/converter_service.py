@@ -1218,7 +1218,7 @@ class ConverterService(metaclass=SingletonMeta):
             id=subgraph_node.id,
             node_name=resolver(subgraph_node.id),
             subgraph_id=subgraph.id,
-            wait_for_result=subgraph_node.wait_for_result,
+            separate_session=subgraph_node.separate_session,
             input_map=subgraph_node.input_map,
             output_variable_path=subgraph_node.output_variable_path,
         )

@@ -73,7 +73,7 @@ function makeSubGraphNode(id: string, overrides: Partial<SubGraphNodeModel> = {}
         type: NodeType.SUBGRAPH,
         node_name: 'My Subflow',
         data: { id: 42, uuid: 'abc', name: 'subflow', description: '' },
-        wait_for_result: true,
+        separate_session: false,
         position: { x: 200, y: 0 },
         ports: null,
         input_map: {},

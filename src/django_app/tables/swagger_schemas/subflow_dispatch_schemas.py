@@ -14,7 +14,7 @@ def _not_started(description: str) -> OpenApiResponse:
 SUBFLOW_DISPATCH_POST = {
     "summary": "Start a dispatched subflow (crew only)",
     "description": (
-        "Starts the flow of a Subflow node with wait_for_result off as a new root session "
+        "Starts the flow of a Subflow node with separate_session on as a new root session "
         "of the running session's organization. System API key only. Every answer except "
         "401 and 403 carries the dispatch result; `error` is a short public reason."
     ),

@@ -288,19 +288,19 @@ describe('buildFlowDiff', () => {
         }
     );
 
-    it('shows a subflow node as changed when only Wait for result differs', () => {
-        const liveFlow = updateNode(loadLive(), NodeType.SUBGRAPH, (node) => ({ ...node, wait_for_result: false }));
+    it('shows a subflow node as changed when only Separate session differs', () => {
+        const liveFlow = updateNode(loadLive(), NodeType.SUBGRAPH, (node) => ({ ...node, separate_session: true }));
 
         const entry = entryOf(diffVersion(snapshot, { liveFlow }), UUID.subgraph);
 
         expect(entry.status).toBe('changed');
         expect(entry.fields).toEqual([
-            expect.objectContaining({ path: 'wait_for_result', status: 'changed', current: false, version: true }),
+            expect.objectContaining({ path: 'separate_session', status: 'changed', current: true, version: false }),
         ]);
     });
 
-    it('reads a version saved before the option as waiting for the result', () => {
-        const oldVersion = withSnapshotNode(snapshot, ID.subgraph, { wait_for_result: undefined });
+    it('reads a version saved before the option as not a separate session', () => {
+        const oldVersion = withSnapshotNode(snapshot, ID.subgraph, { separate_session: undefined });
 
         const diff = diffVersion(oldVersion);
 

@@ -1,4 +1,4 @@
-"""`wait_for_result` of a subflow node survives export and import; old files without it import as True."""
+"""`separate_session` of a subflow node survives export and import; old files without it import as False."""
 
 import copy
 
@@ -15,7 +15,7 @@ def export_data(export_service, default_org):
     parent = Graph.objects.create(name="parent", org=default_org)
     child = Graph.objects.create(name="child", org=default_org)
     SubGraphNode.objects.create(
-        graph=parent, subgraph=child, node_name="sub", wait_for_result=False
+        graph=parent, subgraph=child, node_name="sub", separate_session=True
     )
     return export_service.export_entities(
         EntityType.GRAPH, [parent.id], policy=UNRESTRICTED_EXPORT_POLICY
@@ -43,21 +43,21 @@ def _import_and_get_subgraph_node(import_service, export_data: dict) -> SubGraph
 
 
 @pytest.mark.django_db
-def test_import_keeps_wait_for_result_false(import_service, export_data):
+def test_import_keeps_separate_session_true(import_service, export_data):
     [exported_node] = _subgraph_node_dicts(export_data)
-    assert exported_node["wait_for_result"] is False
+    assert exported_node["separate_session"] is True
 
     imported = _import_and_get_subgraph_node(import_service, export_data)
 
-    assert imported.wait_for_result is False
+    assert imported.separate_session is True
 
 
 @pytest.mark.django_db
-def test_import_without_wait_for_result_defaults_true(import_service, export_data):
+def test_import_without_separate_session_defaults_false(import_service, export_data):
     old_file = copy.deepcopy(export_data)
     for node in _subgraph_node_dicts(old_file):
-        del node["wait_for_result"]
+        del node["separate_session"]
 
     imported = _import_and_get_subgraph_node(import_service, old_file)
 
-    assert imported.wait_for_result is True
+    assert imported.separate_session is False

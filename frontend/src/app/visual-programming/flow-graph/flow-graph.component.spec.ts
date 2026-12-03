@@ -839,13 +839,13 @@ describe('FlowGraphComponent', () => {
                 expect(fromKey.data).toEqual(fromMenu.data);
             });
 
-            it('adds a subflow node that waits for the result', () => {
+            it('adds a subflow node that runs inside the parent session', () => {
                 setUpWithShortcuts();
                 hoverCanvasAt(400, 300);
 
                 pressAltDigit(1);
 
-                expect(addedNodes().map((node) => (node as SubGraphNodeModel).wait_for_result)).toEqual([true]);
+                expect(addedNodes().map((node) => (node as SubGraphNodeModel).separate_session)).toEqual([false]);
             });
 
             it.each([

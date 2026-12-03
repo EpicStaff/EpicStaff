@@ -12,8 +12,8 @@ class Migration(migrations.Migration):
     operations = [
         migrations.AddField(
             model_name='subgraphnode',
-            name='wait_for_result',
-            field=models.BooleanField(default=True, help_text='When false, the child flow starts as its own session and this flow carries on without its result.'),
+            name='separate_session',
+            field=models.BooleanField(default=False, help_text='When true, the child flow starts as its own session and this flow carries on without its result.'),
         ),
         migrations.AlterField(
             model_name='sessiontrigger',

@@ -2,7 +2,7 @@ from rest_framework import serializers
 
 
 class SubflowDispatchRequestSerializer(serializers.Serializer):
-    node_id = serializers.IntegerField(help_text="The Subflow node with wait_for_result off.")
+    node_id = serializers.IntegerField(help_text="The Subflow node with separate_session on.")
     input = serializers.DictField(
         help_text="Values the node's input_map read; merged into the child's Start variables."
     )

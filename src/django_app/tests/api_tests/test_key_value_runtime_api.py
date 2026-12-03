@@ -172,7 +172,7 @@ def test_table_of_a_flow_the_session_only_dispatches_is_404(
     SubGraphNode.objects.create(graph=parent, node_name="inline", subgraph=inline)
     dispatcher = parent if dispatched_depth == 1 else inline
     SubGraphNode.objects.create(
-        graph=dispatcher, node_name="dispatch", subgraph=dispatched, wait_for_result=False
+        graph=dispatcher, node_name="dispatch", subgraph=dispatched, separate_session=True
     )
     KeyValueNode.objects.create(graph=dispatched, node_name="p", key_value_table=table)
     session = Session.objects.create(graph=parent, status=Session.SessionStatus.RUN)

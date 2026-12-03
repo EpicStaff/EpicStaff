@@ -235,7 +235,7 @@ export const SEMANTIC_PROJECTIONS = {
             node_name: nodeName(node),
             subgraph: node.data.id,
             ...inputOutput(node),
-            wait_for_result: node.wait_for_result ?? true,
+            separate_session: node.separate_session ?? false,
         }),
         ignored: {},
     },

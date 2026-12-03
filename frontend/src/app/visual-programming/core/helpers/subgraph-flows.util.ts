@@ -18,5 +18,5 @@ export function subgraphNodeRequest(flow: GetGraphLightRequest): CreateNodeReque
         description: flow.description,
         tags: flow.tags || [],
     };
-    return { type: NodeType.SUBGRAPH, overrides: { data: lightData as never, wait_for_result: true } };
+    return { type: NodeType.SUBGRAPH, overrides: { data: lightData as never, separate_session: false } };
 }

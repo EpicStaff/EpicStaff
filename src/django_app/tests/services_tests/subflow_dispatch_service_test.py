@@ -1,4 +1,4 @@
-"""A Subflow node with "wait for result" off starts its flow as a new, independent root session."""
+"""A Subflow node with "separate session" on starts its flow as a new, independent root session."""
 
 import uuid
 from datetime import datetime
@@ -56,12 +56,12 @@ def _runnable_flow(org, name: str) -> Graph:
     return flow
 
 
-def _subflow_node(graph: Graph, subgraph: Graph | None, *, wait_for_result: bool) -> SubGraphNode:
+def _subflow_node(graph: Graph, subgraph: Graph | None, *, separate_session: bool) -> SubGraphNode:
     return SubGraphNode.objects.create(
         graph=graph,
         subgraph=subgraph,
         node_name=f"use {subgraph.name if subgraph else 'nothing'}",
-        wait_for_result=wait_for_result,
+        separate_session=separate_session,
     )
 
 
@@ -115,7 +115,7 @@ def child_flow(acme):
 
 @pytest.fixture
 def dispatch_node(parent_flow, child_flow):
-    return _subflow_node(parent_flow, child_flow, wait_for_result=False)
+    return _subflow_node(parent_flow, child_flow, separate_session=True)
 
 
 @pytest.fixture
@@ -174,8 +174,8 @@ def test_parent_without_principal_row_gives_unknown_child_principal(
 @pytest.mark.django_db
 def test_dispatch_node_inside_inline_subflow_is_accepted(acme, parent, child_flow, received_by_crew):
     inline_flow = _runnable_flow(acme, "Inline")
-    _subflow_node(parent.graph, inline_flow, wait_for_result=True)
-    node_in_inline_flow = _subflow_node(inline_flow, child_flow, wait_for_result=False)
+    _subflow_node(parent.graph, inline_flow, separate_session=False)
+    node_in_inline_flow = _subflow_node(inline_flow, child_flow, separate_session=True)
 
     result = SubflowDispatchService().dispatch(parent.id, node_in_inline_flow.id, {})
 
@@ -186,9 +186,9 @@ def test_dispatch_node_inside_inline_subflow_is_accepted(acme, parent, child_flo
 @pytest.mark.django_db
 def test_inline_subflows_that_form_a_cycle_do_not_loop(acme, parent, child_flow, received_by_crew):
     inline_flow = _runnable_flow(acme, "Inline")
-    _subflow_node(parent.graph, inline_flow, wait_for_result=True)
-    _subflow_node(inline_flow, parent.graph, wait_for_result=True)
-    node_in_inline_flow = _subflow_node(inline_flow, child_flow, wait_for_result=False)
+    _subflow_node(parent.graph, inline_flow, separate_session=False)
+    _subflow_node(inline_flow, parent.graph, separate_session=False)
+    node_in_inline_flow = _subflow_node(inline_flow, child_flow, separate_session=True)
 
     result = SubflowDispatchService().dispatch(parent.id, node_in_inline_flow.id, {})
 
@@ -197,22 +197,22 @@ def test_inline_subflows_that_form_a_cycle_do_not_loop(acme, parent, child_flow,
 
 def _node_in_a_flow_reached_only_by_dispatch(parent, child_flow, acme, beta) -> int:
     dispatched_flow = _runnable_flow(acme, "Dispatched")
-    _subflow_node(parent.graph, dispatched_flow, wait_for_result=False)
-    return _subflow_node(dispatched_flow, child_flow, wait_for_result=False).id
+    _subflow_node(parent.graph, dispatched_flow, separate_session=True)
+    return _subflow_node(dispatched_flow, child_flow, separate_session=True).id
 
 
-def _node_that_waits_for_result(parent, child_flow, acme, beta) -> int:
-    return _subflow_node(parent.graph, child_flow, wait_for_result=True).id
+def _node_in_the_same_session(parent, child_flow, acme, beta) -> int:
+    return _subflow_node(parent.graph, child_flow, separate_session=False).id
 
 
 def _deleted_node(parent, child_flow, acme, beta) -> int:
-    node = _subflow_node(parent.graph, child_flow, wait_for_result=False)
+    node = _subflow_node(parent.graph, child_flow, separate_session=True)
     DeleteService.delete(node)
     return node.id
 
 
 def _node_of_an_unrelated_flow(parent, child_flow, acme, beta) -> int:
-    return _subflow_node(_runnable_flow(acme, "Unrelated"), child_flow, wait_for_result=False).id
+    return _subflow_node(_runnable_flow(acme, "Unrelated"), child_flow, separate_session=True).id
 
 
 def _unknown_node(parent, child_flow, acme, beta) -> int:
@@ -220,23 +220,23 @@ def _unknown_node(parent, child_flow, acme, beta) -> int:
 
 
 def _node_to_another_organization_s_flow(parent, child_flow, acme, beta) -> int:
-    return _subflow_node(parent.graph, _runnable_flow(beta, "Foreign"), wait_for_result=False).id
+    return _subflow_node(parent.graph, _runnable_flow(beta, "Foreign"), separate_session=True).id
 
 
 def _node_to_a_flow_binned_through_the_recycle_bin(parent, child_flow, acme, beta) -> int:
-    node = _subflow_node(parent.graph, child_flow, wait_for_result=False)
+    node = _subflow_node(parent.graph, child_flow, separate_session=True)
     DeleteService.delete(child_flow)
     return node.id
 
 
 def _node_to_a_binned_flow_keeping_the_link(parent, child_flow, acme, beta) -> int:
-    node = _subflow_node(parent.graph, child_flow, wait_for_result=False)
+    node = _subflow_node(parent.graph, child_flow, separate_session=True)
     Graph.all_objects.filter(pk=child_flow.pk).update(active=False, soft_deleted_at=timezone.now())
     return node.id
 
 
 def _node_without_subflow(parent, child_flow, acme, beta) -> int:
-    return _subflow_node(parent.graph, None, wait_for_result=False).id
+    return _subflow_node(parent.graph, None, separate_session=True).id
 
 
 @pytest.mark.django_db
@@ -244,7 +244,7 @@ def _node_without_subflow(parent, child_flow, acme, beta) -> int:
     ("make_node", "error"),
     [
         (_node_in_a_flow_reached_only_by_dispatch, NODE_NOT_FOUND),
-        (_node_that_waits_for_result, NODE_NOT_FOUND),
+        (_node_in_the_same_session, NODE_NOT_FOUND),
         (_deleted_node, NODE_NOT_FOUND),
         (_node_of_an_unrelated_flow, NODE_NOT_FOUND),
         (_unknown_node, NODE_NOT_FOUND),
@@ -323,7 +323,7 @@ def dispatch_chain(acme, admin_acme, received_by_crew):
     """
     flows = [_runnable_flow(acme, f"F{number}") for number in range(1, 5)]
     nodes = [
-        _subflow_node(flow, next_flow, wait_for_result=False)
+        _subflow_node(flow, next_flow, separate_session=True)
         for flow, next_flow in zip(flows, flows[1:])
     ]
     root = _session(
@@ -450,7 +450,7 @@ def _flow_with_unconnected_start(acme) -> Graph:
 
 def _flow_that_runs_itself_inline(acme) -> Graph:
     flow = _runnable_flow(acme, "Cyclic")
-    _subflow_node(flow, flow, wait_for_result=True)
+    _subflow_node(flow, flow, separate_session=False)
     return flow
 
 
@@ -466,7 +466,7 @@ def test_invalid_child_flow_reports_its_failed_session(
     acme, parent, received_by_crew, make_child_flow, error
 ):
     child_flow = make_child_flow(acme)
-    node = _subflow_node(parent.graph, child_flow, wait_for_result=False)
+    node = _subflow_node(parent.graph, child_flow, separate_session=True)
 
     result = SubflowDispatchService().dispatch(parent.id, node.id, {})
 

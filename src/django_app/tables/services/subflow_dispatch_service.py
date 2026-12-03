@@ -74,7 +74,7 @@ class _DispatchRefusedError(Exception):
 
 
 class SubflowDispatchService:
-    """Start the flow of a Subflow node with "wait for result" off as a new root session.
+    """Start the flow of a Subflow node with "separate session" on as a new root session.
 
     Crew calls it from a running session through the system-key internal endpoint, so
     the organization comes from the parent session, never from the caller: the child
@@ -127,7 +127,7 @@ class SubflowDispatchService:
     def _get_subflow_id(self, parent: Session, node_id: int) -> int:
         node = (
             SubGraphNode.objects.select_related("subgraph")
-            .filter(pk=node_id, wait_for_result=False)
+            .filter(pk=node_id, separate_session=True)
             .first()
         )
         if node is None or node.graph_id not in self._inline_flow_ids(parent.graph_id):
@@ -140,14 +140,14 @@ class SubflowDispatchService:
 
     def _inline_flow_ids(self, root_flow_id: int) -> set[int]:
         """The flows a session of `root_flow_id` runs inside itself: the flow and every
-        flow reached through Subflow nodes that wait for their result."""
+        flow reached through Subflow nodes that run in the same session."""
         reached = {root_flow_id}
         frontier = {root_flow_id}
         while frontier:
             frontier = (
                 set(
                     SubGraphNode.objects.filter(
-                        graph_id__in=frontier, wait_for_result=True, subgraph__isnull=False
+                        graph_id__in=frontier, separate_session=False, subgraph__isnull=False
                     ).values_list("subgraph_id", flat=True)
                 )
                 - reached

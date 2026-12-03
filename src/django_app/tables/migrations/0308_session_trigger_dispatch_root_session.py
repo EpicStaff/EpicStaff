@@ -7,7 +7,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('tables', '0307_subgraph_node_wait_for_result_dispatch_trigger'),
+        ('tables', '0307_subgraph_node_separate_session_dispatch_trigger'),
     ]
 
     operations = [

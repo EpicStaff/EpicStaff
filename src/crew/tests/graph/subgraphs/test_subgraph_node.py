@@ -67,7 +67,7 @@ def _subgraph_node(
     output_variable_path: str | None,
     input_map=None,
     audit_retention_days=0,
-    wait_for_result: bool = True,
+    separate_session: bool = False,
     session_id: int = 1,
     other_subgraphs: tuple[SubGraphData, ...] = (),
     **services,
@@ -90,7 +90,7 @@ def _subgraph_node(
             id=1,
             node_name="sub_node",
             subgraph_id=7,
-            wait_for_result=wait_for_result,
+            separate_session=separate_session,
             input_map=input_map or {},
             output_variable_path=output_variable_path,
         ),
@@ -347,13 +347,13 @@ def _dispatch_node(client, output_variable_path="crm", input_map=None, **kwargs)
         child,
         output_variable_path,
         input_map=input_map,
-        wait_for_result=False,
+        separate_session=True,
         subflow_dispatch_client=client,
         **kwargs,
     )
 
 
-async def test_wait_for_result_true_never_calls_the_dispatch_client():
+async def test_same_session_subflow_never_calls_the_dispatch_client():
     client = FakeDispatchClient()
     node = _subgraph_node(
         _python_child("def main(): return {'done': True}"),
@@ -451,7 +451,7 @@ async def test_dispatch_inside_inline_subflow_sends_root_session_id():
                 id=5,
                 node_name="dispatch_node",
                 subgraph_id=8,
-                wait_for_result=False,
+                separate_session=True,
                 input_map={},
                 output_variable_path="crm",
             )

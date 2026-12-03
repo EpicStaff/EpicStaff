@@ -49,7 +49,7 @@ def parent(acme):
 
 def _dispatch_node(parent: Session, child: Graph) -> SubGraphNode:
     return SubGraphNode.objects.create(
-        graph=parent.graph, subgraph=child, node_name="notify", wait_for_result=False
+        graph=parent.graph, subgraph=child, node_name="notify", separate_session=True
     )
 
 

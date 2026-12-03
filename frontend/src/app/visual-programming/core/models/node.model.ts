@@ -162,8 +162,8 @@ export interface EndNodeModel extends BaseNodeModel {
 export interface SubGraphNodeModel extends BaseNodeModel {
     type: NodeType.SUBGRAPH;
     data: GetGraphLightRequest;
-    /** False: the parent flow starts the subflow and carries on without waiting for it. */
-    wait_for_result: boolean;
+    /** True: the subflow starts as its own session and the parent flow carries on without waiting for it. */
+    separate_session: boolean;
 }
 
 export interface KnowledgeRetrieverNodeModel extends BaseNodeModel {

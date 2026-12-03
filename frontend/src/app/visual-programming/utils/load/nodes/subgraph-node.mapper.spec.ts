@@ -20,10 +20,10 @@ const DTO: SubGraphNode = {
 
 describe('mapSubGraphNodeToModel', () => {
     it.each([
-        { dto: undefined, expected: true }, // an old export or version without the field
+        { dto: undefined, expected: false }, // an old export or version without the field
         { dto: true, expected: true },
         { dto: false, expected: false },
-    ])('maps wait_for_result $dto from the DTO to $expected', ({ dto, expected }) => {
-        expect(mapSubGraphNodeToModel({ ...DTO, wait_for_result: dto }).wait_for_result).toBe(expected);
+    ])('maps separate_session $dto from the DTO to $expected', ({ dto, expected }) => {
+        expect(mapSubGraphNodeToModel({ ...DTO, separate_session: dto }).separate_session).toBe(expected);
     });
 });

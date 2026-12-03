@@ -249,7 +249,7 @@ class KeyValueTableService:
 
         v1 source: a KeyValueNode referencing the table in the session's graph or in any
         subgraph it runs inline (crew runs those under the parent session id). A subflow
-        dispatched without waiting runs as a session of its own, so its tables are not
+        started as a separate session is a session of its own, so its tables are not
         reached through this one.
         """
         return KeyValueNode.objects.filter(
@@ -320,7 +320,7 @@ class KeyValueTableService:
         while frontier:
             children = set(
                 SubGraphNode.objects.filter(
-                    graph_id__in=frontier, wait_for_result=True, subgraph_id__isnull=False
+                    graph_id__in=frontier, separate_session=False, subgraph_id__isnull=False
                 ).values_list("subgraph_id", flat=True)
             )
             frontier = children - graph_ids

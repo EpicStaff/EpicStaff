@@ -247,7 +247,7 @@ describe('extractToSubflow', () => {
         const result = extractToSubflow(parentFlow, new Set(['a']), 'sg-1', 10, 1);
 
         const subGraphNode = result.parentModel.nodes.find((n) => n.type === NodeType.SUBGRAPH) as SubGraphNodeModel;
-        expect(subGraphNode.wait_for_result).toBe(true);
+        expect(subGraphNode.separate_session).toBe(false);
     });
 
     it('excludes internally-produced variables not in start node initial state', () => {
