@@ -345,12 +345,6 @@ def test_realtime_session_items_denied_without_voice_read(
     )
 
 
-# NOTE: ngrok config is reachable only through the nested WebhookTrigger
-# payload, so its org-isolation coverage lives in webhook_trigger_api_test.py
-# (`TestWebhookTriggerOrgIsolation.test_non_superadmin_can_set_ngrok_config_on_own_org_trigger`
-# and `test_auth_token_absent_from_get_response`).
-
-
 # ---- run-python-code: org-visibility scope + TOOLS.UPDATE gate ----
 
 

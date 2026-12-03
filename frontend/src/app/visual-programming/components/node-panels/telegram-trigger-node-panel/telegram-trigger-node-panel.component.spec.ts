@@ -151,7 +151,7 @@ describe('TelegramTriggerNodePanelComponent', () => {
 
     it('treats a loaded nested webhook trigger object and its id as the same trigger', () => {
         const { panel, hasUnsavedConnectionChanges } = openSaved(
-            registrationNode({ webhook_trigger: { id: 3, path: 'bot', provider_type: 'ngrok' } as never })
+            registrationNode({ webhook_trigger: { id: 3, path: 'bot' } as never })
         );
 
         panel.form.get('webhook_trigger')!.setValue(3);
@@ -383,14 +383,12 @@ describe('TelegramTriggerNodePanelComponent template', () => {
 
     // The URL, its states and the switch are the trigger card's (webhook-trigger-card.component.spec.ts).
     describe('old URL of the picked trigger', () => {
-        const DIRECT_URL = 'https://epicstaff.example.com/webhooks/bot';
+        const OLD_URL = 'https://epicstaff.example.com/webhooks/bot';
 
         function trigger(overrides: Partial<WebhookTriggerModel>): WebhookTriggerModel {
             return {
                 id: 3,
                 path: 'bot',
-                provider_type: 'ngrok',
-                ngrok_config: null,
                 live_url: null,
                 is_enabled: true,
                 ...overrides,
@@ -412,48 +410,41 @@ describe('TelegramTriggerNodePanelComponent template', () => {
             return ((fixture.nativeElement as HTMLElement).textContent ?? '').replace(/\s+/g, ' ');
         }
 
-        it.each<[string, Partial<WebhookTriggerModel>]>([
-            ['an ngrok', {}],
-            ['a direct', { provider_type: 'direct' }],
-        ])(
-            'shows the old URL that %s trigger still answers on, with no Stop button: it is managed in Settings',
-            (_, overrides) => {
-                const fixture = render(signal(true));
+        it('shows the old URL the trigger still answers on, with no Stop button: it is managed in Settings', () => {
+            const fixture = render(signal(true));
 
-                resolveTrigger(
-                    fixture,
-                    trigger({
-                        live_url: 'https://epicstaff.example.com/webhooks/0123456789abcdef0123456789abcdef/bot',
-                        legacy_url: DIRECT_URL,
-                        legacy_path_route: true,
-                        ...overrides,
-                    })
-                );
+            resolveTrigger(
+                fixture,
+                trigger({
+                    live_url: 'https://epicstaff.example.com/webhooks/0123456789abcdef0123456789abcdef/bot',
+                    legacy_url: OLD_URL,
+                    legacy_path_route: true,
+                })
+            );
 
-                expect(panelText(fixture)).toContain('Old URL still active');
-                expect(panelText(fixture)).toContain(DIRECT_URL);
-                expect(panelText(fixture)).not.toContain('Stop old URL');
-                fixture.destroy();
-            }
-        );
+            expect(panelText(fixture)).toContain('Old URL still active');
+            expect(panelText(fixture)).toContain(OLD_URL);
+            expect(panelText(fixture)).not.toContain('Stop old URL');
+            fixture.destroy();
+        });
 
         it('lets the keyboard reach the old URL, which scrolls sideways when long', () => {
             const fixture = render(signal(true));
             document.body.appendChild(fixture.nativeElement);
 
-            resolveTrigger(fixture, trigger({ legacy_url: DIRECT_URL, legacy_path_route: true }));
+            resolveTrigger(fixture, trigger({ legacy_url: OLD_URL, legacy_path_route: true }));
 
             const line = (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>(
                 '[role="group"][aria-label="Old webhook URL"]'
             )!;
             line.focus();
-            expect(line.textContent?.trim()).toBe(DIRECT_URL);
+            expect(line.textContent?.trim()).toBe(OLD_URL);
             expect(document.activeElement).toBe(line);
             (fixture.nativeElement as HTMLElement).remove();
             fixture.destroy();
         });
 
-        it('says the old URL is still active while the tunnel is down and its address is unknown', () => {
+        it('says the old URL is still active while no public base URL is known to give its address', () => {
             const fixture = render(signal(true));
 
             resolveTrigger(fixture, trigger({ live_url: null, legacy_url: null, legacy_path_route: true }));
@@ -466,7 +457,11 @@ describe('TelegramTriggerNodePanelComponent template', () => {
         it.each<[string, WebhookTriggerModel | null]>([
             [
                 'a trigger without an old URL',
-                trigger({ provider_type: 'direct', live_url: DIRECT_URL, legacy_url: null, legacy_path_route: false }),
+                trigger({
+                    live_url: 'https://epicstaff.example.com/webhooks/0123456789abcdef0123456789abcdef/bot',
+                    legacy_url: null,
+                    legacy_path_route: false,
+                }),
             ],
             ['no trigger', null],
         ])('shows no old URL line for %s', (_, resolved) => {
@@ -1047,8 +1042,6 @@ describe('TelegramTriggerNodePanelComponent Online switch of the picked trigger 
     const ONLINE: WebhookTriggerModel = {
         id: 3,
         path: 'tgew',
-        provider_type: 'direct',
-        ngrok_config: null,
         live_url: LIVE_URL,
         auth: { kind: 'telegram', secret_tail: 'a1b2', secret_id: 4 },
         is_enabled: true,

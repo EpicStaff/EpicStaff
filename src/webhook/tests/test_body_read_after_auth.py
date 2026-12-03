@@ -13,8 +13,9 @@ auth check runs first, so the same requests get 401/404 and the body is never lo
 """
 
 import pytest
-from src.shared.models import DirectConfigData, WebhookTriggerAuthData
+from src.shared.models import WebhookTriggerAuthData, WebhookTriggerConfigData
 from transport_secrets import seal
+from trigger_sets import serve
 
 NOT_JSON = b"this is not json at all {["
 TRIGGER_ID = "3f6c1a9e0b2d4c8e9a7f5b1d2e3c4a6b"
@@ -27,10 +28,9 @@ def _auth(secret: str) -> WebhookTriggerAuthData:
     )
 
 
-async def _register(registry, path: str, auth=None, org_id: int = 1) -> DirectConfigData:
-    config = DirectConfigData(name=path, org_id=org_id, public_id=TRIGGER_ID, auth=auth)
-    await registry.register(config)
-    return config
+def _serve_only(registry, path: str, auth=None) -> None:
+    config = WebhookTriggerConfigData(path=path, org_id=1, public_id=TRIGGER_ID, auth=auth)
+    serve(registry, config)
 
 
 @pytest.mark.parametrize(
@@ -43,9 +43,9 @@ async def _register(registry, path: str, auth=None, org_id: int = 1) -> DirectCo
     ids=["missing-header", "wrong-secret", "empty-header"],
 )
 async def test_unauthenticated_request_is_rejected_before_body_is_parsed(
-    client, tunnel_registry, received_events, headers
+    client, trigger_registry, received_events, headers
 ):
-    await _register(tunnel_registry, "authed-hook", auth=_auth("correct-secret"))
+    _serve_only(trigger_registry, "authed-hook", auth=_auth("correct-secret"))
 
     response = await client.post(
         f"/webhooks/{TRIGGER_ID}/authed-hook",
@@ -70,10 +70,10 @@ async def test_unregistered_path_is_rejected_before_body_is_parsed(client, recei
 
 
 async def test_path_without_auth_is_rejected_before_body_is_parsed(
-    client, tunnel_registry, received_events
+    client, trigger_registry, received_events
 ):
     # A path registered with no auth must fail closed, and still before the body is read.
-    await _register(tunnel_registry, "no-auth-hook", auth=None)
+    _serve_only(trigger_registry, "no-auth-hook", auth=None)
 
     response = await client.post(
         f"/webhooks/{TRIGGER_ID}/no-auth-hook",
@@ -91,11 +91,11 @@ async def test_path_without_auth_is_rejected_before_body_is_parsed(
     ids=["malformed-json", "invalid-utf8"],
 )
 async def test_authenticated_request_with_undecodable_body_returns_400(
-    client, tunnel_registry, received_events, content
+    client, trigger_registry, received_events, content
 ):
     # A body that is not valid JSON (malformed) or not valid UTF-8 both reach request.json()
     # only because the request is authenticated, and both must become a 400, not a 500.
-    await _register(tunnel_registry, "authed-hook", auth=_auth("correct-secret"))
+    _serve_only(trigger_registry, "authed-hook", auth=_auth("correct-secret"))
 
     response = await client.post(
         f"/webhooks/{TRIGGER_ID}/authed-hook",
@@ -109,9 +109,9 @@ async def test_authenticated_request_with_undecodable_body_returns_400(
 
 @pytest.mark.parametrize("body", [[1, 2, 3], "a string", 42], ids=["array", "string", "number"])
 async def test_authenticated_request_with_non_object_json_returns_400(
-    client, tunnel_registry, received_events, body
+    client, trigger_registry, received_events, body
 ):
-    await _register(tunnel_registry, "authed-hook", auth=_auth("correct-secret"))
+    _serve_only(trigger_registry, "authed-hook", auth=_auth("correct-secret"))
 
     response = await client.post(
         f"/webhooks/{TRIGGER_ID}/authed-hook",

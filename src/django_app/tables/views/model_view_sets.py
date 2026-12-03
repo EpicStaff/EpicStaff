@@ -166,7 +166,6 @@ from tables.models.realtime_models import (
 )
 from tables.models.tool_filter_preset_models import ToolFilterPreset
 from tables.models.webhook_models import (
-    ProviderType,
     RealtimeChannel,
     TwilioChannel,
     WebhookTrigger,
@@ -1797,8 +1796,7 @@ class RealtimeChannelViewSet(OrgScopedViewSetMixin, RecycleBinActionsMixin, view
     recycle_bin_resource_key = RecycleBinSource.REALTIME_CHANNEL
 
     queryset = RealtimeChannel.objects.select_related(
-        "twilio__webhook_trigger__ngrok",
-        "twilio__webhook_trigger__direct",
+        "twilio__webhook_trigger",
     ).prefetch_related(
         *authorship_prefetches(),
         # The nested webhook trigger renders its author and last edit.
@@ -1849,10 +1847,7 @@ class RealtimeChannelViewSet(OrgScopedViewSetMixin, RecycleBinActionsMixin, view
             return Response(status=status.HTTP_404_NOT_FOUND)
 
         channel = (
-            RealtimeChannel.enabled_objects.select_related(
-                "twilio__webhook_trigger__ngrok",
-                "twilio__webhook_trigger__direct",
-            )
+            RealtimeChannel.enabled_objects.select_related("twilio__webhook_trigger")
             .filter(token=token)
             .first()
         )
@@ -1868,9 +1863,7 @@ class TwilioChannelViewSet(
     permission_classes = [IsAuthenticated, HasOrgPermission]
     org_filter_path = "channel__org_id"
     secret_use_check = check_twilio_channel_write
-    queryset = TwilioChannel.objects.select_related(
-        "webhook_trigger__ngrok", "webhook_trigger__direct"
-    )
+    queryset = TwilioChannel.objects.select_related("webhook_trigger")
     rbac_resource_type = ResourceType.VOICE
     rbac_action_map = {**DEFAULT_ACTION_MAP, "phone_numbers": Permission.READ}
     serializer_class = TwilioChannelSerializer
@@ -2472,9 +2465,7 @@ class WebhookTriggerNodeViewSet(
     rbac_resource_type = ResourceType.FLOWS
     rbac_action_map = FLOW_CONTENT_ACTION_MAP
     org_filter_path = "graph__org_id"
-    queryset = WebhookTriggerNode.objects.select_related(
-        "webhook_trigger__ngrok", "webhook_trigger__direct"
-    ).prefetch_related(
+    queryset = WebhookTriggerNode.objects.select_related("webhook_trigger").prefetch_related(
         *authorship_prefetches(),
         # The read serializer nests the trigger with its author and last edit.
         *authorship_prefetches("webhook_trigger"),
@@ -2514,7 +2505,7 @@ class WebhookTriggerViewSet(
     # Ordered: without it Postgres lists an edited row last, so a trigger would change
     # places in the list each time it is switched or saved.
     queryset = (
-        WebhookTrigger.objects.select_related("ngrok", "direct", "auth", "auth__secret")
+        WebhookTrigger.objects.select_related("auth", "auth__secret")
         .prefetch_related(*authorship_prefetches())
         .order_by("id")
     )
@@ -2525,22 +2516,15 @@ class WebhookTriggerViewSet(
     # The flows action names at most this many flows; `flow_count` is always the total.
     flows_using_trigger_limit = 50
 
-    def _wait_for_tunnel_url(self, trigger):
-        # Only an ngrok tunnel has a URL to wait for: a direct trigger's address is a setting,
-        # and an offline trigger's tunnel is closed.
-        if trigger.provider_type == ProviderType.NGROK and trigger.is_enabled:
-            WebhookTriggerService().wait_for_tunnel_url(trigger)
-
     # Both overrides save without calling super(): the serializer stamps the org and
     # author itself, so the secret Use check is run here rather than by the mixin's
     # perform_create / perform_update.
     def perform_create(self, serializer):
         self.run_secret_use_check(None, serializer.validated_data)
-        trigger = serializer.save()
-        self._wait_for_tunnel_url(trigger)
+        serializer.save()
 
     def update(self, request, *args, **kwargs):
-        # Also serves partial_update. Re-keying, re-pathing or re-tunnelling a trigger
+        # Also serves partial_update. Re-keying or re-pathing a trigger
         # that nodes are attached to can bring them live (and Telegram `auth_kind`
         # re-registers every attached node), so it needs flows:USE like editing the
         # nodes. Checked after get_object (another org's trigger stays a 404) and
@@ -2558,8 +2542,7 @@ class WebhookTriggerViewSet(
 
     def perform_update(self, serializer):
         self.run_secret_use_check(serializer.instance, serializer.validated_data)
-        trigger = serializer.save()
-        self._wait_for_tunnel_url(trigger)
+        serializer.save()
 
     @extend_schema(**WEBHOOK_TRIGGER_STOP_LEGACY_URL_POST)
     @action(detail=True, methods=["post"], url_path="stop-legacy-url")
@@ -2626,9 +2609,7 @@ class TelegramTriggerNodeViewSet(
         "register_webhook": Permission.UPDATE,
     }
     org_filter_path = "graph__org_id"
-    queryset = TelegramTriggerNode.objects.select_related(
-        "webhook_trigger__ngrok", "webhook_trigger__direct"
-    ).prefetch_related(
+    queryset = TelegramTriggerNode.objects.select_related("webhook_trigger").prefetch_related(
         "fields",
         *authorship_prefetches(),
         # The read serializer nests the trigger with its author and last edit.

@@ -312,19 +312,6 @@ class TelegramRegistrationPreconditionError(RegisterTelegramTriggerError):
     """
 
 
-class TelegramTunnelUnavailableError(CustomAPIExeption):
-    """Raised when an explicit registration cannot get the trigger's tunnel URL.
-
-    The detail is fixed on purpose: the underlying error text is not safe to show.
-    """
-
-    status_code = 503
-    default_detail = (
-        "The webhook tunnel is not available yet. Check the trigger's tunnel and try again."
-    )
-    default_code = "telegram_tunnel_unavailable"
-
-
 class TelegramBotKeyNotConfiguredError(CustomAPIExeption):
     status_code = 400
     default_detail = "This Telegram trigger node has no bot key configured."

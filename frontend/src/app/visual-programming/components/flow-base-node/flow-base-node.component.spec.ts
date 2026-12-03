@@ -724,8 +724,6 @@ describe('FlowBaseNodeComponent "on" dot of a trigger node', () => {
     const trigger = (id: number, isEnabled: boolean): WebhookTriggerModel => ({
         id,
         path: `hook-${id}`,
-        provider_type: 'direct',
-        ngrok_config: null,
         is_enabled: isEnabled,
     });
 

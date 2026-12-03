@@ -1,8 +1,7 @@
 """PUT /api/secrets/{id}/value/: a secret's value changes in place, so everything bound to it
 keeps working and uses the new value from its next run.
 
-Presentation tests through the real endpoint; only Redis, the tunnel URL lookup and
-Telegram's HTTP API are replaced.
+Presentation tests through the real endpoint; only Redis and Telegram's HTTP API are replaced.
 """
 
 import json
@@ -17,8 +16,6 @@ from src.shared.models import UserAction
 from tables.models import Graph, Secret
 from tables.models.graph_models import TelegramTriggerNode
 from tables.models.webhook_models import (
-    NgrokWebhookConfig,
-    ProviderType,
     RealtimeChannel,
     TwilioChannel,
     WebhookTrigger,
@@ -31,7 +28,6 @@ from tables.services.telegram_trigger_service import (
     TelegramTriggerService,
     build_telegram_callback_url,
 )
-from tables.services.webhook_trigger_service import WebhookTriggerService
 from user_audit import recorder
 
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
@@ -40,7 +36,7 @@ pytestmark = pytest.mark.django_db
 
 OLD_VALUE = "sk-old-value-0000-QzXw"
 NEW_VALUE = "sk-new-value-1111-QzXw"
-TUNNEL_URL = "https://abcd1234.ngrok-free.app"
+PUBLIC_BASE_URL = "https://hooks.example.com"
 
 
 def _value_url(secret) -> str:
@@ -149,7 +145,7 @@ def test_a_value_must_still_fit_the_webhook_triggers_it_authenticates(
     admin_client, acme, kind, new_value, expected_status
 ):
     secret = secret_service.create(text="y" * 40, org=acme, name="TRIGGER_AUTH")
-    trigger = WebhookTrigger.objects.create(path="value-change-trigger", provider_type=ProviderType.NGROK, org=acme)
+    trigger = WebhookTrigger.objects.create(path="value-change-trigger", org=acme)
     WebhookTriggerAuth.objects.create(trigger=trigger, kind=kind, secret=secret)
 
     response = admin_client.put(_value_url(secret), {"value": new_value}, format="json")
@@ -162,17 +158,17 @@ NEW_TELEGRAM_TOKEN = "NewTelegramSecretToken-" + "b" * 16
 
 
 @pytest.fixture
-def telegram_trigger(acme, mocker, redis_client):
-    """A Telegram trigger on a tunnel, recorded as already registered with its secrets."""
+def telegram_trigger(acme, redis_client, settings):
+    """A Telegram trigger on a public https address, recorded as already registered with its secrets."""
+    settings.WEBHOOK_PUBLIC_BASE_URL = PUBLIC_BASE_URL
     auth_secret = secret_service.create(text="OldTelegramSecretToken-" + "a" * 16, org=acme, name="TG_AUTH")
     bot_key = secret_service.create(text="111:old-bot-token", org=acme, name="TG_BOT")
-    trigger = WebhookTrigger.objects.create(path="tg-value-change", provider_type=ProviderType.NGROK, org=acme)
-    NgrokWebhookConfig.objects.create(trigger=trigger, name="tg-tunnel")
+    trigger = WebhookTrigger.objects.create(path="tg-value-change", org=acme)
     auth = WebhookTriggerAuth.objects.create(
         trigger=trigger,
         kind=WebhookTriggerAuthKind.TELEGRAM,
         secret=auth_secret,
-        registered_webhook_url=build_telegram_callback_url(TUNNEL_URL, trigger.path),
+        registered_webhook_url=build_telegram_callback_url(PUBLIC_BASE_URL, trigger),
         registered_bot_api_key_secret_id=bot_key.pk,
         registered_secret_id=auth_secret.pk,
     )
@@ -182,7 +178,6 @@ def telegram_trigger(acme, mocker, redis_client):
             node_name="tg", graph=Graph.objects.create(name="tg", org=acme),
             telegram_bot_api_key_secret=bot_key, webhook_trigger=trigger,
         )
-    mocker.patch.object(WebhookTriggerService, "get_tunnel_url_for_trigger", return_value=TUNNEL_URL)
     return SimpleNamespace(auth_secret=auth_secret, bot_key=bot_key, auth=auth)
 
 

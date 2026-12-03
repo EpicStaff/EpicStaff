@@ -218,18 +218,9 @@ class World:
         )
         return agent
 
-    def webhook_trigger(self, *, tunnel: str, auth_kind: str):
+    def webhook_trigger(self, *, auth_kind: str):
         trigger = self.make("tables.WebhookTrigger", path=self.name("path"), org=self.org)
         self.make("tables.WebhookTriggerAuth", trigger=trigger, kind=auth_kind, secret=self.secret())
-        if tunnel == "ngrok":
-            self.make(
-                "tables.NgrokWebhookConfig",
-                name=self.name("ngrok"),
-                trigger=trigger,
-                auth_token_secret=self.secret(),
-            )
-        else:
-            self.make("tables.DirectWebhookConfig", trigger=trigger)
         return trigger
 
     def flow(self, *, subflow=None, copies: int = 1):
@@ -262,13 +253,13 @@ class World:
             graph=graph,
             node_name=self.name("hook"),
             python_code=self.python_code(),
-            webhook_trigger=self.webhook_trigger(tunnel="ngrok", auth_kind="webhook"),
+            webhook_trigger=self.webhook_trigger(auth_kind="webhook"),
         )
         telegram_node = self.make(
             "tables.TelegramTriggerNode",
             graph=graph,
             node_name=self.name("bot"),
-            webhook_trigger=self.webhook_trigger(tunnel="direct", auth_kind="telegram"),
+            webhook_trigger=self.webhook_trigger(auth_kind="telegram"),
             telegram_bot_api_key_secret=self.secret(),
         )
         self.make(
@@ -342,7 +333,7 @@ class World:
         )
         self.make("tables.ScheduleTriggerNode", graph=graph, node_name=self.name("schedule"))
 
-    def voice_channel(self, *, auth_token: bool = True, tunnel: bool = True):
+    def voice_channel(self, *, auth_token: bool = True, webhook_trigger: bool = True):
         """A voice channel with Twilio settings.
 
         Saving a Twilio channel copies its auth token secret onto its webhook trigger's
@@ -363,7 +354,7 @@ class World:
             auth_token_secret=self.secret() if auth_token else None,
             webhook_trigger=(
                 self.make("tables.WebhookTrigger", path=self.name("voice"), org=self.org)
-                if tunnel
+                if webhook_trigger
                 else None
             ),
         )
@@ -397,7 +388,7 @@ def _expected_targets(world: World, row: FollowField | FollowChildren) -> set[Re
 def test_every_reference_row_brings_its_targets_into_the_walk(world):
     subflow = world.flow()
     flow = world.flow(subflow=subflow)
-    channels = [world.voice_channel(tunnel=False), world.voice_channel(auth_token=False)]
+    channels = [world.voice_channel(webhook_trigger=False), world.voice_channel(auth_token=False)]
     reached = _collect(RunKind.FLOW, flow).refs.union(
         *(_collect(RunKind.VOICE_CHANNEL, channel).refs for channel in channels)
     )

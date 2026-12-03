@@ -23,6 +23,7 @@
             [disallowedAuthKinds]="disallowedAuthKinds()"
             [disallowedTriggerMessage]="disallowedTriggerMessage()"
             [readonly]="readonly()"
+            [messagesOutside]="true"
             (triggerResolved)="onTriggerResolved($event)"
         >
             @if (trigger()) {
@@ -86,6 +87,9 @@
         </div>
     }
 </div>
+
+<!-- The select's warnings about the picked trigger, drawn here so they do not split the box. -->
+<ng-container *ngTemplateOutlet="selectMessages()" />
 
 <!-- Its own block after the card's: refreshed after the URL row, so the switch it reads has its trigger by then. -->
 @if (trigger()) {

@@ -45,15 +45,15 @@ _WEBHOOK_TRIGGER_AUTH_DESCRIPTION = (
     "manages its own auth automatically and rejects `auth_secret_id`. "
     "There is no disable toggle: auth is mandatory once a secret is set. "
     "If a `telegram` secret update saves successfully but the immediate "
-    "`setWebhook` resync fails for one or more attached nodes (e.g. tunnel "
-    "not up yet, Telegram API error), the response still returns 200/201 "
+    "`setWebhook` resync fails for one or more attached nodes (e.g. a "
+    "Telegram API error), the response still returns 200/201 "
     "with the new secret persisted, plus a `telegram_registration_warning` "
     "string field describing which node(s) failed and that a retry is "
     "needed -- the request is not failed outright since the user's secret "
     "was correctly saved. Changing `path` re-registers the attached Telegram trigger "
     "nodes the same way, with the same warning when that fails. Setting a `telegram` or "
-    "`twilio` auth on a trigger that is or becomes direct while `WEBHOOK_PUBLIC_BASE_URL` "
-    "is not a public https address is refused with a 400 before anything is saved."
+    "`twilio` auth while `WEBHOOK_PUBLIC_BASE_URL` is not a public https address is "
+    "refused with a 400 before anything is saved."
 )
 
 _ALLOWED_SENDERS_DESCRIPTION = (
@@ -85,24 +85,21 @@ _ONLINE_OFFLINE_DESCRIPTION = (
     " `is_enabled` is the Online / Offline switch: `true` when omitted on create, unchanged "
     "when omitted on update (PUT included). An offline trigger is not served by the webhook "
     "service: both its URLs answer 404, it starts no flow (not even for a request accepted "
-    "just before the switch) and its ngrok tunnel is closed. Its path, public id, tunnel "
-    "settings, auth and allowed senders are kept, so switching it back on serves the same "
-    "URL again -- except that an ngrok tunnel without a `domain` may come back on a new "
-    "address (free ngrok plan). While offline, `live_url` and `legacy_url` are null for an "
-    "ngrok trigger and unchanged for a direct trigger. Telegram bots are not unregistered: "
+    "just before the switch). Its path, public id, auth and allowed senders are kept, so "
+    "switching it back on serves the same URL again. While offline, `live_url` and "
+    "`legacy_url` are unchanged. Telegram bots are not unregistered: "
     "Telegram gets 404, and updates sent while offline may be delivered once the trigger is "
     "back online, or dropped; the node's webhook-info reports the blocker "
     "`webhook_trigger_offline`. Switching back on registers the attached Telegram nodes "
     "again (a node whose registration is still current is not sent again), so a secret, "
-    "path or tunnel address changed while offline reaches Telegram; a failure leaves the "
+    "path or public address changed while offline reaches Telegram; a failure leaves the "
     "trigger online and is returned as `telegram_registration_warning`. Calls to a Twilio "
-    "channel that uses an offline trigger are refused on both providers: the realtime "
+    "channel that uses an offline trigger are refused: the realtime "
     "service answers the call's voice webhook with 404 (Twilio plays its application-error "
     "message and hangs up) and refuses a media stream opened after the switch. It is told "
     "of the switch when it is saved; if that notice is lost, its cached channel config "
     "expires within 60 seconds. `configure-webhook` still sets a phone number's voice URL "
-    "while the trigger is offline, if the trigger has a public address (a direct trigger, "
-    "or an ngrok one with a `domain`); calls are refused until it is back online. The "
+    "while the trigger is offline; calls are refused until it is back online. The "
     "recycle bin keeps the value."
 )
 
@@ -115,7 +112,7 @@ WEBHOOK_TRIGGER_CREATE = {
 _ATTACHED_TRIGGER_USE_DESCRIPTION = (
     " Updating a trigger that a live webhook or Telegram trigger node is attached to "
     "(switching it Online or Offline included) "
-    "also requires USE on flows, since its auth, path, tunnel or switch decides whether those "
+    "also requires USE on flows, since its auth, path or switch decides whether those "
     "nodes receive deliveries; without it the response is 403 "
     "`trigger_nodes_require_use_permission` and nothing is written. A trigger with no "
     "attached nodes needs only the webhooks permission."
@@ -224,16 +221,15 @@ TELEGRAM_TRIGGER_NODE_WEBHOOK_INFO_GET = {
     "description": (
         "Calls Telegram's `getWebhookInfo` for the node's bot key (one attempt, short "
         "timeout) and compares the result with this node's own callback URL "
-        "(`<tunnel>/webhooks/<public_id>/<path>/`). A bot still registered at "
-        "the old `<tunnel>/webhooks/<path>/` reports `is_match: false`; registering it again "
+        "(`<WEBHOOK_PUBLIC_BASE_URL>/webhooks/<public_id>/<path>/`). A bot still registered at "
+        "the old `<WEBHOOK_PUBLIC_BASE_URL>/webhooks/<path>/` reports `is_match: false`; registering it again "
         "moves it to the new URL. Telegram keeps only the last `setWebhook` URL "
         "per bot key, so when several Telegram trigger nodes share a key only one of "
         "them receives messages -- `is_match: false` flags a node that is not it. "
         "`registered_url` is null when Telegram has no webhook set. `expected_url` is "
-        "null when the node has no webhook trigger, the trigger is in the recycle bin, has no tunnel "
-        "provider, is a direct trigger while `WEBHOOK_PUBLIC_BASE_URL` is not a public "
-        "https address, is an offline ngrok trigger, or its tunnel URL is not currently "
-        "available (an offline direct trigger keeps its address). `is_match` is false when Telegram has no webhook set, and null "
+        "null when the node has no webhook trigger, the trigger is in the recycle bin, or "
+        "`WEBHOOK_PUBLIC_BASE_URL` is not a public https address (an offline trigger keeps "
+        "its address). `is_match` is false when Telegram has no webhook set, and null "
         "only when `expected_url` is null (the match cannot be determined); the "
         "comparison ignores a trailing slash. `last_error_date` is ISO-8601 UTC. "
         "`registration_blocker` is `{code, message}` when this node's configuration makes "
@@ -242,7 +238,7 @@ TELEGRAM_TRIGGER_NODE_WEBHOOK_INFO_GET = {
         "Telegram is not asked, so its fields are null), `no_webhook_trigger`, "
         "`webhook_trigger_in_recycle_bin`, `webhook_trigger_offline` (the trigger is switched "
         "Offline, so the webhook service answers Telegram 404; reported after "
-        "`webhook_trigger_in_recycle_bin`), `no_tunnel_provider`, `public_url_not_https`, `auth_kind_conflict`, "
+        "`webhook_trigger_in_recycle_bin`), `public_url_not_https`, `auth_kind_conflict`, "
         "`no_telegram_secret`, `invalid_telegram_secret`, `unresolvable_telegram_secret` "
         "(`no_bot_key` is answered with the 400 below instead). The bot key is never "
         "returned."
@@ -359,24 +355,6 @@ TELEGRAM_TRIGGER_NODE_REGISTER_WEBHOOK_POST = {
         ),
         500: OpenApiResponse(
             description="The node's bot key secret could not be resolved (missing or not decryptable)."
-        ),
-        503: OpenApiResponse(
-            description="The trigger's tunnel URL is not available.",
-            examples=[
-                OpenApiExample(
-                    "Tunnel unavailable",
-                    value={
-                        "status_code": 503,
-                        "code": "telegram_tunnel_unavailable",
-                        "message": (
-                            "The webhook tunnel is not available yet. Check the trigger's "
-                            "tunnel and try again."
-                        ),
-                    },
-                    response_only=True,
-                    status_codes=["503"],
-                ),
-            ],
         ),
         422: _TELEGRAM_BOT_KEY_REJECTED_422,
         502: OpenApiResponse(

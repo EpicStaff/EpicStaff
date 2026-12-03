@@ -14,7 +14,6 @@ dependencies = [
     "foundation[cryptographer]",
     "loguru==0.7.3",
     "pydantic==2.13.4",
-    "pyngrok==7.4.1",
     "redis==5.3.1",
     "uvicorn[standard]==0.52.3",
 ]

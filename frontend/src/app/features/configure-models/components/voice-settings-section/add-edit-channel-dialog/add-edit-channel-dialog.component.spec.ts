@@ -39,9 +39,9 @@ const SECRET_USE_REFUSAL = new HttpErrorResponse({
 });
 
 const TWILIO_NEEDS_PUBLIC_HTTPS =
-    "Twilio needs a public https address. Set WEBHOOK_PUBLIC_BASE_URL to this server's https address, or use Ngrok.";
+    "Twilio needs a public https address. Set WEBHOOK_PUBLIC_BASE_URL to this server's https address.";
 
-/** The 400 the backend sends when the picked trigger is direct but this server has no public https address. */
+/** The 400 the backend sends when this server has no public https address for the picked trigger. */
 const UNREACHABLE_TRIGGER_REFUSAL = new HttpErrorResponse({
     status: 400,
     error: { status_code: 400, code: 'invalid', message: `webhook_trigger: ${TWILIO_NEEDS_PUBLIC_HTTPS}` },
@@ -404,19 +404,12 @@ describe('AddEditChannelDialogComponent saving a trigger Telegram has to be told
 describe('AddEditChannelDialogComponent offline trigger', () => {
     const CALLS_REFUSED_NOTE = 'This trigger is offline. Calls to the channel are refused until it is back online.';
     const LIVE_URL = 'https://epicstaff.example.com/webhooks/0123456789abcdef0123456789abcdef/voice';
-    const DIRECT_TRIGGER: WebhookTriggerModel = {
+    const VOICE_TRIGGER: WebhookTriggerModel = {
         id: 7,
         path: 'voice',
-        provider_type: 'direct',
-        ngrok_config: null,
         live_url: LIVE_URL,
         auth: { kind: 'twilio', secret_tail: 'a1b2', secret_id: null },
         is_enabled: true,
-    };
-    const NGROK_TRIGGER: WebhookTriggerModel = {
-        ...DIRECT_TRIGGER,
-        provider_type: 'ngrok',
-        ngrok_config: { name: 'Voice tunnel', auth_token_secret_id: 9, domain: null, region: 'eu' },
     };
 
     beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
@@ -436,8 +429,8 @@ describe('AddEditChannelDialogComponent offline trigger', () => {
         return element?.textContent?.replace(/\s+/g, ' ').trim();
     }
 
-    it('shows "Offline" beside the URL a direct trigger keeps, and that calls go on', () => {
-        const host = open({ ...DIRECT_TRIGGER, is_enabled: false });
+    it('shows "Offline" beside the URL the trigger keeps, and that calls are refused', () => {
+        const host = open({ ...VOICE_TRIGGER, is_enabled: false });
 
         expect(textOf(host.querySelector('.wt-hint--with-tag span'))).toBe(`URL: ${LIVE_URL}`);
         expect(host.textContent).not.toContain('Live URL');
@@ -445,28 +438,21 @@ describe('AddEditChannelDialogComponent offline trigger', () => {
         expect(textOf(host.querySelector('app-hint-message'))).toBe(CALLS_REFUSED_NOTE);
     });
 
-    it('shows "Offline" for an ngrok trigger, which has no URL while its tunnel is closed, and that calls stop', () => {
-        const host = open({ ...NGROK_TRIGGER, live_url: null, is_enabled: false });
+    it('shows no URL while no public base URL is known, and still that calls are refused', () => {
+        const host = open({ ...VOICE_TRIGGER, live_url: null, is_enabled: false });
 
-        expect(textOf(host.querySelector('app-webhook-trigger-offline-tag'))).toBe('Offline');
-        expect(host.textContent).not.toContain('Live URL');
+        expect(host.textContent).not.toContain('URL:');
         expect(textOf(host.querySelector('app-hint-message'))).toBe(CALLS_REFUSED_NOTE);
     });
 
-    it.each<[string, WebhookTriggerModel]>([
-        ['direct', DIRECT_TRIGGER],
-        ['ngrok', NGROK_TRIGGER],
-    ])(
-        'shows the live URL and no offline note for an online %s trigger, and offers no switch here',
-        (_case, trigger) => {
-            const host = open(trigger);
+    it('shows the live URL and no offline note for an online trigger, and offers no switch here', () => {
+        const host = open(VOICE_TRIGGER);
 
-            expect(host.textContent).toContain(`Live URL: ${LIVE_URL}`);
-            expect(host.querySelector('app-webhook-trigger-offline-tag')).toBeNull();
-            expect(host.querySelector('app-hint-message')).toBeNull();
-            expect(host.querySelector('.wt-online')).toBeNull();
-        }
-    );
+        expect(host.textContent).toContain(`Live URL: ${LIVE_URL}`);
+        expect(host.querySelector('app-webhook-trigger-offline-tag')).toBeNull();
+        expect(host.querySelector('app-hint-message')).toBeNull();
+        expect(host.querySelector('.wt-online')).toBeNull();
+    });
 });
 
 describe('AddEditChannelDialogComponent inline trigger without a path', () => {
