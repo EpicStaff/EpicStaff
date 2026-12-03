@@ -190,7 +190,7 @@ class SessionTrigger(models.Model):
         related_name="+",
     )
 
-    # non-relational bits: telegram chat_id, webhook path, ngrok config name, test-run flag
+    # non-relational bits: telegram chat_id, webhook path, test-run flag
     extra = models.JSONField(default=dict)
 
     # The trigger nodes and the GraphOrganizationUser are binned with their flow;

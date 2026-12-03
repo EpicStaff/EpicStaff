@@ -87,6 +87,7 @@ class AgentNodeStrategy(EntityImportExportStrategy):
             inline_surface_data,
             id_mapper,
             kwargs.get("org_id"),
+            kwargs.get("user"),
         )
         create_agent_node_tasks(agent_node, tasks_data)
 

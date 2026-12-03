@@ -482,6 +482,23 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
             hasApiKey: c.api_key_secret_id != null,
         }))
     );
+    /**
+     * The fallback LLM picker: "None" first, then the org's configs. A saved config missing from the list stays
+     * listed by `llmFormat`, so the picker never claims there is no fallback when there is one.
+     */
+    protected readonly fallbackLlmItems = computed<SelectItem[]>(() => {
+        const options = this.llmConfigOptions();
+        const savedId = this.node().data.table?.fallback_llm_config;
+        const missingSaved =
+            savedId != null && !options.some((option) => option.id === savedId)
+                ? [{ name: this.llmFormat(savedId), value: savedId }]
+                : [];
+        return [
+            { name: 'None', value: null },
+            ...missingSaved,
+            ...options.map((option) => ({ name: option.label, value: option.id })),
+        ];
+    });
 
     constructor() {
         super();
@@ -603,6 +620,7 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
             default_next_node: [defaultNext],
             next_error_node: [errorNext],
             default_llm_config: [tableData.default_llm_config || null],
+            fallback_llm_config: [tableData.fallback_llm_config ?? null],
             pre_execution_timeout: this.preExecutionTimeout.control,
             post_execution_timeout: this.postExecutionTimeout.control,
             pre_storage_grants: [node.preStorageGrants],
@@ -703,6 +721,7 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
             default_next_node: this.form.value.default_next_node,
             next_error_node: this.form.value.next_error_node,
             default_llm_config: this.form.value.default_llm_config || null,
+            fallback_llm_config: this.form.value.fallback_llm_config ?? null,
             prompts: { ...this.prompts() },
         };
 

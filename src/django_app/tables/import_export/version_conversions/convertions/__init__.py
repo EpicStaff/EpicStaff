@@ -5,6 +5,7 @@ from tables.import_export.version_conversions.convertions import (
     version_3_to_4,
     version_4_to_5,
     version_5_to_6,
+    version_6_to_7,
 )
 from tables.import_export.version_conversions.convertions.version_1_to_2 import (
     v1_to_v2,
@@ -20,4 +21,7 @@ from tables.import_export.version_conversions.convertions.version_4_to_5 import 
 )
 from tables.import_export.version_conversions.convertions.version_5_to_6 import (
     v5_to_v6,
+)
+from tables.import_export.version_conversions.convertions.version_6_to_7 import (
+    v6_to_v7,
 )

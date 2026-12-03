@@ -273,14 +273,14 @@ export class AgentsPageStore {
 
     readonly isDraftingAgent = computed<boolean>(() => this.selectedNode().kind === 'draft-agent');
 
-    /** Counts Add Agent starts: a new number is a new, empty draft, even when one was already open. */
+    /** Counts Create agent starts: a new number is a new, empty draft, even when one was already open. */
     private readonly agentDraftSequence = signal<number>(0);
     readonly agentDraftId = this.agentDraftSequence.asReadonly();
 
-    /** The agent the latest Add Agent draft was saved as; null until one is, and again once another draft begins. */
+    /** The agent the latest Create agent draft was saved as; null until one is, and again once another draft begins. */
     private readonly agentCreatedFromDraftId = signal<number | null>(null);
 
-    /** Whether the agent shown is the one the latest Add Agent draft was saved as. */
+    /** Whether the agent shown is the one the latest Create agent draft was saved as. */
     readonly isSelectedAgentFromLatestDraft = computed<boolean>(() => {
         const agent = this.selectedAgent();
         return agent !== null && agent.id === this.agentCreatedFromDraftId();

@@ -4,6 +4,7 @@ import {
     Component,
     computed,
     DestroyRef,
+    ElementRef,
     inject,
     input,
     linkedSignal,
@@ -15,9 +16,12 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import {
     BinnedSecretNoteComponent,
+    collectControlIssues,
     CustomInputComponent,
     HelpTooltipComponent,
     HintMessageComponent,
+    Issue,
+    scrollAndFocusControl,
     SelectComponent,
     SelectItem,
     ValidationErrorsComponent,
@@ -81,9 +85,15 @@ export class RealtimeConfigFormComponent implements OnInit {
     readonly isSubmitting = signal(false);
     /** Why the last save failed, for the host dialog's error banner; cleared when a save starts. */
     readonly errorMessage = signal<string | null>(null);
+    /** Re-runs the `issues` computation on every form event on any of the three provider forms. */
+    private readonly formTick = signal(0);
     protected readonly selectedProvider = linkedSignal(() => this.provider());
     protected readonly isEditMode = computed(() => this.config() !== null);
     protected readonly activeForm = computed(() => this.forms[this.selectedProvider()]);
+    readonly issues = computed<Issue[]>(() => {
+        this.formTick();
+        return collectControlIssues(this.activeForm(), CONTROL_LABELS);
+    });
     protected readonly modelPlaceholder = computed(() => defaultModel(this.selectedProvider()));
     /**
      * Each secret select's own items: a picked secret in the recycle bin keeps its option in that select only,
@@ -119,6 +129,12 @@ export class RealtimeConfigFormComponent implements OnInit {
         voice_recognition_prompt: optionalText(),
     });
 
+    private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+    private readonly openaiStorage = inject(OpenAIRealtimeConfigStorageService);
+    private readonly elevenLabsStorage = inject(ElevenLabsRealtimeConfigStorageService);
+    private readonly geminiStorage = inject(GeminiRealtimeConfigStorageService);
+    private readonly secretsStorageService = inject(SecretsStorageService);
+    private readonly destroyRef = inject(DestroyRef);
     private readonly forms = {
         openai: this.openaiForm,
         elevenlabs: this.elevenLabsForm,
@@ -130,11 +146,17 @@ export class RealtimeConfigFormComponent implements OnInit {
         gemini: signal<number[]>([]),
     };
     private readonly pickedTranscriptionKeyIds = signal<number[]>([]);
-    private readonly openaiStorage = inject(OpenAIRealtimeConfigStorageService);
-    private readonly elevenLabsStorage = inject(ElevenLabsRealtimeConfigStorageService);
-    private readonly geminiStorage = inject(GeminiRealtimeConfigStorageService);
-    private readonly secretsStorageService = inject(SecretsStorageService);
-    private readonly destroyRef = inject(DestroyRef);
+
+    constructor() {
+        // All three forms exist for the component's lifetime; subscribe once per form, but only bump the tick
+        // for events on the currently-active form so `issues` recomputes when the user sees the change, and
+        // emissions from the two inactive forms are ignored.
+        for (const form of [this.openaiForm, this.elevenLabsForm, this.geminiForm]) {
+            form.events.pipe(takeUntilDestroyed()).subscribe(() => {
+                if (form === this.activeForm()) this.formTick.update((tick) => tick + 1);
+            });
+        }
+    }
 
     ngOnInit(): void {
         const config = this.config();
@@ -193,6 +215,23 @@ export class RealtimeConfigFormComponent implements OnInit {
             });
     }
 
+    /** Scrolls the control behind `issue` into view and focuses it, as the issues panel asks. */
+    scrollToIssue(issue: Issue): void {
+        if (!issue.path) return;
+        const target = this.findControl(issue.path);
+        if (!target) return;
+        scrollAndFocusControl(target);
+    }
+
+    /** The field's control in the DOM: by dotted path on `[data-field-path]`, else by `[formcontrolname]` leaf. */
+    private findControl(path: string): HTMLElement | null {
+        const element = this.host.nativeElement;
+        const byPath = element.querySelector<HTMLElement>(`[data-field-path="${CSS.escape(path)}"]`);
+        if (byPath) return byPath;
+        const leaf = path.split('.').pop() ?? path;
+        return element.querySelector<HTMLElement>(`[formcontrolname="${CSS.escape(leaf)}"]`);
+    }
+
     protected selectProvider(provider: RealtimeProvider): void {
         if (this.isEditMode()) return;
         this.selectedProvider.set(provider);
@@ -223,3 +262,15 @@ export class RealtimeConfigFormComponent implements OnInit {
         }
     }
 }
+
+/** The label the issues panel shows for each form control, matching each field's own `<app-custom-input label="...">`. */
+const CONTROL_LABELS: Record<string, string> = {
+    custom_name: 'Configuration Name',
+    api_key_secret_id: 'API Key',
+    model_name: 'Model',
+    base_url: 'Base URL',
+    transcription_model_name: 'Transcription Model',
+    transcription_api_key_secret_id: 'Transcription API Key',
+    voice_recognition_prompt: 'Voice Recognition Prompt',
+    language: 'Language',
+};

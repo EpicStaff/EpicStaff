@@ -14,33 +14,33 @@
         @if (activeProvider() === 'openai') {
             <div class="form-group">
                 <app-select
-                    label="OpenAI Config"
+                    label="OpenAI model configuration"
                     tooltipText="Select the OpenAI realtime configuration to use for this agent."
                     formControlName="openai_config"
                     [items]="openaiConfigItems()"
-                    placeholder="Select OpenAI config"
+                    placeholder="Select OpenAI model configuration"
                 />
             </div>
         }
         @if (activeProvider() === 'elevenlabs') {
             <div class="form-group">
                 <app-select
-                    label="ElevenLabs Config"
+                    label="ElevenLabs model configuration"
                     tooltipText="Select the ElevenLabs realtime configuration to use for this agent."
                     formControlName="elevenlabs_config"
                     [items]="elevenLabsConfigItems()"
-                    placeholder="Select ElevenLabs config"
+                    placeholder="Select ElevenLabs model configuration"
                 />
             </div>
         }
         @if (activeProvider() === 'gemini') {
             <div class="form-group">
                 <app-select
-                    label="Gemini Config"
+                    label="Gemini model configuration"
                     tooltipText="Select the Gemini realtime configuration to use for this agent."
                     formControlName="gemini_config"
                     [items]="geminiConfigItems()"
-                    placeholder="Select Gemini config"
+                    placeholder="Select Gemini model configuration"
                 />
             </div>
         }

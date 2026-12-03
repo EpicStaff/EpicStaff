@@ -1,3 +1,4 @@
+from application.chunking_limits import check_chunking_limits
 from application.ports import AbstractChunker
 from domain.enums import ChunkStrategyEnum
 from domain.errors import UnsupportedError
@@ -15,7 +16,11 @@ _STRATEGIES: dict[ChunkStrategyEnum, type[AbstractChunker]] = {
 
 
 def build_chunker(strategy: ChunkStrategyEnum, config: ChunkingConfig) -> AbstractChunker:
-    """Create the chunker registered for `strategy`.
+    """Create the chunker registered for `strategy`, once `config` is within the limits.
+
+    Every chunking run (indexing, estimate, preview) builds its chunker here, so no
+    document is chunked outside the limits of `application.chunking_limits`. Indexing and
+    estimating also check them before reusing stored preview chunks, which skip this.
 
     Args:
         strategy: Chunking strategy selecting the chunker implementation.
@@ -23,7 +28,9 @@ def build_chunker(strategy: ChunkStrategyEnum, config: ChunkingConfig) -> Abstra
 
     Raises:
         UnsupportedError: If `strategy` has no registered chunker.
+        InvalidChunkingConfigError: If `config` is outside the chunking limits.
     """
     if strategy not in _STRATEGIES:
         raise UnsupportedError(that="chunker strategy", got=strategy)
+    check_chunking_limits(config)
     return _STRATEGIES[strategy](config)

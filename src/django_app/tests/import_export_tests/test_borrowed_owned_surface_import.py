@@ -8,6 +8,7 @@ state; importing them gives the copy agent its own copies instead of failing.
 import json
 
 import pytest
+from rest_framework.exceptions import ValidationError
 from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory, force_authenticate
 
@@ -177,6 +178,21 @@ class TestBulkImport:
         assert second_id_mapper.get(
             EntityType.AGENT_DEFINITION, borrower_id
         ) == first_id_mapper.get(EntityType.AGENT_DEFINITION, borrower_id)
+
+    def test_file_over_the_copy_limit_writes_nothing(
+        self, bulk_export_file, import_service, default_org, monkeypatch
+    ):
+        # The file needs two copies: the borrower uses "thinking" and "banana".
+        monkeypatch.setattr("tables.import_export.preparation.MAX_BORROWED_SURFACE_COPIES", 1)
+        counts_before = (*_org_counts(default_org), Graph.objects.filter(org=default_org).count())
+
+        with pytest.raises(ValidationError, match=r"needs 2 surface copies"):
+            import_service.import_data(json.loads(bulk_export_file), EntityType.GRAPH)
+
+        assert (
+            *_org_counts(default_org),
+            Graph.objects.filter(org=default_org).count(),
+        ) == counts_before
 
 
 def _request_in_org(user, org) -> Request:

@@ -42,6 +42,10 @@ class KnowledgeNodeData(BaseModel):
     embedder_parameters: dict[str, Any] | None = None
     llm_connection: dict[str, str] | None = None
     llm_parameters: dict[str, Any] | None = None
+    # When the knowledge service is down, busy or the RAG is not ready yet, output a note that
+    # the search is unavailable and go on instead of failing the run; crew's KnowledgeNode
+    # decides which failures qualify.
+    continue_on_search_error: bool = False
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -145,6 +149,12 @@ class ClassificationDecisionTableNodeData(BaseModel):
     prompts: dict[str, PromptConfigData] = {}
     default_next_node: str | None = None
     next_error_node: str | None = None
+    fallback_llm_config_id: int | None = None
+    fallback_llm: LLMData | None = None
+    """Retried once when an LLM prompt's own config fails with a provider-side error."""
+    fallback_llm_warning: str | None = None
+    """Set when the configured fallback was dropped at session build, so the
+    run continues without one."""
 
 
 class AgentDefinitionData(BaseModel):

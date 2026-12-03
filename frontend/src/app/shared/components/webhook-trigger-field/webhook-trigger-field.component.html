@@ -20,7 +20,19 @@
         (changed)="onExistingChanged($event)"
     />
     @if (selectedExistingTrigger()?.live_url) {
-        <p class="wt-hint">Live URL: {{ selectedExistingTrigger()!.live_url }}</p>
+        @if (isSelectedExistingOffline()) {
+            <!-- An offline trigger keeps its address; it answers 404 until the trigger is back on. -->
+            <p class="wt-hint wt-hint--with-tag">
+                <span>URL: {{ selectedExistingTrigger()!.live_url }}</span>
+                <app-webhook-trigger-offline-tag />
+            </p>
+        } @else {
+            <p class="wt-hint">Live URL: {{ selectedExistingTrigger()!.live_url }}</p>
+        }
+    }
+    <!-- Shown only: the trigger is managed under Settings > Webhook Triggers, where its old URL can be stopped. -->
+    @if (selectedExistingTrigger(); as trigger) {
+        <app-webhook-legacy-url [trigger]="trigger" />
     }
 } @else {
     <form
@@ -31,70 +43,17 @@
             label="Webhook Path"
             formControlName="path"
             placeholder="e.g. my-webhook"
-            [required]="true"
+            [required]="pathRequired()"
             [activeColor]="activeColor()"
             [readonly]="readonly()"
         ></app-custom-input>
 
-        <app-select
-            label="Provider"
-            tooltipText="Tunnel provider that exposes this webhook."
-            formControlName="provider_type"
-            [required]="true"
-            [items]="providerItems()"
-            [readonly]="readonly()"
-        />
-
-        @if (providerType() === 'ngrok') {
-            <app-custom-input
-                label="Tunnel Name"
-                formControlName="ngrok_name"
-                placeholder="e.g. my-tunnel"
-                [required]="true"
-                [activeColor]="activeColor()"
-                [readonly]="readonly()"
-            ></app-custom-input>
-            <app-select
-                formControlName="ngrok_auth_token_secret_id"
-                label="Ngrok Auth Token"
-                variant="boxed"
-                tooltipText="The stored secret holding this tunnel's ngrok auth token"
-                placeholder="Select a secret"
-                [required]="true"
-                [items]="secretItems()"
-                [showSearch]="true"
-                searchPlaceholder="Search a secret..."
-                [readonly]="readonly()"
-            />
-            <app-binned-secret-note
-                [selected]="form.get('ngrok_auth_token_secret_id')?.value"
-                [readonly]="readonly()"
-            />
-            <app-custom-input
-                label="Custom Domain"
-                formControlName="ngrok_domain"
-                placeholder="(optional) myapp.ngrok.io"
-                [activeColor]="activeColor()"
-                [readonly]="readonly()"
-            ></app-custom-input>
-            <app-select
-                label="Region"
-                formControlName="ngrok_region"
-                [items]="regionItems"
-                [readonly]="readonly()"
-            />
-        }
-
-        @if (providerType() === 'localhost') {
-            <app-custom-input
-                label="Name"
-                formControlName="localhost_name"
-                placeholder="e.g. local"
-                [required]="true"
-                [activeColor]="activeColor()"
-                [readonly]="readonly()"
-            ></app-custom-input>
-        }
+        <p
+            class="wt-hint"
+            data-test="webhook-trigger-live-url"
+        >
+            Requests reach this trigger on this server's public address.
+        </p>
 
         @if (showAuth()) {
             <app-select
@@ -102,14 +61,11 @@
                 [required]="true"
                 tooltipText="Fixed authentication strategy for inbound requests to this trigger: Webhook Node sends the EPICSTAFF_API_KEY header, Telegram Node sends the X-Telegram-Bot-Api-Secret-Token header, and Twilio is verified via its own X-Twilio-Signature header."
                 formControlName="auth_kind"
-                [items]="authKindItems()"
-                [disabled]="authKindLocked()"
-                [invalid]="authKindProviderConflict()"
+                [items]="authKindItems"
+                [locked]="authKindLocked()"
                 [readonly]="readonly()"
             />
-            @if (authKindProviderConflict()) {
-                <p class="wt-error">Telegram and Twilio triggers cannot use the Localhost provider.</p>
-            } @else if (authKindLocked() && !readonly()) {
+            @if (authKindLocked() && !readonly()) {
                 <p class="wt-hint">The auth strategy of an existing trigger cannot be changed.</p>
             }
 
@@ -154,6 +110,143 @@
                     automatically when a Twilio channel is linked to it.
                 </p>
             }
+        }
+
+        @if (showOnlineSwitch()) {
+            <div class="wt-online">
+                @if (readonly()) {
+                    <app-tooltip label="Status" />
+                    <p class="wt-online__readonly">{{ isEnabledValue() ? 'Online' : 'Offline' }}</p>
+                } @else {
+                    <app-toggle-switch
+                        label="Online"
+                        tooltipText="While offline, the trigger's URL answers 404 and no flow starts."
+                        formControlName="is_enabled"
+                    />
+                    @if (!isEnabledValue()) {
+                        <p class="wt-online__hint">Offline: senders get 404 until the trigger is turned back on.</p>
+                    }
+                }
+            </div>
+        }
+
+        @if (readonly()) {
+            <div class="wt-senders">
+                <app-tooltip label="Allowed senders" />
+                <ul
+                    class="wt-senders__readonly"
+                    aria-label="Allowed senders"
+                >
+                    @for (entry of readonlySenderEntries(); track $index) {
+                        <li class="wt-senders__readonly-entry">{{ entry }}</li>
+                    }
+                </ul>
+            </div>
+        } @else {
+            <div
+                class="wt-senders"
+                role="group"
+                aria-label="Allowed senders"
+                [attr.aria-describedby]="senderGroupDescribedBy()"
+            >
+                <app-radio-button
+                    label="Allowed senders"
+                    tooltipText="Who may send requests to this trigger. A sender outside this setting is refused with 403 before its secret is checked; the secret is always required."
+                    mod="segmented"
+                    formControlName="source_mode"
+                    [options]="sourceModeOptions"
+                />
+                <p
+                    class="wt-senders__hint"
+                    [id]="sourceModeHintId"
+                >
+                    {{ sourceModeHint() }}
+                </p>
+
+                @if (sourceModeValue() === 'list') {
+                    <!-- The Telegram row and its add button sit in the list's frame, styled like its own. -->
+                    <app-string-list
+                        formControlName="allowed_source_addresses"
+                        placeholder="e.g. 203.0.113.7 or 10.0.0.0/8"
+                        addButtonText="+ Add address"
+                        rowLabel="Allowed address"
+                        [itemError]="senderEntryError"
+                        [itemNote]="senderEntryNote"
+                        [itemKey]="senderEntryKey"
+                        [maxItems]="senderAddressLimit()"
+                        [maxItemsText]="senderLimitText"
+                    >
+                        @if (hasTelegramPreset()) {
+                            <div
+                                stringListExtraRows
+                                class="wt-senders__preset"
+                            >
+                                <div class="wt-senders__preset-row">
+                                    <span class="wt-senders__preset-name">{{ telegramPresetLabel }}</span>
+                                    <button
+                                        #removeTelegramButton
+                                        type="button"
+                                        class="wt-senders__preset-remove"
+                                        matTooltip="Remove"
+                                        matTooltipPosition="above"
+                                        [attr.aria-label]="'Remove ' + telegramPresetLabel"
+                                        [attr.aria-describedby]="
+                                            isTelegramPresetRepeated() ? telegramPresetNoteId : null
+                                        "
+                                        [disabled]="disabled()"
+                                        (click)="removeTelegramPreset()"
+                                    >
+                                        <i
+                                            class="ti ti-x"
+                                            aria-hidden="true"
+                                        ></i>
+                                    </button>
+                                </div>
+                                @if (isTelegramPresetRepeated()) {
+                                    <p
+                                        class="wt-senders__preset-note"
+                                        [id]="telegramPresetNoteId"
+                                    >
+                                        {{ repeatedSenderEntryNote }}
+                                    </p>
+                                }
+                            </div>
+                        } @else {
+                            <span
+                                stringListExtraActions
+                                class="wt-senders__add-host"
+                                [matTooltip]="senderLimitText"
+                                [matTooltipDisabled]="!isSenderListFull() || disabled()"
+                            >
+                                <button
+                                    #addTelegramButton
+                                    type="button"
+                                    class="wt-senders__add-telegram"
+                                    [disabled]="disabled() || isSenderListFull()"
+                                    (click)="addTelegramPreset()"
+                                >
+                                    + Add Telegram
+                                </button>
+                            </span>
+                        }
+                    </app-string-list>
+                    @if (isSenderListEmpty()) {
+                        <p
+                            class="wt-senders__error"
+                            [id]="senderListErrorId"
+                        >
+                            Add at least one address or range, or Telegram.
+                        </p>
+                    } @else if (hasTooManySenderRows()) {
+                        <p
+                            class="wt-senders__error"
+                            [id]="senderListErrorId"
+                        >
+                            {{ senderRowLimitText }}
+                        </p>
+                    }
+                }
+            </div>
         }
     </form>
 }

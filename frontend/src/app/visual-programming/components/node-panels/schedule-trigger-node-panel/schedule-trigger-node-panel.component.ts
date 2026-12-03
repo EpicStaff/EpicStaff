@@ -25,10 +25,12 @@ import {
     ValidationErrorsComponent,
 } from '@shared/components';
 import { NodeType } from '@shared/models';
+import { formatNodeLabel } from '@shared/utils';
 import { Subject, timer } from 'rxjs';
 import { takeUntil } from 'rxjs/operators';
 
 import { FlowsApiService } from '../../../../features/flows/services/flows-api.service';
+import { ToastService } from '../../../../services/notifications';
 import { NODE_TYPE_PREFIXES } from '../../../core/enums/node-type-prefixes';
 import {
     defaultScheduleStartDateTime,
@@ -52,6 +54,15 @@ import { toScheduleTriggerRuntimeState } from '../../../utils/save/schedule-trig
 import { DiffFieldMarkChange, DiffFieldMarkComponent } from '../../diff-field-mark/diff-field-mark.component';
 
 const MIN_INTERVAL_SECONDS = 60;
+/** The largest "Repeat every" per unit the backend schedules: at most once a year for every unit. */
+const MAX_REPEAT_EVERY_BY_UNIT: Record<ScheduleIntervalUnit, number> = {
+    seconds: 31_536_000,
+    minutes: 525_600,
+    hours: 8_760,
+    days: 365,
+    weeks: 52,
+    months: 12,
+};
 
 @Component({
     selector: 'app-schedule-trigger-node-panel',
@@ -89,6 +100,7 @@ export class ScheduleTriggerNodePanelComponent extends BaseSidePanel<ScheduleTri
     private readonly scheduleTriggerRuntime = inject(ScheduleTriggerRuntimeService);
     private readonly sidePanelService = inject(SidePanelService);
     private readonly panelDiff = inject(NODE_PANEL_DIFF);
+    private readonly toastService = inject(ToastService);
 
     constructor() {
         super();
@@ -127,12 +139,13 @@ export class ScheduleTriggerNodePanelComponent extends BaseSidePanel<ScheduleTri
 
     runMode = signal<string>('once');
     endMode = signal<string>('never');
-    repeatUnit = signal<string>('hours');
+    repeatUnit = signal<ScheduleIntervalUnit>('hours');
     startRowError = signal<string>('');
     endRowError = signal<string>('');
     timezoneError = signal<string>('');
 
     minRepeatEvery = computed(() => (this.repeatUnit() === 'seconds' ? MIN_INTERVAL_SECONDS : 1));
+    maxRepeatEvery = computed(() => MAX_REPEAT_EVERY_BY_UNIT[this.repeatUnit()]);
 
     showRepeatFields = computed(() => this.runMode() === 'repeat');
     /**
@@ -259,7 +272,7 @@ export class ScheduleTriggerNodePanelComponent extends BaseSidePanel<ScheduleTri
             }
         }
 
-        if (this.intervalDirty() && this.hasIntervalError()) return null;
+        if (this.hasIntervalError()) return null;
 
         const hasConfiguredDateTime = !!(
             (this.form.get('start_date')!.value ?? '') &&
@@ -293,7 +306,7 @@ export class ScheduleTriggerNodePanelComponent extends BaseSidePanel<ScheduleTri
             }
         }
 
-        if (this.intervalDirty() && this.hasIntervalError()) return null;
+        if (this.hasIntervalError()) return null;
 
         const hasConfiguredDateTime = !!(
             (this.form.get('start_date')!.value ?? '') &&
@@ -307,21 +320,22 @@ export class ScheduleTriggerNodePanelComponent extends BaseSidePanel<ScheduleTri
     }
 
     /**
-     * The global "Save Flow" action (`FlowGraphComponent.emitSave()`) captures the open panel
-     * via `captureForValidation()`. The base implementation always returns a node (so panels
-     * like the task node panel can report their own invalid state via a flow-wide toast
-     * instead of a hard client-side abort) — but this panel's schedule/timezone checks aren't
-     * reactive-form controls, so they need to run and surface their own inline errors, and a
-     * save with bad schedule data the user just entered must never reach the backend.
-     * Delegating to `onSaveSilently()` (which does exactly that: sets `submitted`/
-     * `startRowError`/`endRowError`/`timezoneError` and returns `null` on failure) restores
-     * the exact pre-existing behavior for this panel. Note: a pre-existing legacy interval
-     * below the floor that the user never touched (`intervalDirty()` false) is intentionally
-     * exempt from this check — see `intervalDirty` — so it can still reach the backend, which
-     * enforces the floor unconditionally and rejects it there.
+     * The flow save (`FlowGraphComponent.commitSidePanelToFlow()`, header Save and Ctrl+S) takes the open panel's
+     * node from here. The schedule, interval and timezone checks are not form controls, and a schedule the backend
+     * cannot run must not reach it, so a failing check returns `null`, which stops the whole save; the toast says
+     * why, as the key-value panel does. Run and version preview call it too, so the toast names no action. An
+     * untouched legacy interval still passes where the backend accepts it (see `hasIntervalError`).
      */
     public override captureForValidation(): ScheduleTriggerNodeModel | null {
-        return this.onSaveSilently();
+        if (this.isEditingBlocked() || !this.form) return super.captureForValidation();
+        this.form.markAllAsTouched();
+        const updatedNode = this.onSaveSilently();
+        if (updatedNode === null) {
+            const nodeName: string = this.form.value.node_name?.trim() || this.node().node_name;
+            const nodeLabel = formatNodeLabel({ node_name: nodeName, nodeNumber: this.node().nodeNumber });
+            this.toastService.error(`Fix the highlighted fields in "${nodeLabel}" first.`);
+        }
+        return updatedNode;
     }
 
     initializeForm(): FormGroup {
@@ -390,9 +404,13 @@ export class ScheduleTriggerNodePanelComponent extends BaseSidePanel<ScheduleTri
             .subscribe((v) => {
                 this.repeatUnit.set(v ?? 'hours');
                 const everyCtrl = fg.get('repeat_every')!;
+                const every = everyCtrl.value ?? 0;
                 const min = this.minRepeatEvery();
-                if ((everyCtrl.value ?? 0) < min) {
+                const max = this.maxRepeatEvery();
+                if (every < min) {
                     everyCtrl.setValue(min);
+                } else if (every > max) {
+                    everyCtrl.setValue(max);
                 }
                 this.intervalDirty.set(true);
             });
@@ -523,13 +541,34 @@ export class ScheduleTriggerNodePanelComponent extends BaseSidePanel<ScheduleTri
         return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
     }
 
-    /** The number stepper already surfaces the "Minimum value is X" message inline. */
+    /**
+     * The number stepper already surfaces the "Minimum value is X" / "Maximum value is X" message inline.
+     * A legacy value below the minimum is only an error once the user edits the interval, so it still reaches the
+     * backend, which decides. A value above the maximum follows the backend's rule: it is refused once the node
+     * would be scheduled (switched on, or not saved yet) or its interval differs from the saved one, so an inactive
+     * node saved before the limit existed can still be renamed or saved with its flow.
+     */
     private hasIntervalError(): boolean {
         if (!this.showRepeatFields()) return false;
 
         const every = this.form.get('repeat_every')!.value;
-        const min = this.minRepeatEvery();
-        return every == null || every < min;
+        if (every != null && every > this.maxRepeatEvery() && this.intervalWillBeScheduledOrChanged()) return true;
+        return this.intervalDirty() && (every == null || every < this.minRepeatEvery());
+    }
+
+    /**
+     * The backend's condition for its maximum (`_interval_will_be_scheduled_or_changed`). It compares values, not
+     * `intervalDirty`: a run-mode switch marks the interval dirty without changing it, and the backend accepts that.
+     */
+    private intervalWillBeScheduledOrChanged(): boolean {
+        const { is_active: isActive, repeat_every: every, repeat_unit: unit } = this.form.getRawValue();
+        const saved = this.node().data;
+        return (
+            isActive === true ||
+            this.node().backendId == null ||
+            every !== saved.intervalEvery ||
+            unit !== saved.intervalUnit
+        );
     }
 
     private computeStartError(dateVal: string | null, timeVal: string | null): string {

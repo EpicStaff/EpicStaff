@@ -57,10 +57,11 @@ CONFLICT_PATTERN = re.compile(rf"\b(?P<name>{PACKAGE_NAME_RE}){EXTRAS_RE}\S* dep
 def _normalize(stderr: str) -> str:
     """Flatten uv's report onto one line.
 
-    uv wraps its explanation to the terminal width, mid-sentence, so the sentences
-    below cannot be matched line by line. Collapsing whitespace also reduces the
-    markers each uv version decorates the report with (0.11 draws a box, 0.12 writes
-    `error:`/`cause:`) to tokens the patterns step over.
+    uv spreads its explanation over several lines (0.11 wraps it to the terminal
+    width, mid-sentence; 0.13 continues a cause on an indented line), so the
+    sentences below cannot be matched line by line. Collapsing whitespace also
+    reduces the markers each uv version decorates the report with (0.11 draws a box,
+    0.12 and later write `error:`/`cause:`) to tokens the patterns step over.
     """
     return " ".join(stderr.split())
 

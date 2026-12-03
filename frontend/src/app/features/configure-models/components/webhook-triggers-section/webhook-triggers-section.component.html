@@ -1,7 +1,12 @@
 <div class="tab">
     <div class="tab__header">
         <div class="tab__header-left">
-            <h3 class="tab__title">Webhook Triggers</h3>
+            <h3
+                class="tab__title"
+                data-test="webhook-triggers-title"
+            >
+                Webhook Triggers
+            </h3>
             <p class="tab__subtitle">Create and manage webhook triggers reused by trigger nodes and channels.</p>
         </div>
         <app-button
@@ -10,7 +15,7 @@
             type="primary"
             [disabled]="status() === 'error'"
             (click)="onAdd()"
-            >Add Trigger</app-button
+            >Create trigger</app-button
         >
     </div>
 
@@ -25,7 +30,7 @@
         />
     } @else if (triggers().length === 0) {
         <div class="tab__empty-state">
-            <p>No webhook triggers yet. Click <strong>Add Trigger</strong> to create one.</p>
+            <p>No webhook triggers yet. Click <strong>Create trigger</strong> to create one.</p>
         </div>
     } @else {
         <div class="trigger-list">
@@ -33,10 +38,23 @@
                 <div class="trigger-card">
                     <div class="trigger-card__header">
                         <div class="trigger-card__name-row">
-                            <span class="trigger-card__name">{{ trigger.name || trigger.path }}</span>
-                            @if (trigger.provider_type) {
-                                <span class="trigger-card__badge">{{ trigger.provider_type }}</span>
-                            }
+                            <!-- Dot and name in one unit, so a wrapping row never parts them. -->
+                            <span class="trigger-card__title">
+                                <!-- The tooltip repeats the aria-label, so it adds no second description. -->
+                                <span
+                                    class="trigger-card__status-dot"
+                                    role="img"
+                                    [class.trigger-card__status-dot--offline]="trigger.isOffline"
+                                    [attr.aria-label]="trigger.statusLabel"
+                                    [matTooltip]="trigger.statusLabel"
+                                ></span>
+                                <span
+                                    class="trigger-card__name"
+                                    appTooltipOnOverflow
+                                    [matTooltip]="trigger.name"
+                                    >{{ trigger.name }}</span
+                                >
+                            </span>
                             @if (trigger.auth) {
                                 <span class="trigger-card__badge">
                                     {{
@@ -46,8 +64,20 @@
                                     }}
                                 </span>
                             }
+                            @if (trigger.sendersBadge) {
+                                <span class="trigger-card__badge">{{ trigger.sendersBadge }}</span>
+                            }
                         </div>
                         <div class="trigger-card__actions">
+                            <!-- Not behind a permission: a read-only user sees the state, with why it is disabled. -->
+                            <app-webhook-trigger-enabled-switch
+                                #enabledSwitch
+                                class="trigger-card__switch"
+                                [trigger]="trigger"
+                                [canSwitch]="canUpdateTriggers()"
+                                [switchCheck]="enabledSwitchCheck"
+                                (switched)="onTriggerChanged($event)"
+                            />
                             <button
                                 #menuTriggerButton
                                 #menuTrigger="cdkMenuTriggerFor"
@@ -77,7 +107,7 @@
                                         (cdkMenuItemTriggered)="onViewDetails(trigger, menuTriggerButton)"
                                         (keydown.escape)="onMenuItemEscape($event, menuTrigger, menuTriggerButton)"
                                     >
-                                        View Details
+                                        View details
                                     </button>
                                 </div>
                             </ng-template>
@@ -85,7 +115,7 @@
                                 *appHasPermission="[ResourceCode.Webhooks, ActionCode.Update]"
                                 type="button"
                                 class="trigger-card__action"
-                                [attr.aria-label]="'Edit ' + (trigger.name || trigger.path)"
+                                [attr.aria-label]="'Edit ' + trigger.name"
                                 matTooltip="Edit"
                                 [attr.aria-disabled]="isEditCheckPending() || null"
                                 (click)="onEdit(trigger)"
@@ -99,7 +129,7 @@
                                 *appHasPermission="[ResourceCode.Webhooks, ActionCode.Delete]"
                                 type="button"
                                 class="trigger-card__action trigger-card__action--delete"
-                                [attr.aria-label]="'Delete ' + (trigger.name || trigger.path)"
+                                [attr.aria-label]="'Delete ' + trigger.name"
                                 matTooltip="Delete"
                                 (click)="onDelete(trigger)"
                             >
@@ -111,14 +141,45 @@
                         </div>
                     </div>
 
-                    @if (trigger.live_url) {
+                    <!-- Under the header, not in the button row the switch sits in. -->
+                    @if (enabledSwitch.errorMessage(); as message) {
+                        <p
+                            class="trigger-card__error"
+                            role="alert"
+                        >
+                            {{ message }}
+                        </p>
+                    }
+                    @if (trigger.live_url; as liveUrl) {
                         <div class="trigger-card__meta">
                             <div class="trigger-card__meta-item">
+                                <!-- Also for an offline trigger, whose kept address answers 404 until it is back
+                                     on: the status dot says which. -->
                                 <span class="trigger-card__meta-label">Live URL</span>
-                                <span class="trigger-card__meta-value">{{ trigger.live_url }}</span>
+                                <div class="trigger-card__meta-value-row">
+                                    <span
+                                        class="trigger-card__meta-value"
+                                        data-test="webhook-trigger-live-url"
+                                        >{{ liveUrl }}</span
+                                    >
+                                    <!-- Copying is not an edit: offered to read-only users too. -->
+                                    <app-copy-button
+                                        class="trigger-card__copy"
+                                        iconSize="0.75rem"
+                                        [text]="liveUrl"
+                                        [ariaLabel]="'Copy URL of ' + trigger.name"
+                                    />
+                                </div>
                             </div>
                         </div>
                     }
+                    <app-webhook-legacy-url
+                        [trigger]="trigger"
+                        [canStop]="canUpdateTriggers()"
+                        [stopCheck]="legacyUrlStopCheck"
+                        [focusAfterStop]="menuTriggerButton"
+                        (stopped)="onTriggerChanged($event)"
+                    />
                 </div>
             }
         </div>

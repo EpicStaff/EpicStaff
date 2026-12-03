@@ -3,3 +3,7 @@
 # JUnit reports (`pytest --junitxml=...`).
 junit*.xml
 .pytest_cache/
+# Playwright traces, videos and screenshots of failed UI tests.
+.playwright-results/
+# Container logs the runner saves when a run fails.
+.logs/

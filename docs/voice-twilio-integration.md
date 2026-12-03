@@ -79,7 +79,7 @@ Django
 |---|---|
 | Twilio account | Account SID + Auth Token |
 | Twilio phone number | Must support inbound voice |
-| ngrok (or other tunnel) | Exposes the realtime service to the public internet |
+| Public https address | `WEBHOOK_PUBLIC_BASE_URL` set to a public https address that reaches EpicStaff's nginx, so Twilio can call `/voice/` |
 | Provider config | `OpenAIRealtimeConfig`, `ElevenLabsRealtimeConfig`, or `GeminiRealtimeConfig` with `api_key` and `model_name` |
 | `RealtimeAgent` | Must have exactly one provider config FK set |
 
@@ -89,11 +89,11 @@ Django
 
 2. **Attach the config to a `RealtimeAgent`** — set exactly one of `openai_config` / `elevenlabs_config` / `gemini_config` on the `RealtimeAgent`. Also set `voice`, and optionally `wake_word` / `stop_prompt`.
 
-3. **Ensure an ngrok config exists** — with a `domain` (or a running tunnel that provides a `live_url`). Required for Twilio calls to reach the realtime service.
+3. **Set the public address** — `WEBHOOK_PUBLIC_BASE_URL` must be a public https address; a channel's webhook trigger is refused otherwise. Required for Twilio calls to reach the realtime service.
 
 4. **Add a channel** — in the Voice & Channel Settings section click Add Channel: set a name, `channel_type = twilio`, assign the `realtime_agent`, and enter Twilio credentials (`account_sid`, `auth_token_secret_id` referencing a `Secret`, `phone_number`, `webhook_trigger`). The server generates the `token`.
 
-5. **Configure the webhook** — the dialog calls `POST /twilio/configure-webhook/` on save, which sets the Twilio number's `VoiceUrl` to `{tunnel}/voice/{token}`. Can also be set manually in the Twilio console.
+5. **Configure the webhook** — the dialog calls `POST /twilio/configure-webhook/` on save, which sets the Twilio number's `VoiceUrl` to `{WEBHOOK_PUBLIC_BASE_URL}/voice/{token}`. Can also be set manually in the Twilio console.
 
 6. **Make a call** — dial the Twilio number. Twilio POSTs `POST /voice/{token}` → realtime service returns TwiML → Twilio opens `WS /voice/{token}/stream` → `init-realtime` session → `VoiceCallService` bridges audio to the AI provider. Recordings and end metadata are written back to Django on disconnect.
 
@@ -104,7 +104,7 @@ Django
 ## Data Model
 
 Model files:
-- `src/django_app/tables/models/webhook_models.py` — `RealtimeChannel`, `TwilioChannel`, `NgrokWebhookConfig`
+- `src/django_app/tables/models/webhook_models.py` — `RealtimeChannel`, `TwilioChannel`, `WebhookTrigger`
 - `src/django_app/tables/models/realtime_models.py` — provider configs, `RealtimeAgent`, `RealtimeAgentChat`, `ConversationRecording`
 
 ### `RealtimeChannel` (`db_table = "realtime_channel"`)
@@ -125,20 +125,9 @@ Model files:
 | `account_sid` | CharField(255) | Twilio account SID |
 | `auth_token_secret` | FK → `Secret` | `SET_NULL` nullable. Twilio auth token is no longer stored as plaintext — it's resolved through `Secret` at the point of use (e.g. to validate `X-Twilio-Signature`) |
 | `phone_number` | CharField(50) | nullable, `unique=True`, E.164 format e.g. `+15551234567` |
-| `webhook_trigger` | FK → `WebhookTrigger` | `SET_NULL` nullable. Replaces the old direct `ngrok_config` FK — the tunnel (ngrok or localhost) now hangs off the shared `WebhookTrigger`, the same model backing generic/Telegram webhook triggers |
+| `webhook_trigger` | FK → `WebhookTrigger` | `SET_NULL` nullable. The shared `WebhookTrigger`, the same model backing generic/Telegram webhook triggers. Its `live_url` gives the channel's public address |
 
-`voice_stream_url` is **not** a database field — the frontend computes it as `wss://{ngrok_domain}/voice/{channel.token}/stream` from the ngrok config nested under `channel.twilio.webhook_trigger`.
-
-### `NgrokWebhookConfig`
-
-| Field | Notes |
-|---|---|
-| `name` | unique |
-| `auth_token_secret` | FK → `Secret`, `SET_NULL` nullable — the ngrok dashboard token is no longer a plaintext field |
-| `domain` | nullable; static public domain |
-| `region` | `us` / `eu` / `ap`, default `eu` |
-
-`get_webhook_url()` returns `https://{domain}`. A runtime `live_url` (running tunnel URL) is resolved by `WebhookTriggerService().get_tunnel_url(...)` and exposed via the read serializer's `ngrok_config: {id, domain, live_url}` expansion.
+`voice_stream_url` is **not** a database field — the frontend computes it as `wss://{host}/voice/{channel.token}/stream` from the host of the `live_url` nested under `channel.twilio.webhook_trigger`.
 
 ### Provider config models
 
@@ -201,6 +190,10 @@ Created once per call/conversation; captures the agent's config at session start
 | `file_size` | nullable |
 | `created_at` | auto_now_add |
 
+Only the realtime service creates recordings: `POST /conversation-recordings/` requires the SYSTEM API key, and any other caller (a JWT session or a USER API key) gets 403. The file must be a WAV of at most `MAX_VOICE_RECORDING_SIZE` (default `22mb`), or the API answers 400. realtime reads the same variable and caps each call direction's audio at that size less the 44-byte WAV header (`MAX_RECORDING_AUDIO_BYTES` in `src/realtime/core/config.py`), so its file always fits. At the default, that is about 48 minutes of 8 kHz µ-law audio per direction.
+
+The file lives on django_app's media volume exactly as long as its row: deleting a recording, directly or through its chat, removes the file once the deletion commits (`tables/signals/conversation_recording_signals.py`). An organization delete removes its recordings' files inside its transaction, before any row goes, and is refused if one cannot be deleted (`TablesOrganizationDeletion._purge_storage`). No URL serves the media volume, not even with `DJANGO_DEBUG` on.
+
 ---
 
 ## Django Backend API
@@ -213,7 +206,7 @@ Full `ModelViewSet`. Permission: `IsAuthenticatedOrApiKey`. Queryset: `RealtimeC
 
 Filterable: `realtime_agent`, `channel_type`, `is_active`, `token`. The `?token=` filter is how the FastAPI service resolves a channel.
 
-Read serializer expands `twilio` inline, which further expands `webhook_trigger` to its nested `WebhookTrigger` representation — `{id, path, provider_type, ngrok_config, localhost_config, live_url}` (see `WebhookTriggerNestedSerializer`).
+Read serializer expands `twilio` inline, which further expands `webhook_trigger` to its nested `WebhookTrigger` representation — `{id, path, public_id, live_url, legacy_url, ...}` (see `WebhookTriggerNestedSerializer`).
 
 Example response item:
 ```json
@@ -232,10 +225,10 @@ Example response item:
     "webhook_trigger": {
       "id": 5,
       "path": "myvoicebot123",
-      "provider_type": "ngrok",
-      "ngrok_config": { "name": "prod", "auth_token_secret_id": 9, "domain": "example.ngrok.app", "region": "eu" },
-      "localhost_config": null,
-      "live_url": "https://example.ngrok.app/webhooks/myvoicebot123"
+      "public_id": "3f6c1a9e0b2d4c8e9a7f5b1d2e3c4a6b",
+      "live_url": "https://epicstaff.example.com/webhooks/3f6c1a9e0b2d4c8e9a7f5b1d2e3c4a6b/myvoicebot123",
+      "legacy_url": null,
+      "is_enabled": true
     }
   }
 }
@@ -264,9 +257,7 @@ accepted or returned as plaintext through this endpoint. Note: the write
 serializer (`TwilioChannelSerializer`) expects `webhook_trigger` as a plain
 id; the expanded read variant (`_TwilioChannelReadSerializer`, used on
 `RealtimeChannel`'s nested `twilio`) returns the full nested
-`WebhookTrigger` object shown above (including its `live_url` and nested
-`ngrok_config`/`localhost_config`, which still only expose the ngrok token
-as an `auth_token_secret_id`, never resolved). Detail routes are keyed by
+`WebhookTrigger` object shown above (including its `live_url`). Detail routes are keyed by
 `channel` id, e.g. `PATCH /twilio-channels/12/`.
 
 Choosing or changing `auth_token_secret_id` needs the `Use` permission on Secrets, including
@@ -311,8 +302,8 @@ Sets the Twilio number's `VoiceUrl` to point to the channel's voice webhook.
 Flow:
 1. Look up `RealtimeChannel` by `token` (404 if not found, or if it doesn't belong to the active org).
 2. Read the channel's Twilio credentials — 400 if `account_sid` is missing or `auth_token_secret_id` is `None`; the plaintext auth token is resolved on demand via `secret_resolver.resolve(...)`.
-3. Resolve the tunnel URL via `WebhookTriggerService().get_tunnel_url_for_trigger(webhook_trigger)` (provider-agnostic: works for ngrok or localhost), falling back to `webhook_trigger.get_active_config().get_webhook_url()` (400 if neither is available). `webhook_trigger` here is `TwilioChannel.webhook_trigger`, the same `WebhookTrigger` model backing generic/Telegram triggers — not a direct ngrok FK.
-4. Compute `webhook_url = "{tunnel}/voice/{channel_token}"` and POST to Twilio `IncomingPhoneNumbers/{phone_sid}.json` with `VoiceUrl` + `VoiceMethod=POST`.
+3. Check the channel's webhook trigger with `TwilioChannel.webhook_trigger_error()`: 400 when the channel has no live trigger, or when `WEBHOOK_PUBLIC_BASE_URL` is not a public https address. `webhook_trigger` here is `TwilioChannel.webhook_trigger`, the same `WebhookTrigger` model backing generic/Telegram triggers.
+4. Compute `webhook_url = "{WEBHOOK_PUBLIC_BASE_URL}/voice/{channel_token}"` (from `webhook_trigger.get_webhook_url()`) and POST to Twilio `IncomingPhoneNumbers/{phone_sid}.json` with `VoiceUrl` + `VoiceMethod=POST`.
 
 **Response:** `{ "webhook_url": "..." }`.
 
@@ -350,11 +341,11 @@ On startup: starts `redis_listener()` and `voice_settings_invalidation_listener(
 
 Called by Twilio on an inbound call.
 
-**Security:** Requests are validated using Twilio's `X-Twilio-Signature` header and the auth token resolved from `TwilioChannel.auth_token_secret`. Invalid signature → `403`. No auth token configured → validation skipped with a warning. URL for validation is reconstructed from `x-forwarded-proto` and `x-forwarded-host` headers.
+**Security:** Requests are validated using Twilio's `X-Twilio-Signature` header and the auth token resolved from `TwilioChannel.auth_token_secret`. Invalid signature → `403`. No auth token configured → `503` (fail closed). The URL for validation is the scheme and host of the trigger's `live_url` plus the request's path and query.
 
 Flow:
 1. `get_channel_config(token)` fetches `GET /realtime-channels/?token={token}` from Django (60s cache). No `realtime_agent` in the result → `404`.
-2. Computes the MediaStream WS URL from `ngrok.live_url` → `ngrok.domain` → `settings.VOICE_STREAM_URL` (in that order). Missing all → `503`.
+2. Computes the MediaStream WS URL as `wss://{host of live_url}/voice/{token}/stream` from the trigger's `live_url` only. No `live_url` → `503`.
 3. Mints a single-use `stream_token` (`StreamTokenRepository.mint(bound_key=channel_token)`) and returns TwiML embedding it in a nested `<Parameter>`:
    ```xml
    <?xml version="1.0" encoding="UTF-8"?>
@@ -411,7 +402,6 @@ Auth via query params `token` (introspected against Django `/api/auth/introspect
 | `DJANGO_HOST` / `DJANGO_PORT` | derive `DJANGO_API_BASE_URL` |
 | `INIT_API_URL` | `{DJANGO_API_BASE_URL}/init-realtime/` |
 | `DJANGO_API_KEY` | sent as `X-API-Key` on all Django calls |
-| `VOICE_STREAM_URL` | fallback MediaStream URL when no ngrok live URL / domain |
 | `REALTIME_PERSIST_RAW_AUDIO` | default `false`: audio frames are not stored and audio fields are redacted in `realtime_session_item`; `true` stores events verbatim, one row per audio frame |
 
 ---
@@ -460,7 +450,7 @@ When the AI provider emits `input_audio_buffer.speech_started` (OpenAI) or `inte
 
 On WebSocket close `VoiceCallService`:
 1. Records `end_reason` (`completed` / `cancelled` / `error`).
-2. Builds inbound and outbound µ-law WAV files from the accumulated audio buffers (`_build_ulaw_wav`).
+2. Builds inbound and outbound µ-law WAV files from the accumulated audio buffers (`_build_ulaw_wav`). Each direction stops buffering at `MAX_RECORDING_AUDIO_BYTES`, so its WAV is at most `MAX_VOICE_RECORDING_SIZE`, with one warning; the rest of that direction is not recorded.
 3. **POST `/conversation-recordings/`** for each file (with `connection_key`).
 4. **POST `/realtime-agent-chats/end/`** with `duration_seconds` and `end_reason`.
 
@@ -524,15 +514,15 @@ Note: the channel write path relies on the **60s TTL** expiry.
 | Symptom | Likely cause |
 |---|---|
 | Call returns 404 at `/voice/{token}` | Channel has no `realtime_agent` assigned, or token is wrong. Check `GET /realtime-channels/?token=...` |
-| 403 Invalid Twilio signature | The `Secret` referenced by `TwilioChannel.auth_token_secret` doesn't match the Twilio account's actual auth token; or the URL reconstructed from `x-forwarded-proto` / `x-forwarded-host` differs from what Twilio signed. Verify the proxy forwards those headers and the `VoiceUrl` in Twilio matches exactly |
-| 503 "No voice stream URL configured" | No ngrok `live_url` / `domain` and no `VOICE_STREAM_URL` fallback. Start the tunnel or set a domain on the ngrok config |
+| 403 Invalid Twilio signature | The `Secret` referenced by `TwilioChannel.auth_token_secret` doesn't match the Twilio account's actual auth token; or Twilio calls a host other than the one in `WEBHOOK_PUBLIC_BASE_URL` (for example an old address). Run configure webhook again so the `VoiceUrl` in Twilio matches exactly |
+| 503 "No public address configured for this channel's webhook_trigger." | The channel's trigger has no `live_url`: no trigger, or a trigger in the recycle bin |
 | Stream connects then drops after ~2s | `VoiceCallService` polled `ConnectionRepository` and never found the snapshot. Check that `redis_listener` is running (`redis_listener: connected to Redis` on startup), and that `init-realtime` succeeded. The agent must have a provider config |
 | Stream WS closes immediately after `start` | `stream_token` missing/invalid/expired/already consumed. TTL is only `STREAM_TOKEN_TTL_SECONDS` (120s default) — a long delay between the TwiML response and Twilio opening the Media Stream WS, or a retried/duplicated call to the TwiML webhook, can exhaust it before the stream connects |
 | `init-realtime` returns 400 | `RealtimeAgent` has no `active_provider_config`, or `agent_id` is invalid |
 | Garbled phone audio | `input_audio_format` / `output_audio_format` not `g711_ulaw` on the Twilio path. The stream handler forces these via the `init-realtime` `config` override |
 | Stale channel after edit | Per-channel cache has 60s TTL. Restart the service or wait it out |
 | Pydantic error in `redis_listener` | A required `RealtimeAgentChatData` field (`rt_model_name`, `rt_api_key`) was null. Ensure the provider config has both set |
-| Recordings or end metadata missing | `VoiceCallService` POSTs with `connection_key`; a missing `RealtimeAgentChat` row returns 404 and the recording is dropped. Confirm the chat row exists |
+| Recordings or end metadata missing | `VoiceCallService` POSTs with `connection_key`; a refused recording is logged at error level and dropped. A missing `RealtimeAgentChat` row returns 400 on the recording and 404 on `end`: confirm the chat row exists. A 400 on `file` means the WAV was over the size limit or not a WAV |
 | Phone numbers not loading in dialog | `account_sid` and `auth_token` must both be present. Numbers are fetched lazily — open the dropdown to trigger. Cache resets when credentials change |
 | Browser WS closes with `1011` | `connection_key` not found in `ConnectionRepository` — Redis snapshot never arrived. Check Redis connectivity and that `init-realtime` returned `201` before opening the WS |
 

@@ -533,10 +533,7 @@ def bin_presentations() -> dict[RecycleBinSource, BinPresentation]:
             extra_details=_voice_channel_details,
         ),
         RecycleBinSource.WEBHOOK_TRIGGER: BinPresentation(
-            detail_fields=(
-                DetailField("Provider", ("provider_type",)),
-                DetailField("Domain", ("ngrok__domain", "localhost__domain")),
-            ),
+            detail_fields=(),
             extra_details=_trigger_usage_details,
         ),
     }

@@ -15,6 +15,7 @@ from tables.models.knowledge_models import (
     KnowledgeNodeGraphRagLocalSearchConfig,
     KnowledgeNodeNaiveRagSearchConfig,
 )
+from tables.services.converter_service import ConverterService
 from tests.fixtures import *  # noqa: F401,F403
 
 
@@ -179,3 +180,52 @@ def test_update_proportion_exceeding_one_with_stored_value_returns_400(auth_clie
     node.refresh_from_db()
     assert node.node_name == "KB Local"
     assert KnowledgeNodeGraphRagLocalSearchConfig.objects.get(knowledge_node=node).community_prop == 0.1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("sent", "stored"),
+    [({"continue_on_search_error": True}, True), ({}, False)],
+    ids=["switched-on", "omitted"],
+)
+def test_create_knowledge_node_stores_continue_on_search_error_and_sends_it_to_the_session(
+    auth_client, graph, sent, stored
+):
+    payload = {
+        "save_version": graph.save_version,
+        "knowledge_node_list": [{"graph": graph.id, "node_name": "KB Continue", **sent}],
+    }
+    resp = auth_client.post(_save_url(graph.id), payload, format="json")
+
+    assert resp.status_code == status.HTTP_200_OK, resp.content
+    node = KnowledgeNode.objects.get(graph=graph, node_name="KB Continue")
+    assert node.continue_on_search_error is stored
+    session_node = ConverterService().convert_knowledge_node_to_pydantic(
+        node, resolver=lambda node_id: "knowledge"
+    )
+    assert session_node.continue_on_search_error is stored
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("sent", "stored"),
+    [({}, True), ({"continue_on_search_error": False}, False)],
+    ids=["omitted-keeps-it", "switched-off"],
+)
+def test_update_knowledge_node_continue_on_search_error(auth_client, graph, sent, stored):
+    node = KnowledgeNode.objects.create(
+        graph=graph, node_name="KB Continue", continue_on_search_error=True
+    )
+
+    payload = {
+        "save_version": graph.save_version,
+        "knowledge_node_list": [
+            {"id": node.id, "graph": graph.id, "node_name": "KB Continue Renamed", **sent}
+        ],
+    }
+    resp = auth_client.post(_save_url(graph.id), payload, format="json")
+
+    assert resp.status_code == status.HTTP_200_OK, resp.content
+    node.refresh_from_db()
+    assert node.node_name == "KB Continue Renamed"
+    assert node.continue_on_search_error is stored

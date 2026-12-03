@@ -62,7 +62,7 @@ describe('LlmLibraryCardComponent more menu', () => {
         expect(buttons[0]).toBe(moreButton(fixture.nativeElement));
     });
 
-    it('emits viewDetailsClick with the model and its trigger when "View Details" is chosen', () => {
+    it('emits viewDetailsClick with the model and its trigger when "View details" is chosen', () => {
         const { fixture, overlay, emitted } = render(true);
         const trigger = moreButton(fixture.nativeElement);
 
@@ -74,7 +74,7 @@ describe('LlmLibraryCardComponent more menu', () => {
         expect(emitted).toEqual([{ model: MODEL, trigger }]);
     });
 
-    it('offers "View Details" to a user who can only read configurations', () => {
+    it('offers "View details" to a user who can only read configurations', () => {
         const { fixture, overlay } = render(false);
         const host = fixture.nativeElement as HTMLElement;
 

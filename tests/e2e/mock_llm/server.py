@@ -1,13 +1,22 @@
 """Deterministic OpenAI-compatible LLM stub for the end-to-end suite (stdlib only).
 
 The e2e stack points its LLM model `base_url` and `KNOWLEDGE_CUSTOM_EMBED_BASE_URL` at this
-server, so flows that use an agent or naive RAG run without a real provider and give
+server, so flows that use an agent, naive RAG or GraphRAG run without a real provider and give
 predictable output.
 
 Contract:
 
 POST /v1/chat/completions
     The reply is chosen from the request, in this order:
+    0. A GraphRAG prompt, recognised by a fixed phrase of its template:
+       - grounding check (EpicStaff's verifier) -> `GROUNDED`;
+       - entity extraction -> two entities and one relationship in GraphRAG's record format
+         (`("entity"<|>NAME<|>TYPE<|>DESCRIPTION)##...<|COMPLETE|>`); the first entity's
+         description carries every `E2E-TOKEN-...` found in the prompt;
+       - community report -> the JSON object GraphRAG's report schema asks for;
+       - description summary -> a fixed summary;
+       - search answer (basic and local search) -> `GRAPH ANSWER: <tokens found in the
+         context>`, so a test sees that the indexed text reached the answer.
     1. The conversation has a `role: tool` message -> text `ANSWER: <content of the last tool
        message>`. No tool call, so the agent loop stops.
     2. `tools` is set and one of them is named `search_*` -> one tool call to the first such
@@ -22,8 +31,9 @@ POST /v1/chat/completions
     flows that need either cannot run against this mock.
 
 POST /v1/embeddings
-    `input` is a string or a list. Every input gets the same non-zero vector of
-    `EMBEDDING_DIMENSION` floats, so any query matches any chunk with cosine similarity 1.0.
+    `input` is a string or a list. Every input gets the same non-zero unit vector, so any query
+    matches any chunk with cosine similarity 1.0. Its length is the request's `dimensions`, or
+    `DEFAULT_EMBEDDING_DIMENSION` (GraphRAG's vector store always expects 1536).
     `encoding_format: "base64"` is honoured (little-endian float32), as the openai SDK asks
     for it by default. The reply first waits the current embeddings delay (0 by default).
 
@@ -55,6 +65,7 @@ Run: `python server.py` (listens on 0.0.0.0, port `MOCK_LLM_PORT`, default 8080)
 import base64
 import json
 import os
+import re
 import struct
 import threading
 import time
@@ -63,8 +74,8 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
-EMBEDDING_DIMENSION = 8
-EMBEDDING_VECTOR = [1.0 / EMBEDDING_DIMENSION**0.5] * EMBEDDING_DIMENSION
+DEFAULT_EMBEDDING_DIMENSION = 1536
+MAX_EMBEDDING_DIMENSION = 8192
 SEARCH_TOOL_PREFIX = "search_"
 DEFAULT_PORT = 8080
 EMBEDDINGS_DELAY_PATH = "/__embeddings_delay"
@@ -171,6 +182,61 @@ def count_tokens(text: str) -> int:
     return max(1, len(text.split()))
 
 
+# GraphRAG's prompt templates (graphrag `prompts/index`, `prompts/query`) and EpicStaff's grounding
+# verifier (knowledge_new `infrastructure/grounding_guard.py`), each recognised by a phrase of its
+# own. The verifier quotes the search context, so it is checked before the search answer.
+GROUNDING_CHECK_MARKER = "strict grounding verifier"
+ENTITY_EXTRACTION_MARKER = "identify all entities of those types from the text"
+COMMUNITY_REPORT_MARKER = "Write a comprehensive report of a community"
+DESCRIPTION_SUMMARY_MARKER = "concatenate all of these into a single, comprehensive description"
+SEARCH_ANSWER_MARKER = "responding to questions about data in the tables provided"
+KNOWLEDGE_TOKEN_PATTERN = re.compile(r"E2E-TOKEN-[0-9a-f-]{36}")
+GRAPH_ANSWER_PREFIX = "GRAPH ANSWER: "
+
+
+def knowledge_tokens(text: str) -> list[str]:
+    """Every distinct `E2E-TOKEN-<uuid>` in `text`, in order of first appearance."""
+    return list(dict.fromkeys(KNOWLEDGE_TOKEN_PATTERN.findall(text)))
+
+
+def entity_extraction_reply(prompt: str) -> str:
+    tokens = " ".join(knowledge_tokens(prompt)) or "no token"
+    records = [
+        f'("entity"<|>E2E VAULT<|>ORGANIZATION<|>The vault keeps the secret token {tokens})',
+        '("entity"<|>E2E KEEPER<|>PERSON<|>The keeper guards the vault)',
+        '("relationship"<|>E2E KEEPER<|>E2E VAULT<|>The keeper guards the vault<|>8)',
+    ]
+    return "\n##\n".join(records) + "\n<|COMPLETE|>"
+
+
+def community_report_reply() -> str:
+    return json.dumps(
+        {
+            "title": "E2E vault community",
+            "summary": "The keeper guards the vault that keeps the secret token.",
+            "findings": [{"summary": "The keeper guards the vault", "explanation": "Stated in the text."}],
+            "rating": 1.0,
+            "rating_explanation": "A test community.",
+        }
+    )
+
+
+def plan_graphrag_reply(messages: list[dict]) -> str | None:
+    """The reply to a GraphRAG prompt, or None when the request is not one."""
+    prompt = "\n".join(content_as_text(message.get("content")) for message in messages)
+    if GROUNDING_CHECK_MARKER in prompt:
+        return "GROUNDED"
+    if ENTITY_EXTRACTION_MARKER in prompt:
+        return entity_extraction_reply(prompt)
+    if COMMUNITY_REPORT_MARKER in prompt:
+        return community_report_reply()
+    if DESCRIPTION_SUMMARY_MARKER in prompt:
+        return "The vault keeps the secret token; the keeper guards it."
+    if SEARCH_ANSWER_MARKER in prompt:
+        return GRAPH_ANSWER_PREFIX + (" ".join(knowledge_tokens(prompt)) or "no token in the context")
+    return None
+
+
 def plan_reply(request: dict) -> dict:
     """Decide the assistant reply.
 
@@ -180,6 +246,10 @@ def plan_reply(request: dict) -> dict:
     """
     messages = request.get("messages") or []
     last_user_text = last_message_text(messages, "user") or ""
+
+    graphrag_reply = plan_graphrag_reply(messages)
+    if graphrag_reply is not None:
+        return {"content": graphrag_reply}
 
     last_tool_text = last_message_text(messages, "tool")
     if last_tool_text is not None:
@@ -296,16 +366,24 @@ def embedding_inputs(raw_input: object) -> list[object]:
     return [raw_input]
 
 
-def encode_embedding(encoding_format: str | None) -> list[float] | str:
+def embedding_dimension(requested: object) -> int:
+    if isinstance(requested, int) and 0 < requested <= MAX_EMBEDDING_DIMENSION:
+        return requested
+    return DEFAULT_EMBEDDING_DIMENSION
+
+
+def encode_embedding(dimension: int, encoding_format: str | None) -> list[float] | str:
+    vector = [1.0 / dimension**0.5] * dimension
     if encoding_format == "base64":
-        packed = struct.pack(f"<{EMBEDDING_DIMENSION}f", *EMBEDDING_VECTOR)
+        packed = struct.pack(f"<{dimension}f", *vector)
         return base64.b64encode(packed).decode("ascii")
-    return list(EMBEDDING_VECTOR)
+    return vector
 
 
 def build_embeddings(request: dict) -> dict:
     inputs = embedding_inputs(request.get("input"))
-    embedding = encode_embedding(request.get("encoding_format"))
+    dimension = embedding_dimension(request.get("dimensions"))
+    embedding = encode_embedding(dimension, request.get("encoding_format"))
     prompt_tokens = sum(count_tokens(str(item)) for item in inputs)
     return {
         "object": "list",

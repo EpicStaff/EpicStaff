@@ -288,7 +288,7 @@ def test_an_exemption_that_is_no_longer_needed_is_reported():
 
 
 def test_a_stop_that_is_no_longer_needed_is_reported():
-    stops = {**RUN_TRAVERSAL_STOPS, ("tables.TwilioChannel", "webhook_trigger"): "Shared tunnels."}
+    stops = {**RUN_TRAVERSAL_STOPS, ("tables.TwilioChannel", "webhook_trigger"): "Shared triggers."}
 
     problems = find_coverage_problems(
         RUN_REFERENCES, RUN_REFERENCE_EXEMPTIONS, stops, _ownable_labels()

@@ -161,9 +161,9 @@ describe('DesksShellComponent', () => {
         expect(host().querySelectorAll('main, [role="main"]').length).toBe(0);
     });
 
-    it('offers Add Desk in the page header, through the shared desk actions', () => {
+    it('offers Create desk in the page header, through the shared desk actions', () => {
         const buttons = Array.from(host().querySelectorAll<HTMLButtonElement>('header.header button'));
-        expect(buttons.map((button) => button.textContent?.trim())).toEqual(['Add Desk']);
+        expect(buttons.map((button) => button.textContent?.trim())).toEqual(['Create desk']);
         buttons[0].click();
         expect(TestBed.inject(ChatBindingActionsService).create).toHaveBeenCalledTimes(1);
     });

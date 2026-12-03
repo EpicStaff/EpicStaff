@@ -26,6 +26,7 @@ import { DEFAULT_STEP_SIZE } from '@shared/constants';
 import { ServerErrorsDirective, ServerErrorsRef } from '@shared/directives';
 import { ApiErrorItem } from '@shared/models';
 
+import { applyChunkOverlapLimit } from '../../../helpers/chunk-overlap-limit.util';
 import { GraphRagFileType, GraphRagIndexConfig } from '../../../models/graph-rag.model';
 
 const CONFIG_FIELDS = [
@@ -150,6 +151,8 @@ export class AppGraphRagParametersComponent implements OnInit {
                 [Validators.required, Validators.min(1), Validators.max(100)],
             ],
         });
+        const chunkOverlapLimit = applyChunkOverlapLimit(this.form);
+        this.destroyRef.onDestroy(() => chunkOverlapLimit?.unsubscribe());
         this.formValue.set(this.form.value);
         this.formSnapshot.set(this.form.value);
     }

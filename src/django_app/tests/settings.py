@@ -53,3 +53,8 @@ FIRST_SETUP_MODE = FirstSetupMode.OPEN
 # would otherwise start a real sender. Tests of the trail turn it on with the `settings` fixture.
 USER_AUDIT_TRAIL_ENABLED = False
 SESSION_AUDIT_TRAIL_ENABLED = False
+
+# Pinned off for the same reason: an organization delete that runs its on-commit callbacks
+# would otherwise call a real chat service and purge its data for the test organization's id.
+# Tests of that purge turn it on with the `settings` fixture and a fake chat.
+CHAT_ENABLED = False

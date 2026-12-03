@@ -1,8 +1,9 @@
 import { CdkTrapFocus } from '@angular/cdk/a11y';
 import { Overlay, OverlayModule, OverlayPositionBuilder, OverlayRef } from '@angular/cdk/overlay';
 import { TemplatePortal } from '@angular/cdk/portal';
-import { NgClass } from '@angular/common';
+import { NgClass, NgTemplateOutlet } from '@angular/common';
 import {
+    AfterViewInit,
     ChangeDetectionStrategy,
     Component,
     computed,
@@ -29,15 +30,27 @@ import { TooltipComponent } from '../tooltip/tooltip.component';
 
 /**
  * An optional trailing action button at the end of an item row. A button with only an icon needs a name, so the label
- * comes with the icon.
+ * comes with the icon. Clicking it emits `itemAction` and leaves the selection and the panel as they are.
  */
 type SelectItemTrailingAction =
-    | { trailingActionIcon?: undefined; trailingActionLabel?: undefined }
+    | {
+          trailingActionIcon?: undefined;
+          trailingActionLabel?: undefined;
+          trailingActionPressed?: undefined;
+          trailingActionTooltip?: undefined;
+      }
     | {
           /** app-svg-icon id of the button (e.g. edit-pencil). */
           trailingActionIcon: string;
           /** Names the button (its aria-label and tooltip), e.g. "Edit". */
           trailingActionLabel: string;
+          /**
+           * Makes the button a toggle that is on (true) or off (false): said by `aria-pressed`, and shown in the accent
+           * color when on. app-select only; app-multi-select ignores it.
+           */
+          trailingActionPressed?: boolean;
+          /** The tooltip, when it should say more than the name, e.g. what a toggle does next. app-select only. */
+          trailingActionTooltip?: string;
       };
 
 export type SelectItem<T = unknown> = SelectItemFields<T> & SelectItemTrailingAction;
@@ -73,6 +86,7 @@ let nextSelectId = 0;
     selector: 'app-select',
     imports: [
         NgClass,
+        NgTemplateOutlet,
         OverlayModule,
         CdkTrapFocus,
         TooltipComponent,
@@ -91,7 +105,7 @@ let nextSelectId = 0;
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class SelectComponent implements ControlValueAccessor {
+export class SelectComponent implements ControlValueAccessor, AfterViewInit {
     icon = input<string>('help_outline');
     label = input<string>('');
     required = input<boolean>(false);
@@ -108,7 +122,7 @@ export class SelectComponent implements ControlValueAccessor {
      * through it alone: a button takes no `aria-invalid`.
      */
     ariaDescribedby = input<string | null>(null);
-    disabled = input<boolean>(false);
+    locked = input<boolean>(false);
     hideTrigger = input<boolean>(false);
     panelClass = input<string | string[]>('');
     variant = input<SelectVariant>('default');
@@ -144,7 +158,7 @@ export class SelectComponent implements ControlValueAccessor {
     allowCustomValue = input<boolean>(false);
     /**
      * When true, renders the selected value as plain text instead of an interactive trigger.
-     * Semantically distinct from `disabled` (which shows a greyed-out clickable control).
+     * Semantically distinct from `locked` (which shows a greyed-out clickable control).
      * Use this for read-only permission views.
      */
     readonly = input<boolean>(false);
@@ -166,6 +180,8 @@ export class SelectComponent implements ControlValueAccessor {
     onCreate = output<void>();
     /** The search text as typed, for a caller that loads `items` by it; cleared ('') when the panel opens or closes. */
     searchChange = output<string>();
+    /** Emits item.value when an item's trailing action button (see SelectItem.trailingActionIcon) is clicked. */
+    itemAction = output<unknown>();
 
     selectedValue = model<unknown | null>(null);
 
@@ -217,7 +233,7 @@ export class SelectComponent implements ControlValueAccessor {
         return labelId ? `${labelId} ${this.triggerId}` : null;
     });
     private controlDisabled = signal(false);
-    isDisabled = computed(() => this.disabled() || this.controlDisabled());
+    isDisabled = computed(() => this.controlDisabled() || this.locked());
 
     selectedItem = computed(() => {
         const value = this.selectedValue();
@@ -262,12 +278,20 @@ export class SelectComponent implements ControlValueAccessor {
     @ViewChild('triggerBtn') triggerBtn!: ElementRef<HTMLButtonElement>;
     @ViewChild('dropdownTemplate') dropdownTemplate!: TemplateRef<unknown>;
 
+    readonly autofocus = input<boolean>(false);
+
     private overlayRef!: OverlayRef;
 
     private overlay = inject(Overlay);
     private overlayPositionBuilder = inject(OverlayPositionBuilder);
     private vcr = inject(ViewContainerRef);
     private destroyRef = inject(DestroyRef);
+
+    ngAfterViewInit(): void {
+        if (this.autofocus()) {
+            queueMicrotask(() => this.triggerBtn?.nativeElement.focus());
+        }
+    }
 
     toggle() {
         if (this.isDisabled() || this.readonly()) return;
