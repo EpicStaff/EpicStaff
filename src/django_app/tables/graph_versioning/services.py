@@ -20,15 +20,17 @@ from tables.models import (
     PythonCode,
 )
 from tables.models.python_models import linked_secrets_prefetch
+from tables.serializers.serializers import _FileAccessWarningSerializer
+from tables.services.machine_file_access.ceiling import _ceiling_for_user
+from tables.services.machine_file_access.copying import _FileAccessCopy
+from tables.services.machine_file_access.versions import (
+    _drop_rows_of_missing_files,
+    _VersionFileAccess,
+)
 from tables.services.secrets.python_code_sites import GRAPH_PYTHON_CODE_SITES
 from tables.services.secrets.secret_code_inspector import SecretCodeInspector
 from tables.services.secrets.secret_use_checks import _CODE_FIELDS, _changed_code_field
 from tables.services.secrets.secret_use_service import SecretActor
-from tables.services.storage_grants.actor import GrantActor
-from tables.services.storage_grants.flow_checks import (
-    actions_granted_in_flows,
-    assert_actor_holds,
-)
 
 # Graph-level ``metadata`` in snapshots saved before the secret FKs landed can carry node data
 # with plaintext credentials (e.g. a Telegram trigger's bot key). The importer nulls them on the
@@ -302,6 +304,10 @@ class GraphVersioningService:
         The new graph is fully independent — own id/uuid, zero GraphVersion rows.
         ``user`` authors and last edits the new graph and every node in it; the
         version's recorded node authorship is not replayed.
+
+        Like a copy, the new flow's machines keep only the file actions ``user`` may hand
+        out, and each dropped action is a ``file_access_dropped`` warning; a surface its
+        nodes attach that gives more is refused.
         """
         source_graph = version.graph
         references = self._references_of(user, source_graph, into=None)
@@ -313,12 +319,12 @@ class GraphVersioningService:
                 prepared.filtered_snapshot["nodes"],
             )
         warnings = list(prepared.filter_warnings)
-        warnings.extend(
-            self._manager.storage_grant_capped_warnings(
-                prepared.filtered_snapshot["nodes"],
-                GrantActor.for_user(user, source_graph.org_id),
-            )
+        # A new flow is a copy: it keeps the file actions its creator may hand out.
+        file_access = _VersionFileAccess.of(
+            prepared.filtered_snapshot["nodes"], source_graph.org_id
         )
+        file_access_copy = _FileAccessCopy.for_user(user, source_graph.org_id)
+        file_access.keep_held(file_access_copy)
 
         graph_name = prepared.converted_snapshot.get("name", "Flow")
         id_mapper = IDMapper() if references is None else references._id_mapper()
@@ -332,6 +338,7 @@ class GraphVersioningService:
                 user=user,
                 _id_mapper=id_mapper,
             )
+        file_access.write(node_mapper)
 
         # Copy labels from source graph
         new_graph.labels.set(source_graph.labels.filter(scope=Label.Scope.FLOW))
@@ -347,6 +354,7 @@ class GraphVersioningService:
         )
 
         self._manager.change_old_warnings_ids(warnings, node_mapper)
+        warnings.extend(_FileAccessWarningSerializer(file_access_copy.dropped, many=True).data)
 
         return {
             "created": True,
@@ -479,24 +487,13 @@ class GraphVersioningService:
                 prepared.converted_snapshot.get("secret_declarations"),
                 prepared.filtered_snapshot["nodes"],
             )
-        # Restoring replaces every node, and the grants of the version are capped to what the
-        # user may hand out (`apply_snapshot_to_graph`), so a version from before grants, whose
-        # missing boxes read as ticked, restores for a user who lacks one of them, with that
-        # box off. What the restore still needs is stricter than the steering rule: every box
-        # ticked anywhere in the current flow. A restore replaces every node's code, so the
-        # restorer must hold every grant the flow's code currently runs with.
-        required = actions_granted_in_flows([graph.id])
+        # Read before applying: recreating the nodes consumes the snapshot's node dicts.
+        file_access = _VersionFileAccess.of(prepared.filtered_snapshot["nodes"], graph.org_id)
         # A call with no acting user is internal (the restore endpoint always has one) and
         # has no one whose permissions could be short.
         if user is not None:
-            assert_actor_holds(GrantActor.for_user(user, graph.org_id), required)
+            file_access.assert_restore_allowed(_ceiling_for_user(user, graph.org_id), graph)
         warnings = list(prepared.filter_warnings)
-        # Before applying: recreating the nodes consumes the snapshot's node dicts.
-        warnings.extend(
-            self._manager.storage_grant_capped_warnings(
-                prepared.filtered_snapshot["nodes"], GrantActor.for_user(user, graph.org_id)
-            )
-        )
 
         auto_backup_id = None
         if backup:
@@ -516,6 +513,7 @@ class GraphVersioningService:
                 user=user,
                 _id_mapper=id_mapper,
             )
+        file_access.write(node_mapper)
         self._manager.restore_node_authorship(
             graph=graph,
             recorded_authorship=prepared.converted_snapshot.get("node_authorship"),
@@ -596,6 +594,12 @@ class GraphVersioningService:
             converted_snapshot,
             dependencies_validation["missing"],
             dependencies_validation["available"],
+        )
+        filter_warnings.extend(
+            _FileAccessWarningSerializer(
+                _drop_rows_of_missing_files(filtered_snapshot["nodes"], version.graph.org_id),
+                many=True,
+            ).data
         )
         return PreparedVersion(
             converted_snapshot=converted_snapshot,

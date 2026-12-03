@@ -14,12 +14,21 @@ from tables.models.graph_models import (
     TaskNode,
     WebhookTriggerNode,
 )
-from tables.services.storage_grants.slots import STORAGE_GRANT_SLOTS
 
+# The flag columns of each model carrying them, by column prefix ("" for a node with one set).
+GRANT_PREFIXES = {
+    PythonNode: ("",),
+    WebhookTriggerNode: ("",),
+    ClassificationDecisionTableNode: ("pre_", "post_"),
+}
 CASES = [
-    pytest.param(model, slot, id=f"{model.__name__}-{slot.prefix or 'node'}")
-    for model, slots in STORAGE_GRANT_SLOTS.items()
-    for slot in slots
+    pytest.param(
+        model,
+        tuple(f"{prefix}storage_grant_{name}" for name in ("read", "write", "delete")),
+        id=f"{model.__name__}-{prefix or 'node'}",
+    )
+    for model, prefixes in GRANT_PREFIXES.items()
+    for prefix in prefixes
 ]
 
 
@@ -38,24 +47,24 @@ def graph(default_org):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize(("model", "slot"), CASES)
-def test_a_row_starts_with_every_box_unticked(model, slot, graph):
+@pytest.mark.parametrize(("model", "flag_names"), CASES)
+def test_a_row_starts_with_every_box_unticked(model, flag_names, graph):
     node = _create(model, graph)
 
     node.refresh_from_db()
-    assert [getattr(node, name) for name in slot.flag_names] == [False] * len(slot.flag_names)
+    assert [getattr(node, name) for name in flag_names] == [False] * len(flag_names)
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize(("model", "slot"), CASES)
-def test_ticked_boxes_are_stored_as_given(model, slot, graph):
-    values = (True, False, True)[: len(slot.flag_names)]
-    flags = dict(zip(slot.flag_names, values, strict=True))
+@pytest.mark.parametrize(("model", "flag_names"), CASES)
+def test_ticked_boxes_are_stored_as_given(model, flag_names, graph):
+    values = (True, False, True)[: len(flag_names)]
+    flags = dict(zip(flag_names, values, strict=True))
 
     node = _create(model, graph, **flags)
 
     node.refresh_from_db()
-    assert [getattr(node, name) for name in slot.flag_names] == list(values)
+    assert [getattr(node, name) for name in flag_names] == list(values)
 
 
 @pytest.mark.parametrize(
@@ -94,10 +103,3 @@ def test_an_account_still_has_exactly_one_owner(default_org):
     with pytest.raises(IntegrityError), transaction.atomic():
         TemporaryStorageAccount.objects.create(access_key="ownerless")
 
-
-def test_every_grant_model_is_listed_for_the_tests_above():
-    assert set(STORAGE_GRANT_SLOTS) == {
-        PythonNode,
-        WebhookTriggerNode,
-        ClassificationDecisionTableNode,
-    }

@@ -557,7 +557,7 @@ def test_copy_drops_rows_the_copier_does_not_hold_and_reports_them(viewer_client
     assert _stored_rows(copied.storage_access_list) == [("report.csv", UNSET, ALLOW, DENY, UNSET)]
     assert response.json()["warnings"] == [
         {
-            "code": "file_access_dropped",
+            "type": "file_access_dropped",
             "path": "report.csv",
             "source": "code",
             "actions": ["delete"],

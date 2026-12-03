@@ -14,6 +14,8 @@ else:
 - `default_surfaces`: the rows an agent's realtime chat gets from its default and
   owned surfaces.
 - `copying`: what a copy carries over, and what it drops for the response to warn about.
+- `versions`: the file access a flow version keeps, and what restoring it or making a
+  flow from it brings back.
 - `tool_lock`: what changing a python tool's code or a venv's libraries requires: every
   file action of the machines that code runs with (`PythonToolCodeLock`).
 - `rows`: reading rows, stored or about to be saved, for all of the above.

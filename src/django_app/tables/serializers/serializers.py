@@ -23,14 +23,15 @@ from tables.services.trigger_test_run.registry import TEST_RUN_STRATEGIES
 from tables.validators.trigger_payload_validator import validate_trigger_payload
 
 
-class _CopyWarningSerializer(serializers.Serializer):
-    """One thing a copy left out, as its response tells it: a file action the copier does not hold.
+class _FileAccessWarningSerializer(serializers.Serializer):
+    """A file action a machine lost, as a copy's or a flow version's `warnings` tell it.
 
-    Rendered from a `DroppedFileAccess`; `actions` are the dropped flags' action names
-    (list, view, edit, delete) and `source` the node or surface the row belonged to.
+    Rendered from a `DroppedFileAccess`: the creator does not hold the action, or (a
+    version's row) the file no longer exists. `actions` are the dropped flags' action
+    names (list, view, edit, delete) and `source` the node or surface the row belonged to.
     """
 
-    code = serializers.CharField(read_only=True)
+    type = serializers.CharField(read_only=True)
     path = serializers.CharField(read_only=True, help_text="The file or folder, from the org root.")
     source = serializers.CharField(
         read_only=True, help_text="The node or surface whose row lost the actions."
@@ -40,16 +41,20 @@ class _CopyWarningSerializer(serializers.Serializer):
 
     def to_representation(self, dropped):
         actions = [flag.action_name for flag in dropped.flags]
-        held_word = "it" if len(actions) == 1 else "them"
+        listed = ", ".join(actions)
+        if not dropped.file_gone:
+            held_word = "it" if len(actions) == 1 else "them"
+            message = f"Dropped {listed} on '{dropped.path}' in '{dropped.source}' — you do not hold {held_word}"
+        elif dropped.path:
+            message = f"Dropped {listed} on '{dropped.path}' in '{dropped.source}' — the file no longer exists"
+        else:
+            message = f"Dropped {listed} on a deleted file in '{dropped.source}'"
         return {
-            "code": "file_access_dropped",
+            "type": "file_access_dropped",
             "path": dropped.path,
             "source": dropped.source,
             "actions": actions,
-            "message": (
-                f"Dropped {', '.join(actions)} on '{dropped.path}' in '{dropped.source}' — "
-                f"you do not hold {held_word}"
-            ),
+            "message": message,
         }
 
 

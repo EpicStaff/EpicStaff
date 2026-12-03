@@ -55,19 +55,28 @@ class _FileAccessCopy:
         `items` have their `storage_file` loaded. A flag the copier does not hold is
         left unset and recorded in `dropped`; every row is copied.
         """
-        items = list(items)
-        file_ids = {item.storage_file.path: item.storage_file_id for item in items}
-        kept, dropped = self._ceiling.held_subset(
+        return self.held_rows(
             (
+                item.storage_file_id,
                 (
                     item.storage_file.path,
                     item.storage_file.item_type,
                     *(getattr(item, name) for name in _FLAG_NAMES),
-                )
-                for item in items
-            ),
-            source=self._source,
+                ),
+            )
+            for item in items
         )
+
+    def held_rows(
+        self, rows: Iterable[tuple[int, FileAccessRow]]
+    ) -> list[tuple[int, FileAccessRow]]:
+        """Return the rows, each with its file's id, lowered to what the copier may hand out.
+
+        As `rows_of`, for rows that are not stored items (a version's rows).
+        """
+        rows = list(rows)
+        file_ids = {row[0]: file_id for file_id, row in rows}
+        kept, dropped = self._ceiling.held_subset((row for _, row in rows), source=self._source)
         self.dropped.extend(dropped)
         return [(file_ids[row[0]], row) for row in kept]
 

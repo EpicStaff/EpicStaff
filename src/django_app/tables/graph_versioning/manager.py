@@ -23,7 +23,6 @@ from tables.graph_versioning.constants import (
     _DEPENDENCY_ENTITY_TYPES,
     _DEPENDENCY_MODELS,
     _EXCLUDED_GRAPH_SCALARS,
-    _GRANT_MODEL_BY_NODE_TYPE,
     _ORG_CHECKED_DEPENDENCY_TYPES,
     _VENV_CODE_FIELDS_BY_NODE_TYPE,
 )
@@ -49,14 +48,12 @@ from tables.models.graph_models import StartNode, TelegramTriggerNode
 from tables.models.python_models import linked_secrets_prefetch
 from tables.services.copy_services.helpers import next_copy_name
 from tables.services.key_value_table_service import KeyValueTableService
+from tables.services.machine_file_access.versions import _add_to_snapshot
 from tables.services.persistent_variables_service import (
     PersistentVariablesService,
 )
 from tables.services.secrets.pinned_principal_rules import pinned_principal_of_user
 from tables.services.secrets.python_code_sites import GRAPH_PYTHON_CODE_SITES
-from tables.services.storage_grants.actor import GrantActor
-from tables.services.storage_grants.capping import cap_grant_data_reporting
-from tables.services.storage_grants.errors import describe_permissions
 
 _TELEGRAM_BOT_KEY_FIELD = "telegram_bot_api_key_secret"
 
@@ -91,8 +88,13 @@ class GraphVersioningManager:
         """
         Serialize the graph's internal state (metadata, nodes, edges)
         into a JSON-serializable dict.
+
+        Unlike an export, each node also keeps its machine file access, so a restore
+        brings it back (see `machine_file_access.versions`).
         """
-        return self._graph_strategy.export_entity(graph)
+        snapshot = self._graph_strategy.export_entity(graph)
+        _add_to_snapshot(graph, snapshot["nodes"])
+        return snapshot
 
     def collect_secret_declarations(self, *, graph: Graph) -> dict:
         """Which secret names each of this graph's Python-code sites declares."""
@@ -985,40 +987,6 @@ class GraphVersioningManager:
                     }
                 )
 
-        return warnings
-
-    @staticmethod
-    def storage_grant_capped_warnings(snapshot_nodes: list[dict], actor: GrantActor) -> list[dict]:
-        """One warning per code slot whose storage boxes the actor's permissions will untick.
-
-        Creating the nodes of a snapshot caps their grant flags to what ``actor`` holds
-        (``cap_grant_data``); this reports what that drops, so the user learns which
-        boxes to re-tick. Anchored like the other node warnings: ``node_id`` is the
-        snapshot node id, for ``change_old_warnings_ids``. Run on the filtered snapshot,
-        so only nodes that are recreated are reported.
-        """
-        warnings: list[dict] = []
-        for node in snapshot_nodes:
-            node_type = node.get("node_type")
-            model = _GRANT_MODEL_BY_NODE_TYPE.get(node_type)
-            if model is None:
-                continue
-            _, dropped_slots = cap_grant_data_reporting(node, actor, model=model)
-            for dropped in dropped_slots:
-                warnings.append(
-                    {
-                        "type": "storage_grant_capped",
-                        "node_name": node.get("node_name") or node_type,
-                        "node_type": node_type,
-                        "node_id": node.get("id"),
-                        "field": dropped.code_field,
-                        "dropped_grants": [action.value for action in dropped.actions],
-                        "missing_permissions": [
-                            describe_permissions([permission])
-                            for permission in actor.missing_permissions(dropped.actions)
-                        ],
-                    }
-                )
         return warnings
 
     def _clean_system_one_config_refs(

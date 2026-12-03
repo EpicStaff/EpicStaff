@@ -50,8 +50,6 @@ from tables.services.machine_file_access.node_lists import _file_ids_in_node_lis
 from tables.services.node_number_service import NodeNumberService, source_order_key
 from tables.services.secrets.pinned_principal_rules import pinned_principal_of_user
 from tables.services.secrets.secret_code_inspector import SecretCodeInspector
-from tables.services.storage_grants.actor import grant_actor_for
-from tables.services.storage_grants.capping import cap_grant_data
 from tables.services.trigger_nodes import TriggerNodeInspector, trigger_node_access
 
 # Every reverse relation on Graph that holds its content (nodes, notes, edges).
@@ -579,9 +577,6 @@ class GraphStrategy(EntityImportExportStrategy):
         )
         kept_uuids = KeptNodeUuids(graph) if keep_node_uuids else None
         created_nodes = []
-        # Imported flags are capped to what the importer may hand out, so a file cannot
-        # grant more than its importer could set by hand.
-        grant_actor = grant_actor_for(user, graph)
 
         for (entity_type, node_data), node_number in nodes_to_create:
             old_id = node_data.get("id")
@@ -590,10 +585,9 @@ class GraphStrategy(EntityImportExportStrategy):
             node_uuid = node_data.pop("uuid", None)
 
             strategy = entity_registry.get_strategy(entity_type)
-            node_model = strategy.serializer_class.Meta.model
-            # File access lists are never imported (an import's nodes reach no files), so
-            # they need no check; the old flags are still capped until their columns go.
-            node_data = cap_grant_data(node_data, grant_actor, model=node_model)
+            # File access is never imported (the node serializers leave the lists out, the
+            # inline surfaces leave their rows out): an imported node reaches no files. A
+            # version restore writes its file access itself (`machine_file_access.versions`).
 
             # Node strategies resolve their parent graph via
             # id_mapper.get_or_none(GRAPH, node_data["graph"]). For a full-graph

@@ -63,9 +63,9 @@ _MACHINE_SLOTS: dict[type[Model], tuple[_MachineSlot, ...]] = {
 }
 
 
-def _file_ids_in_node_lists(graph: Model) -> set[int]:
-    """The files the file access lists of `graph`'s live nodes name, in one query."""
-    in_a_node_list = reduce(
+def _in_node_lists_of(graph: Model) -> Q:
+    """Select the `NodeStorageAccessItem` rows of the lists of `graph`'s live nodes."""
+    return reduce(
         or_,
         (
             Q(access_list_id__in=model._default_manager.filter(graph=graph).values(slot.list_field))
@@ -73,8 +73,12 @@ def _file_ids_in_node_lists(graph: Model) -> set[int]:
             for slot in slots
         ),
     )
+
+
+def _file_ids_in_node_lists(graph: Model) -> set[int]:
+    """The files the file access lists of `graph`'s live nodes name, in one query."""
     return set(
-        NodeStorageAccessItem.objects.filter(in_a_node_list).values_list(
+        NodeStorageAccessItem.objects.filter(_in_node_lists_of(graph)).values_list(
             "storage_file_id", flat=True
         )
     )

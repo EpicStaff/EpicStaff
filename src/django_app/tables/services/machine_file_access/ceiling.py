@@ -25,17 +25,21 @@ _VIEW = int(Permission.READ)
 
 @dataclass(frozen=True)
 class DroppedFileAccess:
-    """The flags of one file access row a copy left unset, because the copier does not hold them.
+    """The allowed flags of one file access row a copy or a version restore did not carry over.
 
     Attributes:
         path: The file or folder of the row, as `StorageFile.path` holds it.
         flags: The dropped flags (`FILE_ACCESS_FLAGS` entries), in row order.
         source: The node or surface whose row it is, by name; "" when not told.
+        file_gone: The flags were dropped because the file no longer exists (a flow
+            version's row), not because the saver does not hold them; `path` is ""
+            when the file is gone for good.
     """
 
     path: str
     flags: tuple[_FileAccessFlag, ...]
     source: str = ""
+    file_gone: bool = False
 
 
 @dataclass(frozen=True)

@@ -22,7 +22,7 @@ from tables.serializers.serializers import (
     InspectImportRequestSerializer,
     ToolUsageDetailSerializer,
     ToolUsageSerializer,
-    _CopyWarningSerializer,
+    _FileAccessWarningSerializer,
 )
 from tables.serializers.transfer_job_serializers import (
     ExportJobCreatedSerializer,
@@ -99,7 +99,9 @@ class CopyActionMixin:
                 **self.copy_serializer_class(
                     result.instance, context=self.get_serializer_context()
                 ).data,
-                "warnings": _CopyWarningSerializer(result.dropped_file_access, many=True).data,
+                "warnings": _FileAccessWarningSerializer(
+                    result.dropped_file_access, many=True
+                ).data,
             },
             status=status.HTTP_201_CREATED,
         )

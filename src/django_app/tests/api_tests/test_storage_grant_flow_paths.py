@@ -1,9 +1,8 @@
-"""Storage grants across export/import, partial import and version snapshots.
+"""The retired storage grant flags across export/import, partial import and version snapshots.
 
-Every path that carries a flow's nodes through an export or a snapshot keeps the grant
-flags, reads a flag that an old file or version does not carry as ticked, lowers the ones
-the acting user may not hand out, and a version restore needs every box of the flow it
-replaces. A copy carries file access lists instead (`test_machine_file_access_ceiling`).
+The flags no longer give code any access (file access lists do), so every path carries
+them as they are, until their columns go. File access lists in versions are pinned by
+`test_storage_access_list_restore`, in copies by `test_machine_file_access_ceiling`.
 Exercised over HTTP with the real services.
 """
 
@@ -32,7 +31,7 @@ from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
-# Export: a copy, and a flow made from a version, need it on the source flow.
+# Every action on a type.
 ALL_PERMISSIONS = (
     Permission.CREATE
     | Permission.READ
@@ -40,10 +39,6 @@ ALL_PERMISSIONS = (
     | Permission.DELETE
     | Permission.EXPORT
     | Permission.USE
-)
-ALL_THREE_MESSAGE = (
-    "This code runs with Files: Read, Files: Create, Files: Update, Files: Delete, which you don't have. "
-    "Contact an admin to change it."
 )
 
 
@@ -120,19 +115,6 @@ def target(acme):
 @pytest.fixture
 def admin_client(client_as, admin_acme, acme):
     client = client_as(admin_acme)
-    client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
-    return client
-
-
-@pytest.fixture
-def no_files_client(client_as, custom_role_user, acme):
-    permissions = {
-        ResourceType.FLOWS: ALL_PERMISSIONS,
-        ResourceType.WEBHOOKS: ALL_PERMISSIONS,
-        ResourceType.TOOLS: Permission.CREATE | Permission.READ,
-        ResourceType.AUDIT: Permission.READ,
-    }
-    client = client_as(custom_role_user(acme, "nofiles-flow@example.com", permissions))
     client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
     return client
 
@@ -223,97 +205,6 @@ def test_every_flag_survives_every_path_when_the_user_may_hand_it_out(
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("path", list(PATHS))
-def test_flags_the_user_may_not_hand_out_are_lowered(
-    path, source, target, no_files_client
-):
-    result = PATHS[path](no_files_client, source, target)
-
-    state = _flag_state(result)
-    flags = [value for rows in state.values() for row in rows for _, value in row]
-    assert set(flags) == {False}
-
-
-@pytest.mark.django_db
-def test_a_partial_import_lowers_only_what_the_user_lacks(
-    source, target, make_files_client
-):
-    reader = make_files_client(Permission.READ)
-
-    content = _partial_import(reader, source, target)
-
-    state = _flag_state(content)
-    kept = {name for row in state["PythonNode"] for name, value in row if value}
-    assert kept == {"storage_grant_read"}
-    assert {name for rows in state.values() for row in rows for name, value in row if value} == {
-        "storage_grant_read",
-        "pre_storage_grant_read",
-    }
-
-
-def _without_grant_keys(data: dict) -> dict:
-    """The export `data` as a file written before grants existed would hold it."""
-    for graph_data in data[EntityType.GRAPH]:
-        for node_data in graph_data["nodes"]:
-            for key in [key for key in node_data if "storage_grant_" in key]:
-                del node_data[key]
-    return data
-
-
-def _import_legacy_file(client, graph):
-    response = client.post(
-        reverse("graphs-import-entity"),
-        {
-            "file": data_to_json_file(
-                data=_without_grant_keys(_export(graph)), filename="legacy.json"
-            )
-        },
-        format="multipart",
-    )
-    assert response.status_code == status.HTTP_200_OK, response.content
-    return Graph.objects.latest("pk")
-
-
-@pytest.mark.django_db
-def test_an_old_export_without_grant_keys_reads_as_ticked_then_capped(
-    source, make_files_client, admin_client
-):
-    reader = make_files_client(Permission.READ)
-
-    by_admin = _import_legacy_file(admin_client, source)
-    by_reader = _import_legacy_file(reader, source)
-
-    assert [
-        (n.storage_grant_read, n.storage_grant_write, n.storage_grant_delete)
-        for n in by_admin.python_node_list.all()
-    ] == [(True, True, True)] * 2
-    assert [
-        (n.storage_grant_read, n.storage_grant_write, n.storage_grant_delete)
-        for n in by_reader.python_node_list.all()
-    ] == [(True, False, False)] * 2
-
-
-@pytest.fixture
-def make_files_client(client_as, custom_role_user, acme):
-    made = []
-
-    def _make(files):
-        made.append(files)
-        permissions = {
-            ResourceType.FLOWS: ALL_PERMISSIONS,
-            ResourceType.WEBHOOKS: ALL_PERMISSIONS,
-            ResourceType.TOOLS: Permission.CREATE | Permission.READ,
-            ResourceType.AUDIT: Permission.READ,
-            ResourceType.FILES: files,
-        }
-        client = client_as(custom_role_user(acme, f"files-flow-{len(made)}@example.com", permissions))
-        client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
-        return client
-
-    return _make
-
-
-@pytest.mark.django_db
 def test_the_grants_are_loaded_with_the_flow(source, admin_client):
     response = admin_client.get(reverse("graphs-detail", args=[source.id]))
 
@@ -327,40 +218,7 @@ def test_the_grants_are_loaded_with_the_flow(source, admin_client):
 
 
 @pytest.mark.django_db
-def test_restoring_a_version_needs_every_box_the_flow_has_ticked(
-    source, admin_client, no_files_client
-):
-    version = GraphVersioningService().save_version(graph=source, name="v1")
-    before = _flag_state(source)
-
-    refused = _restore(no_files_client, version, source)
-    allowed = _restore(admin_client, version, source)
-
-    assert refused.status_code == status.HTTP_403_FORBIDDEN
-    assert refused.data["message"] == ALL_THREE_MESSAGE
-    assert allowed.status_code == status.HTTP_200_OK, allowed.content
-    assert _flag_state(source) == before
-
-
-@pytest.mark.django_db
-def test_restoring_over_a_flow_whose_current_grants_the_user_lacks_is_refused(
-    source, acme, no_files_client
-):
-    plain = Graph.objects.create(name="plain-flow", org=acme)
-    StartNode.objects.create(graph=plain, variables={})
-    PythonNode.objects.create(graph=plain, python_code=_code(), **_flags("", (False, False, False)))
-    version = GraphVersioningService().save_version(graph=plain, name="plain")
-    PythonNode.objects.filter(graph=plain).update(**_flags("", (False, True, False)))
-
-    response = _restore(no_files_client, version, plain)
-
-    assert response.status_code == status.HTTP_403_FORBIDDEN
-    assert "Files: Create, Files: Update" in response.data["message"]
-    assert PythonNode.objects.get(graph=plain).storage_grant_write is True
-
-
-@pytest.mark.django_db
-def test_another_orgs_version_is_a_404_before_any_grant_check(
+def test_another_orgs_version_is_a_404(
     source, beta, client_as, custom_role_user
 ):
     version = GraphVersioningService().save_version(graph=source, name="v1")
@@ -372,33 +230,3 @@ def test_another_orgs_version_is_a_404_before_any_grant_check(
     response = _restore(outsider, version, source)
 
     assert response.status_code == status.HTTP_404_NOT_FOUND
-
-
-@pytest.fixture
-def legacy_flow(acme):
-    legacy = Graph.objects.create(name="legacy-flow", org=acme)
-    StartNode.objects.create(graph=legacy, variables={})
-    PythonNode.objects.create(graph=legacy, python_code=_code())
-    return legacy
-
-
-@pytest.mark.django_db
-def test_a_version_from_before_grants_restores_for_a_partial_holder_with_the_boxes_capped(
-    legacy_flow, make_files_client
-):
-    version = GraphVersioningService().save_version(graph=legacy_flow, name="legacy")
-    for node_data in version.snapshot["nodes"]:
-        for key in [key for key in node_data if "storage_grant_" in key]:
-            del node_data[key]
-    version.save(update_fields=["snapshot"])
-    member_like = make_files_client(Permission.READ | Permission.CREATE | Permission.UPDATE)
-
-    response = _restore(member_like, version, legacy_flow)
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    node = PythonNode.objects.get(graph=legacy_flow)
-    assert (node.storage_grant_read, node.storage_grant_write, node.storage_grant_delete) == (
-        True,
-        True,
-        False,
-    )
