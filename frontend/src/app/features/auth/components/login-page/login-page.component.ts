@@ -119,7 +119,7 @@ export class LoginPageComponent implements OnInit {
                     }
                     // Login failure on bad credentials — show as form-level error.
                     this.serverErrorsRef.setErrors([
-                        { attr: null, detail: extractServerMessage(err) ?? 'Login failed. Please try again.' },
+                        { attr: null, detail: extractServerMessage(err) ?? 'Log in failed. Please try again.' },
                     ]);
                 },
             });

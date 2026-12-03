@@ -10,6 +10,7 @@ from domain.errors import (
     GraphNotIndexedError,
     GraphRagConfigNotFoundError,
     InvalidArtifactArchiveError,
+    InvalidChunkingConfigError,
     KnowledgeError,
     NotRunningOperationError,
     RagInProcessingError,
@@ -61,6 +62,9 @@ CLIENT_ERROR_ANSWERS: dict[type[KnowledgeError], ClientErrorAnswer] = {
     ),
     InvalidArtifactArchiveError: ClientErrorAnswer(
         status_codes.HTTP_400_BAD_REQUEST, "invalid_artifact_archive", "WARNING"
+    ),
+    InvalidChunkingConfigError: ClientErrorAnswer(
+        status_codes.HTTP_400_BAD_REQUEST, "invalid_chunking_config", "WARNING"
     ),
     GraphArtifactsNotReadyError: ClientErrorAnswer(
         status_codes.HTTP_409_CONFLICT, "graph_artifacts_not_ready", "INFO"

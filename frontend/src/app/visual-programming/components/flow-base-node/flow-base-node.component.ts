@@ -43,7 +43,6 @@ import {
     KeyValueNodeModel,
     NodeModel,
     PythonNodeModel,
-    ScheduleTriggerNodeModel,
     StartNodeModel,
     SubGraphNodeModel,
     TaskNodeModel,
@@ -55,6 +54,7 @@ import { FlowService } from '../../services/flow.service';
 import { FlowDiffStateService } from '../../services/flow-diff-state.service';
 import { FlowReadOnlyService } from '../../services/flow-readonly.service';
 import { FlowSettingsService } from '../../services/flow-settings.service';
+import { WebhookTriggerStatesStorageService } from '../../services/webhook-trigger-states-storage.service';
 import { FieldChange, fieldChangeFor, FieldName, NodeDiffStatus, showsFieldMarks } from '../../utils/diff';
 import { FontSizeSelectComponent } from '../font-size-select/font-size-select.component';
 import { ClassificationDecisionTableNodeComponent } from '../nodes-components/classification-decision-table-node/classification-decision-table-node.component';
@@ -93,6 +93,7 @@ export class FlowBaseNodeComponent implements OnInit {
     private readonly flowSettings = inject(FlowSettingsService);
     public readonly isReadOnly = inject(FlowReadOnlyService).isReadOnly;
     private readonly flowDiffState = inject(FlowDiffStateService);
+    private readonly webhookTriggerStates = inject(WebhookTriggerStatesStorageService);
 
     @Input({ required: true }) node!: NodeModel;
     @Output() fNodeSizeChange = new EventEmitter<{
@@ -143,6 +144,9 @@ export class FlowBaseNodeComponent implements OnInit {
     public ngOnInit(): void {
         if (this.node.type === NodeType.KEY_VALUE && this.keyValueTablesStorage.tables().length === 0) {
             this.keyValueTablesStorage.loadTables().pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
+        }
+        if (this.node.type === NodeType.WEBHOOK_TRIGGER || this.node.type === NodeType.TELEGRAM_TRIGGER) {
+            this.webhookTriggerStates.load();
         }
     }
 
@@ -357,11 +361,11 @@ export class FlowBaseNodeComponent implements OnInit {
         if (agentId == null) return '';
         const agent = this.agentDefinitionsApi.definitions().find((a) => a.id === agentId);
         if (!agent) return '';
-        if (agent.llm_config == null) return 'The assigned agent has no LLM model configured.';
+        if (agent.llm_config == null) return 'The assigned agent has no AI model configured.';
         if (!this.llmConfigStorage.isConfigsLoaded()) return '';
         const availableIds = new Set(this.llmConfigStorage.configs().map((c) => c.id));
         if (!availableIds.has(agent.llm_config)) {
-            return "The assigned agent's LLM model was deleted. Reassign a model to the agent.";
+            return "The assigned agent's AI model was deleted. Reassign a model to the agent.";
         }
         return '';
     }
@@ -443,11 +447,21 @@ export class FlowBaseNodeComponent implements OnInit {
         return this.noteNode?.data.fontSize || 14;
     }
 
-    get isScheduleTriggerActive(): boolean {
-        return (
-            this.node.type === NodeType.SCHEDULE_TRIGGER &&
-            (this.node as ScheduleTriggerNodeModel).data?.isActive === true
-        );
+    /**
+     * A trigger node that is on, marked with a dot before its name: an active schedule, or a webhook or Telegram node
+     * whose webhook trigger is online. Off, or with no trigger picked: no dot.
+     */
+    protected get isTriggerActive(): boolean {
+        const node = this.node;
+        switch (node.type) {
+            case NodeType.SCHEDULE_TRIGGER:
+                return node.data?.isActive === true;
+            case NodeType.WEBHOOK_TRIGGER:
+            case NodeType.TELEGRAM_TRIGGER:
+                return this.webhookTriggerStates.isOnline(node.data.webhook_trigger);
+            default:
+                return false;
+        }
     }
 
     public getSelectedFlowUrl(): string | null {

@@ -122,6 +122,25 @@ async def test_naive_chunks_in_memory_without_preview_chunks():
     assert repo.writes == []
 
 
+async def test_naive_does_not_count_preview_chunks_of_a_config_outside_the_limits():
+    one_unit_step = CHUNKING.model_copy(update={"chunk_size": 1001, "chunk_overlap": 1000})
+    outside = Document(
+        id=1,
+        name="doc_1.txt",
+        content=b"never read",
+        config=one_unit_step,
+        status=DocumentStatusEnum.NEW,
+        preview_chunks=[PreviewChunk(text="hello world")],
+    )
+    orchestrator, _ = _naive([outside, _document(2)])
+
+    result = await orchestrator.execute(
+        GetIndexEstimate(rag_id=1, document_ids=frozenset({1, 2}))
+    )
+
+    assert result.chunk_count == 2
+
+
 async def test_naive_skips_and_does_not_count_a_document_that_fails_to_chunk(monkeypatch):
     def failing_extractor(extension):
         raise ValueError("corrupt file")

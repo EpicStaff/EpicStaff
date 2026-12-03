@@ -235,9 +235,11 @@ function withNodeNumbers(flow: FlowModel, numbersByNodeId: ReadonlyMap<string, n
 }
 
 export const TEST_RUN_NODE_GONE_MESSAGE = 'This node no longer exists — reload the flow';
-export const TEST_RUN_NODE_NOT_SAVED_MESSAGE = 'Click Save in the top panel to save the graph before running a test';
+export const TEST_RUN_NODE_NOT_SAVED_MESSAGE = 'Click Save in the top panel to save the flow before running a test';
 export const RUN_WHILE_SAVING_MESSAGE = 'The flow is being saved. Run again when it is saved.';
 export const TEST_RUN_PAYLOAD_REJECTED_MESSAGE = 'Test payload rejected — open the node to see why';
+// The code of a 400 that lists every problem with a test-run payload, one item each.
+const TEST_RUN_PAYLOAD_INVALID_CODE = 'test_run_payload_invalid';
 export const extractParentNotUpdatedMessage = (subflowName: string): string =>
     `Subflow "${subflowName}" was created, but another flow was opened before the original flow was updated — the extracted nodes are still in it`;
 export const REMOTE_SAVE_RELOAD_FAILED_MESSAGE = 'Failed to load the latest version of this flow — refresh it';
@@ -536,7 +538,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
             if (event.saved_by.user_id === currentId) return;
 
             const savedBy = event.saved_by.display_name ?? `User ${event.saved_by.user_id}`;
-            this.toastService.info(`Graph was saved by ${savedBy}`, 4000, 'bottom-right');
+            this.toastService.info(`Flow was saved by ${savedBy}`, 4000, 'bottom-right');
 
             this.remoteSave.set({ graphId: event.graph_id, saveVersion: event.new_save_version });
         });
@@ -637,13 +639,13 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
             .nodes()
             .find((node): node is SubGraphNodeModel => node.id === subGraphNodeId && node.type === NodeType.SUBGRAPH);
         if (!subGraphNode) {
-            this.toastService.error('SubGraph node not found');
+            this.toastService.error('Flow node not found');
             return;
         }
 
         const subgraphId = subGraphNode.data.id;
         if (!subgraphId) {
-            this.toastService.error('SubGraph node has no linked flow');
+            this.toastService.error('Flow node has no linked flow');
             return;
         }
 
@@ -677,7 +679,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                                         title: 'Unpack Subflow',
                                         message:
                                             `This subflow is used in ${otherFlowIds.length} other flow(s). ` +
-                                            `Unpack <strong>${escapeHtml(subflowName)}</strong> into the current graph?`,
+                                            `Unpack <strong>${escapeHtml(subflowName)}</strong> into the current flow?`,
                                         confirmText: 'Unpack',
                                         cancelText: 'Cancel',
                                         type: 'warning',
@@ -736,7 +738,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
             )
             .subscribe((deleted) => {
                 const suffix = deleted ? ' and deleted the subflow' : '';
-                this.toastService.success(`Unpacked "${subflowName}" into the current graph${suffix}`);
+                this.toastService.success(`Unpacked "${subflowName}" into the current flow${suffix}`);
             });
     }
 
@@ -1242,7 +1244,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
             catchError((err: HttpErrorResponse) => {
                 if (err.status === 409) {
                     this.toastService.warning(
-                        'This graph was modified by another user. Please refresh to see the latest changes.'
+                        'This flow was modified by another user. Please refresh to see the latest changes.'
                     );
                 } else if (err.status === 400) {
                     if (!this.isCurrentGraph(graphId)) return EMPTY;
@@ -1330,7 +1332,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
         );
         this.sidePanelService.notifyGraphSaved();
         if (showSuccessToast) {
-            this.toastService.success('Graph saved successfully');
+            this.toastService.success('Flow saved successfully');
             this.warnIfCdtMissingLlmConfig(patchedFlow);
         }
     }
@@ -1465,7 +1467,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
             catchError((err: HttpErrorResponse) => {
                 if (err.status === 409) {
                     this.toastService.warning(
-                        'This graph was modified by another user. Please refresh to see the latest changes.'
+                        'This flow was modified by another user. Please refresh to see the latest changes.'
                     );
                 } else if (err.status === 400) {
                     if (!this.isCurrentGraph(graphId)) return EMPTY;
@@ -1620,9 +1622,10 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
 
     private reportTestRunError(nodeId: string, error: HttpErrorResponse): void {
         if (error.status === 400) {
-            // Each problem with the payload on its own line; errors of named fields read better joined, with their names.
+            // Each problem with the payload on its own line; other refusals of named fields read better joined, with their names.
             const errors = extractApiErrors(error);
-            const isMessageList = errors.length > 0 && errors.every(({ attr }) => attr === null);
+            const isMessageList =
+                errors.length > 0 && errors.every(({ code }) => code === TEST_RUN_PAYLOAD_INVALID_CODE);
             this.flowTestRunService.setServerErrors(
                 nodeId,
                 isMessageList ? errors.map(({ detail }) => detail) : [httpFailureReason(error)]
@@ -1706,7 +1709,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
         if (flowUuid && startNodeInitialState) {
             const curlCommand = buildCurlCommand(flowUuid, startNodeInitialState, apiUrl, window.location.origin);
             this.copyToClipboard(curlCommand);
-            this.toastService.success('cURL command copied! Keep only one auth header: access token or API key.');
+            this.toastService.success('cURL command copied! Replace <YOUR_API_KEY> with your API key.');
         } else {
             this.toastService.error('Unable to generate cURL: Missing flow ID or start node data');
         }
@@ -1896,7 +1899,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
         const blockedCount = this.countBlockedSubgraphNodes(this.loadedFlowState());
         if (blockedCount > 0) {
             this.toastService.warning(
-                `${blockedCount} subgraph node(s) reference missing flows and were blocked.`,
+                `${blockedCount} Flow node(s) reference missing flows and were blocked.`,
                 6000,
                 'bottom-right'
             );
@@ -1910,7 +1913,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                 const cdtMissingCount = this.countCdtNodesWithMissingLlmConfig(loadedFlow, configs);
                 if (cdtMissingCount > 0) {
                     this.toastService.warning(
-                        `${cdtMissingCount} classification decision table node(s) reference a missing LLM config.`,
+                        `${cdtMissingCount} classification decision table node(s) reference a missing model configuration.`,
                         6000,
                         'bottom-right'
                     );
@@ -1935,6 +1938,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                     data?: {
                         table?: {
                             default_llm_config?: number | null;
+                            fallback_llm_config?: number | null;
                             prompts?: Record<string, { llm_config: number | null; kind?: SystemOnePromptKind }>;
                         };
                     };
@@ -1948,8 +1952,12 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                     if (prompt.kind !== 'system_one' && prompt.llm_config == null) return true;
                 }
             }
-            // Deleted-config references also count as missing.
-            if (table.default_llm_config != null && !availableIds.has(table.default_llm_config)) {
+            // Deleted-config references also count as missing, the fallback included.
+            if (
+                [table.default_llm_config, table.fallback_llm_config].some(
+                    (configId) => configId != null && !availableIds.has(configId)
+                )
+            ) {
                 return true;
             }
             if (table.prompts) {
@@ -1971,7 +1979,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
         const count = this.countCdtNodesWithMissingLlmConfig(flowState, this.llmConfigStorageService.configs());
         if (count > 0) {
             this.toastService.warning(
-                `${count} decision table node(s) have a prompt with a missing LLM config.`,
+                `${count} decision table node(s) have a prompt with a missing model configuration.`,
                 6000,
                 'bottom-right'
             );

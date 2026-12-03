@@ -17,6 +17,7 @@ __all__ = [
     "GraphRagConfigNotFoundError",
     "IncompleteTableFilterError",
     "InvalidArtifactArchiveError",
+    "InvalidChunkingConfigError",
     "KnowledgeError",
     "NoPreviewChunksProducedError",
     "NotRunningOperationError",
@@ -75,6 +76,12 @@ class FileTextExtractingError(KnowledgeError):
 class ChunkingError(KnowledgeError):
     code = KnowledgeErrorCode.CHUNKING_FAILED
     message_template = "{chunker} failed to chunk text."
+
+
+class InvalidChunkingConfigError(KnowledgeError):
+    code = KnowledgeErrorCode.INVALID_CHUNKING_CONFIG
+    server_side = False
+    message_template = "Invalid chunking config: {reason}."
 
 
 class EmbeddingError(KnowledgeError):

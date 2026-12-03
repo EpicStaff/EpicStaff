@@ -47,5 +47,5 @@ export const ENTITY_DISPLAY_FIELDS: Record<string, { field: string; label: strin
         { field: 'provider_name', label: 'Provider' },
         { field: 'is_custom', label: 'Custom' },
     ],
-    RealtimeConfig: [{ field: 'custom_name', label: 'Config Name' }],
+    RealtimeConfig: [{ field: 'custom_name', label: 'Model Configuration Name' }],
 };

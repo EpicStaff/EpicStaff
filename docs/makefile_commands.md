@@ -315,7 +315,8 @@ start while one of them is missing. Also either set `NGINX_SSL_MODE=off` or prov
 certificates (see [setup/ssl.md](setup/ssl.md)).
 
 For a public deployment, also set the host-facing values in `src/.env` by hand —
-`NGINX_SERVER_NAME` (the public domain), `DJANGO_FRONTEND_BASE_URL`, `DJANGO_ALLOWED_HOSTS`
+`NGINX_SERVER_NAME` (the public domain), `DJANGO_FRONTEND_BASE_URL`, `WEBHOOK_PUBLIC_BASE_URL`
+(the address outside services call webhooks on, normally the same one), `DJANGO_ALLOWED_HOSTS`
 (default `*`), `NGINX_SSL_MODE` together with `DJANGO_REFRESH_COOKIE_SECURE=true` for HTTPS
 (see [setup/ssl.md](setup/ssl.md)), `DJANGO_CORS_ALLOWED_ORIGINS` only when the frontend and
 API are on different origins (see [setup/cors.md](setup/cors.md)), and the SMTP values
@@ -323,9 +324,10 @@ API are on different origins (see [setup/cors.md](setup/cors.md)), and the SMTP 
 (see [rbac/password_recovery.md](rbac/password_recovery.md)). Left blank, email falls back to
 the console backend and self-service password reset is disabled. The development defaults
 (`--dev`) set `DJANGO_EMAIL_HOST=mailpit`, a mail catcher with a web UI on port 8025 — never
-deploy publicly with it, or password-reset tokens go there instead of to users. The webhook
-tunnel values (`WEBHOOK_USE_TUNNEL`, `WEBHOOK_NGROK_AUTHTOKEN`, `WEBHOOK_NGROK_DOMAIN`) only
-matter if you expose webhooks through ngrok.
+deploy publicly with it, or password-reset tokens go there instead of to users. ngrok webhook
+tunnels have no setting in `src/.env`: each webhook trigger carries its own ngrok domain and a
+link to the secret holding its ngrok token. Opening a tunnel needs permission to create webhook
+triggers and to use that secret; of the built-in roles, only Org Admin has both.
 
 ---
 

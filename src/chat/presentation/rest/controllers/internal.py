@@ -4,6 +4,7 @@ from uuid import UUID
 
 from application.orchestrators.conversation import ConversationOrchestrator
 from application.orchestrators.retention import RetentionOrchestrator
+from common.utils import INTEGER_COLUMN_MAX
 from domain.enums import TERMINAL_RUN_STATUSES
 from domain.errors import UnknownRunError
 from infrastructure.callback_verifier import (
@@ -12,8 +13,9 @@ from infrastructure.callback_verifier import (
     TIMESTAMP_HEADER,
     verify,
 )
-from litestar import Controller, Request, post, status_codes
+from litestar import Controller, Request, delete, get, post, status_codes
 from litestar.exceptions import ClientException
+from litestar.params import Parameter
 
 from presentation.rest.guards import internal_api_key_guard
 from presentation.rest.schemas import internal as schemas
@@ -22,8 +24,9 @@ from presentation.rest.schemas import internal as schemas
 class InternalController(Controller):
     """Reachable only inside the compose network (nginx answers 404 for /chat/internal/).
 
-    Django's session callbacks are signed per run; the manager's retention purge carries
-    CHAT_INTERNAL_API_KEY.
+    Django's session callbacks are signed per run; the retention routes carry
+    CHAT_INTERNAL_API_KEY: the manager's nightly job, and Django's organization delete, which
+    counts an organization's conversations for its preview and purges them once it commits.
     """
 
     path = "/chat/internal/v1"
@@ -95,3 +98,31 @@ class InternalController(Controller):
         events, visitor tokens and callback receipts go with their conversation."""
         deleted = await retention.purge_conversations(data.org_id, data.older_than)
         return {"deleted": deleted}
+
+    @get(
+        path="/organizations/{org_id:int}",
+        summary="Count what the chat holds for an organization",
+        guards=[internal_api_key_guard],
+    )
+    async def count_organization(
+        self,
+        retention: RetentionOrchestrator,
+        org_id: int = Parameter(ge=1, le=INTEGER_COLUMN_MAX),
+    ) -> dict[str, int]:
+        """For Django's organization delete preview: the conversations a purge would delete."""
+        return {"conversations": await retention.count_organization_conversations(org_id)}
+
+    @delete(
+        path="/organizations/{org_id:int}",
+        status_code=status_codes.HTTP_200_OK,
+        summary="Delete everything the chat holds for an organization EpicStaff has deleted",
+        guards=[internal_api_key_guard],
+    )
+    async def purge_organization(
+        self,
+        retention: RetentionOrchestrator,
+        org_id: int = Parameter(ge=1, le=INTEGER_COLUMN_MAX),
+    ) -> dict[str, int]:
+        """Desks, conversations with everything they own, operator aliases and display names,
+        usage and visitor numbers. The caller has deleted the org in EpicStaff."""
+        return {"deleted": await retention.purge_organization(org_id)}

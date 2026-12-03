@@ -17,6 +17,8 @@ from tables.throttles import NotifyEmailThrottle
 from tests.error_envelope import details_by_attr, error_codes
 from tests.fixtures import *  # noqa: F401,F403
 
+pytestmark = pytest.mark.usefixtures("pin_throttle_clock")
+
 
 def _url():
     return reverse("notify-email")

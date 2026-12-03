@@ -62,6 +62,7 @@ class KnowledgeErrorCode(StrEnum):
     ENTITY_NOT_FOUND = "entity_not_found"
     RELATIONSHIP_NOT_FOUND = "relationship_not_found"
     INVALID_ARTIFACT_ARCHIVE = "invalid_artifact_archive"
+    INVALID_CHUNKING_CONFIG = "invalid_chunking_config"
     GRAPH_ARTIFACTS_NOT_READY = "graph_artifacts_not_ready"
     ARTIFACT_STORAGE_FAILED = "artifact_storage_failed"
     ARTIFACT_SIZE_MISMATCH = "artifact_size_mismatch"

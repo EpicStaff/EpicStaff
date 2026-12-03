@@ -106,7 +106,7 @@ describe('PythonCodeTestRun', () => {
         startAndPoll();
         poll$.next({ type: 'result', data: result({ status: 'error', returncode: 1, stderr: 'Traceback' }) });
 
-        expect(messages().slice(2)).toEqual(['stderr: Traceback', 'error: Execution failed (return code: 1)']);
+        expect(messages().slice(2)).toEqual(['stderr: Traceback', 'error: Code run failed (return code: 1)']);
         expect(codeRun.status()).toBe('error');
     });
 

@@ -11,6 +11,15 @@ describe('humanizeErrorMessage', () => {
         ['secret_ids: Not allowed.', 'Secret ids: Not allowed.'],
         ['llm_config: Not found.', 'LLM config: Not found.'],
         ['id: Invalid.', 'ID: Invalid.'],
+        [
+            "allowed_source_cidrs: Not an IP address or CIDR range: 'abc'.",
+            "Allowed senders: Not an IP address or CIDR range: 'abc'.",
+        ],
+        ["source_mode: 'nearby' is not a valid choice.", "Allowed senders: 'nearby' is not a valid choice."],
+        [
+            'webhook_trigger: allowed_source_cidrs: Not an IP address.',
+            'Webhook trigger: Allowed senders: Not an IP address.',
+        ],
         ['api_url_override: Invalid.', 'API URL override: Invalid.'],
         ['apikey_value: Kept as one word.', 'Apikey value: Kept as one word.'],
         ['constructor: Not an acronym.', 'Constructor: Not an acronym.'],

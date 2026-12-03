@@ -12,11 +12,11 @@ Three related classes of the same underlying bug:
    segment after the provider is the numeric id of the org that owns the
    `WebhookTrigger` the tunnel was registered for, and the final segment is
    that trigger's `path` (see `ConverterService.convert_ngrok_webhook_config_
-   to_pydantic` / `convert_localhost_webhook_config_to_pydantic`, which build
+   to_pydantic` / `convert_direct_webhook_config_to_pydantic`, which build
    `name=config.trigger.path, org_id=config.trigger.org_id`, and
-   `NgrokWebhookConfig.get_redis_key()` / `LocalhostWebhookConfig.
+   `NgrokWebhookConfig.get_redis_key()` / `DirectWebhookConfig.
    get_redis_key()`, which mirror the same format). It is NOT an arbitrary
-   `NgrokWebhookConfig.name` / `LocalhostWebhookConfig.name` label, and
+   `NgrokWebhookConfig.name` / `DirectWebhookConfig.name` label, and
    confirming ownership never needs a DB lookup by that label — it's a direct
    string comparison between the registered path embedded in `config_id` and
    the path actually requested in the URL. If they differ, the request
@@ -24,24 +24,13 @@ Three related classes of the same underlying bug:
    than the one in the URL, and no flow may start — even if some other
    trigger elsewhere happens to have that path.
 
-3. C3 (this suite's coverage): historically `WebhookTrigger.path` was only
-   unique per-org, so two different orgs could legally register the
-   identical path string, and without an org filter the legacy
-   no-auth-configured fan-out (`config_id=None`) or a `config_id` missing
-   its org segment could dispatch an inbound event across orgs into the
-   wrong org's graph. `get_trigger_filters` still (a) adds
-   `webhook_trigger__org_id` to the filter dict whenever `config_id` carries
-   a parseable org segment, and (b) fails CLOSED -- returns `None`, no
-   dispatch -- when `config_id` has a recognized provider prefix but a
-   missing/unparseable org segment, rather than silently falling back to an
-   org-unscoped filter. `WebhookTrigger.path` is now globally unique (see
-   `WebhookTrigger.Meta`/the `0246` migration), so the specific cross-org
-   *identical-path* collision this defense-in-depth logic originally guarded
-   against can no longer occur at all -- it's prevented structurally at the
-   DB layer instead (see `TestWebhookTriggerGlobalUniqueConstraint` in
-   `tests/model_tests/webhook_trigger_model_test.py`). The org-segment
-   parsing/fail-closed behavior itself remains valuable defense-in-depth and
-   is still covered above with non-colliding paths.
+3. C3 (this suite's coverage): `WebhookTrigger.path` is unique per
+   organization, so two organizations can hold the identical path string.
+   `get_trigger_filters` (a) adds `webhook_trigger__org_id` to the filter
+   dict, and (b) fails CLOSED -- returns `None`, no dispatch -- when
+   `config_id` is missing, empty, has no colon, or has an unknown provider
+   or a missing/unparseable org segment, rather than falling back to an
+   org-unscoped filter. See `TestCrossOrgPathCollisionIsolation`.
 """
 
 import pytest
@@ -52,7 +41,7 @@ from tables.models.python_models import PythonCode
 from rbac.models import Organization
 from tables.models.session_models import Session
 from tables.models.webhook_models import (
-    LocalhostWebhookConfig,
+    DirectWebhookConfig,
     NgrokWebhookConfig,
     ProviderType,
     WebhookTrigger,
@@ -145,6 +134,7 @@ class TestGetTriggerFilters:
         assert filters == {
             "webhook_trigger__path": "valid_path",
             "webhook_trigger__active": True,
+            "webhook_trigger__is_enabled": True,
             "webhook_trigger__provider_type": "ngrok",
             "webhook_trigger__org_id": default_org.id,
         }
@@ -167,55 +157,58 @@ class TestGetTriggerFilters:
 
         assert filters is None
 
-    def test_config_id_with_matching_registered_path_localhost(self, default_org):
-        """Same rule for the localhost provider — this is the flow id=5
-        repro: LocalhostWebhookConfig(name='l1') != trigger.path('n1'), but
-        the check no longer looks at the config's name field at all."""
+    def test_config_id_with_matching_registered_path_direct(self, default_org):
+        """Same rule for the direct provider: the registered path is the trigger's own
+        path, the only thing the check compares."""
         service = WebhookTriggerService()
         trigger = WebhookTrigger.objects.create(
-            path="n1", provider_type=ProviderType.LOCALHOST, org=default_org
+            path="n1", provider_type=ProviderType.DIRECT, org=default_org
         )
-        LocalhostWebhookConfig.objects.create(name="l1", trigger=trigger)
+        DirectWebhookConfig.objects.create(trigger=trigger)
 
         filters = service.get_trigger_filters(
             path="n1",
-            config_id=_registered_config_id(ProviderType.LOCALHOST, trigger),
+            config_id=_registered_config_id(ProviderType.DIRECT, trigger),
         )
 
         assert filters == {
             "webhook_trigger__path": "n1",
             "webhook_trigger__active": True,
-            "webhook_trigger__provider_type": "localhost",
+            "webhook_trigger__is_enabled": True,
+            "webhook_trigger__provider_type": "direct",
             "webhook_trigger__org_id": default_org.id,
         }
 
-    def test_config_id_with_mismatched_registered_path_returns_none_localhost(
+    def test_config_id_with_mismatched_registered_path_returns_none_direct(
         self, default_org
     ):
         service = WebhookTriggerService()
         registered_trigger = WebhookTrigger.objects.create(
             path="registered_path",
-            provider_type=ProviderType.LOCALHOST,
+            provider_type=ProviderType.DIRECT,
             org=default_org,
         )
 
         filters = service.get_trigger_filters(
             path="requested_path",
             config_id=_registered_config_id(
-                ProviderType.LOCALHOST, registered_trigger
+                ProviderType.DIRECT, registered_trigger
             ),
         )
 
         assert filters is None
 
-    def test_config_id_without_prefix_does_not_override_path(self):
+    @pytest.mark.parametrize(
+        "config_id", [None, "", "bare-config-name"], ids=["none", "empty", "no-colon"]
+    )
+    def test_a_config_id_naming_no_organization_fails_closed(self, config_id):
+        """Paths are unique only within an organization: a path-only filter would
+        start the flows of every organization holding it."""
         service = WebhookTriggerService()
 
-        filters = service.get_trigger_filters(
-            path="valid_path", config_id="bare-config-name"
-        )
+        filters = service.get_trigger_filters(path="valid_path", config_id=config_id)
 
-        assert filters == {"webhook_trigger__path": "valid_path", "webhook_trigger__active": True}
+        assert filters is None
 
     def test_unknown_provider_prefix_fails_closed(self):
         """C3 hardening: a `config_id` that claims to identify a specific
@@ -230,13 +223,6 @@ class TestGetTriggerFilters:
         )
 
         assert filters is None
-
-    def test_missing_config_id_falls_back_to_path_only(self):
-        service = WebhookTriggerService()
-
-        filters = service.get_trigger_filters(path="valid_path", config_id=None)
-
-        assert filters == {"webhook_trigger__path": "valid_path", "webhook_trigger__active": True}
 
     def test_legacy_2part_config_id_with_known_provider_fails_closed(self):
         """C3: a `config_id` with a recognized provider prefix but missing
@@ -321,27 +307,21 @@ class TestHandleWebhookTriggerConfigIsolation:
         assert Session.objects.filter(graph=graph_1).count() == 1
         assert Session.objects.filter(graph=graph_2).count() == 0
 
-    def test_localhost_flow_id_5_repro_starts_flow(self, default_org, monkeypatch):
-        """Grounded in the real flow id=5 repro data: WebhookTrigger(path='n1',
-        provider_type='localhost') behind LocalhostWebhookConfig(name='l1').
-        The tunnel is registered under name='n1' (trigger.path, per the wire
-        contract) — not 'l1' — so config_id is 'localhost:<org>:n1'. This
-        must start the flow now that ownership no longer depends on the
-        config's `.name` label."""
+    def test_direct_trigger_reached_under_its_own_path_starts_flow(self, default_org, monkeypatch):
+        """A direct trigger is registered under its path, so the webhook service
+        reports config_id 'direct:<org>:n1', and that id must start the flow."""
         graph = Graph.objects.create(name="flow-5-repro", org=default_org)
         node = _make_webhook_trigger_node(
-            graph=graph, path="n1", provider_type=ProviderType.LOCALHOST
+            graph=graph, path="n1", provider_type=ProviderType.DIRECT
         )
-        LocalhostWebhookConfig.objects.create(
-            name="l1", trigger=node.webhook_trigger
-        )
+        DirectWebhookConfig.objects.create(trigger=node.webhook_trigger)
 
         _stub_publish(monkeypatch)
 
         WebhookTriggerService().handle_webhook_trigger(
             path="n1",
             payload={"m": 1},
-            config_id=f"localhost:{default_org.id}:n1",
+            config_id=f"direct:{default_org.id}:n1",
         )
 
         assert Session.objects.filter(graph=graph).count() == 1
@@ -358,7 +338,7 @@ class TestHandleWebhookTriggerConfigIsolation:
         WebhookTriggerService().handle_webhook_trigger(
             path="invalid_path",
             payload={"m": 1},
-            config_id=None,
+            config_id=f"ngrok:{default_org.id}:invalid_path",
         )
 
         assert Session.objects.filter(graph=graph_valid).count() == 0
@@ -505,50 +485,63 @@ class TestUnrestrictedFanOutAcrossSharedPath:
 
 @pytest.mark.django_db
 class TestCrossOrgPathCollisionIsolation:
-    """Behavior change: this class used to exercise two different orgs each
-    legally registering a `WebhookTrigger` with the IDENTICAL `path` string
-    (`unique_together` used to be `(org, path, provider_type)`, not globally
-    unique on `path`), then asserting a `config_id`-scoped dispatch only
-    ever reached the matching org's graph despite the shared path.
+    """Two organizations may hold the same path (it is unique per organization), so
+    dispatch must reach only the organization named by the resolved `config_id`."""
 
-    `WebhookTrigger.path` is now globally unique (see `WebhookTrigger.Meta`
-    and the `0246` migration), so that setup -- two orgs sharing one path --
-    can no longer be constructed at all; attempting it raises
-    `IntegrityError` at the DB layer before dispatch logic is ever reached.
-    That DB-level guarantee is covered by
-    `TestWebhookTriggerGlobalUniqueConstraint` in
-    `tests/model_tests/webhook_trigger_model_test.py`. This test now asserts
-    that structural guarantee directly, in place of the dispatch-isolation
-    scenario that's no longer reachable."""
+    @pytest.fixture(autouse=True)
+    def _mock_signal_side_effects(self, monkeypatch):
+        monkeypatch.setattr(WebhookTriggerService, "register_webhooks", lambda self: True)
 
-    def test_identical_path_across_orgs_is_now_prevented_at_the_db_layer(
-        self, default_org
+    def test_a_call_starts_only_the_flows_of_the_org_its_tunnel_belongs_to(
+        self, default_org, monkeypatch
     ):
-        from django.db import IntegrityError, transaction
-
         other_org = Organization.objects.create(name="webhook-filters-other-org")
-
-        graph_default = Graph.objects.create(
-            name="collision-default-org-graph", org=default_org
-        )
-        graph_other = Graph.objects.create(
-            name="collision-other-org-graph", org=other_org
-        )
-
+        graph_default = Graph.objects.create(name="collision-default-org-graph", org=default_org)
+        graph_other = Graph.objects.create(name="collision-other-org-graph", org=other_org)
         _make_webhook_trigger_node(
-            graph=graph_default,
+            graph=graph_default, path="collision-shared-path", provider_type=ProviderType.DIRECT
+        )
+        _make_webhook_trigger_node(
+            graph=graph_other, path="collision-shared-path", provider_type=ProviderType.DIRECT
+        )
+        _stub_publish(monkeypatch)
+
+        WebhookTriggerService().handle_webhook_trigger(
             path="collision-shared-path",
-            provider_type=ProviderType.NGROK,
+            payload={"m": 1},
+            config_id=f"direct:{other_org.id}:collision-shared-path",
         )
 
-        with pytest.raises(IntegrityError):
-            with transaction.atomic():
-                _make_webhook_trigger_node(
-                    graph=graph_other,
-                    path="collision-shared-path",
-                    provider_type=ProviderType.NGROK,
-                )
+        assert Session.objects.filter(graph=graph_other).count() == 1
+        assert Session.objects.filter(graph=graph_default).count() == 0
 
-        assert (
-            WebhookTrigger.objects.filter(path="collision-shared-path").count() == 1
+    def test_an_event_without_a_config_id_starts_no_flow_in_any_org(
+        self, default_org, monkeypatch
+    ):
+        other_org = Organization.objects.create(name="webhook-filters-no-config-org")
+        monkeypatch.setattr(
+            TelegramTriggerService,
+            "register_telegram_trigger",
+            lambda self, telegram_trigger_instance=None, **kwargs: None,
         )
+        graphs = []
+        for org in (default_org, other_org):
+            webhook_graph = Graph.objects.create(name=f"no-config-webhook-{org.id}", org=org)
+            _make_webhook_trigger_node(
+                graph=webhook_graph, path="no-config-webhook", provider_type=ProviderType.DIRECT
+            )
+            telegram_graph = Graph.objects.create(name=f"no-config-telegram-{org.id}", org=org)
+            _make_telegram_trigger_node(
+                graph=telegram_graph, path="no-config-telegram", provider_type=ProviderType.DIRECT
+            )
+            graphs += [webhook_graph, telegram_graph]
+        _stub_publish(monkeypatch)
+
+        WebhookTriggerService().handle_webhook_trigger(
+            path="no-config-webhook", payload={"m": 1}, config_id=None
+        )
+        TelegramTriggerService().handle_telegram_trigger(
+            path="no-config-telegram", payload={"m": 1}, config_id=None
+        )
+
+        assert not Session.objects.filter(graph__in=graphs).exists()

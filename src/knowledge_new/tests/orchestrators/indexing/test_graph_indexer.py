@@ -11,6 +11,7 @@ from domain.enums import DocumentStatusEnum, IndexStatusEnum, KnowledgeErrorCode
 from domain.errors import (
     DocumentNotFoundError,
     GraphRagConfigNotFoundError,
+    InvalidChunkingConfigError,
     RagNotFoundError,
     SecretDecryptError,
 )
@@ -36,6 +37,8 @@ def _make_config(
     output_storage=None,
     update_output_storage=None,
     vector_store=None,
+    chunk_size: int = 1200,
+    chunk_overlap: int = 100,
 ) -> types.SimpleNamespace:
     """Build a fake GraphRagConfig-like object with real models, as the repository loads it."""
     from graphrag_llm.config import ModelConfig
@@ -49,6 +52,7 @@ def _make_config(
         output_storage=output_storage,
         update_output_storage=update_output_storage,
         vector_store=vector_store,
+        chunking=types.SimpleNamespace(size=chunk_size, overlap=chunk_overlap),
         embedding_models={"default_embedding_model": embedding_model},
         completion_models={"default_completion_model": completion_model},
     )
@@ -741,6 +745,7 @@ def _metered_config() -> types.SimpleNamespace:
         output_storage=None,
         update_output_storage=None,
         vector_store=None,
+        chunking=types.SimpleNamespace(size=1200, overlap=100),
         embedding_models={
             "default_embedding_model": ModelConfig(
                 model_provider="openai",
@@ -934,3 +939,58 @@ async def test_build_index_never_enables_graphrag_verbose_logging(monkeypatch):
     await GraphIndexOrchestrator(uow, CRYPTOGRAPHER).execute(request)
 
     assert captured.get("verbose", False) is False
+
+
+@pytest.mark.parametrize(
+    ("chunk_size", "chunk_overlap", "expected_reason"),
+    [
+        (5001, 5000, "chunk_overlap 5000 is more than half of chunk_size 5001"),
+        (10001, 0, "chunk_size 10001 is not between 100 and 10000"),
+        (1000, 501, "chunk_overlap 501 is more than half of chunk_size 1000"),
+    ],
+    ids=["one-token-step", "size-above-maximum", "overlap-just-over-half"],
+)
+async def test_chunking_outside_the_limits_fails_the_rag_before_any_llm_call(
+    monkeypatch, chunk_size, chunk_overlap, expected_reason
+):
+    rag = _new_rag()
+    config = _make_config(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
+    repo = FakeGraphRagRepo(rag=rag, config=config, documents=[_text_document(7)])
+    build_index_called = []
+
+    async def fake_build_index(**kwargs):
+        build_index_called.append(True)
+        return []
+
+    monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
+
+    with pytest.raises(InvalidChunkingConfigError):
+        await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER).execute(
+            _make_request(frozenset({7}))
+        )
+
+    assert build_index_called == []
+    assert repo.rag_status_log == [IndexStatusEnum.FAILED]
+    assert rag.failure == IndexingFailure(
+        code=KnowledgeErrorCode.INVALID_CHUNKING_CONFIG, fields={"reason": expected_reason}
+    )
+    assert repo.status_updates == []
+
+
+async def test_chunking_at_the_limits_is_indexed(monkeypatch):
+    repo = FakeGraphRagRepo(
+        rag=_new_rag(),
+        config=_make_config(chunk_size=10000, chunk_overlap=5000),
+        documents=[_text_document(7)],
+    )
+
+    async def fake_build_index(**kwargs):
+        return [_result("extract_graph")]
+
+    monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
+
+    await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER).execute(
+        _make_request(frozenset({7}))
+    )
+
+    assert repo.status_updates == [(frozenset({7}), DocumentStatusEnum.COMPLETED)]

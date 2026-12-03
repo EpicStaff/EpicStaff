@@ -5,7 +5,7 @@ import { PluginErrorCode, PluginErrorView } from '../models/plugin-error.model';
 
 /** What the UI says for each error code of the plugin endpoints. */
 export const PLUGIN_ERROR_MESSAGES: Readonly<Record<PluginErrorCode, string>> = {
-    not_authenticated: 'Your session has ended. Sign in again.',
+    not_authenticated: 'Your session has ended. Log in again.',
     permission_denied: 'You do not have permission to manage plugins.',
     org_context_required: 'Choose an organization first.',
     org_membership_required: 'You are not a member of this organization.',

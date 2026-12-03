@@ -17,6 +17,7 @@ import { AuthService } from '../../../../services/auth/auth.service';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ProfileService } from '../../../../services/auth/profile.service';
 import { ToastService } from '../../../../services/notifications';
+import { RoleDisplayNamePipe } from '../../../../shared/pipes/role-display-name.pipe';
 import { OrgAvatarComponent } from '../org-avatar/org-avatar.component';
 
 const ORG_SWITCH_FAILED_MESSAGE = 'Could not switch organization. Please try again.';
@@ -24,7 +25,14 @@ const ORG_SWITCH_FAILED_MESSAGE = 'Could not switch organization. Please try aga
 /** The sidebar's account menu: the signed-in user, their organizations, navigation and sign out. */
 @Component({
     selector: 'app-user-menu',
-    imports: [AppSvgIconComponent, UserAvatarComponent, OrgAvatarComponent, MatTooltip, TooltipOnOverflowDirective],
+    imports: [
+        AppSvgIconComponent,
+        UserAvatarComponent,
+        OrgAvatarComponent,
+        MatTooltip,
+        TooltipOnOverflowDirective,
+        RoleDisplayNamePipe,
+    ],
     templateUrl: './user-menu.component.html',
     styleUrls: ['./user-menu.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,

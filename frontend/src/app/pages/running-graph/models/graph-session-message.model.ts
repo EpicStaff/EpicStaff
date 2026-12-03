@@ -202,7 +202,17 @@ export interface ClassificationPromptMessageData {
     usage: ClassificationTokenUsage;
     provider?: string | null;
     model_version?: string | null;
+    // The LLM config that answered; null or absent for System One and for sessions from before it was sent.
+    llm_config?: ClassificationLlmRef | null;
+    // Set only when the node's fallback LLM (`llm_config`) answered after the primary failed.
+    fallback?: { primary: ClassificationLlmRef; error_type: string } | null;
+    // Set when the node's fallback LLM was unusable and dropped before the run.
+    fallback_warning?: string | null;
     message_type: MessageType.CLASSIFICATION_PROMPT;
+}
+
+export interface ClassificationLlmRef extends NodeStreamLlmRef {
+    id: number | null;
 }
 
 export interface ConditionGroupManipulationMessageData {

@@ -229,7 +229,7 @@ describe('OrganizationsTabComponent membership changes', () => {
         expect(refreshedList.request.params.getAll('is_active')).toEqual(['true']);
         expect(searchBox().value).toBe('a');
         expect(shownOrganizations()).toEqual(['Acme: Active']);
-        expect(document.activeElement?.textContent?.trim()).toBe('Create Organization');
+        expect(document.activeElement?.textContent?.trim()).toBe('Create organization');
     });
 
     it('completes a reactivation issued while the refresh after a deactivation is still running', async () => {

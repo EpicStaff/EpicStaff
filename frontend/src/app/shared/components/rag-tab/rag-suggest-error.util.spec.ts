@@ -4,9 +4,9 @@ import { suggestErrorState } from './rag-suggest-error.util';
 
 const CONNECTION_MESSAGE = "Couldn't load token limits. Check your connection and try again.";
 const NOT_INDEXED_MESSAGE = "This collection isn't indexed yet. Suggestions are available once indexing completes.";
-const NO_LLM_MESSAGE = 'This RAG has no LLM config. Select one in Update RAG.';
-const NO_EMBEDDER_MESSAGE = 'No embedder configured for this GraphRag.';
-const NO_LLM_AND_EMBEDDER_MESSAGE = 'No LLM config and embedder configured for this GraphRag.';
+const NO_LLM_MESSAGE = 'This RAG has no model configuration. Select one in Update RAG.';
+const NO_EMBEDDER_MESSAGE = 'No embedder configured for this Graph RAG.';
+const NO_LLM_AND_EMBEDDER_MESSAGE = 'No model configuration and embedder configured for this Graph RAG.';
 
 function envelope(code: string): unknown {
     return { type: 'client_error', errors: [{ code, detail: 'Refused.', attr: null, context: null }] };

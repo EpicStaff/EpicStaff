@@ -10,6 +10,7 @@ from domain.errors import (
     GraphRagConfigNotFoundError,
     IncompleteTableFilterError,
     InvalidArtifactArchiveError,
+    InvalidChunkingConfigError,
     NotRunningOperationError,
     RagBeingIndexedError,
     RagHasNoDocumentsError,
@@ -138,6 +139,13 @@ CLIENT_ERRORS = {
         400,
         "invalid_artifact_archive",
         "The archive isn't valid: tar holds a sparse member.",
+        "WARNING",
+    ),
+    "invalid-chunking-config": (
+        lambda: InvalidChunkingConfigError(reason="chunk_size 9000 is not between 20 and 8000"),
+        400,
+        "invalid_chunking_config",
+        "The chunking settings aren't valid: chunk_size 9000 is not between 20 and 8000.",
         "WARNING",
     ),
 }

@@ -4,6 +4,13 @@ from src.shared.models import PythonCodeData
 from src.shared.models.storage_scope import StorageCredentials
 from utils.node_label import display_name
 
+# The Whisper model the sandbox worker image carries (src/sandbox_new/Dockerfile.worker
+# downloads it at a fixed revision when the image is built). The node loads it from here
+# and never by name: a name makes faster-whisper fetch the model from Hugging Face on
+# every run, which fails when the sandbox blocks the network, and fetches whatever
+# revision the model repository holds at that moment.
+WHISPER_MODEL_DIR = "/usr/share/epicstaff/models/faster-whisper-small"
+
 
 class AudioTranscriptionNode(GeneratedCodeNode):
     TYPE = "AUDIO_TRANSCRIPTION"
@@ -63,6 +70,7 @@ def _transcription_code(node: str, arg_names) -> str:
     files = ", ".join(f"{name!r}: {name}" for name in arg_names)
     return (
         f"_NODE = {node!r}\n"
+        f"WHISPER_MODEL_DIR = {WHISPER_MODEL_DIR!r}\n"
         + _TRANSCRIPTION_CODE
         + f"\n\ndef main({arguments}):\n    return _run({{{files}}})\n"
     )
@@ -121,7 +129,13 @@ def _transcribe(file_path):
     try:
         from faster_whisper import WhisperModel
 
-        model = WhisperModel("small", device="cpu", compute_type="int8")
+        if not os.path.isdir(WHISPER_MODEL_DIR):
+            raise RuntimeError(
+                f"The Whisper model is missing from {WHISPER_MODEL_DIR}: rebuild the sandbox worker image."
+            )
+        model = WhisperModel(
+            WHISPER_MODEL_DIR, device="cpu", compute_type="int8", local_files_only=True
+        )
 
         segments, info = model.transcribe(
             wav_path,

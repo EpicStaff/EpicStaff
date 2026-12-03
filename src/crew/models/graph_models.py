@@ -185,6 +185,12 @@ class ClassificationPromptMessageData:
     message_type: str = "classification_prompt"
     provider: str | None = None
     model_version: str | None = None
+    # The LLM config that answered (LLM prompts only).
+    llm_config: dict | None = None
+    # Set when the node's fallback answered: the primary config and its error class.
+    fallback: dict | None = None
+    # The node's fallback was dropped at session build (LLM prompts only).
+    fallback_warning: str | None = None
 
 
 @dataclass

@@ -17,6 +17,15 @@ const ACRONYMS: ReadonlyMap<string, string> = new Map([
 ]);
 
 /**
+ * Fields whose label on screen is not their API name in words. The two sender fields of a webhook trigger are one
+ * control on screen, "Allowed senders", so a refusal of either names that control.
+ */
+const FIELD_LABELS: ReadonlyMap<string, string> = new Map([
+    ['allowed_source_cidrs', 'Allowed senders'],
+    ['source_mode', 'Allowed senders'],
+]);
+
+/**
  * Reads a server error message as a sentence: each leading field label becomes words (`api_key_secret_id:` →
  * `API key secret:`, `base_url:` → `Base URL:`), each part of a dotted path one label of its own
  * (`ngrok_config.auth_token_secret_id:` → `Ngrok config: Auth token secret:`, list indexes left out), and the first
@@ -41,6 +50,8 @@ function pathLabels(path: string): string {
 }
 
 function fieldLabel(field: string): string {
+    const label = FIELD_LABELS.get(field);
+    if (label) return label;
     const words = field.replace(/_id$/, '').split('_');
     return capitalize(words.map((word) => ACRONYMS.get(word) ?? word).join(' '));
 }

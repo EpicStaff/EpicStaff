@@ -56,7 +56,7 @@ describe('PasswordChangeDialogComponent revocation notice', () => {
         fixture.detectChanges();
 
         expect(normalizedText('app-hint-message')).toBe(
-            'Changing your password will sign you out of all other sessions and revoke all your API keys. ' +
+            'Changing your password will log you out of all other sessions and revoke all your API keys. ' +
                 'Integrations using them will stop working until you create new keys.'
         );
         expect(primaryButtonLabel()).toBe('Change password');

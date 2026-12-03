@@ -79,7 +79,7 @@ export class RunningGraphComponent implements OnInit, OnDestroy {
                     this.cdr.markForCheck();
                 },
                 error: () => {
-                    this.toast.error('Failed to fetch graph');
+                    this.toast.error('Failed to fetch flow');
                     void this.router.navigate(['/sessions']);
                     this.cdr.markForCheck();
                 },

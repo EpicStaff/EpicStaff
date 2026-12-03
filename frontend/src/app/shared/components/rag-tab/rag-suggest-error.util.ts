@@ -27,12 +27,12 @@ const SUGGEST_ERROR_STATES: ReadonlyMap<string, SuggestErrorState> = new Map([
     ],
     [
         'graph_rag_llm_not_configured',
-        { message: 'This RAG has no LLM config. Select one in Update RAG.', canRetry: false },
+        { message: 'This RAG has no model configuration. Select one in Update RAG.', canRetry: false },
     ],
-    ['graph_rag_embedder_not_configured', { message: 'No embedder configured for this GraphRag.', canRetry: false }],
+    ['graph_rag_embedder_not_configured', { message: 'No embedder configured for this Graph RAG.', canRetry: false }],
     [
         'graph_rag_llm_and_embedder_not_configured',
-        { message: 'No LLM config and embedder configured for this GraphRag.', canRetry: false },
+        { message: 'No model configuration and embedder configured for this Graph RAG.', canRetry: false },
     ],
 ]);
 

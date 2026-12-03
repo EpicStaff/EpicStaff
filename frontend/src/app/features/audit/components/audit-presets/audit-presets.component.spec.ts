@@ -174,7 +174,7 @@ describe('AuditPresetsComponent save errors', () => {
     function saveNewPreset(name: string): ReturnType<HttpTestingController['expectOne']> {
         const buttons = (): HTMLButtonElement[] => Array.from(element.querySelectorAll<HTMLButtonElement>('button'));
         buttons()
-            .find((button) => button.textContent?.trim() === 'New Preset')!
+            .find((button) => button.textContent?.trim() === 'Create preset')!
             .click();
         fixture.detectChanges();
         const nameInput = element.querySelector<HTMLInputElement>('#audit-preset-name')!;
@@ -182,7 +182,7 @@ describe('AuditPresetsComponent save errors', () => {
         nameInput.dispatchEvent(new Event('input'));
         fixture.detectChanges();
         buttons()
-            .find((button) => button.textContent?.trim() === 'Save Changes')!
+            .find((button) => button.textContent?.trim() === 'Save changes')!
             .click();
         return httpMock.expectOne((request) => request.method === 'POST' && request.url === PRESETS_URL);
     }

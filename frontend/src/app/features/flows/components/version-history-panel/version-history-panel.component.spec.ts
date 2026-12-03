@@ -452,7 +452,7 @@ describe('VersionHistoryPanelComponent', () => {
 
             selectButton().click();
             fixture.detectChanges();
-            expect(selectAllItem().textContent?.trim()).toBe('Deselect All');
+            expect(selectAllItem().textContent?.trim()).toBe('Deselect all');
             selectAllItem().click();
             fixture.detectChanges();
 

@@ -1074,6 +1074,16 @@ class CdtExplainUpstreamError(CustomAPIExeption):
     default_code = "cdt_explain_upstream_failed"
 
 
+class CdtExplainTimedOutError(CustomAPIExeption):
+    """Raised when every batch of the explain request was cut off by the request deadline."""
+
+    status_code = 504
+    default_detail = (
+        "The model did not answer in time. Explain fewer steps or choose a faster model."
+    )
+    default_code = "cdt_explain_timed_out"
+
+
 class InUseRestrictedError(CustomAPIExeption):
     """Raised by the single-object destroy path when the entity is referenced
     from something the caller cannot see (BaseDeleteService.assert_deletable).
@@ -1211,6 +1221,17 @@ class StorageUnavailable(CustomAPIExeption):
     def __init__(self):
         super().__init__()
         self.headers = {"Retry-After": str(self.RETRY_AFTER_SECONDS)}
+
+
+class OrganizationStoragePurgeError(CustomAPIExeption):
+    """An organization delete was refused because its stored files could not all be deleted."""
+
+    status_code = 503
+    default_detail = (
+        "The organization's files could not be deleted from storage, so the organization "
+        "was not deleted. Please retry later."
+    )
+    default_code = "organization_storage_not_purged"
 
 
 class KeyValueEntryKeyInvalidError(CustomAPIExeption):

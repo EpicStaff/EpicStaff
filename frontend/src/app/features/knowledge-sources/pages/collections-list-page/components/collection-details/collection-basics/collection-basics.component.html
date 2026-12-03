@@ -36,7 +36,7 @@
                     class="basics-menu__item"
                     (cdkMenuItemTriggered)="onViewDetails()"
                 >
-                    View Details
+                    View details
                 </button>
                 <button
                     *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Delete]"
@@ -54,7 +54,7 @@
     <div class="basics__field">
         <label
             class="basics__label"
-            [attr.for]="canEdit() ? 'collection-name' : null"
+            [attr.for]="canEdit() ? 'col-name' : null"
         >
             Collection Name<span
                 class="basics__required"
@@ -64,7 +64,7 @@
         </label>
         @if (canEdit()) {
             <input
-                id="collection-name"
+                id="col-name"
                 class="basics__input"
                 type="text"
                 placeholder="Enter collection name"

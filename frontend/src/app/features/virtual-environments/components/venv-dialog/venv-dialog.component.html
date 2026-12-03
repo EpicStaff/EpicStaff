@@ -40,7 +40,7 @@
                 <div class="venv-dialog__name-field">
                     <!-- The dialog opens with the focus here, its first field. -->
                     <app-custom-input
-                        cdkFocusInitial
+                        [autofocus]="true"
                         [id]="'venv-dialog-name'"
                         ariaLabel="Name"
                         formControlName="name"

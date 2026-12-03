@@ -2,7 +2,8 @@
 
 Both actions take document and collection ids straight from the request. A
 document or collection in another organization must be indistinguishable from a
-missing one: the whole request 404s, no content is returned and no row is written.
+missing one: the whole request fails with 400, as a missing id in the body does, no
+content is returned and no row is written.
 """
 
 import pytest
@@ -10,6 +11,7 @@ from django.urls import reverse
 from rest_framework import status
 
 from tables.models import DocumentContent, DocumentMetadata, SourceCollection
+from tests.error_envelope import error_codes
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 ACME_CONTENT = b"acme document"
@@ -123,26 +125,28 @@ def test_copy_own_document_into_own_collection(
 
 
 @pytest.mark.django_db
-def test_copy_another_org_document_into_own_collection_is_404(
+def test_copy_another_org_document_into_own_collection_is_400_like_a_missing_one(
     acme_admin_client, beta_document, acme_target_collection
 ):
     response = _copy(acme_admin_client, acme_target_collection, beta_document)
 
-    assert response.status_code == status.HTTP_404_NOT_FOUND
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert error_codes(response.json()) == ["documents_not_found"]
     assert not DocumentMetadata.objects.filter(
         source_collection=acme_target_collection
     ).exists()
 
 
 @pytest.mark.django_db
-def test_copy_own_document_into_another_org_collection_is_404(
+def test_copy_own_document_into_another_org_collection_is_400_like_a_missing_one(
     acme_admin_client, acme_document, beta_document
 ):
     beta_collection = beta_document.source_collection
 
     response = _copy(acme_admin_client, beta_collection, acme_document)
 
-    assert response.status_code == status.HTTP_404_NOT_FOUND
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert error_codes(response.json()) == ["collection_not_found"]
     assert list(
         DocumentMetadata.objects.filter(source_collection=beta_collection)
     ) == [beta_document]

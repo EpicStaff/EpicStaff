@@ -27,12 +27,15 @@ from src.crew.services.secret_decryption import (
     decrypt_system_one_config,
 )
 from src.shared.flow_templates import RefusedPlaceholderError, render_template
+from src.shared.llm_fallback_triggers import FALLBACK_TRIGGERS
 from src.shared.models import PythonCodeData
+from src.shared.models.ai_providers import LLMData
 from src.shared.models.graph_nodes import (
     ClassificationConditionGroupData,
     ClassificationDecisionTableNodeData,
     PromptConfigData,
 )
+from src.shared.models.sessions import TokenUsage
 from src.shared.models.storage_scope import StorageCredentials
 from src.shared.models.system_one import SYSTEM_ONE_PROMPT_KIND, SYSTEM_ONE_QUESTIONS_ADAPTER
 from src.shared.sandbox_answers import sandbox_failure
@@ -103,6 +106,25 @@ def _raise_for_failed_run(result: dict, subject: str) -> None:
     raise_for_failed_run(
         result, sandbox_failure(result), ClassificationDecisionTableNodeError, subject=subject
     )
+
+
+def _llm_config_record(config_id: int | None, llm: LLMData) -> dict:
+    """Name the LLM config of a prompt message, as the session view shows it."""
+    return {"id": config_id, "config_name": llm.config.custom_name, "model": llm.config.model}
+
+
+def _prompt_llm_failure(
+    prompt_id: str, error: BaseException, model_name: str
+) -> tuple[str, str] | None:
+    """Return the message and code of a prompt whose LLM call raised `error`.
+
+    None when `error` isn't an LLM failure (a bug, a parse error): the caller re-raises it,
+    so the row loop logs it and shows the node's fixed fact.
+    """
+    fact = describe_litellm_failure(error, model_name)
+    if fact is None:
+        return None
+    return f'Prompt "{prompt_id}": {fact.detail}', fact.code
 
 
 def _read_state_path(roots: DotDict, path: str) -> Any:
@@ -597,11 +619,26 @@ def main(**kwargs) -> dict:
         except SecretDecryptionError as error:
             raise ClassificationDecisionTableNodeError(f'Prompt "{prompt_id}": {error}') from None
 
+        answered_llm_config = _llm_config_record(prompt_config.llm_id, llm_data)
+        fallback_record = None
+        # A primary call failing with a fallback trigger switches straight to the fallback,
+        # once; neither config is retried.
         try:
             result, usage = await run_json_llm(
                 prompt=rendered_prompt,
                 llm=decrypted_llm_data,
                 output_schema=prompt_config.output_schema,
+            )
+        except FALLBACK_TRIGGERS as primary_error:
+            result, usage = await self._run_prompt_on_fallback(
+                prompt_id, prompt_config, rendered_prompt, primary_error
+            )
+            fallback_record = {
+                "primary": answered_llm_config,
+                "error_type": type(primary_error).__name__,
+            }
+            answered_llm_config = _llm_config_record(
+                self.node_data.fallback_llm_config_id, self.node_data.fallback_llm
             )
         # The provider's message can quote the API key or the endpoint: it is only logged.
         except Exception as e:
@@ -635,7 +672,74 @@ def main(**kwargs) -> dict:
             "parsed_result": result,
             "result_variable": result_var,
             "usage": usage.model_dump(),
+            "llm_config": answered_llm_config,
+            "fallback": fallback_record,
         }
+
+    async def _run_prompt_on_fallback(
+        self,
+        prompt_id: str,
+        prompt_config: PromptConfigData,
+        rendered_prompt: str,
+        primary_error: BaseException,
+    ) -> tuple[Any, TokenUsage]:
+        """Answer the prompt once on the node's fallback LLM after its primary hit `primary_error`.
+
+        A failed LLM call reads as its `describe_litellm_failure` fact and code: the
+        primary's when there is no usable fallback, the fallback's when it failed too.
+        A fallback key that doesn't decrypt reads as that error after the prompt, as a
+        primary key does. Any other failure of the fallback call is re-raised, so the row
+        loop shows the node's fixed fact. The provider's own text may quote request
+        details, so it is only logged.
+
+        Raises:
+            ClassificationDecisionTableNodeError: The node has no usable fallback, the
+                fallback is the prompt's own config, its key doesn't decrypt, or the
+                fallback call failed too.
+        """
+        fallback_llm = self.node_data.fallback_llm
+        if fallback_llm is None or prompt_config.llm_id == self.node_data.fallback_llm_config_id:
+            failure = _prompt_llm_failure(
+                prompt_id, primary_error, prompt_config.llm_data.config.model
+            )
+            if failure is None:
+                raise primary_error
+            logger.opt(exception=primary_error).error(
+                "LLM call failed for prompt '{}' in node '{}'", prompt_id, self.node_name
+            )
+            message, code = failure
+            if self.node_data.fallback_llm_warning:
+                message = f"{message} {self.node_data.fallback_llm_warning}"
+            raise ClassificationDecisionTableNodeError(message, code=code) from primary_error
+
+        primary_name = prompt_config.llm_data.config.custom_name
+        fallback_name = fallback_llm.config.custom_name
+        logger.opt(exception=primary_error).warning(
+            "LLM call failed for prompt '{}' in node '{}' on \"{}\"; retrying on fallback \"{}\"",
+            prompt_id,
+            self.node_name,
+            primary_name,
+            fallback_name,
+        )
+        try:
+            decrypted_fallback_llm = decrypt_llm_data(fallback_llm, self.secrets_cryptographer)
+        except SecretDecryptionError as error:
+            raise ClassificationDecisionTableNodeError(f'Prompt "{prompt_id}": {error}') from None
+        try:
+            return await run_json_llm(
+                prompt=rendered_prompt,
+                llm=decrypted_fallback_llm,
+                output_schema=prompt_config.output_schema,
+            )
+        except Exception as fallback_error:
+            failure = _prompt_llm_failure(prompt_id, fallback_error, fallback_llm.config.model)
+            if failure is None:
+                raise
+            logger.opt(exception=fallback_error).error(
+                "Fallback LLM call failed for prompt '{}' in node '{}'", prompt_id, self.node_name
+            )
+            message, code = failure
+            raise ClassificationDecisionTableNodeError(message, code=code) from fallback_error
 
     def _indent_code(self, code: str) -> str:
         """Indent code block by 4 spaces for wrapping inside a function."""
@@ -668,6 +772,12 @@ def main(**kwargs) -> dict:
 
         async def enter_node_function(state: State, writer: StreamWriter):
             logger.debug("Entering classification decision table: {}", self.node_name)
+            if self.node_data.fallback_llm_warning:
+                logger.warning(
+                    "Classification decision table '{}': {}",
+                    self.node_name,
+                    self.node_data.fallback_llm_warning,
+                )
 
             update_variables = {
                 "result_node": None,
@@ -776,6 +886,9 @@ def main(**kwargs) -> dict:
 
             matched_next_node = None
             matched_condition_name = None
+            # The dropped-fallback warning concerns the whole node run, so only its first
+            # LLM prompt message carries it.
+            pending_fallback_warning = self.node_data.fallback_llm_warning
 
             group_index = 0
             while group_index < len(sorted_groups):
@@ -836,6 +949,11 @@ def main(**kwargs) -> dict:
                     if group.prompt_id:
                         prompt_result = await self._execute_prompt(group.prompt_id, state)
                         if prompt_result:
+                            fallback_warning = None
+                            prompt_kind = self.node_data.prompts[group.prompt_id].kind
+                            if prompt_kind != SYSTEM_ONE_PROMPT_KIND:
+                                fallback_warning = pending_fallback_warning
+                                pending_fallback_warning = None
                             msg = self.custom_session_message_writer.add_classification_prompt_message(
                                 session_id=self.session_id,
                                 node_name=self.node_name,
@@ -849,6 +967,9 @@ def main(**kwargs) -> dict:
                                 usage=prompt_result.get("usage", {}),
                                 provider=prompt_result.get("provider"),
                                 model_version=prompt_result.get("model_version"),
+                                llm_config=prompt_result.get("llm_config"),
+                                fallback=prompt_result.get("fallback"),
+                                fallback_warning=fallback_warning,
                             )
                             await self._publish_message(msg)
 

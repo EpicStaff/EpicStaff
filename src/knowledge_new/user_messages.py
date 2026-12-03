@@ -60,6 +60,7 @@ USER_MESSAGE_TEMPLATES: Mapping[KnowledgeErrorCode, str] = {
     KnowledgeErrorCode.ENTITY_NOT_FOUND: "The entity wasn't found in the graph.",
     KnowledgeErrorCode.RELATIONSHIP_NOT_FOUND: "The relationship wasn't found in the graph.",
     KnowledgeErrorCode.INVALID_ARTIFACT_ARCHIVE: "The archive isn't valid: {reason}.",
+    KnowledgeErrorCode.INVALID_CHUNKING_CONFIG: "The chunking settings aren't valid: {reason}.",
     KnowledgeErrorCode.GRAPH_ARTIFACTS_NOT_READY: "The graph files aren't ready yet.",
     KnowledgeErrorCode.ALL_DOCUMENTS_FAILED: "Failed to index all documents.",
 }

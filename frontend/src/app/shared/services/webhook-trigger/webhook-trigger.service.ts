@@ -2,6 +2,8 @@ import { HttpClient, HttpHeaders, HttpParams } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
 import {
     BinnedWebhookTrigger,
+    isWebhookSourceMode,
+    WebhookTriggerDraft,
     WebhookTriggerFlowsResponse,
     WebhookTriggerModel,
     WebhookTriggerPayload,
@@ -55,15 +57,37 @@ export class WebhookTriggerService {
         ).pipe(map((entries) => entries.map(({ id, name }) => ({ id, name }))));
     }
 
-    create(trigger: WebhookTriggerModel): Observable<WebhookTriggerModel> {
+    create(trigger: WebhookTriggerDraft): Observable<WebhookTriggerModel> {
         return this.http
             .post<WebhookTriggerModel>(this.apiUrl, this.toPayload(trigger), { headers: this.headers })
             .pipe(tap(() => this.changed$.next()));
     }
 
-    update(id: number, trigger: WebhookTriggerModel): Observable<WebhookTriggerModel> {
+    update(id: number, trigger: WebhookTriggerDraft): Observable<WebhookTriggerModel> {
         return this.http
             .patch<WebhookTriggerModel>(`${this.apiUrl}${id}/`, this.toPayload(trigger), { headers: this.headers })
+            .pipe(tap(() => this.changed$.next()));
+    }
+
+    /**
+     * Takes the trigger online or offline, sending only `is_enabled`. Returns the trigger as it is now: an ngrok one
+     * taken offline comes back with `live_url: null`, and back online may get a different address.
+     */
+    setEnabled(id: number, isEnabled: boolean): Observable<WebhookTriggerModel> {
+        const payload: Pick<WebhookTriggerPayload, 'is_enabled'> = { is_enabled: isEnabled };
+        return this.http
+            .patch<WebhookTriggerModel>(`${this.apiUrl}${id}/`, payload, { headers: this.headers })
+            .pipe(tap(() => this.changed$.next()));
+    }
+
+    /**
+     * Stops the trigger answering on its old URL (`legacy_url`); cannot be undone. Returns the trigger as it is now,
+     * with `legacy_url: null`. Repeating it on a stopped trigger is harmless. The answer may carry
+     * `telegram_registration_warning`, which the caller shows (`showTelegramRegistrationWarning`), as for `update()`.
+     */
+    stopLegacyUrl(id: number): Observable<WebhookTriggerModel> {
+        return this.http
+            .post<WebhookTriggerModel>(`${this.apiUrl}${id}/stop-legacy-url/`, null, { headers: this.headers })
             .pipe(tap(() => this.changed$.next()));
     }
 
@@ -73,18 +97,28 @@ export class WebhookTriggerService {
             .pipe(tap(() => this.changed$.next()));
     }
 
-    // Callers may pass a trigger loaded from the API (e.g. the edit dialog saved without changes),
-    // so pick the writable fields instead of echoing read-only ones back. Absent auth keys stay
-    // absent: the backend only touches the trigger's auth when one of them is sent.
-    private toPayload(trigger: WebhookTriggerModel): WebhookTriggerPayload {
+    // A draft is a trigger model with optional fields, so it may still carry read-only ones: pick the
+    // writable fields instead of echoing them back. Absent auth keys stay
+    // absent: the backend only touches the trigger's auth when one of them is sent. A direct trigger
+    // has no settings, and the backend refuses `ngrok_config` on it, so only an ngrok trigger sends one.
+    // The allowed senders go as a pair, and only for a mode the app writes (`isWebhookSourceMode`): the backend refuses
+    // entries outside `list`. Any other mode, or none, sends neither field, so the backend keeps what it has and a save
+    // can never widen who may send. `is_enabled` is sent only when the draft carries it (the user chose a state), so a
+    // save that did not touch the switch keeps the stored state.
+    private toPayload(trigger: WebhookTriggerDraft): WebhookTriggerPayload {
         const payload: WebhookTriggerPayload = {
             path: trigger.path,
             provider_type: trigger.provider_type,
-            ngrok_config: trigger.ngrok_config,
-            localhost_config: trigger.localhost_config,
         };
+        if (trigger.provider_type === 'ngrok') payload.ngrok_config = trigger.ngrok_config;
         if (trigger.auth_kind !== undefined) payload.auth_kind = trigger.auth_kind;
         if (trigger.auth_secret_id !== undefined) payload.auth_secret_id = trigger.auth_secret_id;
+        if (trigger.is_enabled !== undefined) payload.is_enabled = trigger.is_enabled;
+        if (isWebhookSourceMode(trigger.source_mode)) {
+            const isList = trigger.source_mode === 'list';
+            payload.source_mode = trigger.source_mode;
+            payload.allowed_source_cidrs = isList ? [...(trigger.allowed_source_cidrs ?? [])] : [];
+        }
         return payload;
     }
 }

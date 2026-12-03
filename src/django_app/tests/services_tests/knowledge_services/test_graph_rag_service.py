@@ -397,6 +397,70 @@ class TestUpdateIndexConfig:
         ).count()
         assert outdated_docs >= 1
 
+    @pytest.mark.parametrize(
+        ("data", "stored"),
+        [
+            ({"chunk_overlap": 600}, (1200, 600)),
+            ({"chunk_size": 200}, (200, 100)),
+            ({"chunk_size": 100, "chunk_overlap": 0}, (100, 0)),
+            ({"chunk_size": 10000, "chunk_overlap": 5000}, (10000, 5000)),
+        ],
+        ids=[
+            "overlap-half-the-stored-size",
+            "size-twice-the-stored-overlap",
+            "zero-overlap-is-not-the-stored-one",
+            "largest-size-and-overlap",
+        ],
+    )
+    def test_chunking_within_the_rule_is_stored(
+        self, source_collection, test_embedding_config, llm_config, data, stored
+    ):
+        rag = GraphRagService.create_or_update_graph_rag(
+            collection_id=source_collection.collection_id,
+            embedder_id=test_embedding_config.pk,
+            llm_id=llm_config.pk,
+        )
+
+        GraphRagService.update_index_config(graph_rag_id=rag.graph_rag_id, data=data)
+
+        rag.index_config.refresh_from_db()
+        assert (rag.index_config.chunk_size, rag.index_config.chunk_overlap) == stored
+
+    @pytest.mark.parametrize(
+        ("data", "fields"),
+        [
+            ({"chunk_overlap": 601}, ["chunk_overlap"]),
+            ({"chunk_size": 199}, ["chunk_overlap"]),
+            ({"chunk_size": 5001, "chunk_overlap": 5000}, ["chunk_overlap"]),
+            ({"chunk_size": 10001}, ["chunk_size"]),
+            ({"chunk_size": 99, "chunk_overlap": 0}, ["chunk_size"]),
+            ({"chunk_size": 10000, "chunk_overlap": 5001}, ["chunk_overlap"]),
+        ],
+        ids=[
+            "overlap-over-half-the-stored-size",
+            "size-under-twice-the-stored-overlap",
+            "one-token-step",
+            "size-above-maximum",
+            "size-below-minimum",
+            "overlap-above-maximum",
+        ],
+    )
+    def test_chunking_breaking_the_rule_is_refused_and_not_stored(
+        self, source_collection, test_embedding_config, llm_config, data, fields
+    ):
+        rag = GraphRagService.create_or_update_graph_rag(
+            collection_id=source_collection.collection_id,
+            embedder_id=test_embedding_config.pk,
+            llm_id=llm_config.pk,
+        )
+
+        with pytest.raises(InvalidChunkParametersException) as raised:
+            GraphRagService.update_index_config(graph_rag_id=rag.graph_rag_id, data=data)
+
+        assert list(raised.value.detail) == fields
+        rag.index_config.refresh_from_db()
+        assert (rag.index_config.chunk_size, rag.index_config.chunk_overlap) == (1200, 100)
+
     def test_chunk_overlap_gte_chunk_size_raises(
         self, source_collection, test_embedding_config, llm_config
     ):

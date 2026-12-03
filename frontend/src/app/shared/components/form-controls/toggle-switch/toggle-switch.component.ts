@@ -2,12 +2,14 @@ import {
     ChangeDetectionStrategy,
     Component,
     computed,
+    ElementRef,
     EventEmitter,
     forwardRef,
     Input,
     input,
     Output,
     signal,
+    viewChild,
 } from '@angular/core';
 import { ControlValueAccessor, NG_VALUE_ACCESSOR } from '@angular/forms';
 import { MatTooltip } from '@angular/material/tooltip';
@@ -35,6 +37,17 @@ export class ToggleSwitchComponent implements ControlValueAccessor {
     tooltipText = input<string>('');
     disabled = input<boolean>(false);
     ariaLabel = input<string>('');
+    /**
+     * Marks the switch unavailable for assistive technology and looks disabled, but keeps it focusable and still
+     * emits presses: for a short busy state, where native `disabled` would drop the focus to the page. The host
+     * ignores the presses meanwhile.
+     */
+    readonly ariaDisabled = input<boolean>(false);
+    /**
+     * Shown on hover instead of the switch's name, e.g. for a switch without a visible label whose tooltip also says
+     * what a press does; it then describes the switch for assistive technology too. Null: the name.
+     */
+    readonly tooltip = input<string | null>(null);
 
     private checkedState = signal(false);
 
@@ -51,13 +64,16 @@ export class ToggleSwitchComponent implements ControlValueAccessor {
     }
     @Output() checkedChange = new EventEmitter<boolean>();
 
+    private readonly checkbox = viewChild.required<ElementRef<HTMLInputElement>>('checkbox');
+
     private onChange: (value: boolean) => void = () => {};
     private onTouched = () => {};
     private formDisabled = signal(false);
 
     isDisabled = computed(() => this.disabled() || this.formDisabled());
-    /** The switch's accessible name and tooltip. */
+    /** The switch's accessible name, and its tooltip unless the host gives one. */
     protected readonly fieldName = computed(() => this.ariaLabel() || this.label() || 'Toggle');
+    protected readonly hoverText = computed(() => this.tooltip() ?? this.fieldName());
 
     onToggle() {
         if (this.isDisabled()) return;
@@ -66,6 +82,11 @@ export class ToggleSwitchComponent implements ControlValueAccessor {
         this.checkedChange.emit(next);
         this.onChange(next);
         this.onTouched();
+    }
+
+    /** Puts the keyboard focus on the switch. */
+    focus(): void {
+        this.checkbox().nativeElement.focus();
     }
 
     writeValue(value: boolean): void {

@@ -229,7 +229,9 @@ export class CreateCustomToolDialogComponent {
             validators: [Validators.required],
             asyncValidators: [this.uniqueNameValidator()],
         }),
-        description: this.fb.control(this.selectedTool()?.description ?? '', [Validators.required]),
+        description: this.fb.control({ value: this.selectedTool()?.description ?? '', disabled: this.isBuiltIn() }, [
+            Validators.required,
+        ]),
         pythonCode: this.fb.control(this.selectedTool()?.python_code?.code ?? DEFAULT_PYTHON_CODE, [
             Validators.required,
         ]),
@@ -315,7 +317,7 @@ export class CreateCustomToolDialogComponent {
 
     public readonly venvItems = computed<SelectItem[]>(() => [
         // Outside the groups, so it stays the first row rather than sinking under a heading.
-        { name: 'No venv', value: null },
+        { name: 'No virtual environment', value: null },
         ...toVenvSelectItems(this.venvs()),
     ]);
 
@@ -356,6 +358,15 @@ export class CreateCustomToolDialogComponent {
             const active = this.activeEditor();
             if (active === ActiveEditor.Json) {
                 queueMicrotask(() => this.monacoJsonEditor?.layout());
+            }
+        });
+
+        effect(() => {
+            const control = this.form.controls.description;
+            if (this.isBuiltIn()) {
+                control.disable({ emitEvent: false });
+            } else {
+                control.enable({ emitEvent: false });
             }
         });
 
@@ -431,7 +442,7 @@ export class CreateCustomToolDialogComponent {
                         caution:
                             'If you switch to table mode now, your <strong>progress will be lost</strong> and the <strong>table will be empty</strong>.',
                         confirmText: 'Stay and Fix',
-                        cancelText: 'Switch Anyway',
+                        cancelText: 'Switch anyway',
                         type: 'warning',
                     })
                     .pipe(takeUntilDestroyed(this.destroyRef))
@@ -460,7 +471,7 @@ export class CreateCustomToolDialogComponent {
                     message: 'Some fields have errors and cannot be fully represented in JSON.',
                     caution: 'If you switch to JSON now, incomplete fields may be <strong>dropped</strong>.',
                     confirmText: 'Stay and Fix',
-                    cancelText: 'Switch Anyway',
+                    cancelText: 'Switch anyway',
                     type: 'warning',
                 })
                 .pipe(takeUntilDestroyed(this.destroyRef))
@@ -723,7 +734,7 @@ export class CreateCustomToolDialogComponent {
                         new ExecutionTimeoutFormField(this.selectedTool()?.python_code?.execution_timeout, limits)
                     ),
                 error: () =>
-                    this.toast.error('Could not load the execution timeout limits, so the timeout cannot be edited.'),
+                    this.toast.error('Could not load the code timeout limits, so the timeout cannot be edited.'),
             });
     }
 
@@ -816,7 +827,7 @@ export class CreateCustomToolDialogComponent {
         // A built-in tool's save forks it unchanged: its read-only timeout is neither sent nor fixable here.
         const executionTimeout = this.executionTimeout();
         if (!this.isBuiltIn() && executionTimeout?.control.invalid) {
-            return `Execution timeout must be ${executionTimeoutMinimumRule(executionTimeout.limits.minSeconds)}`;
+            return `Code timeout must be ${executionTimeoutMinimumRule(executionTimeout.limits.minSeconds)}`;
         }
         return null;
     }

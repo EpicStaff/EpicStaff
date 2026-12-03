@@ -181,7 +181,7 @@ function menuItemLabels(overlay: HTMLElement): string[] {
 function viewDetailsItem(overlay: HTMLElement): HTMLButtonElement | null {
     return (
         Array.from(overlay.querySelectorAll<HTMLButtonElement>('.detail-header__menu-item')).find(
-            (item) => item.textContent?.trim() === 'View Details'
+            (item) => item.textContent?.trim() === 'View details'
         ) ?? null
     );
 }
@@ -220,13 +220,13 @@ describe('AgentDefinitionsPageComponent ?agentId= deep link', () => {
     });
 });
 
-describe('AgentDefinitionsPageComponent agent header menu "View Details"', () => {
+describe('AgentDefinitionsPageComponent agent header menu "View details"', () => {
     it('sits between Duplicate and Delete', () => {
         const { fixture, overlay } = render(true);
 
         openMenu(fixture);
 
-        expect(menuItemLabels(overlay)).toEqual(['Duplicate', 'View Details', 'Delete']);
+        expect(menuItemLabels(overlay)).toEqual(['Duplicate', 'View details', 'Delete']);
     });
 
     it('is offered to a user who can only read agents, as the only item', () => {
@@ -235,7 +235,7 @@ describe('AgentDefinitionsPageComponent agent header menu "View Details"', () =>
         expect(moreButton(host)).not.toBeNull();
         openMenu(fixture);
 
-        expect(menuItemLabels(overlay)).toEqual(['View Details']);
+        expect(menuItemLabels(overlay)).toEqual(['View details']);
     });
 
     it('opens "Agent Details" for the agent, to close back to the trigger, and closes the menu', () => {
@@ -337,7 +337,7 @@ describe('AgentDefinitionsPageComponent agent header menu "Duplicate"', () => {
 
         openMenu(fixture);
 
-        expect(menuItemLabels(overlay)).toEqual(['View Details', 'Delete']);
+        expect(menuItemLabels(overlay)).toEqual(['View details', 'Delete']);
     });
 
     it('is offered for an agent that owns a surface when the user can create surfaces', () => {
@@ -345,7 +345,7 @@ describe('AgentDefinitionsPageComponent agent header menu "Duplicate"', () => {
 
         openMenu(fixture);
 
-        expect(menuItemLabels(overlay)).toEqual(['Duplicate', 'View Details', 'Delete']);
+        expect(menuItemLabels(overlay)).toEqual(['Duplicate', 'View details', 'Delete']);
     });
 });
 
@@ -354,10 +354,10 @@ describe('AgentDefinitionsPageComponent Create Agent tour anchors', () => {
         return host.querySelector(tourAnchorSelector(anchor));
     }
 
-    it('marks the Add Agent button', () => {
+    it('marks the Create agent button', () => {
         const { host } = render(true);
 
-        expect(markedWith(host, CREATE_AGENT_TOUR_ANCHORS.addAgent)?.textContent?.trim()).toBe('Add Agent');
+        expect(markedWith(host, CREATE_AGENT_TOUR_ANCHORS.addAgent)?.textContent?.trim()).toBe('Create agent');
     });
 
     it('marks the agent editor as created only while it shows the agent the latest draft was saved as', () => {
@@ -372,7 +372,7 @@ describe('AgentDefinitionsPageComponent Create Agent tour anchors', () => {
     });
 });
 
-describe('AgentDefinitionsPageComponent explorer row menu "View Details"', () => {
+describe('AgentDefinitionsPageComponent explorer row menu "View details"', () => {
     const OTHER_AGENT: AgentDefinition = {
         ...AGENT,
         id: 7,
@@ -840,28 +840,28 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
         expect(dialogText(overlay)).toEqual({
             title: 'Agent not created',
             message: "This agent hasn't been created yet. Fix the name to save it, or discard it.",
-            buttons: ['Discard & Leave', 'Keep Editing'],
+            buttons: ['Discard & leave', 'Keep editing'],
         });
     });
 
-    it.each(LEAVE_BY)('stays on Keep Editing and points at the empty name, on $way', async ({ start }) => {
+    it.each(LEAVE_BY)('stays on Keep editing and points at the empty name, on $way', async ({ start }) => {
         const { fixture, overlay } = renderEdited(true);
         const { left } = start(fixture);
         await fixture.whenStable();
 
-        await choose(fixture, overlay, 'Keep Editing');
+        await choose(fixture, overlay, 'Keep editing');
 
         expect(left()).toBe(false);
         expect(document.activeElement).toBe(nameInput(fixture));
         expect(nameError(fixture)).toBe('Agent name is required');
     });
 
-    it.each(LEAVE_BY)('goes on Discard & Leave, on $way', async ({ start }) => {
+    it.each(LEAVE_BY)('goes on Discard & leave, on $way', async ({ start }) => {
         const { fixture, overlay } = renderEdited(true);
         const { left } = start(fixture);
         await fixture.whenStable();
 
-        await choose(fixture, overlay, 'Discard & Leave');
+        await choose(fixture, overlay, 'Discard & leave');
 
         expect(left()).toBe(true);
     });
@@ -870,7 +870,7 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
         const { fixture, overlay } = renderEdited(true);
         fixture.componentInstance.onAddAgent();
         await fixture.whenStable();
-        await choose(fixture, overlay, 'Keep Editing');
+        await choose(fixture, overlay, 'Keep editing');
 
         nameInput(fixture).value = 'CV Processor';
         nameInput(fixture).dispatchEvent(new Event('input'));
@@ -975,7 +975,7 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
             expect(dialogText(overlay)).toEqual({
                 title: "Couldn't save your changes",
                 message: 'Name is taken',
-                buttons: ['Discard & Leave', 'Keep Editing'],
+                buttons: ['Discard & leave', 'Keep editing'],
             });
             expect(TestBed.inject(ToastService).error).not.toHaveBeenCalled();
             TestBed.inject(HttpTestingController).expectNone({ method: 'PATCH', url: `${AGENTS_URL}${AGENT.id}/` });
@@ -987,7 +987,7 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
         async ({ start }) => {
             const { fixture, overlay, left } = await leaveAndFailToSave(start);
 
-            await choose(fixture, overlay, 'Keep Editing');
+            await choose(fixture, overlay, 'Keep editing');
 
             expect(left()).toBe(false);
             expect(descriptionInput(fixture).value).toBe('Reads CVs');
@@ -1006,7 +1006,7 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
         async ({ start }) => {
             const { fixture, overlay, left } = await leaveAndFailToSave(start);
 
-            await choose(fixture, overlay, 'Discard & Leave');
+            await choose(fixture, overlay, 'Discard & leave');
 
             expect(left()).toBe(true);
             TestBed.inject(HttpTestingController).expectNone({ method: 'PATCH', url: `${AGENTS_URL}${AGENT.id}/` });
@@ -1016,7 +1016,7 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
     it('puts back what the server holds on Discard & Leave', async () => {
         const { fixture, overlay } = await leaveAndFailToSave(LEAVE_FOR_ANOTHER_PLACE[0].start);
 
-        await choose(fixture, overlay, 'Discard & Leave');
+        await choose(fixture, overlay, 'Discard & leave');
 
         expect(descriptionInput(fixture).value).toBe(AGENT.description);
         expect(fixture.componentInstance.canDeactivate()).toBe(true);
@@ -1180,7 +1180,7 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
             expectAgentRequest('POST', AGENTS_URL).flush(NAME_TAKEN, SAVE_FAILED);
             await settle(fixture);
             expect(dialogText(overlay).title).toBe("Couldn't save your changes");
-            await choose(fixture, overlay, 'Keep Editing');
+            await choose(fixture, overlay, 'Keep editing');
 
             expect(left()).toBe(false);
             expect(nameInput(fixture).value).toBe(DRAFT_NAME);
@@ -1307,11 +1307,11 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
         expect(dialogText(overlay)).toEqual({
             title: 'Changes not saved',
             message: "These changes can't be saved as they are. Fix the name to save them, or discard them.",
-            buttons: ['Discard & Leave', 'Keep Editing'],
+            buttons: ['Discard & leave', 'Keep editing'],
         });
         TestBed.inject(HttpTestingController).expectNone({ method: 'PATCH', url: `${AGENTS_URL}${AGENT.id}/` });
 
-        await choose(fixture, overlay, 'Discard & Leave');
+        await choose(fixture, overlay, 'Discard & leave');
 
         expect(went()).toBe(true);
     });
@@ -1351,16 +1351,16 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
         expect(fixture.componentInstance.canDeactivate()).toBe(true);
     });
 
-    it('starts an empty draft on Discard & Leave into another Add Agent, even after Keep Editing', async () => {
+    it('starts an empty draft on Discard & leave into another Create agent, even after Keep editing', async () => {
         const { fixture, overlay } = renderEdited(true, true);
         fixture.componentInstance.onAddAgent();
         await fixture.whenStable();
-        await choose(fixture, overlay, 'Keep Editing');
+        await choose(fixture, overlay, 'Keep editing');
         expect(nameError(fixture)).toBe('Agent name is required');
 
         fixture.componentInstance.onAddAgent();
         await fixture.whenStable();
-        await choose(fixture, overlay, 'Discard & Leave');
+        await choose(fixture, overlay, 'Discard & leave');
 
         expect(descriptionInput(fixture).value).toBe('');
         expect(nameError(fixture)).toBeNull();

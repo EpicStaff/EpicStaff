@@ -700,3 +700,41 @@ async def test_a_failed_document_is_logged_at_the_level_of_who_caused_it(
     ]
     assert record["level"].name == expected_level
     assert (record["exception"] is not None) is expect_traceback
+
+
+ONE_UNIT_STEP_FAILURE = IndexingFailure(
+    code=KnowledgeErrorCode.INVALID_CHUNKING_CONFIG,
+    fields={"reason": "chunk_overlap 1000 is more than half of chunk_size 1001"},
+)
+
+
+async def test_a_config_outside_the_chunking_limits_fails_only_its_document(embedding_api):
+    good_document = _document(1)
+    one_unit_step = PARAGRAPH_CONFIG.model_copy(update={"chunk_size": 1001, "chunk_overlap": 1000})
+    bad_document = _document(2, config=one_unit_step)
+    repo = FakeNaiveRagRepo(documents=[good_document, bad_document], rag=_new_rag())
+
+    await _index(repo, 1, 2)
+
+    assert bad_document.status == DocumentStatusEnum.FAILED
+    assert bad_document.failure == ONE_UNIT_STEP_FAILURE
+    assert good_document.status == DocumentStatusEnum.COMPLETED
+    assert _embedded_texts(embedding_api) == ["alpha", "beta"]
+
+
+async def test_preview_chunks_from_a_config_outside_the_limits_are_not_embedded(embedding_api):
+    # Previewed before the limits existed and never indexed, so no last indexing config
+    # marks the stored chunks as stale; they would otherwise be embedded as they are.
+    one_unit_step = PARAGRAPH_CONFIG.model_copy(update={"chunk_size": 1001, "chunk_overlap": 1000})
+    document = _document(
+        config=one_unit_step,
+        preview_chunks=[PreviewChunk(text=f"chunk {index}") for index in range(3)],
+    )
+    repo = FakeNaiveRagRepo(documents=[document], rag=_new_rag())
+
+    await _index(repo, 7)
+
+    assert _embedded_texts(embedding_api) == []
+    assert repo.saved_indexed_chunks == []
+    assert document.status == DocumentStatusEnum.FAILED
+    assert document.failure == ONE_UNIT_STEP_FAILURE

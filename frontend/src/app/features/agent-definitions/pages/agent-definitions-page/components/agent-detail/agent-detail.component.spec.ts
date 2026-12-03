@@ -412,7 +412,7 @@ describe('AgentDetailComponent Create Agent tour anchors', () => {
     it("marks a saved agent's model, instructions and Surfaces", () => {
         const host = render({ agent: AGENT, isCreating: false });
 
-        expect(labelOf(host, CREATE_AGENT_TOUR_ANCHORS.llmConfig)).toContain('LLM Configuration');
+        expect(labelOf(host, CREATE_AGENT_TOUR_ANCHORS.llmConfig)).toContain('Model configuration');
         expect(labelOf(host, CREATE_AGENT_TOUR_ANCHORS.instructions)).toContain('Instructions');
         expect(host.querySelector(tourAnchorSelector(CREATE_AGENT_TOUR_ANCHORS.surfaces))?.textContent).toContain(
             'Surfaces'

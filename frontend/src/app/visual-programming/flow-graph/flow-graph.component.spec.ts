@@ -26,6 +26,7 @@ import {
 import { ConfirmationDialogService } from '@shared/components';
 import { HasPermissionDirective } from '@shared/directives';
 import { ActionCode, NodeType, ResourceCode, ShortcutSettings } from '@shared/models';
+import { WebhookTriggerService } from '@shared/services';
 import { SECRET_CODE_COPY_NEEDS_USE_MESSAGE } from '@shared/utils';
 import { EMPTY, of } from 'rxjs';
 
@@ -68,6 +69,7 @@ import { SavedFlowStateService } from '../services/saved-flow-state.service';
 import { SidePanelService } from '../services/side-panel.service';
 import { UndoRedoService } from '../services/undo-redo.service';
 import { VersionPreviewNodeAuthorshipStore } from '../services/version-preview-node-authorship.store';
+import { WebhookTriggerStatesStorageService } from '../services/webhook-trigger-states-storage.service';
 import { createFlowConnection } from '../utils/connection.factory';
 import { EdgeDiffStatus, FlowDiffCanvasState } from '../utils/diff';
 import { buildFlowModelFromGraphDto, createStartNode } from '../utils/load';
@@ -2504,5 +2506,61 @@ describe('FlowGraphComponent', () => {
 
             expect(hasUnsavedChanges()).toBe(false);
         });
+    });
+});
+
+describe('FlowGraphComponent and the Online state of trigger nodes', () => {
+    // The canvas only says a flow was opened; the trigger nodes of the flow then ask for the list.
+    function listRequests(): number {
+        TestBed.inject(WebhookTriggerStatesStorageService).load();
+        const requests = TestBed.inject(HttpTestingController).match(
+            (request) => request.method === 'GET' && request.url.endsWith('webhook-triggers/')
+        );
+        requests.forEach((request) => request.flush({ results: [] }));
+        return requests.length;
+    }
+
+    it('lists the triggers again for each flow opened in the canvas, once', () => {
+        const fixture = mount(false, { nodes: [createStartNode()], connections: [] });
+        fixture.componentRef.setInput('currentFlowId', 1);
+        fixture.detectChanges();
+        expect(listRequests()).toBe(1);
+        expect(listRequests()).toBe(0);
+
+        // The page keeps the canvas and binds the next flow it opens.
+        fixture.componentRef.setInput('currentFlowId', 2);
+        fixture.detectChanges();
+
+        expect(listRequests()).toBe(1);
+        expect(listRequests()).toBe(0);
+    });
+
+    it('lists them again when a canvas is created for a flow (the editor opened, a preview left)', () => {
+        mount(false, { nodes: [createStartNode()], connections: [] });
+        expect(listRequests()).toBe(1);
+        expect(listRequests()).toBe(0);
+
+        const nextCanvas = TestBed.createComponent(FlowGraphComponent);
+        nextCanvas.componentRef.setInput('flowState', { nodes: [createStartNode()], connections: [] });
+        nextCanvas.detectChanges();
+
+        expect(listRequests()).toBe(1);
+    });
+
+    it('lists nothing after the canvas is gone when a trigger changes elsewhere, and once for the next canvas', () => {
+        const fixture = mount(false, { nodes: [createStartNode()], connections: [] });
+        expect(listRequests()).toBe(1);
+
+        fixture.destroy();
+        // E.g. a trigger switched under Settings > Webhook Triggers.
+        TestBed.inject(WebhookTriggerService).changed$.next();
+        expect(listRequests()).toBe(0);
+
+        const nextCanvas = TestBed.createComponent(FlowGraphComponent);
+        nextCanvas.componentRef.setInput('flowState', { nodes: [createStartNode()], connections: [] });
+        nextCanvas.detectChanges();
+
+        expect(listRequests()).toBe(1);
+        expect(listRequests()).toBe(0);
     });
 });

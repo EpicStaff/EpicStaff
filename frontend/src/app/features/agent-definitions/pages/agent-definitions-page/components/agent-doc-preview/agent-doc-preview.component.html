@@ -49,6 +49,7 @@
                 [options]="monacoOptions"
                 [ngModel]="draft()"
                 (ngModelChange)="draft.set($event)"
+                [ngModelOptions]="{ standalone: true }"
                 (onInit)="onEditorInit($event)"
             ></ngx-monaco-editor>
         } @else {

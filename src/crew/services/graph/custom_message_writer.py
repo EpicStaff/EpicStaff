@@ -252,6 +252,9 @@ class CustomSessionMessageWriter:
         usage: dict,
         provider: str | None = None,
         model_version: str | None = None,
+        llm_config: dict | None = None,
+        fallback: dict | None = None,
+        fallback_warning: str | None = None,
     ):
         prompt_message_data = ClassificationPromptMessageData(
             prompt_id=prompt_id,
@@ -262,6 +265,9 @@ class CustomSessionMessageWriter:
             usage=usage,
             provider=provider,
             model_version=model_version,
+            llm_config=llm_config,
+            fallback=fallback,
+            fallback_warning=fallback_warning,
         )
         graph_message = GraphMessage(
             session_id=session_id,

@@ -81,32 +81,42 @@ def test_cdt_graph_cross_org_rejected(client_a, org_a, org_b):
     assert not ClassificationDecisionTableNode.objects.filter(node_name="cdt1").exists()
 
 
-# ---- default_llm_config FK (serializer field) ----
+# ---- default_llm_config / fallback_llm_config FKs (serializer fields) ----
+
+NODE_LLM_CONFIG_FIELDS = pytest.mark.parametrize(
+    "field", ["default_llm_config", "fallback_llm_config"]
+)
 
 
 @pytest.mark.django_db
-def test_cdt_default_llm_config_cross_org_rejected(client_a, org_a, org_b):
+@NODE_LLM_CONFIG_FIELDS
+def test_cdt_node_llm_config_cross_org_rejected(client_a, org_a, org_b, field):
     graph_a = _graph(org_a, "a")
     other = LLMConfig.objects.create(custom_name="b-cfg", org=org_b)
     resp = client_a.post(
         CDT_URL,
-        {"graph": graph_a.id, "node_name": "cdt1", "default_llm_config": other.id},
+        {"graph": graph_a.id, "node_name": "cdt1", field: other.id},
         format="json",
     )
     assert resp.status_code == 400, resp.data
-    assert "default_llm_config" in str(resp.data)
+    assert field in str(resp.data)
+    assert not ClassificationDecisionTableNode.objects.filter(graph=graph_a).exists()
 
 
 @pytest.mark.django_db
-def test_cdt_default_llm_config_same_org_ok(client_a, org_a):
+@NODE_LLM_CONFIG_FIELDS
+def test_cdt_node_llm_config_same_org_ok(client_a, org_a, field):
     graph_a = _graph(org_a, "a")
     mine = LLMConfig.objects.create(custom_name="a-cfg", org=org_a)
     resp = client_a.post(
         CDT_URL,
-        {"graph": graph_a.id, "node_name": "cdt1", "default_llm_config": mine.id},
+        {"graph": graph_a.id, "node_name": "cdt1", field: mine.id},
         format="json",
     )
     assert resp.status_code == 201, resp.data
+    assert resp.data[field] == mine.id
+    node = ClassificationDecisionTableNode.objects.get(id=resp.data["id"])
+    assert getattr(node, f"{field}_id") == mine.id
 
 
 # ---- default_next_node_id (serializer validate) ----

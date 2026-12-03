@@ -152,8 +152,8 @@ describe('SystemOneConfigFormComponent', () => {
         expect(text.indexOf('TYPESAFE')).toBeLessThan(text.indexOf('jev-1.14.0'));
         expect(text.indexOf('jev-1.13.0')).toBeLessThan(text.indexOf('OPENAI'));
         expect(text.indexOf('OPENAI')).toBeLessThan(text.indexOf('gpt-6-luna'));
-        expect(text.indexOf('gpt-6-luna')).toBeLessThan(text.indexOf('EXISTING LLM CONFIGS'));
-        expect(text.indexOf('EXISTING LLM CONFIGS')).toBeLessThan(text.indexOf('gpt-judge'));
+        expect(text.indexOf('gpt-6-luna')).toBeLessThan(text.indexOf('EXISTING LLM CONFIGURATIONS'));
+        expect(text.indexOf('EXISTING LLM CONFIGURATIONS')).toBeLessThan(text.indexOf('gpt-judge'));
     });
 
     it('shows the API key select, and no provider note, after picking a Jev version', () => {
@@ -181,7 +181,7 @@ describe('SystemOneConfigFormComponent', () => {
 
         choose(fixture, 'gpt-judge');
 
-        expect(pickerTrigger(fixture).textContent).toContain('Existing LLM configs:');
+        expect(pickerTrigger(fixture).textContent).toContain('Existing LLM configurations:');
         expect(selectFor(fixture, 'api_key_secret_id')).toBeNull();
         expect(host(fixture).textContent).toContain(LLM_HINT);
     });
@@ -189,13 +189,13 @@ describe('SystemOneConfigFormComponent', () => {
     it('tells the user to add an LLM config first when there are none to pick', () => {
         const { fixture } = render(null, []);
 
-        expect(openPicker(fixture)).toContain('No LLM configs yet.');
+        expect(openPicker(fixture)).toContain('No LLM configurations yet.');
     });
 
     it('does not show that hint while LLM configs exist', () => {
         const { fixture } = render();
 
-        expect(openPicker(fixture)).not.toContain('No LLM configs yet.');
+        expect(openPicker(fixture)).not.toContain('No LLM configurations yet.');
     });
 
     it('creates a TypeSafe config with the picked Jev version and the chosen secret', () => {

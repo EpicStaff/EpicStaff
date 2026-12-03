@@ -2041,12 +2041,12 @@ describe('ConversationListComponent', () => {
             expect(host().querySelectorAll('.conversation-row__unread')).toHaveLength(1);
         });
 
-        it('offers New Test Chat on a desk only: a test is of one desk', () => {
+        it('offers Create test chat on a desk only: a test is of one desk', () => {
             switchTab('Bot Testing');
-            expect(toolbarButton('New Test Chat')).toBeUndefined();
+            expect(toolbarButton('Create test chat')).toBeUndefined();
 
             scopeTo('b-1');
-            expect(toolbarButton('New Test Chat')).toBeDefined();
+            expect(toolbarButton('Create test chat')).toBeDefined();
         });
     });
 

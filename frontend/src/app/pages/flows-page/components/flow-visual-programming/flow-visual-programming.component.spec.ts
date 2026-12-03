@@ -1294,7 +1294,7 @@ describe('FlowVisualProgrammingComponent', () => {
             expect(command).toContain('"topic": "pricing"');
             expect(command).toContain('/api/run-session/');
             expect(toast['success']).toHaveBeenCalledWith(
-                'cURL command copied! Keep only one auth header: access token or API key.'
+                'cURL command copied! Replace <YOUR_API_KEY> with your API key.'
             );
         });
 
@@ -1629,12 +1629,19 @@ describe('FlowVisualProgrammingComponent', () => {
         it('shows the payload errors of a 400 under the editor of the open node instead of a toast', () => {
             TestBed.inject(SidePanelService).setSelectedNodeId(webhookNode.id);
             rejectWith(400, {
-                type: 'validation_error',
+                type: 'client_error',
                 errors: [
                     {
                         code: 'test_run_payload_invalid',
+                        detail: "'message.photo': field not selected on this node",
+                        attr: 'payload',
+                        context: null,
+                    },
+                    {
+                        code: 'test_run_payload_invalid',
                         detail: "'edited_message': not a field parent selected on this node",
-                        attr: null,
+                        attr: 'payload',
+                        context: null,
                     },
                 ],
             });
@@ -1642,6 +1649,7 @@ describe('FlowVisualProgrammingComponent', () => {
             testRun.request('webhook-trigger', webhookNode.id, { edited_message: {} });
 
             expect(testRun.serverErrors().get(webhookNode.id)).toEqual([
+                "'message.photo': field not selected on this node",
                 "'edited_message': not a field parent selected on this node",
             ]);
             expect(toast['error']).not.toHaveBeenCalled();
@@ -1667,7 +1675,7 @@ describe('FlowVisualProgrammingComponent', () => {
                     {
                         code: 'test_run_payload_invalid',
                         detail: "'edited_message': not a field parent selected on this node",
-                        attr: null,
+                        attr: 'payload',
                         context: null,
                     },
                 ],
@@ -1910,7 +1918,7 @@ describe('FlowVisualProgrammingComponent', () => {
             });
             fixture.detectChanges();
 
-            expect(toast['info']).toHaveBeenCalledWith('Graph was saved by Weather (plugin)', 4000, 'bottom-right');
+            expect(toast['info']).toHaveBeenCalledWith('Flow was saved by Weather (plugin)', 4000, 'bottom-right');
             expect(showsRemoteSave()).toBe(true);
         });
 
@@ -2783,7 +2791,7 @@ describe('FlowVisualProgrammingComponent', () => {
                 expect(bulkDelete).toHaveBeenCalledWith([SUBFLOW_ID]);
                 expect(confirm).not.toHaveBeenCalled();
                 expect(toast['success']).toHaveBeenCalledWith(
-                    'Unpacked "Sub" into the current graph and deleted the subflow'
+                    'Unpacked "Sub" into the current flow and deleted the subflow'
                 );
             });
 
@@ -2824,7 +2832,7 @@ describe('FlowVisualProgrammingComponent', () => {
                 ]);
                 expect(bulkDelete).toHaveBeenCalledWith([SUBFLOW_ID]);
                 expect(toast['success']).toHaveBeenCalledWith(
-                    'Unpacked "Sub" into the current graph and deleted the subflow'
+                    'Unpacked "Sub" into the current flow and deleted the subflow'
                 );
             });
 
@@ -2836,7 +2844,7 @@ describe('FlowVisualProgrammingComponent', () => {
                 expect(confirmWithOptions).toHaveBeenCalledOnce();
                 expect(savedPayload()['webhook_trigger_node_list']).toHaveLength(1);
                 expect(bulkDelete).not.toHaveBeenCalled();
-                expect(toast['success']).toHaveBeenCalledWith('Unpacked "Sub" into the current graph');
+                expect(toast['success']).toHaveBeenCalledWith('Unpacked "Sub" into the current flow');
             });
         });
 
@@ -3083,7 +3091,7 @@ describe('FlowVisualProgrammingComponent', () => {
 
             expect(flowsApi['bulkSaveGraph']).not.toHaveBeenCalled();
             expect(toast['error']).toHaveBeenCalledExactlyOnceWith(
-                `Couldn't save the flow. "${livePython.node_name}" needs an execution timeout of at least ${TEST_EXECUTION_TIMEOUT_LIMITS.minSeconds} seconds.`
+                `Couldn't save the flow. "${livePython.node_name}" needs a code timeout of at least ${TEST_EXECUTION_TIMEOUT_LIMITS.minSeconds} seconds.`
             );
         });
 
@@ -3595,7 +3603,7 @@ describe('FlowVisualProgrammingComponent', () => {
 
                 otherFlowIsShownUntouched();
                 expect(component.isSaving()).toBe(false);
-                expect(toast['success']).not.toHaveBeenCalledWith('Graph saved successfully');
+                expect(toast['success']).not.toHaveBeenCalledWith('Flow saved successfully');
             });
 
             it('drops an explanation save queued for the flow that was shown', () => {

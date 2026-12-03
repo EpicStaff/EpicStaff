@@ -84,7 +84,7 @@ describe('RealtimeConfigFormComponent', () => {
         const { fixture } = render();
 
         const text = host(fixture).querySelector('section')!.textContent!;
-        const positions = ['Configuration Name', 'Provider', 'API Key', 'Model Name'].map((label) =>
+        const positions = ['Configuration Name', 'Provider', 'Provider key', 'Model Name'].map((label) =>
             text.indexOf(label)
         );
 
