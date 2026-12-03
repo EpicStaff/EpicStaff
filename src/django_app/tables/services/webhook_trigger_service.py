@@ -397,8 +397,7 @@ class WebhookTriggerService(metaclass=SingletonMeta):
 
         Every setting is the value the trigger has after the edit; pass the current one
         to leave it unchanged. In order: the save publishes the config set (the trigger's
-        own post_save signal); switched either way, the realtime service drops its cached
-        channels on the trigger; the requested auth is set; and the attached Telegram
+        own post_save signal); the requested auth is set; and the attached Telegram
         nodes are registered again on going Online or on a new path, unless setting a
         Telegram secret already did. Each publish waits for the commit.
 

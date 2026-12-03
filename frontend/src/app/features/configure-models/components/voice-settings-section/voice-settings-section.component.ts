@@ -90,7 +90,7 @@ export class VoiceSettingsSectionComponent implements OnInit {
      * Why Twilio cannot reach this server's voice addresses, in the server's words; `null` when it can. The verdict is
      * the same for every channel, so the first Twilio channel speaks for all; with none there is nothing to warn about.
      */
-    readonly voiceUrlError = computed<string | null>(
+    protected readonly voiceUrlError = computed<string | null>(
         () => this.channels().find((channel) => channel.twilio)?.twilio?.voice_url_error ?? null
     );
 

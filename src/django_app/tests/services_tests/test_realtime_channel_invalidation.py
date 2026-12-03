@@ -58,3 +58,16 @@ def test_saving_twilio_settings_tells_realtime_to_drop_the_channels_cached_confi
         twilio.save()
 
     redis_service.return_value.publish_channel_invalidation.assert_called_once_with(channel.token)
+
+
+@pytest.mark.django_db
+def test_deleting_twilio_settings_tells_realtime_to_drop_the_channels_cached_config(
+    org, django_capture_on_commit_callbacks
+):
+    channel = _create(org)
+    twilio = TwilioChannel.objects.create(channel=channel, account_sid="AC1")
+    with mock.patch("tables.signals.webhook_signals.RedisService") as redis_service, \
+            django_capture_on_commit_callbacks(execute=True):
+        twilio.delete()
+
+    redis_service.return_value.publish_channel_invalidation.assert_called_once_with(channel.token)

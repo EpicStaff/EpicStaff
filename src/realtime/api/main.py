@@ -180,9 +180,10 @@ def _token_fingerprint(token: str) -> str:
 def _handle_channel_invalidation_message(raw_data: str) -> None:
     """Evict a single stale `_channel_cache` entry (see `get_channel_config()`).
 
-    Published by Django whenever a `RealtimeChannel` is saved/deleted -- e.g.
-    `is_enabled` toggled off -- or its Twilio settings are saved, so the 60s
-    TTL isn't the only way a stale entry clears. Pops only the affected token, never the whole cache.
+    Published by Django whenever a `RealtimeChannel` is saved/deleted (e.g.
+    `is_enabled` toggled off) or its Twilio settings are saved or deleted, so
+    the 60s TTL isn't the only way a stale entry clears. Pops only the affected
+    token, never the whole cache.
     """
     try:
         data = json.loads(raw_data)
@@ -219,8 +220,8 @@ async def redis_listener():
     - `REALTIME_CHANNELS_INVALIDATE_CHANNEL`: cross-process cache invalidation
       for `_channel_cache` (see `get_channel_config()`), published by Django
       whenever a `RealtimeChannel` is saved/deleted -- e.g. `is_enabled`
-      toggled off -- or its Twilio settings are saved, so the 60s TTL isn't
-      the only way a stale entry clears.
+      toggled off -- or its Twilio settings are saved or deleted, so the 60s
+      TTL isn't the only way a stale entry clears.
     """
 
     redis_service = RedisService(

@@ -161,6 +161,17 @@ def twilio_channel_post_save_handler(sender, instance: TwilioChannel, **_):
     transaction.on_commit(lambda: _invalidate_realtime_channel_cache(token))
 
 
+@receiver(post_delete, sender=TwilioChannel)
+def twilio_channel_post_delete_handler(sender, instance: TwilioChannel, **_):
+    """Drop the cached Twilio settings (incl. the auth token) when the row is hard-deleted.
+
+    A cascade from the parent channel publishes twice (here and in the parent's own
+    handler); dropping a cache entry twice is harmless.
+    """
+    token = instance.channel.token
+    transaction.on_commit(lambda: _invalidate_realtime_channel_cache(token))
+
+
 def _secret_feeds_triggers(secret_id: int) -> bool:
     """A trigger's auth uses the secret: the webhook service's registry holds its value."""
     return WebhookTriggerAuth.all_objects.filter(secret_id=secret_id).exists()
