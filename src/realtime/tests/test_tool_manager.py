@@ -67,9 +67,9 @@ async def test_get_realtime_tool_models(tool_manager):
     assert models[1]["name"] == "t2"
 
 
-def test_register_tools_with_storage_credentials(tool_manager, sample_chat_data):
-    """storage_credentials on rt_agent_chat_data reaches each registered
-    PythonCodeToolExecutor -- not just "no errors on registration"."""
+def test_only_tools_with_an_access_key_get_the_chats_storage_account(tool_manager, sample_chat_data):
+    """The chat's account reaches each python tool minted for it (one with a
+    `storage_access_key`), and no other tool."""
     from src.shared.models import (
         BaseToolData,
         PythonCodeData,
@@ -78,24 +78,26 @@ def test_register_tools_with_storage_credentials(tool_manager, sample_chat_data)
     )
     from tool_executors import PythonCodeToolExecutor
 
-    storage_credentials = StorageCredentials(access_key="test-access", secret_key="test-secret")
-    sample_chat_data.storage_credentials = storage_credentials
-    sample_chat_data.tools = [
-        BaseToolData(
-            unique_name="python-code-tool:1",
+    def python_tool(tool_id: int, storage_access_key: str | None) -> BaseToolData:
+        return BaseToolData(
+            unique_name=f"python-code-tool:{tool_id}",
             data=PythonCodeToolData(
-                id=1,
-                name="Storage Tool",
+                id=tool_id,
+                name=f"Tool {tool_id}",
                 description="",
                 python_code=PythonCodeData(
                     code="def main(**kw): return kw",
                     entrypoint="main",
-                    use_storage=True,
-                    storage_allowed_paths=["realtime/sessions/"],
+                    use_storage=storage_access_key is not None,
+                    storage_allowed_paths=["reports/"] if storage_access_key else None,
+                    storage_access_key=storage_access_key,
                 ),
             ),
         )
-    ]
+
+    storage_credentials = StorageCredentials(access_key="test-access", secret_key="test-secret")
+    sample_chat_data.storage_credentials = storage_credentials
+    sample_chat_data.tools = [python_tool(1, "access-chat"), python_tool(2, None)]
 
     tool_manager.connection_tool_executors = {}
     tool_manager.register_tools_from_rt_agent_chat_data(
@@ -103,11 +105,11 @@ def test_register_tools_with_storage_credentials(tool_manager, sample_chat_data)
     )
 
     executors = tool_manager.connection_tool_executors[CONNECTION_KEY]
-    python_code_executors = [e for e in executors if isinstance(e, PythonCodeToolExecutor)]
-    assert len(python_code_executors) == 1
-    assert python_code_executors[0].storage_credentials is storage_credentials
-
-
+    assert {
+        executor.tool_name: executor.storage_credentials
+        for executor in executors
+        if isinstance(executor, PythonCodeToolExecutor)
+    } == {"Tool_1": storage_credentials, "Tool_2": None}
 
 
 @pytest.mark.asyncio

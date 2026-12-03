@@ -42,6 +42,14 @@ async def test_session_credentials_reach_the_submitted_execution(
     assert sandbox.submitted["use_storage"] is True
     assert sandbox.submitted["storage_allowed_paths"] == ["org_7/session_42/"]
     assert sandbox.submitted["storage_org_prefix"] == "org_7"
+    # The sandbox gets the minted account and the paths, never the file access entries
+    # behind them (those hold the "list" action, which it must not see).
+    assert {key for key in sandbox.submitted if "storage" in key} == {
+        "use_storage",
+        "storage_allowed_paths",
+        "storage_org_prefix",
+        "storage_credentials",
+    }
 
 
 @pytest.mark.asyncio

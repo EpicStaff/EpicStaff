@@ -71,7 +71,13 @@ class ToolManagerService(metaclass=SingletonMeta):
                 tool_executor = PythonCodeToolExecutor(
                     python_code_tool_data=tool_data,
                     python_code_executor_service=self.python_code_executor_service,
-                    storage_credentials=realtime_agent_chat_data.storage_credentials,
+                    # The chat's account is minted for its tools that use storage, each
+                    # carrying its key; any other tool gets no storage.
+                    storage_credentials=(
+                        realtime_agent_chat_data.storage_credentials
+                        if tool_data.python_code.storage_access_key is not None
+                        else None
+                    ),
                 )
             else:
                 logger.warning(

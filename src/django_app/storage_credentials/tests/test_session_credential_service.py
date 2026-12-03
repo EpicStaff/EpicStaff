@@ -422,6 +422,24 @@ class TestBadPathsAreRejected(TestCase):
                     python_code_result=self.python_code_result
                 ).exists()
 
+    def test_a_run_without_an_organization_is_refused_before_storage_is_contacted(
+        self, mock_gateway_class, mock_org_store
+    ):
+        for org_id in (None, 0):
+            with self.subTest(org_id=org_id):
+                with pytest.raises(
+                    CredentialScopeValidationError, match="isn't set up for file storage"
+                ):
+                    session_credential_service.issue_for_test_run(
+                        self.python_code_result,
+                        access=_access("reports/"),
+                        org_id=org_id,
+                        own_paths=["test-runs/1/"],
+                    )
+
+                mock_gateway_class.assert_not_called()
+                mock_org_store.get.assert_not_called()
+
     def test_a_run_with_an_own_folder_and_an_empty_list_is_granted_only_its_own_folder(
         self, mock_gateway_class, mock_org_store
     ):

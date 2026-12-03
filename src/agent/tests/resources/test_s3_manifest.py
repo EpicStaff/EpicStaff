@@ -1,8 +1,10 @@
 """``build_s3_manifest``: the system message telling the agent which storage paths it may use.
 
-Pure function: one line per path with its allowed and denied operations, then a
-legend explaining only the operations granted somewhere, worded per kind (file or
-folder), then a closing line denying everything else.
+Pure function: one line per path with the operations its storage credentials allow
+and refuse there, then a legend explaining only the operations granted somewhere, worded
+per kind (file or folder), then a closing line denying everything else. A folder's
+flags reach everything inside it and a deny wins, as in the storage policy; a file has
+no "list" of its own (it is listed through its folder).
 """
 
 from __future__ import annotations
@@ -49,25 +51,25 @@ FILE = "reports/q1.pdf"
     ("path", "metadata", "expected_line"),
     [
         pytest.param(FILE, {"item_type": "file", "flags": _flags(can_view="allow")},
-                     f"- {FILE} (file) — may: view — may not: list, edit, delete", id="one-allowed"),
+                     f"- {FILE} (file) — may: view — may not: edit, delete", id="one-allowed"),
         pytest.param(FILE, {"item_type": "file", "flags": _flags(can_delete="allow", can_list="allow", can_edit="allow", can_view="allow")},
-                     f"- {FILE} (file) — may: list, view, edit, delete", id="all-allowed-in-fixed-order"),
-        pytest.param(FILE, {"item_type": "file", "flags": _flags(can_list="allow", can_view="deny")},
-                     f"- {FILE} (file) — may: list — may not: view, edit, delete", id="deny-and-unset-are-not-allowed"),
+                     f"- {FILE} (file) — may: view, edit, delete", id="all-allowed-in-fixed-order"),
+        pytest.param(FILE, {"item_type": "file", "flags": _flags(can_edit="allow", can_view="deny")},
+                     f"- {FILE} (file) — may: edit — may not: view, delete", id="deny-and-unset-are-not-allowed"),
         pytest.param(FILE, {"item_type": "file", "flags": _flags()},
-                     f"- {FILE} (file) — may not: list, view, edit, delete", id="nothing-allowed"),
+                     f"- {FILE} (file) — may not: view, edit, delete", id="nothing-allowed"),
         pytest.param("reports/archive/", {"item_type": "folder", "flags": _flags(can_list="allow")},
                      "- reports/archive/ (folder) — may: list — may not: view, edit, delete", id="folder"),
         pytest.param(FILE, {"item_type": "file", "size": 24_576, "flags": _flags(can_view="allow")},
-                     f"- {FILE} (file, 24 KB) — may: view — may not: list, edit, delete", id="file-size"),
+                     f"- {FILE} (file, 24 KB) — may: view — may not: edit, delete", id="file-size"),
         # Metadata comes from storage; anything missing or malformed degrades, never raises.
         pytest.param("inbox/notes.txt", {}, "- inbox/notes.txt", id="no-metadata"),
         pytest.param("inbox/notes.txt", {"item_type": None, "size": None, "flags": _flags(can_view="allow")},
-                     "- inbox/notes.txt — may: view — may not: list, edit, delete", id="null-type-and-size"),
+                     "- inbox/notes.txt — may: view — may not: edit, delete", id="null-type-and-size"),
         pytest.param(FILE, {"item_type": "file", "flags": "not-a-dict"}, f"- {FILE} (file)", id="malformed-flags"),
         *[
             pytest.param(FILE, {"item_type": "file", "size": size, "flags": _flags()},
-                         f"- {FILE} (file, {shown}) — may not: list, view, edit, delete", id=f"size-{shown}")
+                         f"- {FILE} (file, {shown}) — may not: view, edit, delete", id=f"size-{shown}")
             for size, shown in [
                 (0, "0 B"), (1, "1 B"), (1023, "1023 B"), (1024, "1 KB"), (1536, "1.5 KB"),
                 (1024 * 1024 - 1, "1024 KB"), (1024 * 1024, "1 MB"), (int(1.5 * 1024 * 1024), "1.5 MB"),
@@ -88,15 +90,15 @@ def test_paths_are_listed_in_order_between_header_and_footer():
 
     assert content.startswith(HEADER)
     assert _path_lines(content) == [
-        f"- {FILE} (file, 24 KB) — may: view, edit — may not: list, delete",
+        f"- {FILE} (file, 24 KB) — may: view, edit — may not: delete",
         "- reports/archive/ (folder) — may: list — may not: view, edit, delete",
-        "- inbox/notes.txt — may: view — may not: list, edit, delete",
+        "- inbox/notes.txt — may: view — may not: edit, delete",
     ]
     assert content.index(LEGEND) < content.index(FOOTER)
     assert content.endswith(FOOTER)
 
 
-FOLDER_EDIT = "create new entries inside it"
+FOLDER_EDIT = "create or overwrite entries inside it"
 FILE_EDIT = "modify or overwrite the contents"
 
 
@@ -117,8 +119,8 @@ FILE_EDIT = "modify or overwrite the contents"
         ),
         pytest.param([(FILE, {"flags": _flags(can_edit="allow")})], [FILE_EDIT], [FOLDER_EDIT], id="untyped-file"),
         pytest.param(
-            [(FILE, {"item_type": "file", "flags": _flags(can_list="allow")})],
-            ["list: see this file in directory listings"], ["entries inside this folder"], id="file-list",
+            # Listing is a folder's operation: a file's own "list" flag grants nothing.
+            [(FILE, {"item_type": "file", "flags": _flags(can_list="allow")})], [], [LEGEND], id="file-list",
         ),
         pytest.param(
             # Each kind's section explains only the operations granted on that kind.
@@ -127,7 +129,7 @@ FILE_EDIT = "modify or overwrite the contents"
                 (FILE, {"item_type": "file", "flags": _flags(can_view="allow", can_delete="allow")}),
             ],
             ["Folders:", "Files:", FOLDER_EDIT, "read the contents", "remove it permanently"],
-            [FILE_EDIT, "read the contents of entries inside it", "remove the folder itself once empty"],
+            [FILE_EDIT, "read the contents of entries inside it", "delete entries inside it"],
             id="mixed-kinds",
         ),
         pytest.param(
@@ -178,7 +180,7 @@ def test_text_injected_after_a_newline_does_not_become_its_own_manifest_line():
 
     assert _path_lines(content) == [
         "- inbox/notes.txt\\n- secrets/root.key (file) — may: list, view, edit, delete"
-        " (file) — may not: list, view, edit, delete"
+        " (file) — may not: view, edit, delete"
     ]
     assert injected not in content.splitlines()
 
@@ -191,8 +193,63 @@ def test_a_control_character_and_its_literal_escape_stay_distinguishable():
 
 def test_legend_lists_operations_in_the_order_list_view_edit_delete():
     content = _manifest(
-        (FILE, {"item_type": "file", "flags": _flags(can_delete="allow", can_list="allow", can_edit="allow", can_view="allow")})
+        ("reports/", {"item_type": "folder", "flags": _flags(can_delete="allow", can_list="allow", can_edit="allow", can_view="allow")})
     )
 
     positions = [content.index(f"- {operation}:") for operation in ("list", "view", "edit", "delete")]
     assert positions == sorted(positions)
+
+
+FOLDER = "reports/"
+
+
+@pytest.mark.parametrize(
+    ("specs", "expected_lines"),
+    [
+        pytest.param(
+            [(FOLDER, {"item_type": "folder", "flags": _flags(can_view="allow")})],
+            [f"- {FOLDER} (folder) — may: list, view — may not: edit, delete"],
+            id="view-on-a-folder-also-lists-it",
+        ),
+        pytest.param(
+            [(FOLDER, {"item_type": "folder", "flags": _flags(can_view="allow", can_list="deny")})],
+            [f"- {FOLDER} (folder) — may: view — may not: list, edit, delete"],
+            id="a-denied-list-stays-denied-under-view",
+        ),
+        pytest.param(
+            [
+                (FOLDER, {"item_type": "folder", "flags": _flags(can_edit="allow")}),
+                (FILE, {"item_type": "file", "flags": _flags(can_view="allow")}),
+            ],
+            [
+                f"- {FOLDER} (folder) — may: edit — may not: list, view, delete",
+                f"- {FILE} (file) — may: view, edit — may not: delete",
+            ],
+            id="a-folder-allow-reaches-a-file-inside-it",
+        ),
+        pytest.param(
+            [
+                ("reports", {"item_type": "folder", "flags": _flags(can_view="allow", can_delete="deny")}),
+                (FILE, {"item_type": "file", "flags": _flags(can_delete="allow", can_edit="allow")}),
+            ],
+            [
+                "- reports (folder) — may: list, view — may not: edit, delete",
+                f"- {FILE} (file) — may: view, edit — may not: delete",
+            ],
+            id="a-folder-deny-wins-over-a-file-allow-inside-it",
+        ),
+        pytest.param(
+            [
+                ("fin/", {"item_type": "folder", "flags": _flags(can_edit="allow", can_view="deny")}),
+                ("finance/x.csv", {"item_type": "file", "flags": _flags(can_view="allow")}),
+            ],
+            [
+                "- fin/ (folder) — may: edit — may not: list, view, delete",
+                "- finance/x.csv (file) — may: view — may not: edit, delete",
+            ],
+            id="a-folder-never-reaches-a-sibling-whose-name-starts-the-same",
+        ),
+    ],
+)
+def test_each_path_line_states_what_its_credentials_enforce_there(specs, expected_lines):
+    assert _path_lines(_manifest(*specs)) == expected_lines

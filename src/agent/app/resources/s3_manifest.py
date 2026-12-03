@@ -9,10 +9,13 @@ a denial from an unrelated example — leaving denials implicit previously
 caused the model to over-generalise a single denial example to unrelated
 paths and operations.
 
-Permission verbs mean different things for a folder than for a file (e.g.
-"edit" on a folder means creating new entries inside it, not overwriting an
-existing one), so the legend renders a separate section per kind, each
-listing only the verbs actually present among specs of that kind.
+Each line states what the run's storage credentials enforce on that path, the
+way the storage policy applies the file access list: a folder's flags reach
+everything inside it, a deny wins over any allow, viewing a folder also lists
+it, and a file has no "list" of its own (it is listed through its folder).
+Permission verbs mean different things for a folder than for a file, so the
+legend renders a separate section per kind, each listing only the verbs
+actually allowed somewhere on specs of that kind.
 
 Pure function, no I/O, no S3 network calls — ``S3FileSpec.metadata`` is
 whatever ``base_node_payload_service._build_s3_pool`` attached on the Django
@@ -25,7 +28,19 @@ import unicodedata
 
 from shared.models.agent_service import ContextAttachment, S3FileSpec
 
-_FLAG_ORDER = ("can_list", "can_view", "can_edit", "can_delete")
+_FOLDER_OPERATIONS = ("list", "view", "edit", "delete")
+
+# A file's "list" flag grants nothing: a file is listed through its folder.
+_FILE_OPERATIONS = ("view", "edit", "delete")
+
+# The flags that decide an operation. The storage policy lists a folder for its
+# "view" flag too, and refuses to list it when either flag is denied.
+_DECIDING_FLAGS = {
+    "list": ("can_list", "can_view"),
+    "view": ("can_view",),
+    "edit": ("can_edit",),
+    "delete": ("can_delete",),
+}
 
 _CHARACTER_ESCAPES = {"\\": "\\\\", "\n": "\\n", "\r": "\\r", "\t": "\\t"}
 
@@ -42,7 +57,6 @@ def _is_line_breaking_character(character: str) -> bool:
 
 
 _FILE_OPERATION_DESCRIPTIONS = {
-    "list": "list: see this file in directory listings",
     "view": "view: read the contents",
     "edit": "edit: modify or overwrite the contents",
     "delete": "delete: remove it permanently",
@@ -51,11 +65,8 @@ _FILE_OPERATION_DESCRIPTIONS = {
 _FOLDER_OPERATION_DESCRIPTIONS = {
     "list": "list: enumerate the entries inside this folder",
     "view": "view: read the contents of entries inside it",
-    "edit": (
-        "edit: create new entries inside it (modifying an existing entry "
-        "requires that entry's own edit permission)"
-    ),
-    "delete": "delete: remove the folder itself once empty",
+    "edit": "edit: create or overwrite entries inside it",
+    "delete": "delete: delete entries inside it",
 }
 
 
@@ -64,7 +75,7 @@ def build_s3_manifest(specs: list[S3FileSpec]) -> ContextAttachment | None:
     if not specs:
         return None
 
-    lines = [_render_line(spec) for spec in specs]
+    lines = [_render_line(spec, specs) for spec in specs]
     legend_lines = _render_legend(specs)
     content = "\n".join(
         [
@@ -106,7 +117,8 @@ def _render_legend(specs: list[S3FileSpec]) -> list[str]:
     lines.append("")
     lines.append(
         "Each path above lists exactly what you may and may not do with "
-        "it. Treat that per-path list as authoritative — do not "
+        "it; what a folder allows also applies to everything inside it that "
+        "is not listed. Treat that per-path list as authoritative — do not "
         "generalise a restriction on one path to another path, or from "
         "one operation to another. If an operation is listed as allowed "
         "for a path, perform it with your tools when asked; do not "
@@ -120,7 +132,7 @@ def _render_legend(specs: list[S3FileSpec]) -> list[str]:
 def _render_legend_bullets(operations_present: set[str], descriptions: dict[str, str]) -> list[str]:
     return [
         f"- {descriptions[operation]}"
-        for operation in ("list", "view", "edit", "delete")
+        for operation in _FOLDER_OPERATIONS
         if operation in operations_present
     ]
 
@@ -130,17 +142,7 @@ def _operations_present_by_kind(specs: list[S3FileSpec]) -> tuple[set[str], set[
     file_operations: set[str] = set()
 
     for spec in specs:
-        metadata = spec.metadata or {}
-        flags = metadata.get("flags")
-
-        if not isinstance(flags, dict):
-            continue
-
-        allowed_operations = {
-            flag_name.removeprefix("can_")
-            for flag_name in _FLAG_ORDER
-            if flags.get(flag_name) == "allow"
-        }
+        allowed_operations = set(_effective_operations(spec, specs)[0])
 
         if not allowed_operations:
             continue
@@ -166,10 +168,18 @@ def _is_folder(spec: S3FileSpec) -> bool:
     return spec.path.endswith("/")
 
 
-def _render_line(spec: S3FileSpec) -> str:
+def _covers(container: S3FileSpec, spec: S3FileSpec) -> bool:
+    """Whether ``container`` is ``spec``'s path, or a folder ``spec`` lies in."""
+    if container.path == spec.path:
+        return True
+
+    return _is_folder(container) and spec.path.startswith(container.path.rstrip("/") + "/")
+
+
+def _render_line(spec: S3FileSpec, specs: list[S3FileSpec]) -> str:
     metadata = spec.metadata or {}
     descriptor = _render_descriptor(metadata)
-    allowed_operations, denied_operations = _render_operations(metadata)
+    allowed_operations, denied_operations = _effective_operations(spec, specs)
 
     line = f"- {_escape_path(spec.path)}"
 
@@ -227,19 +237,32 @@ def _render_descriptor(metadata: dict) -> str:
     return f"{item_type}, {_format_size(size)}"
 
 
-def _render_operations(metadata: dict) -> tuple[list[str], list[str]]:
-    flags = metadata.get("flags")
+def _flags(spec: S3FileSpec) -> dict:
+    flags = (spec.metadata or {}).get("flags")
+    return flags if isinstance(flags, dict) else {}
 
-    if not isinstance(flags, dict):
+
+def _effective_operations(spec: S3FileSpec, specs: list[S3FileSpec]) -> tuple[list[str], list[str]]:
+    """The operations allowed and refused on ``spec``'s path, as its credentials enforce them.
+
+    An operation is allowed when the path's own flags or a folder it lies in allow it
+    and none of them deny it. A spec whose own flags are unreadable states nothing.
+    """
+    if not isinstance((spec.metadata or {}).get("flags"), dict):
         return [], []
 
+    covering_flags = [_flags(container) for container in specs if _covers(container, spec)]
     allowed = []
     denied = []
 
-    for flag_name in _FLAG_ORDER:
-        operation = flag_name.removeprefix("can_")
+    for operation in _FOLDER_OPERATIONS if _is_folder(spec) else _FILE_OPERATIONS:
+        values = {
+            flags.get(flag_name)
+            for flags in covering_flags
+            for flag_name in _DECIDING_FLAGS[operation]
+        }
 
-        if flags.get(flag_name) == "allow":
+        if "allow" in values and "deny" not in values:
             allowed.append(operation)
         else:
             denied.append(operation)

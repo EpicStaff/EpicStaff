@@ -643,7 +643,14 @@ def _plan_account(
     own_paths: list[str],
     node_names: list[str] | None,
 ) -> _PlannedAccount:
-    """Build the policy of one account, naming `node_names` if it does not fit."""
+    """Build the policy of one account, naming `node_names` if it does not fit.
+
+    Fails closed: without an organization there is no prefix to confine the paths to.
+    """
+    if not org_id:
+        raise CredentialScopeValidationError(
+            "This organization isn't set up for file storage yet. Please contact support."
+        )
     try:
         policy = build_temporary_policy(
             settings.STORAGE_BUCKET_NAME,

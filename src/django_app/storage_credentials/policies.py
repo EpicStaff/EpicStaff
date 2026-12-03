@@ -152,16 +152,12 @@ def build_temporary_policy(
     policy over a size limit (see `_assert_policy_fits`).
 
     Raises:
-        CredentialScopeValidationError: nothing is left to allow, the org has no prefix,
-            or a path escapes it, names the recycle bin, or holds an IAM wildcard or
+        CredentialScopeValidationError: nothing is left to allow, or a path escapes the
+            org prefix, names the recycle bin, or holds an IAM wildcard or
             policy variable (`*`, `?`, `${`).
         MachineFileAccessTooLargeError: the policy exceeds the backend's size limit.
     """
     normalized_prefix = org_prefix.strip().strip("/")
-    if not normalized_prefix:
-        raise CredentialScopeValidationError(
-            "This organization isn't set up for file storage yet. Please contact support."
-        )
     own_resources = {_resource_in_org(normalized_prefix, folder) for folder in own_folders}
     allowed_on: dict[str, frozenset[str]] = dict.fromkeys(own_resources, _EVERY_S3_ACTION)
     denied_on: dict[str, frozenset[str]] = {}

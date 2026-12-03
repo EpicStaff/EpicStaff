@@ -27,14 +27,11 @@ from tables.models.knowledge_models.graphrag_models import GraphRag
 from tables.models.knowledge_models.naive_rag_models import NaiveRag
 from tables.models.mcp_models import McpTool
 from tables.models.python_models import PythonCodeTool
-from tables.services.converter_service import (
-    ConverterService,
-    _register_storage_access,
-    secret_names_prefetch,
-)
+from tables.services.converter_service import ConverterService, secret_names_prefetch
 from tables.services.machine_file_access.compiler import (
     CompiledFileAccess,
     MachineFileAccessCompiler,
+    register_storage_access,
 )
 from tables.services.rag_lookup_service import RagLookupService
 
@@ -111,9 +108,10 @@ class BaseNodePayloadService:
         (deny rows included), as one account; the node gets the key of that account,
         recorded in `storage_access_by_key`, only when one of its tools uses storage.
         """
-        storage_files_by_id = StorageFile.objects.in_bulk(
-            [entry.storage_file for entry in combined_surface.storage_items]
-        )
+        # Only the node's own org's files: a row naming another org's file grants nothing.
+        storage_files_by_id = StorageFile.objects.filter(
+            pk__in=[entry.storage_file for entry in combined_surface.storage_items], org_id=org_id
+        ).in_bulk()
         storage_access = MachineFileAccessCompiler().compile(
             (
                 storage_files_by_id[entry.storage_file].path,
@@ -138,7 +136,7 @@ class BaseNodePayloadService:
             tools=tools,
             s3_files=self._build_s3_pool(combined_surface, storage_files_by_id),
             storage_access_key=(
-                _register_storage_access(storage_access, storage_access_by_key)
+                register_storage_access(storage_access, storage_access_by_key)
                 if tools_use_storage
                 else None
             ),

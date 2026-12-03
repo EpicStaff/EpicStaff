@@ -33,6 +33,15 @@ class CompiledFileAccess:
         return hashlib.sha256(json.dumps(canonical, separators=(",", ":")).encode()).hexdigest()
 
 
+def register_storage_access(
+    access: CompiledFileAccess, storage_access_by_key: dict[str, list[StorageAccessEntry]] | None
+) -> str:
+    """Record `access` under its key in `storage_access_by_key`, when given, and return the key."""
+    if storage_access_by_key is not None:
+        storage_access_by_key.setdefault(access.key, list(access.entries))
+    return access.key
+
+
 class MachineFileAccessCompiler:
     """Turns machines' file access lists into the entries of their storage credential.
 

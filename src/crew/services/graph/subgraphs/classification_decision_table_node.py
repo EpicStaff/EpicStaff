@@ -142,9 +142,7 @@ class ClassificationDecisionTableNodeSubgraph:
         secrets_cryptographer: AbstractCryptographer,
         redis_service=None,
         custom_session_message_writer: CustomSessionMessageWriter | None = None,
-        storage_credentials: StorageCredentials | None = None,
-        storage_credentials_by_grant: dict[str, StorageCredentials] | None = None,
-        graph_id: int | None = None,
+        storage_credentials_by_access_key: dict[str, StorageCredentials] | None = None,
     ):
         self.node_data = node_data
         self._graph_builder = graph_builder
@@ -156,9 +154,7 @@ class ClassificationDecisionTableNodeSubgraph:
         self.custom_session_message_writer = (
             custom_session_message_writer or CustomSessionMessageWriter()
         )
-        self.storage_credentials = storage_credentials
-        self.storage_credentials_by_grant = storage_credentials_by_grant or {}
-        self.graph_id = graph_id
+        self.storage_credentials_by_access_key = storage_credentials_by_access_key or {}
 
     async def _publish_message(self, graph_message: GraphMessage):
         """Add a GraphMessage directly to the graph message stream.
@@ -256,12 +252,9 @@ class ClassificationDecisionTableNodeSubgraph:
             python_code_data=python_code,
             inputs=inputs,
             stop_event=self.stop_event,
-            # Each code slot runs with the account of its own grant.
+            # Each code slot runs with the account of its own file access list.
             storage_credentials=pick_storage_credentials(
-                python_code.storage_grant,
-                self.graph_id,
-                self.storage_credentials,
-                self.storage_credentials_by_grant,
+                python_code.storage_access_key, self.storage_credentials_by_access_key
             ),
         )
 
@@ -386,7 +379,6 @@ class ClassificationDecisionTableNodeSubgraph:
                 "variables": state["variables"].model_dump(),
             },
             stop_event=self.stop_event,
-            storage_credentials=self.storage_credentials,
         )
 
         if result["returncode"] != 0:
@@ -445,7 +437,6 @@ def main(**kwargs) -> dict:
             python_code_data=python_code_data,
             inputs={"variables": variables_dict},
             stop_event=self.stop_event,
-            storage_credentials=self.storage_credentials,
         )
 
         if result["returncode"] != 0:

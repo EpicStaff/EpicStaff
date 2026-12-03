@@ -56,6 +56,7 @@ from tables.services.agent_node_payload_service import AgentNodePayloadService
 from tables.services.converter_service import ConverterService
 from tables.services.session_manager_service import SessionManagerService
 from tables.services.task_node_payload_service import TaskNodePayloadService
+from tests.rbac_cross_org_fixtures import beta  # noqa: F401
 from src.shared.models import (
     AgentRequest,
     AgentSpec,
@@ -1087,6 +1088,30 @@ class TestStorageToolAllowedPathsScopedToSurface:
         task_data = graph_data.task_node_list[0]
         tool = task_data.tools[0]
         assert tool.data.python_code.storage_allowed_paths == [storage_file.path, session_folder(graph)]
+
+    @pytest.mark.django_db
+    def test_a_file_of_another_organization_never_reaches_the_node(
+        self, graph, task_node, surface_a, storage_file, storage_py_tool, beta
+    ):
+        foreign_file = StorageFile.objects.create(
+            org=beta, name="foreign-file", path="task-node-payload/foreign.txt"
+        )
+        for file in (storage_file, foreign_file):
+            SurfaceStorageItem.objects.create(surface=surface_a, storage_file=file, can_view="allow")
+        SurfacePythonTool.objects.create(
+            surface=surface_a, python_tool=storage_py_tool, mode=ToolMode.ALLOW
+        )
+        task_node.surface_list.set([surface_a])
+        wire_entrypoint(graph, task_node)
+
+        graph_data = graph_data_for_run(graph)
+
+        task_data = graph_data.task_node_list[0]
+        assert task_data.tools[0].data.python_code.storage_allowed_paths == [
+            storage_file.path,
+            session_folder(graph),
+        ]
+        assert [s3_file.id for s3_file in task_data.s3_files] == [storage_file.pk]
 
     @pytest.mark.django_db
     def test_no_surface_storage_items_with_session_yields_session_fallback(

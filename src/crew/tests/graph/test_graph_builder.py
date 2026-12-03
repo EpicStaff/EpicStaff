@@ -31,7 +31,7 @@ from src.shared.models import (
     FileExtractorNodeData,
     AudioTranscriptionNodeData,
 )
-from src.shared.models.storage_scope import StorageCredentials, StorageGrant, storage_account_key
+from src.shared.models.storage_scope import StorageCredentials
 import asyncio
 import json
 import uuid
@@ -408,6 +408,13 @@ class FakeStorageAwarePythonCodeExecutorService(FakePythonCodeExecutorService):
         )
 
 
+SUBGRAPH_ACCESS_KEY = "access-subgraph"
+
+
+def _accounts_of(storage_credentials: StorageCredentials | None) -> dict[str, StorageCredentials]:
+    return {SUBGRAPH_ACCESS_KEY: storage_credentials} if storage_credentials else {}
+
+
 def _storage_python_node_data(
     node_name: str, storage_path: str, output_variable_path: str
 ) -> PythonNodeData:
@@ -421,6 +428,7 @@ def _storage_python_node_data(
             storage_allowed_paths=["org_1/"],
             storage_org_prefix="org_1",
             org_id=1,
+            storage_access_key=SUBGRAPH_ACCESS_KEY,
         ),
         input_map={},
         output_variable_path=output_variable_path,
@@ -457,7 +465,7 @@ def _storage_subgraph_session_data(
         org_id=1,
         audit_retention_days=0,
         initial_state={},
-        storage_credentials=storage_credentials,
+        storage_credentials_by_access_key=_accounts_of(storage_credentials),
         unique_subgraph_list=[
             SubGraphData(id=1, data=inner_graph, initial_state={}),
         ],
@@ -511,7 +519,7 @@ def _two_level_storage_subgraph_session_data(
         org_id=1,
         audit_retention_days=0,
         initial_state={},
-        storage_credentials=storage_credentials,
+        storage_credentials_by_access_key=_accounts_of(storage_credentials),
         unique_subgraph_list=[
             SubGraphData(id=1, data=middle_graph, initial_state={}),
             SubGraphData(id=2, data=innermost_graph, initial_state={}),
@@ -736,12 +744,9 @@ def test_compile_passes_knowledge_node_extra_headers_and_connections(
     assert created_nodes[0].llm_parameters == {"temperature": 0.1}
 
 
-READ_ONLY = StorageGrant(read=True)
-FULL_ACCESS = StorageGrant(read=True, write=True, delete=True)
-WRITE_ONLY = StorageGrant(write=True)
-CREDENTIALS_FOR_READ_ONLY = StorageCredentials(access_key="read-only-key", secret_key="s1")
-CREDENTIALS_FOR_FULL_ACCESS = StorageCredentials(access_key="full-access-key", secret_key="s2")
-DEFAULT_CREDENTIALS = StorageCredentials(access_key="default-key", secret_key="s3")
+CREDENTIALS_FOR_READ = StorageCredentials(access_key="read-key", secret_key="s1")
+CREDENTIALS_FOR_WRITE = StorageCredentials(access_key="write-key", secret_key="s2")
+ACCOUNTS_BY_ACCESS_KEY = {"access-read": CREDENTIALS_FOR_READ, "access-write": CREDENTIALS_FOR_WRITE}
 
 
 class RecordingExecutor(FakePythonCodeExecutorService):
@@ -755,18 +760,22 @@ class RecordingExecutor(FakePythonCodeExecutorService):
         return await super().run_code(*args, storage_credentials=storage_credentials, **kwargs)
 
 
-def _granted_python_node(node_name: str, grant: StorageGrant | None) -> PythonNodeData:
+def _keyed_python_code(access_key: str | None) -> PythonCodeData:
+    return PythonCodeData(
+        code="def main(): return 'done'",
+        entrypoint="main",
+        use_storage=True,
+        storage_allowed_paths=["reports/"],
+        storage_org_prefix="org_1",
+        org_id=1,
+        storage_access_key=access_key,
+    )
+
+
+def _keyed_python_node(node_name: str, access_key: str | None) -> PythonNodeData:
     return PythonNodeData(
         node_name=node_name,
-        python_code=PythonCodeData(
-            code="def main(): return 'done'",
-            entrypoint="main",
-            use_storage=True,
-            storage_allowed_paths=["org_1/"],
-            storage_org_prefix="org_1",
-            org_id=1,
-            storage_grant=grant,
-        ),
+        python_code=_keyed_python_code(access_key),
         input_map={},
         output_variable_path=f"variables.{node_name}_output",
     )
@@ -777,28 +786,24 @@ def _chain(node_names: list[str]) -> list[EdgeData]:
     return [EdgeData(start_key=start, end_key=end) for start, end in zip(keys, keys[1:])]
 
 
-def test_python_nodes_run_with_the_account_of_their_own_grant(mock_services):
+def test_python_nodes_run_only_with_the_account_of_their_own_access_key(mock_services):
     executor = RecordingExecutor()
     session_data = SessionData(
         id=901,
         org_id=1,
         audit_retention_days=0,
         initial_state={},
-        storage_credentials=DEFAULT_CREDENTIALS,
-        storage_credentials_by_grant={
-            storage_account_key(READ_ONLY, 11): CREDENTIALS_FOR_READ_ONLY,
-            storage_account_key(FULL_ACCESS, 11): CREDENTIALS_FOR_FULL_ACCESS,
-        },
+        storage_credentials_by_access_key=ACCOUNTS_BY_ACCESS_KEY,
         graph=GraphData(
             graph_id=11,
-            name="grants",
+            name="lists",
             python_node_list=[
-                _granted_python_node("reader", READ_ONLY),
-                _granted_python_node("admin", FULL_ACCESS),
-                _granted_python_node("ungranted", None),
-                _granted_python_node("unminted", WRITE_ONLY),
+                _keyed_python_node("reader", "access-read"),
+                _keyed_python_node("writer", "access-write"),
+                _keyed_python_node("keyless", None),
+                _keyed_python_node("unminted", "access-unminted"),
             ],
-            edge_list=_chain(["reader", "admin", "ungranted", "unminted"]),
+            edge_list=_chain(["reader", "writer", "keyless", "unminted"]),
             entrypoint="reader",
             end_node=None,
         ),
@@ -808,45 +813,19 @@ def test_python_nodes_run_with_the_account_of_their_own_grant(mock_services):
     _final_variables(_builder(services, session_id=901).compile_from_schema(session_data), {})
 
     assert executor.received_storage_credentials == [
-        CREDENTIALS_FOR_READ_ONLY,
-        CREDENTIALS_FOR_FULL_ACCESS,
-        DEFAULT_CREDENTIALS,
+        CREDENTIALS_FOR_READ,
+        CREDENTIALS_FOR_WRITE,
+        None,
         None,
     ]
 
 
-def test_a_node_whose_grant_got_no_account_is_not_given_the_default_one(mock_services):
-    executor = RecordingExecutor()
-    session_data = SessionData(
-        id=902,
-        org_id=1,
-        audit_retention_days=0,
-        initial_state={},
-        storage_credentials=DEFAULT_CREDENTIALS,
-        graph=GraphData(
-            name="attended",
-            python_node_list=[
-                _granted_python_node("reader", READ_ONLY),
-                _granted_python_node("ungranted", None),
-            ],
-            edge_list=_chain(["reader", "ungranted"]),
-            entrypoint="reader",
-            end_node=None,
-        ),
-    )
-    services = {**mock_services, "python_code_executor_service": executor}
-
-    _final_variables(_builder(services, session_id=902).compile_from_schema(session_data), {})
-
-    assert executor.received_storage_credentials == [None, DEFAULT_CREDENTIALS]
-
-
-def test_a_node_inside_a_subgraph_runs_with_the_account_of_its_grant(mock_services):
+def test_a_node_inside_a_subgraph_runs_with_the_account_of_its_access_key(mock_services):
     executor = RecordingExecutor()
     inner_graph = GraphData(
         graph_id=22,
         name="inner",
-        python_node_list=[_granted_python_node("inner_reader", READ_ONLY)],
+        python_node_list=[_keyed_python_node("inner_reader", "access-read")],
         edge_list=_chain(["inner_reader"]),
         entrypoint="inner_reader",
         end_node=None,
@@ -856,11 +835,7 @@ def test_a_node_inside_a_subgraph_runs_with_the_account_of_its_grant(mock_servic
         org_id=1,
         audit_retention_days=0,
         initial_state={},
-        storage_credentials=DEFAULT_CREDENTIALS,
-        storage_credentials_by_grant={
-            storage_account_key(READ_ONLY, 22): CREDENTIALS_FOR_READ_ONLY,
-            storage_account_key(READ_ONLY, 11): CREDENTIALS_FOR_FULL_ACCESS,
-        },
+        storage_credentials_by_access_key=ACCOUNTS_BY_ACCESS_KEY,
         unique_subgraph_list=[SubGraphData(id=1, data=inner_graph, initial_state={})],
         graph=GraphData(
             graph_id=11,
@@ -877,7 +852,7 @@ def test_a_node_inside_a_subgraph_runs_with_the_account_of_its_grant(mock_servic
 
     _final_variables(_builder(services, session_id=903).compile_from_schema(session_data), {})
 
-    assert executor.received_storage_credentials == [CREDENTIALS_FOR_READ_ONLY]
+    assert executor.received_storage_credentials == [CREDENTIALS_FOR_READ]
 
 
 class RecordingAgentService:
@@ -900,17 +875,22 @@ class RecordingAgentService:
         pytest.param(_agent_node_session_data, "agent_node_list", id="agent-node"),
     ],
 )
-def test_agent_and_task_nodes_run_with_the_default_account_even_when_grant_accounts_exist(
-    mock_services, mock_llm_data, monkeypatch, session_data, node_list_name
+@pytest.mark.parametrize(
+    ("access_key", "expected"),
+    [
+        pytest.param("access-write", CREDENTIALS_FOR_WRITE, id="its-own-key"),
+        pytest.param(None, None, id="no-key-no-storage"),
+    ],
+)
+def test_agent_and_task_nodes_run_only_with_the_account_of_their_own_access_key(
+    mock_services, mock_llm_data, monkeypatch, session_data, node_list_name, access_key, expected
 ):
     monkeypatch.setattr(
         mock_services["redis_service"], "aioredis_client", FakeAsyncRedis(decode_responses=True)
     )
     data = session_data(mock_llm_data)
-    data.storage_credentials = DEFAULT_CREDENTIALS
-    data.storage_credentials_by_grant = {
-        storage_account_key(FULL_ACCESS, data.graph.graph_id): CREDENTIALS_FOR_FULL_ACCESS
-    }
+    data.storage_credentials_by_access_key = ACCOUNTS_BY_ACCESS_KEY
+    getattr(data.graph, node_list_name)[0].storage_access_key = access_key
     agent_service = RecordingAgentService()
 
     _final_variables(
@@ -920,10 +900,10 @@ def test_agent_and_task_nodes_run_with_the_default_account_even_when_grant_accou
         {},
     )
 
-    assert agent_service.received_storage_credentials == [DEFAULT_CREDENTIALS]
+    assert agent_service.received_storage_credentials == [expected]
 
 
-def test_classification_table_slots_run_with_the_account_of_their_own_grant(
+def test_classification_table_slots_run_only_with_the_account_of_their_own_access_key(
     mock_services, monkeypatch
 ):
     from src.crew.services.graph.subgraphs import classification_decision_table_node as module
@@ -931,64 +911,65 @@ def test_classification_table_slots_run_with_the_account_of_their_own_grant(
 
     executor = RecordingExecutor()
     monkeypatch.setattr(module, "RunPythonCodeService", lambda redis_service=None: executor)
-    node_data = ClassificationDecisionTableNodeData(node_name="cdt")
     subgraph = module.ClassificationDecisionTableNodeSubgraph(
         session_id=1,
-        node_data=node_data,
+        node_data=ClassificationDecisionTableNodeData(node_name="cdt"),
         graph_builder=None,
         stop_event=StopEvent(),
-        graph_id=33,
-        storage_credentials=DEFAULT_CREDENTIALS,
-        storage_credentials_by_grant={storage_account_key(READ_ONLY, 33): CREDENTIALS_FOR_READ_ONLY},
+        storage_credentials_by_access_key=ACCOUNTS_BY_ACCESS_KEY,
         secrets_cryptographer=Mock(),
     )
     state = {"variables": DotDict({}), "system_variables": {}}
 
     async def run_slots():
-        for grant in (READ_ONLY, None):
-            code = _granted_python_node("slot", grant).python_code
+        for access_key in ("access-read", None):
+            code = _keyed_python_code(access_key)
             await subgraph._execute_computation(code, {}, None, state, label="Pre-computation")
 
     asyncio.run(run_slots())
 
-    assert executor.received_storage_credentials == [CREDENTIALS_FOR_READ_ONLY, DEFAULT_CREDENTIALS]
+    assert executor.received_storage_credentials == [CREDENTIALS_FOR_READ, None]
 
 
-def test_file_extractor_and_audio_nodes_run_with_the_read_only_account(mock_services, monkeypatch):
+def test_file_and_webhook_nodes_run_with_the_account_of_their_own_access_key(
+    mock_services, monkeypatch
+):
     from services.graph import graph_builder
+    from src.shared.models import WebhookTriggerNodeData
 
     created_nodes = []
 
-    class RecordingFileExtractor(graph_builder.FileContentExtractorNode):
-        def __init__(self, **kwargs):
-            super().__init__(**kwargs)
-            created_nodes.append(self)
+    def recording(node_class):
+        class Recording(node_class):
+            def __init__(self, **kwargs):
+                super().__init__(**kwargs)
+                created_nodes.append(self)
 
-    class RecordingAudioTranscription(graph_builder.AudioTranscriptionNode):
-        def __init__(self, **kwargs):
-            super().__init__(**kwargs)
-            created_nodes.append(self)
+        return Recording
 
-    monkeypatch.setattr(graph_builder, "FileContentExtractorNode", RecordingFileExtractor)
-    monkeypatch.setattr(graph_builder, "AudioTranscriptionNode", RecordingAudioTranscription)
+    for name in ("FileContentExtractorNode", "AudioTranscriptionNode", "WebhookTriggerNode"):
+        monkeypatch.setattr(graph_builder, name, recording(getattr(graph_builder, name)))
+    file_input = {"file": "variables.file"}
     session_data = SessionData(
         id=905,
         org_id=1,
         audit_retention_days=0,
         initial_state={},
-        storage_credentials=DEFAULT_CREDENTIALS,
-        storage_credentials_by_grant={
-            storage_account_key(READ_ONLY, 44): CREDENTIALS_FOR_READ_ONLY,
-            storage_account_key(FULL_ACCESS, 44): CREDENTIALS_FOR_FULL_ACCESS,
-        },
+        storage_credentials_by_access_key=ACCOUNTS_BY_ACCESS_KEY,
         graph=GraphData(
             graph_id=44,
             name="file nodes",
-            file_extractor_node_list=[FileExtractorNodeData(node_name="extract", input_map={"file": "variables.file"})],
-            audio_transcription_node_list=[
-                AudioTranscriptionNodeData(node_name="transcribe", input_map={"file": "variables.file"})
+            file_extractor_node_list=[
+                FileExtractorNodeData(node_name="extract", input_map=file_input, storage_access_key="access-read"),
+                FileExtractorNodeData(node_name="extract_keyless", input_map=file_input),
             ],
-            edge_list=_chain(["extract", "transcribe"]),
+            audio_transcription_node_list=[
+                AudioTranscriptionNodeData(node_name="transcribe", input_map=file_input, storage_access_key="access-write"),
+            ],
+            webhook_trigger_node_data_list=[
+                WebhookTriggerNodeData(node_name="hook", python_code=_keyed_python_code("access-write")),
+            ],
+            edge_list=_chain(["extract", "extract_keyless", "transcribe", "hook"]),
             entrypoint="extract",
             end_node=None,
         ),
@@ -996,4 +977,9 @@ def test_file_extractor_and_audio_nodes_run_with_the_read_only_account(mock_serv
 
     _builder(mock_services, session_id=905).compile_from_schema(session_data)
 
-    assert [node.storage_credentials for node in created_nodes] == [CREDENTIALS_FOR_READ_ONLY] * 2
+    assert {node.node_name: node.storage_credentials for node in created_nodes} == {
+        "extract": CREDENTIALS_FOR_READ,
+        "extract_keyless": None,
+        "transcribe": CREDENTIALS_FOR_WRITE,
+        "hook": CREDENTIALS_FOR_WRITE,
+    }

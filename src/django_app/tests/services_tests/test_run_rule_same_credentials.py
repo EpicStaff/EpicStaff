@@ -34,6 +34,7 @@ from tables.models import (
     Session,
     StartNode,
     StorageFile,
+    SubGraphNode,
     TaskNode,
 )
 from tables.services.machine_file_access.errors import MachineFileAccessTooLargeError
@@ -230,6 +231,21 @@ def test_inline_deny_row_narrows_the_agent_on_that_node(acme, flow, gateway, pub
     policy = _only_policy(gateway)
     assert _actions(policy, "Allow", "reports/*", acme) == {GET}
     assert _actions(policy, "Deny", "reports/*", acme) == {PUT}
+
+
+@pytest.mark.django_db
+def test_a_python_node_in_a_subflow_gets_the_entries_of_its_own_list(acme, flow, gateway, published):
+    subflow = Graph.objects.create(name="sub reads files", org=acme)
+    _chain(subflow, _python_node(subflow, "sub code", _access_list(acme, {"archive/": {"can_view": ALLOW}})))
+    _chain(flow, SubGraphNode.objects.create(graph=flow, subgraph=subflow, node_name="subflow"))
+
+    _run(flow)
+
+    assert _actions(_only_policy(gateway), "Allow", "archive/*", acme) == {GET}
+    (call,) = published
+    (subflow_data,) = call["session_data"].unique_subgraph_list
+    sub_code = subflow_data.data.python_node_list[0].python_code
+    assert list(call["storage_credentials_by_access_key"]) == [sub_code.storage_access_key]
 
 
 @pytest.mark.django_db

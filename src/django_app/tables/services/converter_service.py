@@ -96,6 +96,7 @@ from tables.services.machine_file_access.compiler import (
     CompiledFileAccess,
     FileAccessRow,
     MachineFileAccessCompiler,
+    register_storage_access,
 )
 from tables.services.rag_assignment_service import SearchConfigService
 from tables.services.rag_registry import resolve_rag_in_collection
@@ -797,7 +798,7 @@ class ConverterService(metaclass=SingletonMeta):
             storage_org_prefix=self.storage_prefix_for_org(org_id),
             session_id=session_id,
             org_id=org_id,
-            storage_access_key=_register_storage_access(access, storage_access_by_key),
+            storage_access_key=register_storage_access(access, storage_access_by_key),
         )
 
     def convert_python_node_to_pydantic(
@@ -1119,7 +1120,7 @@ class ConverterService(metaclass=SingletonMeta):
             storage_org_prefix=self.storage_prefix_for_org(org_id),
             session_id=session_id,
             org_id=org_id,
-            storage_access_key=_register_storage_access(access, storage_access_by_key),
+            storage_access_key=register_storage_access(access, storage_access_by_key),
         )
 
     def convert_key_value_node_to_pydantic(
@@ -1159,7 +1160,7 @@ class ConverterService(metaclass=SingletonMeta):
             storage_org_prefix=self.storage_prefix_for_org(org_id),
             session_id=session_id,
             org_id=org_id,
-            storage_access_key=_register_storage_access(access, storage_access_by_key),
+            storage_access_key=register_storage_access(access, storage_access_by_key),
         )
 
     def convert_subgraph_node_to_pydantic(
@@ -1226,15 +1227,6 @@ class ConverterService(metaclass=SingletonMeta):
 
 
 _compiler = MachineFileAccessCompiler()
-
-
-def _register_storage_access(
-    access: CompiledFileAccess, storage_access_by_key: dict[str, list[StorageAccessEntry]] | None
-) -> str:
-    """Record `access` under its key in `storage_access_by_key`, when given, and return the key."""
-    if storage_access_by_key is not None:
-        storage_access_by_key.setdefault(access.key, list(access.entries))
-    return access.key
 
 
 def _list_rows(access_list: NodeStorageAccessList | None) -> list[FileAccessRow]:
