@@ -124,6 +124,9 @@ def build_temporary_policy(
 ) -> dict[str, Any]:
     """Policy for a per-execution temporary service account.
 
+    `org_prefix` must be non-empty: callers pass `org_storage_prefix(org_id)`, and
+    `_plan_account` refuses a run without an organization before calling this.
+
     Every path, of `access` and of `own_folders`, is org-relative. This is the one place
     that places them under `org_prefix`, and it refuses any path that does not resolve
     to a key under it, or that lies in the org's recycle bin. `own_folders` are the run's

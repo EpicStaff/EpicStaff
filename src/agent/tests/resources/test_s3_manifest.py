@@ -240,6 +240,17 @@ FOLDER = "reports/"
         ),
         pytest.param(
             [
+                (FOLDER, {"item_type": "folder", "flags": _flags(can_edit="allow")}),
+                ("reports/final/", {"item_type": "folder", "flags": _flags(can_edit="deny")}),
+            ],
+            [
+                f"- {FOLDER} (folder) — may: edit — may not: list, view, delete",
+                "- reports/final/ (folder) — may not: list, view, edit, delete",
+            ],
+            id="a-deny-only-folder-inside-an-allowed-one-is-not-editable",
+        ),
+        pytest.param(
+            [
                 ("fin/", {"item_type": "folder", "flags": _flags(can_edit="allow", can_view="deny")}),
                 ("finance/x.csv", {"item_type": "file", "flags": _flags(can_view="allow")}),
             ],

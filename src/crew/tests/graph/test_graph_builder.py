@@ -931,6 +931,41 @@ def test_classification_table_slots_run_only_with_the_account_of_their_own_acces
     assert executor.received_storage_credentials == [CREDENTIALS_FOR_READ, None]
 
 
+def test_classification_table_node_gets_the_sessions_accounts(mock_services, monkeypatch):
+    from services.graph import graph_builder
+    from src.shared.models import ClassificationDecisionTableNodeData
+
+    created_subgraphs = []
+
+    class RecordingSubgraph(graph_builder.ClassificationDecisionTableNodeSubgraph):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            created_subgraphs.append(self)
+
+    monkeypatch.setattr(graph_builder, "ClassificationDecisionTableNodeSubgraph", RecordingSubgraph)
+    session_data = SessionData(
+        id=906,
+        org_id=1,
+        audit_retention_days=0,
+        initial_state={},
+        storage_credentials_by_access_key=ACCOUNTS_BY_ACCESS_KEY,
+        graph=GraphData(
+            graph_id=45,
+            name="classification",
+            classification_decision_table_node_list=[ClassificationDecisionTableNodeData(node_name="cdt")],
+            edge_list=[],
+            entrypoint="cdt",
+            end_node=None,
+        ),
+    )
+
+    _builder(mock_services, session_id=906).compile_from_schema(session_data)
+
+    assert [subgraph.storage_credentials_by_access_key for subgraph in created_subgraphs] == [
+        ACCOUNTS_BY_ACCESS_KEY
+    ]
+
+
 def test_file_and_webhook_nodes_run_with_the_account_of_their_own_access_key(
     mock_services, monkeypatch
 ):

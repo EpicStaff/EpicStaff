@@ -748,12 +748,8 @@ class TestS3Pool:
         assert s3_file.metadata["flags"]["can_list"] == "unset"
 
     @pytest.mark.django_db
-    def test_all_unset_or_deny_only_excluded(
-        self, graph, task_node, surface_a, storage_file
-    ):
-        SurfaceStorageItem.objects.create(
-            surface=surface_a, storage_file=storage_file, can_edit="deny"
-        )
+    def test_all_unset_row_excluded(self, graph, task_node, surface_a, storage_file):
+        SurfaceStorageItem.objects.create(surface=surface_a, storage_file=storage_file)
         task_node.surface_list.set([surface_a])
         wire_entrypoint(graph, task_node)
 
@@ -761,6 +757,31 @@ class TestS3Pool:
 
         task_data = graph_data.task_node_list[0]
         assert task_data.s3_files == []
+
+    @pytest.mark.django_db
+    def test_a_deny_inside_an_allowed_folder_reaches_the_agent(
+        self, graph, task_node, surface_a, org
+    ):
+        """The agent is told about a deny-only row, so its manifest can mark the denied
+        folder inside an allowed one as refused, as its credentials enforce."""
+        reports, final = (
+            StorageFile.objects.create(org=org, name=path, path=path, item_type="folder")
+            for path in ("reports/", "reports/final/")
+        )
+        SurfaceStorageItem.objects.create(surface=surface_a, storage_file=reports, can_edit="allow")
+        task_node.surface_list.set([surface_a])
+        inline_surface = InlineSurface.objects.create(task_node=task_node)
+        InlineSurfaceStorageItem.objects.create(
+            inline_surface=inline_surface, storage_file=final, can_edit="deny"
+        )
+        wire_entrypoint(graph, task_node)
+
+        graph_data = graph_data_for_run(graph)
+
+        task_data = graph_data.task_node_list[0]
+        assert {
+            s3_file.path: s3_file.metadata["flags"]["can_edit"] for s3_file in task_data.s3_files
+        } == {"reports/": "allow", "reports/final/": "deny"}
 
 
 class TestCollectionPool:

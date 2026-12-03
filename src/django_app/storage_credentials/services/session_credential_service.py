@@ -110,7 +110,7 @@ class SessionCredentialService:
         python_code_result: PythonCodeResult,
         *,
         access: CompiledFileAccess,
-        org_id: int,
+        org_id: int | None,
         own_paths: list[str],
     ) -> StorageCredentials:
         """Mint and persist temporary storage credentials for a django "Test run" execution.
@@ -138,7 +138,7 @@ class SessionCredentialService:
         realtime_agent_chat: RealtimeAgentChat,
         *,
         access: CompiledFileAccess,
-        org_id: int,
+        org_id: int | None,
     ) -> StorageCredentials:
         """Mint and persist temporary storage credentials for a realtime chat session.
 
@@ -639,7 +639,7 @@ def _access_of(session_data: SessionData, key: str) -> CompiledFileAccess:
 def _plan_account(
     access: CompiledFileAccess,
     *,
-    org_id: int,
+    org_id: int | None,
     own_paths: list[str],
     node_names: list[str] | None,
 ) -> _PlannedAccount:

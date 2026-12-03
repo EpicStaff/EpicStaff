@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import NamedTuple
 
 from agents.models import AgentDefinition
+from agents.models.surface_models import StorageAccess
 from loguru import logger
 from src.shared.models import (
     AgentDefinitionData,
@@ -199,12 +200,16 @@ class BaseNodePayloadService:
     def _build_s3_pool(
         combined_surface: CombinedSurfaceData, storage_files_by_id: dict[int, StorageFile]
     ) -> list[S3FileSpec]:
-        """Describe to the agent each file its surface allows an action on."""
+        """Describe to the agent each file its surface sets a flag on, deny-only rows included.
+
+        A deny-only row (a folder denied inside an allowed one) is what lets the agent's
+        manifest state the refusal its credentials enforce there.
+        """
         s3_files: list[S3FileSpec] = []
         for entry in combined_surface.storage_items:
             storage_file = storage_files_by_id.get(entry.storage_file)
             flags = (entry.can_list, entry.can_view, entry.can_edit, entry.can_delete)
-            if storage_file is None or "allow" not in flags:
+            if storage_file is None or all(flag == StorageAccess.UNSET for flag in flags):
                 continue
             s3_files.append(
                 S3FileSpec(
