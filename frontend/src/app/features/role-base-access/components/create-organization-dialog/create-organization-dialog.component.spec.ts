@@ -13,6 +13,7 @@ import { PermissionsService } from '../../../../services/auth/permissions.servic
 import { ProfileService } from '../../../../services/auth/profile.service';
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
+import { OrganizationModelPolicy } from '../../models/model-policy.model';
 import { AdminUserService } from '../../services/admin/admin-user.service';
 import { RolesService } from '../../services/admin/roles.service';
 import { CreateOrganizationDialogComponent } from './create-organization-dialog.component';
@@ -33,6 +34,18 @@ const MEMBERSHIP_ID = 100;
 const ORGANIZATION_URL = `${API_URL}admin/organizations/${ORG_ID}/`;
 const RETENTION_URL = `${ORGANIZATION_URL}retention/`;
 const MEMBERSHIPS_URL = `${API_URL}admin/memberships/`;
+const MODEL_POLICY_URL = `${ORGANIZATION_URL}model-policy/`;
+
+const MODEL_POLICY: OrganizationModelPolicy = {
+    granted_llm_models: null,
+    granted_embedding_models: null,
+    enabled_llm_models: null,
+    enabled_embedding_models: null,
+    custom_models_allowed: true,
+    catalog_counts: { llm: 10, embedding: 2 },
+    updated_at: null,
+    updated_by: null,
+};
 
 const ORGANIZATION: GetOrganizationResponse = {
     id: ORG_ID,
@@ -134,6 +147,7 @@ describe('CreateOrganizationDialogComponent saving an organization', () => {
         element = fixture.nativeElement as HTMLElement;
         settle();
         http.expectOne({ method: 'GET', url: RETENTION_URL }).flush(RETENTION);
+        http.expectOne({ method: 'GET', url: MODEL_POLICY_URL }).flush(MODEL_POLICY);
         settle();
     });
 

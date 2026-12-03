@@ -116,6 +116,21 @@
             color: var(--color-ks-transparent-text-60);
         }
 
+        .allowed-models__label,
+        .allowed-models {
+            margin-top: 20px;
+        }
+
+        // centred on the section's first 56px row, as the other labels are on their controls
+        .allowed-models__label {
+            align-self: start;
+            padding-top: 19px;
+        }
+
+        .allowed-models {
+            grid-column: 2;
+        }
+
         // fixed with flex, not width alone: app-select grows to fill a flex row, and the stepper's native
         // input keeps its default ~20-character width unless min-width lets the item shrink below it
         .retention__unit,

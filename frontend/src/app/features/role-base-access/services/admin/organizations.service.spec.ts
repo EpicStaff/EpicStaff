@@ -5,6 +5,7 @@ import { GetOrganizationResponse, OrganizationDeleteReport } from '@shared/model
 import { firstValueFrom } from 'rxjs';
 
 import { ConfigService } from '../../../../services/config';
+import { OrganizationModelPolicy } from '../../models/model-policy.model';
 import { AdminOrganizationsService } from './organizations.service';
 
 const REPORT: OrganizationDeleteReport = { organization_id: 7, affected_resources: {} };
@@ -110,5 +111,64 @@ describe('AdminOrganizationsService.listAll', () => {
             .flush('Server error', { status: 500, statusText: 'Internal Server Error' });
 
         await expect(all).rejects.toMatchObject({ status: 500 });
+    });
+});
+
+describe('AdminOrganizationsService model policy', () => {
+    const POLICY_URL = '/api/admin/organizations/7/model-policy/';
+    const POLICY: OrganizationModelPolicy = {
+        granted_llm_models: null,
+        granted_embedding_models: [],
+        enabled_llm_models: null,
+        enabled_embedding_models: null,
+        custom_models_allowed: true,
+        catalog_counts: { llm: 3005, embedding: 40 },
+        updated_at: null,
+        updated_by: null,
+    };
+    let service: AdminOrganizationsService;
+    let httpMock: HttpTestingController;
+
+    beforeEach(() => {
+        TestBed.configureTestingModule({
+            providers: [
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                { provide: ConfigService, useValue: { apiUrl: '/api/' } as unknown as ConfigService },
+            ],
+        });
+        service = TestBed.inject(AdminOrganizationsService);
+        httpMock = TestBed.inject(HttpTestingController);
+    });
+
+    afterEach(() => httpMock.verify());
+
+    it('reads the policy of the organization', async () => {
+        const policy = firstValueFrom(service.getModelPolicy(7));
+
+        const request = httpMock.expectOne(POLICY_URL);
+        expect(request.request.method).toBe('GET');
+        request.flush(POLICY);
+
+        expect(await policy).toEqual(POLICY);
+    });
+
+    it('sends only the changed fields', () => {
+        service.updateModelPolicy(7, { custom_models_allowed: false }).subscribe();
+
+        const request = httpMock.expectOne(POLICY_URL);
+        expect(request.request.method).toBe('PATCH');
+        expect(request.request.body).toEqual({ custom_models_allowed: false });
+        request.flush({ ...POLICY, custom_models_allowed: false, pruned: { llm: 0, embedding: 0 } });
+    });
+
+    it('asks for the models of one kind at one tier', async () => {
+        const providers = firstValueFrom(service.getModelPolicyModels(7, 'embedding', 'granted'));
+
+        const request = httpMock.expectOne(`${POLICY_URL}models/?kind=embedding&tier=granted`);
+        expect(request.request.method).toBe('GET');
+        request.flush([{ provider: 'openai', label: 'OpenAI', models: ['text-embedding-3-small'] }]);
+
+        expect((await providers).map((provider) => provider.models)).toEqual([['text-embedding-3-small']]);
     });
 });

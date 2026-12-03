@@ -1,0 +1,64 @@
+@if (policy(); as policy) {
+    <div class="allowed-models">
+        @for (row of tierRows(); track row.tier) {
+            <div class="allowed-models__row">
+                <span class="allowed-models__name text-body-medium">{{ row.label }}</span>
+                <div class="allowed-models__meta text-body">
+                    @for (count of row.counts; track count.kind) {
+                        <span class="allowed-models__count">
+                            {{ count.label }}
+                            @if (count.text) {
+                                <span class="allowed-models__value text-body-medium">{{ count.text }}</span>
+                            } @else {
+                                <span class="allowed-models__value text-body-medium">{{
+                                    count.selected | number
+                                }}</span>
+                                of {{ count.total | number }}
+                            }
+                        </span>
+                    }
+                </div>
+                @if (row.canEdit) {
+                    <app-button
+                        type="outline-primary"
+                        mod="small"
+                        [ariaLabel]="row.editLabel"
+                        (click)="openEditor(row.tier)"
+                    >
+                        Edit
+                    </app-button>
+                }
+            </div>
+        }
+
+        <div class="allowed-models__row">
+            <span class="allowed-models__name text-body-medium">Custom models</span>
+            <span class="allowed-models__meta text-body">
+                Members with config access can add their own model names
+            </span>
+            <!-- The reason sits on this wrapper: the disabled switch takes no mouse events. -->
+            <span
+                class="allowed-models__switch"
+                [class.allowed-models__switch--disabled]="!isSuperadmin"
+                matTooltip="Only a superadmin can change this."
+                [matTooltipDisabled]="isSuperadmin"
+            >
+                <app-toggle-switch
+                    ariaLabel="Custom models allowed"
+                    [checked]="policy.custom_models_allowed"
+                    [disabled]="!isSuperadmin"
+                    [ariaDisabled]="isSavingCustomModels()"
+                    (checkedChange)="onCustomModelsToggled($event)"
+                />
+            </span>
+        </div>
+    </div>
+    <span class="allowed-models__hint text-body-small">
+        Granted models are set by superadmins. Enabled models are chosen from the granted models. A model must be in
+        both to be used; any other is hidden in the model picker and refused when a flow runs.
+    </span>
+} @else if (isLoading()) {
+    <app-loading-spinner size="sm" />
+} @else {
+    <span class="allowed-models__hint text-body-small">Allowed models could not be loaded.</span>
+}

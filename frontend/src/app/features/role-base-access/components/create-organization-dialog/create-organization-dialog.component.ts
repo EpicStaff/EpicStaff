@@ -49,6 +49,7 @@ import {
     toRetentionChoice,
     USE_DEFAULT_RETENTION,
 } from '../../utils';
+import { AllowedModelsSectionComponent } from '../allowed-models-section/allowed-models-section.component';
 import { OrgMembersEditorComponent } from './org-members-editor/org-members-editor.component';
 
 type RetentionUnit = 'unlimited' | 'years' | 'months' | 'days';
@@ -81,6 +82,7 @@ const RETENTION_COLUMNS: RetentionColumnConfig[] = [
     templateUrl: './create-organization-dialog.component.html',
     styleUrls: ['./create-organization-dialog.component.scss'],
     imports: [
+        AllowedModelsSectionComponent,
         ButtonComponent,
         CustomInputComponent,
         EnterSubmitDirective,
@@ -108,6 +110,8 @@ export class CreateOrganizationDialogComponent implements OnInit {
 
     readonly isEditMode = !!this.dialogData;
     readonly organizationId = this.dialogData?.id ?? null;
+    // the saved name, not the field being edited
+    protected readonly organizationName = this.dialogData?.name ?? '';
 
     private membersEditor = viewChild(OrgMembersEditorComponent);
 

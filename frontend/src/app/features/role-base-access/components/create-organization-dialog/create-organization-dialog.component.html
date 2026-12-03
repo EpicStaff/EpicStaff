@@ -119,6 +119,17 @@
                 How far back members can see audit events. Doesn't change how long they are stored.
             </span>
         </div>
+
+        @if (organizationId !== null) {
+            <div class="control">
+                <span class="label allowed-models__label">Allowed models</span>
+                <app-allowed-models-section
+                    class="allowed-models"
+                    [organizationId]="organizationId"
+                    [organizationName]="organizationName"
+                />
+            </div>
+        }
     </div>
 
     <app-org-members-editor
