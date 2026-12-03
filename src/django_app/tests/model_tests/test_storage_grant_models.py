@@ -15,17 +15,17 @@ DJANGO_APP = Path(__file__).resolve().parents[2]
 _REMOVED_NAMES = re.compile(
     r"GraphStorageFile|StorageGrantFields|storage_grant_(read|write|delete)|services\.storage_grants"
 )
-_SKIPPED_DIRECTORIES = {"tests", "migrations", "__pycache__"}
+_SKIPPED_DIRECTORIES = {"tests", "migrations", "__pycache__", "node_modules", ".git"}
 
 
 def _python_files(root: Path):
-    """The modules of the Python packages under `root`: virtual environments and other
-    folders without an `__init__.py` are never entered."""
+    """Every Python module under `root`, namespace packages included. Virtual environments
+    (recognised by their `pyvenv.cfg`) are never entered."""
     for directory, subdirectories, names in os.walk(root):
         subdirectories[:] = [
             name
             for name in subdirectories
-            if name not in _SKIPPED_DIRECTORIES and Path(directory, name, "__init__.py").exists()
+            if name not in _SKIPPED_DIRECTORIES and not Path(directory, name, "pyvenv.cfg").exists()
         ]
         yield from (Path(directory, name) for name in names if name.endswith(".py"))
 
