@@ -30,11 +30,11 @@ from tables.services.machine_file_access.node_lists import (
 )
 from tables.services.machine_file_access.rows import (
     _FLAG_NAMES,
+    _INLINE_SURFACE_ROWS,
     _ROW_COLUMNS,
     _rows_in,
     _surface_rows,
 )
-from tables.services.machine_file_access.surface_rows import _INLINE_SURFACE_ROWS
 
 _FILE_KEY = "storage_file_id"
 _INLINE_SURFACE_KEY = "inline_surface"

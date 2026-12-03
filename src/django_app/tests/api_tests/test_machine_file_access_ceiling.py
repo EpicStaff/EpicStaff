@@ -26,6 +26,7 @@ from tables.models import Graph, PythonCode
 from tables.models.graph_models import FileExtractorNode, PythonNode, TaskNode
 from tables.models.node_storage_access_models import NodeStorageAccessItem, NodeStorageAccessList
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
+from tables.services.recycle_bin.restore_service import RestoreService
 from tests.entity_permission_fixtures import client_of, give_rule, make_role, store
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
@@ -574,6 +575,63 @@ def test_restoring_an_owned_surface_needs_what_it_gives_its_live_owners_chat_bac
         assert not Surface.objects.filter(pk=surface.pk).exists()
 
 
+@pytest.fixture
+def node_back_from_the_bin_listing_a_binned_surface(acme, flow, report):
+    """Task node "summarize" lists "Report editing" (Edit on "report.csv"); binned with its
+    flow, then the surface is binned and the flow restored: the node is live again and still
+    lists the binned surface."""
+    surface = Surface.objects.create(org=acme, name="Report editing")
+    SurfaceStorageItem.objects.create(surface=surface, storage_file=report, can_edit=ALLOW)
+    node = TaskNode.objects.create(graph=flow, node_name="summarize")
+    node.surface_list.set([surface])
+    move_to_recycle_bin(flow, None)
+    move_to_recycle_bin(surface, None)
+    RestoreService.restore(Graph.all_objects.get(pk=flow.pk))
+    assert TaskNode.objects.filter(pk=node.pk).exists()
+    return surface
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("files", "allowed"),
+    [
+        pytest.param(READ, False, id="files-viewer"),
+        pytest.param(READ | CREATE | UPDATE | DELETE, True, id="files-editor"),
+    ],
+)
+def test_restoring_a_surface_a_live_node_still_lists_needs_what_it_gives_the_node_back(
+    django_user_model, acme, node_back_from_the_bin_listing_a_binned_surface, files, allowed
+):
+    surface = node_back_from_the_bin_listing_a_binned_surface
+    client = _agents_client(django_user_model, acme, files, f"restorer-{int(files)}@example.com")
+
+    response = client.post(reverse("surface-restore", args=[surface.pk]))
+
+    if allowed:
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert Surface.objects.filter(pk=surface.pk).exists()
+    else:
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+        assert not Surface.objects.filter(pk=surface.pk).exists()
+
+
+@pytest.mark.django_db
+def test_a_bulk_restore_reports_a_surface_the_restorer_may_not_give_back_as_failed(
+    django_user_model, acme, node_back_from_the_bin_listing_a_binned_surface
+):
+    surface = node_back_from_the_bin_listing_a_binned_surface
+    client = _agents_client(django_user_model, acme, READ, "bulk-restorer@example.com")
+
+    response = client.post(
+        reverse("surface-bulk-restore"), {"ids": [surface.pk]}, format="json"
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json()["restored"] == []
+    assert [failure["id"] for failure in response.json()["failed"]] == [surface.pk]
+    assert not Surface.objects.filter(pk=surface.pk).exists()
+
+
 def _agents_client(django_user_model, acme, files, email):
     role = make_role(
         acme,
@@ -892,6 +950,43 @@ def test_handing_a_surface_to_a_new_owner_agent_checks_the_rows_its_chat_gets(
     ]
     editing_surface.refresh_from_db()
     assert editing_surface.owner_agent_id is None
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("files", "allowed"),
+    [
+        pytest.param(READ, False, id="files-viewer"),
+        pytest.param(READ | CREATE | UPDATE | DELETE, True, id="files-editor"),
+    ],
+)
+@pytest.mark.parametrize("new_owner", ["none", "another-agent"])
+def test_taking_a_denying_surface_from_its_owner_agent_needs_what_the_deny_held_back(
+    django_user_model, acme, files, allowed, new_owner
+):
+    reports, final = store(acme, "reports/", "reports/final/")
+    agent = AgentDefinition.objects.create(org=acme, name="Clerk")
+    allowing = Surface.objects.create(org=acme, name="Reports editing")
+    SurfaceStorageItem.objects.create(surface=allowing, storage_file=reports, can_edit=ALLOW)
+    AgentDefaultSurface.objects.create(agent_definition=agent, surface=allowing, place="realtime")
+    owned = Surface.objects.create(org=acme, name="Final locked", owner_agent=agent)
+    SurfaceStorageItem.objects.create(surface=owned, storage_file=final, can_edit=DENY)
+    other = AgentDefinition.objects.create(org=acme, name="Archivist")
+    client = _agents_client(django_user_model, acme, files, f"owner-{int(files)}@example.com")
+
+    response = client.patch(
+        reverse("surface-detail", args=[owned.pk]),
+        {"owner_agent": None if new_owner == "none" else other.pk},
+        format="json",
+    )
+
+    owned.refresh_from_db()
+    if allowed:
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert owned.owner_agent_id == (None if new_owner == "none" else other.pk)
+    else:
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+        assert owned.owner_agent_id == agent.pk
 
 
 # ---- import of surfaces with rows the importer lacks -----------------------------------

@@ -7,31 +7,22 @@ one, a node save, a copy or an import, is judged here.
 from collections.abc import Iterable
 
 from agents.models.agent_models import AgentDefaultSurface
-from agents.models.surface_models import (
-    AgentInlineSurfaceStorageItem,
-    InlineSurfaceStorageItem,
-    StorageAccess,
-    SurfaceStorageItem,
-)
+from agents.models.surface_models import StorageAccess, SurfaceStorageItem
 from django.db.models import Model
-from tables.models.graph_models import AgentNode, TaskNode
 from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling
-from tables.services.machine_file_access.default_surfaces import _assert_new_owner_may_get
+from tables.services.machine_file_access.default_surfaces import (
+    _assert_new_owner_may_get,
+    _assert_old_owner_may_lose,
+)
 from tables.services.machine_file_access.errors import MachineFileAccessDeniedError
 from tables.services.machine_file_access.rows import (
+    _INLINE_SURFACE_ROWS,
     _assert_fits,
     _rows_in,
     _rows_of,
     _rows_of_data,
     _surface_rows,
 )
-
-# The rows of a task or agent node's own (inline) surface: its storage item model and the
-# path from a row to the node.
-_INLINE_SURFACE_ROWS: dict[type[Model], tuple[type[Model], str]] = {
-    TaskNode: (InlineSurfaceStorageItem, "inline_surface__task_node"),
-    AgentNode: (AgentInlineSurfaceStorageItem, "agent_inline_surface__agent_node"),
-}
 
 
 def _assert_node_surfaces_may_be_set(
@@ -85,8 +76,9 @@ def _assert_surface_rows_may_be_set(
     saver's actions for what they newly make reachable. The surface is one list among
     others its agents combine, so a deny it gives up needs the action it denied, even
     when the allow it held back comes from another surface. Handing a stored surface to
-    another owner agent gives that agent's realtime chat its rows as saved
-    (`_assert_new_owner_may_get`). Runs before anything is written.
+    another owner agent, or to none, takes its rows, denies included, from the old
+    owner's realtime chat (`_assert_old_owner_may_lose`) and gives the new owner's chat
+    its rows as saved (`_assert_new_owner_may_get`). Runs before anything is written.
 
     Raises:
         MachineFileAccessTooLargeError: The rows do not fit one credential.
@@ -100,9 +92,15 @@ def _assert_surface_rows_may_be_set(
         refusal = ceiling._refusal_of_each([(stored, rows)], meets_unseen_allows=True)
         if refusal is not None:
             raise refusal
-    new_owner = validated_data.get("owner_agent")
     # A new surface needs no owner check: every row of it was checked as added above.
-    if surface is not None and new_owner is not None and new_owner.pk != surface.owner_agent_id:
+    if surface is None or "owner_agent" not in validated_data:
+        return
+    new_owner = validated_data["owner_agent"]
+    if (None if new_owner is None else new_owner.pk) == surface.owner_agent_id:
+        return
+    if surface.owner_agent_id is not None:
+        _assert_old_owner_may_lose(ceiling, surface.owner_agent, surface.pk)
+    if new_owner is not None:
         _assert_new_owner_may_get(ceiling, new_owner, surface.pk, rows)
 
 
@@ -111,8 +109,9 @@ def _assert_surfaces_may_be_binned(
 ) -> None:
     """Check binning surfaces: while something uses one, the denies it takes away free what they denied.
 
-    Used means a task or agent node lists it (binned nodes counted: they come back with
-    it), an agent has it as a default surface, or it has an owner agent. What goes into
+    Used means a task or agent node lists it (binned nodes counted: binning the surface
+    keeps their link, and restoring their flow brings them back still listing it), an
+    agent has it as a default surface, or it has an owner agent. What goes into
     the bin with them (`with_agent`, binned with its owned surfaces) is not counted as
     a user. Their allows go with them and need nothing. One refusal for all of them.
 

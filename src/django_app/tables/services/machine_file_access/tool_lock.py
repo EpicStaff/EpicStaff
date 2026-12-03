@@ -27,8 +27,12 @@ from tables.services.machine_file_access.compiler import FileAccessRow
 from tables.services.machine_file_access.default_surfaces import _reaching
 from tables.services.machine_file_access.errors import _RunsWithFileAccessDeniedError
 from tables.services.machine_file_access.node_lists import _MACHINE_SLOTS, _python_code_changed
-from tables.services.machine_file_access.rows import _ROW_COLUMNS, _rows_in, _surface_rows
-from tables.services.machine_file_access.surface_rows import _INLINE_SURFACE_ROWS
+from tables.services.machine_file_access.rows import (
+    _INLINE_SURFACE_ROWS,
+    _ROW_COLUMNS,
+    _rows_in,
+    _surface_rows,
+)
 from tables.services.secrets.python_code_sites import GRAPH_PYTHON_CODE_SITES
 from tables.services.secrets.secret_use_checks import installed_libraries
 

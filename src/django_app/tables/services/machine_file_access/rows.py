@@ -2,15 +2,28 @@
 
 from collections.abc import Iterable, Mapping
 
-from agents.models.surface_models import StorageAccess, SurfaceStorageItem
-from django.db.models import QuerySet
+from agents.models.surface_models import (
+    AgentInlineSurfaceStorageItem,
+    InlineSurfaceStorageItem,
+    StorageAccess,
+    SurfaceStorageItem,
+)
+from django.db.models import Model, QuerySet
 from rbac.access.entity_permissions.kinds import FILE_ACCESS_FLAGS
+from tables.models.graph_models import AgentNode, TaskNode
 from tables.services.machine_file_access.compiler import FileAccessRow, MachineFileAccessCompiler
 
 _FLAG_NAMES = tuple(flag.field_name for flag in FILE_ACCESS_FLAGS)
 _ROW_COLUMNS = ("storage_file__path", "storage_file__item_type", *_FLAG_NAMES)
 
 _compiler = MachineFileAccessCompiler()
+
+# The rows of a task or agent node's own (inline) surface: its storage item model and the
+# path from a row to the node.
+_INLINE_SURFACE_ROWS: dict[type[Model], tuple[type[Model], str]] = {
+    TaskNode: (InlineSurfaceStorageItem, "inline_surface__task_node"),
+    AgentNode: (AgentInlineSurfaceStorageItem, "agent_inline_surface__agent_node"),
+}
 
 
 def _rows_of(items: QuerySet) -> list[FileAccessRow]:
