@@ -95,7 +95,6 @@ TABLES_EXCLUDED_RESOURCE_LABELS: frozenset[str] = frozenset(
         "tables.GraphOrganizationUser",
         "tables.GraphNote",
         "tables.GraphVersion",
-        "tables.GraphStorageFile",
         # A node's file access list and its rows, implied by "flow":
         "tables.NodeStorageAccessList",
         "tables.NodeStorageAccessItem",

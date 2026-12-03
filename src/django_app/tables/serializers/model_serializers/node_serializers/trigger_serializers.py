@@ -107,21 +107,11 @@ class WebhookTriggerNodeSerializer(
             "python_code",
             "webhook_trigger",
             "storage_access_list",
-            "storage_grant_read",
-            "storage_grant_write",
-            "storage_grant_delete",
             "created_by",
             "test_payload",
             *BaseGraphEntityMixin.Meta.common_fields,
         ]
-        # The code reaches files through `storage_access_list` alone; the old flags are
-        # shown until their columns go.
-        read_only_fields = [
-            "node_number",
-            "storage_grant_read",
-            "storage_grant_write",
-            "storage_grant_delete",
-        ]
+        read_only_fields = ["node_number"]
         extra_kwargs = {"test_payload": {"validators": [validate_trigger_payload]}}
 
     def validate(self, attrs):

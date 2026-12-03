@@ -3,8 +3,6 @@ from drf_spectacular.utils import OpenApiParameter, OpenApiResponse
 
 from tables.serializers.recycle_bin_serializers import RecycleBinContentsSerializer
 from tables.serializers.storage_serializers import (
-    GraphStorageFileSerializer,
-    StorageAddToGraphSerializer,
     StorageBulkDeleteSerializer,
     StorageCopySerializer,
     StorageDownloadZipSerializer,
@@ -15,7 +13,6 @@ from tables.serializers.storage_serializers import (
     StorageMkdirResponseSerializer,
     StorageMkdirSerializer,
     StorageMoveSerializer,
-    StorageRemoveFromGraphSerializer,
     StorageRenameSerializer,
     StorageSearchResponseSerializer,
     StorageTransferResponseSerializer,
@@ -142,8 +139,8 @@ STORAGE_USAGE_SWAGGER = {
         "given paths this reports the live flows, surfaces and agents that hold such a link, "
         "using the same lookup as the delete: a path naming a live file means that file, any "
         "other path means the folder and everything under it. A path with nothing live at it "
-        "contributes nothing, so it is not an error. Flows are those attached to the files "
-        "and those with a live node whose inline surface is linked to them; agents are those "
+        "contributes nothing, so it is not an error. Flows are those with a live node whose "
+        "file access list or inline surface names the files; agents are those "
         "running such a node. "
         "For each kind, `used` is always true when a link exists, whatever the caller may "
         "read, so nobody destroys links unwarned. `items` lists the distinct entries "
@@ -205,49 +202,6 @@ STORAGE_COPY_SWAGGER = {
     ),
     "request": StorageCopySerializer,
     "responses": {200: StorageTransferResponseSerializer},
-}
-
-STORAGE_ADD_TO_GRAPH_SWAGGER = {
-    "summary": "Add a storage file reference to graphs",
-    "description": (
-        "Creates database references linking one or more storage files or folders to one or more graphs."
-    ),
-    "request": StorageAddToGraphSerializer,
-    "responses": {
-        201: GraphStorageFileSerializer(many=True),
-        400: OpenApiResponse(
-            description="Validation error (invalid graph IDs or non-existing paths)"
-        ),
-    },
-}
-
-STORAGE_REMOVE_FROM_GRAPH_SWAGGER = {
-    "summary": "Remove a storage file reference from graphs",
-    "description": "Removes the database links between one or more storage paths and the given graphs.",
-    "request": StorageRemoveFromGraphSerializer,
-    "responses": {204: OpenApiResponse(description="Removed successfully")},
-}
-
-STORAGE_GRAPH_FILES_SWAGGER = {
-    "summary": "List storage files attached to a graph",
-    "description": (
-        "Returns all storage paths that have been linked to the given graph. "
-        "Requires READ on flows as well as on files."
-    ),
-    "parameters": [
-        OpenApiParameter(
-            name="graph_id",
-            location=OpenApiParameter.QUERY,
-            description="Graph ID to list attached files for",
-            type=OpenApiTypes.INT,
-            required=True,
-        ),
-    ],
-    "responses": {
-        200: GraphStorageFileSerializer(many=True),
-        403: OpenApiResponse(description="The caller lacks read permission on flows."),
-        404: OpenApiResponse(description="Graph not found"),
-    },
 }
 
 STORAGE_TREE_SWAGGER = {

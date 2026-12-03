@@ -757,8 +757,8 @@ class StorageRecycleBinService:
 
         What QuerySet.delete() does, with the collected rows checked before anything
         is deleted: a file linked to another organization's flow or surface would take
-        that link row with it (GraphStorageFile and SurfaceStorageItem cascade from
-        StorageFile). Call delete() on the result to delete.
+        that link row with it (NodeStorageAccessItem and SurfaceStorageItem cascade
+        from StorageFile). Call delete() on the result to delete.
 
         Raises:
             CrossOrgCascadeError: the delete would change another organization's row.

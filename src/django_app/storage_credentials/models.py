@@ -33,7 +33,7 @@ class TemporaryStorageAccount(models.Model):
     # they are reconciled into the file index when the run ends. Null for accounts issued
     # before this was recorded.
     granted_folders = models.JSONField(null=True, blank=True)
-    # The actions the account's policy allows on the shared (attached) folders, for audit.
+    # The actions the account's policy allows on the shared folders, for audit.
     # Null for accounts issued before this was recorded.
     shared_actions = models.JSONField(null=True, blank=True)
     access_key = models.CharField(max_length=255, unique=True)

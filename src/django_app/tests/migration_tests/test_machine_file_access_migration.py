@@ -12,9 +12,11 @@ node's own surface, or for a realtime chat into a new surface the agent owns, ne
 stored versions get the same; binned flows and nodes are converted like live ones; a
 binned file gets no row; a second run changes nothing; a broken snapshot is left alone.
 
-The migration changes no schema, so its function is called with the app registry as of
-0310 inside the test's own transaction. One test goes through `migrate` instead, to pin
-that the migration runs that function.
+The next migration drops the flags and the attachments 0310 reads, so the module moves
+the tables back to 0310 once (and forward to the latest state when it is done); each test
+calls the migration's function with the app registry as of 0310. Every model is reached
+through that registry, never at the latest state. One test goes through `migrate` from
+0309 instead, to pin that the migration runs that function.
 """
 
 import uuid
@@ -239,6 +241,17 @@ def migration_apps():
     return MigrationLoader(None, ignore_no_migrations=True).project_state(MIGRATION).apps
 
 
+@pytest.fixture(scope="module", autouse=True)
+def tables_at_0310(django_db_setup, django_db_blocker):
+    # Once per module: moving the schema costs tens of seconds.
+    with django_db_blocker.unblock():
+        MigrationExecutor(connection).migrate([MIGRATION])
+    yield
+    with django_db_blocker.unblock():
+        executor = MigrationExecutor(connection)
+        executor.migrate(executor.loader.graph.leaf_nodes())
+
+
 @pytest.fixture
 def world(migration_apps):
     return World(migration_apps)
@@ -254,6 +267,8 @@ def warnings():
 
 @pytest.fixture
 def restore_latest_schema():
+    # The flush after a transactional test needs the latest tables. Leaves the module at
+    # the latest state, so the test using it is the module's last one.
     yield
     executor = MigrationExecutor(connection)
     executor.migrate(executor.loader.graph.leaf_nodes())
@@ -496,7 +511,7 @@ def test_an_explicit_deny_in_a_storage_tool_combination_now_applies(world, warni
     )
     assert denies == ["notes.txt flag=can_edit", "reports/final.csv flag=can_delete"]
     over_granted = [message for message in warnings if "(storage tool: every action)" in message]
-    assert [message.split(" path=")[1].split(" (")[0] for message in over_granted] == [
+    assert sorted(message.split(" path=")[1].split(" (")[0] for message in over_granted) == [
         "notes.txt",
         "reports/",
     ]

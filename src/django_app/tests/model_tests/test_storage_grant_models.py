@@ -1,90 +1,44 @@
-"""Database rules of the storage grant columns and of the temporary account table."""
+"""The node storage flags and flow attachments are gone; the temporary account table's rules."""
+
+import os
+import re
+from pathlib import Path
 
 import pytest
 from django.db import IntegrityError, transaction
 
 from storage_credentials.models import TemporaryStorageAccount
-from tables.models import Graph, PythonCode, Session
-from tables.models.graph_models import (
-    AgentNode,
-    AudioTranscriptionNode,
-    ClassificationDecisionTableNode,
-    FileExtractorNode,
-    PythonNode,
-    TaskNode,
-    WebhookTriggerNode,
+from tables.models import Graph, Session
+
+DJANGO_APP = Path(__file__).resolve().parents[2]
+# What machine file access lists replaced. Migrations keep reading them by name.
+_REMOVED_NAMES = re.compile(
+    r"GraphStorageFile|StorageGrantFields|storage_grant_(read|write|delete)|services\.storage_grants"
 )
-
-# The flag columns of each model carrying them, by column prefix ("" for a node with one set).
-GRANT_PREFIXES = {
-    PythonNode: ("",),
-    WebhookTriggerNode: ("",),
-    ClassificationDecisionTableNode: ("pre_", "post_"),
-}
-CASES = [
-    pytest.param(
-        model,
-        tuple(f"{prefix}storage_grant_{name}" for name in ("read", "write", "delete")),
-        id=f"{model.__name__}-{prefix or 'node'}",
-    )
-    for model, prefixes in GRANT_PREFIXES.items()
-    for prefix in prefixes
-]
+_SKIPPED_DIRECTORIES = {"tests", "migrations", "__pycache__"}
 
 
-def _create(model, graph, **flags):
-    code = PythonCode.objects.create(code="x", entrypoint="main")
-    extra = {
-        PythonNode: {"python_code": code},
-        WebhookTriggerNode: {"python_code": code, "node_name": "hook"},
-    }.get(model, {})
-    return model.objects.create(graph=graph, **extra, **flags)
+def _python_files(root: Path):
+    for directory, subdirectories, names in os.walk(root):
+        subdirectories[:] = [
+            name
+            for name in subdirectories
+            if name not in _SKIPPED_DIRECTORIES and not name.startswith(".")
+        ]
+        yield from (Path(directory, name) for name in names if name.endswith(".py"))
 
 
-@pytest.fixture
-def graph(default_org):
-    return Graph.objects.create(name="grant-models", org=default_org)
+def test_no_code_references_the_removed_names():
+    found = [
+        f"{path.relative_to(DJANGO_APP.parent).as_posix()}:{number}"
+        for root in (DJANGO_APP, DJANGO_APP.parent / "shared")
+        for path in _python_files(root)
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1)
+        if _REMOVED_NAMES.search(line)
+    ]
 
-
-@pytest.mark.django_db
-@pytest.mark.parametrize(("model", "flag_names"), CASES)
-def test_a_row_starts_with_every_box_unticked(model, flag_names, graph):
-    node = _create(model, graph)
-
-    node.refresh_from_db()
-    assert [getattr(node, name) for name in flag_names] == [False] * len(flag_names)
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize(("model", "flag_names"), CASES)
-def test_ticked_boxes_are_stored_as_given(model, flag_names, graph):
-    values = (True, False, True)[: len(flag_names)]
-    flags = dict(zip(flag_names, values, strict=True))
-
-    node = _create(model, graph, **flags)
-
-    node.refresh_from_db()
-    assert [getattr(node, name) for name in flag_names] == list(values)
-
-
-@pytest.mark.parametrize(
-    "model", [AgentNode, TaskNode, FileExtractorNode, AudioTranscriptionNode]
-)
-def test_agent_task_and_file_nodes_have_no_grant(model):
-    assert not [field.name for field in model._meta.fields if "storage_grant" in field.name]
-
-
-@pytest.mark.django_db
-def test_the_two_code_slots_of_a_classification_table_are_independent(graph):
-    node = ClassificationDecisionTableNode.objects.create(
-        graph=graph,
-        pre_storage_grant_read=True,
-        pre_storage_grant_write=True,
-        pre_storage_grant_delete=True,
-    )
-
-    node.refresh_from_db()
-    assert node.post_storage_grant_read is False
+    assert not found, found
+    assert not (DJANGO_APP / "tables" / "services" / "storage_grants").exists()
 
 
 @pytest.mark.django_db

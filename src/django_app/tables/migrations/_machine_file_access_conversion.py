@@ -25,7 +25,8 @@ conversion is hard, it gets more, and that is logged:
   made its default for realtime only, so they reach that chat and nothing else.
 - Stored flow versions get the same node lists, deny rows and storage-tool allows, from
   each snapshot node's flags, surfaces and own surface and the flow's attachments now. A
-  snapshot that cannot be read is left as it is.
+  snapshot without a readable list of nodes is left as it is, and so is each node of one
+  that cannot be read (both logged); its other nodes are converted.
 
 Binned flows, nodes and surfaces are converted like live ones, so a restore from the bin
 gives back what they had; a row added to a binned own surface joins its recycle-bin batch.
@@ -183,8 +184,22 @@ def _place(path_key: str, attached: set[str]) -> str:
     return _OUTSIDE
 
 
-def _log_over_grant(org_id, flow, machine, path: str, reason: str) -> None:
-    logger.warning(
+def _warn(held: list | None, message: str, *args) -> None:
+    """Log a warning now, or hold it in `held` for the caller to log (`_log_held`)."""
+    if held is None:
+        logger.warning(message, *args)
+    else:
+        held.append((message, args))
+
+
+def _log_held(held: list) -> None:
+    for message, args in held:
+        logger.warning(message, *args)
+
+
+def _log_over_grant(org_id, flow, machine, path: str, reason: str, held: list | None) -> None:
+    _warn(
+        held,
         "Machine file access over-grant: org={} flow={} machine={} path={} ({})",
         org_id,
         flow,
@@ -436,14 +451,19 @@ def _combined(rows: Iterable[_Row]) -> dict[int, _Row]:
 
 
 def _own_surface_targets(
-    rows: Iterable[_Row], runs_a_storage_tool: bool, attached: set[str], machine: tuple
+    rows: Iterable[_Row],
+    runs_a_storage_tool: bool,
+    attached: set[str],
+    machine: tuple,
+    held: list | None = None,
 ) -> dict[int, dict[str, str]]:
     """What a task or agent node's own surface needs so its agent keeps exactly what the flow gave.
 
     The run used the combined rows that allow something and lie inside the flow's
     attachments; a storage tool among the node's tools ran with every action on them. A
     file wholly outside the attachments gets a deny row; a folder broader than an
-    attachment gets nothing (logged over-grant). `machine` is (org, flow, node) for logs.
+    attachment gets nothing (logged over-grant). `machine` is (org, flow, node) for logs;
+    with `held`, the warnings are kept there instead of logged (`_warn`).
     """
     combined = list(_combined(rows).values())
     targets: dict[int, dict[str, str]] = {}
@@ -457,17 +477,17 @@ def _own_surface_targets(
             targets[file_id] = _DENY_ALL
         elif place == _BROADER:
             _log_over_grant(
-                *machine, path, "surface folder broader than an attachment: no deny row"
+                *machine, path, "surface folder broader than an attachment: no deny row", held
             )
         else:
             reached.append(row)
     if runs_a_storage_tool:
-        targets |= _every_action_for_a_storage_tool(reached, combined, machine)
+        targets |= _every_action_for_a_storage_tool(reached, combined, machine, held)
     return targets
 
 
 def _every_action_for_a_storage_tool(
-    reached: list[_Row], combined: list[_Row], machine: tuple
+    reached: list[_Row], combined: list[_Row], machine: tuple, held: list | None = None
 ) -> dict[int, dict[str, str]]:
     """Every flag allowed on each file a storage tool reached; logs what that grants and what a deny still takes.
 
@@ -475,13 +495,13 @@ def _every_action_for_a_storage_tool(
     every flag is an over-grant (the agent gets the actions too). A deny on a combined row
     that is, covers or lies under a reached path now applies to the tool: the owner
     accepted that loss (D1, explicit denies are kept); each one is logged for the release
-    notes. `machine` is (org, flow, machine) for logs.
+    notes. `machine` is (org, flow, machine) for logs; `held` as in `_own_surface_targets`.
     """
     targets = {}
     for file_id, path, _, _, flags in reached:
         targets[file_id] = _EVERY_ACTION
         if any(value != ALLOW for value in flags.values()):
-            _log_over_grant(*machine, path, "storage tool: every action")
+            _log_over_grant(*machine, path, "storage tool: every action", held)
     reached_paths = [_path_key(path, item_type) for _, path, item_type, _, _ in reached]
     for _, path, item_type, _, flags in combined:
         path_key = _path_key(path, item_type)
@@ -492,7 +512,8 @@ def _every_action_for_a_storage_tool(
             continue
         for flag in FLAGS:
             if flags[flag] == DENY:
-                logger.warning(
+                _warn(
+                    held,
                     "Machine file access: storage tool: explicit deny now applies: org={} "
                     "flow={} machine={} path={} flag={}",
                     *machine,
@@ -1001,6 +1022,8 @@ def _keep_what_a_snapshot_agent_node_reached(
         else _rows_under(own_surface, _SNAPSHOT_OWN_ROWS_KEY, create=False)
     )
     listed = _listed_surface_ids(node)
+    # Logged only once the node converted: a node left as stored gave nothing to log.
+    held: list = []
     targets = _own_surface_targets(
         [
             *(row for surface_id in listed for row in lookups.surface_rows.get(surface_id, ())),
@@ -1031,8 +1054,10 @@ def _keep_what_a_snapshot_agent_node_reached(
             version.graph_id,
             f"version {version.pk} {node.get('node_type')} '{node.get('node_name')}'",
         ),
+        held,
     )
     if not targets:
+        _log_held(held)
         return
     if own_surface is None:
         # The shape a version stores for an own surface (import/export inline surface).
@@ -1042,6 +1067,7 @@ def _keep_what_a_snapshot_agent_node_reached(
             "knowledge": [],
         }
     _merge_snapshot_rows(_rows_under(own_surface, _SNAPSHOT_OWN_ROWS_KEY, create=True), targets)
+    _log_held(held)
 
 
 def _merge_snapshot_rows(rows: list[dict], targets_by_file: dict[int, dict[str, str]]) -> None:

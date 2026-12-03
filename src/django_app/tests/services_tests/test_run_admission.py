@@ -15,10 +15,17 @@ from loguru import logger
 
 from agents.models import AgentDefinition
 from rbac.models import OrganizationUser
-from tables.models import Graph, PythonCode, PythonCodeResult, PythonNode, Session
+from tables.models import (
+    Graph,
+    NodeStorageAccessItem,
+    NodeStorageAccessList,
+    PythonCode,
+    PythonCodeResult,
+    PythonNode,
+    Session,
+)
 from tables.models.graph_models import (
     GraphOrganizationUser,
-    GraphStorageFile,
     ScheduleTriggerNode,
     StartNode,
     StorageFile,
@@ -581,18 +588,21 @@ def test_code_run_of_a_target_answers_a_refusal_with_409_and_writes_no_result(
 
 
 @pytest.mark.django_db
-def test_a_code_test_run_that_can_read_a_refused_attached_file_is_refused(
+def test_a_code_test_run_whose_file_access_list_names_a_refused_file_is_refused(
     run_admission_checks,
     flow,
     default_org,
     auth_client,
     redis_client_mock,
 ):
-    attached = StorageFile.objects.create(org=default_org, name="input.csv", path="input.csv")
-    GraphStorageFile.objects.create(graph=flow, storage_file=attached)
+    listed = StorageFile.objects.create(org=default_org, name="input.csv", path="input.csv")
+    access_list = NodeStorageAccessList.objects.create()
+    NodeStorageAccessItem.objects.create(
+        access_list=access_list, storage_file=listed, can_view="allow"
+    )
     code = PythonCode.objects.create(code="def main(): return 1", entrypoint="main")
-    node = PythonNode.objects.create(graph=flow, python_code=code)
-    run_admission_checks.append(RefusesRunsUsing(ResourceRef("tables.StorageFile", attached.pk)))
+    node = PythonNode.objects.create(graph=flow, python_code=code, storage_access_list=access_list)
+    run_admission_checks.append(RefusesRunsUsing(ResourceRef("tables.StorageFile", listed.pk)))
 
     response = auth_client.post(
         "/api/run-python-code/",

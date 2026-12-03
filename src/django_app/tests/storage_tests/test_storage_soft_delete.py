@@ -6,7 +6,14 @@ from unittest.mock import patch
 import pytest
 
 from agents.models import Surface, SurfaceStorageItem
-from tables.models import Graph, GraphStorageFile, Session, SessionStorageFile, StorageFile
+from tables.models import (
+    Graph,
+    NodeStorageAccessItem,
+    NodeStorageAccessList,
+    Session,
+    SessionStorageFile,
+    StorageFile,
+)
 from tables.services.soft_delete import is_kept_link
 from tables.services.storage_service.base import SourceCleanupError
 from tables.services.storage_service.db_sync import StorageFileSync, storage_file_link_models
@@ -105,14 +112,16 @@ class TestOnSoftDelete:
         StorageFileSync.on_upload(org.id, "a.txt", size=1)
         row = StorageFile.objects.get(org=org, path="a.txt")
         graph = Graph.objects.create(org=org, name="Uses a file")
-        GraphStorageFile.objects.create(graph=graph, storage_file=row)
+        NodeStorageAccessItem.objects.create(
+            access_list=NodeStorageAccessList.objects.create(), storage_file=row
+        )
         SessionStorageFile.objects.create(session=Session.objects.create(graph=graph), storage_file=row)
         surface = Surface.objects.create(org=org, name="Reads a file")
         SurfaceStorageItem.objects.create(surface=surface, storage_file=row)
 
         StorageFileSync.on_soft_delete(org.id, "a.txt", user=None)
 
-        assert not GraphStorageFile.all_objects.filter(storage_file=row).exists()
+        assert not NodeStorageAccessItem.objects.filter(storage_file=row).exists()
         assert not SessionStorageFile.objects.filter(storage_file=row).exists()
         assert not SurfaceStorageItem.all_objects.filter(storage_file=row).exists()
 
@@ -136,8 +145,9 @@ class TestDeleteFailures:
         seed_file(manager._backend, org.id, "docs/a.txt", b"a")
         seed_file(manager._backend, org.id, "docs/b.txt", b"b")
         row = StorageFile.objects.get(org=org, path="docs/a.txt")
-        graph = Graph.objects.create(org=org, name="Uses a file")
-        GraphStorageFile.objects.create(graph=graph, storage_file=row)
+        NodeStorageAccessItem.objects.create(
+            access_list=NodeStorageAccessList.objects.create(), storage_file=row
+        )
         real_rename = manager._backend.rename
 
         def rename_then_fail(source, destination):
@@ -152,7 +162,7 @@ class TestDeleteFailures:
             manager.delete(org.id, "docs", user=None)
 
         assert StorageFile.objects.filter(org=org, path__startswith="docs/").count() == 3
-        assert GraphStorageFile.objects.filter(storage_file=row).exists()
+        assert NodeStorageAccessItem.objects.filter(storage_file=row).exists()
         assert not any(".recycle-bin" in key for key in _objects(manager))
         assert _objects(manager)[f"org_{org.id}/docs/a.txt"][0] == b"a"
 

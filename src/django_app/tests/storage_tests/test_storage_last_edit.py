@@ -17,7 +17,6 @@ from rbac.models import ResourceLastEdit
 from tables.exceptions import StorageUnavailable
 from tables.models import Graph, StorageFile
 from tables.services import redis_pubsub
-from tables.services.storage_service.dataclasses import FileInfo
 from tables.services.storage_service.base import StorageUnreachable
 from tables.services.storage_service.manager import StorageManager
 from tables.services.storage_service.reconciler import StorageReconciler
@@ -354,48 +353,6 @@ class TestCrossOrgTransfers:
         assert response.status_code == status.HTTP_200_OK, response.data
         assert _editor_id(beta, "inbox/report.txt") == superadmin.id
         assert _editor_id(beta, "inbox/") == superadmin.id
-
-
-class TestAddToGraph:
-    def test_add_to_graph_records_a_newly_tracked_row(self, client_in_org, admin_acme, acme):
-        graph = Graph.objects.create(name="storage-flow", org=acme)
-        info_only_manager = MagicMock()
-        info_only_manager.info.return_value = FileInfo(
-            id=0,
-            name="untracked.txt",
-            path="untracked.txt",
-            size=1,
-            content_type="text/plain",
-            modified="2024-01-01T00:00:00Z",
-        )
-
-        with patch(
-            "tables.views.storage_views.get_storage_manager", return_value=info_only_manager
-        ):
-            response = client_in_org(admin_acme, acme).post(
-                "/api/storage/add-to-graph/",
-                {"paths": ["untracked.txt"], "graph_ids": [graph.id]},
-                format="json",
-            )
-
-        assert response.status_code == status.HTTP_201_CREATED, response.data
-        assert _editor_id(acme, "untracked.txt") == admin_acme.id
-
-    def test_add_to_graph_leaves_tracked_row(
-        self, backend, client_in_org, manager, admin_acme, member_only, acme
-    ):
-        graph = Graph.objects.create(name="storage-flow", org=acme)
-        store_object(backend, acme.id, "tracked.txt", b"t", user=member_only)
-        _seed(acme, "tracked.txt", member_only)
-
-        response = client_in_org(admin_acme, acme).post(
-            "/api/storage/add-to-graph/",
-            {"paths": ["tracked.txt"], "graph_ids": [graph.id]},
-            format="json",
-        )
-
-        assert response.status_code == status.HTTP_201_CREATED, response.data
-        _assert_untouched(acme, "tracked.txt", member_only)
 
 
 class TestSystemWritesRecordNothing:

@@ -294,12 +294,6 @@ class ClassificationDecisionTableNodeSerializer(
             "post_output_variable_path",
             "pre_storage_access_list",
             "post_storage_access_list",
-            "pre_storage_grant_read",
-            "pre_storage_grant_write",
-            "pre_storage_grant_delete",
-            "post_storage_grant_read",
-            "post_storage_grant_write",
-            "post_storage_grant_delete",
             "default_llm_config",
             "fallback_llm_config",
             "default_next_node_id",
@@ -312,17 +306,7 @@ class ClassificationDecisionTableNodeSerializer(
             "sections",
             "prompt_configs",
         ]
-        # The code reaches files through the two lists alone; the old flags are shown
-        # until their columns go.
-        read_only_fields = [
-            "node_number",
-            "pre_storage_grant_read",
-            "pre_storage_grant_write",
-            "pre_storage_grant_delete",
-            "post_storage_grant_read",
-            "post_storage_grant_write",
-            "post_storage_grant_delete",
-        ]
+        read_only_fields = ["node_number"]
 
     def validate(self, attrs):
         graph = attrs.get("graph") or getattr(self.instance, "graph", None)

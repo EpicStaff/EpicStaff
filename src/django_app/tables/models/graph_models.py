@@ -33,20 +33,6 @@ from tables.models.knowledge_models.graphrag_models import AgentGraphRag
 from tables.models.label_models import Label
 
 
-class StorageGrantFields(models.Model):
-    """What this node's code may do to the flow's attached files: read, write, delete.
-
-    A node created without them gets all False; the migration ticked them for existing nodes.
-    """
-
-    storage_grant_read = models.BooleanField(default=False)
-    storage_grant_write = models.BooleanField(default=False)
-    storage_grant_delete = models.BooleanField(default=False)
-
-    class Meta:
-        abstract = True
-
-
 def _storage_access_list_field(machine: str) -> models.OneToOneField:
     return models.OneToOneField(
         "NodeStorageAccessList",
@@ -219,9 +205,7 @@ class CrewNode(BaseNode, SoftDeleteFields):
         constraints = [soft_delete_consistency_constraint()]
 
 
-class PythonNode(
-    GraphAuthorModel, StorageGrantFields, BaseNode, NodeIdentityMixin, SoftDeleteFields
-):
+class PythonNode(GraphAuthorModel, BaseNode, NodeIdentityMixin, SoftDeleteFields):
     graph = models.ForeignKey("Graph", on_delete=models.CASCADE, related_name="python_node_list")
     python_code = models.ForeignKey("PythonCode", on_delete=models.CASCADE)
     test_input = models.JSONField(default=dict, blank=True)
@@ -688,7 +672,6 @@ class GraphOrganizationUser(BasePersistentEntity, SoftDeleteFields):
 
 class WebhookTriggerNode(
     GraphAuthorModel,
-    StorageGrantFields,
     BaseGraphEntity,
     TestPayloadMixin,
     BaseGlobalNode,
@@ -936,13 +919,6 @@ class ClassificationDecisionTableNode(
     post_output_variable_path = models.CharField(
         max_length=512, null=True, default=None, blank=True
     )
-    # One grant per code slot (see StorageGrantFields).
-    pre_storage_grant_read = models.BooleanField(default=False)
-    pre_storage_grant_write = models.BooleanField(default=False)
-    pre_storage_grant_delete = models.BooleanField(default=False)
-    post_storage_grant_read = models.BooleanField(default=False)
-    post_storage_grant_write = models.BooleanField(default=False)
-    post_storage_grant_delete = models.BooleanField(default=False)
     pre_storage_access_list = _storage_access_list_field("this node's pre code")
     post_storage_access_list = _storage_access_list_field("this node's post code")
     prompts = models.JSONField(default=dict, blank=True)
@@ -1237,25 +1213,6 @@ class StorageFile(OrgScopedModel, LastEditTrackedModel, SoftDeleteFields):
                 opclasses=["int8_ops", "varchar_pattern_ops"],
                 condition=models.Q(active=True),
                 name="storage_file_live_path_prefix",
-            ),
-        ]
-
-
-class GraphStorageFile(SoftDeleteFields):
-    soft_delete_reference_fields = ("storage_file",)
-    graph = models.ForeignKey("Graph", on_delete=models.CASCADE, related_name="storage_files")
-    storage_file = models.ForeignKey(
-        "StorageFile", on_delete=models.CASCADE, related_name="graph_storage_files"
-    )
-    added_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        default_manager_name = "objects"
-        base_manager_name = "all_objects"
-        constraints = [
-            soft_delete_consistency_constraint(),
-            models.UniqueConstraint(
-                fields=["graph", "storage_file"], name="unique_graph_storage_file"
             ),
         ]
 

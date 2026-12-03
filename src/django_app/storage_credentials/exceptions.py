@@ -61,10 +61,7 @@ class CredentialScopeValidationError(StorageCredentialError):
 class TemporaryPolicyTooLargeError(CredentialScopeValidationError):
     """The access rules for a run's files exceed what the storage backend accepts."""
 
-    default_detail = (
-        "Too many files are attached to this flow for one run to access. "
-        "Attach a folder instead of individual files."
-    )
+    default_detail = "Too many single files — grant their folder instead"
     default_code = "temporary_policy_too_large"
 
 

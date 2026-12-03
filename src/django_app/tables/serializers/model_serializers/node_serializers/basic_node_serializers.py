@@ -145,9 +145,6 @@ class PythonNodeSerializer(
     class Meta:
         model = PythonNode
         fields = "__all__"
-        # The code reaches files through `storage_access_list` alone; the old flags are
-        # shown until their columns go.
-        read_only_fields = ["storage_grant_read", "storage_grant_write", "storage_grant_delete"]
 
 
 class FileExtractorNodeSerializer(

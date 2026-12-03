@@ -47,20 +47,9 @@ ALLOWED = {
         "no per-item rules and holds Use by default",
 }  # fmt: skip
 
-# Type-level checks that decide about one item, on endpoints Part 3 removes. Listed so
-# that the test still fails on any new one and on one that is gone but not removed here.
-_REMOVED_IN_PART_3 = "removed in Part 3: {}"
-OPEN_FINDINGS = {
-    ("tables/views/storage_views.py", "StorageAPIView.add_to_graph",
-     "assert_org_permission", "FLOWS", "UPDATE"): _REMOVED_IN_PART_3.format(
-        "attaches files to any flow of the organization, hidden or view-only"),
-    ("tables/views/storage_views.py", "StorageAPIView.remove_from_graph",
-     "assert_org_permission", "FLOWS", "UPDATE"): _REMOVED_IN_PART_3.format(
-        "detaches files from any flow of the organization, hidden or view-only"),
-    ("tables/views/storage_views.py", "StorageAPIView.graph_files",
-     "assert_org_permission", "FLOWS", "READ"): _REMOVED_IN_PART_3.format(
-        "lists the files of a hidden flow; answers it unlike a missing one"),
-}  # fmt: skip
+# Type-level checks that decide about one item, left open by decision. Listed so that the
+# test still fails on any new one and on one that is gone but not removed here.
+OPEN_FINDINGS: dict[tuple[str, str, str, str, str], str] = {}
 
 
 def _member(node: ast.expr, enum: str) -> str | None:

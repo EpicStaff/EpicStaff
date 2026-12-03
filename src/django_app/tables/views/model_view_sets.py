@@ -312,6 +312,7 @@ from tables.services.secrets.secret_use_checks import (
     check_webhook_trigger_node_write,
     check_webhook_trigger_write,
 )
+from tables.services.storage_service.usage import _flow_storage_access_summary
 from tables.services.telegram_trigger_service import TelegramTriggerService
 from tables.services.tools_usage_service import (
     get_mcp_tool_usage_detail,
@@ -733,6 +734,7 @@ class GraphViewSet(
         "bulk_delete": Permission.DELETE,
         "subflow_usage": Permission.READ,
         "role_access": Permission.READ,
+        "storage_access_summary": Permission.READ,
     }
     recycle_bin_resource_key = RecycleBinSource.FLOW
     copy_service_class = GraphCopyService
@@ -751,6 +753,9 @@ class GraphViewSet(
         self.import_export_service = ViewSetImportExportService(EntityType.GRAPH)
 
     def get_queryset(self):
+        if self.action == "storage_access_summary":
+            # The summary reads the nodes itself; the detail prefetches would go unused.
+            return super().get_queryset()
         return (
             super()
             .get_queryset()
@@ -1040,6 +1045,29 @@ class GraphViewSet(
                 "parent_flows": shown,
             }
         )
+
+    @extend_schema(
+        summary="Files the flow's nodes may act on",
+        description=(
+            "Every file and folder a live node of the flow may act on, by path, with each "
+            "node and its actions: `[{storage_file, path, item_type, nodes: [{node_type, "
+            "node_id, node_name, actions}]}]`. `actions` are the flags a node's file access "
+            "list or surfaces allow (`list`, `view`, `edit`, `delete`), denies applied. "
+            "Paths are always shown; `storage_file` is null for one the caller cannot view. "
+            "Needs View on the flow."
+        ),
+        responses={200: OpenApiResponse(description="The flow's files, ordered by path.")},
+    )
+    @action(detail=True, methods=["get"], url_path="storage-access-summary")
+    def storage_access_summary(self, request, pk=None):
+        summary = _flow_storage_access_summary(self.get_object())
+        viewable_file_ids = self.get_entity_permission_resolver()._viewable_ids(
+            kind_for("file"), [entry["storage_file"] for entry in summary]
+        )
+        for entry in summary:
+            if entry["storage_file"] not in viewable_file_ids:
+                entry["storage_file"] = None
+        return Response(summary)
 
     @extend_schema(**GRAPH_DELETE_BY_UUID_DELETE)
     @action(

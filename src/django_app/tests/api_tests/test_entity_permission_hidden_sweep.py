@@ -31,6 +31,7 @@ from urllib.parse import urlencode
 
 import pytest
 from agents.models import Surface
+from agents.models.surface_models import StorageAccess
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import transaction
@@ -50,12 +51,18 @@ from tables.import_export.services.partial_export_service import (
     GraphPartialExportService,
     NodeRef,
 )
-from tables.models import PythonCode, RealtimeAgentDefinition, StorageFile
+from tables.models import (
+    NodeStorageAccessItem,
+    NodeStorageAccessList,
+    PythonCode,
+    PythonNode,
+    RealtimeAgentDefinition,
+    StorageFile,
+)
 from tables.models.flow_assistant_models import FlowAssistant, FlowAssistantConversation
 from tables.models.graph_models import (
     GraphOrganization,
     GraphOrganizationUser,
-    GraphStorageFile,
     GraphVersion,
 )
 from tables.models.knowledge_models import NaiveRagChunk
@@ -394,17 +401,6 @@ def _conversation(world, root):
     return {"graph_id": root.pk, "conversation_id": conversation.pk}
 
 
-def _flow_holding_a_report(world, root):
-    """The flow, with the visible report attached to it."""
-    report = StorageFile.objects.get(org=world.org, path="open/report.csv")
-    GraphStorageFile.objects.get_or_create(graph=root, storage_file=report)
-    return root.pk
-
-
-def _report_links_of(world, flow):
-    return sorted(GraphStorageFile.objects.filter(graph=flow).values_list("pk", flat=True))
-
-
 def _channel(world, root):
     part = RealtimeAgentDefinition.objects.create(agent_definition=root)
     return RealtimeChannel.objects.create(
@@ -508,6 +504,7 @@ SWEPT: dict[str, _Case | tuple[_Case, ...]] = {
     "graphs-role-access": _detail("flow"),
     "graphs-save-flow": _detail("flow", bodies={"post": {"save_version": 0}}),
     "graphs-subflow-usage": _detail("flow"),
+    "graphs-storage-access-summary": _detail("flow"),
     "graphs-light-detail": _detail("flow"),
     **{
         f"{basename}-detail": _detail("flow", names=_child(route))
@@ -608,15 +605,6 @@ SWEPT: dict[str, _Case | tuple[_Case, ...]] = {
     ),
     "flow-assistant-cancel": _detail("flow", names=_conversation, bodies={"post": {}}),
     "flow-assistant-stream": _detail("flow", names=_conversation, stream=True),
-    "storage-graph-files": _body("flow", lambda flow: {"graph_id": flow}),
-    "storage-add-to-graph": _body(
-        "flow", lambda flow: {"paths": ["open/report.csv"], "graph_ids": [flow]}
-    ),
-    "storage-remove-from-graph": _body(
-        "flow", lambda flow: {"paths": ["open/report.csv"], "graph_ids": [flow]},
-        names=_flow_holding_a_report, state=_report_links_of,
-        no_control="a removal answers 204 whether or not there was a link",
-    ),  # fmt: skip
     # ---- agents ----
     "agentdefinition-detail": _detail(
         "agent", bodies={"put": {"name": "x"}, "patch": {"name": "x"}}
@@ -879,22 +867,9 @@ _ARCHIVE = (
 _LABELS = "labels: type-level by decision"
 _FILTER_PRESETS = "filter presets: type-level by decision"
 
-# Swept cases that answer a hidden item unlike a missing one, left until Part 3 removes
-# their endpoints. Strict: a case that starts to pass fails until it leaves here.
-_REMOVED_IN_PART_3 = (
-    "removed in Part 3: storage flow links are checked on the flow type only; {}"
-)
-OPEN_FINDINGS: dict[str, str] = {
-    "storage-graph-files[flow]": _REMOVED_IN_PART_3.format(
-        "a hidden flow lists its files (200 []), a missing one is 404"
-    ),
-    "storage-add-to-graph[flow]": _REMOVED_IN_PART_3.format(
-        "a file is attached to a hidden flow (201), a missing flow is 400"
-    ),
-    "storage-remove-from-graph[flow]": _REMOVED_IN_PART_3.format(
-        "the links of a hidden flow are removed (204, like a missing flow)"
-    ),
-}
+# Swept cases that answer a hidden item unlike a missing one, left open by decision.
+# Strict: a case that starts to pass fails until it leaves here.
+OPEN_FINDINGS: dict[str, str] = {}
 
 # In scope, and deliberately not swept.
 ALLOW_LISTED: dict[str, str] = {
@@ -1108,11 +1083,19 @@ def world(django_db_setup, django_db_blocker):
             binned[kind] = SimpleNamespace(
                 visible=_bin(kind, pair["visible"][1]), hidden=_bin(kind, pair["hidden"][1])
             )
-        # Both reports are attached to a flow: the usage of a file says something.
+        # A node of a flow may view both reports: the usage of a file says something.
+        access_list = NodeStorageAccessList.objects.create()
         for path in ("open/report.csv", "payroll/report.csv"):
-            GraphStorageFile.objects.create(
-                graph=roots["flow"].visible, storage_file=StorageFile.objects.get(org=org, path=path)
+            NodeStorageAccessItem.objects.create(
+                access_list=access_list,
+                storage_file=StorageFile.objects.get(org=org, path=path),
+                can_view=StorageAccess.ALLOW,
             )
+        PythonNode.objects.create(
+            graph=roots["flow"].visible,
+            python_code=PythonCode.objects.create(code="def main(): pass"),
+            storage_access_list=access_list,
+        )
         client = client_of(user, org)
         # A view that fails answers 500 here instead of raising: a control may fail on
         # what this host lacks, and a 500 of the hidden or missing item fails the assertion.

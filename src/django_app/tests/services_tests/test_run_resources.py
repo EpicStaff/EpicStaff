@@ -119,6 +119,17 @@ class World:
             item_type="folder" if folder else "file",
         )
 
+    def access_list(self):
+        """A file access list with one row, on a file of its own."""
+        access_list = self.make("tables.NodeStorageAccessList")
+        self.make(
+            "tables.NodeStorageAccessItem",
+            access_list=access_list,
+            storage_file=self.storage_file(),
+            can_view="allow",
+        )
+        return access_list
+
     def collection(self):
         collection = self.make(
             "tables.SourceCollection", collection_name=self.name("collection"), org=self.org
@@ -242,7 +253,12 @@ class World:
         return graph
 
     def _nodes(self, graph, subflow) -> None:
-        self.make("tables.PythonNode", graph=graph, python_code=self.python_code())
+        self.make(
+            "tables.PythonNode",
+            graph=graph,
+            python_code=self.python_code(),
+            storage_access_list=self.access_list(),
+        )
         knowledge_node = self.make(
             "tables.KnowledgeNode", graph=graph, source_collection=self.collection()
         )
@@ -263,6 +279,7 @@ class World:
             node_name=self.name("hook"),
             python_code=self.python_code(),
             webhook_trigger=self.webhook_trigger(tunnel="ngrok", auth_kind="webhook"),
+            storage_access_list=self.access_list(),
         )
         telegram_node = self.make(
             "tables.TelegramTriggerNode",
@@ -286,6 +303,8 @@ class World:
             fallback_llm_config=self.llm_config(),
             pre_python_code=self.python_code(),
             post_python_code=self.python_code(),
+            pre_storage_access_list=self.access_list(),
+            post_storage_access_list=self.access_list(),
         )
         prompt = self.make(
             "tables.ClassificationDecisionTablePrompt",
@@ -326,9 +345,10 @@ class World:
         agent_inline = self.make("agents.AgentInlineSurface", agent_node=agent_node)
         self.surface_items("AgentInlineSurface", "agent_inline_surface", agent_inline)
         self.make("tables.AgentNodeTask", agent_node=agent_node, name=self.name("task"), order=0)
-        self.make("tables.GraphStorageFile", graph=graph, storage_file=self.storage_file())
-        self.make("tables.FileExtractorNode", graph=graph)
-        self.make("tables.AudioTranscriptionNode", graph=graph)
+        self.make("tables.FileExtractorNode", graph=graph, storage_access_list=self.access_list())
+        self.make(
+            "tables.AudioTranscriptionNode", graph=graph, storage_access_list=self.access_list()
+        )
         self.make("tables.Edge", graph=graph, start_node_id=next(self._numbers), end_node_id=0)
         decision = self.make("tables.DecisionTableNode", graph=graph)
         group = self.make(
@@ -447,12 +467,16 @@ def test_a_subflow_cycle_terminates_with_both_flows(world):
 
 
 @pytest.mark.django_db
-def test_an_attached_folder_gives_its_path_and_a_file_gives_its_row(world):
+def test_a_listed_folder_gives_its_path_and_a_file_gives_its_row(world):
     flow = world.make("tables.Graph", name="files", org=world.org)
     folder = world.storage_file(folder=True)
     file = world.storage_file()
-    world.make("tables.GraphStorageFile", graph=flow, storage_file=folder)
-    world.make("tables.GraphStorageFile", graph=flow, storage_file=file)
+    world.make(
+        "tables.PythonNode",
+        graph=flow,
+        python_code=world.python_code(),
+        storage_access_list=_access_list_of(world, folder, file),
+    )
 
     resources = _collect(RunKind.FLOW, flow)
 
@@ -665,55 +689,68 @@ def test_a_code_start_is_held_by_the_flow_of_every_node_kind_with_code(
         assert ref(flow) in resources.refs
 
 
-@pytest.fixture
-def flow_with_attached_storage(world):
-    flow = world.make("tables.Graph", name="attached-storage", org=world.org)
-    attached_file = world.storage_file()
-    attached_folder = world.storage_file(folder=True)
-    for storage_file in (attached_file, attached_folder):
-        world.make("tables.GraphStorageFile", graph=flow, storage_file=storage_file)
-    return flow, attached_file, attached_folder
-
-
 FLOW_NODE_CODE_SLOTS = [
-    ("tables.PythonNode", "python_code"),
-    ("tables.WebhookTriggerNode", "python_code"),
-    ("tables.ClassificationDecisionTableNode", "pre_python_code"),
-    ("tables.ClassificationDecisionTableNode", "post_python_code"),
+    ("tables.PythonNode", "python_code", "storage_access_list"),
+    ("tables.WebhookTriggerNode", "python_code", "storage_access_list"),
+    ("tables.ClassificationDecisionTableNode", "pre_python_code", "pre_storage_access_list"),
+    ("tables.ClassificationDecisionTableNode", "post_python_code", "post_storage_access_list"),
 ]
 
 
+def _access_list_of(world, *storage_files):
+    access_list = world.make("tables.NodeStorageAccessList")
+    for storage_file in storage_files:
+        world.make(
+            "tables.NodeStorageAccessItem",
+            access_list=access_list,
+            storage_file=storage_file,
+            can_view="allow",
+        )
+    return access_list
+
+
 @pytest.mark.django_db
-@pytest.mark.parametrize("model_label, code_field", FLOW_NODE_CODE_SLOTS)
-def test_a_code_run_counts_the_flow_s_attached_storage(
-    world, flow_with_attached_storage, model_label, code_field
+@pytest.mark.parametrize("model_label, code_field, list_field", FLOW_NODE_CODE_SLOTS)
+def test_a_code_run_counts_the_storage_of_its_node_s_file_access_list(
+    world, model_label, code_field, list_field
 ):
-    flow, attached_file, attached_folder = flow_with_attached_storage
+    flow = world.make("tables.Graph", name="listed-storage", org=world.org)
+    listed_file = world.storage_file()
+    listed_folder = world.storage_file(folder=True)
     code = world.python_code()
-    world.make(model_label, graph=flow, node_name="holder", **{code_field: code})
+    world.make(
+        model_label,
+        graph=flow,
+        node_name="holder",
+        **{code_field: code, list_field: _access_list_of(world, listed_file, listed_folder)},
+    )
 
     resources = RunResourceCollector().collect(RunSubject(RunKind.CODE, code.pk, world.org.pk))
 
     assert ref(flow) in resources.refs
-    assert {ref(attached_file), ref(attached_folder)} <= resources.refs
-    assert resources.storage_prefixes == {attached_folder.path}
+    assert {ref(listed_file), ref(listed_folder)} <= resources.refs
+    assert resources.storage_prefixes == {listed_folder.path}
 
 
 @pytest.mark.django_db
-def test_a_code_run_counts_only_the_storage_of_the_flows_holding_its_code(
-    world, flow_with_attached_storage
-):
-    flow, attached_file, _ = flow_with_attached_storage
-    other_flow = world.make("tables.Graph", name="other-storage", org=world.org)
-    code = world.python_code()
-    world.make("tables.PythonNode", graph=other_flow, python_code=code)
-    unrelated = world.python_code()
-    world.make("tables.PythonNode", graph=flow, python_code=unrelated)
+def test_a_code_run_does_not_count_the_storage_of_another_node_of_its_flow(world):
+    flow = world.make("tables.Graph", name="listed-storage", org=world.org)
+    listed_file = world.storage_file()
+    listing_code = world.python_code()
+    world.make(
+        "tables.PythonNode",
+        graph=flow,
+        python_code=listing_code,
+        storage_access_list=_access_list_of(world, listed_file),
+    )
+    other_code = world.python_code()
+    world.make("tables.PythonNode", graph=flow, python_code=other_code)
 
-    resources = RunResourceCollector().collect_many(RunKind.CODE, [code.pk, unrelated.pk])
+    resources = RunResourceCollector().collect_many(RunKind.CODE, [listing_code.pk, other_code.pk])
 
-    assert ref(attached_file) not in resources[code.pk].refs
-    assert ref(attached_file) in resources[unrelated.pk].refs
+    assert ref(listed_file) in resources[listing_code.pk].refs
+    assert ref(listed_file) not in resources[other_code.pk].refs
+    assert ref(flow) in resources[other_code.pk].refs
 
 
 @pytest.mark.django_db

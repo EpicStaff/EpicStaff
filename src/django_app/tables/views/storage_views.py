@@ -5,15 +5,12 @@ from functools import cached_property
 from django.db.models import Exists, OuterRef
 from django.http import HttpResponse
 from drf_spectacular.utils import OpenApiParameter, extend_schema
-from rbac.access.asserts import assert_org_permission
 from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver, _shown_reference
 from rbac.access.gates import HasOrgPermission
 from rbac.access.resolver import PermissionResolver
 from rbac.authorship import (
     authorship_prefetches,
-    record_last_edit,
-    resolve_author,
     user_summaries_by_id,
 )
 from rbac.models import ApiKey
@@ -25,10 +22,8 @@ from rest_framework.exceptions import NotFound, PermissionDenied, ValidationErro
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ViewSet
-from src.shared.models import UserAction
 from tables.exceptions import NotInRecycleBinError
-from tables.models import GraphStorageFile, StorageFile
-from tables.models.graph_models import Graph
+from tables.models import StorageFile
 from tables.serializers.recycle_bin_serializers import (
     RecycleBinBulkPurgeResponseSerializer,
     RecycleBinBulkRequestSerializer,
@@ -36,20 +31,16 @@ from tables.serializers.recycle_bin_serializers import (
     RecycleBinContentsSerializer,
 )
 from tables.serializers.storage_serializers import (
-    GraphStorageFileSerializer,
-    StorageAddToGraphSerializer,
     StorageBulkDeleteSerializer,
     StorageCopySerializer,
     StorageDownloadZipSerializer,
     StorageFilesByIdsQuerySerializer,
     StorageFileSerializer,
-    StorageGraphFilesQuerySerializer,
     StorageMkdirSerializer,
     StorageMoveSerializer,
     StoragePathQuerySerializer,
     StorageRecycleBinEntrySerializer,
     StorageRecycleBinPageSerializer,
-    StorageRemoveFromGraphSerializer,
     StorageRenameSerializer,
     StorageSearchQuerySerializer,
     StorageTreeQuerySerializer,
@@ -61,22 +52,19 @@ from tables.services.storage_service import upload as upload_service
 from tables.services.storage_service.access import StorageAccess
 from tables.services.storage_service.dataclasses import FolderInfo
 from tables.services.storage_service.recycle_bin import ENTRY_ORDERINGS, StorageRecycleBinService
-from tables.services.storage_service.usage import find_storage_usage
+from tables.services.storage_service.usage import _flows_using, find_storage_usage
 from tables.swagger_schemas.storage_schema import (
-    STORAGE_ADD_TO_GRAPH_SWAGGER,
     STORAGE_COPY_SWAGGER,
     STORAGE_DELETE_SWAGGER,
     STORAGE_DOWNLOAD_SWAGGER,
     STORAGE_DOWNLOAD_ZIP_SWAGGER,
     STORAGE_FILES_BY_IDS_SWAGGER,
-    STORAGE_GRAPH_FILES_SWAGGER,
     STORAGE_INFO_SWAGGER,
     STORAGE_LIST_SWAGGER,
     STORAGE_MKDIR_SWAGGER,
     STORAGE_MOVE_SWAGGER,
     STORAGE_PREVIEW_SWAGGER,
     STORAGE_RECYCLE_BIN_CONTENTS_SWAGGER,
-    STORAGE_REMOVE_FROM_GRAPH_SWAGGER,
     STORAGE_RENAME_SWAGGER,
     STORAGE_SEARCH_SWAGGER,
     STORAGE_TREE_SWAGGER,
@@ -94,7 +82,6 @@ from tables.views.role_access_mixin import _STORAGE_ROLE_ACCESS_SCHEMA, RoleAcce
 from tables.views.storage_bin_purge_access import StorageBinPurgeAccess
 from user_audit.context import mark_request_handled
 from user_audit.read_only import reads_only
-from user_audit.recorder import record_user_action
 
 _USER_ID_KEYS = ("created_by", "last_edited_by")
 
@@ -148,19 +135,6 @@ def _transfer_response(from_path: str, to_path: str, recycle_bin_purged: list[di
     }
 
 
-def _record_flows_updated(graphs: list[Graph]) -> None:
-    """Record each flow whose attached files changed as updated, or mark a request that
-    changed none handled.
-
-    A link has no name a reader would know it by, so its change is recorded on the flow
-    it belongs to, as `LastEditTracker` records an unnamed row's change on its owner.
-    """
-    for graph in graphs:
-        record_user_action(action=UserAction.UPDATED, org_id=graph.org_id, target=graph)
-    if not graphs:
-        mark_request_handled()
-
-
 class StorageAPIView(OrgScopedResolverMixin, RoleAccessActionMixin, ViewSet):
     # Authenticates with the project defaults, so every credential the API accepts
     # (plugin service accounts included) reaches storage under its own permissions.
@@ -173,7 +147,6 @@ class StorageAPIView(OrgScopedResolverMixin, RoleAccessActionMixin, ViewSet):
         "download": Permission.EXPORT,
         "preview": Permission.READ,
         "tree": Permission.READ,
-        "graph_files": Permission.READ,
         "files_by_ids": Permission.READ,
         "search": Permission.READ,
         "upload_limits": Permission.READ,
@@ -181,14 +154,12 @@ class StorageAPIView(OrgScopedResolverMixin, RoleAccessActionMixin, ViewSet):
         # Served by storage_upload_stream_view (raw ASGI); overwrites also need UPDATE there.
         "upload_stream": Permission.CREATE,
         "mkdir": Permission.CREATE,
-        "add_to_graph": Permission.READ,
         "rename": Permission.UPDATE,
         "move": Permission.UPDATE,
         # View on what is copied; the destination folder is asked for Create on its own.
         "copy": Permission.READ,
         "delete_file": Permission.DELETE,
         "usage": Permission.READ,
-        "remove_from_graph": Permission.READ,
         "role_access": Permission.READ,
         **RECYCLE_BIN_ACTION_MAP,
     }
@@ -280,15 +251,12 @@ class StorageAPIView(OrgScopedResolverMixin, RoleAccessActionMixin, ViewSet):
         response = data.to_dict()
         _replace_user_ids_with_summaries([response], request)
 
-        graph_path = item.path
-
-        # Names of related flows are always shown; the id only of a flow the caller may view.
-        attached_flows = Graph.objects.filter(
-            storage_files__storage_file__path=graph_path,
-            storage_files__storage_file__org_id=org_id,
+        # Names of the flows using it are always shown; the id only of a flow the caller may view.
+        using_flows = _flows_using(
+            org_id, StorageFile.objects.filter(org_id=org_id, path=item.path)
         )
         viewable = EntityPermissionResolver.for_request(request).accessible(kind_for("flow"))
-        rows = attached_flows.annotate(
+        rows = using_flows.annotate(
             viewable=Exists(viewable.filter(pk=OuterRef("pk")))
         ).values_list("id", "name", "viewable")
         response["graphs"] = [
@@ -586,79 +554,6 @@ class StorageAPIView(OrgScopedResolverMixin, RoleAccessActionMixin, ViewSet):
 
         return Response(_transfer_response(from_path, to_path, bin_access.render(purged)))
 
-    @extend_schema(**STORAGE_ADD_TO_GRAPH_SWAGGER)
-    @action(detail=False, methods=["post"], url_path="add-to-graph")
-    def add_to_graph(self, request):
-        org_id = self.get_active_org_id()
-        assert_org_permission(request.user, org_id, ResourceType.FLOWS, Permission.UPDATE)
-        serializer = StorageAddToGraphSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        paths = serializer.validated_data["paths"]
-        requested_graph_ids = serializer.validated_data["graph_ids"]
-        # Graphs must live in the active org. A cross-org or non-existent id is
-        # rejected identically (no existence leak)
-        graphs = list(Graph.objects.filter(id__in=requested_graph_ids, org_id=org_id))
-        graph_ids = [graph.id for graph in graphs]
-        missing = set(requested_graph_ids) - set(graph_ids)
-        if missing:
-            raise ValidationError({"graph_ids": f"Graphs not found: {sorted(missing)}"})
-
-        results = []
-        attached_graph_ids = set()
-
-        for path in paths:
-            try:
-                path_info = self.manager.info(org_id, path)
-            except FileNotFoundError as e:
-                raise ValidationError({"paths": f"Path does not exist: {path}"}) from e
-
-            if isinstance(path_info, FolderInfo) and not path.endswith("/"):
-                path = path + "/"
-
-            sf, created = StorageFile.objects.get_or_create(
-                org_id=org_id,
-                path=path,
-                defaults={"created_by": resolve_author(request.user)},
-            )
-            if created:
-                record_last_edit(sf, request.user)
-
-            for graph_id in graph_ids:
-                obj, attached = GraphStorageFile.objects.get_or_create(
-                    graph_id=graph_id, storage_file=sf
-                )
-                results.append(obj)
-                if attached:
-                    attached_graph_ids.add(graph_id)
-
-        _record_flows_updated([graph for graph in graphs if graph.id in attached_graph_ids])
-        return Response(
-            GraphStorageFileSerializer(results, many=True).data,
-            status=status.HTTP_201_CREATED,
-        )
-
-    @extend_schema(**STORAGE_REMOVE_FROM_GRAPH_SWAGGER)
-    @action(detail=False, methods=["delete"], url_path="remove-from-graph")
-    def remove_from_graph(self, request):
-        org_id = self.get_active_org_id()
-        assert_org_permission(request.user, org_id, ResourceType.FLOWS, Permission.UPDATE)
-        serializer = StorageRemoveFromGraphSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        paths = serializer.validated_data["paths"]
-        graph_ids = serializer.validated_data["graph_ids"]
-
-        normalized_paths = {path for p in paths for path in (p, p.rstrip("/"), p.rstrip("/") + "/")}
-
-        links = GraphStorageFile.objects.filter(
-            graph_id__in=graph_ids,
-            storage_file__path__in=normalized_paths,
-            storage_file__org_id=org_id,
-        )
-        detached_graphs = list(Graph.objects.filter(pk__in=links.values("graph_id")))
-        links.delete()
-        _record_flows_updated(detached_graphs)
-        return Response(status=status.HTTP_204_NO_CONTENT)
-
     @extend_schema(**STORAGE_TREE_SWAGGER)
     @action(detail=False, methods=["get"], url_path="tree")
     def tree(self, request):
@@ -681,28 +576,6 @@ class StorageAPIView(OrgScopedResolverMixin, RoleAccessActionMixin, ViewSet):
         tree = root.to_dict()
         _replace_user_ids_with_summaries([tree], request)
         return Response({"path": prefix, "truncated": truncated, "tree": tree})
-
-    @extend_schema(**STORAGE_GRAPH_FILES_SWAGGER)
-    @action(detail=False, methods=["get"], url_path="graph-files")
-    def graph_files(self, request):
-        org_id = self.get_active_org_id()
-        # Checked before the graph lookup: otherwise a caller who cannot read flows
-        # could tell existing graph ids (200) from missing ones (404).
-        assert_org_permission(request.user, org_id, ResourceType.FLOWS, Permission.READ)
-        params = StorageGraphFilesQuerySerializer(data=request.query_params)
-        params.is_valid(raise_exception=True)
-        graph_id = params.validated_data["graph_id"]
-
-        # Graph must live in the active org (404 otherwise — no existence leak).
-        if not Graph.objects.filter(id=graph_id, org_id=org_id).exists():
-            raise NotFound({"graph_id": f"Graph not found: {graph_id}"})
-
-        qs = (
-            GraphStorageFile.objects.filter(graph_id=graph_id, storage_file__org_id=org_id)
-            .select_related("storage_file")
-            .order_by("added_at")
-        )
-        return Response(GraphStorageFileSerializer(qs, many=True).data)
 
     @extend_schema(**STORAGE_FILES_BY_IDS_SWAGGER)
     @action(detail=False, methods=["get"], url_path="files")

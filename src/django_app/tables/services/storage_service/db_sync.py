@@ -285,8 +285,8 @@ class StorageFileSync:
         """Bin the live file at `path`, or the folder at `path` with everything under it, as one batch.
 
         Same lookup as on_delete: an exact live file path wins, otherwise `path`
-        is a folder. Every row pointing at a binned row (flow attachments,
-        session outputs, surface grants) is hard-deleted: a binned file is
+        is a folder. Every row pointing at a binned row (file access
+        list rows, session outputs, surface grants) is hard-deleted: a binned file is
         linked to nothing, and a restore brings it back without its links.
         `user` is recorded as who deleted each recycle-bin entry the batch makes,
         and each entry's move to the recycle bin as a user action (not the rows
@@ -485,8 +485,8 @@ def _bin_entries_of(batch_rows: QuerySet) -> list[StorageFile]:
 def _delete_links_to(rows: QuerySet) -> None:
     """Hard-delete every row that points at one of `rows`: a binned file is linked to nothing.
 
-    The base manager reaches binned link rows too, such as a binned flow's
-    attachment. Listed by hand rather than found by reflection, so a new link
+    The base manager reaches binned link rows too, such as a binned surface's
+    row. Listed by hand rather than found by reflection, so a new link
     model is a deliberate choice (see test_every_storage_file_link_is_listed).
     """
     for model in storage_file_link_models():
@@ -500,10 +500,9 @@ def storage_file_link_models() -> tuple[type, ...]:
         InlineSurfaceStorageItem,
         SurfaceStorageItem,
     )
-    from tables.models import GraphStorageFile, NodeStorageAccessItem, SessionStorageFile
+    from tables.models import NodeStorageAccessItem, SessionStorageFile
 
     return (
-        GraphStorageFile,
         SessionStorageFile,
         NodeStorageAccessItem,
         SurfaceStorageItem,

@@ -204,22 +204,6 @@ class StorageCopySerializer(_StorageTransferSerializer):
     pass
 
 
-class StorageAddToGraphSerializer(serializers.Serializer):
-    paths = serializers.ListField(
-        child=serializers.CharField(),
-        allow_empty=False,
-        help_text="Storage paths to link",
-    )
-    graph_ids = serializers.ListField(
-        child=serializers.IntegerField(),
-        allow_empty=False,
-        help_text="Target graph IDs",
-    )
-
-    def validate_paths(self, value: list[str]) -> list[str]:
-        return [_normalize_path(path) for path in value]
-
-
 class AuthorshipResponseFieldsSerializer(LastEditFieldsSerializerMixin, serializers.Serializer):
     """Documents the author and last-edit fields of a storage entry, as every API renders them.
 
@@ -345,13 +329,6 @@ class StorageUploadLimitsResponseSerializer(serializers.Serializer):
     )
 
 
-class GraphStorageFileSerializer(serializers.Serializer):
-    id = serializers.IntegerField(read_only=True)
-    graph_id = serializers.IntegerField(read_only=True)
-    path = serializers.CharField(source="storage_file.path", read_only=True)
-    added_at = serializers.DateTimeField(read_only=True)
-
-
 class SessionOutputFileSerializer(serializers.Serializer):
     """A file a run wrote. One the caller cannot view is shown by its name alone.
 
@@ -384,29 +361,6 @@ class SessionOutputFileSerializer(serializers.Serializer):
             **_shown_reference(data["id"], data["name"], viewable=viewable),
             "path": data["path"] if viewable else None,
         }
-
-
-class StorageRemoveFromGraphSerializer(serializers.Serializer):
-    paths = serializers.ListField(
-        child=serializers.CharField(),
-        allow_empty=False,
-        help_text="Storage paths to unlink",
-    )
-    graph_ids = serializers.ListField(
-        child=serializers.IntegerField(),
-        allow_empty=False,
-        help_text="Graph IDs to unlink from",
-    )
-
-    def validate_paths(self, value: list[str]) -> list[str]:
-        return [_normalize_path(path) for path in value]
-
-
-class StorageGraphFilesQuerySerializer(serializers.Serializer):
-    graph_id = serializers.IntegerField(
-        required=True,
-        help_text="Graph ID to list attached files for",
-    )
 
 
 class StorageTreeQuerySerializer(serializers.Serializer):

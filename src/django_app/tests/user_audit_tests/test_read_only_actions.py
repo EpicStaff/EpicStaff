@@ -163,13 +163,11 @@ HOOK_RECORDED_ROUTES = frozenset(
         "POST api/naive-rag/<naive_rag_id>/document-configs/initialize/",
         "POST api/process-rag-indexing/",
         "DELETE api/process-rag-indexing/<rag_type>/<rag_id>/cancel/",
-        # StorageFileSync and StorageAPIView record each storage entry and flow they change.
-        "POST api/storage/add-to-graph/",
+        # StorageFileSync and StorageAPIView record each storage entry they change.
         "POST api/storage/copy/",
         "DELETE api/storage/delete/",
         "POST api/storage/mkdir/",
         "POST api/storage/move/",
-        "DELETE api/storage/remove-from-graph/",
         "POST api/storage/rename/",
         # Record the flow, the default models and the voice channel they update.
         "PATCH api/flow-assistants/<graph_id>/",
