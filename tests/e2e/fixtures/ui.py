@@ -2,6 +2,7 @@
 
 superadmin_client + other_org + viewer_role_id -> ui_user
 superadmin_client -> ui_editor_role_id -> editor_account -> editor_page -> editor_client
+superadmin_client -> ui_no_use_role_id -> no_use_page (flows without the Use action)
   + viewer_role_id -> viewer_page
 superadmin_client + bootstrap -> superadmin_page
 user_client -> runnable_python_flow
@@ -66,6 +67,12 @@ UI_EDITOR_PERMISSIONS = [
         {"resource_type": resource_type, "actions": actions}
         for resource_type, actions in UI_EDITOR_WIDER_PERMISSIONS.items()
     ),
+]
+# The editor role's flows permissions without Use: such a user edits flows but may not add or change
+# the trigger nodes (webhook, schedule, Telegram) that start runs on their own.
+UI_NO_USE_PERMISSIONS = [
+    {"resource_type": "flows", "actions": FULL_CRUD} if permission["resource_type"] == "flows" else permission
+    for permission in UI_EDITOR_PERMISSIONS
 ]
 
 
@@ -157,6 +164,30 @@ def ui_editor_role_id(superadmin_client: ApiClient, org_id: int) -> int:
         json={"org_id": org_id, "name": f"E2E UI Editor {unique_suffix()}", "permissions": UI_EDITOR_PERMISSIONS},
         expect=201,
     ).json()["id"]
+
+
+@pytest.fixture(scope="session")
+def ui_no_use_role_id(superadmin_client: ApiClient, org_id: int) -> int:
+    """A custom role like the UI editor's, but with flows: create, read, update, delete (no use)."""
+    return superadmin_client.post(
+        "/api/admin/roles/",
+        json={"org_id": org_id, "name": f"E2E UI No Use {unique_suffix()}", "permissions": UI_NO_USE_PERMISSIONS},
+        expect=201,
+    ).json()["id"]
+
+
+@pytest.fixture
+def no_use_page(
+    page: Page,
+    superadmin_client: ApiClient,
+    anonymous_client: ApiClient,
+    org_id: int,
+    ui_no_use_role_id: int,
+) -> Page:
+    """The page, logged in as a fresh user who may edit flows but not use them."""
+    credentials, _ = create_ui_user(superadmin_client, anonymous_client, org_id, ui_no_use_role_id)
+    log_in(page, credentials.email, credentials.password)
+    return page
 
 
 @pytest.fixture

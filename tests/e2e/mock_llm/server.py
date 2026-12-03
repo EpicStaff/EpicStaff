@@ -8,6 +8,15 @@ Contract:
 
 POST /v1/chat/completions
     The reply is chosen from the request, in this order:
+    Checked before rule 0: a Flow Assistant request, recognised by a system message holding
+       `Your job is the '` (the first line of the assistant's instructions) -> always one structured JSON object
+       (the shape of the assistant's `flow_assistant_response` schema) as the message content:
+       `message` is `FLOW ASSISTANT: <content of the last user message>`, `ef_tables` holds one
+       table whose single row carries that user message, `action_message` one prompt chip. When
+       the last message is a tool result the `message` is `ANSWER: <that result>` instead; when
+       the last user message holds a `CALL_TOOL` marker (rule 2) and no tool result follows it,
+       the reply is that tool call. So the assistant's tool loop (`CALL_TOOL get_flow_overview`)
+       runs to a structured answer.
     0. A GraphRAG prompt, recognised by a fixed phrase of its template:
        - grounding check (EpicStaff's verifier) -> `GROUNDED`;
        - entity extraction -> two entities and one relationship in GraphRAG's record format
@@ -311,6 +320,11 @@ DESCRIPTION_SUMMARY_MARKER = "concatenate all of these into a single, comprehens
 SEARCH_ANSWER_MARKER = "responding to questions about data in the tables provided"
 KNOWLEDGE_TOKEN_PATTERN = re.compile(r"E2E-TOKEN-[0-9a-f-]{36}")
 GRAPH_ANSWER_PREFIX = "GRAPH ANSWER: "
+FLOW_ASSISTANT_PROMPT_MARKER = "Your job is the '"
+FLOW_ASSISTANT_REPLY_PREFIX = "FLOW ASSISTANT: "
+FLOW_ASSISTANT_TOOL_ANSWER_PREFIX = "ANSWER: "
+FLOW_ASSISTANT_TABLE_ID = "e2e_assistant_table"
+FLOW_ASSISTANT_ACTION_TEXT = "Tell me more"
 
 
 def knowledge_tokens(text: str) -> list[str]:
@@ -356,6 +370,49 @@ def plan_graphrag_reply(messages: list[dict]) -> str | None:
     return None
 
 
+def is_flow_assistant_request(messages: list[dict]) -> bool:
+    """True when a system message carries the Flow Assistant's instructions."""
+    return any(
+        message.get("role") == "system"
+        and FLOW_ASSISTANT_PROMPT_MARKER in content_as_text(message.get("content"))
+        for message in messages
+    )
+
+
+def flow_assistant_structured_reply(text: str, row_text: str) -> str:
+    """The JSON object the Flow Assistant's output schema asks for, with one table and one action."""
+    return json.dumps(
+        {
+            "message": text,
+            "ef_tables": [
+                {
+                    "id": FLOW_ASSISTANT_TABLE_ID,
+                    "columns": [{"key": "topic", "title": "Topic", "type": "text"}],
+                    "rows": [{"topic": row_text}],
+                }
+            ],
+            "action_message": [
+                {"type": "prompt", "action": "sendAction", "text": FLOW_ASSISTANT_ACTION_TEXT}
+            ],
+        }
+    )
+
+
+def plan_flow_assistant_reply(request: dict) -> dict:
+    """The reply to a Flow Assistant request: a structured answer, or the marked tool call."""
+    messages = request.get("messages") or []
+    last_user_text = last_message_text(messages, "user") or ""
+    if messages and messages[-1].get("role") == "tool":
+        tool_text = content_as_text(messages[-1].get("content"))
+        answer = f"{FLOW_ASSISTANT_TOOL_ANSWER_PREFIX}{tool_text}"
+        return {"content": flow_assistant_structured_reply(answer, last_user_text)}
+    marked_call = marked_tool_call(request.get("tools") or [], last_user_text)
+    if marked_call is not None:
+        return {"tool_call": marked_call}
+    answer = f"{FLOW_ASSISTANT_REPLY_PREFIX}{last_user_text}"
+    return {"content": flow_assistant_structured_reply(answer, last_user_text)}
+
+
 def plan_reply(request: dict) -> dict:
     """Decide the assistant reply.
 
@@ -365,6 +422,9 @@ def plan_reply(request: dict) -> dict:
     """
     messages = request.get("messages") or []
     last_user_text = last_message_text(messages, "user") or ""
+
+    if is_flow_assistant_request(messages):
+        return plan_flow_assistant_reply(request)
 
     graphrag_reply = plan_graphrag_reply(messages)
     if graphrag_reply is not None:

@@ -4,7 +4,7 @@ What the end-to-end suite in `tests/e2e/` covers, by behaviour.
 
 ✅ covered · ◐ partly covered (the cell says which part) · — not covered
 
-111 behaviours: ✅ 51 · ◐ 13 · — 47.
+111 behaviours: ✅ 60 · ◐ 12 · — 39.
 
 ## 1. Auth, organizations, RBAC
 
@@ -58,19 +58,19 @@ What the end-to-end suite in `tests/e2e/` covers, by behaviour.
 | # | Behaviour | Covered by |
 |---|---|---|
 | 4.1 | Create flow, bulk save nodes + edges | ✅ test_flow_python, test_flow_agent_rag |
-| 4.2 | `save_version` lock: concurrent save → conflict, reload | — |
-| 4.3 | Node numbers issued by server (`node_number_seq`) | ◐ (runtime names) |
-| 4.4 | Flow list: create, rename, delete; my / templates, labels, filter presets | ◐ test_ui_flows (create, rename, delete) |
+| 4.2 | `save_version` lock: concurrent save → conflict, reload | ✅ test_flow_save_conflict |
+| 4.3 | Node numbers issued by server (`node_number_seq`) | ✅ test_flow_node_numbers |
+| 4.4 | Flow list: create, rename, delete; my / templates, labels, filter presets | ✅ test_ui_flows, test_ui_flow_list (create, rename, delete; My flows and Templates tabs; labels; filter presets) |
 | 4.5 | Open flow in editor, add node from menu, connect ports, save, reload shows same graph | ✅ test_ui_flows, test_ui_flow_editor |
-| 4.6 | Port rules refuse invalid connections | — |
-| 4.7 | Undo / redo, keyboard shortcuts | — |
-| 4.8 | Extract to subgraph / unpack | — |
-| 4.9 | Notes / note zones, preview mode read-only | — |
-| 4.10 | Read-only editor without `flows:update`; trigger-node gate | ◐ test_ui_flows (Viewer: no Save, no Run) |
-| 4.11 | Flow versions | — |
-| 4.12 | Copy flow | — |
-| 4.13 | Flow assistant | — |
-| 4.14 | Canvas routing / auto-arrange / visuals | — |
+| 4.6 | Port rules refuse invalid connections | ✅ test_ui_flow_editor_actions (a node to itself, input to input, Start to End refused) |
+| 4.7 | Undo / redo, keyboard shortcuts | ◐ test_ui_flow_editor_actions (undo and redo by keyboard and toolbar; copy, paste and the Delete key not tested) |
+| 4.8 | Extract to subgraph / unpack | — (journey written in test_ui_flow_editor_actions but skipped: the Extract button does not appear in the test browser; the server has no endpoint for it) |
+| 4.9 | Notes / note zones, preview mode read-only | ✅ test_ui_flow_editor_actions (note saved and reloaded; a version's preview is read-only) |
+| 4.10 | Read-only editor without `flows:update`; trigger-node gate | ✅ test_ui_flows, test_ui_flow_editor_actions, test_rbac_matrix (Viewer adds, connects and saves nothing; trigger nodes need `flows:use`) |
+| 4.11 | Flow versions | ✅ test_flow_versions |
+| 4.12 | Copy flow | ✅ test_flow_copy |
+| 4.13 | Flow assistant | ✅ test_flow_assistant (against the mock LLM) |
+| 4.14 | Canvas routing / auto-arrange / visuals | ◐ test_ui_flow_editor_actions (auto-arrange separates nodes and saves positions; routing and visuals not tested) |
 
 ## 5. Flow execution — node types
 

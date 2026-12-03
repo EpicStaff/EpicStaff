@@ -33,7 +33,7 @@ host; nothing from the suite is shipped in a service image.
   and embeddings deterministically: an agent with a `search_*` tool calls it once, then answers
   `ANSWER: <tool result>`; a `CALL_TOOL <tool> <arguments>` marker in the message makes it call
   any offered tool (arguments as JSON or `b64:<base64 JSON>`); it also serves a stub MCP server
-  at `/mcp`; GraphRAG's prompts (entity extraction, community report, search
+  at `/mcp`; the Flow Assistant's prompt gets a canned structured reply; GraphRAG's prompts (entity extraction, community report, search
   answer, grounding check) get canned answers that carry the document's token; embeddings are a
   fixed unit vector (1536 long, or the requested `dimensions`). Its call log is readable at
   `http://localhost:18080/__calls`.
@@ -168,6 +168,13 @@ $DC down -v --remove-orphans           # fresh database for the next run
 | `test_import_export.py` | Export a flow (a job → zip with `export.json`), import it into another organization and run it; importing again creates "<name> #2". |
 | `test_ui_import_export.py` | Browser (marker `ui`): Export from the flow card downloads the zip; Import from the flow list (file picker, optional code review) adds "<name> #2". |
 | `test_ui_flow_editor.py` | Browser (marker `ui`): add a Python node from the canvas's right-click menu, drag Start → Python → End, save; the server and the reloaded canvas have both connections. Ports are found by the canvas library's `data-f-output-id` / `data-f-input-id`. |
+| `test_ui_flow_list.py` | Browser (marker `ui`): the My flows and Templates tabs; a flow label created in the sidebar, attached in the flow's Edit dialog, filtering the list; a filter preset saved, applied and deleted. |
+| `test_ui_flow_editor_actions.py` | Browser (marker `ui`): forbidden connections (a node to itself, input to input, Start straight to End) draw nothing and are not saved; undo and redo by keyboard and toolbar; a note saved, reloaded, and read-only in a version's preview (versions saved from the UI); auto-arrange separates stacked nodes and saves their positions; a Viewer can drag a node on the canvas but adds, connects and saves nothing; trigger nodes are offered only with `flows:use`. Extract to subflow and unpack is written but skipped: in the test browser the selected nodes never bring up the Extract button. |
+| `test_flow_save_conflict.py` | A save from an outdated `save_version` is refused (409 `graph_version_conflict`) and stores nothing; reloading and saving again works; of two simultaneous saves from one version exactly one wins; `PATCH` uses the same lock. |
+| `test_flow_node_numbers.py` | The server numbers nodes per flow in save order; a sent number is ignored; deleted numbers are not reused; another flow starts at 1. |
+| `test_flow_versions.py` | Flow versions: a save makes none; create, list, read, rename, delete; preview returns the snapshot and writes nothing; restore (needs the current `save_version`) brings content, name and wiring back and the flow runs; optional backup before restore; a version becomes a new flow; cross-org 404, read-only members refused. |
+| `test_flow_copy.py` | Copying a flow: names `#2`, `#3`; nodes and edges cloned with new ids and the same content; labels re-linked; the copy saves on its own and runs to the same result; read-only members refused; cross-org 404. |
+| `test_flow_assistant.py` | The Flow Assistant against the mock LLM (which answers its prompt with its structured reply, and follows its tool call): reply streamed and stored, history sent with the next message, the organization's default LLM used and overridden by the assistant's own; no LLM gives an error frame; conversations private to their author; cross-org 404. |
 | `test_schedule_trigger.py` | A schedule node fires at its start time and starts a run on its own, then switches itself off after its one run. |
 | `test_audit_trail.py` | Marker `audit`, opt-in (`--with-audit`): a run's events are searchable through `/auditor/` with a Django-minted token, and export as JSON; search without a token is refused. Skipped when the stack has no audit trail. |
 | `test_telegram_trigger.py` | A Telegram update sent as a test run (`/api/run-session/test/`) reaches the flow: the node copies its selected fields into variables, a field the update lacks is empty, a field not selected is refused. Telegram itself cannot reach the stack (Telegram needs a public https address, and the bot is registered at the fixed api.telegram.org), so a real incoming update is not tested. |
