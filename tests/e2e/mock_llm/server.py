@@ -22,10 +22,19 @@ POST /v1/chat/completions
        - entity extraction -> two entities and one relationship in GraphRAG's record format
          (`("entity"<|>NAME<|>TYPE<|>DESCRIPTION)##...<|COMPLETE|>`); the first entity's
          description carries every `E2E-TOKEN-...` found in the prompt;
-       - community report -> the JSON object GraphRAG's report schema asks for;
-       - description summary -> a fixed summary;
-       - search answer (basic and local search) -> `GRAPH ANSWER: <tokens found in the
-         context>`, so a test sees that the indexed text reached the answer.
+       - community report -> the JSON object GraphRAG's report schema asks for; its summary
+         carries every `E2E-TOKEN-...` found in the prompt (the entity descriptions), so the
+         token reaches the reports global search reads;
+       - description summary -> a fixed summary followed by every `E2E-TOKEN-...` found in the
+         prompt;
+       - global search map step (`Generate a response consisting of a list of key points`; checked
+         before the search answer, whose phrase the map prompt also holds) -> the JSON object
+         `{"points": [{"description": "GRAPH MAP: <tokens found in the context> [Data: Reports (0)]",
+         "score": 90}]}`, score 0 when the context holds no token;
+       - search answer (basic and local search) and global search reduce step (`synthesizing
+         perspectives from multiple analysts`) -> `GRAPH ANSWER: <tokens found in the
+         context>`, so a test sees that the indexed text reached the answer. The reduce prompt
+         holds the map step's points, so a global answer carries the token only through them.
     0b. A classification prompt, recognised by the marker `E2E-CLASSIFY` in the last user message,
        when the request offers no `tools` and holds no tool result (a classification decision
        table's prompt is one plain user message): the reply is the JSON object
@@ -325,6 +334,9 @@ ENTITY_EXTRACTION_MARKER = "identify all entities of those types from the text"
 COMMUNITY_REPORT_MARKER = "Write a comprehensive report of a community"
 DESCRIPTION_SUMMARY_MARKER = "concatenate all of these into a single, comprehensive description"
 SEARCH_ANSWER_MARKER = "responding to questions about data in the tables provided"
+GLOBAL_MAP_MARKER = "Generate a response consisting of a list of key points"
+GLOBAL_REDUCE_MARKER = "synthesizing perspectives from multiple analysts"
+GRAPH_MAP_PREFIX = "GRAPH MAP: "
 KNOWLEDGE_TOKEN_PATTERN = re.compile(r"E2E-TOKEN-[0-9a-f-]{36}")
 GRAPH_ANSWER_PREFIX = "GRAPH ANSWER: "
 CLASSIFY_MARKER = "E2E-CLASSIFY"
@@ -356,16 +368,23 @@ def entity_extraction_reply(prompt: str) -> str:
     return "\n##\n".join(records) + "\n<|COMPLETE|>"
 
 
-def community_report_reply() -> str:
+def community_report_reply(prompt: str) -> str:
+    tokens = " ".join(knowledge_tokens(prompt))
     return json.dumps(
         {
             "title": "E2E vault community",
-            "summary": "The keeper guards the vault that keeps the secret token.",
+            "summary": f"The keeper guards the vault that keeps the secret token. {tokens}".strip(),
             "findings": [{"summary": "The keeper guards the vault", "explanation": "Stated in the text."}],
             "rating": 1.0,
             "rating_explanation": "A test community.",
         }
     )
+
+
+def global_map_reply(prompt: str) -> str:
+    tokens = knowledge_tokens(prompt)
+    description = GRAPH_MAP_PREFIX + (" ".join(tokens) or "no token in the context")
+    return json.dumps({"points": [{"description": f"{description} [Data: Reports (0)]", "score": 90 if tokens else 0}]})
 
 
 def plan_graphrag_reply(messages: list[dict]) -> str | None:
@@ -376,10 +395,12 @@ def plan_graphrag_reply(messages: list[dict]) -> str | None:
     if ENTITY_EXTRACTION_MARKER in prompt:
         return entity_extraction_reply(prompt)
     if COMMUNITY_REPORT_MARKER in prompt:
-        return community_report_reply()
+        return community_report_reply(prompt)
     if DESCRIPTION_SUMMARY_MARKER in prompt:
-        return "The vault keeps the secret token; the keeper guards it."
-    if SEARCH_ANSWER_MARKER in prompt:
+        return " ".join(["The vault keeps the secret token; the keeper guards it.", *knowledge_tokens(prompt)])
+    if GLOBAL_MAP_MARKER in prompt:
+        return global_map_reply(prompt)
+    if SEARCH_ANSWER_MARKER in prompt or GLOBAL_REDUCE_MARKER in prompt:
         return GRAPH_ANSWER_PREFIX + (" ".join(knowledge_tokens(prompt)) or "no token in the context")
     return None
 

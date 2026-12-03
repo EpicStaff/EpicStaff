@@ -4,7 +4,7 @@ What the end-to-end suite in `tests/e2e/` covers, by behaviour.
 
 ✅ covered · ◐ partly covered (the cell says which part) · — not covered
 
-111 behaviours: ✅ 74 · ◐ 13 · — 24.
+111 behaviours: ✅ 80 · ◐ 13 · — 18.
 
 ## 1. Auth, organizations, RBAC
 
@@ -113,16 +113,16 @@ What the end-to-end suite in `tests/e2e/` covers, by behaviour.
 | # | Behaviour | Covered by |
 |---|---|---|
 | 7.1 | Collection, upload, naive RAG, character chunker, indexing, chunks | ✅ test_rag |
-| 7.2 | Other chunkers + chunk preview, param validation | — |
-| 7.3 | Indexing estimate (tokens/cost) and actual usage | — |
-| 7.4 | Import from storage into a collection | — |
-| 7.5 | GraphRAG | ✅ test_graph_rag (index through mock-llm, basic search from a flow) |
+| 7.2 | Other chunkers + chunk preview, param validation | ✅ test_chunkers |
+| 7.3 | Indexing estimate (tokens/cost) and actual usage | ✅ test_indexing_usage |
+| 7.4 | Import from storage into a collection | ✅ test_collection_import |
+| 7.5 | GraphRAG | ✅ test_graph_rag, test_graph_rag_search, test_ui_graph_rag (indexing; basic, local and global search; graph tables and visualization; DRIFT search not tested) |
 | 7.6 | Knowledge sources UI: create, upload, index, status polling | ✅ test_ui_knowledge |
 | 7.7 | Storage: streamed upload, list, info, download | ✅ test_storage, test_ui_storage |
-| 7.8 | Storage: folders, move/rename, delete → storage bin, restore | ◐ test_ui_storage (folder on upload, rename, delete, restore) |
-| 7.9 | Per-org quota enforced | — |
-| 7.10 | Download needs `files:export`; path safety (`//`, `..`) | — |
-| 7.11 | Transfer jobs | — |
+| 7.8 | Storage: folders, move/rename, delete → storage bin, restore | ✅ test_storage_folders, test_ui_storage, test_ui_storage_move (folders, move, rename, copy, delete, restore, drag and drop) |
+| 7.9 | Per-org quota enforced | ◐ test_storage_quota (space accounting per organization; the limit is one deployment-wide setting, so the over-quota refusal is not tested) |
+| 7.10 | Download needs `files:export`; path safety (`//`, `..`) | ✅ test_storage_security (download needs `files:export`; `preview` serves the bytes with `files:read`; unsafe paths refused) |
+| 7.11 | Transfer jobs | ✅ test_transfer_jobs |
 
 ## 8. Triggers and integrations
 
