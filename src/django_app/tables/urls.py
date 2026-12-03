@@ -12,6 +12,7 @@ from rest_framework.routers import DefaultRouter
 from tables.views.dashboard_views import (
     DashboardActiveTriggersView,
     DashboardFlowsView,
+    DashboardLiveView,
     DashboardReportView,
     DashboardSourcesView,
     DashboardStatsView,
@@ -256,6 +257,11 @@ urlpatterns = [
         "dashboard/stats/",
         DashboardStatsView.as_view({"get": "list"}),
         name="dashboard-stats",
+    ),
+    path(
+        "dashboard/live/",
+        DashboardLiveView.as_view({"get": "list"}),
+        name="dashboard-live",
     ),
     path(
         "dashboard/active-triggers/",

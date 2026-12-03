@@ -1,7 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { FetchErrorStateComponent, LoadingSpinnerComponent } from '@shared/components';
-import { GraphSessionStatus } from '@shared/models';
 import { formatFileSize, formatTokens } from '@shared/utils';
 
 import { ActiveTriggersCardComponent } from '../../components/active-triggers-card/active-triggers-card.component';
@@ -15,6 +14,7 @@ import { DashboardResourceCard } from '../../models/dashboard-card.model';
 import { DashboardTotals } from '../../models/dashboard-report.model';
 import { DashboardExportService } from '../../services/dashboard-export.service';
 import { DashboardFiltersService } from '../../services/dashboard-filters.service';
+import { DashboardLiveService } from '../../services/dashboard-live.service';
 import { DashboardReportService } from '../../services/dashboard-report.service';
 import { DashboardStatsService } from '../../services/dashboard-stats.service';
 import { toOverviewCsv } from '../../utils/dashboard-overview-csv.util';
@@ -44,22 +44,17 @@ export class DashboardOverviewTabComponent {
     protected readonly resource = this.reportService.resource;
     protected readonly report = this.reportService.report;
 
-    protected readonly waitingSessions = computed(() =>
-        (this.report()?.live_sessions ?? []).filter((session) => session.status === GraphSessionStatus.WAITING_FOR_USER)
-    );
+    protected readonly live = inject(DashboardLiveService).live;
 
     protected readonly activeTriggersTotal = computed(() => {
         const report = this.report();
         return report ? sumTriggerCounts(report.active_trigger_counts) : 0;
     });
 
-    protected readonly liveNow = computed(
-        () =>
-            (this.report()?.live_sessions ?? []).filter(
-                (session) =>
-                    session.status === GraphSessionStatus.RUNNING || session.status === GraphSessionStatus.PENDING
-            ).length
-    );
+    protected readonly liveNow = computed(() => {
+        const live = this.live();
+        return live ? live.pending + live.running : 0;
+    });
 
     protected readonly resourceCards = computed(() => {
         const totals = this.report()?.totals;
@@ -92,6 +87,7 @@ export class DashboardOverviewTabComponent {
             stats: this.stats.hasValue() ? this.stats.value().current : null,
             range: toRange(this.filters()),
             resourceCards: this.resourceCards(),
+            live: this.live(),
         });
     });
 

@@ -4,7 +4,11 @@ import { Observable } from 'rxjs';
 
 import { ConfigService } from '../../../services/config';
 import { DashboardPeriodUnit, DashboardRunType } from '../models/dashboard-filters.model';
-import { DashboardActiveTriggersPage, DashboardActiveTriggersQuery } from '../models/dashboard-report.model';
+import {
+    DashboardActiveTriggersPage,
+    DashboardActiveTriggersQuery,
+    DashboardLive,
+} from '../models/dashboard-report.model';
 import {
     DashboardFlowsPage,
     DashboardFlowsQuery,
@@ -20,6 +24,10 @@ export class DashboardApiService {
 
     getReport<T>(): Observable<T> {
         return this.http.get<T>(`${this.configService.apiUrl}dashboard/report/`);
+    }
+
+    getLive(): Observable<DashboardLive> {
+        return this.http.get<DashboardLive>(`${this.configService.apiUrl}dashboard/live/`);
     }
 
     getStats<T>(

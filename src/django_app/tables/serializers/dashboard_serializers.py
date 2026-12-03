@@ -6,7 +6,6 @@ from rest_framework import serializers
 from tables.models import (
     DashboardActiveTrigger,
     DashboardKnowledgeUsage,
-    DashboardLiveSession,
     DashboardReport,
     DashboardTriggerType,
 )
@@ -57,12 +56,6 @@ class DashboardActiveTriggerSerializer(serializers.ModelSerializer):
         )
 
 
-class DashboardLiveSessionSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = DashboardLiveSession
-        fields = ("session_id", "graph_id", "graph_name", "status", "created_at")
-
-
 class DashboardKnowledgeUsageSerializer(serializers.ModelSerializer):
     class Meta:
         model = DashboardKnowledgeUsage
@@ -82,7 +75,6 @@ class DashboardReportSerializer(serializers.ModelSerializer):
     totals = serializers.SerializerMethodField()
     active_triggers = serializers.SerializerMethodField()
     active_trigger_counts = serializers.SerializerMethodField()
-    live_sessions = serializers.SerializerMethodField()
     knowledge_usage = serializers.SerializerMethodField()
 
     class Meta:
@@ -93,7 +85,6 @@ class DashboardReportSerializer(serializers.ModelSerializer):
             "totals",
             "active_triggers",
             "active_trigger_counts",
-            "live_sessions",
             "knowledge_usage",
         )
 
@@ -130,10 +121,6 @@ class DashboardReportSerializer(serializers.ModelSerializer):
         )
         counts.update({row["trigger_type"]: row["count"] for row in rows})
         return counts
-
-    def get_live_sessions(self, report):
-        rows = DashboardLiveSession.objects.filter(org_id=report.org_id).order_by("created_at")
-        return DashboardLiveSessionSerializer(rows, many=True).data
 
     def get_knowledge_usage(self, report):
         rows = DashboardKnowledgeUsage.objects.filter(org_id=report.org_id).order_by("rag_type")

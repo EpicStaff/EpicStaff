@@ -7,13 +7,20 @@ import { UpdatedAtComponent } from './components/updated-at/updated-at.component
 import { DashboardTab } from './constants/dashboard-tabs';
 import { DashboardExportService } from './services/dashboard-export.service';
 import { DashboardFiltersService } from './services/dashboard-filters.service';
+import { DashboardLiveService } from './services/dashboard-live.service';
 import { DashboardReportService } from './services/dashboard-report.service';
 import { DashboardStatsService } from './services/dashboard-stats.service';
 
 @Component({
     selector: 'app-dashboard-page',
     imports: [RouterOutlet, RouteTabsComponent, DashboardToolbarComponent, UpdatedAtComponent],
-    providers: [DashboardFiltersService, DashboardReportService, DashboardStatsService, DashboardExportService],
+    providers: [
+        DashboardFiltersService,
+        DashboardReportService,
+        DashboardStatsService,
+        DashboardLiveService,
+        DashboardExportService,
+    ],
     templateUrl: './dashboard-page.component.html',
     styleUrls: ['./dashboard-page.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,

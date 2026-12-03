@@ -1,7 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, signal } from '@angular/core';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { FetchErrorStateComponent, LoadingSpinnerComponent } from '@shared/components';
-import { GraphSessionStatus } from '@shared/models';
 
 import { TabButtonComponent } from '../../../../shared/components/tab-button/tab-button.component';
 import { FirstReportStateComponent } from '../../components/first-report-state/first-report-state.component';
@@ -17,6 +16,7 @@ import { DashboardStats, DashboardStatusCounts } from '../../models/dashboard-st
 import { DashboardApiService } from '../../services/dashboard-api.service';
 import { DashboardExportService } from '../../services/dashboard-export.service';
 import { DashboardFiltersService } from '../../services/dashboard-filters.service';
+import { DashboardLiveService } from '../../services/dashboard-live.service';
 import { DashboardReportService } from '../../services/dashboard-report.service';
 import { formatDuration } from '../../utils/dashboard-duration.util';
 import { toRange } from '../../utils/dashboard-range.util';
@@ -61,14 +61,14 @@ export class DashboardSessionsTabComponent {
             this.api.getStats<DashboardStats>(toRange(filters), filters.unit, runType),
     });
 
+    private readonly liveSessions = inject(DashboardLiveService).live;
+
     protected readonly live = computed(() => {
-        const sessions = this.report()?.live_sessions ?? [];
-        const count = (status: GraphSessionStatus) => sessions.filter((session) => session.status === status).length;
-        const pending = count(GraphSessionStatus.PENDING);
+        const live = this.liveSessions();
         return {
-            now: count(GraphSessionStatus.RUNNING) + pending,
-            pending,
-            waiting: count(GraphSessionStatus.WAITING_FOR_USER),
+            now: live ? live.pending + live.running : 0,
+            pending: live?.pending ?? 0,
+            waiting: live?.waiting_for_user ?? 0,
         };
     });
 

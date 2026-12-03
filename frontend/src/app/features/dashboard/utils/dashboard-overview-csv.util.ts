@@ -1,9 +1,7 @@
-import { GraphSessionStatus } from '@shared/models';
-
 import { DASHBOARD_TRIGGER_TYPES } from '../constants/dashboard-trigger-types';
 import { DashboardResourceCard } from '../models/dashboard-card.model';
 import { DashboardCsvSection } from '../models/dashboard-export.model';
-import { DashboardReport } from '../models/dashboard-report.model';
+import { DashboardLive, DashboardReport } from '../models/dashboard-report.model';
 import { DashboardStats } from '../models/dashboard-stats.model';
 import { sessionsByStatusSection, toUtcDateTime } from './dashboard-csv.util';
 import { DashboardRange, toIsoDate } from './dashboard-range.util';
@@ -14,6 +12,7 @@ export interface DashboardOverviewCsvData {
     stats: DashboardStats | null;
     range: DashboardRange;
     resourceCards: DashboardResourceCard[];
+    live: DashboardLive | null;
 }
 
 export function toOverviewCsv({
@@ -21,8 +20,9 @@ export function toOverviewCsv({
     stats,
     range,
     resourceCards,
+    live,
 }: DashboardOverviewCsvData): DashboardCsvSection[] {
-    const waiting = report.live_sessions.filter((session) => session.status === GraphSessionStatus.WAITING_FOR_USER);
+    const waiting = live?.waiting ?? [];
     const totals = stats ? sumStats(stats) : null;
 
     const summary: DashboardCsvSection = {
@@ -36,7 +36,7 @@ export function toOverviewCsv({
             ['Error rate %', totals && (totals.sessions ? ((totals.errors / totals.sessions) * 100).toFixed(1) : 0)],
             ['Tokens', totals?.tokens],
             ['Active triggers', sumTriggerCounts(report.active_trigger_counts)],
-            ['Sessions waiting for user', waiting.length],
+            ['Sessions waiting for user', live?.waiting_for_user],
             ['Report built at', toUtcDateTime(report.built_at)],
         ],
     };

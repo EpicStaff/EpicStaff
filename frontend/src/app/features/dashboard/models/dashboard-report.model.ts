@@ -1,5 +1,3 @@
-import { GraphSessionStatus } from '@shared/models';
-
 export enum DashboardTriggerType {
     Schedule = 'schedule',
     Webhook = 'webhook',
@@ -36,12 +34,18 @@ export interface DashboardActiveTrigger {
     last_event_at: string | null;
 }
 
-export interface DashboardLiveSession {
+export interface DashboardWaitingSession {
     session_id: number;
     graph_id: number;
     graph_name: string;
-    status: GraphSessionStatus;
     created_at: string;
+}
+
+export interface DashboardLive {
+    pending: number;
+    running: number;
+    waiting_for_user: number;
+    waiting: DashboardWaitingSession[];
 }
 
 export interface DashboardKnowledgeUsage {
@@ -60,7 +64,6 @@ export interface DashboardReport {
     totals: DashboardTotals;
     active_triggers: DashboardActiveTrigger[];
     active_trigger_counts: Record<DashboardTriggerType, number>;
-    live_sessions: DashboardLiveSession[];
     knowledge_usage: DashboardKnowledgeUsage[];
 }
 

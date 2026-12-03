@@ -16,6 +16,7 @@ from tables.serializers.dashboard_serializers import (
     DashboardSourcesQuerySerializer,
     DashboardStatsQuerySerializer,
 )
+from tables.services.dashboard.report import live_sessions
 from tables.services.dashboard.stats import (
     flow_rows,
     flow_stats,
@@ -29,6 +30,7 @@ from tables.services.dashboard.stats import (
 from tables.swagger_schemas.dashboard_schemas import (
     DASHBOARD_ACTIVE_TRIGGERS_GET,
     DASHBOARD_FLOWS_GET,
+    DASHBOARD_LIVE_GET,
     DASHBOARD_REPORT_GET,
     DASHBOARD_SOURCES_GET,
     DASHBOARD_STATS_GET,
@@ -50,6 +52,12 @@ class DashboardReportView(DashboardViewSet):
         if report is None:
             return Response({"code": "report_not_ready"}, status=status.HTTP_404_NOT_FOUND)
         return Response(DashboardReportSerializer(report).data)
+
+
+class DashboardLiveView(DashboardViewSet):
+    @extend_schema(**DASHBOARD_LIVE_GET)
+    def list(self, request):
+        return Response(live_sessions(self.get_active_org_id()))
 
 
 class DashboardStatsView(DashboardViewSet):

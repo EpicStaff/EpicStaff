@@ -34,14 +34,18 @@
                 label="Live now"
                 [value]="live().now"
             >
-                {{ live().pending }} pending
+                @if (live().pending) {
+                    {{ live().pending }} pending
+                } @else {
+                    Right now
+                }
             </app-kpi-card>
             <app-kpi-card
                 icon="ti-hourglass"
                 label="Waiting for user"
                 [value]="live().waiting"
             >
-                As of last update
+                Right now
             </app-kpi-card>
             <app-kpi-card
                 icon="ti-clock"

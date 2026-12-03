@@ -70,19 +70,6 @@ class DashboardActiveTrigger(models.Model):
     last_event_at = models.DateTimeField(null=True, blank=True)
 
 
-class DashboardLiveSession(models.Model):
-    org = models.ForeignKey(
-        "rbac.Organization",
-        on_delete=models.CASCADE,
-        related_name="dashboard_live_sessions",
-    )
-    session_id = models.BigIntegerField()
-    graph_id = models.BigIntegerField()
-    graph_name = models.CharField(max_length=255)
-    status = models.CharField(max_length=32)
-    created_at = models.DateTimeField()
-
-
 class DashboardRagType(models.TextChoices):
     NAIVE = "naive", "Naive RAG"
     GRAPH = "graph", "GraphRAG"

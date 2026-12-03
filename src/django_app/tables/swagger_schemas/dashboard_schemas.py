@@ -14,7 +14,7 @@ DASHBOARD_REPORT_GET = {
     "summary": "Get the dashboard summary",
     "description": (
         "Returns the prepared dashboard summary of the active organization: resource "
-        "totals, the first 7 active triggers and their count by type, live sessions and "
+        "totals, the first 7 active triggers and their count by type, and "
         "knowledge indexing usage. All active triggers come page by page from "
         "/dashboard/active-triggers/."
     ),
@@ -216,6 +216,41 @@ DASHBOARD_SOURCES_GET = {
                                 "source_name": "webhook",
                                 "sessions": 15,
                                 "tokens": FLOW_EXAMPLE["tokens"],
+                            }
+                        ],
+                    },
+                    response_only=True,
+                ),
+            ],
+        ),
+        401: UNAUTHORIZED_401_RESPONSE,
+        403: DASHBOARD_REPORT_GET["responses"][403],
+    },
+}
+
+DASHBOARD_LIVE_GET = {
+    "summary": "Get the sessions of the dashboard that run right now",
+    "description": (
+        "Read from the sessions themselves on every call, not from the prepared summary. "
+        "Counts root sessions of the active organization that are pending, running or "
+        "waiting for a user, and lists the 7 oldest sessions waiting for a user."
+    ),
+    "responses": {
+        200: OpenApiResponse(
+            response=OpenApiTypes.OBJECT,
+            examples=[
+                OpenApiExample(
+                    "Now",
+                    value={
+                        "pending": 1,
+                        "running": 2,
+                        "waiting_for_user": 1,
+                        "waiting": [
+                            {
+                                "session_id": 595,
+                                "graph_id": 12,
+                                "graph_name": "Invoice extraction",
+                                "created_at": "2026-12-03T09:12:00Z",
                             }
                         ],
                     },

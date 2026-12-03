@@ -6,8 +6,8 @@ import { getRelativeTime } from '@shared/utils';
 import { DASHBOARD_TRIGGER_TYPES } from '../../constants/dashboard-trigger-types';
 import {
     DashboardActiveTrigger,
-    DashboardLiveSession,
     DashboardTriggerType,
+    DashboardWaitingSession,
 } from '../../models/dashboard-report.model';
 import { sumTriggerCounts } from '../../utils/dashboard-stats.util';
 import { ActiveTriggersDialogComponent } from '../active-triggers-dialog/active-triggers-dialog.component';
@@ -24,7 +24,7 @@ const PREVIEW_ROWS = 7;
 export class ActiveTriggersCardComponent {
     readonly triggers = input.required<DashboardActiveTrigger[]>();
     readonly counts = input.required<Record<DashboardTriggerType, number>>();
-    readonly waitingSessions = input.required<DashboardLiveSession[]>();
+    readonly waitingSessions = input.required<DashboardWaitingSession[]>();
     private readonly dialog = inject(Dialog);
     protected readonly total = computed(() => sumTriggerCounts(this.counts()));
 

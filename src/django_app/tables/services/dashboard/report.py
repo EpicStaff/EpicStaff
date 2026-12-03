@@ -14,7 +14,6 @@ from tables.models import (
     BaseRagType,
     DashboardActiveTrigger,
     DashboardKnowledgeUsage,
-    DashboardLiveSession,
     DashboardRagType,
     DashboardReport,
     DashboardTriggerType,
@@ -138,24 +137,38 @@ LIVE_STATUSES = (
 )
 
 
-def collect_live_sessions(org_id: int) -> list[DashboardLiveSession]:
-    sessions = (
-        Session.objects.visible_in_org(org_id)
-        .filter(status__in=LIVE_STATUSES, parent_session__isnull=True)
-        .select_related("graph")
-        .order_by("created_at")
+LIVE_WAITING_PREVIEW = 7
+
+
+def live_sessions(org_id: int) -> dict:
+    sessions = Session.objects.visible_in_org(org_id).filter(
+        status__in=LIVE_STATUSES, parent_session__isnull=True
     )
-    return [
-        DashboardLiveSession(
-            org_id=org_id,
-            session_id=session.id,
-            graph_id=session.graph_id,
-            graph_name=session.graph.name,
-            status=session.status,
-            created_at=session.created_at,
-        )
-        for session in sessions
-    ]
+    counts = dict(
+        sessions.values("status")
+        .annotate(count=Count("id"))
+        .order_by()
+        .values_list("status", "count")
+    )
+    waiting = (
+        sessions.filter(status=Session.SessionStatus.WAIT_FOR_USER)
+        .order_by("created_at", "id")
+        .values("id", "graph_id", "graph__name", "created_at")[:LIVE_WAITING_PREVIEW]
+    )
+    return {
+        "pending": counts.get(Session.SessionStatus.PENDING, 0),
+        "running": counts.get(Session.SessionStatus.RUN, 0),
+        "waiting_for_user": counts.get(Session.SessionStatus.WAIT_FOR_USER, 0),
+        "waiting": [
+            {
+                "session_id": session["id"],
+                "graph_id": session["graph_id"],
+                "graph_name": session["graph__name"],
+                "created_at": session["created_at"],
+            }
+            for session in waiting
+        ],
+    }
 
 
 def collect_knowledge_usage(org_id: int) -> list[DashboardKnowledgeUsage]:
@@ -201,7 +214,6 @@ def build_report(org_id: int) -> DashboardReport:
 
     totals = count_totals(org_id)
     triggers = collect_active_triggers(org_id)
-    live_sessions = collect_live_sessions(org_id)
     knowledge_usage = collect_knowledge_usage(org_id)
 
     with transaction.atomic():
@@ -211,7 +223,6 @@ def build_report(org_id: int) -> DashboardReport:
         )
         for model, rows in (
             (DashboardActiveTrigger, triggers),
-            (DashboardLiveSession, live_sessions),
             (DashboardKnowledgeUsage, knowledge_usage),
         ):
             model.objects.filter(org_id=org_id).delete()

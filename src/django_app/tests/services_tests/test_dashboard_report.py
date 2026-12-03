@@ -9,7 +9,6 @@ from tables.models import (
     BaseRagType,
     DashboardActiveTrigger,
     DashboardKnowledgeUsage,
-    DashboardLiveSession,
     DashboardRagType,
     DashboardReport,
     DashboardSessionDailyStat,
@@ -133,18 +132,6 @@ def test_active_trigger_last_event_is_newest_real_session(org, flow):
         DashboardActiveTrigger.objects.filter(org=org).values_list("node_name", "last_event_at")
     )
     assert last_events == {"Hourly": now - timedelta(days=1), "Other": now}
-
-
-def test_live_sessions_are_unfinished_root_sessions(org, flow):
-    root = _session(flow, Session.SessionStatus.WAIT_FOR_USER)
-    _session(flow, Session.SessionStatus.RUN, parent=root)
-    _session(flow, Session.SessionStatus.END)
-
-    build_report(org.id)
-
-    assert list(DashboardLiveSession.objects.values_list("session_id", "status")) == [
-        (root.id, Session.SessionStatus.WAIT_FOR_USER)
-    ]
 
 
 def test_knowledge_usage_sums_known_cost_and_counts_unknown(org):
