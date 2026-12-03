@@ -194,18 +194,6 @@ class BindingOrchestrator:
             raise UnknownFlowError() from error
         return contract_missing(contract)
 
-    async def _check_stored(
-        self, caller: CallerCredentials, graph_id: int
-    ) -> tuple[list[str], dict | None, str | None]:
-        """(contract_errors, contract_missing, broken_reason) for a graph the binding already
-        points at: a deleted flow is recorded on the binding instead of refusing the call, and has
-        no contract to report."""
-        try:
-            missing = await self._check(caller, graph_id)
-        except UnknownFlowError as error:
-            return [], None, error.message
-        return contract_errors(missing), missing, None
-
     async def check_contract(
         self, caller: CallerCredentials, graph_id: int
     ) -> tuple[list[str], dict]:
@@ -270,7 +258,7 @@ class BindingOrchestrator:
             handback_message=values["handback_message"],
             close_after_seconds=values["close_after_seconds"],
         )
-        binding.record_contract(errors, None)
+        binding.record_contract(errors)
         async with self._uow() as uow:
             await uow.bindings.add(binding)
             await uow.commit()
@@ -284,15 +272,16 @@ class BindingOrchestrator:
 
         Every save re-checks the binding's flow (the new one when `graph_id` changes), read as
         `caller`. A failing contract is saved and pauses the binding; a passing one clears the
-        stored errors but never resumes. A stored flow that was deleted is marked broken and
-        paused. Changing `identity_mode` revokes every visitor token of the binding. Recorded as
+        stored errors but never resumes. Changing `identity_mode` revokes every visitor token of the binding. Recorded as
         `renamed` when the name changed, as `updated` when another field did, and not at all when
         no value differs.
 
         Raises:
             BudgetAboveCapError: A budget is above the configured cap.
             DurationAboveCapError: An inactivity duration is above the configured cap.
-            UnknownFlowError: `graph_id` changes to a graph not in this org; nothing is stored.
+            UnknownFlowError: The checked flow is not one the caller can read (deleted, another
+                org's, or hidden by the caller's role); nothing is stored. Django answers all of
+                them alike, so one caller's missing flow is never stored as the desk's state.
             FlowForbiddenError: The caller lacks flows:read; nothing is stored.
             BotNameTakenError: `bot_display_name` is an operator's alias on this desk, in any
                 case; nothing is stored.
@@ -305,13 +294,7 @@ class BindingOrchestrator:
         current = await self.get(binding_id, org_id)
         checked_graph_id = changes.get("graph_id", current.graph_id)
         # Checked before the row lock: no Django call inside the transaction.
-        if checked_graph_id != current.graph_id:
-            errors, broken_reason = (
-                contract_errors(await self._check(caller, checked_graph_id)),
-                None,
-            )
-        else:
-            errors, _, broken_reason = await self._check_stored(caller, checked_graph_id)
+        errors = contract_errors(await self._check(caller, checked_graph_id))
         async with self._uow() as uow:
             binding = await uow.bindings.get(binding_id, org_id=org_id, for_update=True)
             if binding is None:
@@ -342,7 +325,7 @@ class BindingOrchestrator:
             # CHECK constraint still refuses an active row with errors. Re-check under the lock if this
             # ever matters.
             if binding.graph_id == checked_graph_id:
-                binding.record_contract(errors, broken_reason)
+                binding.record_contract(errors)
             binding.updated_at = utcnow()
             await uow.bindings.update(binding)
             await uow.commit()
@@ -378,11 +361,13 @@ class BindingOrchestrator:
 
         Raises:
             ContractFailedError: The flow cannot serve chat.
-            UnknownFlowError: The flow was deleted; `broken_reason` is stored.
+            UnknownFlowError: The flow is not one the caller can read (deleted, or hidden by the
+                caller's role); nothing is stored, as in `update`.
             FlowForbiddenError: The caller lacks flows:read; nothing is stored.
         """
         current = await self.get(binding_id, caller.org_id)
-        errors, missing, broken_reason = await self._check_stored(caller, current.graph_id)
+        missing = await self._check(caller, current.graph_id)
+        errors = contract_errors(missing)
         failure = None
         async with self._uow() as uow:
             binding = await uow.bindings.get(binding_id, org_id=caller.org_id, for_update=True)
@@ -392,7 +377,7 @@ class BindingOrchestrator:
             # shortcut: as in update, a graph changed since the check keeps its stored contract fields.
             checked = binding.graph_id == current.graph_id
             if checked:
-                binding.record_contract(errors, broken_reason)
+                binding.record_contract(errors)
             if binding.broken_reason:
                 failure = UnknownFlowError()
             elif binding.contract_errors:

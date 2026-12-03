@@ -1,10 +1,9 @@
 from collections.abc import Sequence
 
 from django.conf import settings
-from django.db.models import Exists, OuterRef, QuerySet, Value
+from django.db.models import Exists, OuterRef, Value
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
-from packaging.utils import canonicalize_name
 from rbac.access.action_map import DEFAULT_ACTION_MAP
 from rbac.access.gates import DenyPluginCredential, HasOrgPermission
 from rbac.authorship.policy import resolve_author
@@ -370,31 +369,10 @@ def _assert_may_change_versions(
     PythonToolCodeLock(_ceiling_for_request(request))._assert_may_change_custom_library_versions(
         venvs.values_list("pk", flat=True),
         library.org_id,
-        read_venvs_taking_any_version=lambda venv_ids: _venvs_taking_any_version(
+        read_venvs_taking_any_version=lambda venv_ids: VenvService()._venvs_taking_any_version(
             service.name(library), venvs.filter(pk__in=venv_ids)
         ),
     )
-
-
-def _venvs_taking_any_version(
-    library_name: str | None, venvs: QuerySet[SandboxVenvBinding]
-) -> set[int]:
-    """The binding ids of `venvs` whose entry of the custom library carries no version yet.
-
-    The sandbox matches a venv's custom entry to a stored library by canonical name. A
-    library whose name the sandbox could not tell counts as taken by every such venv
-    that has an unversioned custom entry, rather than by none.
-    """
-    library = canonicalize_name(library_name) if library_name else None
-    _page, pairs = VenvService().list_page(venvs)
-    return {
-        binding.pk
-        for venv, binding in pairs
-        for entry in venv.get("libs") or []
-        if entry.get("is_custom")
-        and entry.get("version") is None
-        and library in (None, canonicalize_name(entry.get("name") or ""))
-    }
 
 
 def _record_binding_action(

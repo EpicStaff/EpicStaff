@@ -14,6 +14,7 @@ class FakeDjango:
         self.messages: dict[int, list] = {}        # session_id -> graph-session-messages results
         self.users: dict[str, dict] = {}           # jwt -> introspect answer
         self.permissions: dict[tuple[str, int], object] = {}  # (jwt, org_id) -> "*" | {"chats": [...]}
+        self.hidden_graphs: dict[str, set[int]] = {}  # jwt -> graph ids its role's per-flow access hides (404)
         self.stopped: list[int] = []
         self.next_session_id = 100
         self.run_session_response: tuple[int, dict] | None = None  # force a status/body
@@ -78,6 +79,8 @@ class FakeDjango:
                 answer = self.permissions.get((token, self._org(request)))
                 if answer is None or (answer != "*" and "read" not in answer.get("flows", [])):
                     return httpx.Response(403, json={"status_code": 403, "code": "permission_denied", "message": "You do not have permission to read flows."})
+                if int(match.group(1)) in self.hidden_graphs.get(token, set()):
+                    return httpx.Response(404, json={"code": "not_found"})
             graph = self.graphs.get(int(match.group(1)))
             if graph is None or graph["org_id"] != self._org(request):
                 return httpx.Response(404, json={"code": "not_found"})

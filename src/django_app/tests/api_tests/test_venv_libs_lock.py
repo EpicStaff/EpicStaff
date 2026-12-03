@@ -388,20 +388,33 @@ def _change_a_version(client, library, method):
 @pytest.mark.django_db
 @pytest.mark.parametrize("method", ["upload", "delete"])
 @pytest.mark.parametrize(
-    ("entry", "locked"),
+    ("entry", "library_name_known", "locked"),
     [
-        (TAKES_ANY_VERSION, True),
-        ({**TAKES_ANY_VERSION, "version": "1.2.0"}, False),
-        ({**TAKES_ANY_VERSION, "name": "other-parser"}, False),
-        ({**TAKES_ANY_VERSION, "is_custom": False}, False),
+        (TAKES_ANY_VERSION, True, True),
+        ({**TAKES_ANY_VERSION, "version": "1.2.0"}, True, False),
+        ({**TAKES_ANY_VERSION, "name": "other-parser"}, True, False),
+        ({**TAKES_ANY_VERSION, "is_custom": False}, True, False),
+        # Fail closed: a library the sandbox cannot name could be any unversioned custom entry.
+        ({**TAKES_ANY_VERSION, "name": "other-parser"}, False, True),
+        # Fail closed: an entry that cannot be read could name this library at any version.
+        ("acme-parser", True, True),
     ],
-    ids=["unbuilt venv takes any version", "built venv", "another library", "index package"],
+    ids=[
+        "unbuilt venv takes any version",
+        "built venv",
+        "another library",
+        "index package",
+        "library name unknown",
+        "unreadable entry",
+    ],
 )
 def test_a_new_or_deleted_version_needs_every_file_action_of_code_in_a_venv_still_to_take_one(
-    method, entry, locked, client_as, custom_role_user, acme, locked_and_free,
-    sandbox_client, library_client,
+    method, entry, library_name_known, locked, client_as, custom_role_user, acme,
+    locked_and_free, sandbox_client, library_client,
 ):
     venv, _ = locked_and_free
+    if not library_name_known:
+        library_client.retrieve.side_effect = ConnectionError("sandbox unreachable")
     sandbox_client.list.side_effect = lambda **kwargs: {
         **_upstream(venv),
         "result": [_upstream_venv(venv, [entry])],

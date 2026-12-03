@@ -250,6 +250,29 @@ def test_a_folder_refusal_names_what_inside_the_saver_sees_and_counts_the_rest(
 
 
 @pytest.mark.django_db
+def test_a_folder_row_of_two_actions_is_refused_when_an_item_inside_lacks_only_one(
+    editor_client, editor_role, acme, flow
+):
+    # The item holds view, so only its missing edit may refuse the row: each action of the
+    # row is checked on its own, not "some action held" for the whole row.
+    folder, _, view_only = store(acme, "ledger/", "ledger/a.csv", "ledger/b.csv")
+    give_rule(editor_role, view_only, READ)
+
+    response = _create_python_node(
+        editor_client, flow, _row(folder, can_view=ALLOW, can_edit=ALLOW)
+    )
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    body = response.json()
+    assert body["denied_entities"] == [
+        {"entity_type": "file", "id": view_only.pk, "name": "b.csv", "action": "update"},
+        {"entity_type": "file", "id": folder.pk, "name": "ledger", "action": "update"},
+    ]
+    assert body["hidden_denied_count"] == 0
+    assert not PythonNode.objects.filter(graph=flow).exists()
+
+
+@pytest.mark.django_db
 def test_files_of_another_org_under_the_same_folder_path_are_never_counted_or_named(
     django_user_model, acme, beta, flow
 ):
