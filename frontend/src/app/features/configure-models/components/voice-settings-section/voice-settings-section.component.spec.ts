@@ -1,15 +1,16 @@
 import { Dialog, DialogRef } from '@angular/cdk/dialog';
 import { ESCAPE } from '@angular/cdk/keycodes';
 import { OverlayContainer } from '@angular/cdk/overlay';
+import { HttpErrorResponse } from '@angular/common/http';
 import { ApplicationRef } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MatTooltip } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
 import { provideRouter, Router } from '@angular/router';
 import { AuthorshipDetailsDialogService, ConfirmationDialogService } from '@shared/components';
-import { RealtimeChannel, TwilioChannel } from '@shared/models';
+import { RealtimeChannel, TwilioChannel, UpdateRealtimeChannelRequest } from '@shared/models';
 import { RealtimeChannelService } from '@shared/services';
-import { of, Subject } from 'rxjs';
+import { of, Subject, throwError } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
@@ -196,6 +197,74 @@ describe('VoiceSettingsSectionComponent Twilio channel card voice address', () =
                 data: { channel: null, action: 'create', voiceUrlError: TWILIO_NEEDS_PUBLIC_HTTPS },
             })
         );
+    });
+});
+
+describe('VoiceSettingsSectionComponent online switch', () => {
+    it('updates the card after the switch', () => {
+        TestBed.configureTestingModule({
+            providers: [
+                provideRouter([]),
+                {
+                    provide: RealtimeChannelService,
+                    useValue: {
+                        getChannels: () => of([CHANNEL]),
+                        channelsChanged$: new Subject<void>(),
+                        updateChannel: (data: UpdateRealtimeChannelRequest) => of({ ...CHANNEL, ...data }),
+                    },
+                },
+                { provide: AgentDefinitionsApiService, useValue: { getAgentDefinitions: () => of([]) } },
+                { provide: ConfirmationDialogService, useValue: { confirm: () => of(true) } },
+                { provide: PermissionsService, useValue: { can: () => true } },
+            ],
+        });
+        const fixture = TestBed.createComponent(VoiceSettingsSectionComponent);
+        fixture.detectChanges();
+        const onlineSwitch = (fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>(
+            '.channel-card input[aria-label="Support line 8 online"]'
+        )!;
+        expect(onlineSwitch.checked).toBe(true);
+
+        onlineSwitch.click();
+        fixture.detectChanges();
+
+        expect(onlineSwitch.checked).toBe(false);
+        expect((fixture.nativeElement as HTMLElement).querySelector('.channel-card [role="alert"]')).toBeNull();
+    });
+
+    it('shows the reason on the card and keeps the channel online when the server refuses the switch', () => {
+        TestBed.configureTestingModule({
+            providers: [
+                provideRouter([]),
+                {
+                    provide: RealtimeChannelService,
+                    useValue: {
+                        getChannels: () => of([CHANNEL]),
+                        channelsChanged$: new Subject<void>(),
+                        updateChannel: () =>
+                            throwError(
+                                () => new HttpErrorResponse({ status: 400, error: { message: 'Channel is locked.' } })
+                            ),
+                    },
+                },
+                { provide: AgentDefinitionsApiService, useValue: { getAgentDefinitions: () => of([]) } },
+                { provide: ConfirmationDialogService, useValue: { confirm: () => of(true) } },
+                { provide: PermissionsService, useValue: { can: () => true } },
+            ],
+        });
+        const fixture = TestBed.createComponent(VoiceSettingsSectionComponent);
+        fixture.detectChanges();
+        const onlineSwitch = (fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>(
+            '.channel-card input[aria-label="Support line 8 online"]'
+        )!;
+
+        onlineSwitch.click();
+        fixture.detectChanges();
+
+        expect(onlineSwitch.checked).toBe(true);
+        expect(
+            (fixture.nativeElement as HTMLElement).querySelector('.channel-card [role="alert"]')?.textContent?.trim()
+        ).toBe('Channel is locked.');
     });
 });
 

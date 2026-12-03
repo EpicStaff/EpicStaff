@@ -91,24 +91,18 @@
         text-overflow: ellipsis;
     }
 
-    &__badge {
-        flex-shrink: 0;
-        font-size: 0.6875rem;
-        font-weight: 500;
-        padding: 2px 8px;
-        border-radius: 999px;
-        text-transform: uppercase;
-        letter-spacing: 0.04em;
+    // Set apart from the round buttons, which it is not one of.
+    &__switch {
+        margin-right: 8px;
+    }
 
-        &--active {
-            background: var(--green-530-alpha-15);
-            color: var(--green-530);
-        }
-
-        &--inactive {
-            background: var(--red-450-alpha-12);
-            color: var(--red-450);
-        }
+    &__error {
+        margin: 0;
+        font-size: var(--text-body-small-size);
+        font-weight: var(--text-body-small-weight);
+        line-height: var(--text-body-small-line-height);
+        color: var(--color-error);
+        word-break: break-word;
     }
 
     &__actions {

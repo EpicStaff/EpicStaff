@@ -39,6 +39,7 @@ import {
     AddEditChannelDialogComponent,
     AddEditChannelDialogData,
 } from './add-edit-channel-dialog/add-edit-channel-dialog.component';
+import { ChannelEnabledSwitchComponent } from './channel-enabled-switch/channel-enabled-switch.component';
 
 @Component({
     selector: 'app-voice-settings-tab',
@@ -54,6 +55,7 @@ import {
         CdkMenu,
         CdkMenuItem,
         MatTooltip,
+        ChannelEnabledSwitchComponent,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -91,6 +93,8 @@ export class VoiceSettingsSectionComponent implements OnInit {
     readonly voiceUrlError = computed<string | null>(
         () => this.channels().find((channel) => channel.twilio)?.twilio?.voice_url_error ?? null
     );
+
+    protected readonly canUpdateChannels = computed(() => this.permissions.can(ResourceCode.Voice, ActionCode.Update));
 
     // Below the ⋮ button, right edges aligned; flips above when there is no room.
     protected readonly menuPositions: ConnectedPosition[] = [
@@ -216,6 +220,11 @@ export class VoiceSettingsSectionComponent implements OnInit {
                         });
                 }
             });
+    }
+
+    /** Shows the channel the card's switch took online or offline as the backend returned it, without a reload. */
+    protected onChannelSwitched(updated: RealtimeChannel): void {
+        this.channels.update((list) => list.map((channel) => (channel.id === updated.id ? updated : channel)));
     }
 
     private refreshChannels(): void {

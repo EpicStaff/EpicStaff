@@ -42,14 +42,16 @@
                     <div class="channel-card__header">
                         <div class="channel-card__name-row">
                             <span class="channel-card__name">{{ channel.name }}</span>
-                            <span
-                                class="channel-card__badge"
-                                [class.channel-card__badge--active]="channel.is_enabled"
-                                [class.channel-card__badge--inactive]="!channel.is_enabled"
-                                >{{ channel.is_enabled ? 'Enabled' : 'Disabled' }}</span
-                            >
                         </div>
                         <div class="channel-card__actions">
+                            <!-- Not behind a permission: a read-only user sees the state, with why it is disabled. -->
+                            <app-channel-enabled-switch
+                                #enabledSwitch
+                                class="channel-card__switch"
+                                [channel]="channel"
+                                [canSwitch]="canUpdateChannels()"
+                                (switched)="onChannelSwitched($event)"
+                            />
                             <button
                                 #menuTriggerButton
                                 #menuTrigger="cdkMenuTriggerFor"
@@ -111,6 +113,15 @@
                             </button>
                         </div>
                     </div>
+
+                    @if (enabledSwitch.errorMessage(); as message) {
+                        <p
+                            class="channel-card__error"
+                            role="alert"
+                        >
+                            {{ message }}
+                        </p>
+                    }
 
                     <div class="channel-card__meta">
                         @if (
