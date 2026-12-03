@@ -1,6 +1,9 @@
 """tables 0310 gives every machine the file access it had through flow attachments and node flags.
 
-Invariants: no machine loses a (path, action) it reached before the upgrade; a code node
+Invariants: no machine loses a (path, action) it reached before the upgrade, except the
+owner's documented exceptions (an explicit deny in a storage tool's combination now applies
+to the tool, logged; the run-wide storage account handed to every python tool of a run is
+closed, logged per organization; an attachment to a binned file gives nothing); a code node
 slot gets one row per file its flow attached, with the actions its flags gave; File
 Extractor and Audio nodes view every attachment; a task or agent node's surface rows that
 the flow capped become deny rows in its own surface, except a folder broader than an
@@ -464,6 +467,39 @@ def test_a_taken_name_gives_the_dedicated_surface_the_first_free_number(world):
     assert dedicated.name == f"Migrated file access (agent {agent.pk}, 2)"
     assert world.surface_rows(dedicated) == {"reports/": EVERY_ACTION}
     assert world.realtime_defaults(dedicated) == [agent.pk]
+
+
+def test_an_explicit_deny_in_a_storage_tool_combination_now_applies(world, warnings):
+    flow = world.flow("notes.txt", "reports/")
+    surface = world.surface(
+        "Tool and files",
+        {
+            "notes.txt": allow("can_view", deny=("can_edit",)),
+            "reports/": allow("can_view"),
+            "reports/final.csv": allow(deny=("can_delete",)),
+        },
+        storage_tool=True,
+    )
+    node = world.agent_node("TaskNode", flow, [surface])
+
+    world.migrate()
+
+    # The tool had every action on these paths; the denies now take edit and delete.
+    reached = _reach(_machine_rows(world, node))
+    assert ("notes.txt", "can_delete") in reached
+    assert ("notes.txt", "can_edit") not in reached
+    assert ("reports/final.csv", "can_delete") not in reached
+    denies = sorted(
+        message.split("machine=")[1].split(" path=")[1].strip()
+        for message in warnings
+        if "storage tool: explicit deny now applies" in message
+    )
+    assert denies == ["notes.txt flag=can_edit", "reports/final.csv flag=can_delete"]
+    over_granted = [message for message in warnings if "(storage tool: every action)" in message]
+    assert [message.split(" path=")[1].split(" (")[0] for message in over_granted] == [
+        "notes.txt",
+        "reports/",
+    ]
 
 
 def test_attachment_to_a_binned_file_does_not_fail(world):

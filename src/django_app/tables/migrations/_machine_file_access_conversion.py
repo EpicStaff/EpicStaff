@@ -31,6 +31,11 @@ Binned flows, nodes and surfaces are converted like live ones, so a restore from
 gives back what they had; a row added to a binned own surface joins its recycle-bin batch.
 A file in the recycle bin gets no row: a binned file is linked to nothing.
 
+Not kept, by the owner's decision (each logged for the release notes): an explicit deny
+in a storage tool's combination now applies to the tool (it used to have every action);
+the run-wide storage account that gave every python tool every action on the paths of all
+task and agent nodes of a run is closed; an attachment to a binned file gives nothing.
+
 Re-runnable: rows are only added, raised from unset to allow, or (flow cap rows) set to
 deny, and an own surface is created only when missing, so a second run changes nothing
 and never fails on what the first one wrote.
@@ -91,6 +96,23 @@ def convert_attachments_and_flags(apps) -> None:
             apps, _AgentNodes.read(apps, spec), flows, storage_tool_ids
         )
     _convert_versions(apps, flows, storage_tool_ids)
+    _log_run_wide_account_closed(flows)
+
+
+def _log_run_wide_account_closed(flows: "_Flows") -> None:
+    """Name, per organization, the access the upgrade removes on purpose (owner decision).
+
+    A run used to hand every python tool one storage account with every action on all paths
+    of all task and agent nodes of the run. Nothing reproduces it: each machine now reaches
+    only its own list.
+    """
+    for org_id in sorted({org_id for org_id in flows.org_ids.values() if org_id is not None}):
+        logger.warning(
+            "Machine file access: org={} the run-wide storage account (every action on the "
+            "paths of every task and agent node of a run, handed to every python tool) is "
+            "closed; each python tool now reaches only its own machine's files",
+            org_id,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -423,8 +445,11 @@ def _own_surface_targets(
     file wholly outside the attachments gets a deny row; a folder broader than an
     attachment gets nothing (logged over-grant). `machine` is (org, flow, node) for logs.
     """
+    combined = list(_combined(rows).values())
     targets: dict[int, dict[str, str]] = {}
-    for file_id, path, item_type, _, flags in _combined(rows).values():
+    reached: list[_Row] = []
+    for row in combined:
+        file_id, path, item_type, _, flags = row
         if ALLOW not in flags.values():
             continue
         place = _place(_path_key(path, item_type), attached)
@@ -434,9 +459,52 @@ def _own_surface_targets(
             _log_over_grant(
                 *machine, path, "surface folder broader than an attachment: no deny row"
             )
-        elif runs_a_storage_tool:
-            targets[file_id] = _EVERY_ACTION
+        else:
+            reached.append(row)
+    if runs_a_storage_tool:
+        targets |= _every_action_for_a_storage_tool(reached, combined, machine)
     return targets
+
+
+def _every_action_for_a_storage_tool(
+    reached: list[_Row], combined: list[_Row], machine: tuple
+) -> dict[int, dict[str, str]]:
+    """Every flag allowed on each file a storage tool reached; logs what that grants and what a deny still takes.
+
+    The tool had every action on `reached` at run time. Each file not already allowed
+    every flag is an over-grant (the agent gets the actions too). A deny on a combined row
+    that is, covers or lies under a reached path now applies to the tool: the owner
+    accepted that loss (D1, explicit denies are kept); each one is logged for the release
+    notes. `machine` is (org, flow, machine) for logs.
+    """
+    targets = {}
+    for file_id, path, _, _, flags in reached:
+        targets[file_id] = _EVERY_ACTION
+        if any(value != ALLOW for value in flags.values()):
+            _log_over_grant(*machine, path, "storage tool: every action")
+    reached_paths = [_path_key(path, item_type) for _, path, item_type, _, _ in reached]
+    for _, path, item_type, _, flags in combined:
+        path_key = _path_key(path, item_type)
+        if not any(
+            _covers(reached_path, path_key) or _covers(path_key, reached_path)
+            for reached_path in reached_paths
+        ):
+            continue
+        for flag in FLAGS:
+            if flags[flag] == DENY:
+                logger.warning(
+                    "Machine file access: storage tool: explicit deny now applies: org={} "
+                    "flow={} machine={} path={} flag={}",
+                    *machine,
+                    path,
+                    flag,
+                )
+    return targets
+
+
+def _covers(outer: str, inner: str) -> bool:
+    """Whether the row on path key `outer` reaches `inner`: the same path, or a folder holding it."""
+    return outer == inner or (outer.endswith("/") and inner.startswith(outer))
 
 
 @dataclass
@@ -453,6 +521,9 @@ class _AgentNodes:
 
     @classmethod
     def read(cls, apps, spec: _AgentNodeModel) -> "_AgentNodes":
+        # NOTE: one node model's nodes, surface links, surface rows and connections are held
+        # in memory at once: fine up to roughly 10^5 rows. Beyond that, process the nodes in
+        # chunks (read each chunk's surfaces and rows) instead.
         node_model = apps.get_model("tables", spec.node_model)
         nodes = {
             node_id: (graph_id, name, dict(zip(_SOFT_DELETE_FIELDS, state, strict=True)))
@@ -645,15 +716,17 @@ def _keep_what_storage_tools_reached_in_chats(apps, storage_tool_ids: set[int]) 
     )
     targets_by_agent: dict[int, dict[int, dict[str, str]]] = {}
     for agent_id, (org_id, _) in agents.items():
-        targets = {
-            file_id: _EVERY_ACTION
-            for file_id, _, _, file_org_id, flags in _combined(
+        combined = list(
+            _combined(
                 row
                 for surface_id in chat_surfaces[agent_id]
                 for row in surface_rows.get(surface_id, ())
             ).values()
-            if ALLOW in flags.values() and file_org_id == org_id
-        }
+        )
+        reached = [row for row in combined if ALLOW in row[4].values() and row[3] == org_id]
+        targets = _every_action_for_a_storage_tool(
+            reached, combined, (org_id, None, f"realtime chat of agent {agent_id}")
+        )
         if targets:
             targets_by_agent[agent_id] = targets
     if not targets_by_agent:
@@ -874,23 +947,45 @@ def _converted_snapshot(version, flows: _Flows, lookups: _SnapshotLookups) -> di
     """A converted copy of the version's snapshot; the stored one is not touched.
 
     Raises:
-        _UnreadableSnapshot: The snapshot does not have the shape a flow version stores.
+        _UnreadableSnapshot: The snapshot has no list of node objects.
     """
     snapshot = deepcopy(version.snapshot)
-    graph_id = version.graph_id
-    file_ids = flows.live_file_ids.get(graph_id, [])
-    for node in _snapshot_nodes(snapshot):
-        node_type = node.get("node_type")
-        for list_field, prefix in _SLOTS_BY_NODE_TYPE.get(node_type, ()):
-            flags = _granted_flags(node, prefix)
-            if flags and file_ids:
-                _merge_snapshot_rows(
-                    _rows_under(node, list_field, create=True),
-                    {file_id: dict.fromkeys(flags, ALLOW) for file_id in file_ids},
-                )
-        if node_type in _AGENT_NODE_TYPES:
-            _keep_what_a_snapshot_agent_node_reached(node, version, flows, lookups)
+    nodes = _snapshot_nodes(snapshot)
+    for index, node in enumerate(nodes):
+        # A node that cannot be read stays as stored; the version's other nodes are converted.
+        converted = deepcopy(node)
+        try:
+            _convert_snapshot_node(converted, version, flows, lookups)
+        except _UnreadableSnapshot as error:
+            logger.warning(
+                "Machine file access: node {} of flow version {} (flow {}) left as it is: {}",
+                node.get("id"),
+                version.pk,
+                version.graph_id,
+                error,
+            )
+            continue
+        nodes[index] = converted
     return snapshot
+
+
+def _convert_snapshot_node(node: dict, version, flows: _Flows, lookups: _SnapshotLookups) -> None:
+    """Convert one stored node in place.
+
+    Raises:
+        _UnreadableSnapshot: The node does not have the shape a flow version stores.
+    """
+    file_ids = flows.live_file_ids.get(version.graph_id, [])
+    node_type = node.get("node_type")
+    for list_field, prefix in _SLOTS_BY_NODE_TYPE.get(node_type, ()):
+        flags = _granted_flags(node, prefix)
+        if flags and file_ids:
+            _merge_snapshot_rows(
+                _rows_under(node, list_field, create=True),
+                {file_id: dict.fromkeys(flags, ALLOW) for file_id in file_ids},
+            )
+    if node_type in _AGENT_NODE_TYPES:
+        _keep_what_a_snapshot_agent_node_reached(node, version, flows, lookups)
 
 
 def _keep_what_a_snapshot_agent_node_reached(
