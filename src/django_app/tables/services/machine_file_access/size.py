@@ -20,15 +20,10 @@ def assert_list_fits(access: CompiledFileAccess) -> None:
         MachineFileAccessTooLargeError: The list does not fit.
         CredentialScopeValidationError: A path holds an IAM wildcard or policy variable.
     """
-    org_prefix = org_storage_prefix(_LONGEST_ID)
     longest_target_type = max(CODE_RUN_TARGETS, key=len)
     build_temporary_policy(
         settings.STORAGE_BUCKET_NAME,
-        access=CompiledFileAccess(
-            entries=tuple(
-                entry.model_copy(update={"path": f"{org_prefix}/{entry.path}"})
-                for entry in access.entries
-            )
-        ),
-        own_folders={f"{org_prefix}/{storage_path_for_test_run(longest_target_type, _LONGEST_ID)}"},
+        org_prefix=org_storage_prefix(_LONGEST_ID),
+        access=access,
+        own_folders={storage_path_for_test_run(longest_target_type, _LONGEST_ID)},
     )

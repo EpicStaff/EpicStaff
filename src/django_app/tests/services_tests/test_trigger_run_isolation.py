@@ -23,7 +23,7 @@ def first_publish_fails(monkeypatch):
     publish_calls = []
 
     def publish(
-        *, session_data, org_id, storage_credentials=None, storage_credentials_by_grant=None
+        *, session_data, org_id, storage_credentials_by_access_key=None
     ):
         publish_calls.append(org_id)
         if len(publish_calls) == 1:

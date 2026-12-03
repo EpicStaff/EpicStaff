@@ -50,12 +50,11 @@ class OrgStorageCredentialCheckError(StorageCredentialError):
 
 
 class CredentialScopeValidationError(StorageCredentialError):
-    """The trusted scope for an execution_id is missing, malformed, or has
-    `storage_allowed_paths` that escape `storage_org_prefix`. Raised before
-    any MinIO API call."""
+    """The file access of an execution is missing or malformed, or a path escapes the
+    organization's prefix. Raised before any MinIO API call."""
 
     status_code = 400
-    default_detail = "This request doesn't specify which files it needs. Check the file attachments in your flow."
+    default_detail = "This request doesn't specify which files it needs."
     default_code = "credential_scope_validation_error"
 
 

@@ -193,6 +193,9 @@ class TaskNodeData(BaseModel):
     tools: list[BaseToolData] = []
     collections: list[CollectionSpec] = []
     s3_files: list[S3FileSpec] = []
+    # The key of the node's account (see `SessionData.storage_credentials_by_access_key`),
+    # which its storage-using python tools run with; None when no tool uses storage.
+    storage_access_key: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -216,6 +219,9 @@ class AgentNodeData(BaseModel):
     tools: list[BaseToolData] = []
     collections: list[CollectionSpec] = []
     s3_files: list[S3FileSpec] = []
+    # The key of the node's account (see `SessionData.storage_credentials_by_access_key`),
+    # which its storage-using python tools run with; None when no tool uses storage.
+    storage_access_key: str | None = None
     tasks: list[AgentNodeTaskData] = []
 
     model_config = ConfigDict(from_attributes=True)

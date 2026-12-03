@@ -19,7 +19,7 @@ from tables.services.machine_file_access.size import assert_list_fits
 
 ALLOW, DENY, UNSET = "allow", "deny", "unset"
 GET, PUT, DELETE, LIST = "s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:ListBucket"
-OWN_FOLDER = "org_1/sessions/5/"
+OWN_FOLDER = "sessions/5/"
 
 compiler = MachineFileAccessCompiler()
 
@@ -31,12 +31,9 @@ def _row(path, *, list_=UNSET, view=UNSET, edit=UNSET, delete=UNSET):
 
 def _policy(access: CompiledFileAccess) -> dict:
     """The policy of a session run of org 1 holding `access`."""
-    namespaced = CompiledFileAccess(
-        entries=tuple(
-            entry.model_copy(update={"path": f"org_1/{entry.path}"}) for entry in access.entries
-        )
+    return build_temporary_policy(
+        "bucket", org_prefix="org_1", access=access, own_folders={OWN_FOLDER}
     )
-    return build_temporary_policy("bucket", access=namespaced, own_folders={OWN_FOLDER})
 
 
 def _object_actions(policy: dict, effect: str, path: str) -> set[str]:
@@ -178,6 +175,28 @@ def test_deny_beats_allow_across_combined_lists(swapped):
             denied_actions={StorageAction.WRITE},
         ),
     )
+
+
+@pytest.mark.parametrize("folder_effect", [ALLOW, DENY])
+def test_a_folder_row_never_reaches_a_sibling_whose_name_starts_the_same(folder_effect):
+    policy = _policy(
+        compiler.compile([_row("fin/", view=folder_effect), _row("finance/x.csv", view=ALLOW)])
+    )
+
+    assert _can(policy, GET, "org_1/finance/x.csv")
+    assert _can(policy, GET, "org_1/fin/x.csv") is (folder_effect == ALLOW)
+
+
+def test_a_deny_on_a_sibling_of_the_runs_own_folder_leaves_the_own_folder_usable():
+    policy = _policy(
+        compiler.compile([_row("sessions/50/", list_=DENY, view=DENY, edit=DENY, delete=DENY)])
+    )
+
+    for action in (GET, PUT, DELETE):
+        assert _can(policy, action, "org_1/sessions/5/out.csv")
+        assert not _can(policy, action, "org_1/sessions/50/out.csv")
+    assert _can(policy, LIST, "org_1/sessions/5/")
+    assert not _can(policy, LIST, "org_1/sessions/50/")
 
 
 def test_single_file_has_no_list_bucket_prefix_entry():

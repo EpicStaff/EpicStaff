@@ -82,7 +82,7 @@ def _stub_publish(monkeypatch, session_manager: SessionManagerService | None = N
         sm.redis_service, "publish_session_data", lambda session_data, **kwargs: 2
     )
     monkeypatch.setattr(
-        session_credential_service, "issue_for_session", lambda **kwargs: None
+        session_credential_service, "issue_session_accounts", lambda **kwargs: {}
     )
     return sm
 

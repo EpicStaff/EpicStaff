@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from agents.services.node_surface_service import NodeSurfaceService
 from src.shared.models import AgentNodeData, AgentNodeTaskData, CombinedSurfaceData
+from src.shared.models.storage_scope import StorageAccessEntry
 from tables.models.graph_models import AgentNode
 from tables.services.base_node_payload_service import BaseNodePayloadService
 
@@ -22,11 +23,14 @@ class AgentNodePayloadService(BaseNodePayloadService):
         graph_id: int | None,
         session_id: int | None,
         org_id: int | None = None,
+        storage_access_by_key: dict[str, list[StorageAccessEntry]] | None = None,
     ) -> AgentNodeData:
         combined_surface = CombinedSurfaceData(
             **NodeSurfaceService.build_combined_surface(agent_node)
         )
-        s3_files = self._build_s3_pool(combined_surface, graph_id)
+        resources = self._build_surface_resources(
+            combined_surface, graph_id, session_id, org_id, storage_access_by_key
+        )
 
         return AgentNodeData(
             node_name=node_name,
@@ -34,11 +38,10 @@ class AgentNodePayloadService(BaseNodePayloadService):
             input_map=agent_node.input_map or {},
             output_variable_path=agent_node.output_variable_path,
             surface=combined_surface,
-            tools=self._build_tool_pool(
-                combined_surface, graph_id, session_id, s3_files, org_id=org_id
-            ),
+            tools=resources.tools,
             collections=self._build_collection_pool(combined_surface),
-            s3_files=s3_files,
+            s3_files=resources.s3_files,
+            storage_access_key=resources.storage_access_key,
             tasks=[
                 AgentNodeTaskData(
                     name=task.name,

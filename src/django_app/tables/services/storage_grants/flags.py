@@ -1,7 +1,7 @@
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
-from src.shared.models.storage_scope import StorageAction, StorageGrant
+from src.shared.models.storage_scope import StorageAction
 from tables.services.storage_grants.slots import GRANT_ACTION_NAMES, GrantSlot
 
 
@@ -38,10 +38,3 @@ def granted_actions(flag_sources: Iterable[GrantFlags]) -> frozenset[StorageActi
     for flags in flag_sources:
         actions |= flags.granted
     return frozenset(actions)
-
-
-def storage_grant_of(node, *, prefix: str = "") -> StorageGrant:
-    """The grant of a node's slot for the session payload."""
-    return StorageGrant(
-        **{name: getattr(node, f"{prefix}storage_grant_{name}") for _, name in GRANT_ACTION_NAMES}
-    )

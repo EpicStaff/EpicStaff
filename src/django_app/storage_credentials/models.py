@@ -8,8 +8,8 @@ from tables.models import (
 
 
 class TemporaryStorageAccount(models.Model):
-    # A session has one account, or several when its nodes carry different storage
-    # grants (see `SessionCredentialService.issue_for_session`).
+    # A session has one account, or several when its machines have different file
+    # access (see `SessionCredentialService.issue_session_accounts`).
     session = models.ForeignKey(
         Session,
         on_delete=models.CASCADE,

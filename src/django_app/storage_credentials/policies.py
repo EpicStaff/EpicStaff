@@ -120,13 +120,14 @@ def build_org_user_policy(bucket: str, org_prefix: str) -> dict[str, Any]:
 
 
 def build_temporary_policy(
-    bucket: str, *, access: CompiledFileAccess, own_folders: set[str]
+    bucket: str, *, org_prefix: str, access: CompiledFileAccess, own_folders: set[str]
 ) -> dict[str, Any]:
     """Policy for a per-execution temporary service account.
 
-    Paths are full storage keys, under the owning org's prefix (validated by
-    `CredentialScopeValidator` before this is called). `own_folders` are the run's own
-    folders and get every action. Each entry of `access` gets exactly its actions, and
+    Every path, of `access` and of `own_folders`, is org-relative. This is the one place
+    that places them under `org_prefix`, and it refuses any path that does not resolve
+    to a key under it, or that lies in the org's recycle bin. `own_folders` are the run's
+    own folders and get every action. Each entry of `access` gets exactly its actions, and
     nothing is added: READ maps to s3:GetObject, plus ListBucket on a folder, so its files
     can be found; LIST to ListBucket on a folder only; WRITE to s3:PutObject; DELETE to
     s3:DeleteObject. A denied action becomes an explicit Deny on the entry's path, which
@@ -151,15 +152,21 @@ def build_temporary_policy(
     policy over a size limit (see `_assert_policy_fits`).
 
     Raises:
-        CredentialScopeValidationError: nothing is left to allow, or a path holds an IAM
-            wildcard or policy variable (`*`, `?`, `${`).
+        CredentialScopeValidationError: nothing is left to allow, the org has no prefix,
+            or a path escapes it, names the recycle bin, or holds an IAM wildcard or
+            policy variable (`*`, `?`, `${`).
         MachineFileAccessTooLargeError: the policy exceeds the backend's size limit.
     """
-    own_resources = {_normalize_path(folder) for folder in own_folders}
+    normalized_prefix = org_prefix.strip().strip("/")
+    if not normalized_prefix:
+        raise CredentialScopeValidationError(
+            "This organization isn't set up for file storage yet. Please contact support."
+        )
+    own_resources = {_resource_in_org(normalized_prefix, folder) for folder in own_folders}
     allowed_on: dict[str, frozenset[str]] = dict.fromkeys(own_resources, _EVERY_S3_ACTION)
     denied_on: dict[str, frozenset[str]] = {}
     for entry in access.entries:
-        resource = _normalize_path(entry.path)
+        resource = _resource_in_org(normalized_prefix, entry.path)
         allowed_on[resource] = allowed_on.get(resource, frozenset()) | _s3_actions(
             entry.allowed_actions, resource
         )
@@ -168,17 +175,10 @@ def build_temporary_policy(
         )
     denied_on = _without_denies_on_own_folders(allowed_on, denied_on, own_resources)
     if not any(allowed_on.values()):
-        raise CredentialScopeValidationError(
-            "This request doesn't specify which files it needs. Check the file "
-            "attachments in your flow."
-        )
+        raise CredentialScopeValidationError("This run has no files it may use.")
 
     bucket_arn = f"arn:aws:s3:::{bucket}"
-    # Every path sits under its org prefix (CredentialScopeValidator), so its first
-    # segment is the org whose recycle bin must stay out of reach.
-    trash_folders = sorted(
-        {f"{resource.split('/', 1)[0]}/{TRASH_DIRECTORY}" for resource in allowed_on}
-    )
+    trash_folders = [f"{normalized_prefix}/{TRASH_DIRECTORY}"]
     listable = _listed(allowed_on)
     # ponytail: a Deny on a folder's own prefixes stops listing it directly, but a
     # recursive listing (no delimiter) of an allowed folder above it still returns the
@@ -223,6 +223,22 @@ def build_temporary_policy(
     policy = {"Version": "2012-10-17", "Statement": statements}
     _assert_policy_fits(policy)
     return policy
+
+
+def _resource_in_org(org_prefix: str, path: str) -> str:
+    """The resource of an org-relative `path`; refuses one that leaves the org or reaches its recycle bin.
+
+    Fails closed: whatever the normalization makes of the path, the result must still lie
+    under `org_prefix`, so `..` and an empty path (the org root) are refused.
+    """
+    resource = _normalize_path(f"{org_prefix}/{path.strip().lstrip('/')}")
+    key = resource.removesuffix("/*")
+    if (
+        not key.startswith(f"{org_prefix}/")
+        or key.removeprefix(f"{org_prefix}/").split("/", 1)[0] == TRASH_DIRECTORY
+    ):
+        raise CredentialScopeValidationError(f"This file path isn't allowed: '{path}'.")
+    return resource
 
 
 def _is_folder(resource: str) -> bool:

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from agents.models.agent_models import (
@@ -36,6 +36,10 @@ from tables.models.graph_models import StorageFile
 from tables.models.knowledge_models.graphrag_models import GraphRag
 from tables.models.knowledge_models.naive_rag_models import NaiveRag
 from tables.models.python_models import PythonCodeTool
+from tables.services.machine_file_access.compiler import (
+    CompiledFileAccess,
+    MachineFileAccessCompiler,
+)
 from tables.services.rag_lookup_service import RagLookupService
 
 if TYPE_CHECKING:
@@ -56,6 +60,10 @@ class RealtimeAgentSurfaceResolution:
     rag_llm_connection: dict[str, str] | None = None
     rag_embedder_parameters: dict[str, Any] | None = None
     rag_llm_parameters: dict[str, Any] | None = None
+    # What the chat's storage-using tools may reach: compiled from the same surfaces.
+    storage_access: CompiledFileAccess = field(
+        default_factory=lambda: CompiledFileAccess(entries=())
+    )
 
 
 @dataclass
@@ -88,17 +96,23 @@ class RealtimeSurfaceService:
         self.converter_service = converter_service
 
     def resolve(self, agent_definition: AgentDefinition) -> RealtimeAgentSurfaceResolution:
-        combined_surface = self._build_combined_surface(agent_definition)
+        """Resolve the chat's tools, knowledge and file access from the agent's realtime surfaces.
 
-        storage_allowed_paths, storage_org_prefix = self._resolve_storage_grants(
-            combined_surface["storage_items"],
-            org_id=agent_definition.org_id,
+        The surfaces are the agent's default surfaces placed for ALL or REALTIME, plus its
+        owned surfaces that have no default-surface row. Their file rows combine into the
+        one file access every storage-using tool of the chat runs with.
+        """
+        combined_surface = self._build_combined_surface(agent_definition)
+        org_id = agent_definition.org_id
+
+        storage_access = self._compile_storage_access(
+            combined_surface["storage_items"], org_id=org_id
         )
         tools = self._resolve_python_tools(
             combined_surface["python_tools"],
-            storage_allowed_paths=storage_allowed_paths,
-            storage_org_prefix=storage_org_prefix,
-            org_id=agent_definition.org_id,
+            storage_access=storage_access,
+            storage_org_prefix=org_storage_prefix(org_id) if org_id is not None else None,
+            org_id=org_id,
         )
         self._warn_on_mcp_tools(combined_surface["mcp_tools"])
 
@@ -106,6 +120,7 @@ class RealtimeSurfaceService:
 
         return RealtimeAgentSurfaceResolution(
             tools=tools,
+            storage_access=storage_access,
             **vars(knowledge_res),
         )
 
@@ -138,7 +153,7 @@ class RealtimeSurfaceService:
     def _resolve_python_tools(
         self,
         python_tool_entries: list[dict],
-        storage_allowed_paths: list[str],
+        storage_access: CompiledFileAccess,
         storage_org_prefix: str | None,
         org_id: int | None,
     ) -> list[BaseToolData]:
@@ -159,13 +174,13 @@ class RealtimeSurfaceService:
             python_tool = python_tools_by_id.get(connection.python_tool)
             if python_tool is None:
                 continue
-            # A storage tool with no attached files is kept (not dropped, not an
+            # A storage tool with no files to reach is kept (not dropped, not an
             # error): no storage account is minted for the chat, and the realtime
             # service tells the model the tool has no files when it is called.
             tools.append(
                 self.converter_service.convert_tool_to_base_tool_pydantic(
                     python_tool,
-                    storage_allowed_paths_override=storage_allowed_paths,
+                    storage_access=storage_access,
                     storage_org_prefix_override=storage_org_prefix,
                     org_id_override=org_id,
                     connection=connection,
@@ -173,36 +188,28 @@ class RealtimeSurfaceService:
             )
         return tools
 
-    def _resolve_storage_grants(
-        self, storage_item_entries: list[dict], org_id: int | None
-    ) -> tuple[list[str], str | None]:
-        """Resolve allowed storage paths + org prefix from the agent-definition's
-        own surface, mirroring the inclusion rule in
-        `base_node_payload_service.BaseNodePayloadService._build_s3_pool`: a
-        `StorageFile` qualifies if it has any ALLOW flag among
-        can_list/can_view/can_edit/can_delete.
-        """
-        allowed_file_ids = [
-            entry["storage_file"]
-            for entry in storage_item_entries
-            if "allow"
-            in (
-                entry.get("can_list", "unset"),
-                entry.get("can_view", "unset"),
-                entry.get("can_edit", "unset"),
-                entry.get("can_delete", "unset"),
+    @staticmethod
+    def _compile_storage_access(
+        storage_item_entries: list[dict], org_id: int | None
+    ) -> CompiledFileAccess:
+        """Compile the combined surface's file rows, deny rows included, of the agent's own org."""
+        if not storage_item_entries or org_id is None:
+            return CompiledFileAccess(entries=())
+        files_by_id = StorageFile.objects.filter(
+            pk__in=[entry["storage_file"] for entry in storage_item_entries], org_id=org_id
+        ).in_bulk()
+        return MachineFileAccessCompiler().compile(
+            (
+                files_by_id[entry["storage_file"]].path,
+                files_by_id[entry["storage_file"]].item_type,
+                entry["can_list"],
+                entry["can_view"],
+                entry["can_edit"],
+                entry["can_delete"],
             )
-        ]
-        if not allowed_file_ids or org_id is None:
-            return [], None
-
-        storage_files = list(StorageFile.objects.filter(pk__in=allowed_file_ids, org_id=org_id))
-        if not storage_files:
-            return [], None
-
-        allowed_paths = [storage_file.path for storage_file in storage_files]
-        storage_org_prefix = org_storage_prefix(org_id)
-        return allowed_paths, storage_org_prefix
+            for entry in storage_item_entries
+            if entry["storage_file"] in files_by_id
+        )
 
     def _warn_on_mcp_tools(self, mcp_tool_entries: list[dict]) -> None:
         for entry in mcp_tool_entries:

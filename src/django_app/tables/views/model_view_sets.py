@@ -495,9 +495,6 @@ class PythonCodeToolViewSet(
     keeps it unchanged whatever those hold.
     """
 
-    # No StorageGrantCheckedViewSetMixin, by design: a tool's `use_storage` has no grant
-    # boxes to check. This is an accepted risk. See `_visit_tools` in
-    # storage_credentials/services/storage_demand_collector.py.
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.TOOLS
     entity_permission_kind = "python_tool"

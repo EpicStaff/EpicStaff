@@ -14,7 +14,9 @@ import pytest
 
 from tables.models import Graph, PythonCode, PythonCodeTool, PythonCodeToolConfig, PythonNode
 from rbac.models import Organization
+from src.shared.models.storage_scope import StorageAccessEntry, StorageAction
 from tables.services.converter_service import ConverterService
+from tables.services.machine_file_access.compiler import CompiledFileAccess
 
 
 @pytest.fixture
@@ -80,8 +82,8 @@ def test_convert_python_code_tool_to_pydantic_honors_storage_overrides_without_g
     converter,
 ):
     """No graph_id at all (e.g. a realtime agent-definition session) --
-    storage_allowed_paths/storage_org_prefix/org_id must still resolve when
-    explicit overrides are supplied, instead of silently staying None."""
+    storage_allowed_paths/storage_org_prefix/org_id must still resolve from the
+    machine's file access and the explicit overrides, instead of silently staying None."""
     org = Organization.objects.create(name="Org F")
     code = PythonCode.objects.create(code="def main(**kw): return kw")
     tool = PythonCodeTool.objects.create(
@@ -96,7 +98,15 @@ def test_convert_python_code_tool_to_pydantic_honors_storage_overrides_without_g
     data = converter.convert_python_code_tool_to_pydantic(
         tool,
         graph_id=None,
-        storage_allowed_paths_override=["notes/report.txt"],
+        storage_access=CompiledFileAccess(
+            entries=(
+                StorageAccessEntry(
+                    path="notes/report.txt",
+                    allowed_actions={StorageAction.READ},
+                    denied_actions=set(),
+                ),
+            )
+        ),
         storage_org_prefix_override=f"org_{org.pk}",
         org_id_override=org.pk,
     )
