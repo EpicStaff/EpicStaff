@@ -193,6 +193,7 @@
                 @for (item of flatTree(); track item.node.id) {
                     <div
                         class="tree-row"
+                        data-test="label-dropdown-row"
                         [class.selected]="isSelected(item.node.id)"
                         [style.paddingLeft]="getIndentPadding(item.depth)"
                         (click)="toggleSelection(item.node.id)"
@@ -306,6 +307,7 @@
                     >
                     <app-button
                         type="primary"
+                        data-test="label-dropdown-save-button"
                         (click)="save()"
                         >Save changes</app-button
                     >

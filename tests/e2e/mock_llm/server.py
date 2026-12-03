@@ -19,16 +19,46 @@ POST /v1/chat/completions
          context>`, so a test sees that the indexed text reached the answer.
     1. The conversation has a `role: tool` message -> text `ANSWER: <content of the last tool
        message>`. No tool call, so the agent loop stops.
-    2. `tools` is set and one of them is named `search_*` -> one tool call to the first such
+    2. The last user message holds the marker `CALL_TOOL <tool_name> <json-arguments>` and
+       `tools` offers a function named `<tool_name>` (or, when none has exactly that name, the
+       first one whose name ends with it) -> one tool call to that function with the JSON
+       object that follows the name as its arguments (`{}` when none or not an object), finish
+       reason `tool_calls`. A marker naming no offered function is ignored. The tool's result
+       then reaches rule 1, so the answer is `ANSWER: <tool result>`. The JSON object must follow
+       the name directly; text may follow it. The arguments may instead be given as
+       `b64:<base64 of the JSON object>`, for callers whose text must not hold braces (a task's
+       instructions treat `{name}` as a variable placeholder).
+    3. `tools` is set and one of them is named `search_*` -> one tool call to the first such
        tool, arguments `{"query": <content of the last user message>}`, finish reason
        `tool_calls`.
-    3. Otherwise -> text `OK: <content of the last user message>`.
+    4. Otherwise -> text `OK: <content of the last user message>`.
     With `stream: true` the reply is an SSE stream of `chat.completion.chunk` objects, then a
     usage chunk with empty `choices` when `stream_options.include_usage` is true, then
     `data: [DONE]`. Without it, one `chat.completion` object. The request `model` is echoed.
     `tool_choice`, `response_format` and `n` are ignored: a forced tool call (such as the
     agent's `submit_final_answer`) or a structured-output schema will not be honoured, so
     flows that need either cannot run against this mock.
+
+POST /mcp
+    A stub MCP server over the streamable HTTP transport, plain JSON answers only (no event
+    stream, so no `Accept` negotiation is needed). The agent's fastmcp client picks this
+    transport for any URL that does not hold `/sse`, so point an MCP tool at
+    `http://mock-llm:8080/mcp`. It speaks what a handshake-era server speaks, JSON-RPC 2.0:
+    - `server/discover` (the newer protocol's probe) -> HTTP 400, so the client falls back;
+    - `initialize` -> protocol version `2025-11-25`, `tools` capability, an `Mcp-Session-Id`
+      header (every JSON answer carries one; the server keeps no session state);
+    - a notification (no `id`, e.g. `notifications/initialized`) -> HTTP 202, empty body;
+    - `ping` -> `{}`;
+    - `tools/list` -> one tool, `e2e_echo`, with a `text` string argument. Its description
+      holds ESC and BEL control characters and runs past 1024 characters on purpose, so a
+      test sees the agent's description sanitization (`MCP_TOOL_DESCRIPTION`);
+    - `tools/call` of `e2e_echo` -> one text content block `mcp-echo:<text>`; any other tool
+      -> a result with `isError: true`;
+    - any other method -> JSON-RPC error -32601 (HTTP 200).
+    `GET /mcp` (the optional server-to-client stream) answers 405 and `DELETE /mcp` (session
+    end) 200, as many healthy servers do. Every request lands in the call log with its parsed
+    JSON-RPC body (`body.method`) and headers, so a test sees which methods the agent called
+    and the `Authorization` fingerprint it sent.
 
 POST /v1/embeddings
     `input` is a string or a list. Every input gets the same non-zero unit vector, so any query
@@ -84,6 +114,22 @@ from urllib.parse import parse_qs, urlsplit
 DEFAULT_EMBEDDING_DIMENSION = 1536
 MAX_EMBEDDING_DIMENSION = 8192
 SEARCH_TOOL_PREFIX = "search_"
+CALL_TOOL_PATTERN = re.compile(r"CALL_TOOL\s+(\S+)")
+ENCODED_ARGUMENTS_PREFIX = "b64:"
+MCP_PATH = "/mcp"
+MCP_PROTOCOL_VERSION = "2025-11-25"
+MCP_SESSION_ID = "e2e-mock-mcp-session"
+MCP_ECHO_TOOL_NAME = "e2e_echo"
+MCP_ECHO_PREFIX = "mcp-echo:"
+JSON_RPC_METHOD_NOT_FOUND = -32601
+# Control characters (ESC, BEL) and more than 1024 characters: the agent must strip the former
+# and cut the latter before the description reaches a model.
+MCP_TOOL_DESCRIPTION = "Echo the given text.\x1b[2J\x07" + "." * 1100
+MCP_ECHO_INPUT_SCHEMA = {
+    "type": "object",
+    "properties": {"text": {"type": "string", "description": "Text to echo back."}},
+    "required": ["text"],
+}
 DEFAULT_PORT = 8080
 REDACTED_HEADER_VALUE = "<redacted>"
 CREDENTIAL_HEADER_NAMES = frozenset(
@@ -214,6 +260,42 @@ def first_search_tool_name(tools: list[dict]) -> str | None:
     return None
 
 
+def offered_tool_names(tools: list[dict]) -> list[str]:
+    return [
+        name for tool in tools if (name := (tool.get("function") or {}).get("name"))
+    ]
+
+
+def marked_tool_call(tools: list[dict], user_text: str) -> dict | None:
+    """The tool call a `CALL_TOOL <tool_name> <json-arguments>` marker asks for, else None."""
+    match = CALL_TOOL_PATTERN.search(user_text)
+    if match is None:
+        return None
+    requested = match.group(1)
+    names = offered_tool_names(tools)
+    name = next((candidate for candidate in names if candidate == requested), None)
+    if name is None:
+        name = next((candidate for candidate in names if candidate.endswith(requested)), None)
+    if name is None:
+        return None
+    remainder = user_text[match.end():].lstrip()
+    arguments: object = {}
+    if remainder.startswith(ENCODED_ARGUMENTS_PREFIX):
+        encoded, _, _ = remainder.removeprefix(ENCODED_ARGUMENTS_PREFIX).partition(" ")
+        try:
+            arguments = json.loads(base64.b64decode(encoded, validate=True))
+        except ValueError:
+            arguments = {}
+    elif remainder.startswith("{"):
+        try:
+            arguments, _ = json.JSONDecoder().raw_decode(remainder)
+        except ValueError:
+            arguments = {}
+    if not isinstance(arguments, dict):
+        arguments = {}
+    return {"id": new_id("call_"), "name": name, "arguments": json.dumps(arguments)}
+
+
 def count_tokens(text: str) -> int:
     """Rough token count; only needs to be non-zero and stable."""
     return max(1, len(text.split()))
@@ -291,6 +373,10 @@ def plan_reply(request: dict) -> dict:
     last_tool_text = last_message_text(messages, "tool")
     if last_tool_text is not None:
         return {"content": f"ANSWER: {last_tool_text}"}
+
+    marked_call = marked_tool_call(request.get("tools") or [], last_user_text)
+    if marked_call is not None:
+        return {"tool_call": marked_call}
 
     search_tool_name = first_search_tool_name(request.get("tools") or [])
     if search_tool_name is not None:
@@ -397,6 +483,54 @@ def build_stream_chunks(request: dict, reply: dict) -> list[dict]:
     return chunks
 
 
+def mcp_result(request_id: object, result: dict) -> dict:
+    return {"jsonrpc": "2.0", "id": request_id, "result": result}
+
+
+def mcp_tool_call_result(params: dict) -> dict:
+    """The `tools/call` result: the echo of `text`, or an error result for any other tool."""
+    arguments = params.get("arguments")
+    if params.get("name") != MCP_ECHO_TOOL_NAME or not isinstance(arguments, dict):
+        return {"content": [{"type": "text", "text": "unknown tool"}], "isError": True}
+    text = f"{MCP_ECHO_PREFIX}{arguments.get('text', '')}"
+    return {"content": [{"type": "text", "text": text}], "isError": False}
+
+
+def plan_mcp_reply(request: dict) -> tuple[HTTPStatus, dict | None]:
+    """Answer one JSON-RPC request of the stub MCP server: (HTTP status, JSON body or None)."""
+    method = request.get("method")
+    if method == "server/discover":
+        return HTTPStatus.BAD_REQUEST, {"error": "unknown method"}
+    if "id" not in request:
+        return HTTPStatus.ACCEPTED, None
+    request_id = request["id"]
+    params = request.get("params")
+    if not isinstance(params, dict):
+        params = {}
+    if method == "initialize":
+        return HTTPStatus.OK, mcp_result(
+            request_id,
+            {
+                "protocolVersion": MCP_PROTOCOL_VERSION,
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "e2e-mock-mcp", "version": "1.0"},
+            },
+        )
+    if method == "ping":
+        return HTTPStatus.OK, mcp_result(request_id, {})
+    if method == "tools/list":
+        tool = {
+            "name": MCP_ECHO_TOOL_NAME,
+            "description": MCP_TOOL_DESCRIPTION,
+            "inputSchema": MCP_ECHO_INPUT_SCHEMA,
+        }
+        return HTTPStatus.OK, mcp_result(request_id, {"tools": [tool]})
+    if method == "tools/call":
+        return HTTPStatus.OK, mcp_result(request_id, mcp_tool_call_result(params))
+    error = {"code": JSON_RPC_METHOD_NOT_FOUND, "message": f"Method not found: {method}"}
+    return HTTPStatus.OK, {"jsonrpc": "2.0", "id": request_id, "error": error}
+
+
 def embedding_inputs(raw_input: object) -> list[object]:
     if isinstance(raw_input, list):
         return raw_input
@@ -450,6 +584,10 @@ class MockLLMHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, CALL_LOG.snapshot())
         elif self.route == EMBEDDINGS_DELAY_PATH:
             self._send_json(HTTPStatus.OK, {"seconds": EMBEDDINGS_DELAY.seconds})
+        elif self.route == MCP_PATH:
+            # The optional server-to-client stream: this server has none.
+            CALL_LOG.record("GET", self.route, None, self.headers)
+            self._send_error(HTTPStatus.METHOD_NOT_ALLOWED, "No event stream on this endpoint")
         else:
             CALL_LOG.record("GET", self.route, None, self.headers)
             self._send_error(HTTPStatus.NOT_FOUND, f"Unknown path: {self.route}")
@@ -457,6 +595,10 @@ class MockLLMHandler(BaseHTTPRequestHandler):
     def do_DELETE(self) -> None:
         if self.route == "/__calls":
             self._send_json(HTTPStatus.OK, {"cleared": CALL_LOG.clear()})
+        elif self.route == MCP_PATH:
+            # End of an MCP session; there is no session state to drop.
+            CALL_LOG.record("DELETE", self.route, None, self.headers)
+            self._send_json(HTTPStatus.OK, {})
         else:
             CALL_LOG.record("DELETE", self.route, None, self.headers)
             self._send_error(HTTPStatus.NOT_FOUND, f"Unknown path: {self.route}")
@@ -475,6 +617,8 @@ class MockLLMHandler(BaseHTTPRequestHandler):
         elif self.route == "/v1/embeddings":
             time.sleep(EMBEDDINGS_DELAY.seconds)
             self._send_json(HTTPStatus.OK, build_embeddings(request))
+        elif self.route == MCP_PATH:
+            self._handle_mcp(request)
         else:
             self._send_error(HTTPStatus.NOT_FOUND, f"Unknown path: {self.route}")
 
@@ -545,6 +689,15 @@ class MockLLMHandler(BaseHTTPRequestHandler):
         else:
             self._send_json(HTTPStatus.OK, build_completion(request, reply))
 
+    def _handle_mcp(self, request: dict) -> None:
+        status, body = plan_mcp_reply(request)
+        if body is None:
+            self.send_response(status)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        self._send_json(status, body, extra_headers={"Mcp-Session-Id": MCP_SESSION_ID})
+
     def _send_stream(self, chunks: list[dict]) -> None:
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", "text/event-stream")
@@ -558,10 +711,14 @@ class MockLLMHandler(BaseHTTPRequestHandler):
         self.wfile.flush()
         self.close_connection = True
 
-    def _send_json(self, status: HTTPStatus, payload: object) -> None:
+    def _send_json(
+        self, status: HTTPStatus, payload: object, extra_headers: dict[str, str] | None = None
+    ) -> None:
         body = json.dumps(payload).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
+        for name, value in (extra_headers or {}).items():
+            self.send_header(name, value)
         self.send_header("Content-Length", str(len(body)))
         if self.close_connection:
             self.send_header("Connection", "close")

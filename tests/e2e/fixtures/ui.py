@@ -1,7 +1,8 @@
 """Browser (Playwright) resources for the UI journeys.
 
 superadmin_client + other_org + viewer_role_id -> ui_user
-superadmin_client -> ui_editor_role_id -> editor_page;  + viewer_role_id -> viewer_page
+superadmin_client -> ui_editor_role_id -> editor_account -> editor_page -> editor_client
+  + viewer_role_id -> viewer_page
 superadmin_client + bootstrap -> superadmin_page
 user_client -> runnable_python_flow
 browser_context_args: pytest-playwright settings for this stack
@@ -12,6 +13,7 @@ user's logins. A browser session cannot be saved and reused either: refresh toke
 single-use (rotated and blacklisted), so every journey logs in a fresh user of its own.
 """
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 import pytest
@@ -158,13 +160,42 @@ def ui_editor_role_id(superadmin_client: ApiClient, org_id: int) -> int:
 
 
 @pytest.fixture
-def editor_page(
-    page: Page, superadmin_client: ApiClient, anonymous_client: ApiClient, org_id: int, ui_editor_role_id: int
-) -> Page:
+def editor_account(
+    superadmin_client: ApiClient, anonymous_client: ApiClient, org_id: int, ui_editor_role_id: int
+) -> tuple[UiCredentials, int]:
+    """A fresh user with the UI editor role (not logged in on the page): its credentials and id."""
+    return create_ui_user(superadmin_client, anonymous_client, org_id, ui_editor_role_id)
+
+
+@pytest.fixture
+def editor_page(page: Page, editor_account: tuple[UiCredentials, int]) -> Page:
     """The page, logged in as a fresh user with the UI editor role (flows, agents, tools, knowledge)."""
-    credentials, _ = create_ui_user(superadmin_client, anonymous_client, org_id, ui_editor_role_id)
+    credentials, _ = editor_account
     log_in(page, credentials.email, credentials.password)
     return page
+
+
+@pytest.fixture
+def editor_client(
+    editor_page: Page, editor_account: tuple[UiCredentials, int], anonymous_client: ApiClient, org_id: int
+) -> Iterator[ApiClient]:
+    """An API client acting as the editor the page is logged in as.
+
+    For what only its author sees (saved filter presets). One more login of that user's email:
+    the throttle allows five a minute, and this journey has used two by now.
+    """
+    credentials, _ = editor_account
+    login = protect(
+        anonymous_client.post(
+            "/api/auth/login/", json={"email": credentials.email, "password": credentials.password}, expect=200
+        ).json()
+    )
+    client = ApiClient.with_jwt(BASE_URL, login["access"], org_id)
+    del login
+    try:
+        yield client
+    finally:
+        client.close()
 
 
 @pytest.fixture
