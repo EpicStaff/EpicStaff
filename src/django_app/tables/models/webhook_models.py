@@ -257,6 +257,17 @@ class RealtimeChannel(OrgScopedModel, LastEditTrackedModel, EnabledToggleFields,
     def webhook_token(self) -> str:
         return str(self.token)
 
+    @property
+    def voice_url(self) -> str | None:
+        """The address Twilio calls for this channel, or None when the server has no public address.
+
+        The only place `/voice/<token>` is built. Whether Twilio can reach it is
+        `webhook_reachability.twilio_voice_url_error`'s answer.
+        """
+        if not settings.WEBHOOK_PUBLIC_BASE_URL:
+            return None
+        return f"{settings.WEBHOOK_PUBLIC_BASE_URL}/voice/{self.token}"
+
 
 class TwilioChannel(SoftDeleteFields):
     """
@@ -320,24 +331,3 @@ class TwilioChannel(SoftDeleteFields):
 
     def __str__(self):
         return f"Twilio/{self.phone_number or self.account_sid}"
-
-    def webhook_trigger_error(self) -> str | None:
-        """Check that Twilio can call this channel's webhook trigger.
-
-        Returns an error message when the channel has no live trigger or the server's
-        public address is not public https, or None when Twilio can reach the trigger.
-        """
-        webhook_trigger = self.webhook_trigger
-        # A forward FK reads binned rows too: a trigger in the recycle bin counts as none.
-        if not webhook_trigger or not webhook_trigger.active:
-            return "No webhook trigger configured for this channel"
-
-        from tables.services.webhook_reachability import (
-            TWILIO_NEEDS_PUBLIC_HTTPS,
-            trigger_has_public_https_url,
-        )
-
-        if not trigger_has_public_https_url(webhook_trigger):
-            return TWILIO_NEEDS_PUBLIC_HTTPS
-
-        return None

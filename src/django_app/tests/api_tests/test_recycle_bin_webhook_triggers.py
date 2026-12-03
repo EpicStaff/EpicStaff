@@ -133,7 +133,6 @@ def test_a_twilio_channel_keeps_its_trigger_through_bin_and_restore_and_loses_it
         trigger.delete()
         twilio.refresh_from_db()
         assert twilio.webhook_trigger_id == trigger.pk
-        assert twilio.webhook_trigger_error() == "No webhook trigger configured for this channel"
 
         RestoreService.restore(WebhookTrigger.all_objects.get(pk=trigger.pk))
         twilio.refresh_from_db()
