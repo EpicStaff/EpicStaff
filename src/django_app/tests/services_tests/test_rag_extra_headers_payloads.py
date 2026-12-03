@@ -221,9 +221,10 @@ def test_node_rag_credentials_resolve_the_rag_once(
     )
     node = KnowledgeNode.objects.select_related("source_collection").get(pk=node.pk)
 
-    # One query for the RAG, then for the embedder and the LLM each: the config, its model
-    # and the model's provider, which names the connection's LiteLLM arguments.
-    with django_assert_num_queries(7):
+    # One query for the RAG, then for the embedder and the LLM each: the config, its model,
+    # the model's provider, which names the connection's LiteLLM arguments, and the
+    # organization's model policy.
+    with django_assert_num_queries(9):
         credentials = ConverterService._node_rag_credentials(node)
 
     assert credentials.embedder_api_key_secret_id == secret.pk

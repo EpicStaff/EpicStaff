@@ -260,3 +260,21 @@ def test_a_non_string_text_from_the_model_is_reported_as_a_failure(
         "explanations": [],
         "failures": [{"id": BLOCK_ID, "detail": "No explanation was generated for this step."}],
     }
+
+
+@pytest.mark.django_db
+def test_cdt_explain_surfaces_model_not_allowed(acme_client, cdt_node, config_with_key, acme):
+    from ai_models.models import OrganizationModelPolicy
+
+    OrganizationModelPolicy.objects.create(org=acme, enabled_llm_models=[])
+
+    with mock.patch("litellm.acompletion") as completion:
+        response = acme_client.post(_url(cdt_node.id), _body(config_with_key.id), format="json")
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert response.json()["code"] == "cdt_explain_llm_config_invalid"
+    assert response.json()["message"] == (
+        f"LLM config 'with-key' uses model '{MODEL_NAME}'. Model is not allowed in this "
+        "organization. Choose another model in Settings → AI Models and try again."
+    )
+    completion.assert_not_called()
