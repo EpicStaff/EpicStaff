@@ -1,8 +1,9 @@
 """What one principal may do on single items of an organization."""
 
 from collections.abc import Iterable
-from functools import cached_property
+from functools import cached_property, reduce
 from itertools import starmap
+from operator import or_
 from typing import NamedTuple
 
 from django.db import connection
@@ -75,7 +76,7 @@ class EntityPermissionResolver:
     internal have no actions, exactly like an item that does not exist. The recycle bin
     alone asks about its items (`include_binned`).
 
-    The `file_*` methods, `pass_through_folder_paths` and `all_inside_have` speak about
+    The `file_*` methods, `pass_through_folder_paths` and `_items_inside` speak about
     storage paths. A path is written as `StorageFile.path` holds it: from the
     organization's root, no leading "/", a folder ending with "/". They read the
     role's file rules once for this resolver.
@@ -296,26 +297,38 @@ class EntityPermissionResolver:
         """
         return self._holds(mask, Permission.CREATE) and not self._holds(mask, Permission.READ)
 
-    def all_inside_have(self, folder_path: str, action: Permission) -> tuple[bool, int]:
-        """Return whether `action` is held on everything inside a folder, and how many items lack it.
+    def _items_inside(self, folder_paths: Iterable[str]) -> dict[str, list[Model]]:
+        """Return the stored items inside each folder, each with `entity_permissions_mask`, in one query.
 
-        Counts every file and folder below `folder_path` in one query, hidden ones
-        included; the folder itself is not counted. "" is the root; the final "/" of
-        `folder_path` may be left out.
+        Hidden items included; a folder is not inside itself, and an item inside two of
+        the folders is listed under both. Each item has its name and the kind's rule
+        fields loaded, so a refusal can name it. No folders, no query.
 
         Raises:
-            ValueError: `folder_path` starts with "/".
+            ValueError: A folder path starts with "/".
         """
+        folders = {path: _StoredPath.of_folder(path) for path in folder_paths}
+        if not folders:
+            return {}
         kind = self._file_kind
-        mask = self._file_rules.mask_expression(default_mask=self._default_mask(kind))
-        lacking = (
+        rows = (
             self._rows_in_scope(kind)
-            .annotate(**{_MASK_ANNOTATION: mask})
-            .filter(_StoredPath.of_folder(folder_path).holds_q())
-            .exclude(self._holding(action))
-            .count()
+            .filter(reduce(or_, (folder.holds_q() for folder in folders.values())))
+            .annotate(
+                **{
+                    _MASK_ANNOTATION: self._file_rules.mask_expression(
+                        default_mask=self._default_mask(kind)
+                    )
+                }
+            )
+            .only("pk", kind.name_field, *kind._rule_item_fields)
         )
-        return lacking == 0, lacking
+        inside: dict[str, list[Model]] = {path: [] for path in folders}
+        for row in rows:
+            for path, folder in folders.items():
+                if folder.holds(row.path):
+                    inside[path].append(row)
+        return inside
 
     @cached_property
     def _file_kind(self) -> EntityPermissionKind:

@@ -8,8 +8,8 @@ from agents.serializers.surface_serializers import (
 from django.db import transaction
 from rest_framework import serializers
 from tables.serializers.utils.reference_names import ReferenceNamesSerializerMixin
-from tables.services.machine_file_access.lists import (
-    _ceiling_for_request,
+from tables.services.machine_file_access.ceiling import _ceiling_for_request
+from tables.services.machine_file_access.node_lists import (
     _prepare_node_lists,
     _take_node_lists,
     _write_node_lists,

@@ -8,6 +8,9 @@ from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
 from tables.import_export.schemas import ImportSettings
 
+# `import_entity` was not told which existing row the entry maps onto.
+_NOT_LOOKED_UP = object()
+
 
 class EntityImportExportStrategy(ABC):
     entity_type: EntityType
@@ -57,10 +60,16 @@ class EntityImportExportStrategy(ABC):
         id_mapper: IDMapper,
         is_main: bool = False,
         settings: ImportSettings = None,
+        *,
+        reusable: Any = _NOT_LOOKED_UP,
         **kwargs,
     ) -> Any:
-        """
-        Standard import - checks for existing first.
+        """Import one entry of the file: map it onto an existing row, or create it.
+
+        Args:
+            reusable: The existing row `_find_reusable` returned for this entry, or None
+                to create it. A caller that has asked already passes the answer, so the
+                entry is judged once; without it, it is asked here.
         """
         old_id = data.get("id")
 
@@ -80,7 +89,11 @@ class EntityImportExportStrategy(ABC):
         if is_main and not self.reuse_when_main:
             instance = self.create_entity(data, id_mapper, **create_kwargs)
         else:
-            existing = self._find_reusable(data, id_mapper, org_id=kwargs.get("org_id"))
+            existing = (
+                self._find_reusable(data, id_mapper, org_id=kwargs.get("org_id"))
+                if reusable is _NOT_LOOKED_UP
+                else reusable
+            )
             if existing:
                 return existing
 

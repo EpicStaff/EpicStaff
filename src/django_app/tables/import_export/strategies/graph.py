@@ -46,7 +46,7 @@ from tables.models import (
 )
 from tables.models.graph_models import ClassificationDecisionTablePrompt
 from tables.models.label_models import Label
-from tables.services.machine_file_access.lists import _file_ids_in_node_lists
+from tables.services.machine_file_access.node_lists import _file_ids_in_node_lists
 from tables.services.node_number_service import NodeNumberService, source_order_key
 from tables.services.secrets.pinned_principal_rules import pinned_principal_of_user
 from tables.services.secrets.secret_code_inspector import SecretCodeInspector

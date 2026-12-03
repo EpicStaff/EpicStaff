@@ -445,7 +445,7 @@ def test_graph_copy_is_authored_with_acting_user(client_as, admin_acme, acme, so
     "acting_user", [None, SystemServicePrincipal()], ids=["no-user", "system-principal"]
 )
 def test_graph_copy_without_a_real_user_is_unauthored(source_flow, acting_user):
-    copied_graph = GraphCopyService().copy(source_flow, user=acting_user)
+    copied_graph = GraphCopyService().copy(source_flow, user=acting_user).instance
 
     assert copied_graph.created_by_id is None
     assert set(_node_authors(copied_graph).values()) == {None}

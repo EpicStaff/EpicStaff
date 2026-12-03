@@ -84,6 +84,8 @@ KNOWN_SKIPS = {
     "SecretUsageCountListSerializer",
     # A list wrapper: needs a child to instantiate; its child carries only a StorageFile field.
     "SurfaceStorageItemListSerializer",
+    # The same list wrapper for a node's file access list; its child carries only a StorageFile field.
+    "_StorageAccessRowsSerializer",
 }
 
 #: The number of Secret-targeting field occurrences Check 1 discovers today. A floor,

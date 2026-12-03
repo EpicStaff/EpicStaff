@@ -517,6 +517,16 @@ class TestPayloadMixin(models.Model):
         abstract = True
 
 
+def _storage_access_list_fields(model: type[models.Model]) -> list[str]:
+    """The model's fields holding a file access list (`NodeStorageAccessList`)."""
+    return [
+        field.name
+        for field in model._meta.fields
+        if field.related_model is not None
+        and field.related_model._meta.label == "tables.NodeStorageAccessList"
+    ]
+
+
 def _storage_access_rows_for_hash(instance: models.Model) -> dict[str, list]:
     """The rows of each file access list `instance` owns, by field, as its content hash reads them.
 
@@ -525,15 +535,10 @@ def _storage_access_rows_for_hash(instance: models.Model) -> dict[str, list]:
     prefetch of `<field>__storage_items__storage_file` answers it.
     """
     rows_by_field = {}
-    for field in instance._meta.fields:
-        if (
-            field.related_model is None
-            or field.related_model._meta.label != "tables.NodeStorageAccessList"
-        ):
-            continue
-        access_list = getattr(instance, field.name)
+    for field_name in _storage_access_list_fields(type(instance)):
+        access_list = getattr(instance, field_name)
         items = [] if access_list is None else access_list.storage_items.all()
-        rows_by_field[field.name] = sorted(
+        rows_by_field[field_name] = sorted(
             [item.storage_file.path, item.can_list, item.can_view, item.can_edit, item.can_delete]
             for item in items
         )
@@ -589,7 +594,14 @@ class ContentHashMixin(models.Model):
         if not self._state.adding:
             expected_hash = getattr(self, "_expected_hash", None)
             if expected_hash is not None:
-                current = self.__class__.objects.get(pk=self.pk)
+                # The stored hash reads the rows of the node's file access lists: loaded
+                # together, not one query per row.
+                current = self.__class__.objects.prefetch_related(
+                    *(
+                        f"{field_name}__storage_items__storage_file"
+                        for field_name in _storage_access_list_fields(self.__class__)
+                    )
+                ).get(pk=self.pk)
                 if current.content_hash != expected_hash:
                     from tables.exceptions import ContentHashConflictError
 

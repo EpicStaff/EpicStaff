@@ -252,6 +252,21 @@ class AgentDefinitionStrategy(EntityImportExportStrategy):
 
         return agent_definition
 
+    def _find_reusable(
+        self, data: dict, id_mapper: IDMapper, org_id: int | None
+    ) -> AgentDefinition | None:
+        """Reuse a matching agent only if the importer holds the file access rows of its owned surfaces.
+
+        Reusing the agent maps the file's owned surfaces onto the agent's own
+        (`import_entity`), which a node of the file then attaches; the rule of
+        `SurfaceStrategy._find_reusable` applies to them. Otherwise a new agent is
+        created, with new owned surfaces without rows.
+        """
+        existing = super()._find_reusable(data, id_mapper, org_id)
+        if existing is None or not id_mapper._holds_file_access_of(existing.owned_surfaces.all()):
+            return None
+        return existing
+
     def find_existing(
         self, data: dict, id_mapper: IDMapper, org_id: int | None = None
     ) -> AgentDefinition | None:

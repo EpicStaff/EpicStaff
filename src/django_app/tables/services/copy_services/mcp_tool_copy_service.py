@@ -4,7 +4,7 @@ from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.authorship import record_last_edit, resolve_author
 from tables.models import Label
 from tables.models.mcp_models import McpTool
-from tables.services.copy_services.base_copy_service import BaseCopyService
+from tables.services.copy_services.base_copy_service import BaseCopyService, _CopyResult
 from tables.services.copy_services.helpers import next_copy_name
 
 
@@ -21,7 +21,7 @@ class McpToolCopyService(BaseCopyService):
         name: str | None = None,
         org_id: int | None = None,
         user=None,
-    ) -> McpTool:
+    ) -> _CopyResult:
         target_org_id = org_id if org_id is not None else tool.org_id
         base_name = name if name else tool.name
         # A copy without an acting user is internal and checks nothing.
@@ -44,4 +44,4 @@ class McpToolCopyService(BaseCopyService):
             record_last_edit(new_tool, user)
 
         new_tool.labels.set(tool.labels.filter(scope=Label.Scope.TOOL, org_id=new_tool.org_id))
-        return new_tool
+        return _CopyResult(new_tool)

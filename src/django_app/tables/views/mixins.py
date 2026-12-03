@@ -80,7 +80,7 @@ class CopyActionMixin:
             extra["org_id"] = self.get_active_org_id()
         try:
             with transaction.atomic():
-                result = self.copy_service_class()._copy_reporting(
+                result = self.copy_service_class().copy(
                     instance, name=name, user=request.user, **extra
                 )
                 record_copy(instance, result.instance)

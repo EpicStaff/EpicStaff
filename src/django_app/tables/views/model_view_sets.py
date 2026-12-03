@@ -3077,12 +3077,16 @@ class AuditFilterPresetViewSet(OrgScopedViewSetMixin, ExportJobActionMixin, view
         preset = self.get_object()
         serializer = AuditFilterPresetCopySerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        clone = AuditFilterPresetCopyService().copy(
-            preset,
-            name=serializer.validated_data.get("name"),
-            org_id=self.get_active_org_id(),
-            created_by=request.user,
-            is_shared=serializer.validated_data["is_shared"],
+        clone = (
+            AuditFilterPresetCopyService()
+            .copy(
+                preset,
+                name=serializer.validated_data.get("name"),
+                org_id=self.get_active_org_id(),
+                created_by=request.user,
+                is_shared=serializer.validated_data["is_shared"],
+            )
+            .instance
         )
         record_copy(preset, clone)
         return Response(self.get_serializer(clone).data, status=201)

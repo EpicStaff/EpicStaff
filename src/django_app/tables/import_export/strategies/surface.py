@@ -96,6 +96,19 @@ class SurfaceStrategy(EntityImportExportStrategy):
 
         return surface
 
+    def _find_reusable(self, data: dict, id_mapper: IDMapper, org_id: int | None) -> Surface | None:
+        """Reuse a matching surface only if the importer holds all of its file access rows.
+
+        Every surface an import maps onto, for a node's `surface_list` or an agent's
+        default surfaces, comes through here. Its rows are not in the file, so another
+        surface with the same content would hand the importer's flow or agent file
+        actions the importer lacks; the entry then gets a new surface without rows.
+        """
+        existing = super()._find_reusable(data, id_mapper, org_id)
+        if existing is None or not id_mapper._holds_file_access_of([existing]):
+            return None
+        return existing
+
     def find_existing(self, data: dict, id_mapper: IDMapper, org_id: int | None = None) -> Surface:
         # Entries that reach this method are shared: nest_owned_surface_entries
         # hands owned ones to AgentDefinitionStrategy. A shared entry reuses only

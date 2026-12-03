@@ -142,7 +142,7 @@ class SurfaceService:
             CATALOG_SURFACE_CONTENT,
             org_id=source.org_id,
             actor=SecretActor.for_user(user, source.org_id),
-            file_access=file_access,
+            file_access=file_access.from_source(source.name),
         )
         return clone
 

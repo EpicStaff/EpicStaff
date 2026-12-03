@@ -280,7 +280,7 @@ CREATE_PATHS = [
     (
         FLOW,
         "copy",
-        copied(FLOW, lambda flow, org, user: GraphCopyService().copy(flow, org_id=org.id, user=user)),
+        copied(FLOW, lambda flow, org, user: GraphCopyService().copy(flow, org_id=org.id, user=user).instance),
     ),
     (FLOW, "import", imported(EntityType.GRAPH, FLOW)),
     (FLOW, "new flow from a version", flow_from_version),
@@ -303,7 +303,7 @@ CREATE_PATHS = [
             AGENT,
             lambda agent, org, user: AgentDefinitionCopyService().copy(
                 agent, org_id=org.id, user=user
-            ),
+            ).instance,
         ),
     ),
     (AGENT, "import", imported(EntityType.AGENT_DEFINITION, AGENT)),
@@ -327,7 +327,7 @@ CREATE_PATHS = [
             PYTHON_TOOL,
             lambda tool, org, user: PythonCodeToolCopyService().copy(
                 tool, org_id=org.id, user=user
-            ),
+            ).instance,
         ),
     ),
     (PYTHON_TOOL, "import", imported(EntityType.PYTHON_CODE_TOOL, PYTHON_TOOL)),
@@ -345,7 +345,7 @@ CREATE_PATHS = [
         "copy",
         copied(
             MCP_TOOL,
-            lambda tool, org, user: McpToolCopyService().copy(tool, org_id=org.id, user=user),
+            lambda tool, org, user: McpToolCopyService().copy(tool, org_id=org.id, user=user).instance,
         ),
     ),
     (MCP_TOOL, "import", imported(EntityType.MCP_TOOL, MCP_TOOL)),

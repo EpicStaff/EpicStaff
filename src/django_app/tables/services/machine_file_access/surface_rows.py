@@ -1,0 +1,123 @@
+"""The file access rows surfaces give agents: a surface's own rows and the surfaces of a node.
+
+Attaching a surface counts as adding its rows (spec 8.2), so every place that attaches
+one, a node save, a copy or an import, is judged here.
+"""
+
+from collections.abc import Iterable
+
+from agents.models.surface_models import (
+    AgentInlineSurfaceStorageItem,
+    InlineSurfaceStorageItem,
+    SurfaceStorageItem,
+)
+from django.db.models import Model
+from tables.models.graph_models import AgentNode, TaskNode
+from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling
+from tables.services.machine_file_access.default_surfaces import _assert_new_owner_may_get
+from tables.services.machine_file_access.errors import MachineFileAccessDeniedError
+from tables.services.machine_file_access.rows import (
+    _assert_fits,
+    _rows_in,
+    _rows_of,
+    _rows_of_data,
+    _surface_rows,
+)
+
+# The rows of a task or agent node's own (inline) surface: its storage item model and the
+# path from a row to the node.
+_INLINE_SURFACE_ROWS: dict[type[Model], tuple[type[Model], str]] = {
+    TaskNode: (InlineSurfaceStorageItem, "inline_surface__task_node"),
+    AgentNode: (AgentInlineSurfaceStorageItem, "agent_inline_surface__agent_node"),
+}
+
+
+def _assert_node_surfaces_may_be_set(
+    ceiling: MachineFileAccessCeiling, model: type[Model], node: Model | None, validated_data: dict
+) -> None:
+    """Check a task or agent node's save against the rows its surfaces give its agent.
+
+    The rows of every surface in the node's `surface_list` and of its own surface are
+    compared as one set before and after the save: only rows added or widened need the
+    saver's actions, so attaching a surface with rows the saver does not hold is refused
+    and an unchanged node always saves. The node's own surface, when the save carries
+    it, must fit one credential. Runs before anything is written.
+
+    Raises:
+        MachineFileAccessTooLargeError: The node's own surface does not fit one credential.
+        MachineFileAccessDeniedError: The saver lacks an action a new or wider row needs.
+    """
+    if "surface_list" not in validated_data and "inline_surface" not in validated_data:
+        return
+    item_model, node_path = _INLINE_SURFACE_ROWS[model]
+    stored_surface_ids = (
+        set() if node is None else set(node.surface_list.values_list("pk", flat=True))
+    )
+    stored_inline_rows = (
+        [] if node is None else _rows_of(item_model.objects.filter(**{node_path: node}))
+    )
+    surface_ids = (
+        {surface.pk for surface in validated_data["surface_list"]}
+        if "surface_list" in validated_data
+        else stored_surface_ids
+    )
+    inline_rows = stored_inline_rows
+    if "inline_surface" in validated_data:
+        inline_data = validated_data["inline_surface"]
+        inline_rows = _rows_of_data(inline_data.get("storage_items", []) if inline_data else [])
+        _assert_fits(inline_rows)
+    surface_rows = _surface_rows(stored_surface_ids | surface_ids)
+    ceiling.assert_may_set(
+        before=[*_rows_in(surface_rows, stored_surface_ids), *stored_inline_rows],
+        after=[*_rows_in(surface_rows, surface_ids), *inline_rows],
+    )
+
+
+def _assert_surface_rows_may_be_set(
+    ceiling: MachineFileAccessCeiling, surface: Model | None, validated_data: dict
+) -> None:
+    """Check a surface save against the rows it gives: each agent using it gets them.
+
+    Its own rows, when the save carries them, must fit one credential and need the
+    saver's actions where they are new or wider. Handing a stored surface to another
+    owner agent gives that agent's realtime chat its rows as saved
+    (`_assert_new_owner_may_get`). Runs before anything is written.
+
+    Raises:
+        MachineFileAccessTooLargeError: The rows do not fit one credential.
+        MachineFileAccessDeniedError: The saver lacks an action a new or wider row needs.
+    """
+    stored = [] if surface is None else _rows_of(SurfaceStorageItem.objects.filter(surface=surface))
+    rows = stored
+    if "storage_items" in validated_data:
+        rows = _rows_of_data(validated_data["storage_items"])
+        _assert_fits(rows)
+        ceiling.assert_may_set(before=stored, after=rows)
+    new_owner = validated_data.get("owner_agent")
+    # A new surface needs no owner check: every row of it was checked as added above.
+    if surface is not None and new_owner is not None and new_owner.pk != surface.owner_agent_id:
+        _assert_new_owner_may_get(ceiling, new_owner, surface.pk, rows)
+
+
+def _surfaces_refused_anew(
+    ceiling: MachineFileAccessCeiling, surface_ids: Iterable[int]
+) -> set[int]:
+    """The surfaces among `surface_ids` whose rows the saver may not attach anywhere anew.
+
+    Attaching a surface anew counts as adding every row it has. One query for the rows,
+    then the ceiling's queries for each surface that grants something.
+    """
+    rows_by_surface = _surface_rows(surface_ids)
+    return {
+        surface_id
+        for surface_id, rows in rows_by_surface.items()
+        if ceiling.refusal(before=(), after=rows) is not None
+    }
+
+
+def _refusal_of_attaching(
+    ceiling: MachineFileAccessCeiling, surface_ids: Iterable[int]
+) -> MachineFileAccessDeniedError | None:
+    """The ceiling's refusal of the surfaces' rows judged together: a file reached twice counts once."""
+    rows_by_surface = _surface_rows(surface_ids)
+    return ceiling.refusal(before=(), after=_rows_in(rows_by_surface, rows_by_surface))

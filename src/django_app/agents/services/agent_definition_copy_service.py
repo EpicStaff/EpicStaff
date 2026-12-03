@@ -11,7 +11,7 @@ from tables.models.base_models import copied_field_values
 from tables.models.realtime_models import RealtimeAgentDefinition
 from tables.services.copy_services.base_copy_service import BaseCopyService, _CopyResult
 from tables.services.copy_services.helpers import name_lock_key, next_copy_name
-from tables.services.machine_file_access.lists import _FileAccessCopy
+from tables.services.machine_file_access.copying import _FileAccessCopy
 
 from agents.exceptions import AgentWithOwnedSurfacesRequiresSurfacesCreateError
 from agents.models.agent_models import AgentDefaultSurface, AgentDefinition
@@ -38,18 +38,8 @@ class AgentDefinitionCopyService(BaseCopyService):
     def __init__(self, resolver: PermissionResolver | None = None):
         self._resolver = resolver or PermissionResolver()
 
-    def copy(
-        self,
-        agent: AgentDefinition,
-        name: str | None = None,
-        org_id: int | None = None,
-        user=None,
-    ) -> AgentDefinition:
-        """Create the copy in the agent's own organization and return it (`_copy_reporting`)."""
-        return self._copy_reporting(agent, name=name, org_id=org_id, user=user).instance
-
     @transaction.atomic
-    def _copy_reporting(
+    def copy(
         self,
         agent: AgentDefinition,
         name: str | None = None,

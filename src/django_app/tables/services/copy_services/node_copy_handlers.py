@@ -42,7 +42,7 @@ from tables.services.copy_services.inline_surface_copy_helpers import (
     copy_node_inline_surface,
 )
 from tables.services.key_value_table_service import KeyValueTableService
-from tables.services.machine_file_access.lists import _FileAccessCopy
+from tables.services.machine_file_access.copying import _FileAccessCopy
 from tables.services.secrets.secret_use_service import SecretActor
 
 
@@ -106,7 +106,9 @@ def copy_file_extractor_node(
         graph=graph,
         node_number=node_number,
         created_by=resolve_author(user),
-        storage_access_list=file_access.node_list(node.storage_access_list, graph.org_id),
+        storage_access_list=file_access.from_source(node.node_name).node_list(
+            node.storage_access_list, graph.org_id
+        ),
         **get_base_node_fields(node),
     )
 
@@ -150,7 +152,9 @@ def copy_audio_transcription_node(
         graph=graph,
         node_number=node_number,
         created_by=resolve_author(user),
-        storage_access_list=file_access.node_list(node.storage_access_list, graph.org_id),
+        storage_access_list=file_access.from_source(node.node_name).node_list(
+            node.storage_access_list, graph.org_id
+        ),
         **get_base_node_fields(node),
     )
 
@@ -186,7 +190,9 @@ def copy_python_node(
         node_number=node_number,
         created_by=resolve_author(user),
         python_code=new_code,
-        storage_access_list=file_access.node_list(node.storage_access_list, graph.org_id),
+        storage_access_list=file_access.from_source(node.node_name).node_list(
+            node.storage_access_list, graph.org_id
+        ),
         **get_base_node_fields(node),
     )
 
@@ -207,7 +213,9 @@ def copy_webhook_trigger_node(
         node_name=node.node_name,
         webhook_trigger=node.webhook_trigger,
         python_code=new_code,
-        storage_access_list=file_access.node_list(node.storage_access_list, graph.org_id),
+        storage_access_list=file_access.from_source(node.node_name).node_list(
+            node.storage_access_list, graph.org_id
+        ),
         metadata=node.metadata,
         test_payload=node.test_payload,
     )
@@ -374,8 +382,12 @@ def copy_classification_decision_table_node(
         default_next_node_id=node.default_next_node_id,
         next_error_node_id=node.next_error_node_id,
         metadata=node.metadata,
-        pre_storage_access_list=file_access.node_list(node.pre_storage_access_list, graph.org_id),
-        post_storage_access_list=file_access.node_list(node.post_storage_access_list, graph.org_id),
+        pre_storage_access_list=file_access.from_source(node.node_name).node_list(
+            node.pre_storage_access_list, graph.org_id
+        ),
+        post_storage_access_list=file_access.from_source(node.node_name).node_list(
+            node.post_storage_access_list, graph.org_id
+        ),
     )
 
     new_prompts = ClassificationDecisionTablePrompt.objects.bulk_create(

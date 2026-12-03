@@ -9,7 +9,7 @@ from rest_framework.exceptions import ValidationError
 
 from agents.models import Surface
 from agents.services.surface_service import SurfaceService
-from tables.services.machine_file_access.lists import _FileAccessCopy
+from tables.services.machine_file_access.copying import _FileAccessCopy
 from rbac.models.enums import Permission, ResourceType
 from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper

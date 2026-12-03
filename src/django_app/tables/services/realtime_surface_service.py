@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -81,6 +82,31 @@ class RealtimeKnowledgeResolution:
     rag_llm_parameters: dict[str, Any] | None = None
 
 
+def _surfaces_reaching_realtime(
+    default_rows: Iterable[tuple[int, str]], owned_surface_ids: Iterable[int]
+) -> list[int]:
+    """The surfaces a realtime chat with an agent gets, by id: the one rule of which do.
+
+    Its default surfaces placed for all or realtime, then the surfaces it owns that have
+    no default-surface row. Any row for a surface, whatever its place, opts an owned
+    surface out of that implicit "all", even one scoping it to chat or flow.
+
+    Args:
+        default_rows: The agent's default-surface rows as (surface id, place).
+        owned_surface_ids: The surfaces the agent owns, in the order they are combined.
+    """
+    default_rows = list(default_rows)
+    explicit_surface_ids = {surface_id for surface_id, _ in default_rows}
+    return [
+        *(
+            surface_id
+            for surface_id, place in default_rows
+            if place in (SurfacePlace.ALL, SurfacePlace.REALTIME)
+        ),
+        *(surface_id for surface_id in owned_surface_ids if surface_id not in explicit_surface_ids),
+    ]
+
+
 GRAPH_SEARCH_CONFIG_FIELDS: tuple[tuple[str, type], ...] = (
     ("graph_basic_search_config", GraphRagBasicSearchParams),
     ("graph_local_search_config", GraphRagLocalSearchParams),
@@ -125,23 +151,22 @@ class RealtimeSurfaceService:
         )
 
     def _build_combined_surface(self, agent_definition: AgentDefinition) -> dict:
-        all_default_surfaces = list(
+        default_rows = list(
             AgentDefaultSurface.objects.filter(agent_definition=agent_definition).select_related(
                 "surface"
             )
         )
-        # Any explicit row for a surface — regardless of place — opts it out of
-        # the implicit-ALL fallback below, even if that row scopes it to chat/flow.
-        explicit_surface_ids = {row.surface_id for row in all_default_surfaces}
-
+        owned_surfaces = list(agent_definition.owned_surfaces.all())
+        surfaces_by_id = {row.surface_id: row.surface for row in default_rows} | {
+            surface.id: surface for surface in owned_surfaces
+        }
         surfaces = [
-            row.surface
-            for row in all_default_surfaces
-            if row.place in (SurfacePlace.ALL, SurfacePlace.REALTIME)
+            surfaces_by_id[surface_id]
+            for surface_id in _surfaces_reaching_realtime(
+                [(row.surface_id, row.place) for row in default_rows],
+                [surface.id for surface in owned_surfaces],
+            )
         ]
-        for surface in agent_definition.owned_surfaces.all():
-            if surface.id not in explicit_surface_ids:
-                surfaces.append(surface)
 
         # Combining reads only the surfaces' rules, so authorship is never loaded.
         surface_dicts = [

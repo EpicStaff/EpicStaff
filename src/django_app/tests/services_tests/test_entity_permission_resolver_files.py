@@ -469,7 +469,6 @@ def test_other_organizations_files_are_never_reached(acme, beta, support):
         "finance/a.csv",
     }
     assert resolver.mask_of(FILE, beta_file) == 0
-    assert resolver.all_inside_have("finance/", DELETE) == (False, 1)
 
 
 @pytest.mark.django_db
@@ -624,57 +623,6 @@ def test_folder_hidden_by_default_leads_to_a_file_with_its_own_rule(acme):
     assert resolver.pass_through_folder_paths("finance/") == {"finance/2024/"}
 
 
-# ---- everything inside a folder ----
-
-
-@pytest.mark.django_db
-def test_all_inside_have_counts_blockers(acme, support):
-    store(acme, "reports/a.csv", "reports/b.csv", "reports/c.csv")
-    file_rule(support, acme, "reports/", READ | DELETE)
-    file_rule(support, acme, "reports/b.csv", READ)
-    resolver = resolver_of(support, acme)
-
-    assert resolver.all_inside_have("reports/", DELETE) == (False, 1)
-    assert resolver.all_inside_have("reports/", READ) == (True, 0)
-
-
-@pytest.mark.django_db
-def test_all_inside_have_looks_at_what_lies_inside_the_folder_only(acme, support):
-    store(
-        acme,
-        "reports/a.csv",
-        "reports/2024/b.csv",
-        "reports-old/c.csv",
-        "reports.csv",
-        "100%/d.csv",
-        "1000/e.csv",
-    )
-    file_rule(support, acme, "reports/2024/", READ | DELETE)
-    file_rule(support, acme, "100%/", READ | DELETE)
-    resolver = resolver_of(support, acme)
-
-    # `reports/a.csv` alone; the folder itself, its namesakes and the rest are not inside.
-    assert resolver.all_inside_have("reports/", DELETE) == (False, 1)
-    assert resolver.all_inside_have("reports", DELETE) == (False, 1)
-    assert resolver.all_inside_have("reports/2024/", DELETE) == (True, 0)
-    assert resolver.all_inside_have("100%/", DELETE) == (True, 0)
-    assert resolver.all_inside_have("nothing-here/", DELETE) == (True, 0)
-
-
-@pytest.mark.django_db
-def test_all_inside_the_root_is_the_whole_storage_of_the_organization(acme, beta, support):
-    store(acme, "readme.txt", "finance/a.csv")
-    store(beta, "beta-only.csv")
-    file_rule(support, acme, "finance/", READ | DELETE)
-    binned = "old.csv"
-    store(acme, binned)
-    StorageFileSync.on_soft_delete(acme.id, binned, user=None)
-    resolver = resolver_of(support, acme)
-
-    assert resolver.all_inside_have("", DELETE) == (False, 1)
-    assert resolver.all_inside_have("", READ) == (True, 0)
-
-
 # ---- hidden is missing ----
 
 
@@ -818,8 +766,6 @@ def test_path_written_from_the_root_is_refused(acme, support):
 
     with pytest.raises(ValueError, match="/finance/a.csv"):
         resolver.file_mask_for_path("/finance/a.csv")
-    with pytest.raises(ValueError, match="/finance"):
-        resolver.all_inside_have("/finance/", READ)
 
 
 # ---- queries ----
@@ -856,25 +802,6 @@ def test_rules_are_read_once_for_a_resolver(acme, support, django_assert_num_que
             "vault/shown.csv": 2,
         }
         assert resolver.pass_through_folder_paths("vault/") == set()
-    with django_assert_num_queries(1) as captured:
-        assert resolver.all_inside_have("vault/", READ) == (True, 0)
-    assert RULES_TABLE not in captured.captured_queries[0]["sql"]
-
-
-@pytest.mark.django_db
-def test_all_inside_have_counts_in_one_query_after_the_rules(
-    acme, support, django_assert_num_queries
-):
-    store(acme, *[f"reports/{number:03d}.csv" for number in range(30)])
-    file_rule(support, acme, "reports/", READ | DELETE)
-    file_rule(support, acme, "reports/007.csv", READ)
-    resolver = resolver_of(support, acme)
-
-    # A resolver that has not read the role's rules yet reads them first.
-    with django_assert_num_queries(2):
-        assert resolver.all_inside_have("reports/", DELETE) == (False, 1)
-    with django_assert_num_queries(1):
-        assert resolver.all_inside_have("reports/", EXPORT) == (False, 30)
 
 
 @pytest.mark.django_db
@@ -913,11 +840,11 @@ PRINCIPALS_WITHOUT_RULES = {
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("principal", "expected_mask", "everything_is_deletable"),
-    [("superadmin", 31, (True, 0)), ("built-in-role", 6, (False, 2)), ("no-role", 3, (False, 2))],
+    ("principal", "expected_mask"),
+    [("superadmin", 31), ("built-in-role", 6), ("no-role", 3)],
 )
 def test_superadmin_and_built_in_role_touch_no_rule_table(
-    acme, role_member, principal, expected_mask, everything_is_deletable, django_assert_num_queries
+    acme, role_member, principal, expected_mask, django_assert_num_queries
 ):
     store(acme, "finance/a.csv")
     # Never written for a built-in role; here to show such a row would not be read.
@@ -927,14 +854,12 @@ def test_superadmin_and_built_in_role_touch_no_rule_table(
     with django_assert_num_queries(0):
         masks = resolver.file_masks_for_paths(["finance/a.csv", "finance/", "new/upload.csv"])
         pass_through = resolver.pass_through_folder_paths("")
-    with django_assert_num_queries(2) as captured:
+    with django_assert_num_queries(1) as captured:
         masks_of_stored_rows = masks_of_rows(resolver, "finance/a.csv", "finance/")
-        deletable = resolver.all_inside_have("", DELETE)
 
     assert masks == dict.fromkeys(["finance/a.csv", "finance/", "new/upload.csv"], expected_mask)
     assert masks_of_stored_rows == dict.fromkeys(["finance/a.csv", "finance/"], expected_mask)
     assert pass_through == set()
-    assert deletable == everything_is_deletable
     assert all(RULES_TABLE not in query["sql"] for query in captured.captured_queries)
 
 

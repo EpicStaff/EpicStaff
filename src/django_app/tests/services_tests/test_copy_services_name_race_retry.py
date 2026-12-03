@@ -87,9 +87,9 @@ def test_python_code_tool_concurrent_copies_of_different_sources_sharing_clean_b
 
     outcomes = run_concurrently(
         [
-            lambda: PythonCodeToolCopyService().copy(source_a).name,
-            lambda: PythonCodeToolCopyService().copy(source_b).name,
-            lambda: PythonCodeToolCopyService().copy(source_c).name,
+            lambda: PythonCodeToolCopyService().copy(source_a).instance.name,
+            lambda: PythonCodeToolCopyService().copy(source_b).instance.name,
+            lambda: PythonCodeToolCopyService().copy(source_c).instance.name,
         ]
     )
 
@@ -110,9 +110,9 @@ def test_mcp_tool_concurrent_copies_of_different_sources_sharing_clean_base():
 
     outcomes = run_concurrently(
         [
-            lambda: McpToolCopyService().copy(source_a).name,
-            lambda: McpToolCopyService().copy(source_b).name,
-            lambda: McpToolCopyService().copy(source_c).name,
+            lambda: McpToolCopyService().copy(source_a).instance.name,
+            lambda: McpToolCopyService().copy(source_b).instance.name,
+            lambda: McpToolCopyService().copy(source_c).instance.name,
         ]
     )
 
@@ -132,7 +132,7 @@ def test_python_code_tool_concurrent_copies_of_same_source_get_unique_names():
     source = _make_python_code_tool(org, name="ConcurrentTool")
 
     outcomes = run_concurrently(
-        [lambda: PythonCodeToolCopyService().copy(source).name for _ in range(5)]
+        [lambda: PythonCodeToolCopyService().copy(source).instance.name for _ in range(5)]
     )
 
     for outcome in outcomes:
@@ -153,7 +153,7 @@ def test_mcp_tool_concurrent_copies_of_same_source_get_unique_names():
     source = _make_mcp_tool(org, name="ConcurrentMcp")
 
     outcomes = run_concurrently(
-        [lambda: McpToolCopyService().copy(source).name for _ in range(5)]
+        [lambda: McpToolCopyService().copy(source).instance.name for _ in range(5)]
     )
 
     for outcome in outcomes:
@@ -182,9 +182,9 @@ def test_graph_concurrent_copies_of_different_sources_sharing_clean_base():
 
     outcomes = run_concurrently(
         [
-            lambda: GraphCopyService().copy(source_a, org_id=org.id).name,
-            lambda: GraphCopyService().copy(source_b, org_id=org.id).name,
-            lambda: GraphCopyService().copy(source_c, org_id=org.id).name,
+            lambda: GraphCopyService().copy(source_a, org_id=org.id).instance.name,
+            lambda: GraphCopyService().copy(source_b, org_id=org.id).instance.name,
+            lambda: GraphCopyService().copy(source_c, org_id=org.id).instance.name,
         ]
     )
 
@@ -199,7 +199,7 @@ def test_graph_concurrent_copies_of_same_source_get_unique_names():
     source = Graph.objects.create(name="ConcurrentFlow", org=org)
 
     outcomes = run_concurrently(
-        [lambda: GraphCopyService().copy(source, org_id=org.id).name for _ in range(5)]
+        [lambda: GraphCopyService().copy(source, org_id=org.id).instance.name for _ in range(5)]
     )
 
     for outcome in outcomes:
@@ -248,7 +248,7 @@ def test_agent_concurrent_copies_of_same_source_get_unique_names():
     user = _make_superadmin("agent-same-source@example.com")
 
     def _copy() -> tuple[str, str]:
-        new_agent = AgentDefinitionCopyService().copy(source, org_id=org.id, user=user)
+        new_agent = AgentDefinitionCopyService().copy(source, org_id=org.id, user=user).instance
         return new_agent.name, Surface.objects.get(owner_agent=new_agent).name
 
     outcomes = run_concurrently([_copy for _ in range(4)])
@@ -283,8 +283,8 @@ def test_agent_copies_locking_crossed_name_families_do_not_deadlock():
 
     outcomes = run_concurrently(
         [
-            lambda: AgentDefinitionCopyService().copy(alpha, org_id=org.id, user=user).name,
-            lambda: AgentDefinitionCopyService().copy(beta, org_id=org.id, user=user).name,
+            lambda: AgentDefinitionCopyService().copy(alpha, org_id=org.id, user=user).instance.name,
+            lambda: AgentDefinitionCopyService().copy(beta, org_id=org.id, user=user).instance.name,
         ]
         * 2
     )
@@ -313,7 +313,7 @@ def test_python_code_tool_copy_still_raises_integrity_error_on_forced_collision(
     )
 
     with pytest.raises(IntegrityError):
-        PythonCodeToolCopyService().copy(source)
+        PythonCodeToolCopyService().copy(source).instance
 
 
 @pytest.mark.django_db
@@ -329,4 +329,4 @@ def test_mcp_tool_copy_still_raises_integrity_error_on_forced_collision(
     )
 
     with pytest.raises(IntegrityError):
-        McpToolCopyService().copy(source)
+        McpToolCopyService().copy(source).instance

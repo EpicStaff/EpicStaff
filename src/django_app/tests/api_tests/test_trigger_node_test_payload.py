@@ -262,7 +262,7 @@ class TestContentHash:
 @pytest.mark.django_db
 class TestCopyExportVersioning:
     def test_copy_keeps_test_payload(self, webhook_node, telegram_node):
-        new_graph = GraphCopyService().copy(webhook_node.graph, name="copied")
+        new_graph = GraphCopyService().copy(webhook_node.graph, name="copied").instance
 
         assert new_graph.webhook_trigger_node_list.get().test_payload == WEBHOOK_TEST_PAYLOAD
         assert new_graph.telegram_trigger_node_list.get().test_payload == TELEGRAM_TEST_PAYLOAD

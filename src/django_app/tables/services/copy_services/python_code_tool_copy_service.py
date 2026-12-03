@@ -11,7 +11,7 @@ from rbac.authorship import record_last_edit, resolve_author
 from tables.models import Label
 from tables.models.python_models import PythonCodeTool
 from tables.serializers.utils.description_sanitizer import sanitize_description
-from tables.services.copy_services.base_copy_service import BaseCopyService
+from tables.services.copy_services.base_copy_service import BaseCopyService, _CopyResult
 from tables.services.copy_services.helpers import copy_python_code, next_copy_name
 from tables.services.secrets.secret_use_service import SecretActor
 
@@ -48,7 +48,7 @@ class PythonCodeToolCopyService(BaseCopyService):
         name: str | None = None,
         org_id: int | None = None,
         user=None,
-    ) -> PythonCodeTool:
+    ) -> _CopyResult:
         """Copy `tool` into `org_id` (its own org by default) as a custom tool.
 
         A copy of a built-in tool that declares libraries gets its own venv with them:
@@ -108,7 +108,7 @@ class PythonCodeToolCopyService(BaseCopyService):
             raise
 
         new_tool.labels.set(tool.labels.filter(scope=Label.Scope.TOOL, org_id=target_org_id))
-        return new_tool
+        return _CopyResult(new_tool)
 
     @staticmethod
     def _create_libraries_venv(

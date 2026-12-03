@@ -8,7 +8,12 @@ else:
 - `size`: the check that a list still fits in one credential.
 - `ceiling`: the delegation ceiling, a machine gets only the file actions its configurer
   holds (`MachineFileAccessCeiling`).
-- `lists`: every write of a list, checked against the ceiling: node saves, surface
-  saves and copies.
+- `node_lists`: a node's own lists, taken out of its save, checked and written.
+- `surface_rows`: the rows surfaces give agents: a surface's own rows and the surfaces
+  a node attaches (a save, a copy or an import attaching one).
+- `default_surfaces`: the rows an agent's realtime chat gets from its default and
+  owned surfaces.
+- `copying`: what a copy carries over, and what it drops for the response to warn about.
+- `rows`: reading rows, stored or about to be saved, for all of the above.
 - `errors`: the errors of this package.
 """

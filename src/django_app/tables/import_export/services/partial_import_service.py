@@ -235,6 +235,7 @@ class PartialImportService:
                     entity_data,
                     id_mapper,
                     is_main=False,
+                    reusable=existing,
                     org_id=org_id,
                     user=user,
                     created_venv_ids=created_venv_ids,

@@ -22,10 +22,8 @@ class _CopyResult:
 class BaseCopyService(ABC):
     """Base class for all entity copy services.
 
-    Subclasses must implement the ``copy`` method which duplicates
-    the given entity and returns the new persisted instance. A copy that can leave
-    something out also overrides ``_copy_reporting`` and has ``copy`` return its
-    instance.
+    Subclasses implement ``copy``, which duplicates the given entity and returns the new
+    persisted row with what the copy left out.
     """
 
     @abstractmethod
@@ -35,19 +33,9 @@ class BaseCopyService(ABC):
         name: str | None = None,
         org_id: int | None = None,
         user=None,
-    ) -> models.Model:
-        """Duplicate `entity` and return the new row.
+    ) -> _CopyResult:
+        """Duplicate `entity`; return the new row and what the copy left out.
 
         `user` is the acting user: every row the copy creates is authored by it, and
         permission-gated references are re-bound only if it may use them.
         """
-
-    def _copy_reporting(
-        self,
-        entity: models.Model,
-        name: str | None = None,
-        org_id: int | None = None,
-        user=None,
-    ) -> _CopyResult:
-        """Duplicate `entity` as `copy` does; return the new row with what the copy left out."""
-        return _CopyResult(self.copy(entity, name=name, org_id=org_id, user=user))

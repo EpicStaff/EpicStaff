@@ -8,9 +8,9 @@ from rbac.scoping.fields import OrgScopedPrimaryKeyRelatedField, OrgScopedUnique
 from rbac.serializers.entity_permission_fields import EntityActionsAllowedSerializerMixin
 from rest_framework import serializers
 from tables.models.label_models import Label
-from tables.services.machine_file_access.lists import (
+from tables.services.machine_file_access.ceiling import _ceiling_for_request
+from tables.services.machine_file_access.default_surfaces import (
     _assert_agent_default_surfaces_may_be_set,
-    _ceiling_for_request,
 )
 
 from agents.models.agent_models import (

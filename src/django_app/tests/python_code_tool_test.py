@@ -179,7 +179,7 @@ def test_python_code_tool_copy_service_sanitizes_description():
         python_code=code,
     )
 
-    copied = PythonCodeToolCopyService().copy(tool)
+    copied = PythonCodeToolCopyService().copy(tool).instance
 
     assert copied.description == "controlcharshere"
 
@@ -200,7 +200,7 @@ def test_python_code_tool_copy_keeps_the_storage_switch(use_storage):
         use_storage=use_storage,
     )
 
-    copied = PythonCodeToolCopyService().copy(tool)
+    copied = PythonCodeToolCopyService().copy(tool).instance
 
     assert copied.use_storage is use_storage
 

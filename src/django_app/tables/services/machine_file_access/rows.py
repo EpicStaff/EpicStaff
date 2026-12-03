@@ -1,0 +1,58 @@
+"""File access rows as the ceiling reads them: stored, about to be saved, or of surfaces."""
+
+from collections.abc import Iterable, Mapping
+
+from agents.models.surface_models import StorageAccess, SurfaceStorageItem
+from django.db.models import QuerySet
+from rbac.access.entity_permissions.kinds import FILE_ACCESS_FLAGS
+from tables.services.machine_file_access.compiler import FileAccessRow, MachineFileAccessCompiler
+
+_FLAG_NAMES = tuple(flag.field_name for flag in FILE_ACCESS_FLAGS)
+_ROW_COLUMNS = ("storage_file__path", "storage_file__item_type", *_FLAG_NAMES)
+
+_compiler = MachineFileAccessCompiler()
+
+
+def _rows_of(items: QuerySet) -> list[FileAccessRow]:
+    """The rows of stored file access items, in one query."""
+    return list(items.values_list(*_ROW_COLUMNS))
+
+
+def _rows_of_data(items: Iterable[Mapping]) -> list[FileAccessRow]:
+    """The rows of validated items: a `StorageFile` and its flags, an omitted flag unset."""
+    return [
+        (
+            item["storage_file"].path,
+            item["storage_file"].item_type,
+            *(item.get(name, StorageAccess.UNSET) for name in _FLAG_NAMES),
+        )
+        for item in items
+    ]
+
+
+def _assert_fits(rows: list[FileAccessRow]) -> None:
+    """Refuse a list being saved that does not fit one credential (`assert_list_fits`)."""
+    # NOTE: imported here: the size check reaches the converter, which reaches the
+    # surface serializers, which import this package.
+    from tables.services.machine_file_access.size import assert_list_fits
+
+    assert_list_fits(_compiler.compile(rows))
+
+
+def _surface_rows(surface_ids: Iterable[int]) -> dict[int, list[FileAccessRow]]:
+    """The rows of each of these surfaces, by surface id, in one query; no ids, no query."""
+    surface_ids = set(surface_ids)
+    if not surface_ids:
+        return {}
+    rows: dict[int, list[FileAccessRow]] = {}
+    for surface_id, *row in SurfaceStorageItem.objects.filter(
+        surface_id__in=surface_ids
+    ).values_list("surface_id", *_ROW_COLUMNS):
+        rows.setdefault(surface_id, []).append(tuple(row))
+    return rows
+
+
+def _rows_in(
+    rows_by_surface: Mapping[int, list[FileAccessRow]], surface_ids: Iterable[int]
+) -> list[FileAccessRow]:
+    return [row for surface_id in surface_ids for row in rows_by_surface.get(surface_id, ())]

@@ -1,7 +1,7 @@
 from agents.services.surface_content_service import SurfaceContentModels, SurfaceContentService
 from django.core.exceptions import ObjectDoesNotExist
 from tables.models import AgentNode, AgentNodeTask
-from tables.services.machine_file_access.lists import _FileAccessCopy
+from tables.services.machine_file_access.copying import _FileAccessCopy
 from tables.services.secrets.secret_use_service import SecretActor
 
 
@@ -37,7 +37,7 @@ def copy_node_inline_surface(
         content,
         org_id=new_node.graph.org_id,
         actor=actor,
-        file_access=file_access,
+        file_access=file_access.from_source(source_node.node_name),
     )
 
 

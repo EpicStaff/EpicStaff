@@ -12,6 +12,8 @@ from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models.enums import Permission
 
 from tables.import_export.permissions import _ENTITY_PERMISSION_KINDS
+from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling
+from tables.services.machine_file_access.surface_rows import _surfaces_refused_anew
 from tables.services.secrets.secret_use_service import SecretActor
 
 
@@ -74,6 +76,20 @@ class IDMapper:
         if item.pk in self._already_referenced.get(kind.code, ()):
             return True
         return self._entity_permissions.can(kind, item, Permission.READ)
+
+    def _holds_file_access_of(self, surfaces: Iterable[Model]) -> bool:
+        """Whether the importer may attach these existing surfaces anew: they give no file action it lacks.
+
+        Mapping the file onto an existing surface attaches it to what the file creates,
+        which counts as adding every row it has (spec 8.2); the rows are never exported,
+        so the importer must hold them all. A trusted internal import holds everything.
+        """
+        if self._entity_permissions is None:
+            return True
+        return not _surfaces_refused_anew(
+            MachineFileAccessCeiling(self._entity_permissions),
+            [surface.pk for surface in surfaces],
+        )
 
     def _reusable(self, queryset: QuerySet) -> QuerySet:
         """Narrow existing rows to those the file may be mapped onto, in the same query."""

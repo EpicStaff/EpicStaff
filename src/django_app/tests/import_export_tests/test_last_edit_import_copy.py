@@ -443,14 +443,14 @@ def test_graph_copy_records_copier_on_graph_and_every_node(
 @pytest.mark.django_db
 def test_graph_copy_records_all_last_edits_in_one_statement(admin_acme, source_flow):
     with CaptureQueriesContext(connection) as context:
-        GraphCopyService().copy(source_flow, user=admin_acme)
+        GraphCopyService().copy(source_flow, user=admin_acme).instance
 
     assert _upserts(context) == 1
 
 
 @pytest.mark.django_db
 def test_graph_copy_without_acting_user_records_nothing(source_flow):
-    copied_graph = GraphCopyService().copy(source_flow, user=None)
+    copied_graph = GraphCopyService().copy(source_flow, user=None).instance
 
     assert _last_edit_of(copied_graph) is None
     assert all(_last_edit_of(node) is None for node in _graph_nodes(copied_graph))
@@ -512,8 +512,8 @@ def test_tool_copies_without_acting_user_record_nothing(acme):
         name="tool", description="description", python_code=_python_code(), org=acme
     )
 
-    python_copy = PythonCodeToolCopyService().copy(python_tool, user=None)
-    mcp_copy = McpToolCopyService().copy(_mcp_tool(acme, "mcp"), user=None)
+    python_copy = PythonCodeToolCopyService().copy(python_tool, user=None).instance
+    mcp_copy = McpToolCopyService().copy(_mcp_tool(acme, "mcp"), user=None).instance
 
     assert _last_edit_of(python_copy) is None
     assert _last_edit_of(mcp_copy) is None

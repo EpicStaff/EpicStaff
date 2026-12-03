@@ -64,7 +64,7 @@ def _import_into(org: Organization, exported: dict, source_graph_id: int) -> Key
 
 @pytest.mark.django_db
 def test_same_org_copy_keeps_table(source_node):
-    new_graph = GraphCopyService().copy(source_node.graph, name="Flow copy")
+    new_graph = GraphCopyService().copy(source_node.graph, name="Flow copy").instance
     copied = _copied_node(new_graph)
     assert copied.key_value_table_id == source_node.key_value_table_id
     assert copied.entries == source_node.entries
@@ -74,13 +74,13 @@ def test_same_org_copy_keeps_table(source_node):
 @pytest.mark.django_db
 def test_cross_org_copy_binds_same_named_table_in_target(source_node, target_org):
     target_table = KeyValueTable.objects.create(org=target_org, name="customers")
-    new_graph = GraphCopyService().copy(source_node.graph, name="Flow", org_id=target_org.id)
+    new_graph = GraphCopyService().copy(source_node.graph, name="Flow", org_id=target_org.id).instance
     assert _copied_node(new_graph).key_value_table_id == target_table.id
 
 
 @pytest.mark.django_db
 def test_cross_org_copy_without_matching_table_nulls_reference(source_node, target_org):
-    new_graph = GraphCopyService().copy(source_node.graph, name="Flow", org_id=target_org.id)
+    new_graph = GraphCopyService().copy(source_node.graph, name="Flow", org_id=target_org.id).instance
     assert _copied_node(new_graph).key_value_table_id is None
 
 
@@ -336,7 +336,7 @@ def test_graph_copy_binds_table_only_with_mode_permissions(
 ):
     _set_mode(source_node, mode)
 
-    new_graph = GraphCopyService().copy(source_node.graph, name="Flow copy", user=acting_user(bits))
+    new_graph = GraphCopyService().copy(source_node.graph, name="Flow copy", user=acting_user(bits)).instance
 
     copied = _copied_node(new_graph)
     assert copied.mode == mode

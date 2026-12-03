@@ -50,10 +50,8 @@ from tables.constants.knowledge_constants import (
 )
 from tables.models.label_models import Label
 from tables.serializers.utils.reference_names import ReferenceNamesSerializerMixin
-from tables.services.machine_file_access.lists import (
-    _assert_surface_rows_may_be_set,
-    _ceiling_for_request,
-)
+from tables.services.machine_file_access.ceiling import _ceiling_for_request
+from tables.services.machine_file_access.surface_rows import _assert_surface_rows_may_be_set
 from tables.validators.finite_number_validator import validate_finite_number
 from tables.validators.search_config_validator import validate_proportion_sum
 

@@ -430,7 +430,7 @@ class TestCopyingDeclaringCode:
         codes_before = PythonCode.objects.count()
 
         with pytest.raises(EntityPermissionDeniedError):
-            GraphCopyService().copy(graph, user=no_use_client.user)
+            GraphCopyService().copy(graph, user=no_use_client.user).instance
 
         assert set(Graph.all_objects.values_list("pk", flat=True)) == graphs_before
         assert PythonCode.objects.count() == codes_before

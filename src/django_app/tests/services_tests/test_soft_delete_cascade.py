@@ -87,7 +87,7 @@ from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
 from tables.import_export.strategies.nodes.knowledge_node import KnowledgeNodeStrategy
 from tables.services.copy_services.node_copy_handlers import copy_knowledge_node
-from tables.services.machine_file_access.lists import _FileAccessCopy
+from tables.services.machine_file_access.copying import _FileAccessCopy
 from tables.models.session_models import SessionTrigger
 from rbac.models import OrganizationUser
 from tables.models.webhook_models import (

@@ -163,7 +163,7 @@ def test_every_agent_field_listed_as_copied_reaches_the_copy(
     source = AgentDefinition.objects.create(org=default_org, name="Source", **values)
     source.refresh_from_db()
 
-    copy = AgentDefinitionCopyService().copy(source, user=regular_user)
+    copy = AgentDefinitionCopyService().copy(source, user=regular_user).instance
 
     copy.refresh_from_db()
     _assert_copied(source, copy, AGENT_FIELDS_COPIED_FROM_SOURCE)
@@ -181,7 +181,7 @@ def test_every_surface_field_listed_as_copied_reaches_the_clone(
     }
     source = Surface.objects.create(name="Owned", owner_agent=agent, **values)
 
-    new_agent = AgentDefinitionCopyService().copy(agent, user=regular_user)
+    new_agent = AgentDefinitionCopyService().copy(agent, user=regular_user).instance
 
     clone = Surface.objects.get(owner_agent=new_agent)
     _assert_copied(source, clone, SURFACE_FIELDS_COPIED_FROM_SOURCE)

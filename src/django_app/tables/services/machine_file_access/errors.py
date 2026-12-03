@@ -98,16 +98,18 @@ class _AttachedSurfacesCopyDeniedError(MachineFileAccessDeniedError):
     """A copy refused because surfaces it attaches anew give file access the copier lacks (403).
 
     The body names the files as every ceiling refusal does; the message names the surfaces.
+
+    Args:
+        refusal: The ceiling's refusal of the refused surfaces' rows judged together, so
+            a file reached through two of them is named or counted once.
     """
 
-    def __init__(self, *, surface_names: list[str], refusals: list[MachineFileAccessDeniedError]):
+    def __init__(self, *, surface_names: list[str], refusal: MachineFileAccessDeniedError):
         self._surface_names = surface_names
         super().__init__(
-            denied=list(dict.fromkeys(entity for refusal in refusals for entity in refusal.denied)),
-            denied_inside=list(
-                dict.fromkeys(entity for refusal in refusals for entity in refusal.denied_inside)
-            ),
-            hidden_denied_count=sum(refusal.hidden_denied_count for refusal in refusals),
+            denied=refusal.denied,
+            denied_inside=refusal.denied_inside,
+            hidden_denied_count=refusal.hidden_denied_count,
         )
 
     def _wording(self, denied: Sequence[DeniedEntity], hidden_denied_count: int) -> str:

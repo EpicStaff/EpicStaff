@@ -91,6 +91,10 @@ class _StoredPath:
         """Return the filter for the stored items inside this folder, the folder itself left out."""
         return Q(path__startswith=self.text) & ~Q(path=self.text)
 
+    def holds(self, path: str) -> bool:
+        """Return whether the stored item at `path` lies inside this folder, as `holds_q` decides."""
+        return path.startswith(self.text) and path != self.text
+
 
 # The annotation `_RoleFileRules` reads, on a binned row, the path of the top-level item
 # it was binned under (`_batch_root_expression`): the row itself or a folder above it.

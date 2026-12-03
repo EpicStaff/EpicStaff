@@ -404,6 +404,7 @@ class _FileAccessFlag:
 
     Attributes:
         field_name: The flag's column on a file access row (`BaseSurfaceStorageItem`).
+        action_name: The flag as people read it: what the machine may do on the file.
         storage_action: What the flag lets code do, as its storage credential grants it.
         permission: The action whoever gives the flag must hold on the file or folder.
         permission_on_folder: What giving it on a folder also needs: putting files into
@@ -411,6 +412,7 @@ class _FileAccessFlag:
     """
 
     field_name: str
+    action_name: str
     storage_action: StorageAction
     permission: Permission
     permission_on_folder: Permission = _NO_PERMISSION
@@ -419,10 +421,14 @@ class _FileAccessFlag:
 # The one mapping between a machine's file access flags, storage actions and the file
 # actions of a role, in the order of the flags on a row. List and View both need View.
 FILE_ACCESS_FLAGS: tuple[_FileAccessFlag, ...] = (
-    _FileAccessFlag("can_list", StorageAction.LIST, Permission.READ),
-    _FileAccessFlag("can_view", StorageAction.READ, Permission.READ),
+    _FileAccessFlag("can_list", "list", StorageAction.LIST, Permission.READ),
+    _FileAccessFlag("can_view", "view", StorageAction.READ, Permission.READ),
     _FileAccessFlag(
-        "can_edit", StorageAction.WRITE, Permission.UPDATE, permission_on_folder=Permission.CREATE
+        "can_edit",
+        "edit",
+        StorageAction.WRITE,
+        Permission.UPDATE,
+        permission_on_folder=Permission.CREATE,
     ),
-    _FileAccessFlag("can_delete", StorageAction.DELETE, Permission.DELETE),
+    _FileAccessFlag("can_delete", "delete", StorageAction.DELETE, Permission.DELETE),
 )

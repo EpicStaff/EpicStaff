@@ -190,7 +190,7 @@ class ImportService:
         kwargs["user"] = user
 
         instance = strategy.import_entity(
-            entity_data, id_mapper, is_main, settings=settings, **kwargs
+            entity_data, id_mapper, is_main, settings=settings, reusable=existing, **kwargs
         )
         if instance is None:
             return denied

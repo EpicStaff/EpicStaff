@@ -8,7 +8,7 @@ from tables.models.graph_models import Edge, StartNode
 from tables.services.copy_services.base_copy_service import BaseCopyService, _CopyResult
 from tables.services.copy_services.helpers import next_copy_name
 from tables.services.copy_services.node_copy_handlers import NODE_COPY_HANDLERS
-from tables.services.machine_file_access.lists import _FileAccessCopy
+from tables.services.machine_file_access.copying import _FileAccessCopy
 from tables.services.node_number_service import source_order
 from tables.services.persistent_variables_service import PersistentVariablesService
 from tables.services.secrets.secret_use_service import SecretActor
@@ -29,17 +29,8 @@ class GraphCopyService(BaseCopyService):
     not reference (`copy_python_code`) refuses the copy too, and nothing of it is left.
     """
 
-    def copy(
-        self,
-        graph: Graph,
-        name: str | None = None,
-        org_id: int | None = None,
-        user=None,
-    ) -> Graph:
-        return self._copy_reporting(graph, name=name, org_id=org_id, user=user).instance
-
     @transaction.atomic
-    def _copy_reporting(
+    def copy(
         self,
         graph: Graph,
         name: str | None = None,

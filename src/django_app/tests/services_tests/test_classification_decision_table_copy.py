@@ -34,7 +34,7 @@ def test_copy_classification_decision_table_node_clones_section_with_new_id(
         section=section,
     )
 
-    new_graph = GraphCopyService().copy(src, org_id=default_org.id)
+    new_graph = GraphCopyService().copy(src, org_id=default_org.id).instance
 
     new_cdt_node = ClassificationDecisionTableNode.objects.get(graph=new_graph)
     new_group = ClassificationConditionGroup.objects.get(
@@ -70,7 +70,7 @@ def test_copy_classification_decision_table_node_remaps_next_node_id(
         metadata={"color": "blue"},
     )
 
-    new_graph = GraphCopyService().copy(src, org_id=default_org.id)
+    new_graph = GraphCopyService().copy(src, org_id=default_org.id).instance
 
     new_cdt_node = ClassificationDecisionTableNode.objects.get(
         graph=new_graph, node_name="cdt"
@@ -106,7 +106,7 @@ def test_copy_keeps_system_one_entries(default_org):
         input_map={"company": "variables.company"},
     )
 
-    new_graph = GraphCopyService().copy(src, org_id=default_org.id)
+    new_graph = GraphCopyService().copy(src, org_id=default_org.id).instance
 
     new_prompt = ClassificationDecisionTablePrompt.objects.get(cdt_node__graph=new_graph)
     assert new_prompt.cdt_node_id != cdt_node.id

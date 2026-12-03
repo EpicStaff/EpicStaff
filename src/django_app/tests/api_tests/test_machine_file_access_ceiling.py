@@ -223,6 +223,25 @@ def test_folder_edit_row_needs_edit_on_everything_inside(
     assert body["hidden_denied_count"] == 1
 
 
+@pytest.mark.django_db
+def test_a_folder_refusal_names_what_inside_the_saver_sees_and_counts_the_rest(
+    editor_client, editor_role, acme, flow
+):
+    folder, hidden, viewable = store(acme, "payroll/", "payroll/a.csv", "payroll/b.csv")
+    give_rule(editor_role, hidden, 0)
+    give_rule(editor_role, viewable, READ)
+
+    response = _create_python_node(editor_client, flow, _row(folder, can_edit=ALLOW))
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    body = response.json()
+    assert body["denied_entities"] == [
+        {"entity_type": "file", "id": viewable.pk, "name": "b.csv", "action": "update"},
+        {"entity_type": "file", "id": folder.pk, "name": "payroll", "action": "update"},
+    ]
+    assert body["hidden_denied_count"] == 1
+
+
 @pytest.fixture
 def hr_folder(acme, viewer_role):
     """The folder "hr/" the viewer may view, holding a file their own rule hides."""
@@ -344,6 +363,26 @@ def test_a_hidden_file_row_keeps_saving_and_shows_its_name(
     }
     node.refresh_from_db()
     assert _stored_rows(node.storage_access_list) == [("report.csv", UNSET, UNSET, DENY, UNSET)]
+
+
+@pytest.mark.django_db
+def test_a_patch_of_list_rows_answers_with_the_new_rows_and_content_hash(
+    editor_client, flow, report
+):
+    node = _python_node(flow, (report, {"can_view": ALLOW}))
+    hash_before = node.content_hash
+
+    response = editor_client.patch(
+        f"{PYTHON_NODES}{node.pk}/",
+        {"storage_access_list": [_row(report, can_view=ALLOW, can_edit=ALLOW)]},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert [row["can_edit"] for row in response.data["storage_access_list"]] == [ALLOW]
+    stored_hash = PythonNode.objects.get(pk=node.pk).content_hash
+    assert response.data["content_hash"] == stored_hash
+    assert stored_hash != hash_before
 
 
 @pytest.mark.django_db
@@ -520,8 +559,9 @@ def test_copy_drops_rows_the_copier_does_not_hold_and_reports_them(viewer_client
         {
             "code": "file_access_dropped",
             "path": "report.csv",
+            "source": "code",
             "actions": ["delete"],
-            "message": "Dropped delete on 'report.csv' \N{EM DASH} you do not hold it",
+            "message": "Dropped delete on 'report.csv' in 'code' \N{EM DASH} you do not hold it",
         }
     ]
 
@@ -571,6 +611,25 @@ def test_copying_a_node_whose_attached_surface_grants_what_the_copier_lacks_is_r
 
 
 @pytest.mark.django_db
+def test_a_copy_refusal_counts_a_hidden_file_reached_through_two_surfaces_once(
+    editor_client, acme, flow, folder_surface, folder_with_a_hidden_file
+):
+    second = Surface.objects.create(org=acme, name="Finance review")
+    SurfaceStorageItem.objects.create(
+        surface=second, storage_file=folder_with_a_hidden_file, can_edit=ALLOW
+    )
+    node = TaskNode.objects.create(graph=flow, node_name="summarize")
+    node.surface_list.set([folder_surface, second])
+
+    response = editor_client.post(reverse("graphs-copy", args=[flow.pk]), {}, format="json")
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    body = response.json()
+    assert body["hidden_denied_count"] == 1
+    assert "Finance editing" in body["message"] and "Finance review" in body["message"]
+
+
+@pytest.mark.django_db
 def test_copying_it_passes_for_a_copier_holding_the_surface_rows(
     admin_client, flow, folder_surface
 ):
@@ -594,7 +653,7 @@ def agent_editor_client(django_user_model, acme):
         "Agent editor",
         **{
             ResourceType.AGENTS.value: int(READ | CREATE | UPDATE),
-            ResourceType.SURFACES.value: int(READ | CREATE),
+            ResourceType.SURFACES.value: int(READ | CREATE | UPDATE),
             ResourceType.FILES.value: int(READ),
         },
     )
@@ -645,6 +704,143 @@ def test_resaving_unchanged_default_surfaces_passes(agent_editor_client, acme, e
     )
 
     assert response.status_code == status.HTTP_200_OK, response.content
+
+
+@pytest.mark.django_db
+def test_moving_a_default_surface_from_flows_to_realtime_is_checked(
+    agent_editor_client, acme, editing_surface, report
+):
+    agent = AgentDefinition.objects.create(name="Voice", org=acme)
+    AgentDefaultSurface.objects.create(agent_definition=agent, surface=editing_surface, place="flow")
+
+    response = agent_editor_client.patch(
+        reverse("agentdefinition-detail", args=[agent.pk]),
+        {"default_surfaces": [{"surface": editing_surface.pk, "place": "realtime"}]},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    assert response.json()["denied_entities"] == [
+        {"entity_type": "file", "id": report.pk, "name": "report.csv", "action": "update"}
+    ]
+    assert AgentDefaultSurface.objects.get(agent_definition=agent).place == "flow"
+
+
+@pytest.mark.django_db
+def test_handing_a_surface_to_a_new_owner_agent_checks_the_rows_its_chat_gets(
+    agent_editor_client, acme, editing_surface, report
+):
+    agent = AgentDefinition.objects.create(name="Voice", org=acme)
+
+    response = agent_editor_client.patch(
+        reverse("surface-detail", args=[editing_surface.pk]),
+        {"owner_agent": agent.pk},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    assert response.json()["denied_entities"] == [
+        {"entity_type": "file", "id": report.pk, "name": "report.csv", "action": "update"}
+    ]
+    editing_surface.refresh_from_db()
+    assert editing_surface.owner_agent_id is None
+
+
+# ---- import of surfaces with rows the importer lacks -----------------------------------
+
+
+def _import(client, route, acme, entity_type, entity):
+    exported = (
+        ExportService(entity_registry)
+        .export_entities(
+            entity_type, [entity.pk], org_id=acme.pk, policy=UNRESTRICTED_EXPORT_POLICY
+        )
+        .data
+    )
+    return client.post(
+        reverse(route),
+        {"file": data_to_json_file(data=exported, filename="export.json")},
+        format="multipart",
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("importer, reuses_the_surface", [("viewer", False), ("admin", True)])
+def test_an_imported_flow_reuses_a_matching_surface_only_for_an_importer_holding_its_rows(
+    importer, reuses_the_surface, request, acme, flow, folder_surface
+):
+    node = TaskNode.objects.create(graph=flow, node_name="summarize")
+    node.surface_list.set([folder_surface])
+
+    response = _import(
+        request.getfixturevalue(f"{importer}_client"),
+        "graphs-import-entity",
+        acme,
+        EntityType.GRAPH,
+        flow,
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    [attached] = TaskNode.objects.exclude(graph=flow).get().surface_list.all()
+    assert (attached.pk == folder_surface.pk) is reuses_the_surface
+    assert SurfaceStorageItem.objects.filter(surface=attached).exists() is reuses_the_surface
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "importer, reuses_the_surface", [("agent_editor", False), ("admin", True)]
+)
+def test_an_imported_agent_reuses_a_default_surface_only_for_an_importer_holding_its_rows(
+    importer, reuses_the_surface, request, acme, editing_surface
+):
+    agent = AgentDefinition.objects.create(name="Voice", org=acme)
+    AgentDefaultSurface.objects.create(
+        agent_definition=agent, surface=editing_surface, place="realtime"
+    )
+
+    response = _import(
+        request.getfixturevalue(f"{importer}_client"),
+        "agentdefinition-import-entity",
+        acme,
+        EntityType.AGENT_DEFINITION,
+        agent,
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    imported = AgentDefinition.objects.exclude(pk=agent.pk).get()
+    [default_row] = AgentDefaultSurface.objects.filter(agent_definition=imported)
+    assert (default_row.surface_id == editing_surface.pk) is reuses_the_surface
+
+
+@pytest.mark.django_db
+def test_an_imported_flow_does_not_reuse_an_agent_whose_owned_surface_the_importer_lacks(
+    django_user_model, acme, flow, report
+):
+    agent = AgentDefinition.objects.create(name="Clerk", org=acme)
+    owned = Surface.objects.create(org=acme, name="Clerk files", owner_agent=agent)
+    SurfaceStorageItem.objects.create(surface=owned, storage_file=report, can_edit=ALLOW)
+    node = TaskNode.objects.create(graph=flow, node_name="summarize", agent_definition=agent)
+    node.surface_list.set([owned])
+    role = make_role(
+        acme,
+        "Flow and agent editor",
+        **{
+            ResourceType.FLOWS.value: int(EVERY_ACTION),
+            ResourceType.AGENTS.value: int(READ | CREATE | UPDATE),
+            ResourceType.SURFACES.value: int(READ | CREATE | UPDATE),
+            ResourceType.FILES.value: int(READ),
+        },
+    )
+    client = client_of(_member(django_user_model, acme, role, "flow-agent@example.com"), acme)
+
+    response = _import(client, "graphs-import-entity", acme, EntityType.GRAPH, flow)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    imported_node = TaskNode.objects.exclude(graph=flow).get()
+    assert imported_node.agent_definition_id != agent.pk
+    attached = list(imported_node.surface_list.all())
+    assert owned not in attached
+    assert not SurfaceStorageItem.objects.filter(surface__in=attached).exists()
 
 
 @pytest.mark.django_db
