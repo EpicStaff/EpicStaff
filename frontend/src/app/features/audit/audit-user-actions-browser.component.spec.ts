@@ -1,13 +1,17 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { ActionCode, ResourceCode } from '@shared/models';
+import { ActionCode, GeneralPreferences, ListPreferences, ResourceCode } from '@shared/models';
 import { of } from 'rxjs';
 
 import { ActiveOrgService } from '../../services/auth/active-org.service';
 import { PermissionsService } from '../../services/auth/permissions.service';
+import { ProfileService } from '../../services/auth/profile.service';
+import { memberOf, ORGANIZATION_A, PROFILE_URL } from '../../services/auth/testing/current-user-fixtures';
 import { ConfigService } from '../../services/config';
 import { AuditUserActionsBrowserComponent } from './audit-user-actions-browser.component';
+import { EMPTY_AUDIT_FILTER } from './models/audit-filter.models';
+import { AuditPreset } from './models/audit-preset.models';
 import { AuditUserAction } from './models/audit-user-action.models';
 import { AuditTokenService } from './services/audit-token.service';
 
@@ -96,7 +100,8 @@ const typeOnlyParent: AuditUserAction = {
     parent_type: 'flow',
 };
 
-function setup(canExport = true, deniedResources: ResourceCode[] = []) {
+/** `lists`: the signed-in user's list preferences, loaded before the page opens; without it no one is signed in. */
+function setup(canExport = true, deniedResources: ResourceCode[] = [], lists: Partial<ListPreferences> | null = null) {
     TestBed.configureTestingModule({
         providers: [
             provideHttpClient(),
@@ -107,6 +112,7 @@ function setup(canExport = true, deniedResources: ResourceCode[] = []) {
             {
                 provide: PermissionsService,
                 useValue: {
+                    setSuperadmin: () => undefined,
                     can: (resource: ResourceCode, action: ActionCode) =>
                         !deniedResources.includes(resource) &&
                         (canExport || !(resource === ResourceCode.UserAudit && action === ActionCode.Export)),
@@ -114,6 +120,7 @@ function setup(canExport = true, deniedResources: ResourceCode[] = []) {
             },
         ],
     });
+    if (lists !== null) signInWithLists(lists);
     const fixture = TestBed.createComponent(AuditUserActionsBrowserComponent);
     const http = TestBed.inject(HttpTestingController);
     fixture.detectChanges();
@@ -199,8 +206,39 @@ class ResizeObserverStub {
     disconnect(): void {}
 }
 
+// The zone the browser reports while the user chose no display timezone; Intl may still name Kyiv by its old name.
+function browserZoneIs(timeZone: string): void {
+    vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({
+        timeZone,
+    } as Intl.ResolvedDateTimeFormatOptions);
+}
+
+function signInWithDisplayTimezone(displayTimezone: string): void {
+    const user = memberOf(ORGANIZATION_A);
+    const general: GeneralPreferences = {
+        display_timezone: displayTimezone,
+        default_timezone: null,
+        chat_send_key: 'enter',
+    };
+    TestBed.inject(ProfileService).getCurrentUser().subscribe();
+    TestBed.inject(HttpTestingController)
+        .expectOne({ method: 'GET', url: PROFILE_URL })
+        .flush({ ...user, preferences: { ...user.preferences, general } });
+}
+
+function signInWithLists(lists: Partial<ListPreferences>): void {
+    const user = memberOf(ORGANIZATION_A);
+    TestBed.inject(ProfileService).getCurrentUser().subscribe();
+    TestBed.inject(HttpTestingController)
+        .expectOne({ method: 'GET', url: PROFILE_URL })
+        .flush({ ...user, preferences: { ...user.preferences, lists: { ...user.preferences.lists, ...lists } } });
+}
+
 beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+});
 
 describe('AuditUserActionsBrowserComponent', () => {
     it('shows id, date, user, action, target type, name and id, and parent and its id for each action', async () => {
@@ -548,6 +586,7 @@ describe('AuditUserActionsBrowserComponent', () => {
     });
 
     it('exports the filtered actions as a user actions job, without a match scope', async () => {
+        browserZoneIs('Europe/Kiev');
         const downloads: string[] = [];
         vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:export');
         vi.spyOn(URL, 'revokeObjectURL').mockReturnValue(undefined);
@@ -561,7 +600,7 @@ describe('AuditUserActionsBrowserComponent', () => {
         root.querySelector<HTMLButtonElement>('app-action-dropdown-button .adb__main')!.click();
         const start = http.expectOne('/auditor/api/audit/user_actions/export');
         expect(start.request.method).toBe('POST');
-        expect(start.request.body).toEqual({ format: 'json' });
+        expect(start.request.body).toEqual({ format: 'json', time_zone: 'Europe/Kyiv' });
         start.flush({ job_id: 'job-7' });
         // the first poll fires on timer(0); whenStable would wait for the whole polling interval
         await new Promise((resolve) => setTimeout(resolve));
@@ -569,5 +608,60 @@ describe('AuditUserActionsBrowserComponent', () => {
 
         expect(downloads).toHaveLength(1);
         expect(downloads[0]).toMatch(/^audit_user_actions_export_\d+\.json$/);
+    });
+
+    it('writes the export in the display timezone the user chose', async () => {
+        browserZoneIs('Europe/Kiev');
+        const { fixture, http, root } = setup();
+        signInWithDisplayTimezone('America/New_York');
+        flushSearch(http, [renamedFlow]);
+        await render(fixture);
+
+        root.querySelector<HTMLButtonElement>('app-action-dropdown-button .adb__main')!.click();
+
+        const start = http.expectOne('/auditor/api/audit/user_actions/export');
+        expect(start.request.body.time_zone).toBe('America/New_York');
+    });
+});
+
+describe('AuditUserActionsBrowserComponent default preset', () => {
+    const DEFAULT_PRESET_ID = 6;
+    const billingPreset: AuditPreset = {
+        id: DEFAULT_PRESET_ID,
+        name: 'Billing',
+        filter_body: { ui_state: { version: 1, state: { ...EMPTY_AUDIT_FILTER, searchText: 'billing' } } },
+        is_owner: true,
+        is_shared: false,
+        created_by_name: 'Jane Doe',
+        created_at: '2026-10-30T10:00:00Z',
+        updated_at: '2026-10-30T10:00:00Z',
+    };
+
+    function flushPresets(http: HttpTestingController, presets: AuditPreset[]): void {
+        const list = http.expectOne((request) => request.url === PRESETS_URL);
+        expect(list.request.params.get('domain')).toBe('user_actions');
+        list.flush(page(presets));
+    }
+
+    it('opens with my default preset', () => {
+        const { http } = setup(true, [], { audit_user_actions_preset_id: { 1: DEFAULT_PRESET_ID } });
+
+        http.expectNone(SEARCH_URL);
+        flushPresets(http, [billingPreset]);
+
+        expect(flushSearch(http, [])['filters']).toEqual({ field: '__text__', op: 'contains', value: 'billing' });
+    });
+
+    it('keeps a search I run while my default preset loads', async () => {
+        const { fixture, http, root } = setup(true, [], { audit_user_actions_preset_id: { 1: DEFAULT_PRESET_ID } });
+        await render(fixture);
+
+        const search = root.querySelector<HTMLInputElement>('input[aria-label="Search emails and names"]')!;
+        search.value = 'ann';
+        search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+        expect(flushSearch(http, [])['filters']).toEqual({ field: '__text__', op: 'contains', value: 'ann' });
+        flushPresets(http, [billingPreset]);
+
+        http.expectNone(SEARCH_URL);
     });
 });

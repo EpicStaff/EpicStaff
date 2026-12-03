@@ -3,7 +3,7 @@
     <!-- Text input area that shows when keyboard mode is active -->
     @if (isKeyboardMode() && isConversationSetuped) {
         <div class="text-input-container">
-            <!-- Enter sends, Shift+Enter starts a new line, Tab leaves the field. -->
+            <!-- Ctrl+Enter sends, and so does Enter unless the user chose Ctrl+Enter; any other Enter starts a new line; Tab leaves the field. -->
             <textarea
                 #messageInput
                 class="message-input"
@@ -12,13 +12,13 @@
                 matTooltip="Message"
                 [(ngModel)]="messageText"
                 [ngModelOptions]="{ standalone: true }"
-                (keydown.enter)="$event.preventDefault(); sendMessage()"
+                (keydown)="onMessageKeydown($event)"
             ></textarea>
             <button
                 type="button"
                 class="send-btn"
                 aria-label="Send message"
-                matTooltip="Send message"
+                [matTooltip]="sendTooltip()"
                 (click)="sendMessage()"
             >
                 <app-svg-icon

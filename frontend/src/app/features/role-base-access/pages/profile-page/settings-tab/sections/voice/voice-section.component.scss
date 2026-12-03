@@ -1,0 +1,29 @@
+@use '../../settings-section/settings-layout' as layout;
+
+:host {
+    display: block;
+}
+
+// The providers' voices side by side under the row's label, each its name then its field, sharing the width.
+.voice-defaults {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: layout.$row-gap;
+}
+
+.voice-default {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+}
+
+.voice-default__name {
+    @include layout.row-label;
+    white-space: nowrap;
+}
+
+.voice-default__field {
+    flex: 1 1 auto;
+    min-width: 0;
+}

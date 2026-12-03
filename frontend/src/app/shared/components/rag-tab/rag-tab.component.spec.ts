@@ -1,11 +1,15 @@
-import { HttpErrorResponse } from '@angular/common/http';
+import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { FormControl, FormGroup } from '@angular/forms';
 import { RAG_MAX_TOKENS } from '@shared/constants';
-import { SuggestResponse } from '@shared/models';
+import { AgentSearchConfigs, KnowledgeDefaults, SuggestResponse } from '@shared/models';
 import { RAG_SUGGEST_API } from '@shared/services';
 import { Observable, of, throwError } from 'rxjs';
 
+import { ProfileService } from '../../../services/auth/profile.service';
+import { API_URL, memberOf, ORGANIZATION_A, PROFILE_URL } from '../../../services/auth/testing/current-user-fixtures';
+import { ConfigService } from '../../../services/config';
 import { RagTabComponent } from './rag-tab.component';
 
 const CONTEXT_WINDOW = 8000;
@@ -114,5 +118,65 @@ describe('RagTabComponent token limits', () => {
 
         expect(component.tokenLimitsError()).toEqual({ message, canRetry: false });
         expect(component.tokenLimitsLoading()).toBe(false);
+    });
+});
+
+describe('RagTabComponent naive search settings', () => {
+    it.each([
+        {
+            case: 'the app defaults with no config and nothing of mine',
+            knowledge: {},
+            searchConfigs: null,
+            shown: { search_limit: 3, similarity_threshold: 0.2 },
+        },
+        {
+            case: 'mine with no config',
+            knowledge: { search_limit: 10, similarity_threshold: 0.35 },
+            searchConfigs: null,
+            shown: { search_limit: 10, similarity_threshold: 0.35 },
+        },
+        {
+            case: 'the stored config over mine',
+            knowledge: { search_limit: 10, similarity_threshold: 0.35 },
+            searchConfigs: { naive: { search_limit: 5, similarity_threshold: 0.5 } },
+            shown: { search_limit: 5, similarity_threshold: 0.5 },
+        },
+    ] satisfies {
+        case: string;
+        knowledge: Partial<KnowledgeDefaults>;
+        searchConfigs: AgentSearchConfigs | null;
+        shown: object;
+    }[])('opens with $case', ({ knowledge, searchConfigs, shown }) => {
+        TestBed.configureTestingModule({
+            providers: [
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                { provide: ConfigService, useValue: { apiUrl: API_URL } },
+                {
+                    provide: RAG_SUGGEST_API,
+                    useValue: { suggestNaiveSearchParams: () => of(SUGGEST_RESPONSE) },
+                },
+            ],
+        });
+        TestBed.overrideComponent(RagTabComponent, { set: { template: '', imports: [] } });
+        const http = TestBed.inject(HttpTestingController);
+        const user = memberOf(ORGANIZATION_A);
+        TestBed.inject(ProfileService).getCurrentUser().subscribe();
+        http.expectOne(PROFILE_URL).flush({
+            ...user,
+            preferences: { ...user.preferences, knowledge: { ...user.preferences.knowledge, ...knowledge } },
+        });
+        const fixture = TestBed.createComponent(RagTabComponent);
+        const form = new FormGroup({
+            knowledge_collection: new FormControl(7),
+            rag: new FormControl({ rag_id: 3, rag_type: 'naive' }),
+        });
+        fixture.componentRef.setInput('form', form);
+        fixture.componentRef.setInput('allKnowledgeSources', []);
+        fixture.componentRef.setInput('agentRags', []);
+        fixture.componentRef.setInput('searchConfigs', searchConfigs);
+        fixture.detectChanges();
+
+        expect(form.get('search_configs')!.value).toEqual({ ...shown, is_suggested: false });
     });
 });

@@ -1,0 +1,28 @@
+<app-settings-section
+    heading="Agents"
+    description="The limits new agents start with. Each agent's settings can still change them."
+>
+    <ng-container ngProjectAs="[settingsSectionActions]">
+        <!-- Hidden, not removed, while nothing differs from the defaults: the header keeps its height. -->
+        <app-button
+            type="outline-secondary"
+            leftIcon="refresh"
+            [style.visibility]="hasOverrides() ? null : 'hidden'"
+            (click)="confirmReset()"
+            >Reset to defaults</app-button
+        >
+    </ng-container>
+
+    @for (limit of limits; track limit.key) {
+        <app-settings-row
+            [label]="limit.label"
+            [hint]="limit.hint"
+        >
+            <app-settings-number-input
+                [preference]="limit"
+                [value]="agents()[limit.key]"
+                (valueChange)="save(limit.key, $event)"
+            />
+        </app-settings-row>
+    }
+</app-settings-section>

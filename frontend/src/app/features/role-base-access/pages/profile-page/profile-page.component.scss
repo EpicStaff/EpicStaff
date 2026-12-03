@@ -116,11 +116,19 @@
     }
 
     .tab-content {
+        // Read by the Preferences tab, which lines its menu up with the tab row instead, and runs its menu divider
+        // and scrolling area from the tab row down to the right and bottom edges of the page.
+        --tab-content-inset-top: 16px;
+        --tab-content-inset-left: 40px;
+        --tab-content-inset-right: 60px;
+        --tab-content-inset-bottom: 16px;
+
         flex: 1;
         min-height: 0;
         display: flex;
         flex-direction: column;
         overflow: hidden;
-        padding: 16px 60px 16px 40px;
+        padding: var(--tab-content-inset-top) var(--tab-content-inset-right) var(--tab-content-inset-bottom)
+            var(--tab-content-inset-left);
     }
 }

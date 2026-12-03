@@ -1,10 +1,13 @@
-import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
+import { CUSTOM_ELEMENTS_SCHEMA, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { FormsModule } from '@angular/forms';
 import { MatTooltip } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
+import { CodeDefaults } from '@shared/models';
+import type { editor as MonacoEditor } from 'monaco-editor';
 import { MonacoEditorModule } from 'ngx-monaco-editor-v2';
 
+import { ProfileService } from '../../../services/auth/profile.service';
 import { ToastService } from '../../../services/notifications';
 import { JsonEditorComponent } from './json-editor.component';
 
@@ -151,5 +154,92 @@ describe('JsonEditorComponent header action', () => {
         fixture.componentRef.setInput('allowEmpty', true);
         fixture.componentInstance.onJsonChange('  ');
         expect(validity).toEqual([false, true]);
+    });
+});
+
+describe('JsonEditorComponent example hint', () => {
+    const FONT_INFO_OPTION = 50;
+    // The signed-in user, with the code editor font size they stored.
+    const currentUser = signal<{ id: number; preferences: { code: Partial<CodeDefaults> } }>({
+        id: 1,
+        preferences: { code: {} },
+    });
+
+    /**
+     * Stands in for Monaco, which does not run in jsdom: takes a font size as Monaco does, and tells its configuration
+     * listeners the font changed.
+     */
+    class FakeMonacoEditor {
+        private fontSize = 12;
+        private readonly configurationListeners: ((event: { hasChanged(option: number): boolean }) => void)[] = [];
+
+        updateOptions(options: { fontSize?: number }): void {
+            if (options.fontSize === undefined || options.fontSize === this.fontSize) return;
+            this.fontSize = options.fontSize;
+            for (const listener of this.configurationListeners) {
+                listener({ hasChanged: (option) => option === FONT_INFO_OPTION });
+            }
+        }
+
+        getOption(): { fontFamily: string; fontSize: number } {
+            return { fontFamily: 'Fira Code', fontSize: this.fontSize };
+        }
+
+        onDidChangeConfiguration(listener: (event: { hasChanged(option: number): boolean }) => void): void {
+            this.configurationListeners.push(listener);
+        }
+
+        onDidDispose(): { dispose(): void } {
+            return { dispose: () => undefined };
+        }
+
+        setValue(): void {}
+
+        getAction(): undefined {
+            return undefined;
+        }
+    }
+
+    let fixture: ComponentFixture<JsonEditorComponent>;
+
+    beforeEach(() => {
+        vi.stubGlobal('monaco', { editor: { EditorOption: { fontInfo: FONT_INFO_OPTION } } });
+        currentUser.set({ id: 1, preferences: { code: { editor_font_size: 14 } } });
+        TestBed.configureTestingModule({
+            imports: [JsonEditorComponent],
+            providers: [
+                { provide: ToastService, useValue: { success: vi.fn() } },
+                { provide: ProfileService, useValue: { currentUserSignal: currentUser } },
+            ],
+        });
+        TestBed.overrideComponent(JsonEditorComponent, {
+            remove: { imports: [MonacoEditorModule, FormsModule] },
+            add: { schemas: [CUSTOM_ELEMENTS_SCHEMA] },
+        });
+        fixture = TestBed.createComponent(JsonEditorComponent);
+        fixture.componentInstance.exampleHint = '{ "name": "Ada" }';
+        fixture.componentRef.setInput('followsEditorPreferences', true);
+        fixture.detectChanges();
+        fixture.componentInstance.onEditorInit(new FakeMonacoEditor() as unknown as MonacoEditor.IStandaloneCodeEditor);
+        fixture.detectChanges();
+    });
+
+    afterEach(() => vi.unstubAllGlobals());
+
+    function hintFontSize(): string {
+        return (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>('.example-block__code')!.style
+            .fontSize;
+    }
+
+    it('draws the example in the font size the editor uses', () => {
+        expect(hintFontSize()).toBe('14px');
+    });
+
+    it('follows a font size changed while the editor is open', () => {
+        currentUser.set({ id: 1, preferences: { code: { editor_font_size: 18 } } });
+        TestBed.tick();
+        fixture.detectChanges();
+
+        expect(hintFontSize()).toBe('18px');
     });
 });

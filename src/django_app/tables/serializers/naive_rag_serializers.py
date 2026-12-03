@@ -1,5 +1,8 @@
 from rest_framework import serializers
 from tables.constants.knowledge_constants import (
+    DEFAULT_CHUNK_OVERLAP,
+    DEFAULT_CHUNK_SIZE,
+    DEFAULT_CHUNK_STRATEGY,
     MAX_CHUNK_OVERLAP,
     MAX_CHUNK_SIZE,
     MIN_CHUNK_OVERLAP,
@@ -8,6 +11,7 @@ from tables.constants.knowledge_constants import (
     SEARCH_LIMIT_MIN,
     SIMILARITY_THRESHOLD_MAX,
     SIMILARITY_THRESHOLD_MIN,
+    UNIVERSAL_STRATEGIES,
 )
 from tables.models.knowledge_models import (
     NaiveRag,
@@ -17,6 +21,7 @@ from tables.models.knowledge_models import (
     NaiveRagSearchConfig,
 )
 from tables.serializers.knowledge_serializers import BaseRagTypeSerializer
+from tables.services.knowledge_services.chunking_rules import chunk_size_and_overlap_errors
 from tables.validators.finite_number_validator import validate_finite_number
 
 
@@ -51,9 +56,54 @@ class NaiveRagSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-class NaiveRagCreateUpdateSerializer(serializers.Serializer):
+class ChunkDefaultsSerializer(serializers.Serializer):
+    """Chunk settings of the document configs a request creates.
+
+    Only strategies every file type allows are accepted, so no document is left without
+    a config. A missing field takes the app default.
+    """
+
+    chunk_strategy = serializers.ChoiceField(
+        choices=sorted(UNIVERSAL_STRATEGIES),
+        default=DEFAULT_CHUNK_STRATEGY,
+        help_text="Chunking strategy of the new document configs.",
+    )
+    chunk_size = serializers.IntegerField(
+        min_value=MIN_CHUNK_SIZE,
+        max_value=MAX_CHUNK_SIZE,
+        default=DEFAULT_CHUNK_SIZE,
+        help_text="Chunk size of the new document configs.",
+    )
+    chunk_overlap = serializers.IntegerField(
+        min_value=MIN_CHUNK_OVERLAP,
+        max_value=MAX_CHUNK_OVERLAP,
+        default=DEFAULT_CHUNK_OVERLAP,
+        help_text="Chunk overlap of the new document configs; at most half of the chunk size.",
+    )
+
+    def validate(self, attrs):
+        # The configs these settings create skip `validate_chunking_settings`, so the
+        # size-overlap rule is applied here, from the one place that owns it.
+        errors = chunk_size_and_overlap_errors(
+            attrs["chunk_size"],
+            attrs["chunk_overlap"],
+            size_bounds=(MIN_CHUNK_SIZE, MAX_CHUNK_SIZE),
+            overlap_bounds=(MIN_CHUNK_OVERLAP, MAX_CHUNK_OVERLAP),
+        )
+        if errors:
+            raise serializers.ValidationError(
+                {error["field"]: [error["reason"]] for error in errors}
+            )
+        return attrs
+
+
+class NaiveRagCreateUpdateSerializer(ChunkDefaultsSerializer):
     """
     Serializer for creating/updating NaiveRag.
+
+    The chunk settings apply only when the request creates the RAG; switching the
+    embedder of an existing RAG keeps its document configs as they are. They are
+    validated either way: whether the RAG exists is the service's to find out.
     """
 
     embedder_id = serializers.IntegerField(required=True, help_text="ID of the embedder to use")

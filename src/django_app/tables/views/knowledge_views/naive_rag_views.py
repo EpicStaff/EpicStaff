@@ -43,6 +43,7 @@ from tables.models.knowledge_models import (
     NaiveRagDocumentConfig,
 )
 from tables.serializers.naive_rag_serializers import (
+    ChunkDefaultsSerializer,
     ChunkingConfigSerializer,
     ChunkSearchRequestSerializer,
     ChunkSearchResponseSerializer,
@@ -60,7 +61,7 @@ from tables.serializers.naive_rag_serializers import (
     PreviewChunksByIdsResponseSerializer,
 )
 from tables.services.knowledge_services.collection_last_edit import record_rag_change
-from tables.services.knowledge_services.naive_rag_service import NaiveRagService
+from tables.services.knowledge_services.naive_rag_service import ChunkDefaults, NaiveRagService
 from tables.swagger_schemas.knowledge_schemas.naive_rag_schemas import (
     NAIVE_RAG_COLLECTIONS_GET,
     NAIVE_RAG_COLLECTIONS_POST,
@@ -83,6 +84,14 @@ from user_audit.read_only import reads_only
 _NAIVE_RAG_ORG_PATH = "base_rag_type__source_collection__org_id"
 _DOC_CONFIG_ORG_PATH = "naive_rag__base_rag_type__source_collection__org_id"
 _CHUNK_ORG_PATH = "naive_rag_document_config__naive_rag__base_rag_type__source_collection__org_id"
+
+
+def _chunk_defaults(validated_data: dict) -> ChunkDefaults:
+    return ChunkDefaults(
+        chunk_strategy=validated_data["chunk_strategy"],
+        chunk_size=validated_data["chunk_size"],
+        chunk_overlap=validated_data["chunk_overlap"],
+    )
 
 
 class NaiveRagViewSet(OrgScopedServiceViewSetMixin, viewsets.GenericViewSet):
@@ -119,6 +128,8 @@ class NaiveRagViewSet(OrgScopedServiceViewSetMixin, viewsets.GenericViewSet):
     def get_serializer_class(self):
         if self.action in ["create_or_update", "update_naive_rag"]:
             return NaiveRagCreateUpdateSerializer
+        elif self.action == "initialize_configs":
+            return ChunkDefaultsSerializer
         elif self.action == "retrieve":
             return NaiveRagDetailSerializer
         return NaiveRagSerializer
@@ -152,7 +163,10 @@ class NaiveRagViewSet(OrgScopedServiceViewSetMixin, viewsets.GenericViewSet):
 
         try:
             naive_rag = NaiveRagService.create_or_update_naive_rag(
-                collection_id=collection_id, embedder_id=embedder_id, user=request.user
+                collection_id=collection_id,
+                embedder_id=embedder_id,
+                chunk_defaults=_chunk_defaults(serializer.validated_data),
+                user=request.user,
             )
 
             response_serializer = NaiveRagSerializer(naive_rag)
@@ -226,12 +240,16 @@ class NaiveRagViewSet(OrgScopedServiceViewSetMixin, viewsets.GenericViewSet):
     @extend_schema(**NAIVE_RAG_DOCUMENT_CONFIGS_INITIALIZE_POST)
     def initialize_configs(self, request, naive_rag_id=None):
         self.get_in_active_org_or_404(NaiveRag, int(naive_rag_id), _NAIVE_RAG_ORG_PATH)
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
         try:
             naive_rag = NaiveRagService.get_naive_rag(int(naive_rag_id))
 
             # Initialize configs for documents without configs
             new_configs = NaiveRagService.init_document_configs(
-                naive_rag_id=int(naive_rag_id), user=request.user
+                naive_rag_id=int(naive_rag_id),
+                chunk_defaults=_chunk_defaults(serializer.validated_data),
+                user=request.user,
             )
 
             record_rag_change(naive_rag.base_rag_type.source_collection, changed=bool(new_configs))

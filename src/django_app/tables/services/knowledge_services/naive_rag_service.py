@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, TypedDict
 
 from ai_models.models import EmbeddingConfig
 from django.db import transaction
@@ -6,6 +6,9 @@ from loguru import logger
 from src.shared.models import UserAction
 from src.shared.models.knowledge_new import ChunkingConfig
 from tables.constants.knowledge_constants import (
+    DEFAULT_CHUNK_OVERLAP,
+    DEFAULT_CHUNK_SIZE,
+    DEFAULT_CHUNK_STRATEGY,
     FILE_TYPE_SPECIFIC_STRATEGIES,
     MAX_CHUNK_OVERLAP,
     MAX_CHUNK_REGEX_LENGTH,
@@ -17,6 +20,7 @@ from tables.constants.knowledge_constants import (
     MIN_HEADERS_LEVEL,
     MIN_ROWS_IN_CHUNK,
     UNIVERSAL_STRATEGIES,
+    UniversalChunkStrategy,
 )
 from tables.exceptions import (
     CollectionNotFoundException,
@@ -42,6 +46,24 @@ from user_audit.recorder import record_user_action
 
 # The fields of a document config that decide how its document is chunked.
 CHUNKING_SETTING_FIELDS = ("chunk_strategy", "chunk_size", "chunk_overlap", "additional_params")
+
+
+class ChunkDefaults(TypedDict):
+    """Chunk settings every document config created in one call starts with.
+
+    The strategy is one every file type allows, so no document is skipped.
+    """
+
+    chunk_strategy: UniversalChunkStrategy
+    chunk_size: int
+    chunk_overlap: int
+
+
+APP_CHUNK_DEFAULTS: ChunkDefaults = {
+    "chunk_strategy": DEFAULT_CHUNK_STRATEGY,
+    "chunk_size": DEFAULT_CHUNK_SIZE,
+    "chunk_overlap": DEFAULT_CHUNK_OVERLAP,
+}
 
 
 class NaiveRagService:
@@ -191,11 +213,17 @@ class NaiveRagService:
     @classmethod
     @transaction.atomic
     def create_or_update_naive_rag(
-        cls, collection_id: int, embedder_id: int, *, user: object | None = None
+        cls,
+        collection_id: int,
+        embedder_id: int,
+        *,
+        chunk_defaults: ChunkDefaults | None = None,
+        user: object | None = None,
     ) -> NaiveRag:
         """
         Create new NaiveRag or update existing one.
-        Creates BaseRagType + NaiveRag in one transaction.
+        Creates BaseRagType + NaiveRag and a document config per document of the
+        collection in one transaction.
 
         Records a created RAG as a `created` user action under its collection, and an
         embedder change as the collection `updated`; an unchanged RAG records nothing.
@@ -203,6 +231,9 @@ class NaiveRagService:
         Args:
             collection_id: ID of source collection
             embedder_id: ID of embedder to use
+            chunk_defaults: Chunk settings of the document configs a new RAG starts with;
+                None uses the app defaults. Ignored when the RAG already exists: its
+                configs are kept as they are.
             user: Acting user, recorded as the collection's last editor when the RAG is
                 created or its embedder changes
 
@@ -220,6 +251,8 @@ class NaiveRagService:
             record_rag_change(collection, changed=changed)
         else:
             rag = cls._create_rag(collection, embedder)
+            # No user: the edit is recorded once below, for the RAG and its configs together.
+            cls.init_document_configs(rag.naive_rag_id, chunk_defaults)
             changed = True
             record_user_action(
                 action=UserAction.CREATED, org_id=collection.org_id, target=rag, parent=collection
@@ -504,29 +537,30 @@ class NaiveRagService:
     @staticmethod
     @transaction.atomic
     def init_document_configs(
-        naive_rag_id: int, *, user: object | None = None
+        naive_rag_id: int,
+        chunk_defaults: ChunkDefaults | None = None,
+        *,
+        user: object | None = None,
     ) -> list[NaiveRagDocumentConfig]:
         """
-        Initialize document configs with defaults for documents that don't have configs yet.
+        Initialize document configs for documents that don't have configs yet.
 
         Business Logic:
         - Get all documents in the collection (via NaiveRag)
         - Get document IDs that already have configs
-        - Create configs with DEFAULT values only for NEW documents (without configs)
+        - Create configs with `chunk_defaults` only for NEW documents (without configs)
         - Existing configs remain unchanged
 
         Args:
             naive_rag_id: ID of NaiveRag
+            chunk_defaults: Chunk settings of the created configs; None uses the app
+                defaults (`DEFAULT_CHUNK_*`). Validated by the caller.
             user: Acting user, recorded as the collection's last editor if a config is created
 
         Returns:
             List of newly created configs (empty list if all docs already configured)
         """
-        from tables.constants.knowledge_constants import (
-            DEFAULT_CHUNK_OVERLAP,
-            DEFAULT_CHUNK_SIZE,
-            DEFAULT_CHUNK_STRATEGY,
-        )
+        chunk_settings = chunk_defaults or APP_CHUNK_DEFAULTS
 
         # Get NaiveRag and verify it exists
         naive_rag = NaiveRagService.get_naive_rag(naive_rag_id)
@@ -558,23 +592,12 @@ class NaiveRagService:
         # Create configs with defaults for new documents
         new_configs = []
         for document in documents_without_configs:
-            # Validate strategy for file type
-            if not NaiveRagService.is_strategy_allowed_for_file_type(
-                DEFAULT_CHUNK_STRATEGY, document.file_type
-            ):
-                # Skip documents incompatible with default strategy
-                logger.warning(
-                    f"Skipping document {document.document_id} ({document.file_type}): "
-                    f"incompatible with default strategy '{DEFAULT_CHUNK_STRATEGY}'"
-                )
-                continue
-
             config = NaiveRagDocumentConfig.objects.create(
                 naive_rag=naive_rag,
                 document=document,
-                chunk_size=DEFAULT_CHUNK_SIZE,
-                chunk_overlap=DEFAULT_CHUNK_OVERLAP,
-                chunk_strategy=DEFAULT_CHUNK_STRATEGY,
+                chunk_size=chunk_settings["chunk_size"],
+                chunk_overlap=chunk_settings["chunk_overlap"],
+                chunk_strategy=chunk_settings["chunk_strategy"],
                 additional_params={},
                 status=NaiveRagDocumentConfig.NaiveRagDocumentStatus.NEW,
             )

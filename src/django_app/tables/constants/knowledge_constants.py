@@ -1,3 +1,5 @@
+from typing import Literal, get_args
+
 from tables.models.knowledge_models import DocumentMetadata
 
 ALLOWED_FILE_TYPES = {choice[0] for choice in DocumentMetadata.DocumentFileType.choices}
@@ -20,7 +22,6 @@ PREVIEW_CONTENT_TYPES = {
 # Default RAG configuration values
 DEFAULT_CHUNK_SIZE = 1000
 DEFAULT_CHUNK_OVERLAP = 150
-DEFAULT_CHUNK_STRATEGY = "token"
 
 # Validation limits
 MIN_CHUNK_SIZE = 20
@@ -36,7 +37,10 @@ MAX_CHUNK_REGEX_LENGTH = 256
 # Chunk preview
 CHUNKING_TIMEOUT = 50.0
 
-UNIVERSAL_STRATEGIES = {"token", "character"}
+# Strategies every file type can be chunked with.
+UniversalChunkStrategy = Literal["token", "character"]
+UNIVERSAL_STRATEGIES = set(get_args(UniversalChunkStrategy))
+DEFAULT_CHUNK_STRATEGY: UniversalChunkStrategy = "token"
 
 
 FILE_TYPE_SPECIFIC_STRATEGIES = {

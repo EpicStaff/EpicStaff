@@ -1,0 +1,15 @@
+@use '../../settings-section/settings-layout' as layout;
+
+:host {
+    display: block;
+}
+
+// A group under its own title, spaced from the shortcut groups below as they are spaced from each other.
+.shortcuts-chat {
+    margin-bottom: layout.$group-gap;
+}
+
+.shortcuts-chat__title {
+    @include layout.group-title;
+    margin: 0 0 layout.$group-title-gap;
+}

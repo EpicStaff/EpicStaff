@@ -29,6 +29,7 @@ import { ActionCode, ResourceCode } from '@shared/models';
 import { EMPTY, Observable, of } from 'rxjs';
 import { catchError, defaultIfEmpty, switchMap } from 'rxjs/operators';
 
+import { NewKnowledgeDefaultsService } from '../../../../services/new-knowledge-defaults.service';
 import { ToastService } from '../../../../services/notifications';
 import {
     BulkUpdateNaiveRagDocumentsResponse,
@@ -71,6 +72,7 @@ export class NaiveRagConfigurationComponent implements OnInit, RagConfiguration 
     private deepLinkService = inject(ChunkDeepLinkService);
     private pollingService = inject(KnowledgeSourcesPollingService);
     private dialog = inject(Dialog);
+    private knowledgeDefaults = inject(NewKnowledgeDefaultsService);
 
     @ViewChild(ConfigurationTableComponent) private table?: ConfigurationTableComponent;
 
@@ -124,7 +126,8 @@ export class NaiveRagConfigurationComponent implements OnInit, RagConfiguration 
         this.documentsStorageService.clearPendingDeletes();
 
         this.naiveRagService
-            .initializeDocuments(id)
+            // The files it re-includes get configs with the user's chunk settings.
+            .initializeDocuments(id, this.knowledgeDefaults.chunkSettings())
             .pipe(
                 takeUntilDestroyed(this.destroyRef),
                 switchMap((response) => {

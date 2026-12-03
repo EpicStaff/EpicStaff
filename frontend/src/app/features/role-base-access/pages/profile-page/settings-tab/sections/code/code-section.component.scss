@@ -1,0 +1,130 @@
+@use '../../settings-section/settings-layout' as layout;
+
+:host {
+    display: block;
+}
+
+// Expanded, the editor covers the right part of the content area, so the whole section (its title and description
+// too) keeps to the left: as wide as the divider between them says (`--settings-column-width`). A width remembered from
+// a wider window still leaves the editor its 360px: this box's width plus its 24px inset and 40px right padding is the
+// content area, which less the 24px gap and the editor's 360px leaves 100% - 344px.
+// It also scrolls on its own (the content area stops scrolling, see the settings tab), so its scrollbar runs beside it
+// rather than under the editor; the right padding keeps its controls off that scrollbar.
+:host(.code-section--expanded) {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-width: min(var(--settings-column-width), calc(100% - 344px));
+    // The bottom 16px is the content area's bottom inset, which it leaves to this box when expanded.
+    padding: 0 8px 16px 0;
+    overflow-y: auto;
+}
+
+// The template's editor across the whole row (its header names it), then the other settings.
+.code-section__layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+        'field'
+        'rows';
+}
+
+// Expanded, like the Python node panel's widened editor: the editor takes the right part of the page's content area
+// (the settings tab without its menu) at that area's full height, beside a divider that shares the width with the
+// settings on the left, and stays there as the content scrolls. It is placed against the settings tab
+// (`--settings-menu-width` is set there), which is outside the scrolling area, so it does not scroll with it.
+.code-section__layout--expanded {
+    grid-template-areas: 'rows';
+
+    .python-template__field {
+        position: absolute;
+        inset: 0 0 0 auto;
+        // Above the settings rows it covers (they stack at auto); below the app's overlays (dropdowns, dialogs).
+        z-index: 10;
+        display: flex;
+        box-sizing: border-box;
+        // The content area (the tab less its menu) less its 24px left inset, the settings and a 24px gap.
+        // At least 360px, as the divider allows, even with a width remembered from a wider window.
+        width: max(360px, calc(100% - var(--settings-menu-width, 0px) - 48px - var(--settings-column-width, 0px)));
+        // Flush with every edge: the divider on the left parts it from the settings.
+        padding: 0;
+        background-color: var(--color-background-body);
+    }
+
+    // The left half is narrow: a field with its reset button takes less room, so its label keeps a readable width.
+    // A toggle keeps its own. Deep, as the rows draw their own layout.
+    .code-section__rows ::ng-deep .settings-row__control:not(:has(> app-toggle-switch)) {
+        flex-basis: 240px;
+    }
+
+    .python-template__pane {
+        display: flex;
+        flex: 1 1 auto;
+        flex-direction: column;
+        min-width: 0;
+    }
+
+    .python-template__editor {
+        display: flex;
+        flex: 1 1 auto;
+        flex-direction: column;
+        min-height: 0;
+
+        app-code-editor {
+            flex: 1 1 auto;
+            min-height: 0;
+        }
+    }
+}
+
+// Copy, Expand and Reset in the editor's header: squares as big as the page's other reset buttons (40px), with the
+// page's 8px corners.
+.python-template__action {
+    display: flex;
+
+    ::ng-deep .activate-btn {
+        width: layout.$reset-button-size;
+        height: layout.$reset-button-size;
+        border-radius: var(--radius-lg);
+    }
+}
+
+.python-template__field {
+    grid-area: field;
+    padding: layout.$row-padding-block 0;
+}
+
+.code-section__rows {
+    grid-area: rows;
+    min-width: 0;
+}
+
+// The editor draws no frame of its own: a transparent one keeps its place, so the red one of a template too long, like
+// the number fields' below, does not move it. No radius or clipping: Monaco's widgets reach past the editor.
+.python-template__editor {
+    border: 1px solid transparent;
+}
+
+.python-template__editor--invalid {
+    border-color: var(--color-status-failed);
+}
+
+// Small red text under the field, as the number fields below show their errors.
+.python-template__error {
+    display: block;
+    margin-top: 0.25rem;
+    color: var(--color-status-failed);
+    font-size: var(--text-body-small-size);
+    font-weight: var(--text-body-small-weight);
+    line-height: var(--text-body-small-line-height);
+}
+
+// The MCP tools' defaults, apart from the editor and its settings above them; closer than the page's groups, as they
+// share one section.
+.mcp-group {
+    margin-top: 24px;
+}
+
+.mcp-group__title {
+    @include layout.group-title;
+    margin: 0 0 layout.$group-title-gap;
+}

@@ -13,12 +13,12 @@ class TablesConfig(AppConfig):
         # ruff: noqa: F401
         from rbac.governance.authorship import register_snapshot_scrubber
         from rbac.governance.organization_deletion import register_participant
+        from rbac.profile.preferences.sections import register_preference_section
 
         import tables.import_export.version_conversions.convertions
         import tables.signals.conversation_recording_signals
         import tables.signals.flow_assistant_signals
         import tables.signals.graph_signals
-        import tables.signals.naive_rag_signals
         import tables.signals.profile_signals
         import tables.signals.python_code_signals
         import tables.signals.python_code_tool_config_signals
@@ -62,6 +62,13 @@ class TablesConfig(AppConfig):
             telegram_trigger_node,
             webhook_trigger_node,
         )
+        from tables.serializers.profile_preference_serializers import (
+            AiPreferencesSerializer,
+            CodePreferencesSerializer,
+            KnowledgePreferencesSerializer,
+            ListsPreferencesSerializer,
+            VoicePreferencesSerializer,
+        )
         from tables.services.chat_organization_deletion import ChatOrganizationDeletion
         from tables.services.converter_service import ConverterService
         from tables.services.organization_deletion import TablesOrganizationDeletion
@@ -103,6 +110,11 @@ class TablesConfig(AppConfig):
         # tables comes before plugins in INSTALLED_APPS, so this check runs before the plugin guard.
         register_run_admission_check(ActiveOrganizationRunCheck())
         register_snapshot_scrubber(VersionSnapshotAuthorshipScrubber())
+        register_preference_section("ai", AiPreferencesSerializer)
+        register_preference_section("knowledge", KnowledgePreferencesSerializer)
+        register_preference_section("voice", VoicePreferencesSerializer)
+        register_preference_section("code", CodePreferencesSerializer)
+        register_preference_section("lists", ListsPreferencesSerializer)
 
         # Register strategies for import/export entities
         entity_registry.register(llm_models.LLMModelStrategy())

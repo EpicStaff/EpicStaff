@@ -1,15 +1,26 @@
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiExample, OpenApiParameter, OpenApiResponse
+from tables.constants.knowledge_constants import (
+    DEFAULT_CHUNK_OVERLAP,
+    DEFAULT_CHUNK_SIZE,
+    DEFAULT_CHUNK_STRATEGY,
+)
 from tables.serializers.naive_rag_serializers import (
+    ChunkDefaultsSerializer,
     ChunkingConfigSerializer,
     ChunkingResponseSerializer,
     ChunkPreviewResponseSerializer,
     DocumentConfigBulkUpdateSerializer,
+    NaiveRagCreateUpdateSerializer,
 )
 from tables.serializers.serializers import ProcessRagIndexingSerializer
 from tables.swagger_schemas.common_schemas import (
     INTERNAL_SERVER_ERROR_500_RESPONSE,
     UNAUTHORIZED_401_RESPONSE,
+)
+
+_APP_CHUNK_DEFAULTS = (
+    f"strategy {DEFAULT_CHUNK_STRATEGY}, size {DEFAULT_CHUNK_SIZE}, overlap {DEFAULT_CHUNK_OVERLAP}"
 )
 
 NAIVE_RAG_DOCUMENT_CONFIGS_GET = {
@@ -458,15 +469,18 @@ NAIVE_RAG_DOCUMENT_CONFIGS_INITIALIZE_POST = {
     "summary": "Initialize document configs for documents without configs",
     "description": (
         "Manually initialize document configs for documents without configs.\n\n"
-        "URL: GET /naive-rag/{naive_rag_id}/document-configs/initialize/\n\n"
+        "URL: POST /naive-rag/{naive_rag_id}/document-configs/initialize/\n\n"
         "Business Logic:\n"
-        "- Creates configs for documents that DON'T have configs yet\n"
+        "- Creates configs for documents that DON'T have configs yet, with the chunk\n"
+        "  settings of the body; an omitted setting takes the app default\n"
+        f"  ({_APP_CHUNK_DEFAULTS}). The body may be empty.\n"
         "- Useful for:\n"
         "  1. Restoring accidentally deleted configs\n"
         "  2. Adding configs for new files added to collection after RAG creation\n"
         "- Existing configs are NOT modified\n"
         "- Idempotent: safe to call multiple times"
     ),
+    "request": ChunkDefaultsSerializer,
     "responses": {
         201: OpenApiResponse(
             response=OpenApiTypes.STR,
@@ -514,6 +528,22 @@ NAIVE_RAG_DOCUMENT_CONFIGS_INITIALIZE_POST = {
                     },
                     response_only=True,
                     status_codes=["200"],
+                )
+            ],
+        ),
+        400: OpenApiResponse(
+            response=OpenApiTypes.STR,
+            description="Invalid chunk settings; no config is created.",
+            examples=[
+                OpenApiExample(
+                    name="Overlap over half the size",
+                    value={
+                        "status_code": 400,
+                        "code": "invalid",
+                        "message": "chunk_overlap: 'chunk_overlap' must be at most half of 'chunk_size'",
+                    },
+                    response_only=True,
+                    status_codes=["400"],
                 )
             ],
         ),
@@ -761,9 +791,14 @@ NAIVE_RAG_COLLECTIONS_POST = {
     "summary": "Create new NaiveRag or update existing one for a collection",
     "description": (
         "Create new NaiveRag or update existing one for a collection.\n"
-        "Creates BaseRagType + NaiveRag in one step.\n\n"
-        "URL: GET /naive-rag/collections/{collection_id}/naive-rag/"
+        "Creates BaseRagType + NaiveRag in one step, with a document config per document\n"
+        "of the collection. The configs take the chunk settings of the body; an omitted\n"
+        f"setting takes the app default ({_APP_CHUNK_DEFAULTS}). When the collection\n"
+        "already has a NaiveRag, only its embedder changes: the chunk settings are\n"
+        "still validated, but not applied.\n\n"
+        "URL: POST /naive-rag/collections/{collection_id}/naive-rag/"
     ),
+    "request": NaiveRagCreateUpdateSerializer,
     "responses": {
         200: OpenApiResponse(
             response=OpenApiTypes.STR,
@@ -796,14 +831,32 @@ NAIVE_RAG_COLLECTIONS_POST = {
         ),
         400: OpenApiResponse(
             response=OpenApiTypes.STR,
-            description="Invalid request or RAG configuration error.",
+            description=(
+                "Invalid body (embedder_id missing, a chunk setting out of its range or not "
+                "allowed for every file type, the overlap over half the size) or a RAG "
+                "configuration error. Nothing is created."
+            ),
             examples=[
                 OpenApiExample(
-                    name="Invalid embedder_id",
-                    value={"embedder_id": ["This field is required."]},
+                    name="Missing embedder_id",
+                    value={
+                        "status_code": 400,
+                        "code": "invalid",
+                        "message": "embedder_id: This field is required.",
+                    },
                     response_only=True,
                     status_codes=["400"],
-                )
+                ),
+                OpenApiExample(
+                    name="Overlap over half the size",
+                    value={
+                        "status_code": 400,
+                        "code": "invalid",
+                        "message": "chunk_overlap: 'chunk_overlap' must be at most half of 'chunk_size'",
+                    },
+                    response_only=True,
+                    status_codes=["400"],
+                ),
             ],
         ),
         401: UNAUTHORIZED_401_RESPONSE,

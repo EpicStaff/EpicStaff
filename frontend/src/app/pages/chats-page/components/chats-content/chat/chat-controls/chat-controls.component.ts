@@ -1,6 +1,7 @@
 import {
     ChangeDetectionStrategy,
     Component,
+    computed,
     effect,
     ElementRef,
     inject,
@@ -12,9 +13,12 @@ import { FormsModule } from '@angular/forms';
 import { MatTooltip } from '@angular/material/tooltip';
 import { AppSvgIconComponent } from '@shared/components';
 import { CollapseOnOverflowDirective, TooltipWhenCollapsedDirective } from '@shared/directives';
+import { chatSendKeyLabel, isChatSendKeydown } from '@shared/utils';
 import { from } from 'rxjs';
 import { switchMap } from 'rxjs/operators';
 
+import { PLATFORM_IS_MAC } from '../../../../../../core/services/platform-is-mac.token';
+import { UserPreferencesService } from '../../../../../../services/auth/user-preferences.service';
 import { ToastService } from '../../../../../../services/notifications';
 import { ConsoleService } from '../../../../services/console.service';
 import { WavRecorderService } from '../../../../services/wav-recorder.service';
@@ -51,6 +55,9 @@ export class ChatControlsComponent implements OnInit {
     isConnecting = signal<boolean>(false);
     isRecorderInitialized = signal<boolean>(false);
     private readonly pendingFocus = signal<ChatControlsFocusTarget | null>(null);
+    protected readonly sendTooltip = computed(
+        () => `Send message (${chatSendKeyLabel(this.userPreferences.chatSendKey(), this.isMac)})`
+    );
 
     private readonly movePendingFocus = effect(() => {
         const target = this.pendingFocus();
@@ -69,6 +76,8 @@ export class ChatControlsComponent implements OnInit {
 
     wavRecorderService = inject(WavRecorderService);
     private readonly toastService = inject(ToastService);
+    private readonly userPreferences = inject(UserPreferencesService);
+    private readonly isMac = inject(PLATFORM_IS_MAC);
 
     constructor(public consoleService: ConsoleService) {
         effect(() => {
@@ -200,6 +209,13 @@ export class ChatControlsComponent implements OnInit {
                 });
             }
         }
+    }
+
+    // Any other Enter is left to the field, which adds a line.
+    protected onMessageKeydown(event: KeyboardEvent): void {
+        if (!isChatSendKeydown(event, this.userPreferences.chatSendKey())) return;
+        event.preventDefault();
+        this.sendMessage();
     }
 
     /**

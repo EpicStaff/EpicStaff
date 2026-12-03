@@ -1,0 +1,77 @@
+<app-settings-section
+    heading="Knowledge"
+    description="What new RAGs and new knowledge searches start with. Each collection and search can still change them."
+>
+    <ng-container ngProjectAs="[settingsSectionActions]">
+        <!-- Hidden, not removed, while nothing differs from the defaults: the header keeps its height. -->
+        <app-button
+            type="outline-secondary"
+            leftIcon="refresh"
+            [style.visibility]="hasOverrides() ? null : 'hidden'"
+            (click)="confirmReset()"
+            >Reset to defaults</app-button
+        >
+    </ng-container>
+
+    <app-settings-row
+        label="Embedder for new RAGs"
+        hint="Preselected when you create a RAG in this organization"
+    >
+        <app-select
+            #embedderPicker
+            [formControl]="embedder"
+            [items]="embedderItems()"
+            [placeholder]="noEmbedderLabel"
+            clearLabel="Clear"
+            variant="boxed"
+            panelClass="settings-select-panel"
+        />
+    </app-settings-row>
+
+    <app-settings-row
+        label="Chunking strategy"
+        hint="How the files of a new RAG are split into chunks"
+    >
+        <app-radio-button
+            mod="segmented"
+            [options]="strategyOptions"
+            [value]="knowledge().chunk_strategy ?? defaultStrategy"
+            (valueChange)="saveStrategy($event)"
+        />
+    </app-settings-row>
+
+    <app-settings-row
+        [label]="chunkSize().label"
+        [hint]="chunkSize().hint"
+    >
+        <app-settings-number-input
+            [preference]="chunkSize()"
+            [value]="knowledge().chunk_size"
+            (valueChange)="saveNumber('chunk_size', $event)"
+        />
+    </app-settings-row>
+
+    <app-settings-row
+        [label]="chunkOverlap().label"
+        [hint]="chunkOverlap().hint"
+    >
+        <app-settings-number-input
+            [preference]="chunkOverlap()"
+            [value]="knowledge().chunk_overlap"
+            (valueChange)="saveNumber('chunk_overlap', $event)"
+        />
+    </app-settings-row>
+
+    @for (preference of searchPreferences; track preference.key) {
+        <app-settings-row
+            [label]="preference.label"
+            [hint]="preference.hint"
+        >
+            <app-settings-number-input
+                [preference]="preference"
+                [value]="knowledge()[preference.key]"
+                (valueChange)="saveNumber(preference.key, $event)"
+            />
+        </app-settings-row>
+    }
+</app-settings-section>

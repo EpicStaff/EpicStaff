@@ -268,4 +268,56 @@ describe('SelectComponent', () => {
 
         expect(trigger.hasAttribute('aria-labelledby')).toBe(false);
     });
+
+    describe('a clear button', () => {
+        function openWithClear(clearLabel: string | null, value: number | null): ComponentFixture<SelectComponent> {
+            const fixture = TestBed.createComponent(SelectComponent);
+            fixture.componentRef.setInput('items', [
+                { name: 'One', value: 1 },
+                { name: 'Two', value: 2 },
+            ]);
+            fixture.componentRef.setInput('clearLabel', clearLabel);
+            fixture.componentInstance.writeValue(value);
+            fixture.detectChanges();
+            fixture.componentInstance.openDropdown();
+            fixture.detectChanges();
+            return fixture;
+        }
+
+        function clearButton(): HTMLButtonElement | null {
+            return document.querySelector('.selector__footer button');
+        }
+
+        afterEach(() => document.querySelectorAll('.cdk-overlay-container').forEach((node) => node.remove()));
+
+        it('is not offered unless a label is given', () => {
+            openWithClear(null, 1);
+
+            expect(clearButton()).toBeNull();
+        });
+
+        it('empties the value under the list, for the form and the listeners, and closes the panel', () => {
+            const fixture = openWithClear('Clear', 2);
+            const changes: unknown[] = [];
+            const emitted: unknown[] = [];
+            fixture.componentInstance.registerOnChange((value) => changes.push(value));
+            fixture.componentInstance.changed.subscribe((value) => emitted.push(value));
+
+            expect(clearButton()!.textContent!.trim()).toBe('Clear');
+            clearButton()!.click();
+            fixture.detectChanges();
+
+            expect(changes).toEqual([null]);
+            expect(emitted).toEqual([null]);
+            expect(fixture.componentInstance.open()).toBe(false);
+            const trigger = (fixture.nativeElement as HTMLElement).querySelector('.selector__btn')!;
+            expect(trigger.textContent!.trim()).toBe('Select option');
+        });
+
+        it('is disabled while nothing is picked', () => {
+            openWithClear('Clear', null);
+
+            expect(clearButton()!.disabled).toBe(true);
+        });
+    });
 });

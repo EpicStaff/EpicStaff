@@ -8,9 +8,8 @@ import {
     SelectItem,
     VoiceSelectorComponent,
 } from '@shared/components';
+import { VoiceProvider } from '@shared/models';
 import { RealtimeVoice } from '@shared/services';
-
-export type RealtimeProvider = 'openai' | 'elevenlabs' | 'gemini';
 
 @Component({
     selector: 'app-voice-tab',
@@ -28,15 +27,15 @@ export type RealtimeProvider = 'openai' | 'elevenlabs' | 'gemini';
 })
 export class VoiceTabComponent {
     form = input.required<FormGroup>();
-    activeProvider = input<RealtimeProvider | null>(null);
+    activeProvider = input<VoiceProvider | null>(null);
     openaiConfigItems = input<SelectItem[]>([]);
     elevenLabsConfigItems = input<SelectItem[]>([]);
     geminiConfigItems = input<SelectItem[]>([]);
     voicesMap = input.required<Record<string, RealtimeVoice[]>>();
 
-    providerChange = output<RealtimeProvider>();
+    providerChange = output<VoiceProvider>();
 
-    readonly providers: SelectItem<RealtimeProvider>[] = [
+    readonly providers: SelectItem<VoiceProvider>[] = [
         { value: 'openai', name: 'OpenAI' },
         { value: 'elevenlabs', name: 'ElevenLabs' },
         { value: 'gemini', name: 'Gemini' },
@@ -49,7 +48,7 @@ export class VoiceTabComponent {
     });
 
     onProviderSelect(provider: unknown): void {
-        this.providerChange.emit(provider as RealtimeProvider);
+        this.providerChange.emit(provider as VoiceProvider);
     }
 
     voiceError(): string {
