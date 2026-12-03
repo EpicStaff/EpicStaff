@@ -43,17 +43,21 @@
                     [diffGroup]="true"
                 >
                     <div class="separate-session-row">
-                        <label class="separate-session">
-                            <app-checkbox formControlName="separate_session" />
-                            Separate session
-                        </label>
-                        <!-- data-own-tooltip: over its help icon only the help shows, not the field's diff tooltip. -->
-                        <app-help-tooltip
-                            data-own-tooltip
-                            [text]="separateSessionHelp"
-                            ariaLabel="Separate session help"
-                            size="1rem"
-                            tooltipClass="multiline-tooltip"
+                        <div class="separate-session-label">
+                            <span>Separate session</span>
+                            <!-- data-own-tooltip: over its help icon only the help shows, not the field's diff tooltip. -->
+                            <app-help-tooltip
+                                data-own-tooltip
+                                [text]="separateSessionHelp"
+                                ariaLabel="Separate session help"
+                                size="1rem"
+                                tooltipClass="multiline-tooltip"
+                            />
+                        </div>
+                        <app-toggle-switch
+                            class="separate-session"
+                            formControlName="separate_session"
+                            ariaLabel="Separate session"
                         />
                     </div>
                 </app-diff-field-mark>

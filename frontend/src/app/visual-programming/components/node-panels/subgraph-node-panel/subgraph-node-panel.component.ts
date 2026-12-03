@@ -1,12 +1,12 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, OnInit, signal } from '@angular/core';
 import { FormArray, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import {
-    CheckboxComponent,
     CustomInputComponent,
     GoToButtonComponent,
     HelpTooltipComponent,
     SelectComponent,
     SelectItem,
+    ToggleSwitchComponent,
     ValidationErrorsComponent,
 } from '@shared/components';
 
@@ -31,12 +31,12 @@ const SEPARATE_SESSION_HELP =
     selector: 'app-subgraph-node-panel',
     imports: [
         ReactiveFormsModule,
-        CheckboxComponent,
         CustomInputComponent,
         InputMapComponent,
         GoToButtonComponent,
         HelpTooltipComponent,
         SelectComponent,
+        ToggleSwitchComponent,
         ValidationErrorsComponent,
         MissingReferenceNoteComponent,
         DiffFieldMarkComponent,
