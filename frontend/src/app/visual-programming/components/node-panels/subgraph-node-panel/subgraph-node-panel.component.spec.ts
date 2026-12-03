@@ -198,6 +198,52 @@ describe('SubGraphNodePanelComponent', () => {
         });
     });
 
+    describe('Wait for result', () => {
+        const waitCheckbox = (): HTMLInputElement =>
+            element('.wait-for-result input[type="checkbox"]') as HTMLInputElement;
+        const untick = (): void => {
+            waitCheckbox().click();
+            fixture.detectChanges();
+        };
+
+        it.each([
+            { initial: true, saved: false },
+            { initial: false, saved: true },
+        ])(
+            'saves $saved after the checkbox is clicked on a node with wait_for_result $initial',
+            ({ initial, saved }) => {
+                const panel = open({ ...ATTACHED_NODE, wait_for_result: initial });
+
+                untick();
+
+                expect(panel.onSave()!.wait_for_result).toBe(saved);
+            }
+        );
+
+        it('reaches the bulk save payload, and changing only it makes the node an update', () => {
+            const panel = open(ATTACHED_NODE);
+            untick();
+            const saved = panel.onSave()!;
+            const previous = { nodes: [ATTACHED_NODE], connections: [] } as unknown as FlowModel;
+            const current = { nodes: [saved], connections: [] } as unknown as FlowModel;
+            const nodeDiff = getNodeDiff(previous, current);
+
+            const payload = buildBulkSavePayload(
+                1,
+                nodeDiff,
+                { toCreate: [], toDelete: [], toUpdate: [] },
+                current,
+                new Map(),
+                1
+            );
+
+            expect(nodeDiff.subgraphNodes.toUpdate).toHaveLength(1);
+            expect(payload['subgraph_node_list']).toEqual([
+                expect.objectContaining({ id: 22, wait_for_result: false }),
+            ]);
+        });
+    });
+
     describe('when the open panel is given another node', () => {
         it('drops the hint and links to the flow of an attached node', () => {
             open(BLOCKED_NODE);

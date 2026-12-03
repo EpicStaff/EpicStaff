@@ -238,6 +238,18 @@ describe('extractToSubflow', () => {
         expect(subGraphNode.input_map).toEqual({ number: 'variables.number' });
     });
 
+    it('makes the subflow node that replaces the selection wait for the result', () => {
+        const parentFlow: FlowModel = {
+            nodes: [makeStartNode('start-1'), makeNode('a', NodeType.TASK, { position: { x: 100, y: 0 } })],
+            connections: [makeConnection('start-1', 'a', 'start-start', 'task-in')],
+        };
+
+        const result = extractToSubflow(parentFlow, new Set(['a']), 'sg-1', 10, 1);
+
+        const subGraphNode = result.parentModel.nodes.find((n) => n.type === NodeType.SUBGRAPH) as SubGraphNodeModel;
+        expect(subGraphNode.wait_for_result).toBe(true);
+    });
+
     it('excludes internally-produced variables not in start node initial state', () => {
         const start = makeStartNode('start-1', {
             data: { initialState: { number: 0, external: '' } },

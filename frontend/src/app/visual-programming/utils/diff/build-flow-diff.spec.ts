@@ -288,6 +288,25 @@ describe('buildFlowDiff', () => {
         }
     );
 
+    it('shows a subflow node as changed when only Wait for result differs', () => {
+        const liveFlow = updateNode(loadLive(), NodeType.SUBGRAPH, (node) => ({ ...node, wait_for_result: false }));
+
+        const entry = entryOf(diffVersion(snapshot, { liveFlow }), UUID.subgraph);
+
+        expect(entry.status).toBe('changed');
+        expect(entry.fields).toEqual([
+            expect.objectContaining({ path: 'wait_for_result', status: 'changed', current: false, version: true }),
+        ]);
+    });
+
+    it('reads a version saved before the option as waiting for the result', () => {
+        const oldVersion = withSnapshotNode(snapshot, ID.subgraph, { wait_for_result: undefined });
+
+        const diff = diffVersion(oldVersion);
+
+        expect(entryOf(diff, UUID.subgraph).status).toBe('unchanged');
+    });
+
     it.each([
         fieldCase(
             NodeType.PYTHON,

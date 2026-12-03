@@ -38,6 +38,28 @@
             </app-diff-field-mark>
 
             <div class="field">
+                <app-diff-field-mark
+                    [diffField]="'wait_for_result'"
+                    [diffGroup]="true"
+                >
+                    <div class="wait-for-result-row">
+                        <label class="wait-for-result">
+                            <app-checkbox formControlName="wait_for_result" />
+                            Wait for result
+                        </label>
+                        <!-- data-own-tooltip: over its help icon only the help shows, not the field's diff tooltip. -->
+                        <app-help-tooltip
+                            data-own-tooltip
+                            [text]="waitForResultHelp"
+                            ariaLabel="Wait for result help"
+                            size="1rem"
+                            tooltipClass="multiline-tooltip"
+                        />
+                    </div>
+                </app-diff-field-mark>
+            </div>
+
+            <div class="field">
                 <div class="field-label">
                     Selected Flow
                     <app-help-tooltip

@@ -35,6 +35,7 @@ import {
 import { ToastService } from '../../../../services/notifications';
 import {
     AgentNodeStreamMessageData,
+    DispatchSubflowMessageData,
     GraphMessage,
     MessageData,
     MessageType,
@@ -55,6 +56,7 @@ import { LoadingDotsComponent } from './components/loading-animation/loading-ani
 import { NodeStreamMessageComponent } from './components/node-stream-message/node-stream-message.component';
 import { PythonMessageComponent } from './components/python-message/python-message.component';
 import { StartMessageComponent } from './components/start-message/start-message.component';
+import { SubgraphDispatchMessageComponent } from './components/subgraph-dispatch-message/subgraph-dispatch-message.component';
 import { SubgraphFinishMessageComponent } from './components/subgraph-finish-message/subgraph-finish-message.component';
 import { SubgraphStartMessageComponent } from './components/subgraph-start-message/subgraph-start-message.component';
 import { RunTransitionComponent } from './components/transition/run-transition.component';
@@ -89,6 +91,7 @@ const RENDERABLE_MESSAGE_TYPES: ReadonlySet<string> = new Set([
     MessageType.AGENT_NODE_STREAM,
     MessageType.SUBGRAPH_START,
     MessageType.SUBGRAPH_FINISH,
+    MessageType.SUBGRAPH_DISPATCH,
     MessageType.CONDITION_GROUP,
     MessageType.CONDITION_GROUP_MANIPULATION,
     MessageType.CLASSIFICATION_PROMPT,
@@ -165,6 +168,7 @@ const TERMINAL_STATUSES = new Set<GraphSessionStatus>([
         ClassificationDtMessageComponent,
         WarningMessagesComponent,
         SubgraphStartMessageComponent,
+        SubgraphDispatchMessageComponent,
         SubgraphFinishMessageComponent,
         NodeStreamMessageComponent,
         AppSvgIconComponent,
@@ -572,10 +576,16 @@ export class GraphMessagesComponent implements OnInit, OnDestroy, OnChanges, Aft
             });
     }
 
-    /** The flow a subgraph start message ran, by the id the message carries; null when it is not loaded. */
+    /** The flow a subgraph start or dispatch message ran, by the id the message carries; null when it is not loaded. */
     public getSubgraphName(message: GraphMessage): string | null {
-        if (!isMessageType(message, MessageType.SUBGRAPH_START)) return null;
-        const { subgraph_id: subgraphId } = message.message_data as StartSubflowMessageData;
+        if (
+            !isMessageType(message, MessageType.SUBGRAPH_START) &&
+            !isMessageType(message, MessageType.SUBGRAPH_DISPATCH)
+        )
+            return null;
+        const { subgraph_id: subgraphId } = message.message_data as
+            | StartSubflowMessageData
+            | DispatchSubflowMessageData;
         if (subgraphId == null) return null;
         return this.graphNameById.get(subgraphId) ?? null;
     }
@@ -774,6 +784,7 @@ export class GraphMessagesComponent implements OnInit, OnDestroy, OnChanges, Aft
             case MessageType.FINISH:
             case MessageType.SUBGRAPH_START:
             case MessageType.SUBGRAPH_FINISH:
+            case MessageType.SUBGRAPH_DISPATCH:
             case MessageType.FINDINGS:
             case MessageType.KEY_VALUE:
                 return true;

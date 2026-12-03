@@ -16,7 +16,14 @@ import { ClickOutsideDirective } from '@shared/directives';
 import { TriggerType } from '../../services/flows-sessions.service';
 import { getTriggerDisplay } from './trigger-display.constants';
 
-const ALL_TRIGGER_TYPES: TriggerType[] = ['manual', 'schedule', 'webhook', 'telegram', 'parent_flow'];
+const ALL_TRIGGER_TYPES: TriggerType[] = [
+    'manual',
+    'schedule',
+    'webhook',
+    'telegram',
+    'parent_flow',
+    'dispatched_by_flow',
+];
 
 @Component({
     selector: 'app-trigger-filter-dropdown',

@@ -200,6 +200,7 @@ export const liveSubgraph: SubGraphNode = {
     graph: 1,
     node_name: 'Sub',
     subgraph: 99,
+    wait_for_result: true,
 };
 export const liveWebhook: GetWebhookTriggerNodeRequest = {
     ...nodeBase,

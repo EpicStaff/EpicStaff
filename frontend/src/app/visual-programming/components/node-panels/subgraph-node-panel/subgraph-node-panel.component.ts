@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, OnInit, signal } from '@angular/core';
 import { FormArray, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import {
+    CheckboxComponent,
     CustomInputComponent,
     GoToButtonComponent,
     HelpTooltipComponent,
@@ -22,11 +23,15 @@ import { inputMapFromRows } from '../../input-map/input-map-rows';
 import { MissingReferenceNoteComponent } from '../../missing-reference-note/missing-reference-note.component';
 
 const MISSING_FLOW_MESSAGE = "This node's flow was deleted.";
+const WAIT_FOR_RESULT_HELP =
+    'Checked: this flow waits until the subflow finishes, then continues with its result.\n' +
+    "Unchecked: the subflow starts in the background as its own session, and this flow continues right away. It never gets the subflow's result, only a short status: {started, session_id, error}.";
 
 @Component({
     selector: 'app-subgraph-node-panel',
     imports: [
         ReactiveFormsModule,
+        CheckboxComponent,
         CustomInputComponent,
         InputMapComponent,
         GoToButtonComponent,
@@ -63,6 +68,8 @@ export class SubGraphNodePanelComponent extends BaseSidePanel<SubGraphNodeModel>
         'flow',
         (id) => this.availableFlows().find((flow) => flow.id === id)?.name
     );
+
+    protected readonly waitForResultHelp = WAIT_FOR_RESULT_HELP;
 
     private readonly panelDiff = inject(NODE_PANEL_DIFF);
 
@@ -115,6 +122,7 @@ export class SubGraphNodePanelComponent extends BaseSidePanel<SubGraphNodeModel>
             node_name: [this.node().node_name || '', this.createNodeNameValidators()],
             input_map: this.fb.array([]),
             output_variable_path: [this.node().output_variable_path || ''],
+            wait_for_result: [this.node().wait_for_result],
             selectedFlowId: [initialSelectedId, Validators.required],
         });
 
@@ -151,6 +159,7 @@ export class SubGraphNodePanelComponent extends BaseSidePanel<SubGraphNodeModel>
             node_name: this.form.get('node_name')?.value || this.node().node_name,
             input_map: inputMapValue,
             output_variable_path: this.form.value.output_variable_path || null,
+            wait_for_result: this.form.get('wait_for_result')?.value ?? true,
             data: updatedData,
             isBlocked,
         };

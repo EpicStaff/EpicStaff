@@ -444,6 +444,7 @@ export function buildBulkSavePayload(
             subgraph: n.data.id,
             input_map: n.input_map || {},
             output_variable_path: n.output_variable_path || null,
+            wait_for_result: n.wait_for_result ?? true,
             metadata: toNodeMetadata(n),
         })),
         webhook_trigger_node_list: nodeItems(nodeDiff.webhookNodes, (n) => ({
