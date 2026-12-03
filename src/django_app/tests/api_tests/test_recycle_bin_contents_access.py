@@ -31,7 +31,6 @@ from tables.models import (
     RealtimeChannel,
     SourceCollection,
     StorageFile,
-    TwilioChannel,
     WebhookTrigger,
     WebhookTriggerNode,
 )
@@ -285,30 +284,21 @@ class TestWebhookTriggerNotices:
         assert not any(path in without for path in paths)
         assert with_read.startswith(named)
 
-    def test_a_voice_channel_names_its_trigger_and_agent_only_with_read(self, client_reading, acme):
+    def test_a_voice_channel_names_its_agent_only_with_read(self, client_reading, acme):
         agent = AgentDefinition.objects.create(
             org=acme, name="Phone agent", instruction_list=[{"name": "Instruction_1.md", "content": "x"}]
         )
-        with patch(WEBHOOK_REGISTER, return_value=True):
-            trigger = WebhookTrigger.objects.create(org=acme, path="calls-path")
-            channel = RealtimeChannel.objects.create(
-                org=acme,
-                name="Line",
-                realtime_agent_definition=RealtimeAgentDefinition.objects.create(agent_definition=agent),
-            )
-            TwilioChannel.objects.create(channel=channel, account_sid="AC1", webhook_trigger=trigger)
-            channel.delete()
-            trigger.delete()
+        channel = RealtimeChannel.objects.create(
+            org=acme,
+            name="Line",
+            realtime_agent_definition=RealtimeAgentDefinition.objects.create(agent_definition=agent),
+        )
+        channel.delete()
 
-            without = _details(_bin(client_reading(ResourceType.VOICE), CHANNELS_URL)[0])
-            with_read = _details(
-                _bin(client_reading(ResourceType.VOICE, ResourceType.WEBHOOKS, ResourceType.AGENTS), CHANNELS_URL)[0]
-            )
+        without = _details(_bin(client_reading(ResourceType.VOICE), CHANNELS_URL)[0])
+        with_read = _details(_bin(client_reading(ResourceType.VOICE, ResourceType.AGENTS), CHANNELS_URL)[0])
 
-        assert "until its webhook trigger is restored" in without["Comes back"]
-        assert "calls-path" not in without["Comes back"]
         assert without["Agent"] == NO_ACCESS
-        assert 'until its webhook trigger "calls-path" is restored' in with_read["Comes back"]
         assert with_read["Agent"] == "Phone agent"
 
 

@@ -23,7 +23,7 @@ export const ALLOWED_SOURCE_ENTRIES_MAX = 50;
 /** The most entries one request may send in `allowed_source_cidrs`, repeats included. */
 export const ALLOWED_SOURCE_ROWS_MAX = 200;
 
-export type WebhookTriggerAuthKind = 'webhook' | 'telegram' | 'twilio';
+export type WebhookTriggerAuthKind = 'webhook' | 'telegram';
 
 export interface WebhookTriggerAuth {
     kind: WebhookTriggerAuthKind;
@@ -62,8 +62,8 @@ export interface WebhookTriggerModel extends Partial<AuthorshipFields> {
      */
     allowed_source_cidrs?: string[];
     /**
-     * Online (`true`) or offline. While offline its URLs answer 404, no flow starts, and the calls of a Twilio
-     * channel on it are refused. The trigger keeps its `live_url`, so only this field tells it is offline.
+     * Online (`true`) or offline. While offline its URLs answer 404, and no flow starts. The
+     * trigger keeps its `live_url`, so only this field tells it is offline.
      */
     is_enabled: boolean;
     /** Read-only ISO 8601 creation time; null for triggers created before it was recorded. */

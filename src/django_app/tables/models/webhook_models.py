@@ -22,7 +22,6 @@ from tables.models.base_models import (
 class WebhookTriggerAuthKind(models.TextChoices):
     WEBHOOK = "webhook"  # EPICSTAFF_API_KEY header, user-settable secret
     TELEGRAM = "telegram"  # X-Telegram-Bot-Api-Secret-Token, user-settable secret
-    TWILIO = "twilio"
 
 
 class WebhookTriggerAuth(SoftDeleteFields):
@@ -60,8 +59,8 @@ class WebhookTriggerAuth(SoftDeleteFields):
 
     @property
     def header_name(self) -> str | None:
-        """`None` for `kind=twilio` -- that strategy has no `src/webhook`
-        header check (see `WebhookTriggerAuthKind.TWILIO`)."""
+        """The request header carrying this trigger's secret; None for a kind with no
+        header in HEADER_NAMES."""
         return self.HEADER_NAMES.get(self.kind)
 
     class Meta:
@@ -96,19 +95,18 @@ class WebhookTrigger(OrgScopedModel, LastEditTrackedModel, EnabledToggleFields, 
 
     `path` is unique among the live triggers of its organization; two organizations
     may use the same path, and `public_id` tells their URLs apart. In the recycle bin
-    its auth is binned with it, and flow nodes and Twilio channels keep their link to
-    it (soft_delete_keeps_references) so a restore reconnects them.
+    its auth is binned with it, and flow nodes keep their link to it
+    (soft_delete_keeps_references) so a restore reconnects them.
 
     `source_mode` and `allowed_source_cidrs` limit who may send to it; the webhook
     service refuses any other sender before it checks the secret.
 
     `is_enabled` (from EnabledToggleFields) is the Online / Offline switch. An offline
     trigger is left out of the config set sent to the webhook service, so its URLs
-    answer 404, and the realtime service refuses calls to a Twilio channel that uses
-    it; unlike the recycle bin it keeps its path and its auth, so switching it back on
-    serves the same URL again. `objects` keeps offline triggers (an operator must find
-    them to switch them back on); `enabled_objects` leaves out both offline and binned
-    ones.
+    answer 404; unlike the recycle bin it keeps its path and its auth, so switching it
+    back on serves the same URL again. `objects` keeps offline triggers (an operator
+    must find them to switch them back on); `enabled_objects` leaves out both offline
+    and binned ones.
     """
 
     soft_delete_keeps_references: ClassVar[bool] = True
@@ -257,15 +255,26 @@ class RealtimeChannel(OrgScopedModel, LastEditTrackedModel, EnabledToggleFields,
     def webhook_token(self) -> str:
         return str(self.token)
 
+    @property
+    def voice_url(self) -> str | None:
+        """The address Twilio calls for this channel, or None when the server has no public address.
+
+        The only place `/voice/<token>` is built. Whether Twilio can reach it is
+        `webhook_reachability.twilio_voice_url_error`'s answer.
+        """
+        if not settings.WEBHOOK_PUBLIC_BASE_URL:
+            return None
+        return f"{settings.WEBHOOK_PUBLIC_BASE_URL}/voice/{self.token}"
+
 
 class TwilioChannel(SoftDeleteFields):
     """
     Twilio-specific settings for a RealtimeChannel.
 
     One TwilioChannel per RealtimeChannel (OneToOneField).
-    The Twilio webhook URL should be configured as:
-        POST  /voice/{channel.token}/
-        WS    /voice/{channel.token}/stream
+    The address Twilio calls is the parent's `RealtimeChannel.voice_url`
+    (`<WEBHOOK_PUBLIC_BASE_URL>/voice/<token>`); the media stream runs on
+    `/voice/<token>/stream` on the same host.
 
     Org scoping lives on the parent `RealtimeChannel` (`channel`), not here
     — `channel` is a mandatory, non-nullable OneToOneField (it IS this
@@ -310,34 +319,6 @@ class TwilioChannel(SoftDeleteFields):
         blank=True,
         help_text="E.164 format, e.g. +15551234567",
     )
-    webhook_trigger = models.ForeignKey(
-        "WebhookTrigger",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="twilio_channels",
-    )
 
     def __str__(self):
         return f"Twilio/{self.phone_number or self.account_sid}"
-
-    def webhook_trigger_error(self) -> str | None:
-        """Check that Twilio can call this channel's webhook trigger.
-
-        Returns an error message when the channel has no live trigger or the server's
-        public address is not public https, or None when Twilio can reach the trigger.
-        """
-        webhook_trigger = self.webhook_trigger
-        # A forward FK reads binned rows too: a trigger in the recycle bin counts as none.
-        if not webhook_trigger or not webhook_trigger.active:
-            return "No webhook trigger configured for this channel"
-
-        from tables.services.webhook_reachability import (
-            TWILIO_NEEDS_PUBLIC_HTTPS,
-            trigger_has_public_https_url,
-        )
-
-        if not trigger_has_public_https_url(webhook_trigger):
-            return TWILIO_NEEDS_PUBLIC_HTTPS
-
-        return None

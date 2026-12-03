@@ -96,23 +96,22 @@ resource type the caller's `EffectivePermissions` holds READ on
 ### 2.3 `conditional_paths` — the row-level case
 
 One source, `WebhookTriggerAuth`, needs more than a static type set.
-It points at a `WebhookTrigger`, which is reachable three ways:
+It points at a `WebhookTrigger`, which is reachable two ways:
 
 - its own endpoint, gated `llm_configs:READ` — **unconditional**, since the row is listed
   directly regardless of what references it
 - a graph node that references it, gated `flows:READ` — **conditional** on a live node
   actually existing
-- a Twilio channel that references it, gated `voice:READ` — same, conditional
 
-Because every one of those back-references is `on_delete=SET_NULL`, an orphaned trigger (its
+Because the node back-references are `on_delete=SET_NULL`, an orphaned trigger (its
 node deleted, the FK nulled instead of the row cascading) is a real, reachable state — not a
 hypothetical. A `flows:READ`-only caller has no route to an orphaned trigger at all, so
 treating `flows` as an unconditional grant for this source would let the detail payload
 (§3) name a resource the caller cannot actually open.
 
 `ConditionalPath.exists(org_id=)` is an `EXISTS` subquery checked per row —
-`WebhookTriggerNode`/`TelegramTriggerNode` (`flows`) and `TwilioChannel` (`voice`), each
-scoped to the same org and, for the two node models, excluding soft-deleted rows explicitly
+`WebhookTriggerNode`/`TelegramTriggerNode` (`flows`), each scoped to the same org and
+excluding soft-deleted rows explicitly
 (`active=True` — a related-model `.filter()` does not apply the model's default
 manager, so this has to be stated, not inherited).
 

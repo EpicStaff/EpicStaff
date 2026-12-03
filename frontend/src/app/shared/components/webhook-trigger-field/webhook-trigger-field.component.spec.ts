@@ -36,24 +36,18 @@ const INVOICES_TRIGGER: WebhookTriggerModel = {
     template: `<app-webhook-trigger-field
         [formControl]="control"
         [allowPickExisting]="false"
-        [showAuth]="showAuth"
         [readonly]="readonly"
-        [pathRequired]="pathRequired"
     />`,
     imports: [ReactiveFormsModule, WebhookTriggerFieldComponent],
 })
 class HostComponent {
     readonly control = new FormControl<WebhookTriggerWrite | null>(null);
-    showAuth = true;
     readonly = false;
-    pathRequired = true;
 }
 
 interface RenderOptions {
     secrets?: Secret[];
-    showAuth?: boolean;
     readonly?: boolean;
-    pathRequired?: boolean;
 }
 
 function withAuth(auth: WebhookTriggerAuth | null): WebhookTriggerModel {
@@ -88,9 +82,7 @@ function render(trigger: WebhookTriggerModel | null, options: RenderOptions = {}
         ],
     });
     const fixture = TestBed.createComponent(HostComponent);
-    fixture.componentInstance.showAuth = options.showAuth ?? true;
     fixture.componentInstance.readonly = options.readonly ?? false;
-    fixture.componentInstance.pathRequired = options.pathRequired ?? true;
     fixture.componentInstance.control.setValue(trigger);
     fixture.detectChanges();
     const field = fixture.debugElement.query(By.directive(WebhookTriggerFieldComponent))
@@ -319,21 +311,12 @@ describe('WebhookTriggerFieldComponent', () => {
         it('offers every auth strategy and keeps the chosen one', () => {
             const { fixture, control } = render(NEW_TRIGGER);
 
-            expect(optionNames(fixture, 'auth_kind')).toEqual(['Webhook Node', 'Telegram Node', 'Twilio']);
+            expect(optionNames(fixture, 'auth_kind')).toEqual(['Webhook Node', 'Telegram Node']);
             pickOption(fixture, 'auth_kind', 'Telegram Node');
 
             expect(emittedTrigger(control).auth_kind).toBe('telegram');
             expect(control.valid).toBe(true);
         });
-    });
-
-    it('does not pre-select a secret or show the secret select for an existing twilio trigger', () => {
-        const { fixture, field, control } = render(withAuth({ kind: 'twilio', secret_tail: 'tttt', secret_id: 4 }));
-
-        expect(field.form.controls.auth_kind.value).toBe('twilio');
-        expect(field.form.controls.auth_secret_id.value).toBeNull();
-        expect(selectButtonText(fixture, 'auth_secret_id')).toBeNull();
-        expect(control.valid).toBe(true);
     });
 
     describe('trigger without auth', () => {
@@ -409,39 +392,6 @@ describe('WebhookTriggerFieldComponent', () => {
             const { fixture } = render(TELEGRAM_TRIGGER, { secrets: [], readonly: true });
 
             expect(readonlyText(fixture, 'auth_secret_id')).toBe('Current secret (****eqwe)');
-        });
-    });
-
-    describe('showAuth = false (Twilio channel dialog)', () => {
-        it('renders no auth fields and sends no auth keys for an existing trigger', () => {
-            const { fixture, field, control } = render(TELEGRAM_TRIGGER, { showAuth: false });
-
-            expect(selectButton(fixture, 'auth_kind')).toBeNull();
-            expect(text(fixture, AUTH_HINT)).toBe('');
-
-            field.form.controls.path.setValue('telegram-bot-renamed');
-            const payload = emittedTrigger(control);
-            expect('auth_kind' in payload).toBe(false);
-            expect('auth_secret_id' in payload).toBe(false);
-            expect(control.valid).toBe(true);
-        });
-
-        it('does not require an auth kind for a trigger without auth', () => {
-            const { control } = render(NEW_TRIGGER, { showAuth: false });
-
-            expect(control.valid).toBe(true);
-        });
-    });
-
-    describe('when no path is required and none is typed, so no trigger is made', () => {
-        it('does not block saving on an empty auth strategy, and asks for it once a path is typed', () => {
-            const { fixture, control } = render(null, { pathRequired: false });
-
-            expect(control.valid).toBe(true);
-
-            typePath(fixture, 'calls');
-
-            expect(control.errors).toEqual({ authKindRequired: true });
         });
     });
 });
@@ -717,26 +667,6 @@ describe('WebhookTriggerFieldComponent allowed senders', () => {
         expect(control.valid).toBe(true);
     });
 
-    describe('when no path is required (Twilio channel dialog)', () => {
-        it('stays valid and makes no trigger with an empty list and no path', () => {
-            const { fixture, control } = render(null, { pathRequired: false, showAuth: false });
-
-            pickSenderOption(fixture, 'Only these addresses');
-
-            expect(control.valid).toBe(true);
-            expect(control.value).toBeNull();
-        });
-
-        it('asks for an entry once a path is typed', () => {
-            const { fixture, control } = render(null, { pathRequired: false, showAuth: false });
-            pickSenderOption(fixture, 'Only these addresses');
-
-            typePath(fixture, 'calls');
-
-            expect(control.errors).toEqual({ allowedSendersRequired: true });
-        });
-    });
-
     it('leaves an empty row out of what is sent', () => {
         const { fixture, control } = render(listTrigger(['10.0.0.0/8']));
 
@@ -918,15 +848,15 @@ describe('WebhookTriggerFieldComponent allowed senders', () => {
 });
 
 describe('WebhookTriggerFieldComponent issues panel', () => {
-    it('reports an issue for path on an untouched new form with pathRequired', () => {
-        const { field } = render(null, { pathRequired: true });
+    it('reports an issue for path on an untouched new form', () => {
+        const { field } = render(null);
 
         const paths = field.issues().map((issue) => issue.path);
         expect(paths).toContain('path');
     });
 
     it('recomputes issues on form.events, not just valueChanges (markAllAsTouched case)', () => {
-        const { field, fixture } = render(null, { pathRequired: true });
+        const { field, fixture } = render(null);
         // Prime the computed so its result is memoized.
         const before = field.issues();
         expect(before.length).toBeGreaterThan(0);
@@ -949,7 +879,7 @@ describe('WebhookTriggerFieldComponent issues panel', () => {
         // scrollIntoView on Element.prototype itself.
         Element.prototype.scrollIntoView = (): void => {};
         try {
-            const { field, fixture } = render(null, { pathRequired: true });
+            const { field, fixture } = render(null);
 
             field.scrollToIssue({ id: 'go', type: 'error', label: 'Path', title: 'Required', path: 'path' });
             fixture.detectChanges();

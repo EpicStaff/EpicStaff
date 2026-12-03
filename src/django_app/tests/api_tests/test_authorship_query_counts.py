@@ -148,7 +148,6 @@ def _realtime_channel(factory: RowFactory, index: int) -> RealtimeChannel:
     TwilioChannel.objects.create(
         channel=channel,
         account_sid=f"AC{index}",
-        webhook_trigger=factory.edited_webhook_trigger(index),
     )
     return channel
 
