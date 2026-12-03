@@ -413,6 +413,17 @@ jobs:
           python -m pip install --quiet --require-hashes -r .github/requirements/pyyaml.txt
           python -m unittest scripts/test_envtool.py
 
+      - name: Test the Python notices generator
+        run: python -m unittest scripts/test_generate_python_notices.py
+
+      - name: Test the built-in tool requirements collector
+        run: python -m unittest scripts/test_collect_builtin_tool_requirements.py
+
+      # Fails when the sandbox's builtin_tools.in no longer matches the built-in tools'
+      # requirements.txt; `make uv-lock-system-venvs` regenerates it and the lock.
+      - name: Built-in tool requirements match builtin_tools.in
+        run: python scripts/collect_builtin_tool_requirements.py --check
+
   # Backend half of the licence attribution guard: compares the uv.lock hashes
   # stamped in the notices header, so it needs neither venvs nor network.
   check-backend-notices:

@@ -1,17 +1,20 @@
-import time
+from dataclasses import dataclass
+from functools import partial
+from typing import TYPE_CHECKING
 
-from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from loguru import logger
-from src.shared.models import WebhookConfigData
+from src.shared.models import (
+    TRIGGER_CONFIG_CHANNEL,
+    WebhookConfigData,
+    parse_trigger_config_id,
+)
+from tables.import_export.utils import ensure_unique_slug
 from tables.models.graph_models import WebhookTriggerNode
 from tables.models.secret_models import Secret
 from tables.models.webhook_models import (
-    LOCAL_ONLY_PROVIDERS,
-    LocalhostWebhookConfig,
-    NgrokWebhookConfig,
-    ProviderType,
-    TunnelConfig,
+    RealtimeChannel,
     WebhookTrigger,
     WebhookTriggerAuth,
     WebhookTriggerAuthKind,
@@ -22,10 +25,16 @@ from tables.services.run_admission import RunAdmissionRefusedError, log_trigger_
 from tables.services.secrets import SecretResolutionError, secret_resolver
 from tables.services.session_manager_service import SessionManagerService
 from tables.services.trigger_spec import TriggerSpec
-from tables.validators.telegram_secret_token_validator import (
-    validate_telegram_secret_token,
+from tables.services.webhook_reachability import (
+    TELEGRAM_NEEDS_PUBLIC_HTTPS,
+    TWILIO_NEEDS_PUBLIC_HTTPS,
+    trigger_has_public_https_url,
 )
+from tables.validators.trigger_auth_secret_validator import validate_trigger_auth_plaintext
 from utils.singleton_meta import SingletonMeta
+
+if TYPE_CHECKING:
+    from tables.models.user import User
 
 USER_SETTABLE_AUTH_KINDS = (
     WebhookTriggerAuthKind.WEBHOOK,
@@ -33,67 +42,80 @@ USER_SETTABLE_AUTH_KINDS = (
     WebhookTriggerAuthKind.TWILIO,
 )
 
-AUTH_SECRET_MIN_LENGTH = 32
-
 WEBHOOK_TRIGGER_PATH_MAX_LENGTH = WebhookTrigger._meta.get_field("path").max_length
 
 
-def validate_path_uniqueness(path: str, exclude_pk: int | None = None) -> None:
-    qs = WebhookTrigger.objects.filter(path=path)
-    if exclude_pk is not None:
-        qs = qs.exclude(pk=exclude_pk)
-    if qs.exists():
-        raise ValidationError("A WebhookTrigger with this path already exists.")
+class WebhookTriggerAuthRefusedError(Exception):
+    """The auth kind or secret requested for a trigger cannot be set; the message says why."""
 
 
-def organization_suffixed_path(path: str, org_id: int) -> str:
-    """Return the path a trigger gets when `path` is taken and `org_id` imports it.
+@dataclass(frozen=True)
+class SavedWebhookTrigger:
+    """A trigger created or updated through `WebhookTriggerService`.
 
-    This is the first rename `find_available_path` tries, so an import can
-    recognise a trigger the same organization received on an earlier import.
+    `telegram_registration_warning` names the attached Telegram nodes that failed to
+    re-register with Telegram after the save; None when every node registered, or none
+    was re-registered.
     """
-    return _append_path_suffix(path, _organization_suffix(org_id))
+
+    trigger: WebhookTrigger
+    telegram_registration_warning: str | None
+
+
+def build_webhook_url(base_url: str, trigger: WebhookTrigger) -> str:
+    """Return the URL a sender calls for `trigger`: `<base>/webhooks/<public id hex>/<path>`.
+
+    The only place the URL is built: the API's `live_url` and Telegram's callback URL
+    (which appends "/") both come from here, and the webhook service routes this form.
+    """
+    return f"{base_url.rstrip('/')}/webhooks/{trigger.public_id.hex}/{trigger.path}"
+
+
+def build_legacy_webhook_url(base_url: str, trigger: WebhookTrigger) -> str | None:
+    """Return the old one-segment URL `<base>/webhooks/<path>` while the trigger answers on it."""
+    if not trigger.legacy_path_route:
+        return None
+    return f"{base_url.rstrip('/')}/webhooks/{trigger.path}"
+
+
+def validate_path_uniqueness(path: str, org_id: int, exclude_pk: int | None = None) -> None:
+    """Refuse a path another live trigger of the same organization holds.
+
+    Other organizations' triggers are not checked: every URL carries its trigger's own
+    public id, and the message must not tell whether another organization holds the path.
+
+    Raises:
+        ValidationError: The organization already has a live trigger with this path.
+    """
+    taken = WebhookTrigger.objects.filter(org_id=org_id, path=path)
+    if exclude_pk is not None:
+        taken = taken.exclude(pk=exclude_pk)
+    if taken.exists():
+        raise ValidationError("A webhook trigger with this path already exists.")
 
 
 def find_available_path(path: str, org_id: int) -> str:
-    """Return `path` if no trigger holds it, otherwise a free variant of it.
+    """Return `path` if no live trigger of the organization holds it, otherwise `path-N`.
 
-    `WebhookTrigger.path` is globally unique, so a path taken by any
-    organization cannot be reused. The variant appends `-org<org_id>` for the
-    organization that will own the trigger, then `-org<org_id>-<counter>` while
-    that is taken too. The suffix names only the owning organization, never
-    the one holding the original path. The original part is truncated, never
-    the suffix, so the result fits `max_length`.
-
-    The existence checks and the later insert are not atomic: a concurrent
-    import that takes the same path first makes the insert fail with an
+    N starts at 2. The base is shortened, never the suffix, so the result fits
+    `max_length`. The check and the later insert are not atomic: a concurrent
+    write that takes the same path first makes the insert fail with an
     `IntegrityError` from the unique constraint. That race is not handled here.
     """
-    if not WebhookTrigger.objects.filter(path=path).exists():
-        return path
-
-    organization_suffix = _organization_suffix(org_id)
-    candidate = organization_suffixed_path(path, org_id)
-    counter = 2
-    while WebhookTrigger.objects.filter(path=candidate).exists():
-        candidate = _append_path_suffix(path, f"{organization_suffix}-{counter}")
-        counter += 1
-
-    logger.info(
-        "Webhook trigger path '{}' is taken; using '{}' for org {}.",
-        path,
-        candidate,
-        org_id,
+    taken_paths = list(WebhookTrigger.objects.filter(org_id=org_id).values_list("path", flat=True))
+    available_path = ensure_unique_slug(
+        base_name=path,
+        existing_names=taken_paths,
+        max_length=WEBHOOK_TRIGGER_PATH_MAX_LENGTH,
     )
-    return candidate
-
-
-def _organization_suffix(org_id: int) -> str:
-    return f"-org{org_id}"
-
-
-def _append_path_suffix(path: str, suffix: str) -> str:
-    return f"{path[: WEBHOOK_TRIGGER_PATH_MAX_LENGTH - len(suffix)]}{suffix}"
+    if available_path != path:
+        logger.info(
+            "Webhook trigger path '{}' is taken in org {}; using '{}'.",
+            path,
+            org_id,
+            available_path,
+        )
+    return available_path
 
 
 class WebhookTriggerService(metaclass=SingletonMeta):
@@ -108,77 +130,47 @@ class WebhookTriggerService(metaclass=SingletonMeta):
         self.session_manager_service = session_manager_service
 
     def get_trigger_filters(self, path: str, config_id: str | None = None) -> dict | None:
-        """Build ORM filter kwargs for `WebhookTriggerNode`.
+        """Build the ORM filter kwargs selecting the trigger nodes a webhook event starts.
 
-        `config_id` is resolved by the `webhook` service purely from the
-        request's path (`TunnelRegistry.resolve_by_path`) -- the Host header
-        is no longer used for routing anywhere in this flow, since it is
-        spoofable. `config_id` has the shape
-        `"<provider>:<org_id>:<registered_path>"` (== `BaseTunnelConfigData.
-        unique_id`, src/shared/models/ai_providers.py); the segment after the
-        provider is the numeric id of the org that owns the `WebhookTrigger`
-        the tunnel was registered for, and the final segment is that
-        trigger's `path` — NOT an arbitrary config-name label.
+        Shared by `WebhookTriggerNode` and `TelegramTriggerNode`. `config_id` is the
+        `WebhookTriggerConfigData.config_id` (`"<org_id>:<path>"`, built by
+        the shared `trigger_config_id`) of the config the `webhook` service resolved from
+        the request's URL path, never from the spoofable Host header. The filter is always
+        scoped to that config's organization: paths are unique only within an
+        organization, so a path alone would start flows in every organization that holds it.
 
-        Returns `None` (no dispatch) when:
-          - `config_id` identifies a specific tunnel whose registered path
-            does NOT match the requested `path`, or
-          - `config_id` carries a colon (i.e. it claims to identify a
-            specific resolved tunnel, as opposed to being entirely absent)
-            but its provider segment is unrecognized, missing the org
-            segment (stale/malformed 2-part shape), or has an org segment
-            that isn't a parseable int. This fails CLOSED rather than
-            falling back to an org-unscoped filter: an org-collision on
-            `path` must never resolve into an unrestricted, cross-org
-            fan-out -- including for a provider this code doesn't yet know
-            about, which is exactly the kind of value that must never be
-            trusted to skip org scoping.
-
-        The one case that intentionally stays org-unscoped is `config_id`
-        being falsy or containing no colon at all -- the documented legacy
-        backward-compat shape meaning "no tunnel has been resolved for this
-        request" (see `handle_webhook_trigger`/`handle_telegram_trigger`
-        docstrings: `None` preserves today's unrestricted fan-out).
+        Returns:
+            None (start nothing) when `config_id` is missing or not an id
+            `parse_trigger_config_id` accepts (an id from an older webhook service, such
+            as `"direct:<org_id>:<path>"`, included), or names a path other than `path`.
+            Otherwise the filter kwargs.
         """
-        # Live triggers only: flow nodes keep their link to a binned trigger, and its
-        # path is free for a new trigger (in any org) while it's in the recycle bin.
-        filters = {"webhook_trigger__path": path, "webhook_trigger__active": True}
-
-        if not config_id or ":" not in config_id:
-            return filters
-
-        parts = config_id.split(":", 2)
-        provider = parts[0]
-        if provider not in (ProviderType.NGROK, ProviderType.LOCALHOST):
+        parsed = parse_trigger_config_id(config_id) if config_id else None
+        if parsed is None:
+            # Never fall back to the path alone: an event whose id names no
+            # organization may not reach any.
             logger.error(
-                f"Unknown tunnel provider '{provider}' for config '{config_id}' "
-                "-- rejecting for org-scoping safety rather than falling back "
-                "to an unscoped path-only match."
+                "Webhook event for path '{}' carries no valid config id ({!r}) "
+                "-- starting nothing.",
+                path,
+                config_id,
             )
             return None
 
-        if len(parts) != 3:
-            logger.error(
-                f"config_id '{config_id}' is missing the org segment "
-                "(expected '<provider>:<org_id>:<path>') -- rejecting for "
-                "org-scoping safety."
-            )
-            return None
-
-        _, org_id_str, registered_path = parts
+        org_id, registered_path = parsed
         if registered_path != path:
             return None
 
-        try:
-            org_id = int(org_id_str)
-        except ValueError:
-            logger.error(f"Unparseable org segment in config_id '{config_id}' -- rejecting.")
-            return None
-
-        filters["webhook_trigger__provider_type"] = provider
-        filters["webhook_trigger__org_id"] = org_id
-
-        return filters
+        # Live triggers only: flow nodes keep their link to a binned trigger, and its
+        # path is free for a new trigger while it's in the recycle bin. Online ones only:
+        # an event the webhook service accepted just before the trigger went offline
+        # must not start a flow after it.
+        return {
+            "webhook_trigger__path": path,
+            "webhook_trigger__active": True,
+            "webhook_trigger__is_enabled": True,
+            "webhook_trigger__org_id": org_id,
+        }
 
     def handle_webhook_trigger(
         self,
@@ -220,111 +212,60 @@ class WebhookTriggerService(metaclass=SingletonMeta):
                 )
 
     def register_webhooks(self) -> bool:
-        ngrok_configs, localhost_configs = [], []
-        for config in NgrokWebhookConfig.objects.select_related(
-            "trigger", "trigger__auth", "trigger__auth__secret"
-        ).all():
-            try:
-                ngrok_configs.append(
-                    self.converter_service.convert_ngrok_webhook_config_to_pydantic(config)
-                )
-            except SecretResolutionError as e:
-                logger.error(f"Error converting Ngrok webhook config: {e}")
+        """Publish the full config set of every live, online trigger to the webhook service.
 
-        for config in LocalhostWebhookConfig.objects.select_related(
-            "trigger", "trigger__auth", "trigger__auth__secret"
-        ).all():
-            try:
-                localhost_configs.append(
-                    self.converter_service.convert_localhost_webhook_config_to_pydantic(config)
-                )
-            except SecretResolutionError as e:
-                logger.error(f"Error converting Localhost webhook config: {e}")
+        The webhook service serves exactly this set: a trigger left out (binned, offline,
+        or one whose secret cannot be read) has its routes answer 404.
 
-        data = WebhookConfigData(
-            ngrok_configs=ngrok_configs,
-            localhost_configs=localhost_configs,
-        )
+        Returns:
+            Whether any webhook service instance received the message.
+        """
+        triggers = []
+        for trigger in WebhookTrigger.enabled_objects.select_related("auth", "auth__secret"):
+            try:
+                triggers.append(self.converter_service.convert_webhook_trigger_to_pydantic(trigger))
+            except SecretResolutionError as e:
+                logger.error("Error converting webhook trigger {}: {}", trigger.pk, e)
+
+        data = WebhookConfigData(triggers=triggers)
 
         redis_client = self.redis_service.redis_client
         delivered_n = redis_client.publish(
-            channel=settings.REDIS_TUNNEL_CONFIG_CHANNEL, message=data.model_dump_json()
+            channel=TRIGGER_CONFIG_CHANNEL, message=data.model_dump_json()
         )
         return delivered_n > 0
 
-    def _get_tunnel_url(self, config: "TunnelConfig") -> str | None:
-        """Read the tunnel URL written by the webhook service directly from Redis."""
-        unique_id = config.get_redis_key()
-        url = self.redis_service.redis_client.hget(settings.TUNNEL_URLS_HASH_KEY, unique_id)
-        if isinstance(url, bytes):
-            url = url.decode("utf-8")
-        return url
+    def invalidate_realtime_channels_after_commit(self, webhook_trigger: WebhookTrigger) -> None:
+        """Have the realtime service drop its cached config of every channel on the trigger.
 
-    def get_tunnel_url(self, webhook_trigger: "WebhookTrigger") -> str | None:
-        return self._get_tunnel_url(webhook_trigger.ngrok)
-
-    def get_localhost_tunnel_url(self, webhook_trigger: "WebhookTrigger") -> str | None:
-        return self._get_tunnel_url(webhook_trigger.localhost)
-
-    def get_tunnel_url_for_trigger(self, webhook_trigger: "WebhookTrigger") -> str | None:
-        """Provider-agnostic: resolves the active config via get_active_config()."""
-        config = webhook_trigger.get_active_config()
-        if config is None:
-            return None
-        return self._get_tunnel_url(config)
-
-    def wait_for_tunnel_url(
-        self,
-        webhook_trigger: "WebhookTrigger",
-        timeout: float = 10.0,
-        interval: float = 0.1,
-    ) -> str | None:
-        """Poll Redis until the ngrok tunnel URL is available or timeout is reached."""
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            url = self.get_tunnel_url(webhook_trigger)
-            if url:
-                return url
-            time.sleep(interval)
-        return None
-
-    def wait_for_localhost_tunnel_url(
-        self,
-        webhook_trigger: "WebhookTrigger",
-        timeout: float = 3.0,
-        interval: float = 0.1,
-    ) -> str | None:
-        """Poll Redis until the localhost tunnel URL is available or timeout is reached."""
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            url = self.get_localhost_tunnel_url(webhook_trigger)
-            if url:
-                return url
-            time.sleep(interval)
-        return None
-
-    def wait_for_tunnel_url_for_trigger(
-        self,
-        webhook_trigger: "WebhookTrigger",
-        timeout: float = 10.0,
-        interval: float = 0.1,
-    ) -> str | None:
-        """Provider-agnostic polling counterpart to `get_tunnel_url_for_trigger`.
-
-        Attaching/detaching a `TelegramTriggerNode` triggers a tunnel-config
-        resync (`telegram_signals._resync_tunnel_registration`), which forces
-        the `webhook` service to reconnect and re-publish its URL to Redis --
-        not instantaneous. `TelegramTriggerService.register_telegram_trigger`
-        uses this instead of a single `get_tunnel_url_for_trigger` read so it
-        doesn't race that resync.
+        For a trigger switched Online or Offline: the realtime service refuses a call when
+        the channel's trigger is Offline, reading the switch from the channel lookup it
+        caches for 60 seconds. Published once the transaction is saved, one message per
+        channel (binned and disabled ones included: dropping an entry is harmless). A
+        failed publish is logged, not raised, as the switch is committed by then; that
+        channel's cached config then expires on its own.
         """
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            url = self.get_tunnel_url_for_trigger(webhook_trigger)
-            if url:
-                return url
-            time.sleep(interval)
-        return None
+        channel_tokens = RealtimeChannel.all_objects.filter(
+            twilio__webhook_trigger_id=webhook_trigger.pk
+        ).values_list("token", flat=True)
+        for token in channel_tokens:
+            transaction.on_commit(
+                partial(self.redis_service.publish_channel_invalidation, token), robust=True
+            )
+
+    def get_public_base_url(self, webhook_trigger: WebhookTrigger) -> str | None:
+        """Return the address senders reach the trigger on, or None while it is binned.
+
+        The one place that decides whether a trigger has an address to show: the API's
+        `live_url`, Twilio's configure-webhook and Telegram's expected callback URL all
+        read it here. A binned trigger has none; an offline trigger keeps its address,
+        only its routes stop answering. The caller appends the route (/webhooks/...,
+        /voice/...).
+        """
+        # A forward FK reads binned rows too.
+        if not webhook_trigger.active:
+            return None
+        return webhook_trigger.get_webhook_url()
 
     def set_trigger_auth_secret(
         self,
@@ -339,15 +280,12 @@ class WebhookTriggerService(metaclass=SingletonMeta):
         if kind not in USER_SETTABLE_AUTH_KINDS:
             raise ValueError(f"kind='{kind}' auth is not user-settable via this endpoint.")
 
-        if (
-            kind in (WebhookTriggerAuthKind.TELEGRAM, WebhookTriggerAuthKind.TWILIO)
-            and trigger.provider_type in LOCAL_ONLY_PROVIDERS
-        ):
-            provider_name = "Telegram" if kind == WebhookTriggerAuthKind.TELEGRAM else "Twilio"
-            raise ValueError(
-                f"Localhost webhook provider is not reachable by {provider_name}. "
-                "Use ngrok or a publicly accessible provider."
-            )
+        needs_public_https = {
+            WebhookTriggerAuthKind.TELEGRAM: TELEGRAM_NEEDS_PUBLIC_HTTPS,
+            WebhookTriggerAuthKind.TWILIO: TWILIO_NEEDS_PUBLIC_HTTPS,
+        }
+        if kind in needs_public_https and not trigger_has_public_https_url(trigger):
+            raise ValueError(needs_public_https[kind])
 
         # all_objects: a trigger node in the recycle bin still holds its trigger.
         if (
@@ -395,13 +333,7 @@ class WebhookTriggerService(metaclass=SingletonMeta):
                 org_id=trigger.org_id,
                 context="Plaintext secret for webhook trigger auth",
             )
-            if len(plaintext) < AUTH_SECRET_MIN_LENGTH:
-                raise ValueError(
-                    f"The provided secret must be at least {AUTH_SECRET_MIN_LENGTH} characters long."
-                )
-
-            if kind == WebhookTriggerAuthKind.TELEGRAM:
-                validate_telegram_secret_token(plaintext)
+            validate_trigger_auth_plaintext(plaintext, kind=kind)
 
         auth, _ = WebhookTriggerAuth.objects.update_or_create(
             trigger=trigger,
@@ -412,3 +344,178 @@ class WebhookTriggerService(metaclass=SingletonMeta):
         )
         trigger._state.fields_cache.pop("auth", None)
         return auth
+
+    def stop_legacy_url(self, trigger: WebhookTrigger) -> bool:
+        """End the trigger's old one-segment URL /webhooks/<path> for good.
+
+        Clears `legacy_path_route` and, once the transaction commits, sends the webhook
+        service the configs, after which the old URL answers 404. Nothing sets the flag
+        again. The update is conditional, so of two concurrent calls only one stops it.
+
+        Returns:
+            Whether the old URL was still served; False makes the call a no-op.
+        """
+        stopped = (
+            WebhookTrigger.objects.filter(pk=trigger.pk, legacy_path_route=True).update(
+                legacy_path_route=False
+            )
+            > 0
+        )
+        trigger.legacy_path_route = False
+        if stopped:
+            self.register_webhooks_after_commit(f"WebhookTrigger ID: {trigger.pk} old URL stopped")
+        return stopped
+
+    def register_webhooks_after_commit(self, change: str) -> None:
+        """Send the webhook service the current triggers once the transaction is saved.
+
+        Called by the signals of every row the webhook service's registry is built from,
+        and for a change written with a queryset update, which sends no signal. A failure
+        is logged, not raised: by then the change is committed and its request has
+        succeeded.
+
+        Args:
+            change: What changed, for the log (e.g. "WebhookTrigger ID: 7").
+        """
+
+        def register() -> None:
+            logger.info("Triggered webhook re-registration for {}", change)
+            try:
+                if self.register_webhooks():
+                    logger.info("Successfully registered webhooks")
+                else:
+                    logger.error("Register signal was sent but not delivered")
+            except Exception:
+                logger.exception("Error registering webhooks for {}", change)
+
+        transaction.on_commit(register)
+
+    @transaction.atomic
+    def create_trigger(
+        self,
+        *,
+        org_id: int,
+        created_by: "User | None",
+        path: str,
+        source_mode: str,
+        allowed_source_cidrs: list[str],
+        is_enabled: bool,
+        auth: tuple[str, Secret | None] | None,
+    ) -> SavedWebhookTrigger:
+        """Create a trigger with its auth.
+
+        All or nothing: a refused auth rolls the trigger back. The trigger's own signal
+        publishes the config set once the transaction is saved.
+
+        Args:
+            auth: The `(kind, secret)` to set, or None to set no auth.
+
+        Raises:
+            WebhookTriggerAuthRefusedError: `auth` cannot be set on this trigger.
+        """
+        trigger = WebhookTrigger.objects.create(
+            path=path,
+            source_mode=source_mode,
+            allowed_source_cidrs=allowed_source_cidrs,
+            is_enabled=is_enabled,
+            org_id=org_id,
+            created_by=created_by,
+        )
+        _, telegram_registration_warning = self._apply_requested_auth(trigger, auth)
+        return SavedWebhookTrigger(trigger, telegram_registration_warning)
+
+    def update_trigger(
+        self,
+        trigger: WebhookTrigger,
+        *,
+        path: str,
+        source_mode: str,
+        allowed_source_cidrs: list[str],
+        is_enabled: bool,
+        auth: tuple[str, Secret | None] | None,
+    ) -> SavedWebhookTrigger:
+        """Save the trigger's new settings and bring everything that depends on them in line.
+
+        Every setting is the value the trigger has after the edit; pass the current one
+        to leave it unchanged. In order: the save publishes the config set (the trigger's
+        own post_save signal); switched either way, the realtime service drops its cached
+        channels on the trigger; the requested auth is set; and the attached Telegram
+        nodes are registered again on going Online or on a new path, unless setting a
+        Telegram secret already did. Each publish waits for the commit.
+
+        Not atomic, like the request it serves: the Telegram calls must come after the
+        webhook service has the new config set, so everything before a refused auth
+        stays saved and published.
+
+        Args:
+            auth: The `(kind, secret)` to set, or None to leave the auth as it is.
+
+        Raises:
+            WebhookTriggerAuthRefusedError: `auth` cannot be set on this trigger.
+        """
+        path_changed = path != trigger.path
+        is_enabled_changed = is_enabled != trigger.is_enabled
+
+        trigger.path = path
+        if path_changed:
+            # The old one-segment URL named the old path; the new path never had one.
+            trigger.legacy_path_route = False
+        trigger.source_mode = source_mode
+        trigger.allowed_source_cidrs = allowed_source_cidrs
+        trigger.is_enabled = is_enabled
+        trigger.save()
+
+        if is_enabled_changed:
+            # Calls to a Twilio channel on the trigger stop or resume with the switch.
+            self.invalidate_realtime_channels_after_commit(trigger)
+
+        telegram_nodes_reregistered, telegram_registration_warning = self._apply_requested_auth(
+            trigger, auth
+        )
+
+        went_online = is_enabled_changed and is_enabled
+        if went_online and not telegram_nodes_reregistered:
+            # Registration is skipped while offline, so a secret, path or node saved then
+            # has not reached Telegram yet. Runs after the save above has published the
+            # config set: the update is not atomic, so on_commit has already sent it.
+            telegram_registration_warning = self._reregister_telegram_nodes(
+                trigger, saved_change="Switching it Online"
+            )
+        elif path_changed and not telegram_nodes_reregistered:
+            # Telegram keeps calling the old path, which the webhook service no longer serves.
+            telegram_registration_warning = self._reregister_telegram_nodes(
+                trigger, saved_change="The new path"
+            )
+
+        return SavedWebhookTrigger(trigger, telegram_registration_warning)
+
+    def _apply_requested_auth(
+        self, trigger: WebhookTrigger, auth: tuple[str, Secret | None] | None
+    ) -> tuple[bool, str | None]:
+        """Set the requested auth; a Telegram one is registered with the attached nodes at once.
+
+        A secret change must reach Telegram's `setWebhook` at once, not on the next
+        unrelated node save.
+
+        Returns:
+            Whether the attached Telegram nodes were re-registered, and the warning naming
+            the ones that failed.
+        """
+        if auth is None:
+            return False, None
+        kind, secret = auth
+        try:
+            self.set_trigger_auth_secret(trigger, secret=secret, kind=kind)
+        except ValueError as error:
+            raise WebhookTriggerAuthRefusedError(str(error)) from error
+
+        if kind != WebhookTriggerAuthKind.TELEGRAM:
+            return False, None
+        return True, self._reregister_telegram_nodes(trigger, saved_change="The secret")
+
+    @staticmethod
+    def _reregister_telegram_nodes(trigger: WebhookTrigger, saved_change: str) -> str | None:
+        # Imported here: telegram_trigger_service imports this module at load time.
+        from tables.services.telegram_trigger_service import TelegramTriggerService
+
+        return TelegramTriggerService().reregister_trigger_nodes(trigger, saved_change=saved_change)

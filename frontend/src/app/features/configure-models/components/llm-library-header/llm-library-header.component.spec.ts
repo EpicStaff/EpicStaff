@@ -95,7 +95,7 @@ describe('LlmLibraryHeaderComponent toolbar layout', () => {
     // A scripted Enter is not a trusted event, so no browser click follows it here and CDK opens the menu on the keydown
     // itself. What decides a real Enter (one toggle, by the click the button makes of it) is that the trigger is the
     // native button: that, and where the focus goes on closing, is what these pin.
-    it('opens the Add Model menu with Enter and keeps it open, on the button that says it has a menu', () => {
+    it('opens the Create model menu with Enter and keeps it open, on the button that says it has a menu', () => {
         const fixture = render(false);
         const trigger = (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>('[aria-haspopup="menu"]')!;
         expect(trigger.tagName).toBe('BUTTON');
@@ -108,7 +108,7 @@ describe('LlmLibraryHeaderComponent toolbar layout', () => {
         expect(document.querySelectorAll('.add-menu__item').length).toBeGreaterThan(0);
     });
 
-    it('puts the focus back on Add Model when its menu is closed with Escape', () => {
+    it('puts the focus back on Create model when its menu is closed with Escape', () => {
         const fixture = render(false);
         const trigger = (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>('[aria-haspopup="menu"]')!;
         trigger.click();

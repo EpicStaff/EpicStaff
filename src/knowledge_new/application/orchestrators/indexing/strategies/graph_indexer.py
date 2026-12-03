@@ -1,6 +1,7 @@
 from dataclasses import asdict
 
 import pandas
+from application.chunking_limits import check_graph_chunking_limits
 from application.commands import RunIndex
 from application.orchestrators.indexing.base import AbstractIndexOrchestrator
 from application.sealed_secrets import open_sealed_secrets
@@ -59,6 +60,9 @@ class GraphIndexOrchestrator(AbstractIndexOrchestrator):
                     is_update_run = True
             secrets = open_sealed_secrets(command, self.cryptographer)
             config = await self._get_config_under_uow(rag.id, target_slot)
+            # graphrag chunks with these settings as stored; every chunk also costs an
+            # entity-extraction LLM call, so a small step must never reach build_index.
+            check_graph_chunking_limits(config.chunking.size, config.chunking.overlap)
             text_documents = await self._read_texts(documents)
             # What the build is made from: an edit cannot replace these files until it ends.
             self.state["indexed_content_hashes"] = {

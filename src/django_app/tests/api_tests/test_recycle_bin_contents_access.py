@@ -45,8 +45,8 @@ CHANNELS_URL = "/api/realtime-channels/"
 WEBHOOK_REGISTER = "tables.signals.webhook_signals.WebhookTriggerService.register_webhooks"
 READ = Permission.READ
 # Related paths that are the binned item's own data, not another item's name: a voice
-# channel's Twilio settings and a webhook trigger's tunnel config are one-to-one parts of it.
-OWN_RELATED_PATHS = frozenset({"twilio__phone_number", "twilio__account_sid", "ngrok__domain", "localhost__domain"})
+# channel's Twilio settings are a one-to-one part of it.
+OWN_RELATED_PATHS = frozenset({"twilio__phone_number", "twilio__account_sid"})
 
 
 @pytest.fixture
@@ -263,7 +263,7 @@ class TestWebhookTriggerNotices:
         with patch(WEBHOOK_REGISTER, return_value=True):
             graph = Graph.objects.create(org=acme, name="Hooked flow")
             triggers = [
-                WebhookTrigger.objects.create(org=acme, path=path, provider_type="localhost") for path in paths
+                WebhookTrigger.objects.create(org=acme, path=path) for path in paths
             ]
             for trigger in triggers:
                 WebhookTriggerNode.objects.create(
@@ -290,7 +290,7 @@ class TestWebhookTriggerNotices:
             org=acme, name="Phone agent", instruction_list=[{"name": "Instruction_1.md", "content": "x"}]
         )
         with patch(WEBHOOK_REGISTER, return_value=True):
-            trigger = WebhookTrigger.objects.create(org=acme, path="calls-path", provider_type="ngrok")
+            trigger = WebhookTrigger.objects.create(org=acme, path="calls-path")
             channel = RealtimeChannel.objects.create(
                 org=acme,
                 name="Line",

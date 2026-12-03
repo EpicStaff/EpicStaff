@@ -1,52 +1,97 @@
-<div
-    class="dialog"
-    (appEnterSubmit)="onSubmit()"
-    [appEnterSubmitDisabled]="isReadonly || form.invalid || isSubmitting()"
->
-    <div class="dialog__header">
-        {{ isEdit ? 'Edit Webhook Trigger' : 'Add Webhook Trigger' }}
-    </div>
-
-    <form
-        class="dialog__form"
-        [formGroup]="form"
+<div class="dialog-wrapper">
+    <div
+        class="dialog"
+        (appEnterSubmit)="onSubmit()"
+        [appEnterSubmitDisabled]="isReadonly || form.invalid || isSubmitting()"
     >
-        @if (isReadonly) {
-            <p
-                class="dialog__readonly-banner"
-                role="note"
+        <div class="dialog__header">
+            <h2
+                class="dialog__title"
+                [id]="titleId"
             >
-                You can't <strong>edit</strong> it because you don't have the <strong>Use</strong> permission on flows.
-            </p>
-        }
-
-        <app-error-banner [message]="errorMessage()" />
-
-        <app-webhook-trigger-field
-            formControlName="webhook_trigger"
-            [allowPickExisting]="false"
-            [readonly]="isReadonly"
-        ></app-webhook-trigger-field>
-    </form>
-
-    <div class="dialog__actions">
-        <app-button
-            type="outline-primary"
-            (click)="onCancel()"
-            >Cancel</app-button
-        >
-        @if (!isReadonly) {
-            <app-button
-                type="primary"
-                (click)="onSubmit()"
-                [disabled]="form.invalid || isSubmitting()"
-            >
-                @if (isSubmitting()) {
-                    {{ isEdit ? 'Saving…' : 'Creating…' }}
-                } @else {
-                    {{ isEdit ? 'Save' : 'Create' }}
+                {{ isEdit ? 'Edit Webhook Trigger' : 'Add Webhook Trigger' }}
+            </h2>
+            <div class="dialog__header-actions">
+                @if (!isReadonly && issues().length > 0) {
+                    <app-button
+                        iconSize="0.75rem"
+                        type="secondary"
+                        mod="small"
+                        leftIcon="exclamation-circle"
+                        [attr.aria-expanded]="isIssuesPanelOpen()"
+                        [attr.aria-label]="
+                            issues().length + ' issues. ' + (isIssuesPanelOpen() ? 'Hide' : 'Show') + ' issues panel'
+                        "
+                        (click)="toggleIssuesPanel()"
+                    >
+                        Show Issues
+                    </app-button>
                 }
-            </app-button>
-        }
+                <app-icon-button
+                    icon="x"
+                    ariaLabel="Close dialog"
+                    size="2rem"
+                    tooltip="Close"
+                    (onClick)="onCancel()"
+                />
+            </div>
+        </div>
+
+        <app-error-banner
+            class="dialog__banner"
+            [message]="errorMessage()"
+        />
+
+        <form
+            class="dialog__form"
+            [formGroup]="form"
+        >
+            @if (isReadonly) {
+                <p
+                    class="dialog__readonly-banner"
+                    role="note"
+                >
+                    You can't <strong>edit</strong> it because you don't have the <strong>Use</strong> permission on
+                    flows.
+                </p>
+            }
+
+            <app-webhook-trigger-field
+                formControlName="webhook_trigger"
+                [allowPickExisting]="false"
+                [showOnlineSwitch]="true"
+                [readonly]="isReadonly"
+            ></app-webhook-trigger-field>
+        </form>
+
+        <div class="dialog__footer">
+            <app-button
+                type="outline-primary"
+                (click)="onCancel()"
+                >Cancel</app-button
+            >
+            @if (!isReadonly) {
+                <app-button
+                    type="primary"
+                    (click)="onSubmit()"
+                    [disabled]="form.invalid || isSubmitting()"
+                >
+                    @if (isSubmitting()) {
+                        {{ isEdit ? 'Saving…' : 'Creating…' }}
+                    } @else {
+                        {{ isEdit ? 'Save' : 'Create' }}
+                    }
+                </app-button>
+            }
+        </div>
     </div>
+
+    @if (isIssuesPanelOpen() && issues().length > 0) {
+        <app-issues-panel
+            class="dialog-wrapper__panel"
+            [issues]="issues()"
+            (scrollTo)="onScrollToIssue($event)"
+            (closed)="closeIssuesPanel()"
+        />
+    }
 </div>

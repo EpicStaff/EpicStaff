@@ -11,6 +11,7 @@ import {
     liveAgent,
     liveGraph,
     liveKeyValue,
+    liveKnowledge,
     liveNote,
     livePython,
     liveStart,
@@ -175,6 +176,19 @@ describe('buildPreviewFlowModel', () => {
         expect((byId(ID.webhook).data as { webhook_trigger: unknown }).webhook_trigger).toBe(LIVE_WEBHOOK_TRIGGER_ID);
         const knowledge = byId(ID.knowledge).data as GetKnowledgeRetrieverNodeRequest;
         expect(knowledge.search_configs?.naive?.similarity_threshold).toBe(0.7);
+    });
+
+    it('keeps "Continue if search fails" and turns it off for versions saved without it', () => {
+        expect((byId(ID.knowledge).data as GetKnowledgeRetrieverNodeRequest).continue_on_search_error).toBe(true);
+
+        const legacy: GraphVersionSnapshot = {
+            nodes: [exported('KnowledgeNode', { ...liveKnowledge, continue_on_search_error: undefined })],
+        };
+        const legacyNode = buildPreviewFlowModel(legacy, secretsByName, availableFlows).flow.nodes.find(
+            (node) => node.type === NodeType.KNOWLEDGE_RETRIEVER
+        );
+
+        expect((legacyNode!.data as GetKnowledgeRetrieverNodeRequest).continue_on_search_error).toBe(false);
     });
 
     it('keeps a node whose dependency the backend nulled', () => {

@@ -11,8 +11,8 @@ import {
 import { SidePanelService } from '../../../../services/side-panel.service';
 import { TelegramWebhookRegistrationComponent } from './telegram-webhook-registration.component';
 
-const REGISTERED_URL = 'https://other-tunnel.ngrok.app/webhooks/other-path/';
-const EXPECTED_URL = 'https://this-tunnel.ngrok.app/webhooks/this-path/';
+const REGISTERED_URL = 'https://bots.example.org/webhooks/other-path/';
+const EXPECTED_URL = 'https://epicstaff.example.com/webhooks/this-path/';
 const NODE_ID = 'telegram-1';
 const WARNING = '.telegram-registration__mismatch';
 const BLOCKER = '.telegram-registration__blocker';
@@ -24,6 +24,14 @@ const MATCH_SUMMARY = 'Telegram is delivering to this trigger.';
 const GENERIC_REGISTER_ERROR = "Couldn't register the webhook. Press Check to see the current status, then try again.";
 const BOT_KEY_REJECTED_TEXT = 'Telegram rejected this bot key. Check the secret selected as the bot key on this node.';
 const BOT_KEY_REJECTED_BODY = { status_code: 422, code: 'telegram_bot_key_rejected', message: 'raw server text' };
+// An upgraded trigger's old URL, as `legacy_url` gives it (no trailing slash) and as Telegram reports it (with one).
+const LEGACY_URL = 'https://epicstaff.example.com/webhooks/this-path';
+const OTHER_TRIGGER_LEGACY_URL = 'https://bots.example.org/webhooks/other-path';
+const LEGACY_REGISTRATION_TEXT =
+    "This bot is registered at this trigger's old URL. It keeps receiving messages while the old URL is active.";
+const LEGACY_REGISTER_SENTENCE = 'Press Register to move it to the new URL.';
+const MISMATCH_TEXT =
+    'This bot key is registered to a different URL. Telegram delivers messages only to the last registered URL, so this trigger will not receive messages.';
 const TAKEOVER_HINT =
     'Telegram keeps only one webhook per bot key. Press Register to point it at this trigger instead (the other URL will stop receiving messages).';
 
@@ -77,6 +85,7 @@ function setup(
         botKeySecretId: number | null;
         hasUnsavedConnectionChanges?: boolean;
         readonly?: boolean;
+        legacyUrl?: string | null;
     },
     response: () => Observable<TelegramWebhookInfo> = () => of(webhookInfo()),
     registerResponse: () => Observable<TelegramWebhookInfo> = () => of(webhookInfo())
@@ -94,6 +103,7 @@ function setup(
     fixture.componentRef.setInput('botKeySecretId', inputs.botKeySecretId);
     fixture.componentRef.setInput('hasUnsavedConnectionChanges', inputs.hasUnsavedConnectionChanges ?? false);
     fixture.componentRef.setInput('readonly', inputs.readonly ?? false);
+    fixture.componentRef.setInput('legacyUrl', inputs.legacyUrl ?? null);
     fixture.detectChanges();
     const normalized = (selector: string) => (): string =>
         query(fixture, selector)?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
@@ -178,7 +188,7 @@ describe('TelegramWebhookRegistrationComponent', () => {
         fixture.destroy();
     });
 
-    // The panel's "Tunnel connected" status already says it works, so the match is not repeated on screen.
+    // The panel's webhook trigger card already shows the trigger's URL, so the match is not repeated on screen.
     it('shows only the registered URL, labelled for screen readers, when the URLs match', () => {
         const { fixture, text, announcement } = setup({ backendId: 12, botKeySecretId: 5 });
 
@@ -400,6 +410,61 @@ describe('TelegramWebhookRegistrationComponent', () => {
         fixture.destroy();
     });
 
+    describe('bot registered at the old URL', () => {
+        it.each([
+            ['with the trailing slash Telegram adds', `${LEGACY_URL}/`],
+            ['without a trailing slash', LEGACY_URL],
+        ])('says the bot still receives messages and offers Register, registered %s', (_label, registeredUrl) => {
+            const { fixture, text, announcement } = setup(
+                { backendId: 12, botKeySecretId: 5, legacyUrl: LEGACY_URL },
+                () => of(webhookInfo({ registered_url: registeredUrl, is_match: false }))
+            );
+
+            expect(text()).toContain(`${LEGACY_REGISTRATION_TEXT} ${LEGACY_REGISTER_SENTENCE}`);
+            expect(text()).not.toContain('will not receive messages');
+            expect(text()).not.toContain(TAKEOVER_HINT);
+            expect(registerButton(fixture)?.disabled).toBe(false);
+            expect(query(fixture, '.telegram-registration__expected-url')?.textContent?.trim()).toBe(EXPECTED_URL);
+            expect(announcement()).toBe("This bot is registered at this trigger's old URL.");
+            fixture.destroy();
+        });
+
+        it('tells a user who cannot change the flow only that the bot still receives messages', () => {
+            const { fixture, text } = setup(
+                { backendId: 12, botKeySecretId: 5, legacyUrl: LEGACY_URL, readonly: true },
+                () => of(webhookInfo({ registered_url: `${LEGACY_URL}/`, is_match: false }))
+            );
+
+            expect(text()).toContain(LEGACY_REGISTRATION_TEXT);
+            expect(text()).not.toContain('Press Register');
+            expect(registerButton(fixture)).toBeNull();
+            fixture.destroy();
+        });
+
+        it('keeps the different-URL warning for a URL that is neither this trigger URL nor its old one', () => {
+            const { fixture, text } = setup({ backendId: 12, botKeySecretId: 5, legacyUrl: LEGACY_URL }, () =>
+                of(webhookInfo({ registered_url: `${OTHER_TRIGGER_LEGACY_URL}/`, is_match: false }))
+            );
+
+            expect(text()).toContain(MISMATCH_TEXT);
+            expect(text()).toContain(TAKEOVER_HINT);
+            expect(text()).not.toContain("this trigger's old URL");
+            expect(registerButton(fixture)?.disabled).toBe(false);
+            fixture.destroy();
+        });
+
+        // Without a served old URL, an old-form registered URL is just a different URL.
+        it('keeps the different-URL warning for an old-form URL when the trigger has no old URL', () => {
+            const { fixture, text } = setup({ backendId: 12, botKeySecretId: 5, legacyUrl: null }, () =>
+                of(webhookInfo({ registered_url: `${LEGACY_URL}/`, is_match: false }))
+            );
+
+            expect(text()).toContain(MISMATCH_TEXT);
+            expect(text()).not.toContain("this trigger's old URL");
+            fixture.destroy();
+        });
+    });
+
     describe('live region', () => {
         it('is a single short summary outside the header, the details and the buttons', () => {
             const { fixture, announcement } = setup({ backendId: 12, botKeySecretId: 5 }, () => of(MISMATCH));
@@ -534,10 +599,10 @@ describe('TelegramWebhookRegistrationComponent', () => {
                 "Couldn't register the webhook: Telegram did not accept it. Press Check to see the current status, then try again.",
             ],
             [
-                'a 503 tunnel error',
+                'a 503',
                 HttpStatusCode.ServiceUnavailable,
-                { status_code: 503, code: 'telegram_tunnel_unavailable', message: 'raw server text' },
-                "Couldn't register the webhook: the trigger's tunnel is not available yet. Check the trigger's tunnel and try again.",
+                { status_code: 503, code: 'service_unavailable', message: 'raw server text' },
+                GENERIC_REGISTER_ERROR,
             ],
             [
                 'a 502 with another code',
@@ -755,12 +820,12 @@ describe('TelegramWebhookRegistrationComponent', () => {
                 "This node's webhook trigger is in the recycle bin, so its webhook cannot be registered. Restore it from the Recycle Bin, or pick another webhook trigger above and save the flow.",
             ],
             [
-                'no_tunnel_provider',
-                'This webhook trigger has no tunnel provider, so Telegram has no public URL to deliver to. In Settings > Webhook Triggers, edit this trigger to use ngrok, then press Check.',
+                'webhook_trigger_offline',
+                "This node's webhook trigger is offline, so Telegram messages are not received. Turn it back on with the Online switch in this panel.",
             ],
             [
-                'localhost_provider',
-                'This webhook trigger uses a localhost provider, which Telegram cannot reach. Pick or create an ngrok trigger above and save the flow.',
+                'public_url_not_https',
+                "Telegram needs a public https address. Set WEBHOOK_PUBLIC_BASE_URL to this server's https address.",
             ],
             [
                 'auth_kind_conflict',
@@ -791,8 +856,8 @@ describe('TelegramWebhookRegistrationComponent', () => {
             'bot_key_in_recycle_bin',
             'no_webhook_trigger',
             'webhook_trigger_in_recycle_bin',
-            'no_tunnel_provider',
-            'localhost_provider',
+            'webhook_trigger_offline',
+            'public_url_not_https',
             'auth_kind_conflict',
             'no_telegram_secret',
             'invalid_telegram_secret',
@@ -819,19 +884,33 @@ describe('TelegramWebhookRegistrationComponent', () => {
             fixture.destroy();
         });
 
-        // The trigger select's own alert is not always rendered (no Webhooks:Read, list not loaded).
-        it.each<TelegramRegistrationBlockerCode>(['localhost_provider', 'auth_kind_conflict'])(
-            'shows %s even though the trigger select may flag it too',
-            (code) => {
-                const { fixture } = setup({ backendId: 12, botKeySecretId: 5 }, () =>
-                    of(webhookInfo({ registered_url: null, is_match: false, registration_blocker: blocker(code) }))
-                );
+        it('shows the read-only copy for webhook_trigger_offline', () => {
+            const { fixture } = setup({ backendId: 12, botKeySecretId: 5, readonly: true }, () =>
+                of(webhookInfo({ registration_blocker: blocker('webhook_trigger_offline') }))
+            );
 
-                expect(query(fixture, BLOCKER)).not.toBeNull();
-                expect(registerButton(fixture)).toBeNull();
-                fixture.destroy();
-            }
-        );
+            expect(query(fixture, BLOCKER)?.textContent?.trim()).toBe(
+                "This node's webhook trigger is offline, so Telegram messages are not received."
+            );
+            fixture.destroy();
+        });
+
+        // The trigger select's own alert is not always rendered (no Webhooks:Read, list not loaded).
+        it('shows auth_kind_conflict even though the trigger select may flag it too', () => {
+            const { fixture } = setup({ backendId: 12, botKeySecretId: 5 }, () =>
+                of(
+                    webhookInfo({
+                        registered_url: null,
+                        is_match: false,
+                        registration_blocker: blocker('auth_kind_conflict'),
+                    })
+                )
+            );
+
+            expect(query(fixture, BLOCKER)).not.toBeNull();
+            expect(registerButton(fixture)).toBeNull();
+            fixture.destroy();
+        });
 
         it('falls back to the server message for an unknown code', () => {
             const { fixture } = setup({ backendId: 12, botKeySecretId: 5 }, () =>
@@ -864,7 +943,7 @@ describe('TelegramWebhookRegistrationComponent', () => {
                     webhookInfo({
                         registered_url: REGISTERED_URL,
                         is_match: false,
-                        registration_blocker: blocker('no_tunnel_provider'),
+                        registration_blocker: blocker('auth_kind_conflict'),
                     })
                 )
             );

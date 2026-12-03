@@ -95,6 +95,3 @@ def test_webhook_trigger_of_another_org_is_hidden(client_member, org_b):
     WebhookTrigger.objects.create(path="otherorgpath", org=org_b)
     results = _results(client_member.get("/api/webhook-triggers/"))
     assert len(results) == 0
-
-# NOTE: ngrok_config is written only via the nested WebhookTrigger payload,
-# scoped by WebhookTrigger.org (see webhook_trigger_api_test.py).

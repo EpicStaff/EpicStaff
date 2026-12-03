@@ -1,5 +1,5 @@
 import pytest
-from src.shared.models import GraphData, SessionData
+from src.shared.models import GraphData, SessionData, trigger_config_id
 
 from storage_credentials.services.session_credential_service import (
     session_credential_service,
@@ -89,7 +89,9 @@ def test_telegram_trigger_merges_org_and_keeps_payload(default_org, monkeypatch)
         },
     )
     GraphOrganization.objects.create(graph=graph, persistent_variables={"counter": 5})
-    trigger = WebhookTrigger.objects.create(path="tgpath", org=default_org)
+    trigger = WebhookTrigger.objects.create(
+        path="tgpath", org=default_org
+    )
     _stub_telegram_registration(monkeypatch)
 
     TelegramTriggerNode.objects.create(
@@ -98,7 +100,9 @@ def test_telegram_trigger_merges_org_and_keeps_payload(default_org, monkeypatch)
 
     _stub_publish(monkeypatch)
 
-    TelegramTriggerService().handle_telegram_trigger(path="tgpath", payload={"m": 1})
+    TelegramTriggerService().handle_telegram_trigger(
+        path="tgpath", payload={"m": 1}, config_id=trigger_config_id(default_org.id, "tgpath")
+    )
 
     session = Session.objects.filter(graph=graph).order_by("-id").first()
     assert session is not None
@@ -117,12 +121,16 @@ def test_telegram_trigger_payload_sets_org_path_declared_under_its_key(
     TelegramTriggerNode.objects.create(
         graph=graph,
         node_name="tg_node",
-        webhook_trigger=WebhookTrigger.objects.create(path="tgpath", org=default_org),
+        webhook_trigger=WebhookTrigger.objects.create(
+            path="tgpath", org=default_org
+        ),
     )
     _stub_publish(monkeypatch)
 
     TelegramTriggerService().handle_telegram_trigger(
-        path="tgpath", payload={"last_event": "new"}
+        path="tgpath",
+        payload={"last_event": "new"},
+        config_id=trigger_config_id(default_org.id, "tgpath"),
     )
 
     session = Session.objects.get(graph=graph)
@@ -138,12 +146,16 @@ def test_webhook_trigger_payload_sets_org_path_declared_under_its_key(
         graph=graph,
         node_name="wh_node",
         python_code=PythonCode.objects.create(code="def main(**kwargs): ..."),
-        webhook_trigger=WebhookTrigger.objects.create(path="whpath", org=default_org),
+        webhook_trigger=WebhookTrigger.objects.create(
+            path="whpath", org=default_org
+        ),
     )
     _stub_publish(monkeypatch)
 
     WebhookTriggerService().handle_webhook_trigger(
-        path="whpath", payload={"last_event": "new"}
+        path="whpath",
+        payload={"last_event": "new"},
+        config_id=trigger_config_id(default_org.id, "whpath"),
     )
 
     session = Session.objects.get(graph=graph)

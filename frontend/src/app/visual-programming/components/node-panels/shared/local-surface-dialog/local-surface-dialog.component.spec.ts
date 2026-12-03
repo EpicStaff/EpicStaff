@@ -18,6 +18,8 @@ class SurfaceCardStubComponent {
     readonly buildCreateRequest = vi.fn(
         (): Partial<CreateSurfaceRequest> => ({ instructions: 'flushed', knowledge: [] })
     );
+    connectionsIncomplete = false;
+    readonly refuseIfConnectionsIncomplete = vi.fn(() => this.connectionsIncomplete);
 }
 
 function render(): {
@@ -55,6 +57,16 @@ describe('LocalSurfaceDialogComponent onConfirm', () => {
     it('keeps the dialog open when the flushed knowledge config is invalid', () => {
         const { close, dialog, card } = render();
         card.invalidAfterFlush = true;
+
+        dialog.onConfirm();
+
+        expect(card.buildCreateRequest).not.toHaveBeenCalled();
+        expect(close).not.toHaveBeenCalled();
+    });
+
+    it('keeps the dialog open while a tool connection misses a required setting', () => {
+        const { close, dialog, card } = render();
+        card.connectionsIncomplete = true;
 
         dialog.onConfirm();
 

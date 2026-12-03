@@ -15,6 +15,7 @@ class TablesConfig(AppConfig):
         from rbac.governance.organization_deletion import register_participant
 
         import tables.import_export.version_conversions.convertions
+        import tables.signals.conversation_recording_signals
         import tables.signals.flow_assistant_signals
         import tables.signals.graph_signals
         import tables.signals.naive_rag_signals
@@ -61,6 +62,7 @@ class TablesConfig(AppConfig):
             telegram_trigger_node,
             webhook_trigger_node,
         )
+        from tables.services.chat_organization_deletion import ChatOrganizationDeletion
         from tables.services.converter_service import ConverterService
         from tables.services.organization_deletion import TablesOrganizationDeletion
         from tables.services.organization_run_admission import ActiveOrganizationRunCheck
@@ -96,6 +98,8 @@ class TablesConfig(AppConfig):
         ScheduleTriggerService(session_manager_service=session_manager_service)
 
         register_participant(TablesOrganizationDeletion())
+        # The chat service keeps an organization's conversations in its own database.
+        register_participant(ChatOrganizationDeletion())
         # tables comes before plugins in INSTALLED_APPS, so this check runs before the plugin guard.
         register_run_admission_check(ActiveOrganizationRunCheck())
         register_snapshot_scrubber(VersionSnapshotAuthorshipScrubber())

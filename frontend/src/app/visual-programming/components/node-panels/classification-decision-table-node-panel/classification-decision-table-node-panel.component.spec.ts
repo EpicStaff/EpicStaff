@@ -714,8 +714,8 @@ describe('ClassificationDecisionTableNodePanelComponent — execution timeouts o
                 .getAttribute('aria-label');
         };
 
-        expect(groupLabel('precomputation')).toBe('Pre-computation execution timeout');
-        expect(groupLabel('postcomputation')).toBe('Post-computation execution timeout');
+        expect(groupLabel('precomputation')).toBe('Pre-computation code timeout');
+        expect(groupLabel('postcomputation')).toBe('Post-computation code timeout');
     });
 
     /** The pre-computation code the bulk save sends for `node`, a new node of the flow. */
@@ -1144,7 +1144,7 @@ describe('ClassificationDecisionTableNodePanelComponent — the prompts and the 
         });
 
         expect(descriptionOf(card(root, 'triage').querySelector('.prompt-card-header'))).toBe(
-            'Restore changes this field. Changed fields: Kind, Prompt text, System One config, Input to classify, Questions.'
+            'Restore changes this field. Changed fields: Kind, Prompt text, System One configuration, Input to classify, Questions.'
         );
     });
 

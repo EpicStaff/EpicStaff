@@ -253,6 +253,12 @@ class KnowledgeNode(GraphAuthorModel, BaseNode, NodeIdentityMixin, SoftDeleteFie
         blank=True,
         default=None,
     )
+    # A search the knowledge service cannot answer for now (unreachable, timed out, 5xx,
+    # 408, 429, or a RAG not ready yet: 409) outputs a note that the search is unavailable
+    # and lets the flow go on. A rejected
+    # request (any other 4xx, such as a deleted RAG), an empty query or a bad search
+    # config still fails the run.
+    continue_on_search_error = models.BooleanField(default=False)
 
     class Meta:
         default_manager_name = "objects"
@@ -909,6 +915,14 @@ class ClassificationDecisionTableNode(
         null=True,
         blank=True,
         related_name="cdt_nodes_as_default",
+    )
+    # Retried once when an LLM prompt's own config fails with a provider-side error.
+    fallback_llm_config = models.ForeignKey(
+        "ai_models.LLMConfig",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="cdt_nodes_as_fallback",
     )
     default_next_node_id = models.BigIntegerField(null=True, default=None)
     next_error_node_id = models.BigIntegerField(null=True, default=None)

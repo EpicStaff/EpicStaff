@@ -51,8 +51,10 @@ import { PermissionsService } from '../../../services/auth/permissions.service';
 import { ProfileService } from '../../../services/auth/profile.service';
 import { ConfigService } from '../../../services/config';
 import { EasterEggTriggerService } from '../../../services/easter-egg-trigger.service';
+import { RoleDisplayNamePipe } from '../../../shared/pipes/role-display-name.pipe';
 import { isMainSidenavExpanded } from '../main-sidenav-width';
 import { HelpMenuComponent } from './help-menu/help-menu.component';
+import { LogoMarkComponent } from './logo-mark/logo-mark.component';
 
 interface NavItem {
     id: string;
@@ -129,12 +131,14 @@ function isEditableTarget(element: Element): boolean {
         PluginMenuIconComponent,
         AppsListComponent,
         HelpMenuComponent,
+        LogoMarkComponent,
         VersionLabelComponent,
         TransferJobsPanelComponent,
         CdkTrapFocus,
         CdkScrollable,
         NgTemplateOutlet,
         TooltipOnOverflowDirective,
+        RoleDisplayNamePipe,
     ],
     templateUrl: './sidenav.component.html',
     styleUrls: ['./sidenav.component.scss'],
@@ -250,7 +254,7 @@ export class LeftSidebarComponent {
         );
     });
 
-    /** Workspace and My Profile are reached from the account menu, so their pages highlight its row. */
+    /** Administration and My Profile are reached from the account menu, so their pages highlight its row. */
     protected readonly isAccountRoute = computed(() =>
         ['/workspace', '/profile'].some(
             (prefix) => this.currentPath() === prefix || this.currentPath().startsWith(`${prefix}/`)
@@ -286,7 +290,7 @@ export class LeftSidebarComponent {
     private readonly workspaceNavItem: NavItem = {
         id: 'workspace',
         routeLink: 'workspace',
-        label: 'Workspace',
+        label: 'Administration',
         isPermitted: () => this.activeMembership() !== null && this.permissionService.canAccessWorkspace(),
     };
     private readonly profileNavItem: NavItem = {
@@ -346,7 +350,7 @@ export class LeftSidebarComponent {
                 activePaths: ['/chats'],
                 icon: 'chats',
                 isPermitted: () => true,
-                label: 'Chats',
+                label: 'Agent Chats',
             },
             {
                 id: 'chat',

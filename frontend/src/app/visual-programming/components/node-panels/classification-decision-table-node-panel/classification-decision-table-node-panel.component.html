@@ -22,7 +22,7 @@
         matTooltip="View this table as a read-only flowchart"
         matTooltipPosition="below"
         (click)="openDecisionTree()"
-        >Decision Tree</app-button
+        >Decision tree</app-button
     >
 </ng-template>
 
@@ -76,6 +76,22 @@
                                 placeholder="Select Node"
                                 formControlName="next_error_node"
                                 [items]="availableNodeItems()"
+                                [readonly]="isReadOnly()"
+                                [transparent]="true"
+                            />
+                        </app-diff-field-mark>
+
+                        <app-diff-field-mark
+                            [diffField]="'fallback_llm_config'"
+                            [diffFormat]="llmFormat"
+                        >
+                            <app-select
+                                label="Fallback LLM (all prompts)"
+                                tooltipText="Used when an LLM prompt's model call fails (rate limit, timeout, provider or auth error). Not used by System One entries, or by prompts whose own LLM is this one."
+                                placeholder="None"
+                                readonlyEmptyPlaceholder="None"
+                                formControlName="fallback_llm_config"
+                                [items]="fallbackLlmItems()"
                                 [readonly]="isReadOnly()"
                                 [transparent]="true"
                             />
@@ -247,7 +263,7 @@
                                 <app-execution-timeout-field
                                     [field]="preExecutionTimeout"
                                     [readonly]="isPreReadOnly()"
-                                    label="Pre-computation execution timeout"
+                                    label="Pre-computation code timeout"
                                 />
                             </app-diff-field-mark>
                             <app-diff-field-mark
@@ -352,7 +368,7 @@
                                 <app-execution-timeout-field
                                     [field]="postExecutionTimeout"
                                     [readonly]="isPostReadOnly()"
-                                    label="Post-computation execution timeout"
+                                    label="Post-computation code timeout"
                                 />
                             </app-diff-field-mark>
                             <app-diff-field-mark

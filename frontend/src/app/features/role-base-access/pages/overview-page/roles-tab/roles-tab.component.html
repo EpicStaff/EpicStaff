@@ -1,5 +1,6 @@
 <div class="toolbar">
     <app-search
+        data-test="roles-search-input"
         placeholder="Search..."
         [width]="'240px'"
         [(searchTerm)]="searchTerm"
@@ -12,9 +13,10 @@
                 #mainAction
                 type="primary"
                 leftIcon="plus"
+                data-test="roles-create-button"
                 (click)="onCreateRole()"
             >
-                Create Role
+                Create role
             </app-button>
         }
     </div>
@@ -72,18 +74,20 @@
             />
             @if (!row['isBuiltIn'] && canCreateOrCopyAnywhere()) {
                 <app-duplicate-button
-                    tooltip="Copy to another org"
+                    tooltip="Copy to another organization"
                     (triggered)="onCopyRole(row)"
                 />
             }
             @if (canEditRow(row)) {
                 <app-edit-button
+                    data-test="roles-edit-button"
                     tooltip="Edit role"
                     (triggered)="onEditRole(row)"
                 />
             }
             @if (canDeleteRow(row)) {
                 <app-delete-button
+                    data-test="roles-delete-button"
                     tooltip="Delete role"
                     (triggered)="onDeleteRole(row)"
                 />

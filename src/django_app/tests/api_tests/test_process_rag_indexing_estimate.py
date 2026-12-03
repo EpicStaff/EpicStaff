@@ -359,7 +359,7 @@ def test_estimate_names_the_invalid_document_when_only_one_override_is_invalid(
 
     assert response.status_code == 400
     body = response.json()
-    assert body["error"] == "'chunk_overlap' must be less than 'chunk_size'"
+    assert body["error"] == "'chunk_overlap' must be at most half of 'chunk_size'"
     assert [item["document_config_id"] for item in body["errors"]] == [invalid_id]
     assert body["errors"][0]["field"] == "chunk_overlap"
     assert knowledge_calls == []
@@ -401,7 +401,7 @@ def test_estimate_override_breaking_overlap_rule_against_stored_value_is_400(
     )
 
     assert response.status_code == 400
-    assert response.json()["error"] == "'chunk_overlap' must be less than 'chunk_size'"
+    assert response.json()["error"] == "'chunk_overlap' must be at most half of 'chunk_size'"
     assert knowledge_calls == []
 
 

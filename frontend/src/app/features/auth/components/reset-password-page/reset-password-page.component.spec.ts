@@ -39,7 +39,7 @@ describe('ResetPasswordPageComponent revocation notice', () => {
         const notice = element.querySelector('app-hint-message')?.textContent?.replace(/\s+/g, ' ').trim();
 
         expect(notice).toBe(
-            'Setting a new password will sign you out everywhere and revoke all your API keys. ' +
+            'Setting a new password will log you out everywhere and revoke all your API keys. ' +
                 'Integrations using them will stop working until you create new keys.'
         );
     });

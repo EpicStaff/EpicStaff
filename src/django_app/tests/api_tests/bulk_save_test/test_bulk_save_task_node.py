@@ -8,7 +8,7 @@ Covers:
 - Delete: node + InlineSurface + content rows removed via deleted.task_node_ids
 - temp_id: task node created with temp_id, edge wired to the real id
 - Validation surfaced through bulk save: cross-org surface, foreign-agent-owned
-  surface, duplicate inline python_tool ids
+  surface, an inline python tool both allowed and denied
 - GET /graphs/{id}/ and the bulk-save response both include task_node_list
 """
 
@@ -297,7 +297,7 @@ def test_create_task_node_rejects_foreign_agent_owned_surface(
 
 
 @pytest.mark.django_db
-def test_create_task_node_rejects_duplicate_inline_python_tools(
+def test_create_task_node_rejects_an_inline_tool_both_allowed_and_denied(
     auth_client, graph, py_tool
 ):
     """SurfaceValidator raises SurfaceValidationError (an APIException, not a

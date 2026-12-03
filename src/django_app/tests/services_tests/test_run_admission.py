@@ -13,6 +13,7 @@ from django.urls import reverse
 from django.utils import timezone
 from loguru import logger
 
+from src.shared.models import trigger_config_id
 from agents.models import AgentDefinition
 from rbac.models import OrganizationUser
 from tables.models import Graph, PythonCode, PythonCodeResult, PythonNode, Session
@@ -670,7 +671,9 @@ def test_a_refused_webhook_node_is_logged_once_and_the_other_node_still_runs(
     run_admission_checks, two_flows_on_one_path, default_org, logged_warnings, monkeypatch
 ):
     refused, admitted = two_flows_on_one_path
-    trigger = WebhookTrigger.objects.create(path="admission-hook", org=default_org)
+    trigger = WebhookTrigger.objects.create(
+        path="admission-hook", org=default_org
+    )
     refused_node = WebhookTriggerNode.objects.create(
         graph=refused,
         node_name="refused",
@@ -686,8 +689,12 @@ def test_a_refused_webhook_node_is_logged_once_and_the_other_node_still_runs(
     run_admission_checks.append(RefusingCheck(refuses=lambda subject: subject.subject_id == refused.pk))
     _stub_publish(monkeypatch)
 
-    WebhookTriggerService().handle_webhook_trigger(path="admission-hook", payload={})
-    WebhookTriggerService().handle_webhook_trigger(path="admission-hook", payload={})
+    WebhookTriggerService().handle_webhook_trigger(
+        path="admission-hook", payload={}, config_id=trigger_config_id(default_org.id, "admission-hook")
+    )
+    WebhookTriggerService().handle_webhook_trigger(
+        path="admission-hook", payload={}, config_id=trigger_config_id(default_org.id, "admission-hook")
+    )
 
     assert not Session.objects.filter(graph=refused).exists()
     assert Session.objects.filter(graph=admitted).count() == 2
@@ -708,7 +715,9 @@ def test_a_refused_telegram_node_is_logged_once_and_the_other_node_still_runs(
     mock_telegram_service,
 ):
     refused, admitted = two_flows_on_one_path
-    trigger = WebhookTrigger.objects.create(path="admission-bot", org=default_org)
+    trigger = WebhookTrigger.objects.create(
+        path="admission-bot", org=default_org
+    )
     refused_node = TelegramTriggerNode.objects.create(
         graph=refused, node_name="refused", webhook_trigger=trigger
     )
@@ -716,8 +725,12 @@ def test_a_refused_telegram_node_is_logged_once_and_the_other_node_still_runs(
     run_admission_checks.append(RefusingCheck(refuses=lambda subject: subject.subject_id == refused.pk))
     _stub_publish(monkeypatch)
 
-    TelegramTriggerService().handle_telegram_trigger(path="admission-bot", payload={})
-    TelegramTriggerService().handle_telegram_trigger(path="admission-bot", payload={})
+    TelegramTriggerService().handle_telegram_trigger(
+        path="admission-bot", payload={}, config_id=trigger_config_id(default_org.id, "admission-bot")
+    )
+    TelegramTriggerService().handle_telegram_trigger(
+        path="admission-bot", payload={}, config_id=trigger_config_id(default_org.id, "admission-bot")
+    )
 
     assert not Session.objects.filter(graph=refused).exists()
     assert Session.objects.filter(graph=admitted).count() == 2

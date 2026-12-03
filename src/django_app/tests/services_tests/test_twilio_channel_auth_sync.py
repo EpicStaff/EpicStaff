@@ -12,8 +12,6 @@ import pytest
 
 from rbac.models import Organization
 from tables.models.webhook_models import (
-    NgrokWebhookConfig,
-    ProviderType,
     RealtimeChannel,
     TwilioChannel,
     WebhookTrigger,
@@ -29,17 +27,7 @@ def org(db):
 
 
 def _make_trigger(org, path):
-    trigger = WebhookTrigger.objects.create(
-        path=path, provider_type=ProviderType.NGROK, org=org
-    )
-    NgrokWebhookConfig.objects.create(
-        trigger=trigger,
-        name=f"cfg-{path}",
-        auth_token_secret=secret_service.create(
-            text="tok", org=org, name=f"{path}-ngrok-secret"
-        ),
-    )
-    return trigger
+    return WebhookTrigger.objects.create(path=path, org=org)
 
 
 def _make_twilio_channel(org, trigger, secret):
@@ -235,11 +223,9 @@ class TestTwilioChannelAuthSync:
         secret = secret_service.create(text="auth-token-7", org=org, name="tw-secret-7")
         _make_twilio_channel(org, trigger, secret)
 
-        ngrok_config = NgrokWebhookConfig.objects.select_related(
-            "trigger", "trigger__auth", "trigger__auth__secret"
-        ).get(trigger=trigger)
-        pydantic_config = ConverterService().convert_ngrok_webhook_config_to_pydantic(
-            ngrok_config
+        stored_trigger = WebhookTrigger.objects.select_related("auth", "auth__secret").get(
+            pk=trigger.pk
         )
+        pydantic_config = ConverterService().convert_webhook_trigger_to_pydantic(stored_trigger)
 
         assert pydantic_config.auth is None

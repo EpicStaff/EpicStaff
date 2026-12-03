@@ -58,6 +58,8 @@ LOCMEM_EMAIL = "django.core.mail.backends.locmem.EmailBackend"
 CONSOLE_EMAIL = "django.core.mail.backends.console.EmailBackend"
 OPAQUE_RESET_CODE = "invalid_or_expired_reset_token"
 
+pytestmark = pytest.mark.usefixtures("pin_throttle_clock")
+
 
 @pytest.fixture
 def captured_log_messages():

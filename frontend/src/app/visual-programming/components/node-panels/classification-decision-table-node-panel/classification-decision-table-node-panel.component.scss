@@ -49,7 +49,7 @@
 // Header fields row
 .panel-node-header {
     display: grid;
-    grid-template-columns: 1fr 1fr 1fr;
+    grid-template-columns: repeat(4, 1fr);
     min-width: 0; /* prevent overflow */
     gap: 1rem;
     padding: 20px 16px;

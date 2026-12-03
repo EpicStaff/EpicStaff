@@ -171,7 +171,11 @@ describe('CreateCustomToolDialogComponent execution timeout', () => {
     }
 
     function sentPythonCode(spy: ReturnType<typeof vi.fn>): CreatePythonCodeToolPayload['python_code'] {
-        const payload = spy.mock.calls.at(-1)!.at(-1) as CreatePythonCodeToolPayload;
+        const payload = spy.mock.calls
+            .at(-1)!
+            .find(
+                (arg: unknown) => typeof arg === 'object' && arg !== null && 'python_code' in arg
+            ) as CreatePythonCodeToolPayload;
         return payload.python_code;
     }
 
@@ -216,7 +220,7 @@ describe('CreateCustomToolDialogComponent execution timeout', () => {
 
         expect(customTools.updatePythonCodeToolV2).not.toHaveBeenCalled();
         expect(toast.warning).toHaveBeenCalledExactlyOnceWith(
-            `Execution timeout must be at least ${TEST_EXECUTION_TIMEOUT_LIMITS.minSeconds} seconds`
+            `Code timeout must be at least ${TEST_EXECUTION_TIMEOUT_LIMITS.minSeconds} seconds`
         );
     });
 
@@ -251,7 +255,7 @@ describe('CreateCustomToolDialogComponent execution timeout', () => {
 
         expect(timeoutInput()).toBeNull();
         expect(toast.error).toHaveBeenCalledExactlyOnceWith(
-            'Could not load the execution timeout limits, so the timeout cannot be edited.'
+            'Could not load the code timeout limits, so the timeout cannot be edited.'
         );
 
         fixture.componentInstance.submit();
@@ -358,6 +362,59 @@ describe('CreateCustomToolDialogComponent save errors', () => {
                 'Secrets. The existing selection was left unchanged. Ask an organization admin to grant it.'
         );
         expect(toast.error).not.toHaveBeenCalled();
+        expect(TestBed.inject(DialogRef).close).not.toHaveBeenCalled();
+    });
+
+    it('asks before saving an update that leaves surface connections without a required setting', () => {
+        const { fixture, customTools } = openDialog(STORED_TOOL);
+        const confirm = TestBed.inject(ConfirmationDialogService).confirm as ReturnType<typeof vi.fn>;
+        confirm.mockReturnValueOnce(of(true));
+        customTools.updatePythonCodeToolV2.mockReturnValueOnce(
+            throwError(
+                () =>
+                    new HttpErrorResponse({
+                        status: 409,
+                        error: {
+                            code: 'tool_update_breaks_connections',
+                            broken_connections: [
+                                {
+                                    surface: 'Shared',
+                                    flow: null,
+                                    node: null,
+                                    connection: 'production',
+                                    missing_settings: ['token'],
+                                },
+                            ],
+                        },
+                    })
+            )
+        );
+
+        save(fixture);
+
+        expect(confirm).toHaveBeenCalledOnce();
+        expect(customTools.updatePythonCodeToolV2).toHaveBeenCalledTimes(2);
+        expect(customTools.updatePythonCodeToolV2.mock.calls[1][2]).toEqual({ confirmBrokenConnections: true });
+        expect(TestBed.inject(DialogRef).close).toHaveBeenCalled();
+    });
+
+    it('keeps the dialog open and saves nothing when the user declines to break connections', () => {
+        const { fixture, customTools } = openDialog(STORED_TOOL);
+        const confirm = TestBed.inject(ConfirmationDialogService).confirm as ReturnType<typeof vi.fn>;
+        confirm.mockReturnValueOnce(of(false));
+        customTools.updatePythonCodeToolV2.mockReturnValueOnce(
+            throwError(
+                () =>
+                    new HttpErrorResponse({
+                        status: 409,
+                        error: { code: 'tool_update_breaks_connections', broken_connections: [] },
+                    })
+            )
+        );
+
+        save(fixture);
+
+        expect(customTools.updatePythonCodeToolV2).toHaveBeenCalledOnce();
         expect(TestBed.inject(DialogRef).close).not.toHaveBeenCalled();
     });
 
@@ -525,7 +582,8 @@ describe('CreateCustomToolDialogComponent code that reads secrets', () => {
 
         fixture.componentInstance.submit();
 
-        const payload = customTools.updatePythonCodeToolV2.mock.calls.at(-1)!.at(-1) as CreatePythonCodeToolPayload;
+        // updatePythonCodeToolV2(toolId, payload, options): the payload is the second argument.
+        const payload = customTools.updatePythonCodeToolV2.mock.calls.at(-1)![1] as CreatePythonCodeToolPayload;
         expect(payload.variables).toEqual(variables);
     });
 

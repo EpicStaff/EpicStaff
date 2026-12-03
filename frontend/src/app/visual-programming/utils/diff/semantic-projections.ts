@@ -244,6 +244,7 @@ export const SEMANTIC_PROJECTIONS = {
             query: storedText(node.data?.query ?? ''),
             search_method: node.data?.search_method,
             search_configs: normalizeSearchConfigs(node.data?.search_configs),
+            continue_on_search_error: node.data?.continue_on_search_error ?? false,
         }),
         ignored: {},
     },
@@ -338,6 +339,8 @@ export const SEMANTIC_PROJECTIONS = {
                     (promptKey) => promptProjection(prompts[promptKey])
                 ),
                 default_llm_config: table.default_llm_config,
+                // Absent on a node loaded before the field existed: the same "no fallback" as null.
+                fallback_llm_config: table.fallback_llm_config ?? null,
                 default_next_node: context.nodeKey(table.default_next_node),
                 next_error_node: context.nodeKey(table.next_error_node),
             };
@@ -479,7 +482,16 @@ function inlineSurface(surface: InlineSurface | null | undefined): Projection | 
     if (!surface) return null;
     return {
         instructions: storedText(surface.instructions ?? ''),
-        python_tools: sortByCanonicalJson(surface.python_tools),
+        // A version stores connections without their ids, so the ids are not compared.
+        python_tools: sortByCanonicalJson(
+            surface.python_tools.map((connection) => ({
+                python_tool: connection.python_tool,
+                mode: connection.mode,
+                name: connection.name ?? '',
+                description: connection.description ?? '',
+                settings: connection.settings ?? {},
+            }))
+        ),
         mcp_tools: sortByCanonicalJson(surface.mcp_tools),
     };
 }

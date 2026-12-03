@@ -11,7 +11,6 @@ from src.shared.models.search_config_suggestion import SuggestedCollectionMetric
 from tables.clients import KnowledgeClient
 from tables.clients.errors import (
     ClientBadGatewayError,
-    ClientError,
     ClientNotAvailableError,
     ClientTimeoutError,
 )
@@ -36,8 +35,6 @@ from tables.services.knowledge_services.naive_rag_service import NaiveRagService
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from user_audit.context import mark_request_handled
 from user_audit.recorder import record_user_action
-
-_GRAPH_RAG_CLEANUP_TIMEOUT_SECONDS = 5.0
 
 
 class CollectionManagementService:
@@ -305,9 +302,7 @@ class CollectionManagementService:
 
         GraphRagIndexConfig.objects.filter(pk__in=index_config_ids).delete()
         if graph_rag_ids:
-            transaction.on_commit(
-                lambda: CollectionManagementService._delete_graph_rag_indexes(graph_rag_ids)
-            )
+            transaction.on_commit(lambda: GraphRagService.delete_indexes(graph_rag_ids))
 
         unreferenced_object_keys = DocumentContentStorage.delete_unreferenced_rows(content_ids)
         DocumentContentStorage.delete_on_commit(unreferenced_object_keys)
@@ -326,25 +321,6 @@ class CollectionManagementService:
             "deleted_documents": document_count,
             "deleted_content": unreferenced_count,
         }
-
-    @staticmethod
-    def _delete_graph_rag_indexes(graph_rag_ids: list[int]) -> None:
-        """Drop the knowledge service's GraphRAG indexes of a purged collection.
-
-        Runs after the purge commits, so a failure can't bring the rows back;
-        it's logged, and the index stays behind on the knowledge service. The
-        purge response waits for these calls, hence the short timeout.
-        """
-        with KnowledgeClient(timeout=_GRAPH_RAG_CLEANUP_TIMEOUT_SECONDS) as client:
-            for graph_rag_id in graph_rag_ids:
-                try:
-                    client.delete(strategy=RAGStrategy.GRAPH, rag_id=graph_rag_id)
-                except ClientError as error:
-                    logger.warning(
-                        "Could not delete GraphRAG index {graph_rag_id} of a purged collection: {error}",
-                        graph_rag_id=graph_rag_id,
-                        error=error,
-                    )
 
     @staticmethod
     @transaction.atomic

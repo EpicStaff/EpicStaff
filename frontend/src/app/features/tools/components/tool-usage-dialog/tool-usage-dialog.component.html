@@ -63,7 +63,7 @@
                         <button
                             type="button"
                             class="summary-chip"
-                            matTooltip="Go to Inline surfaces"
+                            matTooltip="Go to local surfaces"
                             (click)="scrollToSection('inline')"
                         >
                             <app-svg-icon
@@ -72,7 +72,7 @@
                             />
                             <span>
                                 <span class="chip-count">{{ inlineSurfaceCount }}</span>
-                                inline surface{{ inlineSurfaceCount === 1 ? '' : 's' }}
+                                local surface{{ inlineSurfaceCount === 1 ? '' : 's' }}
                             </span>
                         </button>
                     }
@@ -175,7 +175,7 @@
                         size="1.125rem"
                         class="section-icon"
                     />
-                    <span>Inline surfaces</span>
+                    <span>Local surfaces</span>
                     <span class="section-count">{{ inlineSurfaceCount }}</span>
                 </h4>
                 <div class="usage-list">

@@ -92,7 +92,7 @@ const ALL_ICONS: ToolbarIcons = { capabilities: true, select: true, action: true
 const ACTION_ICON: ToolbarIcons = { capabilities: false, select: false, action: true };
 
 /**
- * The AI Models page's sticky header: the title and its toolbar (search, Capabilities filter, Select, and Add Model
+ * The AI Models page's sticky header: the title and its toolbar (search, Capabilities filter, Select, and Create model
  * with its menu of config kinds or, with a selection, Delete). It lays the toolbar out from its own measured width; the page owns
  * the search, the filter, select mode and the selection, and acts on what this reports.
  *
@@ -140,7 +140,7 @@ export class LlmLibraryHeaderComponent {
     readonly selectAllToggled = output<void>();
     /** "Clear Selection": the selection empties, select mode stays. */
     readonly selectionCleared = output<void>();
-    /** A kind was chosen in the Add Model menu, by the section it belongs to. */
+    /** A kind was chosen in the Create model menu, by the section it belongs to. */
     readonly addClicked = output<LibrarySectionKey>();
     readonly deleteClicked = output<void>();
 
@@ -207,7 +207,7 @@ export class LlmLibraryHeaderComponent {
 
     protected readonly capabilities = LLM_LIBRARY_CAPABILITIES;
     protected readonly addOptions = AI_MODELS_ADD_OPTIONS;
-    // Below Add Model, right edges aligned; flips above when there is no room.
+    // Below Create model, right edges aligned; flips above when there is no room.
     protected readonly addMenuPositions: ConnectedPosition[] = [
         { originX: 'end', originY: 'bottom', overlayX: 'end', overlayY: 'top', offsetY: 4 },
         { originX: 'end', originY: 'top', overlayX: 'end', overlayY: 'bottom', offsetY: -4 },
@@ -227,7 +227,7 @@ export class LlmLibraryHeaderComponent {
         this.destroyRef.onDestroy(() => this.resizeObserver?.disconnect());
     }
 
-    /** Focuses Add Model, e.g. once the deleted card (or Delete, gone with the selection) took the focus. */
+    /** Focuses Create model, e.g. once the deleted card (or Delete, gone with the selection) took the focus. */
     public focusAddButton(): void {
         this.addButton()?.nativeElement.focus();
     }

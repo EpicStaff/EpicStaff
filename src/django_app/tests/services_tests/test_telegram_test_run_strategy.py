@@ -1,6 +1,7 @@
 import pytest
 from django.utils import timezone
 
+from src.shared.models import trigger_config_id
 from tables.exceptions import InvalidTestRunPayloadError
 from tables.models import Graph, WebhookTrigger
 from tables.models.graph_models import TelegramTriggerNode, TelegramTriggerNodeField
@@ -195,7 +196,8 @@ class TestTelegramRunInputs:
         # The strategy mirrors `handle_telegram_trigger`; renaming the run variable
         # or changing the trigger in only one of them must fail here.
         node_with_fields.webhook_trigger = WebhookTrigger.objects.create(
-            path="telegram-strategy-handler-link", org=default_org
+            path="telegram-strategy-handler-link",
+            org=default_org,
         )
         node_with_fields.save()
         telegram_trigger_service = TelegramTriggerService()
@@ -206,7 +208,9 @@ class TestTelegramRunInputs:
         strategy = TelegramTriggerTestRunStrategy()
 
         telegram_trigger_service.handle_telegram_trigger(
-            path="telegram-strategy-handler-link", payload=payload
+            path="telegram-strategy-handler-link",
+            payload=payload,
+            config_id=trigger_config_id(default_org.id, "telegram-strategy-handler-link"),
         )
 
         run_session.assert_called_once()

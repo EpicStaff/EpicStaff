@@ -8,9 +8,13 @@ from src.shared.models.knowledge_new import ChunkingConfig
 from tables.constants.knowledge_constants import (
     DOCUMENT_CONTENT_CHANGED_REASON,
     FILE_TYPE_SPECIFIC_STRATEGIES,
+    MAX_CHUNK_OVERLAP,
     MAX_CHUNK_REGEX_LENGTH,
+    MAX_CHUNK_SIZE,
     MAX_HEADERS_LEVEL,
     MAX_ROWS_IN_CHUNK,
+    MIN_CHUNK_OVERLAP,
+    MIN_CHUNK_SIZE,
     MIN_HEADERS_LEVEL,
     MIN_ROWS_IN_CHUNK,
     UNIVERSAL_STRATEGIES,
@@ -30,11 +34,15 @@ from tables.models.knowledge_models import (
     NaiveRagPreviewChunk,
     SourceCollection,
 )
+from tables.services.knowledge_services.chunking_rules import chunk_size_and_overlap_errors
 from tables.services.knowledge_services.collection_last_edit import (
     record_collection_edits,
     record_rag_change,
 )
 from user_audit.recorder import record_user_action
+
+# The fields of a document config that decide how its document is chunked.
+CHUNKING_SETTING_FIELDS = ("chunk_strategy", "chunk_size", "chunk_overlap", "additional_params")
 
 
 class NaiveRagService:
@@ -299,6 +307,59 @@ class NaiveRagService:
             raise InvalidChunkParametersException(errors=errors)
 
     @classmethod
+    def validate_chunking_settings(
+        cls,
+        *,
+        chunk_strategy: str,
+        chunk_size: int,
+        chunk_overlap: int,
+        additional_params: Any,
+        file_type: str,
+    ) -> None:
+        """Check one document's complete chunking settings against every chunking rule.
+
+        The single rule set for naive document configs: the config update, bulk update,
+        index estimate, chunk preview and collection import all call it with the values
+        that would be stored, so none of them can accept what another refuses.
+
+        Args:
+            chunk_strategy: Must be allowed for `file_type`.
+            chunk_size: Within MIN_CHUNK_SIZE..MAX_CHUNK_SIZE.
+            chunk_overlap: Within MIN_CHUNK_OVERLAP..MAX_CHUNK_OVERLAP and at most
+                `chunking_rules.max_chunk_overlap(chunk_size)`.
+            additional_params: Checked by `validate_additional_params`.
+            file_type: The document's file type.
+
+        Raises:
+            InvalidChunkParametersException: One error item per broken rule.
+        """
+        errors = chunk_size_and_overlap_errors(
+            chunk_size,
+            chunk_overlap,
+            size_bounds=(MIN_CHUNK_SIZE, MAX_CHUNK_SIZE),
+            overlap_bounds=(MIN_CHUNK_OVERLAP, MAX_CHUNK_OVERLAP),
+        )
+
+        if not cls.is_strategy_allowed_for_file_type(chunk_strategy, file_type):
+            allowed = cls.get_allowed_strategies_for_file_type(file_type)
+            errors.append(
+                {
+                    "field": "chunk_strategy",
+                    "value": chunk_strategy,
+                    "reason": f"chunk_strategy '{chunk_strategy}' is not valid"
+                    f" for file type '{file_type}'. Allowed: {', '.join(sorted(allowed))}",
+                }
+            )
+
+        try:
+            cls.validate_additional_params(additional_params)
+        except InvalidChunkParametersException as error:
+            errors += error.errors
+
+        if errors:
+            raise InvalidChunkParametersException(errors=errors)
+
+    @classmethod
     def _update_document_config(
         cls,
         config: NaiveRagDocumentConfig,
@@ -306,37 +367,12 @@ class NaiveRagService:
         *,
         commit: bool = True,
     ) -> tuple[NaiveRagDocumentConfig, set[str]]:
-        chunk_size = data.get("chunk_size", config.chunk_size)
-        chunk_overlap = data.get("chunk_overlap", config.chunk_overlap)
-        if chunk_overlap >= chunk_size:
-            reason = "'chunk_overlap' must be less than 'chunk_size'"
-            raise InvalidChunkParametersException(
-                errors=[{"field": "chunk_overlap", "value": chunk_overlap, "reason": reason}],
-            )
-
-        if data.get("additional_params") is not None:
-            cls.validate_additional_params(data["additional_params"])
-
-        chunk_strategy = data.get("chunk_strategy", "")
-        is_allowed_strategy = cls.is_strategy_allowed_for_file_type(
-            chunk_strategy, config.document.file_type
-        )
-        if chunk_strategy and not is_allowed_strategy:
-            allowed = cls.get_allowed_strategies_for_file_type(config.document.file_type)
-            reason = (
-                f"chunk_strategy '{chunk_strategy}' is not valid"
-                f" for file type '{config.document.file_type}."
-                f" Allowed: {', '.join(sorted(allowed))}"
-            )
-            raise InvalidChunkParametersException(
-                errors=[
-                    {
-                        "field": "chunk_strategy",
-                        "value": chunk_strategy,
-                        "reason": reason,
-                    }
-                ],
-            )
+        # A field sent as None is not changed, so the stored value is the one to check.
+        merged = {
+            field: getattr(config, field) if data.get(field) is None else data[field]
+            for field in CHUNKING_SETTING_FIELDS
+        }
+        cls.validate_chunking_settings(**merged, file_type=config.document.file_type)
 
         updated_fields = set()
         for field, value in data.items():
@@ -659,8 +695,8 @@ class NaiveRagService:
     ) -> dict[int, ChunkingConfig]:
         """Merge unsaved chunking settings into the stored configs without saving anything.
 
-        Applies the same rules as the bulk update: overlap must stay below size across
-        the merged values, and the strategy must suit the document's file type.
+        Applies the same rules as the bulk update (`validate_chunking_settings`) to the
+        stored values merged with the overrides.
 
         Args:
             naive_rag_id: NaiveRag the configs must belong to. The caller has already
@@ -695,16 +731,6 @@ class NaiveRagService:
             config_id = item["document_config_id"]
             fields = {key: value for key, value in item.items() if key != "document_config_id"}
             try:
-                if not isinstance(fields.get("additional_params", {}), dict):
-                    raise InvalidChunkParametersException(
-                        errors=[
-                            {
-                                "field": "additional_params",
-                                "value": fields["additional_params"],
-                                "reason": "'additional_params' must be an object",
-                            }
-                        ],
-                    )
                 cls._update_document_config(configs[config_id], fields, commit=False)
             except InvalidChunkParametersException as error:
                 errors += [{"document_config_id": config_id, **entry} for entry in error.errors]

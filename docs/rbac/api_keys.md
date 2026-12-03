@@ -519,8 +519,7 @@ Invoke-RestMethod http://localhost:8000/api/graphs/ `
 - `GET /api/auth/api-key/validate/` returns the key's organization as `org_id`
   (`null` for the `SYSTEM` key), so a tool can tell where its key acts.
 - A superadmin's key can still change platform-wide settings that belong to no
-  organization: the providers catalog, the default configs, and the ngrok
-  configuration of webhook triggers. These are not tied to an organization, so
+  organization: the providers catalog and the default configs. These are not tied to an organization, so
   the key's organization does not limit them. This is existing superadmin
   behaviour, kept on purpose.
 

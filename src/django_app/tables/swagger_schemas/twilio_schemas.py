@@ -125,9 +125,9 @@ REALTIME_CHANNEL_LOOKUP_BY_TOKEN_GET = {
 TWILIO_CONFIGURE_WEBHOOK_POST = {
     "summary": "Set the VoiceUrl on a Twilio phone number to the configured voice stream URL.",
     "description": "Configures the webhook on the specified Twilio phone number (by SID) to point at the "
-    "application's voice stream endpoint. Derives the webhook URL from the configured ngrok tunnel — "
-    "the WSS voice stream URL is converted to an HTTPS URL. "
-    "Requires Twilio credentials and an active ngrok tunnel to be set up in Voice Settings.",
+    "application's voice endpoint, `<WEBHOOK_PUBLIC_BASE_URL>/voice/<channel token>`. "
+    "Requires the channel's Twilio credentials, a webhook trigger that is not in the recycle "
+    "bin, and a `WEBHOOK_PUBLIC_BASE_URL` that is a public https address.",
     "responses": {
         200: OpenApiResponse(
             response=OpenApiTypes.STR,
@@ -155,10 +155,8 @@ TWILIO_CONFIGURE_WEBHOOK_POST = {
                     response_only=True,
                 ),
                 OpenApiExample(
-                    "No voice stream URL",
-                    value={
-                        "error": "No voice stream URL configured — set up an ngrok tunnel first"
-                    },
+                    "No webhook trigger",
+                    value={"error": "No webhook trigger configured for this channel"},
                     response_only=True,
                 ),
             ],

@@ -411,6 +411,7 @@ class ProductionValuesTest(unittest.TestCase):
         for name in (
             "DJANGO_FRONTEND_BASE_URL",
             "CHAT_PUBLIC_BASE_URL",
+            "WEBHOOK_PUBLIC_BASE_URL",
             "DJANGO_CORS_ALLOWED_ORIGINS",
         ):
             self.assertEqual(values[name], "https://host.example.com:8443", name)
@@ -612,7 +613,7 @@ class SchemaCoverageTest(unittest.TestCase):
         self.assertEqual(envtool.production_coverage_gaps(schema), ["BRAND_NEW"])
 
 
-# Production: chat on, the rest off, advanced settings declined.
+# Production: Conversations on, the rest off, advanced settings declined.
 DECLINE_ADVANCED_ANSWERS = ["https://es.example.com", "1", "y", "n", "n", "n", "v1", "1", "n"]
 NO_FEATURES_DECLINE_ADVANCED_ANSWERS = [
     "https://es.example.com", "1", "n", "n", "n", "n", "v1", "1", "n"
@@ -977,7 +978,7 @@ class SetupWizardTest(unittest.TestCase):
 
     def test_auditor_services_stop_only_when_both_audit_switches_off(self):
         self.dev_file_with()
-        # Chat kept; the session switch goes off while the user switch stays on.
+        # Conversations kept; the session switch goes off while the user switch stays on.
         _, output = self.run_setup("dev", ["1", "", "n", "", ""])
         self.assertNotIn("stop auditor", output)
         self.assertIn(
@@ -1356,7 +1357,7 @@ class TerminalOutputTest(unittest.TestCase):
         self.assertIn("\x1b[32m", output)
         final_screen = ANSI_CODE.sub("", output.split("\x1b[2J\x1b[H")[-1])
         self.assertIn("EpicStaff setup", final_screen)
-        self.assertIn("✓ Chat: no", final_screen)
+        self.assertIn("✓ Conversations: no", final_screen)
         self.assertIn("✓ Session audit trail: yes", final_screen)
         self.assertIn("✓ Wrote", final_screen)
 
@@ -1371,7 +1372,7 @@ class TerminalOutputTest(unittest.TestCase):
     def test_output_that_is_not_a_terminal_has_no_escape_codes(self):
         output = self.run_setup(["n", "y", "y", "y", ""], {}, io.StringIO())
         self.assertNotIn("\x1b", output)
-        self.assertIn("✓ Chat: no", output)
+        self.assertIn("✓ Conversations: no", output)
 
 
 class MainTest(unittest.TestCase):

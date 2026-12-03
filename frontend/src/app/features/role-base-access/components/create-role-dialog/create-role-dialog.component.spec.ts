@@ -202,7 +202,7 @@ describe('CreateRoleDialogComponent with extension rows', () => {
             name: group.querySelector('.group-name')?.textContent?.trim(),
         }));
         expect(groups).toEqual([
-            { key: 'workspace', name: 'Workspace Resources' },
+            { key: 'workspace', name: 'Organization Resources' },
             { key: 'plugins', name: 'Plugins' },
         ]);
         expect(extension.rowsForOrg).toHaveBeenCalledWith(ORG_A.id);
@@ -398,13 +398,13 @@ describe('CreateRoleDialogComponent with extension rows', () => {
         extension.roleState.mockReturnValueOnce(state);
         render({ role: role() });
 
-        expect(headerButton('Duplicate Role').disabled).toBe(true);
+        expect(headerButton('Duplicate role').disabled).toBe(true);
 
         state.next(stateWith([{ code: WEATHER_ROW.code, actions: [ActionCode.Read] }]));
         state.complete();
         settle();
 
-        expect(headerButton('Duplicate Role').disabled).toBe(false);
+        expect(headerButton('Duplicate role').disabled).toBe(false);
     });
 
     it("says in one line which of the copied role's cells were left out for being outside the ceiling", () => {

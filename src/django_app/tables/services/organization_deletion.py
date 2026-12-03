@@ -4,6 +4,7 @@ from loguru import logger
 from rbac.governance.delete_collector import ModelCount
 from rbac.governance.organization_deletion import OrganizationDeletionCounts, PostCommitCleanup
 from rbac.models import Organization
+from tables.exceptions import OrganizationStoragePurgeError
 from tables.models.base_models import DefaultBaseModel
 from tables.models.crew_models import Task, TemplateAgent
 from tables.models.knowledge_models.collection_models import (
@@ -11,9 +12,11 @@ from tables.models.knowledge_models.collection_models import (
     DocumentMetadata,
     SourceCollection,
 )
+from tables.models.knowledge_models.graphrag_models import GraphRag, GraphRagIndexConfig
 from tables.models.realtime_models import ConversationRecording, RealtimeAgentChat
 from tables.models.transfer_job_models import TransferJob
 from tables.services.knowledge_services.document_content_storage import DocumentContentStorage
+from tables.services.knowledge_services.graph_rag_service import GraphRagService
 from tables.services.storage_service import get_storage_backend
 from tables.services.storage_service.manager import StorageManager
 from tables.services.transfer_jobs.archive_store import TransferArchiveStore
@@ -24,6 +27,7 @@ TABLES_RESOURCE_NAMES: dict[str, str] = {
     # user cascade
     "tables.PythonCodeToolFavorite": "tool_favorites",
     "tables.McpToolFavorite": "tool_favorites",
+    "ai_models.LLMModelFavorite": "llm_model_favorites",
     "tables.FlowAssistantConversation": "assistant_conversations",
     "tables.FlowAssistantMessage": "assistant_conversations",
     # org cascade -- direct
@@ -160,8 +164,6 @@ TABLES_EXCLUDED_RESOURCE_LABELS: frozenset[str] = frozenset(
         "tables.TaskPythonCodeToolConfigs",
         # Webhook sub-detail, implied by "webhook_triggers":
         "tables.WebhookTriggerAuth",
-        "tables.NgrokWebhookConfig",
-        "tables.LocalhostWebhookConfig",
         # RealtimeChannel sub-detail, implied by "realtime_channels":
         "tables.TwilioChannel",
         # Key-Value table rows, implied by "key_value_tables":
@@ -238,8 +240,11 @@ class TablesOrganizationDeletion:
     def count_external_artifacts(self, organization: Organization) -> dict[str, int]:
         """Count the MinIO objects under the organization's prefix, returning no count on a storage failure."""
         try:
+            # Fail fast: the delete counts inside its transaction, holding a DB
+            # connection, and a missing count only drops one line of the report.
             backend = get_storage_backend(
-                organization_prefix=StorageManager.organization_prefix(organization.pk)
+                organization_prefix=StorageManager.organization_prefix(organization.pk),
+                fail_fast=True,
             )
             objects = backend.list_all_objects("")
         except Exception as exc:
@@ -311,7 +316,35 @@ class TablesOrganizationDeletion:
         )
 
     def sweep(self, organization: Organization) -> PostCommitCleanup:
-        """Hard-delete the organization's knowledge collections, their now-unreferenced content and its deprecated linked rows, returning the storage purge (stored document files included) to run after commit."""
+        """Purge the organization's stored files, then hard-delete its knowledge collections, their now-unreferenced content and its deprecated linked rows.
+
+        The purge runs inside the delete's transaction, before any row goes, so a
+        purge that fails refuses the whole delete: the organization and its data
+        stay, and the admin repeats the delete once storage is back. If the purge
+        succeeds but the transaction then rolls back (a later sweep, the cascade or
+        the commit fails), the organization survives without its files; its file
+        rows point at missing keys. Repeating the delete finishes it, because
+        purging an empty prefix and deleting a missing file both succeed.
+
+        The cost: the delete calls this while it holds FOR UPDATE on every active
+        organization row, so the purge's network round trips (one listing and one
+        DeleteObjects per thousand objects) are spent under those locks. Any write
+        that locks or references an organization row, in every organization, waits
+        until the purge ends. A failing store is bounded: the purge uses a fail-fast
+        storage client (one attempt per request, 2 s to connect, 15 s without a byte
+        from the store), so a dead or silent store refuses the delete within seconds
+        instead of after botocore's retries. A slow but working store is not bounded:
+        the read timeout applies per socket read, not per request, so a store that
+        keeps sending data, or a large prefix needing many requests, keeps the locks
+        for as long as the whole purge takes. The recordings are deleted from the
+        local disk (`default` is a FileSystemStorage), without network calls.
+
+        Stored document files no document refers to any more are deleted after commit;
+        a failure there is only logged, since no row points at them.
+
+        Raises:
+            OrganizationStoragePurgeError: The prefix or a recording could not be deleted.
+        """
         targets = self._sweep_querysets(organization)
         # Captured now: the Collector delete that follows clears organization.pk.
         storage_prefix = StorageManager.organization_prefix(organization.pk)
@@ -323,6 +356,7 @@ class TablesOrganizationDeletion:
             ).values_list("file", flat=True)
             if name
         ]
+        self._purge_storage(storage_prefix, recording_files)
 
         collection_ids = list(targets["collections"].values_list("pk", flat=True))
         content_ids = list(
@@ -332,29 +366,50 @@ class TablesOrganizationDeletion:
             .distinct()
         )
 
+        # GraphRAG index files live under graphrag/rag_<id>/, outside the org's
+        # prefix, and are keyed by an id that goes with the collections. The
+        # index configs are a forward link the Collector doesn't follow.
+        # all_objects: a binned collection's GraphRAGs are binned with it.
+        graph_rags = GraphRag.all_objects.filter(
+            base_rag_type__source_collection_id__in=collection_ids
+        )
+        graph_rag_ids = list(graph_rags.values_list("graph_rag_id", flat=True))
+        index_config_ids = list(
+            graph_rags.exclude(index_config__isnull=True).values_list("index_config_id", flat=True)
+        )
+
         # A bulk QuerySet.delete() bypasses SoftDeleteMixin.delete(), so this
         # hard-deletes instead of using the recycle bin: a permanently
         # deleted organization must not leave its knowledge content behind.
         targets["collections"].delete()
+        GraphRagIndexConfig.objects.filter(pk__in=index_config_ids).delete()
 
         unreferenced_object_keys = DocumentContentStorage.delete_unreferenced_rows(content_ids)
 
         targets["tasks"].delete()
         targets["template_agents"].delete()
+        # Each cascaded ConversationRecording also sends post_delete, whose receiver deletes
+        # its file after commit; `_purge_storage` has removed it already, which it tolerates.
         targets["realtime_agent_chats"].delete()
 
         # Transfer archives live outside the org's prefix, keyed by job: the job
-        # rows go with the cascade, so their ids are captured now.
+        # rows go with the cascade, so their ids are captured now. A failed
+        # archive delete is retried by the transfer-job sweep, which removes
+        # archives whose job row is gone.
         transfer_job_ids = list(
             TransferJob.objects.filter(org=organization).values_list("id", flat=True)
         )
 
-        def clean_up_external_artifacts() -> None:
-            self._clean_up_external_artifacts(storage_prefix, recording_files)
+        def clean_up_after_commit() -> None:
+            # The cascade nulls Default* singleton FKs with a raw UPDATE, which
+            # the process-level cache in DefaultBaseModel.save() never sees.
+            DefaultBaseModel._load_cache.clear()
+            self._purge_late_writes(storage_prefix)
             DocumentContentStorage.delete(unreferenced_object_keys)
             self._clean_up_transfer_archives(transfer_job_ids)
+            self._clean_up_graph_rag_indexes(graph_rag_ids)
 
-        return clean_up_external_artifacts
+        return clean_up_after_commit
 
     @staticmethod
     def _sweep_querysets(organization: Organization) -> dict[str, QuerySet]:
@@ -389,26 +444,53 @@ class TablesOrganizationDeletion:
                 )
 
     @staticmethod
-    def _clean_up_external_artifacts(storage_prefix: str, recording_files: list[str]) -> None:
-        """Reset the platform default cache and purge the organization's MinIO prefix and swept recording files, logging rather than raising on failure."""
+    def _clean_up_graph_rag_indexes(graph_rag_ids: list[int]) -> None:
+        """Delete the knowledge service's index files of the organization's GraphRAGs, logging rather than raising."""
+        if not graph_rag_ids:
+            return
         try:
-            # The cascade nulls Default* singleton FKs with a raw UPDATE, which
-            # the process-level cache in DefaultBaseModel.save() never sees.
-            DefaultBaseModel._load_cache.clear()
-            backend = get_storage_backend(organization_prefix=storage_prefix)
-            backend.delete_prefix("")
+            GraphRagService.delete_indexes(graph_rag_ids)
         except Exception as exc:
             logger.error(
-                "TablesOrganizationDeletion cleanup_failed prefix={prefix} error={error}",
+                "TablesOrganizationDeletion graph_rag_index_cleanup_failed "
+                "graph_rag_ids={graph_rag_ids} error={error}",
+                graph_rag_ids=graph_rag_ids,
+                error=exc,
+            )
+
+    @staticmethod
+    def _purge_storage(storage_prefix: str, recording_files: list[str]) -> None:
+        """Delete everything under the organization's prefix and its recording files, raising if any of it stays."""
+        try:
+            # Fail fast: the caller holds FOR UPDATE on every organization row.
+            backend = get_storage_backend(organization_prefix=storage_prefix, fail_fast=True)
+            backend.delete_prefix("")
+            for name in recording_files:
+                default_storage.delete(name)
+        # Broad on purpose: the S3 client, the DeleteObjects error check and the
+        # file storage each raise their own types, and every one of them means
+        # files would outlive the organization. Nothing is swallowed.
+        except Exception as exc:
+            logger.error(
+                "TablesOrganizationDeletion storage_purge_failed prefix={prefix} error={error}",
                 prefix=storage_prefix,
                 error=exc,
             )
-        for name in recording_files:
-            try:
-                default_storage.delete(name)
-            except Exception as exc:
-                logger.error(
-                    "TablesOrganizationDeletion recording_cleanup_failed name={name} error={error}",
-                    name=name,
-                    error=exc,
-                )
+            raise OrganizationStoragePurgeError() from exc
+
+    @staticmethod
+    def _purge_late_writes(storage_prefix: str) -> None:
+        """Delete objects written under the organization's prefix after the in-transaction purge, logging rather than raising."""
+        # Agent writes take no lock on the organization row, and the
+        # organization's storage credentials are revoked only after commit, so an
+        # object can land under the prefix between the purge in `sweep` and the
+        # commit. The delete has committed by now, so a failure here can only be
+        # logged.
+        try:
+            get_storage_backend(organization_prefix=storage_prefix).delete_prefix("")
+        except Exception as exc:
+            logger.error(
+                "TablesOrganizationDeletion late_write_purge_failed prefix={prefix} error={error}",
+                prefix=storage_prefix,
+                error=exc,
+            )

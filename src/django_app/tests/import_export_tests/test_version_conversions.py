@@ -1,5 +1,5 @@
 """
-Tests for v1→v2, v2→v3, v3→v4, v4→v5 and v5→v6 import/export version conversion,
+Tests for v1→v2, v2→v3, v3→v4, v4→v5, v5→v6 and v6→v7 import/export version conversion,
 and the shared variable_conversion helper.
 
 These tests are pure dict-transform tests — no DB access required.
@@ -1134,7 +1134,7 @@ class TestV5ToV6:
 
         converted = VersionConverter.convert(bundle)
 
-        assert converted["version"] == IMPORT_VERSION == 6
+        assert converted["version"] == IMPORT_VERSION == 7
         [config] = converted[EntityType.LLM_CONFIG]
         assert config["parameters"] == {"temperature": 0.2}
         assert config["connection"] == {"base_url": GATEWAY}

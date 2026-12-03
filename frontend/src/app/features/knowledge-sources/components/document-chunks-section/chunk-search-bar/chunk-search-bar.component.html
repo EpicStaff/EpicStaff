@@ -62,6 +62,7 @@
                 matTooltip="Search chunks"
                 [ngModel]="textQuery()"
                 (ngModelChange)="onTextInput($event)"
+                [ngModelOptions]="{ standalone: true }"
             />
         </div>
 

@@ -10,6 +10,7 @@ from domain.errors import (
     GraphNotIndexedError,
     GraphRagConfigNotFoundError,
     InvalidArtifactArchiveError,
+    InvalidChunkingConfigError,
     KnowledgeError,
     NotRunningOperationError,
     RagInProcessingError,
@@ -96,6 +97,13 @@ def handle_content_storage_unavailable(request, error: Exception) -> Response:
 @registry(UnsupportedError)
 def handler_unsupported(request, error: Exception) -> Response:
     return create_response(request, status_codes.HTTP_400_BAD_REQUEST, "unsupported", error)
+
+
+@registry(InvalidChunkingConfigError)
+def handle_invalid_chunking_config(request, error: Exception) -> Response:
+    return create_response(
+        request, status_codes.HTTP_400_BAD_REQUEST, "invalid_chunking_config", error
+    )
 
 
 @registry(InvalidArtifactArchiveError)

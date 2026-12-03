@@ -179,6 +179,22 @@
         color: var(--fog-alpha-80);
     }
 
+    // A URL with the Offline tag beside it.
+    &__meta-value--with-tag {
+        display: inline-flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+    }
+
+    &__note {
+        margin: 0;
+        font-size: var(--text-body-small-size);
+        font-weight: var(--text-body-small-weight);
+        line-height: var(--text-body-small-line-height);
+        color: var(--color-ks-transparent-text-60);
+    }
+
     &__stream-url {
         display: flex;
         flex-direction: column;

@@ -128,6 +128,7 @@ def _naive_collection(collection, embedding_config):
         chunk_size=400,
         indexed_chunk_size=400,
         indexed_chunk_strategy="token",
+        indexed_chunk_overlap=150,
     )
     make_chunk(indexed, 1, "second", None)
     make_chunk(indexed, 0, "first", [0.25, -1.0, 2.5])

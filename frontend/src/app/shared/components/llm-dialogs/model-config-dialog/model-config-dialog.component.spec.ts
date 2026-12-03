@@ -25,6 +25,7 @@ const LARGE_MODEL: CatalogModel = {
     deprecation_date: null,
     limits: { max_output_tokens: 16384 },
     custom: false,
+    is_favorite: false,
 };
 const SMALL_MODEL: CatalogModel = {
     name: 'gpt-small',
@@ -32,6 +33,7 @@ const SMALL_MODEL: CatalogModel = {
     deprecation_date: null,
     limits: { max_output_tokens: 8192 },
     custom: false,
+    is_favorite: false,
 };
 /** The organization's own model, saved earlier under a typed name. */
 const TEAM_MODEL: CatalogModel = {
@@ -40,6 +42,7 @@ const TEAM_MODEL: CatalogModel = {
     deprecation_date: null,
     limits: {},
     custom: true,
+    is_favorite: false,
 };
 
 const OTHER: CatalogProvider = { name: 'other', label: 'Other', recommended: false, custom_models: false };
@@ -260,8 +263,36 @@ function choose(fixture: ComponentFixture<ModelConfigDialogComponent>, selector:
     fixture.detectChanges();
 }
 
+/** The issues panel's cards, as the "Show issues" toggle opens it to list them. */
+function issues(
+    fixture: ComponentFixture<ModelConfigDialogComponent>
+): { label: string; title: string; message: string }[] {
+    openIssuesPanel(fixture);
+    return Array.from(element(fixture).querySelectorAll('.issues-panel__item'), (item) => ({
+        label: item.querySelector('.issues-panel__label')?.textContent?.trim() ?? '',
+        title: item.querySelector('.issues-panel__title')?.textContent?.trim() ?? '',
+        message: item.querySelector('.issues-panel__message')?.textContent?.trim() ?? '',
+    }));
+}
+
+/** Warning-change messages, matching the old `.dialog__change-list` tests. */
 function changeList(fixture: ComponentFixture<ModelConfigDialogComponent>): string[] {
-    return Array.from(element(fixture).querySelectorAll('.dialog__change-list li'), (item) => item.textContent!.trim());
+    return issues(fixture)
+        .filter((item) => item.title === 'Fitted to the model' || item.title === 'Changed for the new model')
+        .map((item) => `${item.label}: ${item.message}`);
+}
+
+/** Clicks the "N issues" pill in the header, if it is shown, so the issues panel is rendered. */
+function openIssuesPanel(fixture: ComponentFixture<ModelConfigDialogComponent>): void {
+    if (element(fixture).querySelector('.issues-panel')) return;
+    const toggle = element(fixture).querySelector<HTMLButtonElement>('app-button[aria-expanded] button');
+    toggle?.click();
+    fixture.detectChanges();
+}
+
+/** True when the header's "Show issues" pill is on screen. */
+function hasIssuesToggle(fixture: ComponentFixture<ModelConfigDialogComponent>): boolean {
+    return !!element(fixture).querySelector('app-button[aria-expanded] button');
 }
 
 function buttonLabelled(fixture: ComponentFixture<ModelConfigDialogComponent>, label: string): HTMLButtonElement {
@@ -270,7 +301,7 @@ function buttonLabelled(fixture: ComponentFixture<ModelConfigDialogComponent>, l
     )!;
 }
 
-/** The dialog's primary action: "Add LLM", "Add Embedding" or "Save Changes". */
+/** The dialog's primary action: "Create configuration" or "Save changes". */
 function saveButton(fixture: ComponentFixture<ModelConfigDialogComponent>): HTMLButtonElement {
     return Array.from(element(fixture).querySelectorAll<HTMLButtonElement>('.dialog__footer app-button button')).at(
         -1
@@ -363,7 +394,7 @@ describe('ModelConfigDialogComponent', () => {
 
     it("shows the server's refusal of a setting under that setting", () => {
         const rendered = renderEdit();
-        buttonLabelled(rendered.fixture, 'Save Changes').click();
+        buttonLabelled(rendered.fixture, 'Save changes').click();
 
         rendered.http
             .expectOne('/api/llm-configs/3/')
@@ -421,9 +452,7 @@ describe('ModelConfigDialogComponent', () => {
                 schemas
             );
 
-            const note = element(rendered.fixture).querySelector('.dialog__changes')!;
-            expect(note.getAttribute('role')).toBe('status');
-            expect(note.textContent).toContain('The stored configuration was changed to fit the model');
+            expect(issues(rendered.fixture).map((item) => item.title)).toContain('Fitted to the model');
             expect(changeList(rendered.fixture)).toEqual([
                 'Max tokens: 20000 → 16384',
                 'Top P: 100% → 90%',
@@ -465,9 +494,9 @@ describe('ModelConfigDialogComponent', () => {
                 review_reasons: ['The model left the catalog.'],
             });
 
-            const note = element(rendered.fixture).querySelector('.dialog__changes')!.textContent;
-            expect(note).toContain('This configuration needs review.');
-            expect(note).toContain('The model left the catalog.');
+            const reviewIssues = issues(rendered.fixture).filter((item) => item.title === 'Configuration needs review');
+            expect(reviewIssues).toHaveLength(1);
+            expect(reviewIssues[0].message).toContain('The model left the catalog.');
         });
 
         it("shows why the config needs review when its model's settings cannot be loaded", () => {
@@ -478,9 +507,10 @@ describe('ModelConfigDialogComponent', () => {
             });
 
             expect(banner(rendered.fixture)).toBe("Failed to load the model's settings.");
-            const text = element(rendered.fixture).querySelector('.dialog__body')!.textContent;
-            expect(text).toContain('This configuration needs review.');
-            expect(text).toContain('The model left the catalog.');
+            expect(hasIssuesToggle(rendered.fixture)).toBe(true);
+            const reviewIssues = issues(rendered.fixture).filter((item) => item.title === 'Configuration needs review');
+            expect(reviewIssues).toHaveLength(1);
+            expect(reviewIssues[0].message).toContain('The model left the catalog.');
         });
 
         it("clears the failed load once another model's settings load, and keeps the review note", () => {
@@ -494,15 +524,9 @@ describe('ModelConfigDialogComponent', () => {
             answer(rendered, '/api/ai-models/schemas/', SMALL_SCHEMAS, { model: 'gpt-small' });
 
             expect(banner(rendered.fixture)).toBe('');
-            const notes = element(rendered.fixture).querySelectorAll('app-warning-note');
-            expect(
-                Array.from(notes, (note) => note.textContent)
-                    .join(' ')
-                    .match(/needs review/g)
-            ).toHaveLength(1);
-            expect(element(rendered.fixture).querySelector('.dialog__changes')!.textContent).toContain(
-                'The model left the catalog.'
-            );
+            const reviewIssues = issues(rendered.fixture).filter((item) => item.title === 'Configuration needs review');
+            expect(reviewIssues).toHaveLength(1);
+            expect(reviewIssues[0].message).toContain('The model left the catalog.');
         });
 
         it('opens a config without a model with nothing to look up, and saves it once a model is picked', () => {
@@ -530,7 +554,7 @@ describe('ModelConfigDialogComponent', () => {
         it('shows no review note for a config that needs none', () => {
             const rendered = renderEdit();
 
-            expect(element(rendered.fixture).textContent).not.toContain('needs review');
+            expect(issues(rendered.fixture).map((item) => item.title)).not.toContain('Configuration needs review');
         });
 
         it('closes with an error instead of leaving an empty form when the config cannot be loaded', () => {
@@ -686,6 +710,156 @@ describe('ModelConfigDialogComponent', () => {
             expect(element(rendered.fixture).querySelector('[data-field="temperature"]')!.textContent).toContain(
                 'Too hot.'
             );
+        });
+    });
+
+    describe('favorite models', () => {
+        const STARRED_SMALL: CatalogModel = { ...SMALL_MODEL, is_favorite: true };
+
+        /** A new LLM config with OpenAI chosen, its `models` listed and the model list open. */
+        function openModelList(models: CatalogModel[]): Rendered {
+            const rendered = render({ kind: 'llm' });
+            answer(rendered, '/api/ai-models/providers/', [OPENAI, OTHER]);
+            choose(rendered.fixture, '.dialog__provider', 'OpenAI');
+            answer(rendered, '/api/ai-models/models/', models, { provider: 'openai', search: '' });
+            element(rendered.fixture).querySelector<HTMLButtonElement>('.dialog__model .selector__btn')!.click();
+            rendered.fixture.detectChanges();
+            return rendered;
+        }
+
+        /** The open list, top to bottom: group headings as `# name`, then the options. */
+        function listed(): string[] {
+            return Array.from(
+                document.querySelectorAll('.selector__group-label, .selector__option .selector__text'),
+                (node) =>
+                    node.classList.contains('selector__group-label')
+                        ? `# ${node.textContent!.trim()}`
+                        : node.textContent!.trim()
+            );
+        }
+
+        /** The star of the first row of `model`, which is its Favorites row when it has one. */
+        function star(model: string): HTMLButtonElement {
+            return document.querySelector<HTMLButtonElement>(
+                `.selector__option-action[aria-label="Favorite ${model}"]`
+            )!;
+        }
+
+        function favoriteRequest(rendered: Rendered, method: 'POST' | 'DELETE'): TestRequest {
+            return rendered.http.expectOne(
+                (candidate) => candidate.url === '/api/ai-models/favorite/' && candidate.method === method
+            );
+        }
+
+        it('lists the starred models first, under Favorites, and every model again under All models', () => {
+            openModelList([LARGE_MODEL, STARRED_SMALL]);
+
+            expect(listed()).toEqual(['# Favorites', 'gpt-small', '# All models', 'gpt-large', 'gpt-small']);
+            expect(star('gpt-small').getAttribute('aria-pressed')).toBe('true');
+            expect(star('gpt-large').getAttribute('aria-pressed')).toBe('false');
+        });
+
+        it('lists the models under no heading while none is starred, each with its star', () => {
+            openModelList([LARGE_MODEL, SMALL_MODEL]);
+
+            expect(listed()).toEqual(['gpt-large', 'gpt-small']);
+            expect(document.querySelectorAll('.selector__option-action')).toHaveLength(2);
+        });
+
+        it('stars a model at once, without picking it or closing the list', () => {
+            const rendered = openModelList([LARGE_MODEL, SMALL_MODEL]);
+
+            star('gpt-large').click();
+            rendered.fixture.detectChanges();
+
+            const request = favoriteRequest(rendered, 'POST');
+            expect(request.request.params.get('provider')).toBe('openai');
+            expect(request.request.params.get('model')).toBe('gpt-large');
+            expect(listed()).toEqual(['# Favorites', 'gpt-large', '# All models', 'gpt-large', 'gpt-small']);
+            expect(element(rendered.fixture).querySelector('.dialog__model .selector__btn')!.textContent).toContain(
+                'Select a model'
+            );
+            request.flush(null);
+            rendered.fixture.detectChanges();
+            expect(star('gpt-large').getAttribute('aria-pressed')).toBe('true');
+            rendered.http.verify();
+        });
+
+        it('unstars a favorite, and drops the Favorites group with its last model', () => {
+            const rendered = openModelList([LARGE_MODEL, STARRED_SMALL]);
+
+            star('gpt-small').click();
+            rendered.fixture.detectChanges();
+            favoriteRequest(rendered, 'DELETE').flush(null);
+            rendered.fixture.detectChanges();
+
+            expect(listed()).toEqual(['gpt-large', 'gpt-small']);
+            expect(star('gpt-small').getAttribute('aria-pressed')).toBe('false');
+        });
+
+        it('puts the star back and says why when the server refuses it', () => {
+            const rendered = openModelList([LARGE_MODEL, SMALL_MODEL]);
+
+            star('gpt-large').click();
+            rendered.fixture.detectChanges();
+            favoriteRequest(rendered, 'POST').flush(
+                { message: 'Unknown model.' },
+                { status: 404, statusText: 'Not Found' }
+            );
+            rendered.fixture.detectChanges();
+
+            expect(listed()).toEqual(['gpt-large', 'gpt-small']);
+            expect(TestBed.inject(ToastService).error).toHaveBeenCalledWith(expect.stringContaining('Unknown model.'));
+        });
+
+        it('ignores another click on a star whose toggle still waits for the server', () => {
+            const rendered = openModelList([LARGE_MODEL, SMALL_MODEL]);
+
+            star('gpt-large').click();
+            rendered.fixture.detectChanges();
+            star('gpt-large').click();
+            rendered.fixture.detectChanges();
+
+            favoriteRequest(rendered, 'POST').flush(null);
+            rendered.http.verify();
+            expect(star('gpt-large').getAttribute('aria-pressed')).toBe('true');
+        });
+
+        it('keeps a star toggled here over a list loaded before the toggle reached the server', () => {
+            const rendered = openModelList([LARGE_MODEL, SMALL_MODEL]);
+            star('gpt-large').click();
+            rendered.fixture.detectChanges();
+            favoriteRequest(rendered, 'POST').flush(null);
+
+            // A list without the new star, as one sent before it was saved.
+            rendered.fixture.componentInstance['catalogModels'].set([LARGE_MODEL, SMALL_MODEL]);
+            rendered.fixture.detectChanges();
+
+            expect(listed()).toEqual(['# Favorites', 'gpt-large', '# All models', 'gpt-large', 'gpt-small']);
+        });
+
+        it('picks a model from the Favorites group', () => {
+            const rendered = openModelList([LARGE_MODEL, STARRED_SMALL]);
+
+            Array.from(document.querySelectorAll<HTMLButtonElement>('.selector__option'))[0].click();
+            rendered.fixture.detectChanges();
+
+            answer(rendered, '/api/ai-models/schemas/', SMALL_SCHEMAS, { model: 'gpt-small' });
+            expect(element(rendered.fixture).querySelector('.dialog__model .selector__btn')!.textContent).toContain(
+                'gpt-small'
+            );
+        });
+
+        it('offers no stars on an embedding model', () => {
+            const rendered = render({ kind: 'embedding' });
+            answer(rendered, '/api/ai-models/providers/', [OPENAI], { kind: 'embedding' });
+            choose(rendered.fixture, '.dialog__provider', 'OpenAI');
+            answer(rendered, '/api/ai-models/models/', [{ ...LARGE_MODEL, name: 'embed-large' }]);
+            element(rendered.fixture).querySelector<HTMLButtonElement>('.dialog__model .selector__btn')!.click();
+            rendered.fixture.detectChanges();
+
+            expect(listed()).toEqual(['embed-large']);
+            expect(document.querySelector('.selector__option-action')).toBeNull();
         });
     });
 

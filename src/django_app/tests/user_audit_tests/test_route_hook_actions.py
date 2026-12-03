@@ -39,8 +39,6 @@ from tables.models.knowledge_models import (
     NaiveRagDocumentConfig,
 )
 from tables.models.webhook_models import (
-    NgrokWebhookConfig,
-    ProviderType,
     RealtimeChannel,
     TwilioChannel,
     WebhookTrigger,
@@ -713,19 +711,10 @@ def test_default_models_change_records_them_updated_once(
 
 
 def test_twilio_webhook_configuration_records_the_voice_channel_updated(
-    admin_client, acme, sent_events, django_capture_on_commit_callbacks
+    admin_client, acme, sent_events, django_capture_on_commit_callbacks, server_with_public_https
 ):
     channel = RealtimeChannel.objects.create(name="Support line", org=acme)
-    trigger = WebhookTrigger.objects.create(
-        path="support-voice", provider_type=ProviderType.NGROK, org=acme
-    )
-    NgrokWebhookConfig.objects.create(
-        trigger=trigger,
-        name="tunnel",
-        auth_token_secret=secret_service.create(text="ngrok", org=acme, name="NGROK_TOKEN"),
-        region=NgrokWebhookConfig.Region.EU,
-        domain="support.example.ngrok.io",
-    )
+    trigger = WebhookTrigger.objects.create(path="support-voice", org=acme)
     TwilioChannel.objects.create(
         channel=channel,
         account_sid="AC" + "0" * 32,

@@ -1,17 +1,20 @@
+import { OverlayContainer } from '@angular/cdk/overlay';
 import { NgTemplateOutlet } from '@angular/common';
 import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
-import { NO_ERRORS_SCHEMA, Provider, signal } from '@angular/core';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { ApplicationRef, NO_ERRORS_SCHEMA, Provider, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { ReactiveFormsModule } from '@angular/forms';
 import { By } from '@angular/platform-browser';
-import { ExecutionTimeoutFormField } from '@shared/components';
-import { ActionCode, ResourceCode } from '@shared/models';
+import { CustomInputComponent, ExecutionTimeoutFormField, WebhookLegacyUrlComponent } from '@shared/components';
+import { ActionCode, ResourceCode, WebhookTriggerModel } from '@shared/models';
 import { SecretsStorageService } from '@shared/services';
 import { SECRET_CODE_NEEDS_USE_MESSAGE } from '@shared/utils';
 import { Subject } from 'rxjs';
 
 import { GraphDto } from '../../../../features/flows/models/graph.model';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
+import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
 import { typeIntoExecutionTimeout } from '../../../../shared/components/execution-timeout-field/execution-timeout-field.testing';
 import { RuffDiagnosticsService } from '../../../../shared/ruff-linter/services/ruff-diagnostics.service';
@@ -53,11 +56,13 @@ import {
     SAVE_TO_RUN_LATEST_CODE_MESSAGE,
     STORED_GRAPH_OUTDATED_MESSAGE,
 } from '../shared/python-code-test-run/stored-python-code';
+import { StorageGrantsFieldComponent } from '../shared/storage-grants-field/storage-grants-field.component';
 import {
     INVALID_TEST_PAYLOAD_NOT_SAVED_MESSAGE,
     TEST_PAYLOAD_SAVED_OTHER_CHANGES_NOT_SAVED_MESSAGE,
     TriggerTestPayloadState,
 } from '../shared/test-payload-section/trigger-test-payload.state';
+import { WebhookTriggerCardComponent } from '../shared/webhook-trigger-card/webhook-trigger-card.component';
 import { RUN_PYTHON_CODE_LABEL, WebhookTriggerNodePanelComponent } from './webhook-trigger-node-panel.component';
 
 const SAVED_PAYLOAD = { order: { id: '104' } };
@@ -1137,7 +1142,7 @@ describe('WebhookTriggerNodePanelComponent run python code', () => {
 
             expect(logMessages(runPanel).slice(2)).toEqual([
                 'stderr: KeyError: order',
-                'error: Execution failed (return code: 1)',
+                'error: Code run failed (return code: 1)',
             ]);
             expect(runPanel.codeTestRun.status()).toBe('error');
         });
@@ -1382,5 +1387,408 @@ describe('WebhookTriggerNodePanelComponent storage grant lock', () => {
 
         expect(fixture.componentInstance.isReadOnly()).toBe(false);
         expect(hints(fixture)).toEqual([]);
+    });
+});
+
+// jsdom has no ResizeObserver; the overflow directive behind <app-button> only needs it to exist.
+class ResizeObserverStub {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+}
+
+describe('WebhookTriggerNodePanelComponent old URL of its trigger', () => {
+    const LIST_URL = '/api/webhook-triggers/';
+    const STOP_URL = '/api/webhook-triggers/7/stop-legacy-url/';
+    const OLD_URL = 'https://epicstaff.example.com/webhooks/invoices';
+    const UPGRADED_TRIGGER: WebhookTriggerModel = {
+        id: 7,
+        path: 'invoices',
+        live_url: 'https://epicstaff.example.com/webhooks/0123456789abcdef0123456789abcdef/invoices',
+        legacy_url: OLD_URL,
+        legacy_path_route: true,
+        auth: { kind: 'webhook', secret_tail: 'a1b2', secret_id: 3 },
+        is_enabled: true,
+    };
+    const STOPPED_TRIGGER: WebhookTriggerModel = { ...UPGRADED_TRIGGER, legacy_url: null, legacy_path_route: false };
+    const OTHER_TRIGGER: WebhookTriggerModel = {
+        ...UPGRADED_TRIGGER,
+        id: 8,
+        path: 'orders',
+        live_url: 'https://epicstaff.example.com/webhooks/fedcba9876543210fedcba9876543210/orders',
+        legacy_url: 'https://epicstaff.example.com/webhooks/orders',
+    };
+
+    let fixture: ComponentFixture<WebhookTriggerNodePanelComponent>;
+    let httpMock: HttpTestingController;
+    let overlay: HTMLElement;
+
+    beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+    afterEach(() => {
+        httpMock.verify();
+        vi.unstubAllGlobals();
+    });
+
+    /** `storageGrants` are ticked on the node as saved; `fileActions` are what the role holds on files. */
+    function open(permissions: {
+        flowActions: ActionCode[];
+        webhookActions: ActionCode[];
+        fileActions?: ActionCode[];
+        storageGrants?: Partial<GetWebhookTriggerNodeRequest>;
+    }): void {
+        TestBed.configureTestingModule({
+            providers: [
+                provideLoadedExecutionTimeoutLimits(),
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                { provide: ConfigService, useValue: { apiUrl: '/api/' } as unknown as ConfigService },
+                {
+                    provide: ToastService,
+                    useValue: { info: vi.fn(), warning: vi.fn(), success: vi.fn(), error: vi.fn() },
+                },
+                {
+                    provide: SecretsStorageService,
+                    useValue: { secrets: signal([]), namesForIds: () => [], getSecrets: vi.fn() },
+                },
+            ],
+        });
+        // Real panel template with the real trigger card, which lists the triggers and resolves the node's.
+        TestBed.overrideComponent(WebhookTriggerNodePanelComponent, {
+            set: {
+                imports: [
+                    ReactiveFormsModule,
+                    CustomInputComponent,
+                    StorageGrantsFieldComponent,
+                    NgTemplateOutlet,
+                    CodeEditorComponent,
+                    WebhookLegacyUrlComponent,
+                    WebhookTriggerCardComponent,
+                ],
+                schemas: [NO_ERRORS_SCHEMA],
+            },
+        });
+        TestBed.overrideComponent(CodeEditorComponent, { set: { template: '', imports: [] } });
+        grantPermissions({
+            [ResourceCode.Flows]: permissions.flowActions,
+            [ResourceCode.Webhooks]: permissions.webhookActions,
+            [ResourceCode.Secrets]: [ActionCode.Use],
+            [ResourceCode.Files]: permissions.fileActions ?? [],
+        });
+        httpMock = TestBed.inject(HttpTestingController);
+        overlay = TestBed.inject(OverlayContainer).getContainerElement();
+        fixture = TestBed.createComponent(WebhookTriggerNodePanelComponent);
+        const node = mapWebhookTriggerNodeToModel({ ...DTO, webhook_trigger: 7, ...permissions.storageGrants });
+        TestBed.inject(SavedFlowStateService).setSavedFlow({ nodes: [node], connections: [] });
+        fixture.componentRef.setInput('node', node);
+        fixture.detectChanges();
+        answerTriggerList([UPGRADED_TRIGGER, OTHER_TRIGGER]);
+    }
+
+    /** The list the card's trigger field asks for, when it opens and again after the trigger changed. */
+    function answerTriggerList(triggers: WebhookTriggerModel[]): void {
+        httpMock.expectOne(LIST_URL).flush({ results: triggers });
+        fixture.detectChanges();
+    }
+
+    function openAsEditor(): void {
+        open({ flowActions: FLOW_ACTIONS_WITH_USE, webhookActions: [ActionCode.Read, ActionCode.Update] });
+    }
+
+    /** The trigger card reports the trigger it resolved again, as on a later reload of its list. */
+    function selectTrigger(trigger: WebhookTriggerModel | null): void {
+        fixture.debugElement.query(By.css('app-webhook-trigger-card')).triggerEventHandler('triggerChange', trigger);
+        fixture.detectChanges();
+    }
+
+    function host(): HTMLElement {
+        return fixture.nativeElement as HTMLElement;
+    }
+
+    function oldUrlLine(): HTMLElement | null {
+        return host().querySelector('.legacy-url');
+    }
+
+    function stopButton(): HTMLButtonElement | null {
+        return (
+            Array.from(host().querySelectorAll<HTMLButtonElement>('button')).find(
+                (button) => button.textContent?.trim() === 'Stop old URL'
+            ) ?? null
+        );
+    }
+
+    function stopAndAnswer(choice: 'confirm' | 'cancel'): void {
+        stopButton()!.click();
+        fixture.detectChanges();
+        overlay.querySelector<HTMLButtonElement>(`.${choice}-button`)!.click();
+        fixture.detectChanges();
+    }
+
+    it('shows the old URL, copyable, under the trigger URL; a trigger without one shows neither line nor button', () => {
+        openAsEditor();
+
+        expect(host().textContent).toContain(UPGRADED_TRIGGER.live_url);
+        expect(oldUrlLine()?.textContent).toContain('Old URL still active');
+        expect(oldUrlLine()?.textContent).toContain(OLD_URL);
+        expect(oldUrlLine()?.querySelector('[aria-label="Copy old URL"]')).not.toBeNull();
+
+        selectTrigger(STOPPED_TRIGGER);
+        expect(oldUrlLine()).toBeNull();
+        expect(stopButton()).toBeNull();
+    });
+
+    it('asks first, then stops the old URL and drops the line', () => {
+        openAsEditor();
+
+        stopAndAnswer('confirm');
+        const request = httpMock.expectOne(STOP_URL);
+        expect(request.request.method).toBe('POST');
+        expect(request.request.body).toBeNull();
+        request.flush(STOPPED_TRIGGER);
+        fixture.detectChanges();
+        expect(oldUrlLine()).toBeNull();
+        answerTriggerList([STOPPED_TRIGGER, OTHER_TRIGGER]);
+
+        expect(oldUrlLine()).toBeNull();
+        expect(host().textContent).toContain(UPGRADED_TRIGGER.live_url);
+    });
+
+    it('sends nothing when the confirmation is cancelled', () => {
+        openAsEditor();
+
+        stopAndAnswer('cancel');
+
+        httpMock.expectNone(STOP_URL);
+        expect(oldUrlLine()?.textContent).toContain(OLD_URL);
+    });
+
+    it('shows the server message and keeps the line when stopping fails', () => {
+        openAsEditor();
+
+        stopAndAnswer('confirm');
+        httpMock
+            .expectOne(STOP_URL)
+            .flush(
+                { status_code: 404, code: 'not_found', message: 'No WebhookTrigger matches the given query.' },
+                { status: 404, statusText: 'Not Found' }
+            );
+        fixture.detectChanges();
+
+        expect(oldUrlLine()?.textContent).toContain(OLD_URL);
+        expect(oldUrlLine()?.querySelector('[role="alert"]')?.textContent?.trim()).toBe(
+            'No WebhookTrigger matches the given query.'
+        );
+    });
+
+    it('keeps the line and adds no second message for a 403, which the app-wide 403 handling shows', () => {
+        openAsEditor();
+
+        stopAndAnswer('confirm');
+        httpMock.expectOne(STOP_URL).flush(
+            {
+                status_code: 403,
+                code: 'trigger_nodes_require_use_permission',
+                message: 'Trigger nodes start flow runs, so editing them requires the Use permission on flows.',
+            },
+            { status: 403, statusText: 'Forbidden' }
+        );
+        fixture.detectChanges();
+
+        expect(oldUrlLine()?.textContent).toContain(OLD_URL);
+        expect(oldUrlLine()?.querySelector('[role="alert"]')).toBeNull();
+    });
+
+    it.each([
+        {
+            user: 'cannot update webhook triggers',
+            flowActions: FLOW_ACTIONS_WITH_USE,
+            webhookActions: [ActionCode.Read],
+        },
+        {
+            user: 'cannot run flows, so this trigger node is read-only',
+            flowActions: FLOW_ACTIONS_WITHOUT_USE,
+            webhookActions: [ActionCode.Read, ActionCode.Update],
+        },
+        {
+            user: 'may only view the flow',
+            flowActions: [ActionCode.Read],
+            webhookActions: [ActionCode.Read, ActionCode.Update],
+        },
+    ])('shows the old URL but no Stop button to a user who $user', ({ flowActions, webhookActions }) => {
+        open({ flowActions, webhookActions });
+
+        expect(oldUrlLine()?.textContent).toContain(OLD_URL);
+        expect(stopButton()).toBeNull();
+    });
+
+    it('drops the line when the select resolves the trigger again after a path rename ended the old URL', () => {
+        openAsEditor();
+
+        selectTrigger({ ...STOPPED_TRIGGER, path: 'invoices-v2' });
+
+        expect(oldUrlLine()).toBeNull();
+    });
+
+    it('offers Stop to a user locked out of the node only by a storage grant, which is about files, not the trigger', () => {
+        open({
+            flowActions: FLOW_ACTIONS_WITH_USE,
+            webhookActions: [ActionCode.Read, ActionCode.Update],
+            fileActions: [ActionCode.Read, ActionCode.Create, ActionCode.Update],
+            storageGrants: { storage_grant_read: true, storage_grant_write: true, storage_grant_delete: true },
+        });
+
+        expect(fixture.componentInstance.isReadOnly()).toBe(true);
+        expect(stopButton()).not.toBeNull();
+    });
+
+    it('keeps the trigger picked meanwhile when a stop of the previous one is answered late', () => {
+        openAsEditor();
+        stopAndAnswer('confirm');
+        const request = httpMock.expectOne(STOP_URL);
+
+        fixture.componentInstance.form.get('webhook_trigger')!.setValue(OTHER_TRIGGER.id);
+        fixture.detectChanges();
+        request.flush(STOPPED_TRIGGER);
+        fixture.detectChanges();
+        answerTriggerList([STOPPED_TRIGGER, OTHER_TRIGGER]);
+
+        expect(host().textContent).toContain(OTHER_TRIGGER.live_url);
+        expect(host().textContent).not.toContain(UPGRADED_TRIGGER.live_url);
+        expect(oldUrlLine()?.textContent).toContain(OTHER_TRIGGER.legacy_url);
+    });
+
+    it('lets the keyboard reach the trigger URL and the old URL, which scroll sideways when long', () => {
+        openAsEditor();
+        document.body.appendChild(fixture.nativeElement);
+
+        for (const url of [UPGRADED_TRIGGER.live_url, OLD_URL]) {
+            const line = Array.from(host().querySelectorAll<HTMLElement>('[role="group"]')).find(
+                (element) => element.textContent?.trim() === url
+            )!;
+            line.focus();
+            expect(document.activeElement).toBe(line);
+        }
+        (fixture.nativeElement as HTMLElement).remove();
+    });
+
+    it('moves the focus from the vanished Stop button to the copy button of the trigger URL', () => {
+        openAsEditor();
+        document.body.appendChild(fixture.nativeElement);
+
+        stopButton()!.focus();
+        stopAndAnswer('confirm');
+        httpMock.expectOne(STOP_URL).flush(STOPPED_TRIGGER);
+        // The answer arrives outside the zone: render it, then run the app's render pass, which moves the focus.
+        fixture.detectChanges();
+        TestBed.inject(ApplicationRef).tick();
+        answerTriggerList([STOPPED_TRIGGER, OTHER_TRIGGER]);
+
+        expect(oldUrlLine()).toBeNull();
+        expect(document.activeElement?.getAttribute('aria-label')).toBe('Copy URL of invoices');
+        (fixture.nativeElement as HTMLElement).remove();
+    });
+});
+
+// The card's own behaviour (dot, URL, no-URL states, switch, refusals) is covered in webhook-trigger-card.component.spec.ts.
+describe('WebhookTriggerNodePanelComponent trigger card', () => {
+    const LIST_URL = '/api/webhook-triggers/';
+    const TRIGGER_URL = '/api/webhook-triggers/7/';
+    const ONLINE: WebhookTriggerModel = {
+        id: 7,
+        path: 'invoices',
+        live_url: 'https://epicstaff.example.com/webhooks/0123456789abcdef0123456789abcdef/invoices',
+        auth: { kind: 'webhook', secret_tail: 'a1b2', secret_id: 3 },
+        is_enabled: true,
+    };
+    const OFFLINE: WebhookTriggerModel = { ...ONLINE, is_enabled: false };
+
+    let fixture: ComponentFixture<WebhookTriggerNodePanelComponent>;
+    let httpMock: HttpTestingController;
+
+    beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+    afterEach(() => {
+        httpMock.verify();
+        vi.unstubAllGlobals();
+    });
+
+    /** Opens the saved node linked to the trigger, which the card's trigger field lists and resolves. */
+    function open(trigger: WebhookTriggerModel): void {
+        TestBed.configureTestingModule({
+            providers: [
+                provideLoadedExecutionTimeoutLimits(),
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                { provide: ConfigService, useValue: { apiUrl: '/api/' } as unknown as ConfigService },
+                {
+                    provide: ToastService,
+                    useValue: { info: vi.fn(), warning: vi.fn(), success: vi.fn(), error: vi.fn() },
+                },
+                {
+                    provide: SecretsStorageService,
+                    useValue: { secrets: signal([]), namesForIds: () => [], getSecrets: vi.fn() },
+                },
+            ],
+        });
+        TestBed.overrideComponent(WebhookTriggerNodePanelComponent, {
+            set: {
+                imports: [
+                    ReactiveFormsModule,
+                    CustomInputComponent,
+                    StorageGrantsFieldComponent,
+                    NgTemplateOutlet,
+                    CodeEditorComponent,
+                    WebhookTriggerCardComponent,
+                    WebhookLegacyUrlComponent,
+                ],
+                schemas: [NO_ERRORS_SCHEMA],
+            },
+        });
+        TestBed.overrideComponent(CodeEditorComponent, { set: { template: '', imports: [] } });
+        grantPermissions({
+            [ResourceCode.Flows]: FLOW_ACTIONS_WITH_USE,
+            [ResourceCode.Webhooks]: [ActionCode.Read, ActionCode.Update],
+            [ResourceCode.Secrets]: [ActionCode.Use],
+        });
+        httpMock = TestBed.inject(HttpTestingController);
+        fixture = TestBed.createComponent(WebhookTriggerNodePanelComponent);
+        const node = mapWebhookTriggerNodeToModel({ ...DTO, webhook_trigger: trigger.id ?? null });
+        TestBed.inject(SavedFlowStateService).setSavedFlow({ nodes: [node], connections: [] });
+        fixture.componentRef.setInput('node', node);
+        fixture.detectChanges();
+        httpMock.expectOne(LIST_URL).flush({ results: [trigger] });
+        fixture.detectChanges();
+    }
+
+    function host(): HTMLElement {
+        return fixture.nativeElement as HTMLElement;
+    }
+
+    function onlineSwitch(): HTMLInputElement {
+        return host().querySelector<HTMLInputElement>('input[aria-label="invoices online"]')!;
+    }
+
+    it('shows the trigger the node links in the card, with its state, its URL to copy and its Online switch', () => {
+        open(ONLINE);
+
+        expect(host().querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Online');
+        expect(host().textContent).toContain(ONLINE.live_url);
+        expect(host().querySelector('button[aria-label="Copy URL of invoices"]')).not.toBeNull();
+        expect(onlineSwitch().checked).toBe(true);
+    });
+
+    it('takes the trigger online from the card without marking the flow as changed', () => {
+        open(OFFLINE);
+
+        onlineSwitch().click();
+        fixture.detectChanges();
+        const request = httpMock.expectOne(TRIGGER_URL);
+        expect(request.request.body).toEqual({ is_enabled: true });
+        request.flush(ONLINE);
+        fixture.detectChanges();
+        httpMock.expectOne(LIST_URL).flush({ results: [ONLINE] });
+        fixture.detectChanges();
+
+        expect(onlineSwitch().checked).toBe(true);
+        expect(fixture.componentInstance.isDirty()).toBe(false);
+        expect(fixture.componentInstance.form.value.webhook_trigger).toBe(7);
     });
 });

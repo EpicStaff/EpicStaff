@@ -78,7 +78,7 @@ describe('FlowSessionTypeFilterDropdownComponent', () => {
         expect(emitted).toEqual([['live']]);
     });
 
-    it('emits an empty selection on Clear Filter', () => {
+    it('emits an empty selection on Clear filter', () => {
         const fixture = render(['test']);
         const emitted = collectEmissions(fixture);
         open(fixture);

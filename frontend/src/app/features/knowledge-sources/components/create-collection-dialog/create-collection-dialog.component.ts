@@ -126,7 +126,7 @@ export class CreateCollectionDialogComponent {
         {
             id: CreateCollectionStep.CONFIGURE,
             label: 'Configure',
-            proceedLabel: 'Save & Run Indexing',
+            proceedLabel: 'Save & run indexing',
             onProceed: () => this.handleIndexing(),
             canProceed: () => this.strategy()?.canIndex() ?? false,
             hideProceed: () => !this.permissionService.can(ResourceCode.KnowledgeSources, ActionCode.Update),
@@ -218,7 +218,7 @@ export class CreateCollectionDialogComponent {
                             `Creating a new <strong>${ragName}</strong> requires permanently ` +
                             `deleting the existing one first, but you do not have permission to ` +
                             `delete RAGs. Ask an organization admin to grant ` +
-                            `<strong>Delete</strong> permission on Knowledge Sources.`,
+                            `<strong>Delete</strong> permission on Knowledge.`,
                         type: 'warning',
                         cancelText: 'Close',
                         hideConfirm: true,

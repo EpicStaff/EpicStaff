@@ -52,6 +52,7 @@
                             #agentNameInput
                             type="text"
                             class="text-input"
+                            data-test="agents-name-input"
                             formControlName="name"
                             placeholder="e.g. CV Processor"
                             aria-label="Agent Name"
@@ -70,10 +71,11 @@
                             class="field"
                             [attr.data-tour]="tourAnchors.llmConfig"
                         >
-                            <label class="label">LLM Configuration<span class="required">*</span></label>
+                            <label class="label">Model configuration<span class="required">*</span></label>
                             <app-llm-model-selector
+                                data-test="agents-llm-selector"
                                 formControlName="llm_config"
-                                placeholder="Select LLM model"
+                                placeholder="Select AI model"
                                 (modelSelected)="onPrimaryLlmSelected()"
                             />
                         </div>
@@ -101,6 +103,7 @@
                     <textarea
                         #aboutTa
                         class="text-area text-area--about"
+                        data-test="agents-description-input"
                         formControlName="description"
                         appEnterBlur
                         placeholder="Describe this agent for your team..."

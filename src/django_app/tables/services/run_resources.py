@@ -128,6 +128,7 @@ RUN_REFERENCES: tuple[FollowField | FollowChildren, ...] = (
     FollowChildren("tables.KnowledgeNodeGraphRagDriftSearchConfig", "knowledge_node"),
     FollowField("tables.KeyValueNode", "key_value_table"),
     FollowField("tables.ClassificationDecisionTableNode", "default_llm_config"),
+    FollowField("tables.ClassificationDecisionTableNode", "fallback_llm_config"),
     FollowField("tables.ClassificationDecisionTableNode", "pre_python_code"),
     FollowField("tables.ClassificationDecisionTableNode", "post_python_code"),
     FollowChildren("tables.ClassificationDecisionTablePrompt", "cdt_node"),
@@ -227,9 +228,6 @@ RUN_REFERENCES: tuple[FollowField | FollowChildren, ...] = (
     # Webhooks.
     FollowChildren("tables.WebhookTriggerAuth", "trigger"),
     FollowField("tables.WebhookTriggerAuth", "secret"),
-    FollowChildren("tables.NgrokWebhookConfig", "trigger"),
-    FollowField("tables.NgrokWebhookConfig", "auth_token_secret"),
-    FollowChildren("tables.LocalhostWebhookConfig", "trigger"),
     # Voice channels.
     FollowField("tables.RealtimeChannel", "realtime_agent_definition"),
     FollowChildren("tables.TwilioChannel", "channel"),
@@ -294,6 +292,7 @@ RUN_TRAVERSAL_STOPS: Mapping[tuple[str, str], str] = MappingProxyType(
         ("tables.TaskMcpTools", "tool"): "A legacy crew-task link.",
         ("tables.PythonCodeToolFavorite", "tool"): "A person's favourites.",
         ("tables.McpToolFavorite", "tool"): "A person's favourites.",
+        ("ai_models.LLMModelFavorite", "llm_model"): "A person's favourites.",
     }
 )
 

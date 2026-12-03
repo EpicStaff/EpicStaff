@@ -100,8 +100,11 @@ SESSION_CALLBACK_ALLOWED_HOSTS = parse_callback_hosts(
     env.list("DJANGO_SESSION_CALLBACK_ALLOWED_HOSTS")
 )
 # Shows the `chats` resource in the permission catalog; the chat service itself is a
-# separate container behind the same flag.
+# separate container behind the same flag. When on, deleting an organization also asks the
+# chat (directly at CHAT_UPSTREAM_URL, with CHAT_INTERNAL_API_KEY) to delete its data there.
 CHAT_ENABLED = env.bool("CHAT_ENABLED")
+CHAT_UPSTREAM_URL = env.str("CHAT_UPSTREAM_URL")
+CHAT_INTERNAL_API_KEY = env.secret("CHAT_INTERNAL_API_KEY")
 
 # Off: litellm's model map is the one bundled with the pinned litellm release, and the web
 # server makes no request to GitHub (ai_models/utils/litellm_model_info.py).
@@ -125,6 +128,7 @@ MAX_ARCHIVE_UNCOMPRESSED_SIZE = env.byte_size("DJANGO_MAX_ARCHIVE_UNCOMPRESSED_S
 ORG_STORAGE_QUOTA = env.byte_size("DJANGO_ORG_STORAGE_QUOTA")
 MAX_STREAM_UPLOAD_FILE_SIZE = env.byte_size("DJANGO_MAX_STREAM_UPLOAD_FILE_SIZE")
 MAX_ARCHIVE_FILE_SIZE = env.byte_size("DJANGO_MAX_ARCHIVE_FILE_SIZE")
+MAX_VOICE_RECORDING_SIZE = env.byte_size("MAX_VOICE_RECORDING_SIZE")
 MAX_KNOWLEDGE_ARCHIVE_SIZE = env.byte_size("DJANGO_MAX_KNOWLEDGE_ARCHIVE_SIZE")
 MAX_KNOWLEDGE_ARCHIVE_ENTRIES = env.int("DJANGO_MAX_KNOWLEDGE_ARCHIVE_ENTRIES")
 MAX_KNOWLEDGE_ARCHIVE_UNCOMPRESSED_SIZE = env.byte_size(
@@ -168,8 +172,6 @@ def read_request_admission(environment: Env) -> tuple[int, float | None]:
 
 
 MAX_CONCURRENT_REQUESTS, REQUEST_ADMISSION_TIMEOUT = read_request_admission(env)
-
-TUNNEL_URLS_HASH_KEY = "tunnel_urls"
 
 MALLOC_TRIM_INTERVAL = env.time("DJANGO_MALLOC_TRIM_INTERVAL")
 
