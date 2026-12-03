@@ -1,6 +1,6 @@
 """What one principal may do on single items of an organization."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from functools import cached_property, reduce
 from itertools import starmap
 from operator import or_
@@ -76,7 +76,7 @@ class EntityPermissionResolver:
     internal have no actions, exactly like an item that does not exist. The recycle bin
     alone asks about its items (`include_binned`).
 
-    The `file_*` methods, `pass_through_folder_paths` and `_items_inside` speak about
+    The `file_*` methods, `pass_through_folder_paths` and `_items_lacking_inside` speak about
     storage paths. A path is written as `StorageFile.path` holds it: from the
     organization's root, no leading "/", a folder ending with "/". They read the
     role's file rules once for this resolver.
@@ -297,23 +297,32 @@ class EntityPermissionResolver:
         """
         return self._holds(mask, Permission.CREATE) and not self._holds(mask, Permission.READ)
 
-    def _items_inside(self, folder_paths: Iterable[str]) -> dict[str, list[Model]]:
-        """Return the stored items inside each folder, each with `entity_permissions_mask`, in one query.
+    def _items_lacking_inside(self, needed_by_folder: Mapping[str, int]) -> dict[str, list[Model]]:
+        """Return the stored items inside each folder that lack an action it needs, in one query.
 
-        Hidden items included; a folder is not inside itself, and an item inside two of
-        the folders is listed under both. Each item has its name and the kind's rule
-        fields loaded, so a refusal can name it. No folders, no query.
+        Each folder maps to the actions every item inside it must hold. The database
+        leaves out the items holding them, so a large folder whose items all hold them
+        reads no row. Each item carries `entity_permissions_mask`, its name and the
+        kind's rule fields, so a refusal can name it. Hidden items included; a folder is
+        not inside itself, and an item inside two of the folders is listed under each
+        one it lacks an action of. No folders, no query.
 
         Raises:
             ValueError: A folder path starts with "/".
         """
-        folders = {path: _StoredPath.of_folder(path) for path in folder_paths}
+        folders = {
+            path: (_StoredPath.of_folder(path), Permission(needed))
+            for path, needed in needed_by_folder.items()
+        }
         if not folders:
             return {}
         kind = self._file_kind
+        lacking = reduce(
+            or_,
+            (folder.holds_q() & ~Q(self._holding(needed)) for folder, needed in folders.values()),
+        )
         rows = (
             self._rows_in_scope(kind)
-            .filter(reduce(or_, (folder.holds_q() for folder in folders.values())))
             .annotate(
                 **{
                     _MASK_ANNOTATION: self._file_rules.mask_expression(
@@ -321,12 +330,15 @@ class EntityPermissionResolver:
                     )
                 }
             )
+            .filter(lacking)
             .only("pk", kind.name_field, *kind._rule_item_fields)
         )
         inside: dict[str, list[Model]] = {path: [] for path in folders}
         for row in rows:
-            for path, folder in folders.items():
-                if folder.holds(row.path):
+            for path, (folder, needed) in folders.items():
+                if folder.holds(row.path) and not self._holds(
+                    getattr(row, _MASK_ANNOTATION), needed
+                ):
                     inside[path].append(row)
         return inside
 

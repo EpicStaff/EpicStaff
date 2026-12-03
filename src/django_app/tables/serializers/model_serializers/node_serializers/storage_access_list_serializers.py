@@ -14,6 +14,7 @@ from tables.services.machine_file_access.node_lists import (
     _take_node_lists,
     _write_node_lists,
 )
+from tables.services.machine_file_access.stored_rows import _StoredNodeRows
 
 
 class _StorageAccessRowsSerializer(SurfaceStorageItemListSerializer):
@@ -91,7 +92,10 @@ class _StorageAccessListsSerializerMixin:
 
     def _take_storage_access_lists(self, instance, validated_data: dict) -> dict:
         ceiling = _ceiling_for_request(self.context.get("request"))
-        incoming = _take_node_lists(ceiling, self.Meta.model, instance, validated_data)
+        stored_rows = _StoredNodeRows.for_save(
+            self.context, self.Meta.model, instance, validated_data
+        )
+        incoming = _take_node_lists(ceiling, self.Meta.model, instance, validated_data, stored_rows)
         _prepare_node_lists(instance, validated_data, incoming)
         return incoming
 

@@ -57,6 +57,7 @@ from tables.serializers.utils.reference_names import ReferenceNamesSerializerMix
 from tables.serializers.utils.soft_delete_fields import ExcludeSoftDeleteFieldsMixin
 from tables.services.key_value_table_service import KeyValueTableService
 from tables.services.machine_file_access.ceiling import _ceiling_for_request
+from tables.services.machine_file_access.stored_rows import _StoredNodeRows
 from tables.services.machine_file_access.surface_rows import _assert_node_surfaces_may_be_set
 from tables.services.rag_assignment_service import SearchConfigService
 from tables.validators.key_value_entries_validator import KeyValueEntriesValidator
@@ -398,6 +399,7 @@ class SurfaceReadGateMixin:
             self.Meta.model,
             instance,
             validated_data,
+            _StoredNodeRows.for_save(self.context, self.Meta.model, instance, validated_data),
         )
 
     def _redact_surfaces(self, data):

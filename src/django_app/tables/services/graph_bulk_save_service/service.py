@@ -30,6 +30,10 @@ from tables.services.graph_bulk_save_service.saveables import (
     _EdgeSaveable,
     _NodeSaveable,
 )
+from tables.services.machine_file_access.stored_rows import (
+    _STORED_NODE_ROWS_CONTEXT_KEY,
+    _StoredNodeRows,
+)
 from tables.services.node_number_service import NodeNumberService
 from tables.services.secrets import SecretUseDeniedError
 from tables.services.secrets.python_code_sites import GRAPH_PYTHON_CODE_SITES
@@ -101,7 +105,12 @@ class GraphBulkSaveService:
         all_errors: dict = {}
         node_saveables: list[_NodeSaveable] = []
         edge_saveables: list = []
-        self._serializer_context = {"request": self._request}
+        # The file access checks of every node read their stored rows together.
+        self._stored_node_rows = _StoredNodeRows()
+        self._serializer_context = {
+            "request": self._request,
+            _STORED_NODE_ROWS_CONTEXT_KEY: self._stored_node_rows,
+        }
         self._last_edit_tracker = LastEditTracker(request.user) if request is not None else None
         if self._last_edit_tracker is not None:
             self._serializer_context[LAST_EDIT_TRACKER_CONTEXT_KEY] = self._last_edit_tracker
@@ -330,6 +339,7 @@ class GraphBulkSaveService:
             except SecretUseDeniedError as denial:
                 return BuildSaveableResult(error={"index": index, "errors": denial.field_errors()})
 
+        self._stored_node_rows.expect(config.model_class, instance, s.validated_data)
         inner = config.saveable_factory.build(s, extra, instance)
         deferred = config.saveable_factory.build_deferred(inner, extra)
         return BuildSaveableResult(

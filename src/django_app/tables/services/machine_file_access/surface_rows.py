@@ -23,10 +23,15 @@ from tables.services.machine_file_access.rows import (
     _rows_of_data,
     _surface_rows,
 )
+from tables.services.machine_file_access.stored_rows import _StoredNodeRows
 
 
 def _assert_node_surfaces_may_be_set(
-    ceiling: MachineFileAccessCeiling, model: type[Model], node: Model | None, validated_data: dict
+    ceiling: MachineFileAccessCeiling,
+    model: type[Model],
+    node: Model | None,
+    validated_data: dict,
+    stored_rows: _StoredNodeRows,
 ) -> None:
     """Check a task or agent node's save against the rows its surfaces give its agent.
 
@@ -35,7 +40,8 @@ def _assert_node_surfaces_may_be_set(
     saver's actions (`_newly_granted`: a new allow, or a deny taken away from under an
     allow), so attaching a surface with rows the saver does not hold is refused and an
     unchanged node always saves. The node's own surface, when the save carries
-    it, must fit one credential. Runs before anything is written.
+    it, must fit one credential. Runs before anything is written; the stored rows
+    come from `stored_rows`.
 
     Raises:
         MachineFileAccessTooLargeError: The node's own surface does not fit one credential.
@@ -43,13 +49,8 @@ def _assert_node_surfaces_may_be_set(
     """
     if "surface_list" not in validated_data and "inline_surface" not in validated_data:
         return
-    item_model, node_path = _INLINE_SURFACE_ROWS[model]
-    stored_surface_ids = (
-        set() if node is None else set(node.surface_list.values_list("pk", flat=True))
-    )
-    stored_inline_rows = (
-        [] if node is None else _rows_of(item_model.objects.filter(**{node_path: node}))
-    )
+    stored_surface_ids = set() if node is None else stored_rows.surface_ids(model, node)
+    stored_inline_rows = [] if node is None else stored_rows.inline_rows(model, node)
     surface_ids = (
         {surface.pk for surface in validated_data["surface_list"]}
         if "surface_list" in validated_data
@@ -60,7 +61,7 @@ def _assert_node_surfaces_may_be_set(
         inline_data = validated_data["inline_surface"]
         inline_rows = _rows_of_data(inline_data.get("storage_items", []) if inline_data else [])
         _assert_fits(inline_rows)
-    surface_rows = _surface_rows(stored_surface_ids | surface_ids)
+    surface_rows = stored_rows.rows_by_surface(stored_surface_ids | surface_ids)
     ceiling.assert_may_set(
         before=[*_rows_in(surface_rows, stored_surface_ids), *stored_inline_rows],
         after=[*_rows_in(surface_rows, surface_ids), *inline_rows],

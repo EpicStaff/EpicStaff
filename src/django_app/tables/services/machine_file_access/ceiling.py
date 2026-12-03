@@ -1,5 +1,7 @@
 from collections.abc import Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import reduce
+from operator import or_
 
 from agents.models.surface_models import StorageAccess
 from django.db.models import Model
@@ -224,8 +226,9 @@ class MachineFileAccessCeiling:
     def _shortfalls(self, granted_by_path: Mapping[str, _Granted]) -> dict[str, _Shortfall]:
         """Return what the saver lacks, by path, for the paths whose flags they cannot all hand out.
 
-        Two queries at most: the saver's actions on the paths, then everything inside
-        the folders whose flags the saver holds on the folder itself.
+        Two queries at most: the saver's actions on the paths, then what inside the
+        folders whose flags the saver holds on the folder itself lacks one of their
+        actions; what holds them all is never read.
         """
         if not granted_by_path:
             return {}
@@ -249,17 +252,18 @@ class MachineFileAccessCeiling:
                     held_on_folders.setdefault(path, []).append(flag)
             not_held_by_path[path], missing_by_path[path] = not_held, missing
 
+        needed_inside_by_folder = {
+            path: reduce(or_, (int(flag.permission) for flag in held))
+            for path, held in held_on_folders.items()
+        }
         shortfalls = {}
-        items_inside = self._resolver._items_inside(held_on_folders)
+        items_inside = self._resolver._items_lacking_inside(needed_inside_by_folder)
         for path in granted_by_path:
             held = held_on_folders.get(path, [])
-            needed_inside = 0
-            for flag in held:
-                needed_inside |= int(flag.permission)
+            needed_inside = needed_inside_by_folder.get(path, 0)
             lacking_inside = tuple(
                 (item, needed_inside & ~getattr(item, _MASK_ANNOTATION))
                 for item in items_inside.get(path, ())
-                if needed_inside & ~getattr(item, _MASK_ANNOTATION)
             )
             missing_inside = 0
             for _, lacking in lacking_inside:

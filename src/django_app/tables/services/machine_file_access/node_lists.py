@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import reduce
 from operator import or_
+from typing import TYPE_CHECKING
 
 from agents.models.surface_models import StorageAccess
 from django.db.models import Model, Q
@@ -20,13 +21,14 @@ from tables.models.graph_models import (
 )
 from tables.models.node_storage_access_models import NodeStorageAccessItem, NodeStorageAccessList
 from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling
-from tables.services.machine_file_access.compiler import FileAccessRow
 from tables.services.machine_file_access.rows import (
     _FLAG_NAMES,
     _assert_fits,
-    _rows_of,
     _rows_of_data,
 )
+
+if TYPE_CHECKING:
+    from tables.services.machine_file_access.stored_rows import _StoredNodeRows
 
 # What a nested PythonCode changes about the run: its source, its entrypoint, the arguments
 # it is called with and the environment it runs in (which is where its libraries come from).
@@ -84,17 +86,12 @@ def _file_ids_in_node_lists(graph: Model) -> set[int]:
     )
 
 
-def _stored_list_rows(node: Model | None, list_field: str) -> list[FileAccessRow]:
-    if node is None:
-        return []
-    list_id = getattr(node, f"{list_field}_id")
-    if list_id is None:
-        return []
-    return _rows_of(NodeStorageAccessItem.objects.filter(access_list_id=list_id))
-
-
 def _take_node_lists(
-    ceiling: MachineFileAccessCeiling, model: type[Model], node: Model | None, validated_data: dict
+    ceiling: MachineFileAccessCeiling,
+    model: type[Model],
+    node: Model | None,
+    validated_data: dict,
+    stored_rows: "_StoredNodeRows",
 ) -> dict[str, list[dict]]:
     """Take a node's file access lists out of its serializer's data, after checking the save.
 
@@ -106,6 +103,7 @@ def _take_node_lists(
     Args:
         node: The stored node, or None when the save creates it.
         validated_data: The serializer's data; each list field's value is taken out.
+        stored_rows: Where the node's stored rows are read.
 
     Returns:
         The validated rows of each list the save carries, by list field.
@@ -122,7 +120,7 @@ def _take_node_lists(
     }
     after_by_slot = {}
     for slot in slots:
-        stored = _stored_list_rows(node, slot.list_field)
+        stored = [] if node is None else stored_rows.node_list_rows(node, slot.list_field)
         items = incoming.get(slot.list_field)
         after = stored if items is None else _rows_of_data(items)
         if items is not None:
