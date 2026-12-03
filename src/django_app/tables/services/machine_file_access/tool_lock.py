@@ -187,16 +187,24 @@ class PythonToolCodeLock:
                 reached[binding_id] = list(dict.fromkeys(rows))
         return reached
 
-    def assert_may_change_tool_code(self, tool: PythonCodeTool) -> None:
-        """Require the saver to hold every file action the tool runs with, for a save changing what it runs.
+    def assert_may_change_tool_code(self, tool: PythonCodeTool, validated_data: dict) -> None:
+        """Require the saver to hold every file action the tool runs with, when the save changes what it runs.
 
-        Call it only for such a save (`_save_changes_what_tool_runs`).
+        A save changing nothing the tool executes with files, a rename for one, needs
+        nothing and reads nothing (`_save_changes_what_tool_runs`). Runs before anything
+        is written.
+
+        Args:
+            tool: The stored tool.
+            validated_data: The tool serializer's data for the save.
 
         Raises:
             MachineFileAccessDeniedError: The saver lacks an action of a row the tool
                 reaches; the message names the tool only, the body the files as every
                 ceiling refusal does.
         """
+        if not _save_changes_what_tool_runs(tool, validated_data):
+            return
         rows = self.rows_reached_by_tool([tool.pk], tool.org_id).get(tool.pk, [])
         refusal = self._ceiling.refusal(before=(), after=rows)
         if refusal is not None:

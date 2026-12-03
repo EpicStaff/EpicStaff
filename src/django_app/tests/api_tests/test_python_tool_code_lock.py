@@ -153,31 +153,45 @@ def _patch(client, tool_id, data):
     return client.patch(f"{TOOLS_URL}{tool_id}/", data, format="json")
 
 
+def _another_venv(org):
+    return SandboxVenvBinding.objects.create(org_id=org.id, resource_id="9302")
+
+
 @pytest.mark.django_db
 @pytest.mark.parametrize(
     ("reach", "change", "use_storage"),
     [
-        *((reach, NEW_CODE, True) for reach in REACHES),
+        *((reach, lambda org: NEW_CODE, True) for reach in REACHES),
+        # The code runs with the libraries of its venv; the wire field is `venv_id`.
+        (
+            "agent's realtime surface",
+            lambda org: {"python_code": {"venv_id": _another_venv(org).pk}},
+            True,
+        ),
+        ("agent's realtime surface", lambda org: {"python_code": {"global_kwargs": {"a": 1}}}, True),
         # Turning storage on hands the code the rows of its machines.
-        ("agent's realtime surface", {"use_storage": True}, False),
+        ("agent's realtime surface", lambda org: {"use_storage": True}, False),
     ],
+    ids=[*REACHES, "venv switch", "global_kwargs change", "storage turned on"],
 )
 def test_tool_code_edit_refused_when_an_agent_using_it_reaches_a_file_the_editor_cannot(
-    reach, change, use_storage, editor_client, admin_client, flow, tool, report
+    reach, change, use_storage, editor_client, admin_client, acme, flow, tool, report
 ):
     tool.use_storage = use_storage
     tool.save()
     REACHES[reach](flow, tool, report)
+    change = change(acme)
 
     refused = _patch(editor_client, tool.pk, change)
     tool.refresh_from_db()
     tool.python_code.refresh_from_db()
-    unchanged = (tool.use_storage, tool.python_code.code)
+    code = tool.python_code
+    unchanged = (tool.use_storage, code.code, code.venv_id, code.global_kwargs)
     allowed = _patch(admin_client, tool.pk, change)
 
     assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
     assert refused.json()["message"] == LOCKED
-    assert unchanged == (use_storage, "def main(): return 1")
+    assert unchanged == (use_storage, "def main(): return 1", None, {})
     assert allowed.status_code == status.HTTP_200_OK, allowed.content
 
 
