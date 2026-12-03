@@ -35,4 +35,5 @@ markers = [
     "audit: audit trail tests; skipped unless the stack runs it (run_e2e.py --with-audit)",
     "chat: chat service tests; skipped unless the stack runs it (run_e2e.py --with-chat)",
     "mail: password-reset email tests; skipped unless the stack runs mailpit (run_e2e.py --with-mail)",
+    "audio: audio transcription tests (slow, CPU speech-to-text); skipped unless asked for (run_e2e.py --with-audio, or -m audio)",
 ]

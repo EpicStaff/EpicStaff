@@ -88,6 +88,12 @@ MAIL_ENVIRONMENT = {
 }
 
 
+# Audio transcription runs on the stack that is already there (the sandbox image carries the model),
+# so there is no profile to start: the flag only tells the audio tests (marker `audio`) to run
+# instead of skipping, because a CPU speech-to-text run is slow.
+AUDIO_ENVIRONMENT = {"E2E_WITH_AUDIO": "1"}
+
+
 class RunnerError(Exception):
     """A step before pytest failed; the run stops with STACK_START_FAILED."""
 
@@ -146,14 +152,20 @@ def parse_arguments() -> tuple[argparse.Namespace, list[str]]:
         "mail tests run",
     )
     parser.add_argument(
+        "--with-audio",
+        action="store_true",
+        help="also run the audio transcription tests (marker `audio`): no extra service, but the first run "
+        "loads a speech model on the CPU and can take minutes",
+    )
+    parser.add_argument(
         "--full",
         action="store_true",
-        help="--with-audit, --with-chat and --with-mail together: every optional test runs in one pass; "
-        "needs a lot of memory (about 3 GB more than the base stack: give Docker 12 GB or more)",
+        help="--with-audit, --with-chat, --with-mail and --with-audio together: every optional test runs "
+        "in one pass; needs a lot of memory (about 3 GB more than the base stack: give Docker 12 GB or more)",
     )
     arguments, pytest_arguments = parser.parse_known_args()
     if arguments.full:
-        arguments.with_audit = arguments.with_chat = arguments.with_mail = True
+        arguments.with_audit = arguments.with_chat = arguments.with_mail = arguments.with_audio = True
     if arguments.image_tag is None:
         arguments.image_tag = (
             CHECKOUT_IMAGE_TAG if arguments.from_checkout else os.environ.get("IMAGE_TAG", "developer")
@@ -258,6 +270,8 @@ def optional_stack_environment(arguments: argparse.Namespace) -> dict[str, str]:
     if arguments.with_mail:
         profiles.append(MAIL_PROFILE)
         environment.update(MAIL_ENVIRONMENT)
+    if arguments.with_audio:
+        environment.update(AUDIO_ENVIRONMENT)
     if profiles:
         environment["COMPOSE_PROFILES"] = ",".join(profiles)
     return environment

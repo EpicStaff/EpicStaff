@@ -4,7 +4,7 @@ What the end-to-end suite in `tests/e2e/` covers, by behaviour.
 
 ✅ covered · ◐ partly covered (the cell says which part) · — not covered
 
-111 behaviours: ✅ 60 · ◐ 12 · — 39.
+111 behaviours: ✅ 72 · ◐ 13 · — 26.
 
 ## 1. Auth, organizations, RBAC
 
@@ -79,20 +79,20 @@ What the end-to-end suite in `tests/e2e/` covers, by behaviour.
 | 5.1 | Start → Python → End: run, final state, messages | ✅ test_flow_python |
 | 5.2 | Knowledge node retrieval | ✅ test_flow_agent_rag |
 | 5.3 | Task node with agent + RAG tool | ✅ test_flow_agent_rag |
-| 5.4 | Decision table node (branching) | — |
-| 5.5 | Classification decision table | — |
-| 5.6 | Key-value node + key-value tables | — |
-| 5.7 | File extractor node | — |
-| 5.8 | Audio transcription node | — |
-| 5.9 | Subgraph node (child session) | — |
+| 5.4 | Decision table node (branching) | ✅ test_decision_table |
+| 5.5 | Classification decision table | ✅ test_classification_table (mock LLM classifies; fallback model when the primary is unreachable) |
+| 5.6 | Key-value node + key-value tables | ✅ test_key_value |
+| 5.7 | File extractor node | ✅ test_file_extractor (txt, csv, pdf, docx) |
+| 5.8 | Audio transcription node | ✅ test_audio_transcription (opt-in: `--with-audio`; about 20 s per run) |
+| 5.9 | Subgraph node (child session) | ✅ test_subgraph_node (child output and child session; a failing child ends the parent in error) |
 | 5.10 | Plugin node (`es_plugins`) | — |
-| 5.11 | Python node using a custom venv / custom libraries | — |
-| 5.12 | Python node reads/writes storage (temp creds) | — |
-| 5.13 | Persistent variables across runs | — |
-| 5.14 | Run admission: a deactivated org or a suspended plugin's run → 409 before any session is written; triggers only log the refusal | — |
-| 5.15 | Session timeout (`time_to_live`) ends run | — |
-| 5.16 | Stop a running session | — |
-| 5.17 | Error in a node → `error` status, sanitized message | — |
+| 5.11 | Python node using a custom venv / custom libraries | ✅ test_sandbox_runs (needs the sandbox to reach the package index) |
+| 5.12 | Python node reads/writes storage (temp creds) | ✅ test_sandbox_runs |
+| 5.13 | Persistent variables across runs | ✅ test_persistent_variables |
+| 5.14 | Run admission: a deactivated org or a suspended plugin's run → 409 before any session is written; triggers only log the refusal | ◐ test_run_admission (deactivated organization; suspended plugins and trigger refusals not tested) |
+| 5.15 | Session timeout (`time_to_live`) ends run | ✅ test_session_control |
+| 5.16 | Stop a running session | ✅ test_session_control |
+| 5.17 | Error in a node → `error` status, sanitized message | ✅ test_session_control |
 | 5.18 | Parallel runs | ✅ test_concurrency |
 | 5.19 | Run flow from editor, watch live progress | ✅ test_ui_flows |
 

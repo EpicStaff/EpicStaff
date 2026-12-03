@@ -111,7 +111,9 @@
  make e2e ARGS="--with-mail -- -m mail"
    Password-reset email tests: also starts mailpit and points
    Django's mail at it.
+ make e2e ARGS="--with-audio -- -m audio"
+   Speech-to-text tests (no extra service; about a minute).
  make e2e ARGS="--full"
-   Everything at once (audit + chat + mail): needs a lot of
+   Everything at once (audit + chat + mail + audio): needs a lot of
    memory; on a 16 GB machine prefer separate runs.
 ================================================================

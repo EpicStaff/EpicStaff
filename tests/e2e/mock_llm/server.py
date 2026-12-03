@@ -26,6 +26,13 @@ POST /v1/chat/completions
        - description summary -> a fixed summary;
        - search answer (basic and local search) -> `GRAPH ANSWER: <tokens found in the
          context>`, so a test sees that the indexed text reached the answer.
+    0b. A classification prompt, recognised by the marker `E2E-CLASSIFY` in the last user message,
+       when the request offers no `tools` and holds no tool result (a classification decision
+       table's prompt is one plain user message): the reply is the JSON object
+       `{"category": "<label>"}`. The label follows the text after `TICKET:` in the message (the
+       whole message when it has none): `billing` when it holds `invoice`, `refund`, `charged` or
+       `payment`, else `technical` when it holds `crash`, `error`, `bug` or `timeout`, else `other`
+       (case-insensitive). So a test steers the table's route with the ticket text it sends.
     1. The conversation has a `role: tool` message -> text `ANSWER: <content of the last tool
        message>`. No tool call, so the agent loop stops.
     2. The last user message holds the marker `CALL_TOOL <tool_name> <json-arguments>` and
@@ -320,6 +327,13 @@ DESCRIPTION_SUMMARY_MARKER = "concatenate all of these into a single, comprehens
 SEARCH_ANSWER_MARKER = "responding to questions about data in the tables provided"
 KNOWLEDGE_TOKEN_PATTERN = re.compile(r"E2E-TOKEN-[0-9a-f-]{36}")
 GRAPH_ANSWER_PREFIX = "GRAPH ANSWER: "
+CLASSIFY_MARKER = "E2E-CLASSIFY"
+CLASSIFY_TICKET_MARKER = "TICKET:"
+CLASSIFICATION_KEYWORDS = (
+    ("billing", ("invoice", "refund", "charged", "payment")),
+    ("technical", ("crash", "error", "bug", "timeout")),
+)
+CLASSIFICATION_DEFAULT_LABEL = "other"
 FLOW_ASSISTANT_PROMPT_MARKER = "Your job is the '"
 FLOW_ASSISTANT_REPLY_PREFIX = "FLOW ASSISTANT: "
 FLOW_ASSISTANT_TOOL_ANSWER_PREFIX = "ANSWER: "
@@ -368,6 +382,17 @@ def plan_graphrag_reply(messages: list[dict]) -> str | None:
     if SEARCH_ANSWER_MARKER in prompt:
         return GRAPH_ANSWER_PREFIX + (" ".join(knowledge_tokens(prompt)) or "no token in the context")
     return None
+
+
+def classification_reply(user_text: str) -> str:
+    """The JSON object a classification prompt expects: the label its ticket text points at."""
+    ticket = user_text.partition(CLASSIFY_TICKET_MARKER)[2] or user_text
+    lowered = ticket.lower()
+    label = next(
+        (name for name, keywords in CLASSIFICATION_KEYWORDS if any(word in lowered for word in keywords)),
+        CLASSIFICATION_DEFAULT_LABEL,
+    )
+    return json.dumps({"category": label})
 
 
 def is_flow_assistant_request(messages: list[dict]) -> bool:
@@ -429,6 +454,10 @@ def plan_reply(request: dict) -> dict:
     graphrag_reply = plan_graphrag_reply(messages)
     if graphrag_reply is not None:
         return {"content": graphrag_reply}
+
+    last_tool_text = last_message_text(messages, "tool")
+    if CLASSIFY_MARKER in last_user_text and last_tool_text is None and not request.get("tools"):
+        return {"content": classification_reply(last_user_text)}
 
     last_tool_text = last_message_text(messages, "tool")
     if last_tool_text is not None:
