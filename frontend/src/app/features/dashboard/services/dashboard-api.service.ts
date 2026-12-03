@@ -5,7 +5,12 @@ import { Observable } from 'rxjs';
 import { ConfigService } from '../../../services/config';
 import { DashboardPeriodUnit, DashboardRunType } from '../models/dashboard-filters.model';
 import { DashboardActiveTriggersPage, DashboardActiveTriggersQuery } from '../models/dashboard-report.model';
-import { DashboardFlowsPage, DashboardFlowsQuery } from '../models/dashboard-stats.model';
+import {
+    DashboardFlowsPage,
+    DashboardFlowsQuery,
+    DashboardSourcesPage,
+    DashboardSourcesQuery,
+} from '../models/dashboard-stats.model';
 import { DashboardRange, toIsoDate } from '../utils/dashboard-range.util';
 
 @Injectable({ providedIn: 'root' })
@@ -50,6 +55,26 @@ export class DashboardApiService {
             },
         });
         return this.http.get<DashboardFlowsPage>(`${this.configService.apiUrl}dashboard/flows/`, { params });
+    }
+
+    getSources({
+        range,
+        ordering,
+        sourceKinds,
+        limit,
+        offset,
+    }: DashboardSourcesQuery): Observable<DashboardSourcesPage> {
+        const params = new HttpParams({
+            fromObject: {
+                from: toIsoDate(range.from),
+                to: toIsoDate(range.to),
+                ordering,
+                source_kind: sourceKinds,
+                limit,
+                offset,
+            },
+        });
+        return this.http.get<DashboardSourcesPage>(`${this.configService.apiUrl}dashboard/sources/`, { params });
     }
 
     getActiveTriggers({

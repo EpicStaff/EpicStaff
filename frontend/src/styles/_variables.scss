@@ -651,6 +651,10 @@
     --color-session-error: #d4733a;
     --color-session-stop: var(--gray-600);
     --color-session-expired: var(--slate-400);
+    --color-token-prompt: #8a7fd8;
+    --color-token-cached: #c2bdf0;
+    --color-token-completion: #3fb5a3;
+    --color-token-cost: #e6bf3f;
 
     // ------------------------------------------------------------------
     // SEMANTIC — tooltip (styles/_tooltip.scss). Dark in both themes: literals, not the palette primitives the

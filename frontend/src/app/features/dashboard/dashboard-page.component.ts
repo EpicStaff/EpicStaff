@@ -23,5 +23,6 @@ export class DashboardPageComponent {
     protected readonly tabs: RouteTab[] = [
         { routerLink: DashboardTab.Overview, label: 'Overview', isPermitted: () => true },
         { routerLink: DashboardTab.Sessions, label: 'Sessions', isPermitted: () => true },
+        { routerLink: DashboardTab.Tokens, label: 'Tokens', isPermitted: () => true },
     ];
 }

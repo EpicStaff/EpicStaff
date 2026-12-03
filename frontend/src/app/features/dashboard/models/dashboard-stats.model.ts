@@ -52,7 +52,6 @@ export interface DashboardStats {
     flow_count: number;
     avg_seconds: number;
     triggers: DashboardTriggerStats[];
-    sources: DashboardSourceStats[];
 }
 
 export interface DashboardFlowsQuery {
@@ -69,4 +68,17 @@ export interface DashboardFlowsPage {
     results: DashboardFlowStats[];
     flows: { graph_id: number; graph_name: string }[];
     max_avg_seconds: number;
+}
+
+export interface DashboardSourcesQuery {
+    range: DashboardRange;
+    ordering: string;
+    sourceKinds: string[];
+    limit: number;
+    offset: number;
+}
+
+export interface DashboardSourcesPage {
+    count: number;
+    results: DashboardSourceStats[];
 }

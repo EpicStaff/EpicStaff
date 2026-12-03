@@ -1,0 +1,80 @@
+<div class="token-usage-card__head">
+    <span class="token-usage-card__title">
+        <i
+            [class]="'ti ' + icon()"
+            aria-hidden="true"
+        ></i>
+        {{ title() }}
+        <span class="token-usage-card__count">{{ count() }}</span>
+    </span>
+    <div class="token-usage-card__head-right">
+        @if (caption()) {
+            <span class="token-usage-card__caption">{{ caption() }}</span>
+        }
+        @if (count() > rows().length) {
+            <button
+                type="button"
+                class="token-usage-card__view-all"
+                (click)="openAll()"
+            >
+                View all {{ count() }}
+            </button>
+        }
+    </div>
+</div>
+
+@if (rows().length) {
+    <div class="token-usage-card__table-wrap">
+        <table class="token-usage-card__table">
+            <thead>
+                <tr>
+                    <th>{{ kind() === 'flow' ? 'Flow' : 'Source' }}</th>
+                    <th>Share</th>
+                    <th class="token-usage-card__num">Tokens</th>
+                    <th class="token-usage-card__num">Cost</th>
+                </tr>
+            </thead>
+            <tbody>
+                @for (row of rows(); track row.id) {
+                    <tr>
+                        <td
+                            class="token-usage-card__name"
+                            [title]="row.name"
+                        >
+                            <i
+                                [class]="'ti ' + row.icon"
+                                aria-hidden="true"
+                            ></i>
+                            {{ row.name }}
+                        </td>
+                        <td>
+                            <div class="token-usage-card__share">
+                                <span class="token-usage-card__track">
+                                    <span
+                                        class="token-usage-card__fill"
+                                        [style.width.%]="share(row.tokens.total)"
+                                    ></span>
+                                </span>
+                                <span class="token-usage-card__percent">{{ share(row.tokens.total).toFixed(0) }}%</span>
+                            </div>
+                        </td>
+                        <td class="token-usage-card__num">{{ formatTokens(row.tokens.total) }}</td>
+                        <td
+                            class="token-usage-card__num"
+                            [class.token-usage-card__unknown]="row.tokens.unknown_cost_count"
+                            [title]="
+                                row.tokens.unknown_cost_count
+                                    ? row.tokens.unknown_cost_count + ' sessions without a known price'
+                                    : ''
+                            "
+                        >
+                            {{ formatCost(row.tokens.cost_usd) }}
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+} @else {
+    <p class="token-usage-card__empty">No token usage in this period.</p>
+}

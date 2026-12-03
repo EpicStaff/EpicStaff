@@ -1,0 +1,101 @@
+@use '../../styles/dashboard-card';
+
+:host {
+    @include dashboard-card.card;
+}
+
+.token-usage-card__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
+}
+
+.token-usage-card__title {
+    @include dashboard-card.card-label;
+}
+
+.token-usage-card__count {
+    color: var(--accent-color);
+}
+
+.token-usage-card__head-right {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+}
+
+.token-usage-card__caption {
+    font-size: 12px;
+    color: var(--color-text-secondary);
+}
+
+.token-usage-card__view-all {
+    @include dashboard-card.view-all;
+}
+
+.token-usage-card__empty {
+    margin: 0;
+    font-size: 14px;
+    color: var(--color-text-secondary);
+}
+
+.token-usage-card__table-wrap {
+    @include dashboard-card.table-wrap;
+}
+
+.token-usage-card__table {
+    @include dashboard-card.table;
+
+    .token-usage-card__num {
+        text-align: right;
+        white-space: nowrap;
+    }
+}
+
+.token-usage-card__name {
+    max-width: 220px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+
+    .ti {
+        margin-right: 6px;
+        color: var(--color-text-secondary);
+    }
+}
+
+.token-usage-card__share {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 120px;
+}
+
+.token-usage-card__track {
+    position: relative;
+    flex: 1;
+    height: 6px;
+    border-radius: 3px;
+    background: var(--color-table-border);
+}
+
+.token-usage-card__fill {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    border-radius: 3px;
+    background: var(--accent-color);
+}
+
+.token-usage-card__percent {
+    width: 36px;
+    text-align: right;
+    color: var(--color-text-secondary);
+}
+
+.token-usage-card__unknown::after {
+    content: ' *';
+    color: var(--color-text-secondary);
+}

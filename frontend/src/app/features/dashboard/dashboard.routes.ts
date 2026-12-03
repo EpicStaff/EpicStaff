@@ -26,6 +26,13 @@ export const DASHBOARD_ROUTES: Routes = [
                         (m) => m.DashboardSessionsTabComponent
                     ),
             },
+            {
+                path: DashboardTab.Tokens,
+                loadComponent: () =>
+                    import('./tabs/tokens-tab/dashboard-tokens-tab.component').then(
+                        (m) => m.DashboardTokensTabComponent
+                    ),
+            },
         ],
     },
 ];
