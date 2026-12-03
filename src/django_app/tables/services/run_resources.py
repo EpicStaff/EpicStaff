@@ -262,10 +262,6 @@ RUN_REFERENCE_EXEMPTIONS: Mapping[tuple[str, str], str] = MappingProxyType(
             "A display section of the same decision table."
         ),
         ("tables.AgentNodeTask", "context_tasks"): "Earlier tasks of the same agent node.",
-        ("tables.TwilioChannel", "webhook_trigger"): (
-            "A leftover link: a voice call no longer goes through a webhook trigger, and the "
-            "field is being dropped."
-        ),
     }
 )
 

@@ -72,11 +72,11 @@ Routing rules (`TriggerRegistry.resolve_by_path`), on the URL path after `/webho
 
 Nothing matched -> `404`: an unknown id, the right id with another trigger's path, the right path with another trigger's id, a one-segment URL whose trigger has no legacy route. Two configs on one route cannot come from Django's constraints (public ids are unique, and at most one live trigger per path has the legacy route); should a set ever hold them, the request is refused with `503` and `Retry-After` rather than routed to either (`AmbiguousWebhookPathError`), and a later set resolves it.
 
-Public URL lookup: there is no HTTP endpoint for this. `WebhookTriggerService.get_public_base_url(trigger)` is the one place that decides whether a trigger has an address to show: it returns `WEBHOOK_PUBLIC_BASE_URL` (via `WebhookTrigger.get_webhook_url()`), or `None` while the trigger is in the recycle bin; an offline trigger keeps its address. Nothing is read from Redis, so the address is known as soon as the trigger exists. `build_webhook_url` / `build_legacy_webhook_url` in `webhook_trigger_service.py` append the route; the API's `live_url`, Twilio's configure-webhook and Telegram's expected callback URL all come from here.
+Public URL lookup: there is no HTTP endpoint for this. `WebhookTriggerService.get_public_base_url(trigger)` is the one place that decides whether a trigger has an address to show: it returns `WEBHOOK_PUBLIC_BASE_URL` (via `WebhookTrigger.get_webhook_url()`), or `None` while the trigger is in the recycle bin; an offline trigger keeps its address. Nothing is read from Redis, so the address is known as soon as the trigger exists. `build_webhook_url` / `build_legacy_webhook_url` in `webhook_trigger_service.py` append the route; the API's `live_url` and Telegram's expected callback URL come from here. A Twilio voice channel has no trigger: its address is `RealtimeChannel.voice_url` (`<WEBHOOK_PUBLIC_BASE_URL>/voice/<channel token>`).
 
 `WEBHOOK_PUBLIC_BASE_URL`: the address of this EpicStaff server as outside services reach it -- scheme, host and, if not the default, port; no path. Only Django reads it, and Django refuses to start on a malformed value. It must be the address nginx answers on: the `webhook` container publishes no port on the host, and `/webhooks/` and `/voice/` exist only in nginx. Twilio's request signature is checked against this exact address, so it must be the one Twilio is given, not an alias of it.
 
-Telegram and Twilio: both are refused unless `WEBHOOK_PUBLIC_BASE_URL` is a public https address (`tables/services/webhook_reachability.py`). Telegram only delivers to https, and a Twilio call's media stream is always opened as `wss://` on the same host. The check reads the address as text -- https scheme, not `localhost`, not a private or loopback IP, not a single-label or internal name -- and makes no DNS lookup. A plain webhook node has no such requirement. A Telegram node on a refused trigger reports the registration blocker `public_url_not_https`.
+Telegram triggers and Twilio voice channels: both are refused unless `WEBHOOK_PUBLIC_BASE_URL` is a public https address (`tables/services/webhook_reachability.py`; a channel reports it as `voice_url_error`). Telegram only delivers to https, and a Twilio call's media stream is always opened as `wss://` on the same host. The check reads the address as text -- https scheme, not `localhost`, not a private or loopback IP, not a single-label or internal name -- and makes no DNS lookup. A plain webhook node has no such requirement. A Telegram node on a refused trigger reports the registration blocker `public_url_not_https`.
 
 Core Logic: When a POST request hits `/webhooks/{custom_path}`, the `webhook` FastAPI service has **no database access at all** -- there are no Django/DB imports anywhere in it. Routing and auth are resolved purely in-memory / via Redis, and Django only gets involved after the fact:
 
@@ -245,8 +245,6 @@ What Offline does:
 - **No flow starts.** `get_trigger_filters` also requires `webhook_trigger__is_enabled`, so
   an event the webhook service accepted just before the switch starts nothing in
   `handle_webhook_trigger` or `handle_telegram_trigger`.
-- **No Twilio calls.** The realtime service refuses calls to a Twilio channel that uses the
-  trigger; see "Twilio on an offline trigger" below.
 - **Kept as it is.** The path, `public_id`, legacy route, auth and allowed senders stay.
   Switching back on publishes the config again, and the trigger answers at the same URL at
   once.
@@ -283,41 +281,6 @@ secret or path, a node created or saved.
 A node whose recorded URL, bot key and secret still match is not sent again (one
 `getWebhookInfo` check, as on any save). A failure leaves the trigger Online and is returned
 as `telegram_registration_warning`, like after any other trigger edit.
-
-Twilio on an offline trigger: a Twilio channel's calls go to `/voice/` on the realtime
-service, not through the webhook service, so the realtime service refuses them itself. The channel lookup it uses (`RealtimeChannelViewSet.lookup_by_token`)
-carries the trigger's `is_enabled` in `twilio.webhook_trigger`, and `src/realtime/api/main.py`
-checks it (`_webhook_trigger_is_offline`; a trigger sent without `is_enabled` counts as
-offline, a channel with no trigger does not):
-
-- **Voice webhook** (`POST /voice/<channel token>`): `404` with the detail "Channel not
-  accepting calls: its webhook trigger is offline", answered before the Twilio signature is
-  checked and before a stream token is minted -- the same place and status as a channel
-  with no usable agent, which is what a disabled channel looks like (the lookup answers
-  `404` for it). Twilio logs error 11200 with that body, plays its "an application error
-  has occurred" message to the caller and hangs up (or requests the number's fallback URL,
-  if one is set).
-- **Media stream** (`/voice/<channel token>/stream`): closed with code `1008` before the
-  socket is accepted, as for a channel with no agent, so a stream URL handed out while the
-  trigger was Online opens no session after the switch.
-
-The realtime service caches each channel's lookup for 60 seconds (`_CHANNEL_TTL`). Switching
-the trigger either way therefore also publishes a cache invalidation on
-`REALTIME_CHANNELS_INVALIDATE_CHANNEL` for every channel whose Twilio settings use the
-trigger (`WebhookTriggerService.invalidate_realtime_channels_after_commit`, run on commit
-from `WebhookTriggerService.update_trigger`), the channel the `RealtimeChannel` signals already use. The
-switch takes effect on the next call; only if that message is lost (Redis down, the realtime
-service not subscribed at that moment) does the cached state keep answering for up to
-60 seconds, in either direction: a cached Online config keeps taking calls after the trigger
-went Offline, and a cached Offline one keeps refusing them after it came back Online. A call already connected when the trigger goes Offline is not hung up.
-
-The channel's own "Is enabled" switch (`RealtimeChannel.is_enabled`) still exists and stops
-only that channel; the trigger's switch stops every channel that uses the trigger.
-
-`configure-webhook` is unchanged: on an offline trigger it still sets the number's voice URL
-to `<WEBHOOK_PUBLIC_BASE_URL>/voice/<channel token>` when that address is public https, and
-fails with the existing "needs a public https address" error otherwise. Calls to a number set
-up this way are refused until the trigger is back online.
 
 Allowed senders (`source_mode`, `allowed_source_cidrs`)
 -------------------------------------------------------
@@ -447,15 +410,10 @@ routes (`/webhooks/{public_id}/{path}`, and `/webhooks/{path}` while it has the 
   legacy route; the node's webhook info then reports `is_match: false`, and
   registering it again moves it to the new URL. Nothing re-registers bots on
   upgrade by itself.
-- **`twilio`** -- reserved via `set_trigger_auth_secret(kind="twilio")` as a
-  bare, secret-less claim on the trigger (it rejects an explicit `secret`
-  argument for this kind); the row is filled in once a `TwilioChannel`
-  claims the trigger and syncs its own `auth_token_secret` onto it. This
-  kind has **no** `src/webhook`-side header check at all
-  (`WebhookTriggerAuth.header_name` returns `None` for it) -- Twilio inbound
-  requests are authenticated separately, in `src/realtime`, by verifying the
-  `X-Twilio-Signature` header against `TwilioChannel.auth_token_secret` (see
-  `src/realtime/utils/twilio_signature.py`).
+
+Twilio voice channels use no webhook trigger and no trigger auth: their calls go to
+`/voice/` on the realtime service, which verifies the `X-Twilio-Signature` header against
+`TwilioChannel.auth_token_secret` (see `src/realtime/utils/twilio_signature.py`).
 
 For both user-settable kinds, the resolved plaintext secret must be at
 least `AUTH_SECRET_MIN_LENGTH = 32` characters
@@ -463,10 +421,9 @@ least `AUTH_SECRET_MIN_LENGTH = 32` characters
 runs `validate_telegram_secret_token` (1-256 chars, `[A-Za-z0-9_-]` only) on
 top of the length check. `set_trigger_auth_secret` also enforces: a trigger's
 `kind` can't be changed once set (must delete/recreate the auth row to
-switch strategies) and a trigger can only be claimed by nodes/channels of
-one kind at a time -- `kind="webhook"` is rejected if a Telegram node is
-already attached (and vice versa), and `kind="twilio"` is rejected if either
-a webhook or Telegram node is already attached. Cross-type conflicts are
+switch strategies) and a trigger can only be claimed by nodes of one kind
+at a time -- `kind="webhook"` is rejected if a Telegram node is already
+attached, and vice versa. Cross-type conflicts are
 also enforced at the node-attach layer (`trigger_serializers.py`
 validation) and orphaned `WebhookTriggerAuth` rows are cleaned up by
 signals in `webhook_signals.py`/`telegram_signals.py` when the last node of
@@ -474,7 +431,7 @@ a kind is detached.
 
 **Configuring it:** via `/api/webhook-triggers/` (`WebhookTriggerNestedSerializer`
 in `tables/serializers/base_serializers.py`), write-only fields
-`auth_kind` (`webhook` / `telegram` / `twilio`) and `auth_secret_id` (id of
+`auth_kind` (`webhook` / `telegram`) and `auth_secret_id` (id of
 an existing `Secret`). The read-only nested `auth` object on the trigger
 representation exposes `{"kind": ..., "secret_tail": ...}` -- the resolved
 secret's plaintext is never returned through the API, only its `tail`

@@ -22,7 +22,6 @@ from tables.models.base_models import (
 class WebhookTriggerAuthKind(models.TextChoices):
     WEBHOOK = "webhook"  # EPICSTAFF_API_KEY header, user-settable secret
     TELEGRAM = "telegram"  # X-Telegram-Bot-Api-Secret-Token, user-settable secret
-    TWILIO = "twilio"
 
 
 class WebhookTriggerAuth(SoftDeleteFields):
@@ -60,8 +59,8 @@ class WebhookTriggerAuth(SoftDeleteFields):
 
     @property
     def header_name(self) -> str | None:
-        """`None` for `kind=twilio` -- that strategy has no `src/webhook`
-        header check (see `WebhookTriggerAuthKind.TWILIO`)."""
+        """The request header carrying this trigger's secret; None for a kind with no
+        header in HEADER_NAMES."""
         return self.HEADER_NAMES.get(self.kind)
 
     class Meta:
@@ -96,19 +95,18 @@ class WebhookTrigger(OrgScopedModel, LastEditTrackedModel, EnabledToggleFields, 
 
     `path` is unique among the live triggers of its organization; two organizations
     may use the same path, and `public_id` tells their URLs apart. In the recycle bin
-    its auth is binned with it, and flow nodes and Twilio channels keep their link to
-    it (soft_delete_keeps_references) so a restore reconnects them.
+    its auth is binned with it, and flow nodes keep their link to it
+    (soft_delete_keeps_references) so a restore reconnects them.
 
     `source_mode` and `allowed_source_cidrs` limit who may send to it; the webhook
     service refuses any other sender before it checks the secret.
 
     `is_enabled` (from EnabledToggleFields) is the Online / Offline switch. An offline
     trigger is left out of the config set sent to the webhook service, so its URLs
-    answer 404, and the realtime service refuses calls to a Twilio channel that uses
-    it; unlike the recycle bin it keeps its path and its auth, so switching it back on
-    serves the same URL again. `objects` keeps offline triggers (an operator must find
-    them to switch them back on); `enabled_objects` leaves out both offline and binned
-    ones.
+    answer 404; unlike the recycle bin it keeps its path and its auth, so switching it
+    back on serves the same URL again. `objects` keeps offline triggers (an operator
+    must find them to switch them back on); `enabled_objects` leaves out both offline
+    and binned ones.
     """
 
     soft_delete_keeps_references: ClassVar[bool] = True
@@ -274,9 +272,9 @@ class TwilioChannel(SoftDeleteFields):
     Twilio-specific settings for a RealtimeChannel.
 
     One TwilioChannel per RealtimeChannel (OneToOneField).
-    The Twilio webhook URL should be configured as:
-        POST  /voice/{channel.token}/
-        WS    /voice/{channel.token}/stream
+    The address Twilio calls is the parent's `RealtimeChannel.voice_url`
+    (`<WEBHOOK_PUBLIC_BASE_URL>/voice/<token>`); the media stream runs on
+    `/voice/<token>/stream` on the same host.
 
     Org scoping lives on the parent `RealtimeChannel` (`channel`), not here
     — `channel` is a mandatory, non-nullable OneToOneField (it IS this
@@ -320,13 +318,6 @@ class TwilioChannel(SoftDeleteFields):
         null=True,
         blank=True,
         help_text="E.164 format, e.g. +15551234567",
-    )
-    webhook_trigger = models.ForeignKey(
-        "WebhookTrigger",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="twilio_channels",
     )
 
     def __str__(self):
