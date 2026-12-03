@@ -1,11 +1,11 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 
 import {
+    AgentNodeStreamMessageData,
     GraphMessage,
     MessageData,
     MessageType,
     NodeStreamLlmFallbackData,
-    NodeStreamLlmFallbackSkippedData,
 } from '../../../../models/graph-session-message.model';
 import { NodeStreamMessageComponent } from './node-stream-message.component';
 
@@ -13,8 +13,8 @@ const NODE_NAME = 'Agent One';
 
 function streamMessage(
     id: number,
-    event: 'llm_fallback' | 'llm_fallback_skipped',
-    data: NodeStreamLlmFallbackData | NodeStreamLlmFallbackSkippedData
+    event: AgentNodeStreamMessageData['event'],
+    data: AgentNodeStreamMessageData['data']
 ): GraphMessage {
     return {
         id,
@@ -107,5 +107,54 @@ describe('NodeStreamMessageComponent LLM fallback notices', () => {
         expect(noticeTexts()).toEqual([
             'Primary LLM "Key A" (gpt-4o) failed with RateLimitError. Switched to fallback "Key B" (claude-sonnet-4-5).',
         ]);
+    });
+});
+
+describe('NodeStreamMessageComponent tool call duration', () => {
+    const webSearchCall = streamMessage(1, 'tool_call', { id: 'call-1', name: 'web_search', arguments: '{}' });
+
+    function toolResult(name: string, durationMs?: number): GraphMessage {
+        return streamMessage(2, 'tool_result', {
+            tool_call_id: 'call-1',
+            name,
+            content: 'found',
+            duration_ms: durationMs,
+        });
+    }
+
+    /** The texts shown on the first step's header, which starts collapsed; its icons show none. */
+    function collapsedStepHeaderTexts(messages: GraphMessage[]): string[] {
+        const fixture = TestBed.createComponent(NodeStreamMessageComponent);
+        fixture.componentRef.setInput('message', messages[0]);
+        fixture.componentRef.setInput('allMessages', messages);
+        fixture.detectChanges();
+        const header: HTMLElement = fixture.nativeElement.querySelector('.step-header');
+        return Array.from(header.children)
+            .map((child) => child.textContent?.trim() ?? '')
+            .filter(Boolean);
+    }
+
+    beforeEach(() => TestBed.configureTestingModule({ imports: [NodeStreamMessageComponent] }));
+
+    it.each([
+        {
+            step: 'a finished call',
+            messages: [webSearchCall, toolResult('web_search', 1234)],
+            texts: ['web_search', '1.2 s'],
+        },
+        {
+            step: 'a result whose call was cut off by the tool timeout',
+            messages: [toolResult('knowledge_search', 30_000)],
+            texts: ['knowledge_search', '30.0 s'],
+        },
+    ])('shows how long $step took on the collapsed step', ({ messages, texts }) => {
+        expect(collapsedStepHeaderTexts(messages)).toEqual(texts);
+    });
+
+    it.each([
+        { step: 'still waiting for its result', messages: [webSearchCall] },
+        { step: 'finished without a time', messages: [webSearchCall, toolResult('web_search')] },
+    ])('shows only the tool name on a step $step', ({ messages }) => {
+        expect(collapsedStepHeaderTexts(messages)).toEqual(['web_search']);
     });
 });

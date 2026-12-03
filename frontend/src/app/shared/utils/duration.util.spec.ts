@@ -1,4 +1,10 @@
-import { formatClockDuration, formatDurationInWords, readClockDuration, readDigits } from './duration.util';
+import {
+    formatClockDuration,
+    formatDurationInWords,
+    formatDurationMs,
+    readClockDuration,
+    readDigits,
+} from './duration.util';
 
 describe('formatClockDuration', () => {
     it('pads every part to two digits', () => {
@@ -26,6 +32,23 @@ describe('formatDurationInWords', () => {
 
     it('names zero in seconds', () => {
         expect(formatDurationInWords(0)).toBe('0 seconds');
+    });
+});
+
+describe('formatDurationMs', () => {
+    it.each([
+        { durationMs: 0, label: '0 ms' },
+        { durationMs: 350, label: '350 ms' },
+        { durationMs: 999, label: '999 ms' },
+        { durationMs: 1000, label: '1.0 s' },
+        { durationMs: 1250, label: '1.3 s' },
+        { durationMs: 59_999, label: '1 min 0 s' },
+        { durationMs: 60_000, label: '1 min 0 s' },
+        { durationMs: 312_400, label: '5 min 12 s' },
+        { durationMs: null, label: null },
+        { durationMs: undefined, label: null },
+    ])('formats $durationMs as $label', ({ durationMs, label }) => {
+        expect(formatDurationMs(durationMs)).toBe(label);
     });
 });
 
