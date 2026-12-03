@@ -19,6 +19,7 @@ from tables.serializers.utils.bulk_ids import (
 from tables.serializers.utils.list_fields import BoundedListField
 from tables.services.code_run_targets import CODE_RUN_TARGETS
 from tables.services.delete_services.usage import SkipReason
+from tables.services.machine_file_access.ceiling import _render_file_access_warning
 from tables.services.trigger_test_run.registry import TEST_RUN_STRATEGIES
 from tables.validators.trigger_payload_validator import validate_trigger_payload
 
@@ -40,22 +41,7 @@ class _FileAccessWarningSerializer(serializers.Serializer):
     message = serializers.CharField(read_only=True)
 
     def to_representation(self, dropped):
-        actions = [flag.action_name for flag in dropped.flags]
-        listed = ", ".join(actions)
-        if not dropped.file_gone:
-            held_word = "it" if len(actions) == 1 else "them"
-            message = f"Dropped {listed} on '{dropped.path}' in '{dropped.source}' — you do not hold {held_word}"
-        elif dropped.path:
-            message = f"Dropped {listed} on '{dropped.path}' in '{dropped.source}' — the file no longer exists"
-        else:
-            message = f"Dropped {listed} on a deleted file in '{dropped.source}'"
-        return {
-            "type": "file_access_dropped",
-            "path": dropped.path,
-            "source": dropped.source,
-            "actions": actions,
-            "message": message,
-        }
+        return _render_file_access_warning(dropped)
 
 
 class ToolUsageSerializer(serializers.Serializer):

@@ -20,12 +20,17 @@ from tables.models.node_storage_access_models import NodeStorageAccessItem, Node
 from tables.services.machine_file_access.ceiling import DroppedFileAccess, MachineFileAccessCeiling
 from tables.services.machine_file_access.compiler import FileAccessRow
 from tables.services.machine_file_access.copying import _FileAccessCopy
-from tables.services.machine_file_access.node_lists import _MACHINE_SLOTS, _in_node_lists_of
+from tables.services.machine_file_access.node_lists import (
+    _MACHINE_SLOTS,
+    PYTHON_CODE_STEERING_FIELDS,
+    _in_node_lists_of,
+    _MachineSlot,
+    _python_code_changed,
+)
 from tables.services.machine_file_access.rows import (
     _FLAG_NAMES,
     _ROW_COLUMNS,
     _rows_in,
-    _rows_of,
     _surface_rows,
 )
 from tables.services.machine_file_access.surface_rows import _INLINE_SURFACE_ROWS
@@ -127,6 +132,7 @@ class _NodeFileAccess:
 
     name: str
     uuid: str = ""
+    snapshot: dict = field(default_factory=dict)
     lists: dict[str, list[_VersionRow]] = field(default_factory=dict)
     inline_rows: list[_VersionRow] = field(default_factory=list)
     surface_ids: set[int] = field(default_factory=set)
@@ -159,6 +165,7 @@ class _VersionFileAccess:
             nodes[node.get("id")] = _NodeFileAccess(
                 name=node.get("node_name") or node.get("node_type") or "",
                 uuid=str(node.get("uuid") or ""),
+                snapshot=dict(node),
                 surface_ids=set(node.get("surface_list") or ()),
             )
         for node, key, rows in held:
@@ -176,17 +183,51 @@ class _VersionFileAccess:
     def assert_restore_allowed(self, ceiling: MachineFileAccessCeiling, graph: Model) -> None:
         """Require the restorer to pass the ceiling for what restoring into `graph` hands out.
 
-        A restore replaces every node's code, so every allowed flag of the node lists, as
-        restored and as the flow holds them now, needs the restorer's action. The rows a
-        task or agent node gives its agent, through the surfaces it attaches and its own
-        surface, are judged per node as a save of that node is: only flags the same node
-        (by uuid) does not allow now need it, so a surface the flow gives one node is
-        never handed to another unchecked. One refusal names everything.
+        Judged per machine as a save of that node is, against the node of the flow with
+        the same uuid (a restore keeps uuids): a list of a new node, or of a node whose
+        code or steering fields the restore changes, needs every action it allows; any
+        other list, and the rows a task or agent node gives its agent, need only what
+        they newly make reachable. What the restore removes needs nothing. One refusal
+        names everything.
 
         Raises:
             MachineFileAccessDeniedError: The restorer lacks an action; the restore is refused.
         """
-        current_list_rows = _rows_of(NodeStorageAccessItem.objects.filter(_in_node_lists_of(graph)))
+        refusal = ceiling._refusal_of_each(
+            [*self._list_changes(graph), *self._agent_changes(graph)]
+        )
+        if refusal is not None:
+            raise refusal
+
+    def _list_changes(
+        self, graph: Model
+    ) -> Iterator[tuple[list[FileAccessRow], list[FileAccessRow]]]:
+        """Each restored node list as (before, after); before is empty when every row needs the action."""
+        current_by_uuid: dict[str, Model] = {}
+        for model, slots in _MACHINE_SLOTS.items():
+            code_fields = [code_field for slot in slots for code_field in slot.code_fields]
+            for node in model._default_manager.filter(graph=graph).select_related(*code_fields):
+                current_by_uuid[str(node.uuid)] = node
+        rows_by_list: dict[int, list[FileAccessRow]] = {}
+        for list_id, *row in NodeStorageAccessItem.objects.filter(
+            _in_node_lists_of(graph)
+        ).values_list("access_list_id", *_ROW_COLUMNS):
+            rows_by_list.setdefault(list_id, []).append(tuple(row))
+        for node in self._nodes.values():
+            current = current_by_uuid.get(node.uuid)
+            slots = {slot.list_field: slot for slot in _MACHINE_SLOTS.get(type(current), ())}
+            for list_field, rows in node.lists.items():
+                after = [row for _, row in rows]
+                slot = slots.get(list_field)
+                if slot is None or _restore_changes_code(current, node.snapshot, slot):
+                    yield [], after
+                else:
+                    yield rows_by_list.get(getattr(current, f"{list_field}_id"), []), after
+
+    def _agent_changes(
+        self, graph: Model
+    ) -> Iterator[tuple[list[FileAccessRow], list[FileAccessRow]]]:
+        """Each restored task or agent node's surfaces and own-surface rows as (before, after)."""
         current_surface_ids: dict[str, set[int]] = {}
         current_inline_rows: dict[str, list[FileAccessRow]] = {}
         for model, (item_model, node_path) in _INLINE_SURFACE_ROWS.items():
@@ -204,37 +245,23 @@ class _VersionFileAccess:
             {pk for ids in current_surface_ids.values() for pk in ids}
             | {pk for node in self._nodes.values() for pk in node.surface_ids}
         )
-        widened_agent_rows = [
-            row
-            for node in self._nodes.values()
-            for row in _widened(
-                before=[
-                    *_rows_in(rows_by_surface, current_surface_ids.get(node.uuid, ())),
-                    *current_inline_rows.get(node.uuid, ()),
-                ],
-                after=[
-                    *_rows_in(rows_by_surface, node.surface_ids),
-                    *(row for _, row in node.inline_rows),
-                ],
-            )
-        ]
-        ceiling.assert_holds_all(
-            [
-                *current_list_rows,
-                *(
-                    row
-                    for node in self._nodes.values()
-                    for rows in node.lists.values()
-                    for _, row in rows
-                ),
-                *widened_agent_rows,
+        for node in self._nodes.values():
+            before = [
+                *_rows_in(rows_by_surface, current_surface_ids.get(node.uuid, ())),
+                *current_inline_rows.get(node.uuid, ()),
             ]
-        )
+            after = [
+                *_rows_in(rows_by_surface, node.surface_ids),
+                *(row for _, row in node.inline_rows),
+            ]
+            if before or after:
+                yield before, after
 
     def keep_held(self, file_access: _FileAccessCopy) -> None:
         """Lower every row to what the creator of a new flow may hand out, as a copy does.
 
-        What is dropped is collected in `file_access.dropped`, named after its node.
+        What is dropped is collected in `file_access.dropped`, named after its node. The
+        ceiling's queries run once for every node.
 
         Raises:
             _AttachedSurfacesCopyDeniedError: A surface the nodes attach gives an action
@@ -242,10 +269,22 @@ class _VersionFileAccess:
         """
         surface_ids = {pk for node in self._nodes.values() for pk in node.surface_ids}
         file_access.assert_may_attach(Surface.objects.filter(pk__in=surface_ids).only("pk", "name"))
+        # None stands for the node's own surface.
+        targets: list[tuple[_NodeFileAccess, str | None]] = []
+        groups: list[tuple[str, list[_VersionRow]]] = []
         for node in self._nodes.values():
-            scoped = file_access.from_source(node.name)
-            node.lists = {key: scoped.held_rows(rows) for key, rows in node.lists.items()}
-            node.inline_rows = scoped.held_rows(node.inline_rows)
+            for list_field, rows in node.lists.items():
+                targets.append((node, list_field))
+                groups.append((node.name, rows))
+            targets.append((node, None))
+            groups.append((node.name, node.inline_rows))
+        for (node, list_field), rows in zip(
+            targets, file_access._held_rows_each(groups), strict=True
+        ):
+            if list_field is None:
+                node.inline_rows = rows
+            else:
+                node.lists[list_field] = rows
 
     def write(self, node_mapper: IDMapper) -> None:
         """Give the nodes created from the snapshot their lists and own-surface rows.
@@ -257,7 +296,9 @@ class _VersionFileAccess:
             for snapshot_id, node in self._nodes.items()
             if (new_id := node_mapper.get_or_none(NODE_MAPPING_KEY, snapshot_id)) is not None
         }
-        items = []
+        # The nodes are new, so a list field no restored row names stays empty when
+        # every list field of the model is written below.
+        pending: list[tuple[Model, str, list[_VersionRow]]] = []
         for model, slots in _MACHINE_SLOTS.items():
             list_fields = [slot.list_field for slot in slots]
             wanted = [
@@ -267,18 +308,29 @@ class _VersionFileAccess:
             ]
             if not wanted:
                 continue
-            for new_id in model._default_manager.filter(pk__in=wanted).values_list("pk", flat=True):
-                for list_field in list_fields:
-                    rows = by_new_id[new_id].lists.get(list_field)
-                    if not rows:
-                        continue
-                    access_list = NodeStorageAccessList.objects.create()
-                    model._default_manager.filter(pk=new_id).update(**{list_field: access_list})
-                    items.extend(
-                        NodeStorageAccessItem(access_list=access_list, **_item_fields(version_row))
-                        for version_row in rows
-                    )
+            for created in model._default_manager.filter(pk__in=wanted).only("pk", *list_fields):
+                pending.extend(
+                    (created, list_field, by_new_id[created.pk].lists[list_field])
+                    for list_field in list_fields
+                    if by_new_id[created.pk].lists.get(list_field)
+                )
+        access_lists = NodeStorageAccessList.objects.bulk_create(
+            [NodeStorageAccessList() for _ in pending]
+        )
+        items = []
+        nodes_by_model: dict[type[Model], dict[int, Model]] = {}
+        for (created, list_field, rows), access_list in zip(pending, access_lists, strict=True):
+            setattr(created, list_field, access_list)
+            nodes_by_model.setdefault(type(created), {})[created.pk] = created
+            items.extend(
+                NodeStorageAccessItem(access_list=access_list, **_item_fields(version_row))
+                for version_row in rows
+            )
         NodeStorageAccessItem.objects.bulk_create(items)
+        for model, created_nodes in nodes_by_model.items():
+            model._default_manager.bulk_update(
+                created_nodes.values(), [slot.list_field for slot in _MACHINE_SLOTS[model]]
+            )
 
         for item_model, node_path in _INLINE_SURFACE_ROWS.values():
             surface_field, node_field = node_path.split("__")
@@ -306,26 +358,25 @@ def _rows_held_by(snapshot_nodes: list[dict]) -> Iterator[tuple[dict, str, list[
             yield node, _INLINE_SURFACE_KEY, inline_surface[_INLINE_ROWS_KEY]
 
 
-def _widened(*, before: list[FileAccessRow], after: list[FileAccessRow]) -> list[FileAccessRow]:
-    """The rows of `after` keeping only the flags they allow that no row of `before` allows on the same path."""
-    allowed_before: dict[str, set[str]] = {}
-    for path, _, *values in before:
-        allowed_before.setdefault(path, set()).update(
-            name
-            for name, value in zip(_FLAG_NAMES, values, strict=True)
-            if value == StorageAccess.ALLOW
-        )
-    widened = []
-    for path, item_type, *values in after:
-        new_values = [
-            StorageAccess.ALLOW
-            if value == StorageAccess.ALLOW and name not in allowed_before.get(path, ())
-            else StorageAccess.UNSET
-            for name, value in zip(_FLAG_NAMES, values, strict=True)
-        ]
-        if StorageAccess.ALLOW in new_values:
-            widened.append((path, item_type, *new_values))
-    return widened
+def _restore_changes_code(current: Model, snapshot: dict, slot: _MachineSlot) -> bool:
+    """Whether restoring `snapshot` over `current` changes what the slot's code runs, as an edit compares it.
+
+    Fails closed: a steering field or a code missing a field an edit compares counts as changed.
+    """
+    for field_name in slot.steering_fields:
+        if field_name not in snapshot or snapshot[field_name] != getattr(current, field_name):
+            return True
+    for field_name in slot.code_fields:
+        restored, stored = snapshot.get(field_name), getattr(current, field_name)
+        if restored is None and stored is None:
+            continue
+        if not isinstance(restored, dict) or any(
+            name not in restored for name in PYTHON_CODE_STEERING_FIELDS
+        ):
+            return True
+        if _python_code_changed(stored, restored):
+            return True
+    return False
 
 
 def _snapshot_row(row: tuple) -> dict:

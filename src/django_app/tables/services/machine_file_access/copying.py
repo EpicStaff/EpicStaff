@@ -1,7 +1,7 @@
 """The file access a copy carries over: only what the copier may hand out."""
 
 import copy
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 
 from django.db.models import Model
 from tables.models.node_storage_access_models import NodeStorageAccessItem, NodeStorageAccessList
@@ -74,11 +74,20 @@ class _FileAccessCopy:
 
         As `rows_of`, for rows that are not stored items (a version's rows).
         """
-        rows = list(rows)
-        file_ids = {row[0]: file_id for file_id, row in rows}
-        kept, dropped = self._ceiling.held_subset((row for _, row in rows), source=self._source)
+        return self._held_rows_each([(self._source, list(rows))])[0]
+
+    def _held_rows_each(
+        self, groups: Sequence[tuple[str, list[tuple[int, FileAccessRow]]]]
+    ) -> list[list[tuple[int, FileAccessRow]]]:
+        """`held_rows` for several machines, each a (source, rows) pair, in one set of the ceiling's queries."""
+        kept_by_group, dropped = self._ceiling._held_subsets(
+            [(source, [row for _, row in rows]) for source, rows in groups]
+        )
         self.dropped.extend(dropped)
-        return [(file_ids[row[0]], row) for row in kept]
+        return [
+            [(file_id, kept_row) for (file_id, _), kept_row in zip(rows, kept, strict=True)]
+            for (_, rows), kept in zip(groups, kept_by_group, strict=True)
+        ]
 
     def node_list(
         self, source: NodeStorageAccessList | None, org_id: int

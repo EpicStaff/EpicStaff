@@ -8,7 +8,12 @@ surfaces a task or agent node gives its agent. Exercised over HTTP with the real
 import pytest
 from agents.models import AgentDefinition
 from agents.models.agent_models import AgentDefaultSurface
-from agents.models.surface_models import Surface, SurfaceStorageItem
+from agents.models.surface_models import (
+    InlineSurface,
+    InlineSurfaceStorageItem,
+    Surface,
+    SurfaceStorageItem,
+)
 from django.urls import reverse
 from rest_framework import status
 
@@ -468,6 +473,29 @@ def test_inline_surface_rows_are_checked_in_bulk_save(viewer_client, flow, repor
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
     assert response.json()["denied_entities"][0]["id"] == report.pk
     assert not TaskNode.objects.filter(graph=flow).exists()
+
+
+@pytest.mark.django_db
+def test_removing_a_deny_row_under_a_shared_allow_needs_the_action_it_frees(
+    acme, viewer_client, flow
+):
+    reports, final = store(acme, "reports/", "reports/final/")
+    surface = Surface.objects.create(org=acme, name="Reports editing")
+    SurfaceStorageItem.objects.create(surface=surface, storage_file=reports, can_edit=ALLOW)
+    node = TaskNode.objects.create(graph=flow, node_name="summarize")
+    node.surface_list.set([surface])
+    InlineSurfaceStorageItem.objects.create(
+        inline_surface=InlineSurface.objects.create(task_node=node),
+        storage_file=final,
+        can_edit=DENY,
+    )
+
+    response = viewer_client.patch(
+        f"/api/tasknodes/{node.pk}/", {"inline_surface": {"storage_items": []}}, format="json"
+    )
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    assert InlineSurfaceStorageItem.objects.filter(storage_file=final, can_edit=DENY).exists()
 
 
 @pytest.fixture

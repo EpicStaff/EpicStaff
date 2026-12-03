@@ -7,6 +7,8 @@ keeps only what its creator may hand out and says what it dropped.
 """
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from agents.models.surface_models import (
     InlineSurface,
@@ -30,7 +32,10 @@ from tables.models.graph_models import (
     TaskNode,
 )
 from tables.models.node_storage_access_models import NodeStorageAccessItem, NodeStorageAccessList
+from tables.services.machine_file_access.ceiling import _ceiling_for_user
+from tables.services.machine_file_access.copying import _FileAccessCopy
 from tables.services.machine_file_access.errors import MachineFileAccessDeniedError
+from tables.services.machine_file_access.versions import _VersionFileAccess
 from tests.entity_permission_fixtures import client_of, make_role, store
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
@@ -197,7 +202,7 @@ def test_restore_is_refused_when_the_restorer_lacks_a_restored_file_action(
 
 
 @pytest.mark.django_db
-def test_restore_is_refused_when_the_current_flow_runs_with_a_file_action_the_restorer_lacks(
+def test_restore_removing_a_row_the_restorer_lacks_passes_and_the_row_is_gone(
     flow, viewer, report
 ):
     node = _python_node(flow)
@@ -206,12 +211,92 @@ def test_restore_is_refused_when_the_current_flow_runs_with_a_file_action_the_re
         access_list=node.storage_access_list, storage_file=report, can_edit=ALLOW
     )
 
+    _restore(version, viewer)
+
+    assert _rows(PythonNode.objects.get(graph=flow).storage_access_list) == []
+
+
+@pytest.mark.django_db
+def test_a_restore_changing_nothing_passes_for_a_user_lacking_the_granted_actions(
+    flow, viewer, report
+):
+    _python_node(flow, (report, {"can_edit": ALLOW, "can_delete": ALLOW}))
+    version = _save(flow)
+
+    _restore(version, viewer)
+
+    assert _rows(PythonNode.objects.get(graph=flow).storage_access_list) == [
+        ("report.csv", UNSET, UNSET, ALLOW, ALLOW)
+    ]
+
+
+@pytest.mark.django_db
+def test_a_restore_changing_code_under_a_granted_row_the_restorer_lacks_is_refused(
+    flow, viewer, report
+):
+    node = _python_node(flow, (report, {"can_edit": ALLOW}))
+    version = _save(flow)
+    PythonCode.objects.filter(pk=node.python_code_id).update(code="def main(): return 2")
+
     with pytest.raises(MachineFileAccessDeniedError):
         _restore(version, viewer)
 
-    assert _rows(PythonNode.objects.get(graph=flow).storage_access_list) == [
-        ("report.csv", UNSET, UNSET, ALLOW, UNSET)
+    assert PythonNode.objects.get(graph=flow).python_code.code == "def main(): return 2"
+
+
+@pytest.mark.django_db
+def test_a_restore_removing_a_deny_row_under_a_shared_allow_is_refused(acme, flow, viewer):
+    reports, final = store(acme, "reports/", "reports/final/")
+    surface = Surface.objects.create(org=acme, name="Reports editing")
+    SurfaceStorageItem.objects.create(surface=surface, storage_file=reports, can_edit=ALLOW)
+    task = TaskNode.objects.create(graph=flow, node_name="summarize")
+    task.surface_list.set([surface])
+    inline_surface = InlineSurface.objects.create(task_node=task)
+    version = _save(flow)
+    InlineSurfaceStorageItem.objects.create(
+        inline_surface=inline_surface, storage_file=final, can_edit=DENY
+    )
+
+    with pytest.raises(MachineFileAccessDeniedError):
+        _restore(version, viewer)
+
+    assert _inline_rows(TaskNode.objects.get(graph=flow)) == [
+        ("reports/final/", UNSET, UNSET, DENY, UNSET)
     ]
+
+
+def _queries_of_restoring_file_access(acme, user, node_count):
+    """Queries the version file access code issues for a flow of `node_count` python nodes."""
+    graph = Graph.objects.create(name=f"{node_count}-nodes", org=acme)
+    StartNode.objects.create(graph=graph, variables={})
+    files = store(acme, *(f"nodes-{node_count}/{index}.csv" for index in range(node_count)))
+    for storage_file in files:
+        _python_node(graph, (storage_file, {"can_view": ALLOW}))
+    version = _save(graph)
+    service = GraphVersioningService()
+    prepared = service._prepare(version)
+    nodes = prepared.filtered_snapshot["nodes"]
+    with CaptureQueriesContext(connection) as checking:
+        file_access = _VersionFileAccess.of(nodes, acme.id)
+        file_access.assert_restore_allowed(_ceiling_for_user(user, acme.id), graph)
+        file_access.keep_held(_FileAccessCopy.for_user(user, acme.id))
+    node_mapper = service._manager.apply_snapshot_to_graph(
+        graph, prepared.filtered_snapshot, prepared.available_dependencies
+    )
+    with CaptureQueriesContext(connection) as writing:
+        file_access.write(node_mapper)
+    assert PythonNode.objects.filter(graph=graph, storage_access_list__isnull=False).count() == (
+        node_count
+    )
+    return len(checking), len(writing)
+
+
+@pytest.mark.django_db
+def test_version_file_access_queries_do_not_grow_with_the_nodes(acme, editor):
+    one = _queries_of_restoring_file_access(acme, editor, 1)
+    ten = _queries_of_restoring_file_access(acme, editor, 10)
+
+    assert one == ten
 
 
 @pytest.mark.django_db

@@ -20,8 +20,10 @@ from tables.models import (
     PythonCode,
 )
 from tables.models.python_models import linked_secrets_prefetch
-from tables.serializers.serializers import _FileAccessWarningSerializer
-from tables.services.machine_file_access.ceiling import _ceiling_for_user
+from tables.services.machine_file_access.ceiling import (
+    _ceiling_for_user,
+    _render_file_access_warning,
+)
 from tables.services.machine_file_access.copying import _FileAccessCopy
 from tables.services.machine_file_access.versions import (
     _drop_rows_of_missing_files,
@@ -354,7 +356,7 @@ class GraphVersioningService:
         )
 
         self._manager.change_old_warnings_ids(warnings, node_mapper)
-        warnings.extend(_FileAccessWarningSerializer(file_access_copy.dropped, many=True).data)
+        warnings.extend(map(_render_file_access_warning, file_access_copy.dropped))
 
         return {
             "created": True,
@@ -596,10 +598,10 @@ class GraphVersioningService:
             dependencies_validation["available"],
         )
         filter_warnings.extend(
-            _FileAccessWarningSerializer(
+            map(
+                _render_file_access_warning,
                 _drop_rows_of_missing_files(filtered_snapshot["nodes"], version.graph.org_id),
-                many=True,
-            ).data
+            )
         )
         return PreparedVersion(
             converted_snapshot=converted_snapshot,
