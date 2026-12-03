@@ -422,7 +422,16 @@ def test_files_page_usage_lists_flows_through_node_lists_and_surfaces(auth_clien
     InlineSurfaceStorageItem.objects.create(
         inline_surface=InlineSurface.objects.create(task_node=task_node), storage_file=storage_file
     )
-    # Only live nodes count: a binned node's list is not a use.
+    through_a_shared_surface = Graph.objects.create(name="through-a-shared-surface", org=default_org)
+    shared = Surface.objects.create(org=default_org, name="Shared files")
+    SurfaceStorageItem.objects.create(surface=shared, storage_file=storage_file, can_view="allow")
+    AgentNode.objects.create(graph=through_a_shared_surface, node_name="agent").surface_list.set([shared])
+    # Only live nodes and live surfaces count: a binned node's list or surface is not a use.
+    binned_surface_flow = Graph.objects.create(name="binned-surface", org=default_org)
+    binned_surface = Surface.objects.create(org=default_org, name="Binned files")
+    SurfaceStorageItem.objects.create(surface=binned_surface, storage_file=storage_file, can_view="allow")
+    AgentNode.objects.create(graph=binned_surface_flow, node_name="agent").surface_list.set([binned_surface])
+    Surface.objects.filter(pk=binned_surface.pk).update(active=False, soft_deleted_at=timezone.now())
     binned_node_flow = Graph.objects.create(name="binned-node", org=default_org)
     binned = _listing_node(binned_node_flow, storage_file)
     PythonNode.objects.filter(pk=binned.pk).update(active=False, soft_deleted_at=timezone.now())
@@ -432,6 +441,7 @@ def test_files_page_usage_lists_flows_through_node_lists_and_surfaces(auth_clien
     assert resp.status_code == status.HTTP_200_OK
     assert sorted(resp.data["graphs"], key=lambda graph: graph["name"]) == [
         {"id": through_a_list.id, "name": "through-a-list"},
+        {"id": through_a_shared_surface.id, "name": "through-a-shared-surface"},
         {"id": through_a_surface.id, "name": "through-a-surface"},
     ]
 

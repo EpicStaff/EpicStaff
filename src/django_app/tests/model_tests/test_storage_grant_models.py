@@ -19,11 +19,13 @@ _SKIPPED_DIRECTORIES = {"tests", "migrations", "__pycache__"}
 
 
 def _python_files(root: Path):
+    """The modules of the Python packages under `root`: virtual environments and other
+    folders without an `__init__.py` are never entered."""
     for directory, subdirectories, names in os.walk(root):
         subdirectories[:] = [
             name
             for name in subdirectories
-            if name not in _SKIPPED_DIRECTORIES and not name.startswith(".")
+            if name not in _SKIPPED_DIRECTORIES and Path(directory, name, "__init__.py").exists()
         ]
         yield from (Path(directory, name) for name in names if name.endswith(".py"))
 

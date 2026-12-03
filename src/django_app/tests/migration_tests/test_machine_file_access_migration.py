@@ -15,8 +15,8 @@ binned file gets no row; a second run changes nothing; a broken snapshot is left
 The next migration drops the flags and the attachments 0310 reads, so the module moves
 the tables back to 0310 once (and forward to the latest state when it is done); each test
 calls the migration's function with the app registry as of 0310. Every model is reached
-through that registry, never at the latest state. One test goes through `migrate` from
-0309 instead, to pin that the migration runs that function.
+through that registry, never at the latest state. That the migration runs this function
+is pinned through `migrate` from 0309 in `test_machine_file_access_migration_from_0309`.
 """
 
 import uuid
@@ -263,15 +263,6 @@ def warnings():
     sink_id = logger.add(lambda message: messages.append(str(message)), level="WARNING")
     yield messages
     logger.remove(sink_id)
-
-
-@pytest.fixture
-def restore_latest_schema():
-    # The flush after a transactional test needs the latest tables. Leaves the module at
-    # the latest state, so the test using it is the module's last one.
-    yield
-    executor = MigrationExecutor(connection)
-    executor.migrate(executor.loader.graph.leaf_nodes())
 
 
 @pytest.mark.parametrize(
@@ -798,14 +789,3 @@ def _reach(rows):
         if any(flags[flag] == "allow" and covers(row_path, path) for row_path, flags in rows)
         and not any(flags[flag] == "deny" and covers(row_path, path) for row_path, flags in rows)
     }
-
-
-@pytest.mark.django_db(transaction=True)
-def test_migrating_from_0309_converts_the_flags(restore_latest_schema):
-    MigrationExecutor(connection).migrate([BEFORE])
-    world = World(MigrationLoader(None, ignore_no_migrations=True).project_state(BEFORE).apps)
-    node = world.node("PythonNode", world.flow("reports/"), storage_grant_write=True)
-
-    MigrationExecutor(connection).migrate([MIGRATION])
-
-    assert world.list_rows(node) == {"reports/": allow("can_edit")}

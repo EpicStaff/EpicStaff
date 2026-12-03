@@ -12,7 +12,7 @@ This document covers the EpicStaff storage system architecture, data models, sec
 2. [Architecture](#2-architecture)
 3. [Data Models](#3-data-models)
    - [StorageFile](#storagefile)
-   - [GraphStorageFile](#graphstoragefile)
+   - [NodeStorageAccessList and NodeStorageAccessItem](#nodestorageaccesslist-and-nodestorageaccessitem)
    - [SessionStorageFile](#sessionstoragefile)
 4. [DB Sync Layer (StorageFileSync)](#4-db-sync-layer-storagefilesync)
 5. [File Validation Pipeline (FileValidator)](#5-file-validation-pipeline-filevalidator)
@@ -94,17 +94,15 @@ Represents a single file or folder record within an organization's storage space
 - Folder paths stored with trailing `/` (e.g., `reports/`)
 - File paths stored without trailing `/` (e.g., `reports/data.csv`)
 
-### GraphStorageFile
+### NodeStorageAccessList and NodeStorageAccessItem
 
-M2M link between a Graph (flow definition) and a StorageFile. Tracks which files are associated with a flow at design time.
-
-| Field | Type | Notes |
-|-------|------|-------|
-| `graph` | FK → Graph | CASCADE, related_name=`"storage_files"` |
-| `storage_file` | FK → StorageFile | CASCADE, related_name=`"graph_storage_files"` |
-| `added_at` | DateTimeField | auto_now_add |
-
-- Unique constraint: `(graph, storage_file)`
+The file access list of one machine of a flow node: a code node slot (`PythonNode`,
+`WebhookTriggerNode`, the pre and post code of `ClassificationDecisionTableNode`), a File
+Extractor or an Audio node. The node points at its list through a one-to-one field
+(`storage_access_list`, or `pre_` / `post_storage_access_list`); `NodeStorageAccessItem` rows
+name a `StorageFile` (CASCADE) with `can_list` / `can_view` / `can_edit` / `can_delete`, each
+`allow` / `unset` / `deny`. A folder row covers its contents; deny wins. Storage credentials
+are compiled from these lists and from surfaces only (`tables/services/machine_file_access/`).
 
 ### SessionStorageFile
 
@@ -247,7 +245,8 @@ Authorization (superadmin) is enforced at the API layer; the `StorageManager` pe
 | `tables/views/storage_views.py` | REST API endpoints (`StorageAPIView`) |
 | `tables/serializers/storage_serializers.py` | Request validation and response serialization |
 | `tables/swagger_schemas/storage_schema.py` | OpenAPI/Swagger schema definitions |
-| `tables/models/graph_models.py` | `StorageFile`, `GraphStorageFile`, `SessionStorageFile` models |
+| `tables/models/graph_models.py` | `StorageFile`, `SessionStorageFile` models |
+| `tables/models/node_storage_access_models.py` | `NodeStorageAccessList`, `NodeStorageAccessItem` |
 | `tables/services/storage_service/manager.py` | `StorageManager` (org-aware wrapper) |
 | `tables/services/storage_service/base.py` | `AbstractStorageBackend` interface |
 | `tables/services/storage_service/s3_backend.py` | S3 backend |

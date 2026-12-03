@@ -11,15 +11,67 @@ from agents.models import (
     Surface,
     SurfaceStorageItem,
 )
-from agents.models.surface_models import StorageAccess
 from django.db.models import Model, Q, QuerySet
 from rbac.access.entity_permissions.kinds import FILE_ACCESS_FLAGS
 from tables.models import Graph, StorageFile
+from tables.services.machine_file_access.ceiling import _covered, _paths_by_flag
+from tables.services.machine_file_access.compiler import _entry_path
 from tables.services.machine_file_access.node_lists import _MACHINE_SLOTS
 from tables.services.machine_file_access.rows import _INLINE_SURFACE_ROWS
 
 # The path from an inline surface's storage row to its task or agent node.
 _NODE_PATHS = dict(_INLINE_SURFACE_ROWS.values())
+
+
+@dataclass(frozen=True)
+class _MachineRows:
+    """Where one family of node machines keeps its file access rows.
+
+    Attributes:
+        model: The node model.
+        machine: The machine the rows belong to; rows of one machine are combined.
+        rows: The lookup from the node to its storage rows.
+        soft_deleted: Lookups from the node to rows that must be live (`active`).
+    """
+
+    model: type[Model]
+    machine: str
+    rows: str
+    soft_deleted: tuple[str, ...] = ()
+
+    def live_nodes(self, **row_filters) -> QuerySet:
+        """The live nodes with a live row matching `row_filters`, read through one join."""
+        return self.model._default_manager.filter(
+            **{f"{lookup}__active": True for lookup in self.soft_deleted},
+            **{f"{self.rows}__{name}": value for name, value in row_filters.items()},
+        )
+
+
+def _surface_rows_of(model: type[Model]) -> tuple[_MachineRows, ...]:
+    # A task or agent node's inline surface and its listed surfaces are one machine: the
+    # run combines them.
+    return tuple(
+        _MachineRows(
+            model,
+            "surfaces",
+            f"{surfaces}__storage_items",
+            (surfaces, f"{surfaces}__storage_items"),
+        )
+        for surfaces in ("inline_surface", "surface_list")
+    )
+
+
+# Every family of machines a flow node owns, with where its rows are: the one source of
+# "which nodes reach which files" for the Files page, the delete warning and the flow's
+# file summary.
+_NODE_MACHINE_ROWS: tuple[_MachineRows, ...] = (
+    *(
+        _MachineRows(model, slot.list_field, f"{slot.list_field}__storage_items")
+        for model, slots in _MACHINE_SLOTS.items()
+        for slot in slots
+    ),
+    *(rows for model in _INLINE_SURFACE_ROWS for rows in _surface_rows_of(model)),
+)
 
 
 @dataclass(frozen=True)
@@ -73,24 +125,17 @@ def find_storage_usage(org_id: int, paths: Iterable[str]) -> StorageUsage:
 def _flows_using(org_id: int, storage_files: QuerySet) -> QuerySet:
     """The live flows of `org_id` whose live nodes reach one of `storage_files`, as one query.
 
-    A node reaches a file when its own file access list names it, or, for a task or agent
-    node, when its inline surface does. Shared surfaces are reported as surfaces.
+    A node reaches a file when a live row of one of its machines names it: its own file
+    access list, or for a task or agent node its inline surface or a surface it lists.
     """
-    node_list_flows = (
-        Q(
-            pk__in=model._default_manager.filter(
-                **{f"{slot.list_field}__storage_items__storage_file__in": storage_files}
-            ).values("graph_id")
-        )
-        for model, slots in _MACHINE_SLOTS.items()
-        for slot in slots
-    )
-    inline_surface_flows = (
-        Q(pk__in=_inline_surface_links(item_model, storage_files).values(f"{node_path}__graph_id"))
-        for item_model, node_path in _NODE_PATHS.items()
-    )
     return Graph.objects.filter(org_id=org_id).filter(
-        reduce(or_, (*node_list_flows, *inline_surface_flows))
+        reduce(
+            or_,
+            (
+                Q(pk__in=rows.live_nodes(storage_file__in=storage_files).values("graph_id"))
+                for rows in _NODE_MACHINE_ROWS
+            ),
+        )
     )
 
 
@@ -131,11 +176,12 @@ _FILE_COLUMNS = ("storage_file_id", "storage_file__path", "storage_file__item_ty
 def _flow_storage_access_summary(graph: Graph) -> list[dict]:
     """Every file and folder the live nodes of `graph` may act on, with each node and its actions.
 
-    One query per machine family: each code node slot, File Extractor and Audio node
-    list, and for task and agent nodes their inline surface and their listed surfaces.
-    A node's actions on a row are the flags some row of one of its machines allows and
-    no row of that machine denies (deny wins, as the run combines them); the actions of
-    its machines are joined. A node left with no action on a file is not listed, nor a
+    One query per machine family (`_NODE_MACHINE_ROWS`): each code node slot, File
+    Extractor and Audio node list, and for task and agent nodes their inline surface and
+    their listed surfaces. A node's actions on a row's path are what one of its machines
+    reaches there with all its rows combined as its credential combines them: a folder
+    row covers its contents and a deny wins (`_reachable_flags`); the actions of its
+    machines are joined. A node left with no action on a file is not listed, nor a
     file no node acts on. Files come ordered by path, nodes by type, name and id.
 
     Returns:
@@ -143,25 +189,34 @@ def _flow_storage_access_summary(graph: Graph) -> list[dict]:
         "node_name", "actions"}]}]`; `actions` uses the flag names (`list`, `view`,
         `edit`, `delete`).
     """
-    # (node type, node id, machine) -> file id -> flag -> the values its rows give it.
-    flag_values: defaultdict = defaultdict(lambda: defaultdict(lambda: defaultdict(set)))
+    # (node type, node id, machine) -> the machine's rows, as `FileAccessRow`s with their file id.
+    machine_rows: defaultdict = defaultdict(list)
     node_names: dict[tuple[str, int], str] = {}
     files: dict[int, tuple[str, str]] = {}
-    for node_type, machine, rows in _machine_rows(graph):
-        for node_id, node_name, file_id, path, item_type, *values in rows:
+    for rows in _NODE_MACHINE_ROWS:
+        node_type = rows.model.__name__
+        found = (
+            rows.live_nodes()
+            .filter(graph=graph)
+            .values_list(
+                "pk",
+                "node_name",
+                *(f"{rows.rows}__{column}" for column in (*_FILE_COLUMNS, *_FLAG_COLUMNS)),
+            )
+        )
+        for node_id, node_name, file_id, path, item_type, *values in found:
+            if file_id is None:
+                continue
             node_names[(node_type, node_id)] = node_name
             files[file_id] = (path, item_type)
-            for flag, value in zip(FILE_ACCESS_FLAGS, values, strict=True):
-                flag_values[(node_type, node_id, machine)][file_id][flag.action_name].add(value)
+            machine_rows[(node_type, node_id, rows.machine)].append(
+                (file_id, (path, item_type, *values))
+            )
 
     actions: defaultdict = defaultdict(lambda: defaultdict(set))
-    for (node_type, node_id, _machine), by_file in flag_values.items():
-        for file_id, by_flag in by_file.items():
-            actions[file_id][(node_type, node_id)].update(
-                action
-                for action, given in by_flag.items()
-                if StorageAccess.ALLOW in given and StorageAccess.DENY not in given
-            )
+    for (node_type, node_id, _machine), rows in machine_rows.items():
+        for file_id, flags in _reachable_flags(rows).items():
+            actions[file_id][(node_type, node_id)] |= flags
 
     action_order = [flag.action_name for flag in FILE_ACCESS_FLAGS]
     summary = []
@@ -186,52 +241,20 @@ def _flow_storage_access_summary(graph: Graph) -> list[dict]:
     return summary
 
 
-def _machine_rows(graph: Graph):
-    """Yield `(node type, machine, rows)` per machine family of `graph`'s live nodes.
+def _reachable_flags(rows: list[tuple[int, tuple]]) -> dict[int, set[str]]:
+    """The actions one machine has on each of its rows' paths, read as its credential reads them.
 
-    Each row is `(node id, node name, file id, path, item type, *flags)`.
+    A folder row covers its contents and a deny wins over an allow
+    (`ceiling._paths_by_flag` and `_covered`, the reading the delegation ceiling uses).
     """
-    for model, slots in _MACHINE_SLOTS.items():
-        for slot in slots:
-            prefix = f"{slot.list_field}__storage_items__"
-            yield (
-                model.__name__,
-                slot.list_field,
-                model._default_manager.filter(graph=graph)
-                .filter(**{f"{prefix}isnull": False})
-                .values_list(
-                    "pk",
-                    "node_name",
-                    *(f"{prefix}{column}" for column in (*_FILE_COLUMNS, *_FLAG_COLUMNS)),
-                ),
-            )
-    for model, (item_model, node_path) in _INLINE_SURFACE_ROWS.items():
-        surface_path = node_path.rpartition("__")[0]
-        # The inline surface and the listed surfaces are one machine: the run combines them.
-        yield (
-            model.__name__,
-            "surfaces",
-            item_model.objects.filter(
-                **{
-                    f"{node_path}__graph": graph,
-                    f"{node_path}__active": True,
-                    f"{surface_path}__active": True,
-                }
-            ).values_list(
-                f"{node_path}__id", f"{node_path}__node_name", *_FILE_COLUMNS, *_FLAG_COLUMNS
-            ),
-        )
-        prefix = "surface_list__storage_items__"
-        yield (
-            model.__name__,
-            "surfaces",
-            model._default_manager.filter(
-                graph=graph,
-                surface_list__active=True,
-                surface_list__storage_items__active=True,
-            ).values_list(
-                "pk",
-                "node_name",
-                *(f"{prefix}{column}" for column in (*_FILE_COLUMNS, *_FLAG_COLUMNS)),
-            ),
-        )
+    allowed, denied = _paths_by_flag(row for _, row in rows)
+    reachable: dict[int, set[str]] = {}
+    for file_id, (path, item_type, *_) in rows:
+        entry_path = _entry_path(path, item_type)
+        reachable[file_id] = {
+            flag.action_name
+            for flag in FILE_ACCESS_FLAGS
+            if _covered(entry_path, allowed.get(flag.field_name, ()))
+            and not _covered(entry_path, denied.get(flag.field_name, ()))
+        }
+    return reachable

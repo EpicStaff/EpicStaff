@@ -197,3 +197,47 @@ def test_the_query_count_does_not_grow_with_the_nodes(reader_client, acme, files
 
     assert len(response.json()) == 3
     assert len(four_nodes) == len(one_node)
+
+
+def test_a_folder_deny_of_one_surface_takes_the_file_allow_of_another(reader_client, acme):
+    payroll, q1 = store(acme, "payroll/", "payroll/q1.csv")
+    flow = Graph.objects.create(name="Reports", org=acme)
+    accountant = AgentNode.objects.create(graph=flow, node_name="Accountant")
+    shared = Surface.objects.create(org=acme, name="Quarterly files")
+    SurfaceStorageItem.objects.create(surface=shared, storage_file=q1, can_view="allow")
+    accountant.surface_list.set([shared])
+    AgentInlineSurfaceStorageItem.objects.create(
+        agent_inline_surface=AgentInlineSurface.objects.create(agent_node=accountant),
+        storage_file=payroll,
+        can_view="deny",
+    )
+
+    response = reader_client.get(_url(flow.id))
+
+    assert response.status_code == 200, response.content
+    assert response.json() == []
+
+
+def test_a_file_deny_under_a_folder_allow_leaves_only_the_folder(reader_client, acme):
+    data, secret = store(acme, "data/", "data/secret.csv")
+    flow = Graph.objects.create(name="Reports", org=acme)
+    parse = _python_node(
+        flow,
+        "parse",
+        {data: {"can_view": "allow"}, secret: {"can_view": "deny", "can_edit": "allow"}},
+    )
+
+    response = reader_client.get(_url(flow.id))
+
+    assert response.status_code == 200, response.content
+    node = {"node_type": "PythonNode", "node_id": parse.id, "node_name": "parse"}
+    assert response.json() == [
+        {"storage_file": data.id, "path": "data/", "item_type": "folder", "nodes": [{**node, "actions": ["view"]}]},
+        # Edit is still allowed on the file itself; view is denied under the allowed folder.
+        {
+            "storage_file": secret.id,
+            "path": "data/secret.csv",
+            "item_type": "file",
+            "nodes": [{**node, "actions": ["edit"]}],
+        },
+    ]
