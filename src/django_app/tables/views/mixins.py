@@ -22,6 +22,7 @@ from tables.serializers.serializers import (
     InspectImportRequestSerializer,
     ToolUsageDetailSerializer,
     ToolUsageSerializer,
+    _CopyWarningSerializer,
 )
 from tables.serializers.transfer_job_serializers import (
     ExportJobCreatedSerializer,
@@ -52,7 +53,8 @@ class CopyActionMixin:
         copy_serializer_class: Serializer for the response.
 
     Records the new copy as `copied`, the source's name as its previous name, like a
-    storage or document copy.
+    storage or document copy. The response is the copy, plus `warnings`: what the copy
+    left out (file actions the copier does not hold), empty when nothing was.
 
     Copying needs View on the source (its lookup: a source the caller cannot view is
     answered like a missing one) and the action map's Create on the type; Export is
@@ -78,10 +80,10 @@ class CopyActionMixin:
             extra["org_id"] = self.get_active_org_id()
         try:
             with transaction.atomic():
-                new_instance = self.copy_service_class().copy(
+                result = self.copy_service_class()._copy_reporting(
                     instance, name=name, user=request.user, **extra
                 )
-                record_copy(instance, new_instance)
+                record_copy(instance, result.instance)
         except IntegrityError:
             logger.warning(
                 "Copy of %s#%s raced on a unique constraint; client should retry.",
@@ -93,7 +95,12 @@ class CopyActionMixin:
                 status=status.HTTP_400_BAD_REQUEST,
             )
         return Response(
-            self.copy_serializer_class(new_instance, context=self.get_serializer_context()).data,
+            {
+                **self.copy_serializer_class(
+                    result.instance, context=self.get_serializer_context()
+                ).data,
+                "warnings": _CopyWarningSerializer(result.dropped_file_access, many=True).data,
+            },
             status=status.HTTP_201_CREATED,
         )
 

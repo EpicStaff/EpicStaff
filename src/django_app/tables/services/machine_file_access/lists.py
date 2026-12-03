@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from functools import reduce
 from operator import or_
 
+from agents.models.agent_models import AgentDefaultSurface
 from agents.models.surface_models import (
     AgentInlineSurfaceStorageItem,
     InlineSurfaceStorageItem,
@@ -34,7 +35,10 @@ from tables.models.graph_models import (
 from tables.models.node_storage_access_models import NodeStorageAccessItem, NodeStorageAccessList
 from tables.services.machine_file_access.ceiling import DroppedFileAccess, MachineFileAccessCeiling
 from tables.services.machine_file_access.compiler import FileAccessRow, MachineFileAccessCompiler
-from utils.logger import logger
+from tables.services.machine_file_access.errors import (
+    MachineFileAccessDeniedError,
+    _AttachedSurfacesCopyDeniedError,
+)
 
 # What a nested PythonCode changes about the run: its source, its entrypoint, the arguments
 # it is called with and the environment it runs in (which is where its libraries come from).
@@ -120,16 +124,6 @@ def _ceiling_for_user(user, org_id: int) -> MachineFileAccessCeiling:
 def _ceiling_holding_nothing(org_id: int | None) -> MachineFileAccessCeiling:
     nobody = EffectivePermissions(is_superadmin=False, role=None, by_resource={})
     return MachineFileAccessCeiling(EntityPermissionResolver(nobody, org_id))
-
-
-def _copy_ceiling(user, graph) -> MachineFileAccessCeiling:
-    """`user`'s ceiling for the nodes copied into `graph`, built once per graph object."""
-    cached = getattr(graph, "_machine_file_access_ceiling", None)
-    if cached is not None and cached[0] is user:
-        return cached[1]
-    ceiling = _ceiling_for_user(user, graph.org_id)
-    graph._machine_file_access_ceiling = (user, ceiling)
-    return ceiling
 
 
 def _rows_of(items: QuerySet) -> list[FileAccessRow]:
@@ -342,56 +336,122 @@ def _assert_surface_rows_may_be_set(
     ceiling.assert_may_set(before=before, after=after)
 
 
-def _copied_rows_by_file(
-    ceiling: MachineFileAccessCeiling, items: Iterable[Model]
-) -> list[tuple[int, FileAccessRow]]:
-    """Return the rows a copy carries over, each with its file's id: what the copier may hand out.
+def _assert_agent_default_surfaces_may_be_set(
+    ceiling: MachineFileAccessCeiling, agent: Model | None, items: list[Mapping]
+) -> None:
+    """Check setting an agent's default surfaces against the rows they give it (realtime).
 
-    `items` are stored file access items with their `storage_file` loaded. A flag the
-    copier does not hold is left unset and logged; a row left with nothing is not copied.
+    The rows of the agent's default surfaces and of the surfaces it owns are compared as
+    one set before and after, as a node save compares its surfaces: only rows added or
+    widened need the saver's actions. Every default surface counts, whatever its place:
+    a place never widens what a surface gives. Runs before anything is written.
+
+    Raises:
+        MachineFileAccessDeniedError: The saver lacks an action a new or wider row needs.
     """
-    items = list(items)
-    file_ids = {item.storage_file.path: item.storage_file_id for item in items}
-    kept, dropped = ceiling.held_subset(
-        (
-            item.storage_file.path,
-            item.storage_file.item_type,
-            *(getattr(item, name) for name in _FLAG_NAMES),
+    owned_ids = set() if agent is None else set(agent.owned_surfaces.values_list("pk", flat=True))
+    stored_ids = (
+        set()
+        if agent is None
+        else set(
+            AgentDefaultSurface.objects.filter(agent_definition=agent).values_list(
+                "surface_id", flat=True
+            )
         )
-        for item in items
     )
-    _log_dropped(dropped)
-    return [(file_ids[row[0]], row) for row in kept]
+    before_ids = stored_ids | owned_ids
+    after_ids = {item["surface"].pk for item in items} | owned_ids
+    surface_rows = _surface_rows(before_ids | after_ids)
+    ceiling.assert_may_set(
+        before=_rows_in(surface_rows, before_ids), after=_rows_in(surface_rows, after_ids)
+    )
 
 
-def _log_dropped(dropped: list[DroppedFileAccess]) -> None:
-    # NOTE: no copy response carries warnings yet; until one does, a dropped flag is logged.
-    if dropped:
-        logger.info("A copy left out file access its copier does not hold: {}", dropped)
+class _FileAccessCopy:
+    """The file access one copy carries over: only what the copier may hand out.
 
-
-def _copied_node_list(
-    ceiling: MachineFileAccessCeiling, source: NodeStorageAccessList | None, org_id: int
-) -> NodeStorageAccessList | None:
-    """A new list with the rows of `source` the copier may hand out; None when none is left.
-
-    A row of a file outside `org_id` is never copied.
+    One per copy, handed to everything the copy creates. Each machine the copy creates
+    keeps the flags the copier holds and loses the others (`held_subset`); what it lost
+    is collected in `dropped`, which the copy returns so its response can warn about it.
+    A surface the copy attaches anew must give nothing the copier lacks, or the copy is
+    refused: a shared surface cannot lose rows for one attachment.
     """
-    if source is None:
-        return None
-    copied = _copied_rows_by_file(
-        ceiling,
-        source.storage_items.filter(storage_file__org_id=org_id).select_related("storage_file"),
-    )
-    if not copied:
-        return None
-    access_list = NodeStorageAccessList.objects.create()
-    NodeStorageAccessItem.objects.bulk_create(
-        NodeStorageAccessItem(
-            access_list=access_list,
-            storage_file_id=file_id,
-            **dict(zip(_FLAG_NAMES, flags, strict=True)),
+
+    def __init__(self, ceiling: MachineFileAccessCeiling):
+        self._ceiling = ceiling
+        self.dropped: list[DroppedFileAccess] = []
+        self._refusal_by_surface: dict[int, MachineFileAccessDeniedError | None] = {}
+
+    @classmethod
+    def for_user(cls, user, org_id: int) -> "_FileAccessCopy":
+        """The copy made by `user` in `org_id`; no user holds nothing (`_ceiling_for_user`)."""
+        return cls(_ceiling_for_user(user, org_id))
+
+    def rows_of(self, items: Iterable[Model]) -> list[tuple[int, FileAccessRow]]:
+        """Return the rows of stored file access items to copy, each with its file's id.
+
+        `items` have their `storage_file` loaded. A flag the copier does not hold is
+        left unset and recorded in `dropped`; a row left with nothing is not copied.
+        """
+        items = list(items)
+        file_ids = {item.storage_file.path: item.storage_file_id for item in items}
+        kept, dropped = self._ceiling.held_subset(
+            (
+                item.storage_file.path,
+                item.storage_file.item_type,
+                *(getattr(item, name) for name in _FLAG_NAMES),
+            )
+            for item in items
         )
-        for file_id, (_, _, *flags) in copied
-    )
-    return access_list
+        self.dropped.extend(dropped)
+        return [(file_ids[row[0]], row) for row in kept]
+
+    def node_list(
+        self, source: NodeStorageAccessList | None, org_id: int
+    ) -> NodeStorageAccessList | None:
+        """A new list with the rows of `source` the copier may hand out; None when none is left.
+
+        A row of a file outside `org_id` is never copied.
+        """
+        if source is None:
+            return None
+        copied = self.rows_of(
+            source.storage_items.filter(storage_file__org_id=org_id).select_related("storage_file")
+        )
+        if not copied:
+            return None
+        access_list = NodeStorageAccessList.objects.create()
+        NodeStorageAccessItem.objects.bulk_create(
+            NodeStorageAccessItem(
+                access_list=access_list,
+                storage_file_id=file_id,
+                **dict(zip(_FLAG_NAMES, flags, strict=True)),
+            )
+            for file_id, (_, _, *flags) in copied
+        )
+        return access_list
+
+    def assert_may_attach(self, surfaces: Iterable[Model]) -> None:
+        """Require the copier to hold every file action the surfaces give, before a copy attaches them.
+
+        Each surface is judged once per copy, in one query for the ones not judged yet.
+
+        Raises:
+            _AttachedSurfacesCopyDeniedError: A surface gives an action the copier lacks;
+                names every such surface.
+        """
+        surfaces = list(surfaces)
+        unjudged = {surface.pk for surface in surfaces} - self._refusal_by_surface.keys()
+        rows_by_surface = _surface_rows(unjudged)
+        for surface_id in unjudged:
+            self._refusal_by_surface[surface_id] = self._ceiling._refusal(
+                before=(), after=rows_by_surface.get(surface_id, [])
+            )
+        refused = [
+            surface for surface in surfaces if self._refusal_by_surface[surface.pk] is not None
+        ]
+        if refused:
+            raise _AttachedSurfacesCopyDeniedError(
+                surface_names=[surface.name for surface in refused],
+                refusals=[self._refusal_by_surface[surface.pk] for surface in refused],
+            )

@@ -5,9 +5,10 @@ from rbac.authorship import record_last_edits, resolve_author
 from tables.models import Graph, Label
 from tables.models.base_models import NumberedNode
 from tables.models.graph_models import Edge, StartNode
-from tables.services.copy_services.base_copy_service import BaseCopyService
+from tables.services.copy_services.base_copy_service import BaseCopyService, _CopyResult
 from tables.services.copy_services.helpers import next_copy_name
 from tables.services.copy_services.node_copy_handlers import NODE_COPY_HANDLERS
+from tables.services.machine_file_access.lists import _FileAccessCopy
 from tables.services.node_number_service import source_order
 from tables.services.persistent_variables_service import PersistentVariablesService
 from tables.services.secrets.secret_use_service import SecretActor
@@ -28,7 +29,6 @@ class GraphCopyService(BaseCopyService):
     not reference (`copy_python_code`) refuses the copy too, and nothing of it is left.
     """
 
-    @transaction.atomic
     def copy(
         self,
         graph: Graph,
@@ -36,6 +36,16 @@ class GraphCopyService(BaseCopyService):
         org_id: int | None = None,
         user=None,
     ) -> Graph:
+        return self._copy_reporting(graph, name=name, org_id=org_id, user=user).instance
+
+    @transaction.atomic
+    def _copy_reporting(
+        self,
+        graph: Graph,
+        name: str | None = None,
+        org_id: int | None = None,
+        user=None,
+    ) -> _CopyResult:
         target_org_id = org_id if org_id is not None else graph.org_id
         base_name = name if name else graph.name
         # A copy without an acting user is internal and checks nothing.
@@ -43,8 +53,10 @@ class GraphCopyService(BaseCopyService):
             EntityReferenceGuard(
                 EntityPermissionResolver.for_user(user, target_org_id)
             )._assert_may_copy("flow", _references_of(graph))
-        # One actor for every node, so secrets:USE is resolved once per copy.
+        # One actor for every node, so secrets:USE is resolved once per copy, and one
+        # file access copy, which also collects what the copier's ceiling drops.
         actor = SecretActor.for_user(user, target_org_id)
+        file_access = _FileAccessCopy.for_user(user, target_org_id)
 
         new_graph = Graph.objects.create(
             name=next_copy_name(Graph, org_id=target_org_id, base_name=base_name),
@@ -84,6 +96,7 @@ class GraphCopyService(BaseCopyService):
                 user=user,
                 node_number=new_node_numbers.get(node.id),
                 actor=actor,
+                file_access=file_access,
             )
             node_id_map[node.id] = new_node.id
             new_nodes.append(new_node)
@@ -100,7 +113,7 @@ class GraphCopyService(BaseCopyService):
         self._remap_classification_decision_table_references(new_graph, node_id_map)
         record_last_edits([new_graph, *new_nodes], user)
 
-        return new_graph
+        return _CopyResult(new_graph, tuple(file_access.dropped))
 
     def _remap_decision_table_references(self, graph: Graph, node_id_map: dict[int, int]) -> None:
         for dt_node in graph.decision_table_node_list.all():

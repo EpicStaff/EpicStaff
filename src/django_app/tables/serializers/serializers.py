@@ -23,6 +23,31 @@ from tables.services.trigger_test_run.registry import TEST_RUN_STRATEGIES
 from tables.validators.trigger_payload_validator import validate_trigger_payload
 
 
+class _CopyWarningSerializer(serializers.Serializer):
+    """One thing a copy left out, as its response tells it: a file action the copier does not hold.
+
+    Rendered from a `DroppedFileAccess`; `actions` are the dropped flags without their
+    `can_` prefix (list, view, edit, delete).
+    """
+
+    code = serializers.CharField(read_only=True)
+    path = serializers.CharField(read_only=True, help_text="The file or folder, from the org root.")
+    actions = serializers.ListField(child=serializers.CharField(), read_only=True)
+    message = serializers.CharField(read_only=True)
+
+    def to_representation(self, dropped):
+        actions = [flag.removeprefix("can_") for flag in dropped.flags]
+        held_word = "it" if len(actions) == 1 else "them"
+        return {
+            "code": "file_access_dropped",
+            "path": dropped.path,
+            "actions": actions,
+            "message": (
+                f"Dropped {', '.join(actions)} on '{dropped.path}' — you do not hold {held_word}"
+            ),
+        }
+
+
 class ToolUsageSerializer(serializers.Serializer):
     id = serializers.IntegerField()
     agent_surface_count = serializers.IntegerField()

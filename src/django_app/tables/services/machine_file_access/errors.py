@@ -1,4 +1,11 @@
-from rbac.access.entity_permissions.errors import EntityPermissionDeniedError
+from collections.abc import Sequence
+
+from rbac.access.entity_permissions._wording import _action_label
+from rbac.access.entity_permissions.errors import (
+    DeniedEntity,
+    EntityPermissionDeniedError,
+    _DenialWording,
+)
 from storage_credentials.exceptions import TemporaryPolicyTooLargeError
 
 
@@ -12,10 +19,100 @@ class MachineFileAccessTooLargeError(TemporaryPolicyTooLargeError):
     default_detail = "Too many single files — grant their folder instead"
 
 
+class _CeilingWording:
+    """Says which file actions a machine may not be given, and why, in readable sentences.
+
+    A file or folder the saver lacks an action on is told the way every refusal tells
+    it; a folder whose contents lack an action is told as such, since the saver may hold
+    the action on the folder itself; what lies inside is only counted.
+    """
+
+    def __init__(
+        self,
+        denied: Sequence[DeniedEntity],
+        denied_inside: Sequence[DeniedEntity],
+        hidden_denied_count: int,
+    ):
+        self._denied = denied
+        self._denied_inside = denied_inside
+        self._hidden_denied_count = hidden_denied_count
+
+    def text(self) -> str:
+        sentences = [_DenialWording(self._denied, 0).text()]
+        action_codes_by_folder: dict[str, list[str]] = {}
+        for folder in self._denied_inside:
+            action_codes_by_folder.setdefault(folder.name, []).append(folder.action)
+        sentences.extend(
+            self._sentence_about_inside(name, action_codes)
+            for name, action_codes in action_codes_by_folder.items()
+        )
+        if self._hidden_denied_count:
+            named = [*self._denied, *self._denied_inside]
+            sentences.append(
+                _DenialWording(named, self._hidden_denied_count)._sentence_about_hidden_items()
+            )
+        return " ".join(sentence for sentence in sentences if sentence)
+
+    @staticmethod
+    def _sentence_about_inside(folder_name: str, action_codes: list[str]) -> str:
+        labels = ", ".join(_action_label(code) for code in action_codes)
+        return (
+            f'You can\'t give a machine {labels.lower()} on the folder "{folder_name}": '
+            f"your role lacks {labels} on something inside it."
+        )
+
+
 class MachineFileAccessDeniedError(EntityPermissionDeniedError):
     """A save would hand a machine a file action the saver does not hold (403).
 
     The body is every refusal's: `denied_entities` names the files and folders the saver
-    can view, and `hidden_denied_count` counts the others, the items inside a folder
-    that lack the action included.
+    can view (a folder also when something inside it lacks the action), and
+    `hidden_denied_count` counts the others, the items inside such a folder included.
+
+    Args:
+        denied: The files and folders the saver lacks an action on.
+        denied_inside: The folders the saver holds an action on that something inside
+            them lacks, with that action.
     """
+
+    def __init__(
+        self,
+        *,
+        denied: list[DeniedEntity],
+        denied_inside: list[DeniedEntity] | None = None,
+        hidden_denied_count: int = 0,
+    ):
+        # Kept so refusals of several machines can be told as one.
+        self.denied = list(denied)
+        self.denied_inside = list(denied_inside or ())
+        self.hidden_denied_count = hidden_denied_count
+        super().__init__(
+            denied=[*self.denied, *self.denied_inside], hidden_denied_count=hidden_denied_count
+        )
+
+    def _wording(self, denied: Sequence[DeniedEntity], hidden_denied_count: int) -> str:
+        return _CeilingWording(self.denied, self.denied_inside, hidden_denied_count).text()
+
+
+class _AttachedSurfacesCopyDeniedError(MachineFileAccessDeniedError):
+    """A copy refused because surfaces it attaches anew give file access the copier lacks (403).
+
+    The body names the files as every ceiling refusal does; the message names the surfaces.
+    """
+
+    def __init__(self, *, surface_names: list[str], refusals: list[MachineFileAccessDeniedError]):
+        self._surface_names = surface_names
+        super().__init__(
+            denied=list(dict.fromkeys(entity for refusal in refusals for entity in refusal.denied)),
+            denied_inside=list(
+                dict.fromkeys(entity for refusal in refusals for entity in refusal.denied_inside)
+            ),
+            hidden_denied_count=sum(refusal.hidden_denied_count for refusal in refusals),
+        )
+
+    def _wording(self, denied: Sequence[DeniedEntity], hidden_denied_count: int) -> str:
+        names = [f'"{name}"' for name in self._surface_names]
+        if len(names) == 1:
+            return f"Can't copy: the surface {names[0]} gives file access you don't hold."
+        listed = f"{', '.join(names[:-1])} and {names[-1]}"
+        return f"Can't copy: the surfaces {listed} give file access you don't hold."

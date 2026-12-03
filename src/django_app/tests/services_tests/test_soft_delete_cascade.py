@@ -87,6 +87,7 @@ from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
 from tables.import_export.strategies.nodes.knowledge_node import KnowledgeNodeStrategy
 from tables.services.copy_services.node_copy_handlers import copy_knowledge_node
+from tables.services.machine_file_access.lists import _FileAccessCopy
 from tables.models.session_models import SessionTrigger
 from rbac.models import OrganizationUser
 from tables.models.webhook_models import (
@@ -1046,7 +1047,14 @@ class TestSoftDeleteStateStaysOutOfApiImportAndCopy:
         config = KnowledgeNodeNaiveRagSearchConfig.objects.create(knowledge_node=knowledge_node)
         KnowledgeNodeNaiveRagSearchConfig.objects.filter(pk=config.pk).update(soft_delete_batch=uuid.uuid4())
 
-        new_node = copy_knowledge_node(graph, KnowledgeNode.objects.get(pk=knowledge_node.pk), user=None, node_number=None, actor=None)
+        new_node = copy_knowledge_node(
+            graph,
+            KnowledgeNode.objects.get(pk=knowledge_node.pk),
+            user=None,
+            node_number=None,
+            actor=None,
+            file_access=_FileAccessCopy.for_user(None, graph.org_id),
+        )
 
         new_config = KnowledgeNodeNaiveRagSearchConfig.objects.get(knowledge_node=new_node)
         assert new_config.active is True

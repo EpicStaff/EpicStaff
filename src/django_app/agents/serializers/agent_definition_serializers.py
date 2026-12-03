@@ -8,6 +8,10 @@ from rbac.scoping.fields import OrgScopedPrimaryKeyRelatedField, OrgScopedUnique
 from rbac.serializers.entity_permission_fields import EntityActionsAllowedSerializerMixin
 from rest_framework import serializers
 from tables.models.label_models import Label
+from tables.services.machine_file_access.lists import (
+    _assert_agent_default_surfaces_may_be_set,
+    _ceiling_for_request,
+)
 
 from agents.models.agent_models import (
     AgentDefaultSurface,
@@ -235,6 +239,13 @@ class AgentDefinitionWriteSerializer(AuthorStampingSerializerMixin, serializers.
 
         return attrs
 
+    def _assert_default_surface_file_access_may_be_set(self, instance, items) -> None:
+        # The default surfaces give the agent their file access in realtime; runs before
+        # anything is written.
+        _assert_agent_default_surfaces_may_be_set(
+            _ceiling_for_request(self.context.get("request")), instance, items
+        )
+
     def _validate_fallback_llm_config(self, attrs):
         # A partial update sends only some fields: judge the saved pair after the write.
         primary = attrs.get("llm_config", self.instance.llm_config if self.instance else None)
@@ -261,6 +272,7 @@ class AgentDefinitionWriteSerializer(AuthorStampingSerializerMixin, serializers.
 
     def create(self, validated_data):
         default_surfaces_data = validated_data.pop("default_surfaces", [])
+        self._assert_default_surface_file_access_may_be_set(None, default_surfaces_data)
 
         try:
             instance = super().create(validated_data)
@@ -276,6 +288,8 @@ class AgentDefinitionWriteSerializer(AuthorStampingSerializerMixin, serializers.
 
     def update(self, instance, validated_data):
         default_surfaces_data = validated_data.pop("default_surfaces", None)
+        if default_surfaces_data is not None:
+            self._assert_default_surface_file_access_may_be_set(instance, default_surfaces_data)
 
         try:
             instance = super().update(instance, validated_data)

@@ -6,11 +6,12 @@ surfaces a task or agent node gives its agent. Exercised over HTTP with the real
 """
 
 import pytest
+from agents.models import AgentDefinition
+from agents.models.agent_models import AgentDefaultSurface
 from agents.models.surface_models import Surface, SurfaceStorageItem
 from django.urls import reverse
 from rest_framework import status
 
-from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
 from tables.import_export.enums import EntityType
@@ -19,7 +20,6 @@ from tables.import_export.services.export_service import ExportService
 from tables.models import Graph, PythonCode
 from tables.models.graph_models import FileExtractorNode, PythonNode, TaskNode
 from tables.models.node_storage_access_models import NodeStorageAccessItem, NodeStorageAccessList
-from tables.services.machine_file_access.ceiling import DroppedFileAccess, MachineFileAccessCeiling
 from tests.entity_permission_fixtures import client_of, give_rule, make_role, store
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
@@ -212,8 +212,62 @@ def test_folder_edit_row_needs_edit_on_everything_inside(
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
     body = response.json()
-    assert body["denied_entities"] == []
+    assert body["denied_entities"] == [
+        {
+            "entity_type": "file",
+            "id": folder_with_a_hidden_file.pk,
+            "name": "finance",
+            "action": "update",
+        }
+    ]
     assert body["hidden_denied_count"] == 1
+
+
+@pytest.fixture
+def hr_folder(acme, viewer_role):
+    """The folder "hr/" the viewer may view, holding a file their own rule hides."""
+    folder, _, salaries = store(acme, "hr/", "hr/handbook.pdf", "hr/salaries.xlsx")
+    give_rule(viewer_role, salaries, 0)
+    return folder
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("flag", ["can_view", "can_list"])
+def test_giving_view_or_list_on_a_folder_needs_view_on_everything_inside(
+    flag, viewer_client, flow, hr_folder
+):
+    response = _create_python_node(viewer_client, flow, _row(hr_folder, **{flag: ALLOW}))
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    body = response.json()
+    assert body["denied_entities"] == [
+        {"entity_type": "file", "id": hr_folder.pk, "name": "hr", "action": "read"}
+    ]
+    assert body["hidden_denied_count"] == 1
+    assert "salaries" not in response.content.decode()
+    assert not PythonNode.objects.filter(graph=flow).exists()
+
+
+@pytest.mark.django_db
+def test_a_saver_who_sees_everything_inside_may_give_view_on_the_folder(
+    editor_client, flow, hr_folder
+):
+    response = _create_python_node(editor_client, flow, _row(hr_folder, can_view=ALLOW))
+
+    assert response.status_code == status.HTTP_201_CREATED, response.content
+
+
+@pytest.mark.django_db
+def test_an_unchanged_folder_view_row_is_not_checked_again(viewer_client, flow, hr_folder):
+    node = _python_node(flow, (hr_folder, {"can_view": ALLOW}))
+
+    response = viewer_client.patch(
+        f"{PYTHON_NODES}{node.pk}/",
+        {"node_name": "renamed", "storage_access_list": [_row(hr_folder, can_view=ALLOW)]},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
 
 
 @pytest.mark.django_db
@@ -454,9 +508,7 @@ def test_attaching_the_surface_passes_for_a_caller_holding_edit(
 
 
 @pytest.mark.django_db
-def test_copy_drops_rows_the_copier_does_not_hold_and_reports_them(
-    viewer_client, viewer, acme, flow, report
-):
+def test_copy_drops_rows_the_copier_does_not_hold_and_reports_them(viewer_client, flow, report):
     _python_node(flow, (report, {"can_view": ALLOW, "can_edit": DENY, "can_delete": ALLOW}))
 
     response = viewer_client.post(reverse("graphs-copy", args=[flow.pk]), {}, format="json")
@@ -464,11 +516,135 @@ def test_copy_drops_rows_the_copier_does_not_hold_and_reports_them(
     assert response.status_code == status.HTTP_201_CREATED, response.content
     copied = PythonNode.objects.get(graph_id=response.data["id"])
     assert _stored_rows(copied.storage_access_list) == [("report.csv", UNSET, ALLOW, DENY, UNSET)]
-    ceiling = MachineFileAccessCeiling(EntityPermissionResolver.for_user(viewer, acme.pk))
-    assert ceiling.held_subset([("report.csv", "file", UNSET, ALLOW, DENY, ALLOW)]) == (
-        [("report.csv", "file", UNSET, ALLOW, DENY, UNSET)],
-        [DroppedFileAccess(path="report.csv", flags=("can_delete",))],
+    assert response.json()["warnings"] == [
+        {
+            "code": "file_access_dropped",
+            "path": "report.csv",
+            "actions": ["delete"],
+            "message": "Dropped delete on 'report.csv' \N{EM DASH} you do not hold it",
+        }
+    ]
+
+
+@pytest.mark.django_db
+def test_a_copy_by_a_full_holder_has_no_warnings(admin_client, flow, report):
+    _python_node(flow, (report, {"can_view": ALLOW, "can_delete": ALLOW}))
+
+    response = admin_client.post(reverse("graphs-copy", args=[flow.pk]), {}, format="json")
+
+    assert response.status_code == status.HTTP_201_CREATED, response.content
+    assert response.json()["warnings"] == []
+
+
+@pytest.mark.django_db
+def test_an_agent_copy_warns_about_rows_of_an_owned_surface_it_drops(
+    agent_editor_client, acme, report
+):
+    agent = AgentDefinition.objects.create(name="Clerk", org=acme)
+    owned = Surface.objects.create(org=acme, name="Clerk files", owner_agent=agent)
+    SurfaceStorageItem.objects.create(
+        surface=owned, storage_file=report, can_view=ALLOW, can_edit=ALLOW
     )
+
+    response = agent_editor_client.post(
+        reverse("agentdefinition-copy", args=[agent.pk]), {}, format="json"
+    )
+
+    assert response.status_code == status.HTTP_201_CREATED, response.content
+    assert [warning["actions"] for warning in response.json()["warnings"]] == [["edit"]]
+
+
+@pytest.mark.django_db
+def test_copying_a_node_whose_attached_surface_grants_what_the_copier_lacks_is_refused(
+    editor_client, flow, folder_surface
+):
+    node = TaskNode.objects.create(graph=flow, node_name="summarize")
+    node.surface_list.set([folder_surface])
+    flows_before = Graph.objects.count()
+
+    response = editor_client.post(reverse("graphs-copy", args=[flow.pk]), {}, format="json")
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    assert "Finance editing" in response.json()["message"]
+    assert response.json()["hidden_denied_count"] == 1
+    assert Graph.objects.count() == flows_before
+
+
+@pytest.mark.django_db
+def test_copying_it_passes_for_a_copier_holding_the_surface_rows(
+    admin_client, flow, folder_surface
+):
+    node = TaskNode.objects.create(graph=flow, node_name="summarize")
+    node.surface_list.set([folder_surface])
+
+    response = admin_client.post(reverse("graphs-copy", args=[flow.pk]), {}, format="json")
+
+    assert response.status_code == status.HTTP_201_CREATED, response.content
+    copied = TaskNode.objects.get(graph_id=response.data["id"])
+    assert list(copied.surface_list.all()) == [folder_surface]
+
+
+# ---- an agent's default surfaces (realtime) -------------------------------------------
+
+
+@pytest.fixture
+def agent_editor_client(django_user_model, acme):
+    role = make_role(
+        acme,
+        "Agent editor",
+        **{
+            ResourceType.AGENTS.value: int(READ | CREATE | UPDATE),
+            ResourceType.SURFACES.value: int(READ | CREATE),
+            ResourceType.FILES.value: int(READ),
+        },
+    )
+    return client_of(_member(django_user_model, acme, role, "agent-editor@example.com"), acme)
+
+
+@pytest.fixture
+def editing_surface(acme, report):
+    """A shared surface granting Edit on "report.csv"."""
+    surface = Surface.objects.create(org=acme, name="Report editing")
+    SurfaceStorageItem.objects.create(surface=surface, storage_file=report, can_edit=ALLOW)
+    return surface
+
+
+@pytest.mark.django_db
+def test_setting_a_default_surface_with_rows_the_caller_lacks_is_refused(
+    agent_editor_client, acme, editing_surface, report
+):
+    agent = AgentDefinition.objects.create(name="Voice", org=acme)
+
+    response = agent_editor_client.patch(
+        reverse("agentdefinition-detail", args=[agent.pk]),
+        {"default_surfaces": [{"surface": editing_surface.pk, "place": "realtime"}]},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    assert response.json()["denied_entities"] == [
+        {"entity_type": "file", "id": report.pk, "name": "report.csv", "action": "update"}
+    ]
+    assert not AgentDefaultSurface.objects.filter(agent_definition=agent).exists()
+
+
+@pytest.mark.django_db
+def test_resaving_unchanged_default_surfaces_passes(agent_editor_client, acme, editing_surface):
+    agent = AgentDefinition.objects.create(name="Voice", org=acme)
+    AgentDefaultSurface.objects.create(
+        agent_definition=agent, surface=editing_surface, place="realtime"
+    )
+
+    response = agent_editor_client.patch(
+        reverse("agentdefinition-detail", args=[agent.pk]),
+        {
+            "description": "answers calls",
+            "default_surfaces": [{"surface": editing_surface.pk, "place": "realtime"}],
+        },
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
 
 
 @pytest.mark.django_db

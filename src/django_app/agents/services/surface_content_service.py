@@ -5,7 +5,6 @@ from dataclasses import dataclass
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import models
 from tables.models.base_models import SOFT_DELETE_FIELD_NAMES, copied_field_values
-from tables.services.machine_file_access.lists import _copied_rows_by_file
 from tables.services.secrets.secret_use_checks import check_new_connection_settings
 
 from agents.exceptions import SurfaceValidationError
@@ -123,14 +122,14 @@ class SurfaceContentService:
 
     @staticmethod
     def copy_content(
-        source_parent, new_parent, content: SurfaceContentModels, *, org_id, actor, ceiling
+        source_parent, new_parent, content: SurfaceContentModels, *, org_id, actor, file_access
     ) -> None:
         """Copy every live content row of `source_parent` onto `new_parent`.
 
         Tool and collection links are re-linked to the same rows, not cloned. Storage
         items pointing at a file outside `org_id` are skipped, so a copy never grants
         access to another organization's file, and each keeps only the flags the
-        copier may hand out (`ceiling`, a `MachineFileAccessCeiling`). A python tool
+        copier may hand out (`file_access`, the copy's `_FileAccessCopy`). A python tool
         connection is copied with its name, description and settings; the copy
         references the secrets its settings name, so `actor` is checked as for a new
         connection.
@@ -167,8 +166,7 @@ class SurfaceContentService:
                 mcp_tool_id=tool.mcp_tool_id, mode=tool.mode, **new_owner
             )
 
-        copied_rows = _copied_rows_by_file(
-            ceiling,
+        copied_rows = file_access.rows_of(
             content.storage_item.objects.filter(
                 **source_owner, storage_file__org_id=org_id
             ).select_related("storage_file"),
