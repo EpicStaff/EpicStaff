@@ -19,6 +19,10 @@ export function toPreviousRange(filters: DashboardFilters, current: DashboardRan
     return toRange(filters, to);
 }
 
+export function previousPeriodLabel({ period, unit }: DashboardFilters): string {
+    return `vs previous ${period} ${unit}${period === 1 ? '' : 's'}`;
+}
+
 export function toIsoDate(date: Date): string {
     return date.toISOString().slice(0, 10);
 }
@@ -26,4 +30,14 @@ export function toIsoDate(date: Date): string {
 function todayUtc(): Date {
     const now = new Date();
     return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+}
+
+const PERIOD_FORMATS: Record<DashboardPeriodUnit, Intl.DateTimeFormatOptions> = {
+    [DashboardPeriodUnit.Day]: { month: 'short', day: 'numeric' },
+    [DashboardPeriodUnit.Month]: { month: 'short', year: 'numeric' },
+    [DashboardPeriodUnit.Year]: { year: 'numeric' },
+};
+
+export function formatPeriod(period: string, unit: DashboardPeriodUnit): string {
+    return new Date(period).toLocaleDateString('en-US', { ...PERIOD_FORMATS[unit], timeZone: 'UTC' });
 }

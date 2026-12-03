@@ -61,6 +61,7 @@ export class DashboardChartComponent {
     readonly labels = input.required<string[]>();
     readonly series = input.required<DashboardChartSeries[]>();
     readonly ariaLabel = input('');
+    readonly precision = input(0);
 
     private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
     private readonly canvas = viewChild.required<ElementRef<HTMLCanvasElement>>('canvas');
@@ -68,7 +69,9 @@ export class DashboardChartComponent {
 
     constructor() {
         effect(() => {
-            const config = toConfig(this.type(), this.labels(), this.series(), (token) => this.resolve(token));
+            const config = toConfig(this.type(), this.labels(), this.series(), this.precision(), (token) =>
+                this.resolve(token)
+            );
             this.chart?.destroy();
             this.chart = new Chart(this.canvas().nativeElement, config);
         });
@@ -84,6 +87,7 @@ function toConfig(
     type: DashboardChartType,
     labels: string[],
     series: DashboardChartSeries[],
+    precision: number,
     color: (token: string) => string
 ): ChartConfiguration<'bar' | 'line' | 'doughnut'> {
     const base = {
@@ -131,7 +135,7 @@ function toConfig(
                 y: {
                     stacked,
                     beginAtZero: true,
-                    ticks: { ...ticks, precision: 0 },
+                    ticks: { ...ticks, precision },
                     grid: { color: color('--color-divider') },
                 },
             },

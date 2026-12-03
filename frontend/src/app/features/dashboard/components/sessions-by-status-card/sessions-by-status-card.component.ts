@@ -6,6 +6,7 @@ import { DASHBOARD_SESSION_STATUSES } from '../../constants/dashboard-session-st
 import { DashboardChartSeries, DashboardChartType } from '../../models/dashboard-chart.model';
 import { DashboardPeriodUnit } from '../../models/dashboard-filters.model';
 import { DashboardStats } from '../../models/dashboard-stats.model';
+import { formatPeriod } from '../../utils/dashboard-range.util';
 import { DashboardChartComponent } from '../dashboard-chart/dashboard-chart.component';
 
 @Component({
@@ -45,14 +46,4 @@ export class SessionsByStatusCardComponent {
     );
 
     protected readonly total = computed(() => this.legend().reduce((sum, item) => sum + item.total, 0));
-}
-
-const PERIOD_FORMATS: Record<DashboardPeriodUnit, Intl.DateTimeFormatOptions> = {
-    [DashboardPeriodUnit.Day]: { month: 'short', day: 'numeric' },
-    [DashboardPeriodUnit.Month]: { month: 'short', year: 'numeric' },
-    [DashboardPeriodUnit.Year]: { year: 'numeric' },
-};
-
-function formatPeriod(period: string, unit: DashboardPeriodUnit): string {
-    return new Date(period).toLocaleDateString('en-US', { ...PERIOD_FORMATS[unit], timeZone: 'UTC' });
 }

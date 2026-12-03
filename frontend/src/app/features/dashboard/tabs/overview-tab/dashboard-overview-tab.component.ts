@@ -18,7 +18,7 @@ import { DashboardFiltersService } from '../../services/dashboard-filters.servic
 import { DashboardReportService } from '../../services/dashboard-report.service';
 import { DashboardStatsService } from '../../services/dashboard-stats.service';
 import { toOverviewCsv } from '../../utils/dashboard-overview-csv.util';
-import { toRange } from '../../utils/dashboard-range.util';
+import { previousPeriodLabel, toRange } from '../../utils/dashboard-range.util';
 import { sumStats, sumTriggerCounts } from '../../utils/dashboard-stats.util';
 
 @Component({
@@ -82,10 +82,7 @@ export class DashboardOverviewTabComponent {
         };
     });
 
-    protected readonly previousLabel = computed(() => {
-        const { period, unit } = this.filters();
-        return `vs previous ${period} ${unit}${period === 1 ? '' : 's'}`;
-    });
+    protected readonly previousLabel = computed(() => previousPeriodLabel(this.filters()));
 
     private readonly csvSections = computed(() => {
         const report = this.report();
