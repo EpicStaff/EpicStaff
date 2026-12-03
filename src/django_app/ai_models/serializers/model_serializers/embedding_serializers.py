@@ -76,7 +76,6 @@ class EmbeddingConfigSerializer(
     tags = EmbeddingConfigTagSerializer(many=True, required=False)
     tag_model = EmbeddingConfigTag
     model_kind = ModelKind.EMBEDDING
-    provider_field = "embedding_provider"
     # Org isolation (hybrid): built-in models OR the caller's active-org custom ones.
     model = OrgVisiblePrimaryKeyRelatedField(
         queryset=EmbeddingModel.objects.all(), required=False, allow_null=True

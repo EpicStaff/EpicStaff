@@ -9,8 +9,10 @@ from datetime import UTC, datetime
 
 import pytest
 from ai_models.domain.specs import ModelKind
-from ai_models.models import EmbeddingModel, LLMModel, Provider
+from ai_models.models import EmbeddingModel, LLMModel, OrganizationModelPolicy, Provider
 from ai_models.repository import CatalogRepository
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from rbac.models.enums import Permission, ResourceType
 from rest_framework import status
@@ -71,7 +73,13 @@ def test_providers_list_shape_and_recommended_first(viewer_client):
     providers = viewer_client.get(PROVIDERS, {"kind": "llm"}).json()
 
     openai = next(provider for provider in providers if provider["name"] == "openai")
-    assert openai == {"name": "openai", "label": "OpenAI", "recommended": True, "custom_models": True}
+    assert openai == {
+        "name": "openai",
+        "label": "OpenAI",
+        "recommended": True,
+        "custom_models": True,
+        "custom_models_allowed": True,
+    }
     recommended = [provider["recommended"] for provider in providers]
     assert recommended == sorted(recommended, reverse=True)
 
@@ -268,3 +276,90 @@ def test_a_provider_without_custom_models_lists_only_its_catalog(viewer_client, 
     assert body
     assert all(model["custom"] is False for model in body)
 
+
+
+# ---- the organization's model policy ----
+
+CLAUDE_OPUS = {"provider": "anthropic", "model": "claude-opus-5-5"}
+GEMINI_FLASH = {"provider": "gemini", "model": "gemini/gemini-2.5-flash"}
+
+
+def _providers(client, kind="llm"):
+    return {provider["name"]: provider for provider in client.get(PROVIDERS, {"kind": kind}).json()}
+
+
+@pytest.mark.parametrize("field", ["granted_llm_models", "enabled_llm_models"])
+def test_models_lists_only_allowed(viewer_client, acme, field):
+    OrganizationModelPolicy.objects.create(org=acme, **{field: [CLAUDE_OPUS, GEMINI_FLASH]})
+
+    assert _names(viewer_client, "llm", "anthropic") == ["claude-opus-5-5"]
+    # Asked for under the provider's alias, the canonical entry still matches.
+    assert _names(viewer_client, "llm", "google_ai") == ["gemini/gemini-2.5-flash"]
+    assert _names(viewer_client, "llm", "openai") == []
+
+
+# acme without a row, and with a row restricting nothing; beta's policy must not leak into acme.
+@pytest.mark.parametrize("acme_policy", [None, {}])
+def test_models_unfiltered_without_policy(viewer_client, acme, beta, acme_policy):
+    OrganizationModelPolicy.objects.create(org=beta, enabled_llm_models=[], custom_models_allowed=False)
+    if acme_policy is not None:
+        OrganizationModelPolicy.objects.create(org=acme, **acme_policy)
+    _custom_model(LLMModel, acme, "openai", "acme-fine-tune")
+    catalog = [model.name for model in CatalogRepository.default().models(ModelKind.LLM, "openai")]
+
+    assert _names(viewer_client, "llm", "openai") == ["acme-fine-tune", *catalog]
+    assert "gemini" in _providers(viewer_client)
+
+
+@pytest.mark.parametrize(("model_class", "kind"), [(LLMModel, "llm"), (EmbeddingModel, "embedding")])
+def test_custom_models_hidden_when_switch_off(viewer_client, acme, model_class, kind):
+    OrganizationModelPolicy.objects.create(org=acme, custom_models_allowed=False)
+    _custom_model(model_class, acme, "openai", "acme-fine-tune")
+    catalog = [model.name for model in CatalogRepository.default().models(ModelKind(kind), "openai")]
+
+    assert _names(viewer_client, kind, "openai") == catalog
+
+
+def test_provider_with_nothing_allowed_is_hidden(viewer_client, acme):
+    OrganizationModelPolicy.objects.create(
+        org=acme, enabled_llm_models=[CLAUDE_OPUS], custom_models_allowed=False
+    )
+
+    assert list(_providers(viewer_client)) == ["anthropic"]
+
+
+def test_provider_kept_when_only_custom_models_possible(viewer_client, acme):
+    OrganizationModelPolicy.objects.create(org=acme, enabled_llm_models=[CLAUDE_OPUS])
+
+    providers = _providers(viewer_client)
+
+    # openai has no allowed catalog model but takes custom ones; gemini takes none.
+    assert providers["openai"]["custom_models_allowed"] is True
+    assert "anthropic" in providers
+    assert "gemini" not in providers
+
+
+@pytest.mark.parametrize("switch", [True, False])
+def test_providers_carry_custom_models_allowed(viewer_client, acme, switch):
+    OrganizationModelPolicy.objects.create(org=acme, custom_models_allowed=switch)
+
+    providers = _providers(viewer_client)
+
+    assert providers["openai"]["custom_models_allowed"] is switch
+    assert providers["anthropic"]["custom_models_allowed"] is False
+    # aleph_alpha offers only custom models: nothing to pick once they are off.
+    assert ("aleph_alpha" in providers) is switch
+
+
+@pytest.mark.parametrize(("url", "query"), ENDPOINT_QUERIES[:2])
+def test_picker_reads_the_policy_once_per_request(viewer_client, acme, url, query):
+    OrganizationModelPolicy.objects.create(org=acme, enabled_llm_models=[CLAUDE_OPUS])
+
+    with CaptureQueriesContext(connection) as queries:
+        response = viewer_client.get(url, query)
+
+    assert response.status_code == status.HTTP_200_OK
+    policy_reads = [
+        captured for captured in queries.captured_queries if "organizationmodelpolicy" in captured["sql"]
+    ]
+    assert len(policy_reads) == 1
