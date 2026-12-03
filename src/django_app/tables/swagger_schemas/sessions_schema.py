@@ -389,6 +389,8 @@ SESSION_LIST_GET = {
                                     "trigger_type": "manual",
                                     "trigger_id": None,
                                     "is_test_run": False,
+                                    "triggered_by_session_graph_id": None,
+                                    "triggered_by_session_graph_name": None,
                                 },
                                 "principal": {
                                     "kind": "user",
@@ -423,6 +425,8 @@ SESSION_LIST_GET = {
                                     "trigger_type": "manual",
                                     "trigger_id": None,
                                     "is_test_run": False,
+                                    "triggered_by_session_graph_id": None,
+                                    "triggered_by_session_graph_name": None,
                                 },
                             }
                         ],

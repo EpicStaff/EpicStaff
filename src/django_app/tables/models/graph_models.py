@@ -360,6 +360,10 @@ class SubGraphNode(GraphAuthorModel, BaseNode, NodeIdentityMixin, SoftDeleteFiel
         related_name="as_subgraph",
         null=True,
     )
+    wait_for_result = models.BooleanField(
+        default=True,
+        help_text="When false, the child flow starts as its own session and this flow carries on without its result.",
+    )
 
     class Meta:
         default_manager_name = "objects"

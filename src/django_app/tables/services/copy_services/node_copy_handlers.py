@@ -148,6 +148,7 @@ def copy_subgraph_node(
         node_number=node_number,
         created_by=resolve_author(user),
         subgraph=node.subgraph,
+        wait_for_result=node.wait_for_result,
         **get_base_node_fields(node),
     )
 

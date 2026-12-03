@@ -272,8 +272,10 @@ class ScheduleTriggerNodeData(BaseModel):
 
 
 class SubGraphNodeData(BaseModel):
+    id: int
     node_name: str
     subgraph_id: int
+    wait_for_result: bool = True
     input_map: dict[str, Any]
     output_variable_path: str | None = None
 
