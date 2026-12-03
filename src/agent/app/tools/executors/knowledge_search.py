@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from time import monotonic
 
 import httpx
 import settings
@@ -24,6 +25,8 @@ async def _notify_sink(
     target: KnowledgeSearchTarget,
     query: str,
     result: list[FoundChunk] | str,
+    *,
+    duration_ms: int,
     error: str | None = None,
     usage: SearchUsage | None = None,
 ) -> None:
@@ -33,7 +36,9 @@ async def _notify_sink(
         return
 
     try:
-        await sink.on_knowledge_search(target, query, result, error=error, usage=usage)
+        await sink.on_knowledge_search(
+            target, query, result, error=error, usage=usage, duration_ms=duration_ms
+        )
 
     except Exception as exc:
         logger.warning(
@@ -88,10 +93,12 @@ async def _execute_search(
         else settings.NAIVE_RAG_SEARCH_TIMEOUT
     )
 
+    started_at = monotonic()
     try:
         outcome = await client.search_with_usage(target, query, timeout=timeout)
 
     except Exception as error:
+        duration_ms = round((monotonic() - started_at) * 1000)
         # The model reads the tool result and the session's viewers the live event, so
         # both get a fixed text: the client's own quotes the knowledge service's internal
         # URL. The reference ties that text to this log line. A client error is the
@@ -112,11 +119,12 @@ async def _execute_search(
             _describe_search_failure(error),
         )
         public_error = build_public_error_message(message, correlation_id)
-        await _notify_sink(sink, target, query, [], error=public_error)
+        await _notify_sink(sink, target, query, [], duration_ms=duration_ms, error=public_error)
         return ToolResult(tool_call_id="", content=public_error, is_error=True)
 
+    duration_ms = round((monotonic() - started_at) * 1000)
     result = outcome.result
-    await _notify_sink(sink, target, query, result, usage=outcome.usage)
+    await _notify_sink(sink, target, query, result, duration_ms=duration_ms, usage=outcome.usage)
 
     if isinstance(result, str):
         return ToolResult(

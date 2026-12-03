@@ -209,6 +209,18 @@ describe('ExtractedChunksMessageComponent', () => {
         expect(element.querySelector('.chunk-card')).toBeNull();
     });
 
+    it('shows how long an agent search took as a header chip', () => {
+        const element = render({ rag_type: 'naive', duration_ms: 1234 });
+
+        expect(texts(element, '.chip')).toEqual(['Naive RAG', '0 chunks', '1.2 s']);
+    });
+
+    it('shows no duration chip for a Knowledge node search, which carries no duration', () => {
+        const element = render({ rag_type: 'naive' });
+
+        expect(texts(element, '.chip')).toEqual(['Naive RAG', '0 chunks']);
+    });
+
     it('shows chunks with only the retrieved stat and no type label when the type is unknown', () => {
         const element = render({ retrieved_chunks: 1, chunks: [{ text: 'some chunk', order: 0 }] });
 
