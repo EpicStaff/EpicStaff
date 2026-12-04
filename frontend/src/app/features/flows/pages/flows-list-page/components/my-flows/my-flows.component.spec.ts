@@ -364,38 +364,15 @@ describe('MyFlowsComponent "View details"', () => {
         );
     });
 
-    it('fetches the light graph of a subflow that is not in the list (hidden by the label filter)', () => {
-        const fetched: GetGraphLightRequest = { ...SUBFLOW, created_by: OWNER };
-        const { fixture, host, open, getGraphLightById, getGraphById } = render({
-            flows: [FLOW],
-            fetchedFlow: of(fetched),
-        });
+    // A subflow missing from the caller's flow list is one they cannot see: its row is listed by name only.
+    it('offers no menu on a subflow that is not in the flow list, and fetches nothing for it', () => {
+        const { fixture, host, getGraphLightById } = render({ flows: [FLOW] });
         const flowCard = card(host, 'Test Flow 1');
         expandSubflows(fixture, flowCard);
 
-        chooseViewDetails(fixture, subflowMenuButton(flowCard));
-
-        expect(getGraphLightById).toHaveBeenCalledWith(366);
-        expect(getGraphById).not.toHaveBeenCalled();
-        expect(open).toHaveBeenCalledWith(
-            'Flow Details',
-            { created_by: OWNER, created_at: '2026-04-01T08:00:00Z', last_edited_by: null, last_edited_at: null },
-            subflowMenuButton(flowCard)
-        );
-    });
-
-    it('reports a failed fetch instead of opening an empty dialog', () => {
-        const { fixture, host, open, toastError } = render({
-            flows: [FLOW],
-            fetchedFlow: throwError(() => new Error('offline')),
-        });
-        const flowCard = card(host, 'Test Flow 1');
-        expandSubflows(fixture, flowCard);
-
-        chooseViewDetails(fixture, subflowMenuButton(flowCard));
-
-        expect(open).not.toHaveBeenCalled();
-        expect(toastError).toHaveBeenCalledWith('Failed to load details of flow "Subflow 1"');
+        expect(flowCard.querySelector('.subflow-item')?.textContent).toContain('Subflow 1');
+        expect(flowCard.querySelector('.subflow-item .menu-button')).toBeNull();
+        expect(getGraphLightById).not.toHaveBeenCalled();
     });
 });
 
