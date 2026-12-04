@@ -138,7 +138,7 @@
                             role="cell"
                             [attr.aria-label]="'Reset ' + view.row.name"
                             [style.padding-left.px]="indent(view.depth) + 24"
-                            (keydown.escape)="cancelFolderReset(view)"
+                            (keydown.escape)="$event.stopPropagation(); cancelFolderReset(view)"
                         >
                             <label
                                 #resetOption
