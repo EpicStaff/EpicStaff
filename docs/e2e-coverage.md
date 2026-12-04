@@ -4,7 +4,7 @@ What the end-to-end suite in `tests/e2e/` covers, by behaviour.
 
 ✅ covered · ◐ partly covered (the cell says which part) · — not covered
 
-111 behaviours: ✅ 80 · ◐ 13 · — 18.
+111 behaviours: ✅ 82 · ◐ 11 · — 18.
 
 ## 1. Auth, organizations, RBAC
 
@@ -129,11 +129,11 @@ What the end-to-end suite in `tests/e2e/` covers, by behaviour.
 | # | Behaviour | Covered by |
 |---|---|---|
 | 8.1 | Webhook trigger: config, POST → run starts | ✅ test_webhook_trigger |
-| 8.2 | Webhook fail-closed 401/404/409, 503 when Django down | ◐ test_webhook_trigger (401 wrong/missing key, 404 unknown path) |
+| 8.2 | Webhook fail-closed 401/404/409, 503 when Django down | ◐ test_webhook_trigger, test_webhook_fail_closed (401 wrong or missing key, 404 unknown path or offline trigger, 403 sender outside the allowed list; 503 when the webhook configs are not synced needs a service stopped and is not tested; no 409 exists, an ambiguous path answers 503) |
 | 8.3 | Schedule trigger fires | ✅ test_schedule_trigger |
-| 8.4 | Telegram trigger | ◐ test_telegram_trigger (test run: an update's selected fields reach the flow; a missing field is empty; an unselected field is refused) |
+| 8.4 | Telegram trigger | ✅ test_telegram_trigger, test_telegram_webhook (test run; an update posted to the trigger's URL with the secret token starts a run, a wrong token or a non-object body is refused) |
 | 8.5 | Editor test run of a trigger (`test_payload`) | ✅ test_ui_webhooks |
-| 8.6 | Webhook triggers settings page | ◐ test_ui_webhooks (trigger listed with its live URL) |
+| 8.6 | Webhook triggers settings page | ✅ test_ui_webhooks (trigger listed with its URL; create, edit the path, switch offline, delete from the page) |
 
 ## 9. Chat and voice
 

@@ -1,6 +1,7 @@
 <div class="dialog-wrapper">
     <div
         class="dialog"
+        data-test="webhook-trigger-dialog"
         (appEnterSubmit)="onSubmit()"
         [appEnterSubmitDisabled]="isReadonly || form.invalid || isSubmitting()"
     >
@@ -60,6 +61,7 @@
             @if (!isReadonly) {
                 <app-button
                     type="primary"
+                    data-test="webhook-trigger-dialog-submit-button"
                     (click)="onSubmit()"
                     [disabled]="form.invalid || isSubmitting()"
                 >

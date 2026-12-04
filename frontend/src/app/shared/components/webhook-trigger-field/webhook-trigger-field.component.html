@@ -47,6 +47,7 @@
     >
         <app-custom-input
             label="Webhook Path"
+            data-test="webhook-trigger-field-path-input"
             formControlName="path"
             placeholder="e.g. my-webhook"
             [required]="pathRequired()"
@@ -56,6 +57,7 @@
 
         <app-select
             label="Provider"
+            data-test="webhook-trigger-field-provider-select"
             tooltipText="How requests reach this webhook: through an ngrok tunnel, or directly on this server's public address."
             formControlName="provider_type"
             [required]="providerRequired()"
@@ -110,6 +112,7 @@
         @if (showAuth()) {
             <app-select
                 label="Auth Strategy"
+                data-test="webhook-trigger-field-auth-kind-select"
                 [required]="true"
                 tooltipText="Fixed authentication strategy for inbound requests to this trigger: Webhook Node sends the EPICSTAFF_API_KEY header, Telegram Node sends the X-Telegram-Bot-Api-Secret-Token header, and Twilio is verified via its own X-Twilio-Signature header."
                 formControlName="auth_kind"
@@ -124,6 +127,7 @@
             @if (authKindValue() === 'webhook' || authKindValue() === 'telegram') {
                 <app-select
                     formControlName="auth_secret_id"
+                    data-test="webhook-trigger-field-auth-secret-select"
                     label="Auth Secret"
                     variant="boxed"
                     tooltipText="The stored secret used to authenticate inbound requests to this trigger."
@@ -172,6 +176,7 @@
                 } @else {
                     <app-toggle-switch
                         label="Online"
+                        data-test="webhook-trigger-field-online-switch"
                         tooltipText="While offline, the trigger's URL answers 404 and no flow starts; an ngrok trigger's tunnel is closed."
                         formControlName="is_enabled"
                     />

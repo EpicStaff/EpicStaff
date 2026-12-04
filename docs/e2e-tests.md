@@ -130,7 +130,10 @@ $DC down -v --remove-orphans           # fresh database for the next run
   - no compose profiles (no mailpit) and SMTP off (`DJANGO_EMAIL_HOST=none`);
   - a 2 h access-token lifetime: the suite logs in once per user because login is throttled;
   - first-setup over HTTP;
-  - plain HTTP.
+  - plain HTTP;
+  - a public-looking `WEBHOOK_PUBLIC_BASE_URL` (`https://e2e-webhooks.example.com`) so Telegram
+    triggers are accepted; only the URL text in `live_url` changes, requests still go to nginx on
+    localhost.
 - `up -d` returns once Django is healthy; `wait_for_stack.py` then also checks
   first-setup and mock-llm. With `E2E_COMPOSE_CMD="$DC"` it also waits for every container
   to be running and healthy, and stops at once when one crashes (CI sets it).
@@ -176,7 +179,9 @@ $DC down -v --remove-orphans           # fresh database for the next run
 | `test_ui_recycle_bin.py` | Browser (marker `ui`): restore a flow and an agent binned through the API; a non-superadmin sees no Delete permanently; a flow restored while its name is taken comes back as "<name> #2". Shared steps: `helpers/ui.py` `open_recycle_bin_row`, `restore_row`. |
 | `test_ui_settings.py` | Browser (marker `ui`): activate a quickstart and make it the default (the org's default LLM changes); add an LLM config (OpenAI, catalog model, Base URL to mock-llm), rename it, delete it; add a secret, check its value never reaches the page, delete it. |
 | `test_webhook_trigger.py` | A webhook through nginx and the webhook service starts a run that receives the payload; a wrong or missing key gets 401, an unknown path 404. Resources in `fixtures/webhooks.py` (direct provider, secret of 32+ characters). |
-| `test_ui_webhooks.py` | Browser (marker `ui`): the webhook node shows its URL and "Run with test payload" runs the flow; the trigger is listed in settings with its live URL. |
+| `test_webhook_fail_closed.py` | An offline trigger's URL answers 404 and starts no run, and serves again once back online; a `list` trigger refuses a sender outside its allowed ranges with 403 before the secret is checked (no run), accepts one inside (the secret is still required), and a changed list takes effect; a range covering every address and an empty list are refused. 409 does not exist and 503 needs a stopped service, so neither is covered. |
+| `test_telegram_webhook.py` | A Telegram update posted to the webhook service (trailing slash, `X-Telegram-Bot-Api-Secret-Token`) starts a run whose variables carry `message.text`; the flow saves although registering the fake bot token at Telegram fails; a wrong, missing or wrong-header token gets 401; a body that is not a JSON object or not JSON gets 400, and none of these start a run. |
+| `test_ui_webhooks.py` | Browser (marker `ui`): the webhook node shows its URL and "Run with test payload" runs the flow; the trigger is listed in settings with its live URL; from the settings page a trigger is created (direct, path, secret), its path edited, taken offline and deleted, each confirmed on the server. |
 | `test_import_export.py` | Export a flow (a job → zip with `export.json`), import it into another organization and run it; importing again creates "<name> #2". |
 | `test_ui_import_export.py` | Browser (marker `ui`): Export from the flow card downloads the zip; Import from the flow list (file picker, optional code review) adds "<name> #2". |
 | `test_ui_flow_editor.py` | Browser (marker `ui`): add a Python node from the canvas's right-click menu, drag Start → Python → End, save; the server and the reloaded canvas have both connections. Ports are found by the canvas library's `data-f-output-id` / `data-f-input-id`. |
