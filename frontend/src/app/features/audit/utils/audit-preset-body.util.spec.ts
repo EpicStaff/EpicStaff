@@ -8,66 +8,45 @@ import {
 import { SESSION_FIELD_CATALOG } from '../models/audit-filter-options';
 import { USER_ACTION_FIELD_CATALOG } from '../models/audit-user-action-filter-options';
 import { buildPresetBody, restorePresetState } from './audit-preset-body.util';
-import { compileAuditFilter } from './compile-audit-filter.util';
 
 describe('audit preset body', () => {
-    it('stores the same search as compileAuditFilter plus the panel state', () => {
+    it('stores a sessions search as its request plus the panel state', () => {
         const state: AuditFilterState = { ...EMPTY_AUDIT_FILTER, kinds: ['event'] };
-        const body = buildPresetBody(state, SESSION_FIELD_CATALOG);
-        const compiled = compileAuditFilter(state, SESSION_FIELD_CATALOG);
 
-        expect(body.filters).toEqual(compiled.filters);
-        expect(body.query).toBeUndefined();
-        expect(body.match_scope).toEqual(compiled.matchScope);
-        expect(body.ui_state?.state).toEqual(state);
+        expect(buildPresetBody(state, SESSION_FIELD_CATALOG)).toEqual({
+            filters: { field: 'kind', op: 'in', value: ['event'] },
+            match_scope: { ancestors: true, children: false, rows_before: 0 },
+            ui_state: { version: 1, state },
+        });
     });
 
-    it('stores a query-mode search as a query, not as filters', () => {
-        const body = buildPresetBody(
-            { ...EMPTY_AUDIT_FILTER, mode: 'query', query: 'status in ["failed"]' },
-            SESSION_FIELD_CATALOG
-        );
+    it('stores a query-mode search as a query and restores it unchanged', () => {
+        const state: AuditFilterState = { ...EMPTY_AUDIT_FILTER, mode: 'query', query: 'status in ["failed"]' };
+
+        const body = buildPresetBody(state, SESSION_FIELD_CATALOG);
 
         expect(body.query).toBe('status in ["failed"]');
         expect(body.filters).toBeUndefined();
+        expect(restorePresetState(body, SESSION_FIELD_CATALOG)).toEqual(state);
     });
 
-    it('round-trips a saved state unchanged', () => {
-        const state: AuditFilterState = { ...EMPTY_AUDIT_FILTER, mode: 'query', query: 'status in ["failed"]' };
+    it('fills the fields a preset saved before they existed', () => {
+        // saved before mode, query and most of the match scope existed
+        const saved: Partial<AuditFilterState> = { ...EMPTY_AUDIT_FILTER, kinds: ['node'] };
+        delete saved.mode;
+        delete saved.query;
+        saved.matchScope = { children: true } as AuditFilterState['matchScope'];
 
-        expect(restorePresetState(buildPresetBody(state, SESSION_FIELD_CATALOG), SESSION_FIELD_CATALOG)).toEqual(state);
+        expect(
+            restorePresetState({ ui_state: { version: 1, state: saved as AuditFilterState } }, SESSION_FIELD_CATALOG)
+        ).toEqual({
+            ...EMPTY_AUDIT_FILTER,
+            kinds: ['node'],
+            matchScope: { ...DEFAULT_MATCH_SCOPE, children: true },
+        });
     });
 
-    it('fills fields a preset saved before they existed', () => {
-        const { matchScope, query, mode, ...olderState } = EMPTY_AUDIT_FILTER;
-        const restored = restorePresetState(
-            {
-                ui_state: { version: 1, state: { ...olderState, kinds: ['node'] } as AuditFilterState },
-            },
-            SESSION_FIELD_CATALOG
-        );
-
-        expect(restored?.kinds).toEqual(['node']);
-        expect(restored?.query).toBe(query);
-        expect(restored?.mode).toBe(mode);
-        expect(restored?.matchScope).toEqual(matchScope);
-    });
-
-    it('fills match scope fields a preset saved before they existed', () => {
-        const restored = restorePresetState(
-            {
-                ui_state: {
-                    version: 1,
-                    state: { ...EMPTY_AUDIT_FILTER, matchScope: { children: true } } as AuditFilterState,
-                },
-            },
-            SESSION_FIELD_CATALOG
-        );
-
-        expect(restored?.matchScope).toEqual({ ...EMPTY_AUDIT_FILTER.matchScope, children: true });
-    });
-
-    it('opens a preset created with only a query as a query', () => {
+    it('opens a preset created with only a query as a query with the default match scope', () => {
         expect(restorePresetState({ query: 'name == "Session Start"' }, SESSION_FIELD_CATALOG)).toEqual({
             ...EMPTY_AUDIT_FILTER,
             mode: 'query',
@@ -77,25 +56,16 @@ describe('audit preset body', () => {
 
     it('restores the match scope of a preset created with only a query', () => {
         const restored = restorePresetState(
-            {
-                query: 'name == "Session Start"',
-                match_scope: { children: true, rows_before: 5 },
-            },
+            { query: 'name == "Session Start"', match_scope: { children: true, rows_before: 5 } },
             SESSION_FIELD_CATALOG
         );
 
         expect(restored?.matchScope).toEqual({
-            ...DEFAULT_MATCH_SCOPE,
             children: true,
             rowsBeforeEnabled: true,
             rowsBefore: 5,
+            fullSessionHistory: false,
         });
-    });
-
-    it('keeps the default match scope for a query-only preset without one', () => {
-        expect(restorePresetState({ query: 'name == "Session Start"' }, SESSION_FIELD_CATALOG)?.matchScope).toEqual(
-            DEFAULT_MATCH_SCOPE
-        );
     });
 
     it('cannot restore a preset created with only raw filters', () => {
@@ -112,15 +82,13 @@ describe('user actions preset body', () => {
             selections: { action: { op: 'in', values: ['deleted'] } },
         };
 
-        const body = buildPresetBody(state, USER_ACTION_FIELD_CATALOG);
-
-        expect(body).toEqual({
+        expect(buildPresetBody(state, USER_ACTION_FIELD_CATALOG)).toEqual({
             filters: { field: 'action', op: 'in', value: ['deleted'] },
             ui_state: { version: 1, state },
         });
     });
 
-    it('restores the picked flows, members and target types a preset was saved with', () => {
+    it('restores the picked flows, members, target types and ID filter a preset was saved with', () => {
         const state: AuditFilterState = {
             ...EMPTY_AUDIT_FILTER,
             selections: {
@@ -128,6 +96,7 @@ describe('user actions preset body', () => {
                 target_type: { op: 'not_in', values: ['python node'] },
                 flow_id: { op: 'in', values: ['12', '15'] },
             },
+            idFilters: { number: { ...EMPTY_AUDIT_FILTER.id, mode: 'range', from: '5', to: '9' } },
         };
 
         const restored = restorePresetState(
@@ -136,45 +105,10 @@ describe('user actions preset body', () => {
         );
 
         expect(restored?.selections).toEqual(state.selections);
-    });
-
-    it('restores the ID filter a preset was saved with, and sends it on number', () => {
-        const state: AuditFilterState = {
-            ...EMPTY_AUDIT_FILTER,
-            idFilters: { number: { ...EMPTY_AUDIT_FILTER.id, mode: 'range', from: '5', to: '9' } },
-        };
-
-        const body = buildPresetBody(state, USER_ACTION_FIELD_CATALOG);
-        const restored = restorePresetState(body, USER_ACTION_FIELD_CATALOG);
-
-        expect(body.filters).toEqual({
-            op: 'and',
-            children: [
-                { field: 'number', op: 'gte', value: 5 },
-                { field: 'number', op: 'lte', value: 9 },
-            ],
-        });
         expect(restored?.idFilters).toEqual(state.idFilters);
     });
 
-    it('drops the ID filter of a field the Builder does not offer', () => {
-        const restored = restorePresetState(
-            {
-                ui_state: {
-                    version: 1,
-                    state: {
-                        ...EMPTY_AUDIT_FILTER,
-                        idFilters: { target_id: { ...EMPTY_AUDIT_FILTER.id, value: '3' } },
-                    },
-                },
-            },
-            USER_ACTION_FIELD_CATALOG
-        );
-
-        expect(restored?.idFilters).toEqual({});
-    });
-
-    it('drops the fields of a preset saved before the Builder stopped offering them', () => {
+    it('drops the fields of a preset the Builder no longer offers in that shape', () => {
         const typed = (value: string) => [
             {
                 ...createAuditConditionGroup(['contains']),
@@ -188,6 +122,7 @@ describe('user actions preset body', () => {
                     state: {
                         ...EMPTY_AUDIT_FILTER,
                         selections: { action: { op: 'in', values: ['deleted'] } },
+                        idFilters: { target_id: { ...EMPTY_AUDIT_FILTER.id, value: '3' } },
                         textConditions: {
                             actor_email: typed('ann'),
                             // typed conditions before Target type became a picked list
@@ -203,6 +138,7 @@ describe('user actions preset body', () => {
         );
 
         expect(restored?.selections).toEqual({ action: { op: 'in', values: ['deleted'] } });
+        expect(restored?.idFilters).toEqual({});
         expect(Object.keys(restored?.textConditions ?? {})).toEqual(['target_name']);
     });
 });

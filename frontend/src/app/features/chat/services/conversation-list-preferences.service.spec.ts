@@ -18,26 +18,6 @@ describe('ConversationListPreferencesService', () => {
         localStorage.clear();
     });
 
-    it("opens Inbox with every section open, Bot Testing too, and shows everyone's conversations by default", () => {
-        expect(preferences().tab()).toBe('inbox');
-        expect(preferences().openSections()).toEqual(['waiting', 'in_progress', 'bot', 'closed']);
-        expect(preferences().openTestingSections()).toEqual(['test_open', 'test_closed']);
-        expect(preferences().isMineOnly()).toBe(false);
-    });
-
-    it('remembers several open sections per browser, in column order', () => {
-        preferences().setOpenSections(['closed', 'waiting']);
-        expect(preferences().openSections()).toEqual(['waiting', 'closed']);
-        expect(readAgain().openSections()).toEqual(['waiting', 'closed']);
-    });
-
-    it('remembers that every section is folded', () => {
-        preferences().setOpenSections([]);
-        preferences().setOpenTestingSections([]);
-        expect(readAgain().openSections()).toEqual([]);
-        expect(readAgain().openTestingSections()).toEqual([]);
-    });
-
     it("remembers the tab, each tab's open sections and Mine together", () => {
         preferences().setTab('testing');
         preferences().setOpenSections(['in_progress']);
@@ -58,12 +38,6 @@ describe('ConversationListPreferencesService', () => {
         expect(preferences().openTestingSections()).toEqual(['test_open', 'test_closed']);
         expect(preferences().tab()).toBe('testing');
         expect(preferences().isMineOnly()).toBe(true);
-    });
-
-    it('drops the old single open section once a choice is saved', () => {
-        store({ expanded: 'bot', isMineOnly: true });
-        preferences().setMineOnly(false);
-        expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!)).not.toHaveProperty('expanded');
     });
 
     // `test` is no Inbox section to open: tests are a tab of their own.

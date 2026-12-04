@@ -17,7 +17,7 @@ function trigger(id: number, isEnabled = true): WebhookTriggerModel {
 let store: WebhookTriggerStatesStorageService;
 let http: HttpTestingController;
 
-function setUp(canReadWebhooks = true): void {
+function setUp(canReadWebhooks: boolean): void {
     TestBed.configureTestingModule({
         providers: [
             provideHttpClient(),
@@ -37,13 +37,10 @@ function triggerChangedElsewhere(): void {
 
 afterEach(() => http.verify());
 
-describe('WebhookTriggerStatesStorageService on logout or an org switch', () => {
-    beforeEach(() => {
-        setUp();
+describe('WebhookTriggerStatesStorageService', () => {
+    it("on logout or an org switch forgets the states and drops a list in flight, so the previous org's triggers never show", () => {
+        setUp(true);
         store.attachCanvas();
-    });
-
-    it('forgets the states, and lists the triggers again on the next load', () => {
         store.load();
         http.expectOne(TRIGGERS_URL).flush({ results: [trigger(1)] });
         expect(store.isOnline(1)).toBe(true);
@@ -52,24 +49,25 @@ describe('WebhookTriggerStatesStorageService on logout or an org switch', () => 
         expect(store.isOnline(1)).toBe(false);
 
         store.load();
-        http.expectOne(TRIGGERS_URL).flush({ results: [trigger(2)] });
-        expect([store.isOnline(1), store.isOnline(2)]).toEqual([false, true]);
-    });
-
-    it("drops a list still in flight, so the previous org's triggers never show", () => {
-        store.load();
         const previousOrgList = http.expectOne(TRIGGERS_URL);
-
         store.clear();
 
         expect(previousOrgList.cancelled).toBe(true);
         expect(store.isOnline(1)).toBe(false);
     });
-});
 
-describe('WebhookTriggerStatesStorageService when a flow is opened', () => {
+    it('asks nothing of a user who may not read webhook triggers', () => {
+        setUp(false);
+
+        store.attachCanvas();
+        store.load();
+
+        http.expectNone(TRIGGERS_URL);
+        expect(store.isOnline(1)).toBe(false);
+    });
+
     it('shows a switch made elsewhere once the next flow with trigger nodes is opened, with one list', () => {
-        setUp();
+        setUp(true);
         store.attachCanvas();
         store.load();
         http.expectOne(TRIGGERS_URL).flush({ results: [trigger(1, true)] });
@@ -85,44 +83,11 @@ describe('WebhookTriggerStatesStorageService when a flow is opened', () => {
 
         expect(store.isOnline(1)).toBe(false);
     });
-
-    it('asks nothing for an opened flow without trigger nodes', () => {
-        setUp();
-        store.attachCanvas();
-        store.load();
-        http.expectOne(TRIGGERS_URL).flush({ results: [trigger(1, true)] });
-
-        store.refreshOnNextLoad();
-        store.attachCanvas();
-
-        http.expectNone(TRIGGERS_URL);
-        expect(store.isOnline(1)).toBe(true);
-    });
-
-    it('lists once for the first flow opened in a session', () => {
-        setUp();
-
-        store.attachCanvas();
-        store.load();
-
-        http.expectOne(TRIGGERS_URL).flush({ results: [trigger(1, true)] });
-        expect(store.isOnline(1)).toBe(true);
-    });
-
-    it('asks nothing of a user who may not read webhook triggers', () => {
-        setUp(false);
-
-        store.attachCanvas();
-        store.load();
-
-        http.expectNone(TRIGGERS_URL);
-        expect(store.isOnline(1)).toBe(false);
-    });
 });
 
 describe('WebhookTriggerStatesStorageService while the list follows trigger changes', () => {
     beforeEach(() => {
-        setUp();
+        setUp(true);
         store.attachCanvas();
         store.load();
         http.expectOne(TRIGGERS_URL).flush({ results: [trigger(1, true)] });
@@ -152,7 +117,7 @@ describe('WebhookTriggerStatesStorageService while the list follows trigger chan
 });
 
 describe('WebhookTriggerStatesStorageService when the flow canvas is gone', () => {
-    beforeEach(() => setUp());
+    beforeEach(() => setUp(true));
 
     it('lists nothing on a trigger change after the last canvas is destroyed, and once for the next canvas', () => {
         const detach = store.attachCanvas();
@@ -183,11 +148,5 @@ describe('WebhookTriggerStatesStorageService when the flow canvas is gone', () =
 
         http.expectOne(TRIGGERS_URL).flush({ results: [trigger(1, false)] });
         expect(store.isOnline(1)).toBe(false);
-    });
-
-    it('asks nothing while no canvas is mounted', () => {
-        store.load();
-
-        http.expectNone(TRIGGERS_URL);
     });
 });

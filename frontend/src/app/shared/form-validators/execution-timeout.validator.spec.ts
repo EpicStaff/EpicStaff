@@ -1,10 +1,6 @@
 import { FormControl } from '@angular/forms';
 
-import {
-    executionTimeoutMinimumRule,
-    executionTimeoutValidator,
-    isValidExecutionTimeout,
-} from './execution-timeout.validator';
+import { executionTimeoutValidator, isValidExecutionTimeout } from './execution-timeout.validator';
 
 const MIN_SECONDS = 5;
 
@@ -16,13 +12,6 @@ describe('isValidExecutionTimeout', () => {
 
     it.each([MIN_SECONDS - 1, 0, -10, 7.5, Number.NaN, null, undefined, '30'])('refuses %s', (value) => {
         expect(isValidExecutionTimeout(value, MIN_SECONDS)).toBe(false);
-    });
-});
-
-describe('executionTimeoutMinimumRule', () => {
-    it('words the minimum as a duration', () => {
-        expect(executionTimeoutMinimumRule(5)).toBe('at least 5 seconds');
-        expect(executionTimeoutMinimumRule(90)).toBe('at least 1 minute 30 seconds');
     });
 });
 

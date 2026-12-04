@@ -31,46 +31,23 @@ describe('settings guards', () => {
         return result === true ? true : TestBed.inject(Router).serializeUrl(result as UrlTree);
     }
 
-    describe('settingsGuard', () => {
-        it('lets a role that reads only the audit trail into Settings while plugins are on', () => {
-            expect(run(settingsGuard, AUDIT_ONLY, true)).toBe(true);
-        });
+    it('admits a role to Settings and plugin activity only when it holds the matching permission and plugins are on', () => {
+        expect(run(settingsGuard, AUDIT_ONLY, true)).toBe(true);
+        expect(run(settingsGuard, AUDIT_ONLY, false)).toBe('/profile');
+        expect(run(settingsGuard, { [ResourceCode.Voice]: [ActionCode.Read] }, false)).toBe(true);
 
-        it('keeps that role out while plugins are off', () => {
-            expect(run(settingsGuard, AUDIT_ONLY, false)).toBe('/profile');
-        });
-
-        it('still lets in a role with a settings permission and nothing else', () => {
-            expect(run(settingsGuard, { [ResourceCode.Voice]: [ActionCode.Read] }, false)).toBe(true);
-        });
+        expect(run(pluginActivityPermissionGuard, AUDIT_ONLY, true)).toBe(true);
+        expect(run(pluginActivityPermissionGuard, AUDIT_ONLY, false)).toBe('/profile');
+        expect(run(pluginActivityPermissionGuard, { [ResourceCode.Secrets]: [ActionCode.Read] }, true)).toBe(
+            '/profile'
+        );
     });
 
-    describe('settingsIndexGuard', () => {
-        it('sends a role that reads only the audit trail to plugin activity while plugins are on', () => {
-            expect(run(settingsIndexGuard, AUDIT_ONLY, true)).toBe('/settings/plugin-activity');
-        });
-
-        it('sends that role to the default route while plugins are off', () => {
-            expect(run(settingsIndexGuard, AUDIT_ONLY, false)).toBe('/profile');
-        });
-
-        it('prefers Secrets over plugin activity', () => {
-            const grants: Grants = { ...AUDIT_ONLY, [ResourceCode.Secrets]: [ActionCode.Read] };
-
-            expect(run(settingsIndexGuard, grants, true)).toBe('/settings/secrets');
-        });
-    });
-
-    describe('pluginActivityPermissionGuard', () => {
-        it('admits Read on Audit while plugins are on', () => {
-            expect(run(pluginActivityPermissionGuard, AUDIT_ONLY, true)).toBe(true);
-        });
-
-        it('refuses it while plugins are off, and refuses a role without Read on Audit', () => {
-            expect(run(pluginActivityPermissionGuard, AUDIT_ONLY, false)).toBe('/profile');
-            expect(run(pluginActivityPermissionGuard, { [ResourceCode.Secrets]: [ActionCode.Read] }, true)).toBe(
-                '/profile'
-            );
-        });
+    it('sends the Settings index to the first tab the role may see', () => {
+        expect(run(settingsIndexGuard, AUDIT_ONLY, true)).toBe('/settings/plugin-activity');
+        expect(run(settingsIndexGuard, AUDIT_ONLY, false)).toBe('/profile');
+        expect(run(settingsIndexGuard, { ...AUDIT_ONLY, [ResourceCode.Secrets]: [ActionCode.Read] }, true)).toBe(
+            '/settings/secrets'
+        );
     });
 });

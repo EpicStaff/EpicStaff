@@ -1,7 +1,5 @@
 import { FullMembership } from '@shared/models';
 
-import { MembershipChanges } from '../models/membership-changes.model';
-import { OrgAssignment } from '../models/org-assignment.model';
 import { diffMemberships } from './membership-diff.util';
 
 const MEMBER = 1;
@@ -17,47 +15,24 @@ function membership(id: number, orgId: number, roleId: number): FullMembership {
     };
 }
 
-const NO_CHANGES: MembershipChanges = { toCreate: [], toChangeRole: [], membershipIdsToRemove: [] };
-
 describe('diffMemberships', () => {
-    it.each<[string, FullMembership[], OrgAssignment[], number[], MembershipChanges]>([
-        [
-            'nothing changed sends nothing',
-            [membership(100, 10, MEMBER)],
-            [{ orgId: 10, roleId: MEMBER }],
-            [10],
-            NO_CHANGES,
-        ],
-        [
-            'an organization that was not shown keeps its membership',
-            [membership(100, 10, MEMBER), membership(200, 20, ADMIN)],
-            [{ orgId: 10, roleId: MEMBER }],
-            [10],
-            NO_CHANGES,
-        ],
-        ['nothing shown removes nothing', [membership(100, 10, MEMBER)], [], [], NO_CHANGES],
-        [
-            'an unticked shown organization is removed',
-            [membership(100, 10, MEMBER), membership(200, 20, ADMIN)],
-            [{ orgId: 10, roleId: MEMBER }],
-            [10, 20],
-            { ...NO_CHANGES, membershipIdsToRemove: [200] },
-        ],
-        [
-            'a new role in a shown organization changes the role',
-            [membership(100, 10, MEMBER)],
-            [{ orgId: 10, roleId: ADMIN }],
-            [10],
-            { ...NO_CHANGES, toChangeRole: [{ membershipId: 100, roleId: ADMIN }] },
-        ],
-        [
-            'a newly ticked organization is created',
-            [],
-            [{ orgId: 30, roleId: MEMBER }],
-            [30],
-            { ...NO_CHANGES, toCreate: [{ orgId: 30, roleId: MEMBER }] },
-        ],
-    ])('%s', (_case, existing, assignments, shownOrgIds, expected) => {
-        expect(diffMemberships(existing, assignments, new Set(shownOrgIds))).toEqual(expected);
+    it('creates ticked, re-roles changed and removes unticked shown memberships, keeping unshown ones', () => {
+        const existing = [
+            membership(100, 10, MEMBER), // role changed
+            membership(200, 20, ADMIN), // shown and unticked
+            membership(400, 40, MEMBER), // never shown
+            membership(500, 50, MEMBER), // unchanged
+        ];
+        const assignments = [
+            { orgId: 10, roleId: ADMIN },
+            { orgId: 30, roleId: MEMBER },
+            { orgId: 50, roleId: MEMBER },
+        ];
+
+        expect(diffMemberships(existing, assignments, new Set([10, 20, 30, 50]))).toEqual({
+            toCreate: [{ orgId: 30, roleId: MEMBER }],
+            toChangeRole: [{ membershipId: 100, roleId: ADMIN }],
+            membershipIdsToRemove: [200],
+        });
     });
 });

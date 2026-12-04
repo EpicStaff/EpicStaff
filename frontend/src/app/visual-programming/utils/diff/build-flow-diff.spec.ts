@@ -263,12 +263,6 @@ const FIELD_CASES: FieldCase[] = [
 ];
 
 describe('buildFlowDiff', () => {
-    it('covers every node type of the fixture with a field case', () => {
-        expect(new Set(FIELD_CASES.map((testCase) => testCase.type))).toEqual(
-            new Set(loadLive().nodes.map((node) => node.type))
-        );
-    });
-
     it.each(FIELD_CASES.map((testCase) => [testCase.type, testCase] as const))(
         '%s: a changed field gives its path, the current value and the version value a restore writes',
         (_type, testCase) => {

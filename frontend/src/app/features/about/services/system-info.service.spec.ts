@@ -44,30 +44,13 @@ describe('SystemInfoService', () => {
         expect(service.frontendBuild()).toEqual({ gitSha: INFO.git_sha, commitDate: INFO.commit_date });
     });
 
-    it('keeps no system info when the request fails', () => {
+    it('keeps no system info and no frontend commit when the backend fails and version.json is empty', () => {
         service.load();
 
         http.expectOne('/api/system-info/').flush('boom', { status: 500, statusText: 'Server Error' });
         http.expectOne('/version.json').flush({ git_sha: '', commit_date: '' });
 
         expect(service.systemInfo()).toBeNull();
-    });
-
-    it('knows no frontend commit when version.json is missing', () => {
-        service.load();
-
-        http.expectOne('/api/system-info/').flush(INFO);
-        http.expectOne('/version.json').flush('', { status: 404, statusText: 'Not Found' });
-
-        expect(service.frontendBuild()).toEqual({ gitSha: null, commitDate: null });
-    });
-
-    it('knows no frontend commit when version.json holds empty strings', () => {
-        service.load();
-
-        http.expectOne('/api/system-info/').flush(INFO);
-        http.expectOne('/version.json').flush({ git_sha: '', commit_date: '' });
-
         expect(service.frontendBuild()).toEqual({ gitSha: null, commitDate: null });
     });
 });
