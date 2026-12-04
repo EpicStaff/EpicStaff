@@ -46,7 +46,7 @@ def quota_client(superadmin_client: ApiClient, superadmin_access_token: Secret) 
 @pytest.fixture(scope="module")
 def bystander_client(superadmin_client: ApiClient, superadmin_access_token: Secret) -> Iterator[ApiClient]:
     """Another organization that stays untouched: its quota must not move."""
-    yield from new_org_client(superadmin_client, superadmin_access_token, "e2e-quota-bystander")
+    yield from new_org_client(superadmin_client, superadmin_access_token, prefix="e2e-quota-bystander")
 
 
 @pytest.fixture(scope="module")
