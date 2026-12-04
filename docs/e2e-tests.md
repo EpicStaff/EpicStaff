@@ -299,7 +299,7 @@ journey checks.
   `app-custom-input`, `app-select`, `app-search`), chain `.locator("button")` /
   `.locator("input")` / `.locator("textarea")` to reach the native element. Repeated ids (cards,
   rows, options) are narrowed with `.filter(has_text=<user data>)`.
-- **Assertions.** Use `expect(...)`, which waits; never `time.sleep` or `wait_for_timeout`.
+- **Assertions.** Use `expect(...)`, which waits (up to 15 s, set in `fixtures/ui.py`: late in a full run the lists hold hundreds of test items and load slowly); never `time.sleep` or `wait_for_timeout`.
 - **Let a page finish loading before the next `goto`.** Each load refreshes the login token,
   and refresh tokens are single-use: a `goto` that aborts that refresh logs the user out.
   Wait for something the page shows first.

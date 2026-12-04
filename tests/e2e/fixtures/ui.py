@@ -18,7 +18,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 
 import pytest
-from playwright.sync_api import Page, Playwright
+from playwright.sync_api import Page, Playwright, expect
 
 from helpers.api import BASE_URL, ApiClient
 from helpers.bootstrap import (
@@ -38,6 +38,9 @@ from helpers.ui import log_in, switch_organization
 TEST_ID_ATTRIBUTE = "data-test"
 # A desktop window; journeys must not depend on the sidebar being expanded or collapsed.
 VIEWPORT = {"width": 1440, "height": 900}
+# How long `expect(...)` waits (Playwright's default is 5 s). Late in a full run the organization
+# holds hundreds of test flows and sessions, and the lists take longer than 5 s to load.
+UI_EXPECT_TIMEOUT_MS = 15_000
 # Auto-starts for a new user who may apply the quickstart; it would cover the page.
 QUICK_START_TOUR_KEY = "quick-start"
 # The editor's Run starts a session with the Start node's saved variables.
@@ -129,6 +132,7 @@ def create_ui_user(
 def browser_context_args(browser_context_args: dict, playwright: Playwright) -> dict:
     """`page.goto("/...")` goes to nginx, the same entry point a user reaches."""
     playwright.selectors.set_test_id_attribute(TEST_ID_ATTRIBUTE)
+    expect.set_options(timeout=UI_EXPECT_TIMEOUT_MS)
     return {**browser_context_args, "base_url": BASE_URL, "viewport": VIEWPORT}
 
 
