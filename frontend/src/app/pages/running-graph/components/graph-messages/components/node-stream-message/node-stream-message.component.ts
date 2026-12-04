@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, input, signal } from '@angular/core';
 import { AppSvgIconComponent } from '@shared/components';
+import { formatDurationMs } from '@shared/utils';
 
 import {
     AgentNodeStreamMessageData,
@@ -144,6 +145,9 @@ const NODE_TYPE_STYLE: Record<NodeStreamType, { icon: string; color: string }> =
                                                         [class.is-error]="isStepError(step)"
                                                     />
                                                     <span class="step-summary">{{ getStepSummary(step) }}</span>
+                                                    @if (durationLabel(step); as duration) {
+                                                        <span class="step-duration">{{ duration }}</span>
+                                                    }
                                                 </button>
 
                                                 <div
@@ -416,6 +420,13 @@ const NODE_TYPE_STYLE: Record<NodeStreamType, { icon: string; color: string }> =
             font-weight: 500;
         }
 
+        .step-duration {
+            color: var(--color-text-secondary);
+            font-size: var(--text-body-size);
+            font-weight: var(--text-body-weight);
+            line-height: var(--text-body-line-height);
+        }
+
         .step-content {
             display: flex;
             flex-direction: column;
@@ -608,6 +619,11 @@ export class NodeStreamMessageComponent {
 
     getStepSummary(step: NodeStreamToolStep): string {
         return step.call?.name ?? step.result?.name ?? 'Tool step';
+    }
+
+    // A step still waiting for its result has no time yet.
+    protected durationLabel(step: NodeStreamToolStep): string | null {
+        return formatDurationMs(step.result?.duration_ms);
     }
 
     truncate(str: string, max: number): string {

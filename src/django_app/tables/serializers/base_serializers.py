@@ -7,8 +7,6 @@ from rbac.scoping.fields import (
 from rest_framework import serializers
 from tables.models.secret_models import Secret
 from tables.models.webhook_models import (
-    NgrokWebhookConfig,
-    ProviderType,
     WebhookSourceMode,
     WebhookTrigger,
     WebhookTriggerAuthKind,
@@ -23,7 +21,6 @@ from tables.services.webhook_allowed_senders import (
 )
 from tables.services.webhook_reachability import (
     TELEGRAM_NEEDS_PUBLIC_HTTPS,
-    TWILIO_NEEDS_PUBLIC_HTTPS,
     is_public_https_url,
 )
 from tables.services.webhook_trigger_service import (
@@ -34,28 +31,6 @@ from tables.services.webhook_trigger_service import (
     build_webhook_url,
     validate_path_uniqueness,
 )
-from utils.logger import logger
-
-
-class NgrokConfigInlineSerializer(serializers.Serializer):
-    # Nested, so this serializer has no instance of its own: the kept-link field reads
-    # the persisted token from the parent trigger's `ngrok` row.
-    parent_attribute = "ngrok"
-
-    name = serializers.CharField(max_length=50)
-    auth_token_secret_id = KeptLinkPrimaryKeyRelatedField(
-        queryset=Secret.all_objects.all(),
-        source="auth_token_secret",
-        required=False,
-        allow_null=True,
-    )
-    domain = serializers.CharField(
-        max_length=255, required=False, allow_blank=True, allow_null=True
-    )
-    region = serializers.ChoiceField(
-        choices=NgrokWebhookConfig.Region.choices,
-        default=NgrokWebhookConfig.Region.EU,
-    )
 
 
 class WebhookTriggerNestedSerializer(
@@ -63,11 +38,6 @@ class WebhookTriggerNestedSerializer(
     LastEditFieldsSerializerMixin,
     serializers.ModelSerializer,
 ):
-    provider_type = serializers.ChoiceField(
-        choices=ProviderType.choices, required=False, allow_null=True
-    )
-    ngrok_config = NgrokConfigInlineSerializer(required=False, allow_null=True)
-
     auth_secret_id = KeptLinkPrimaryKeyRelatedField(
         queryset=Secret.all_objects.all(),
         required=False,
@@ -78,7 +48,6 @@ class WebhookTriggerNestedSerializer(
         choices=[
             WebhookTriggerAuthKind.WEBHOOK,
             WebhookTriggerAuthKind.TELEGRAM,
-            WebhookTriggerAuthKind.TWILIO,
         ],
         required=False,
         write_only=True,
@@ -108,19 +77,14 @@ class WebhookTriggerNestedSerializer(
         required=False,
         help_text=(
             "Online (true, the default on create) or Offline. An offline trigger's URLs "
-            "answer 404, it starts no flow, its ngrok tunnel is closed and calls to a Twilio "
-            "channel that uses it are refused; switching it back on serves the same URL "
+            "answer 404 and it starts no flow; switching it back on serves the same URL "
             "again. Omitted on update: unchanged."
         ),
     )
 
     def create(self, validated_data):
-        # A true create — always inserts a new row. `validate()` already
-        # rejects a `path` the organization holds before we get here (path is
-        # unique per organization regardless of provider_type), so this always
-        # creates a brand-new WebhookTrigger row. No existing-row lookup/merge/
-        # config-deletion here — that get-or-create behavior used to
-        # hijack another provider's row on a path collision.
+        # A true create: `validate()` already rejected a path the organization holds,
+        # so this always inserts a new WebhookTrigger row.
         request = self.context.get("request")
         org_id = resolve_active_org_id(request) if request is not None else None
         if org_id is None:
@@ -133,11 +97,9 @@ class WebhookTriggerNestedSerializer(
                 org_id=org_id,
                 created_by=validated_data.get("created_by"),
                 path=validated_data.get("path"),
-                provider_type=validated_data.get("provider_type"),
                 source_mode=validated_data["source_mode"],
                 allowed_source_cidrs=validated_data["allowed_source_cidrs"],
                 is_enabled=validated_data.get("is_enabled", True),
-                ngrok_config=validated_data.get("ngrok_config"),
                 # A new trigger has no auth yet, so nothing to compare the request with.
                 auth=self._requested_auth(None, validated_data),
             )
@@ -180,20 +142,16 @@ class WebhookTriggerNestedSerializer(
         return saved.trigger
 
     def update(self, instance, validated_data):
-        # Update the existing trigger in place (no get_or_create) so a
-        # provider_type change re-points the same row instead of spawning
-        # a new WebhookTrigger. A setting the request leaves out keeps its value.
+        # A setting the request leaves out keeps its value.
         try:
             saved = WebhookTriggerService().update_trigger(
                 instance,
                 path=validated_data.get("path", instance.path),
-                provider_type=validated_data.get("provider_type", instance.provider_type),
                 source_mode=validated_data.get("source_mode", instance.source_mode),
                 allowed_source_cidrs=validated_data.get(
                     "allowed_source_cidrs", instance.allowed_source_cidrs
                 ),
                 is_enabled=validated_data.get("is_enabled", instance.is_enabled),
-                ngrok_config=validated_data.get("ngrok_config"),
                 auth=self._requested_auth(instance, validated_data),
             )
         except WebhookTriggerAuthRefusedError as error:
@@ -203,24 +161,17 @@ class WebhookTriggerNestedSerializer(
 
     def to_representation(self, instance):
         rep = super().to_representation(instance)
-        ngrok = getattr(instance, "ngrok", None)
-        rep["ngrok_config"] = NgrokConfigInlineSerializer(ngrok).data if ngrok else None
-        try:
-            base_url = WebhookTriggerService().get_tunnel_url_for_trigger(instance)
-            if base_url is None:
-                rep["live_url"] = None
-                rep["legacy_url"] = None
-            else:
-                rep["live_url"] = build_webhook_url(base_url, instance)
-                rep["legacy_url"] = build_legacy_webhook_url(base_url, instance)
-        except Exception:
-            logger.exception("Failed to resolve live_url for WebhookTrigger id=%s", instance.pk)
+        base_url = WebhookTriggerService().get_public_base_url(instance)
+        if base_url is None:
             rep["live_url"] = None
             rep["legacy_url"] = None
+        else:
+            rep["live_url"] = build_webhook_url(base_url, instance)
+            rep["legacy_url"] = build_legacy_webhook_url(base_url, instance)
 
         auth = getattr(instance, "auth", None)
         # The id only, never the name or value: an edit form pre-selects it and
-        # resolves the label from the secrets list, as with `auth_token_secret_id`.
+        # resolves the label from the secrets list.
         rep["auth"] = (
             {
                 "kind": auth.kind,
@@ -251,12 +202,6 @@ class WebhookTriggerNestedSerializer(
     def validate(self, data):
         data = super().validate(data)
 
-        provider_type = data.get("provider_type")
-        effective_provider = data.get(
-            "provider_type", self.instance.provider_type if self.instance else None
-        )
-        ngrok = data.get("ngrok_config")
-
         path = data.get("path", self.instance.path if self.instance else None)
         if self.instance is not None:
             org_id = self.instance.org_id
@@ -272,20 +217,7 @@ class WebhookTriggerNestedSerializer(
         except DjangoValidationError as e:
             raise serializers.ValidationError(e.messages[0] if e.messages else str(e)) from e
 
-        if ngrok and effective_provider == ProviderType.DIRECT:
-            raise serializers.ValidationError(
-                "ngrok_config is not allowed when provider_type is 'direct'."
-            )
-        if provider_type == ProviderType.NGROK and not ngrok:
-            raise serializers.ValidationError(
-                "ngrok_config is required when provider_type is 'ngrok'."
-            )
-
-        switch_refusal = self._refusal_to_switch_to_direct(data, effective_provider)
-        if switch_refusal:
-            raise serializers.ValidationError({"provider_type": switch_refusal})
-
-        auth_refusal = self._refusal_to_set_auth_on_direct(data, effective_provider)
+        auth_refusal = self._refusal_to_set_auth_needing_public_https(data)
         if auth_refusal:
             # Reported on the field the request sent: a rotated secret alone keeps the kind.
             field = "auth_kind" if "auth_kind" in data else "auth_secret_id"
@@ -320,56 +252,15 @@ class WebhookTriggerNestedSerializer(
             raise serializers.ValidationError({"allowed_source_cidrs": str(error)}) from error
         data["source_mode"] = source_mode
 
-    def _refusal_to_switch_to_direct(
-        self, data: dict, effective_provider: str | None
-    ) -> str | None:
-        """Why an existing trigger cannot become direct: Telegram or Twilio already use it
-        and this server has no public https address for them to call."""
-        trigger = self.instance
-        if (
-            trigger is None
-            or effective_provider != ProviderType.DIRECT
-            or trigger.provider_type == ProviderType.DIRECT
-            or is_public_https_url(settings.WEBHOOK_PUBLIC_BASE_URL)
-        ):
-            return None
-
-        existing_auth = getattr(trigger, "auth", None)
-        # update() is not atomic (see SecretUseCheckedViewSetMixin), so a refusal from
-        # set_trigger_auth_secret comes after the path and provider are saved. Refusals
-        # that can be judged up front are made here and in _refusal_to_set_auth_on_direct;
-        # the rest (a changed auth kind, a node of another type, a secret that is too short
-        # or not a valid Telegram token) still leave the path and provider saved. That is
-        # why the stored kind decides here, not the requested one: a request asking for
-        # another kind would pass this check and then be refused after the switch.
-        auth_kind = existing_auth.kind if existing_auth else data.get("auth_kind")
-        # all_objects: a binned channel or node still holds its trigger and comes back with
-        # it on restore, as set_trigger_auth_secret counts them.
-        if (
-            auth_kind == WebhookTriggerAuthKind.TWILIO
-            or trigger.twilio_channels(manager="all_objects").exists()
-        ):
-            return TWILIO_NEEDS_PUBLIC_HTTPS
-        if (
-            auth_kind == WebhookTriggerAuthKind.TELEGRAM
-            or trigger.telegram_trigger_nodes(manager="all_objects").exists()
-        ):
-            return TELEGRAM_NEEDS_PUBLIC_HTTPS
-        return None
-
-    def _refusal_to_set_auth_on_direct(
-        self, data: dict, effective_provider: str | None
-    ) -> str | None:
-        """Why the requested Telegram or Twilio auth cannot be set: the trigger will be
-        direct and this server has no public https address for them to call.
+    def _refusal_to_set_auth_needing_public_https(self, data: dict) -> str | None:
+        """Why the requested Telegram auth cannot be set: this server has no public https
+        address for Telegram to call.
 
         Judged before anything is saved, for a new trigger and an existing one alike;
         set_trigger_auth_secret refuses the same, but in update() only after the path and
-        provider are saved and sent to the webhook service.
+        the other settings are saved and sent to the webhook service.
         """
-        if effective_provider != ProviderType.DIRECT or is_public_https_url(
-            settings.WEBHOOK_PUBLIC_BASE_URL
-        ):
+        if is_public_https_url(settings.WEBHOOK_PUBLIC_BASE_URL):
             return None
 
         requested_auth = self._requested_auth(self.instance, data)
@@ -378,8 +269,6 @@ class WebhookTriggerNestedSerializer(
         kind, _ = requested_auth
         if kind == WebhookTriggerAuthKind.TELEGRAM:
             return TELEGRAM_NEEDS_PUBLIC_HTTPS
-        if kind == WebhookTriggerAuthKind.TWILIO:
-            return TWILIO_NEEDS_PUBLIC_HTTPS
         return None
 
     class Meta:
@@ -387,8 +276,6 @@ class WebhookTriggerNestedSerializer(
         fields = [
             "id",
             "path",
-            "provider_type",
-            "ngrok_config",
             "auth_secret_id",
             "auth_kind",
             "public_id",

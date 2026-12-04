@@ -143,7 +143,7 @@ class TestRestoreRunsSaveSignals:
         secret = Secret(org=graph.org, name="restore-telegram-key")
         secret_encryption.encrypt(text="12345:fake_key").write_to(secret)
         secret.save()
-        trigger = WebhookTrigger.objects.create(path="restore-telegram", provider_type=None, org=graph.org)
+        trigger = WebhookTrigger.objects.create(path="restore-telegram", org=graph.org)
         WebhookTriggerAuth.objects.create(trigger=trigger, kind=WebhookTriggerAuthKind.TELEGRAM)
         node = TelegramTriggerNode.objects.create(
             node_name="bot", telegram_bot_api_key_secret=secret, graph=graph, webhook_trigger=trigger

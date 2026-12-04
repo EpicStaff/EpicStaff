@@ -228,14 +228,10 @@ RUN_REFERENCES: tuple[FollowField | FollowChildren, ...] = (
     # Webhooks.
     FollowChildren("tables.WebhookTriggerAuth", "trigger"),
     FollowField("tables.WebhookTriggerAuth", "secret"),
-    FollowChildren("tables.NgrokWebhookConfig", "trigger"),
-    FollowField("tables.NgrokWebhookConfig", "auth_token_secret"),
-    FollowChildren("tables.DirectWebhookConfig", "trigger"),
     # Voice channels.
     FollowField("tables.RealtimeChannel", "realtime_agent_definition"),
     FollowChildren("tables.TwilioChannel", "channel"),
     FollowField("tables.TwilioChannel", "auth_token_secret"),
-    FollowField("tables.TwilioChannel", "webhook_trigger"),
 )
 
 # Every field whose markers a run resolves (`SecretResolver` fills each payload field whose

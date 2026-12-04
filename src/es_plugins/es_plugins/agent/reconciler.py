@@ -653,6 +653,9 @@ class PlacementController:
                 "django_app sent no database credentials for a placement with a database",
                 transient=False,
             )
+        # An attempt that fails may still have changed the database (its migrations commit one by
+        # one): until one succeeds, no package's start may skip provisioning and its checks.
+        self._provisioned_for = None
         database = self.database_for(wanted)
         async with database.lock:
             database.provisioning(wanted)

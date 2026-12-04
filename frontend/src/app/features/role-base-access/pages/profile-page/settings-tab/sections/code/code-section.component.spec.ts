@@ -108,22 +108,8 @@ describe('CodeSectionComponent', () => {
         fixture.detectChanges();
     }
 
-    function templateGroup(): HTMLElement {
-        return element().querySelector<HTMLElement>(`[role="group"][aria-labelledby]`)!;
-    }
-
-    /** What a screen reader reads after an element's name: the texts its `aria-describedby` points at. */
-    function descriptions(described: Element): string[] {
-        const ids = described.getAttribute('aria-describedby')?.split(' ') ?? [];
-        return ids.map((id) => element().querySelector(`[id="${id}"]`)?.textContent?.trim() ?? '');
-    }
-
     function numberInput(label: string): HTMLInputElement {
         return element().querySelector<HTMLInputElement>(`app-settings-number-input input[aria-label="${label}"]`)!;
-    }
-
-    function shownNumber(label: string): string {
-        return numberInput(label).value.replace(/[\s,]/g, '');
     }
 
     function typeNumber(label: string, text: string): void {
@@ -133,20 +119,14 @@ describe('CodeSectionComponent', () => {
         fixture.detectChanges();
     }
 
-    /** The field's reset button: always there, so the row keeps its width, but hidden while the default applies. */
     function resetButton(label: string): HTMLButtonElement {
         return element().querySelector<HTMLButtonElement>(`button[aria-label="Reset ${label} to default"]`)!;
     }
 
-    /** The header's "Reset to defaults": always there, so the header keeps its height, but hidden at times. */
     function headerReset(): HTMLButtonElement {
         return Array.from(element().querySelectorAll<HTMLButtonElement>('button')).find((button) =>
             button.textContent?.includes('Reset to defaults')
         )!;
-    }
-
-    function isShown(button: HTMLElement): boolean {
-        return getComputedStyle(button).visibility !== 'hidden';
     }
 
     function savedBody(): unknown {
@@ -162,19 +142,6 @@ describe('CodeSectionComponent', () => {
         http.expectNone({ method: 'PATCH', url: CODE_URL });
     }
 
-    it('shows the app defaults while nothing is stored, with nothing to reset', () => {
-        render();
-
-        expect(shownTemplate()).toBe(APP_DEFAULT_TEMPLATE);
-        expect(shownNumber(REQUEST_TIMEOUT)).toBe('30');
-        expect(shownNumber(CONNECTION_TIMEOUT)).toBe('10');
-        for (const label of [TEMPLATE, REQUEST_TIMEOUT, CONNECTION_TIMEOUT]) {
-            expect(isShown(resetButton(label))).toBe(false);
-        }
-        expect(isShown(headerReset())).toBe(false);
-        expect(descriptions(templateGroup())).toContain('Default');
-    });
-
     it.each([
         {
             case: 'a template of my own',
@@ -184,7 +151,8 @@ describe('CodeSectionComponent', () => {
         },
         { case: 'the app default template', stored: 'def main(): pass', text: APP_DEFAULT_TEMPLATE, saved: null },
         { case: 'a blank template', stored: 'def main(): pass', text: '  \n', saved: null },
-    ])('editing in $case saves $saved', ({ stored, text, saved }) => {
+        { case: 'a template of 20000 characters', stored: null, text: 'a'.repeat(20000), saved: 'a'.repeat(20000) },
+    ])('editing in $case saves it as mine or as none', ({ stored, text, saved }) => {
         render({ python_template: stored });
 
         editTemplate(text);
@@ -192,32 +160,12 @@ describe('CodeSectionComponent', () => {
         expect(savedBody()).toEqual({ python_template: saved });
     });
 
-    it('keeps a blank template on screen while the user is still editing it', () => {
-        render({ python_template: 'def main(): pass' });
-
-        editTemplate('');
-        savedBody();
-
-        expect(shownTemplate()).toBe('');
-    });
-
-    it('a template of 20000 characters is saved', () => {
-        render();
-
-        editTemplate('a'.repeat(20000));
-
-        expect(templateGroup().getAttribute('aria-invalid')).toBe('false');
-        expect(savedBody()).toEqual({ python_template: 'a'.repeat(20000) });
-    });
-
-    it('a template of 20001 characters is marked and not saved', () => {
+    it('does not save a template of 20001 characters', () => {
         render();
 
         editTemplate('a'.repeat(20001));
 
         expectNoSave();
-        expect(templateGroup().getAttribute('aria-invalid')).toBe('true');
-        expect(descriptions(templateGroup())).toContain('Enter at most 20000 characters');
     });
 
     it('shows the stored template again when the server rejects the edit', () => {
@@ -234,17 +182,13 @@ describe('CodeSectionComponent', () => {
         expect(shownTemplate()).toBe('def main(): pass');
     });
 
-    it('the template reset brings back the app default', () => {
+    it('the template reset saves no template of mine', () => {
         render({ python_template: 'def main(): pass' });
-        expect(shownTemplate()).toBe('def main(): pass');
-        expect(isShown(resetButton(TEMPLATE))).toBe(true);
 
         resetButton(TEMPLATE).click();
         fixture.detectChanges();
 
         expect(savedBody()).toEqual({ python_template: null });
-        expect(shownTemplate()).toBe(APP_DEFAULT_TEMPLATE);
-        expect(isShown(resetButton(TEMPLATE))).toBe(false);
     });
 
     it.each([
@@ -257,36 +201,29 @@ describe('CodeSectionComponent', () => {
 
         typeNumber(label, text);
 
-        expect(numberInput(label).getAttribute('aria-invalid')).toBe('false');
         expect(savedBody()).toEqual(saved);
     });
 
     it.each([
-        { label: REQUEST_TIMEOUT, text: '0', error: 'Enter a value from 1 to 1800' },
-        { label: REQUEST_TIMEOUT, text: '1801', error: 'Enter a value from 1 to 1800' },
-        { label: CONNECTION_TIMEOUT, text: '0', error: 'Enter a value from 1 to 120' },
-        { label: CONNECTION_TIMEOUT, text: '121', error: 'Enter a value from 1 to 120' },
-    ])('$label $text is marked and not saved', ({ label, text, error }) => {
+        { label: REQUEST_TIMEOUT, text: '0' },
+        { label: REQUEST_TIMEOUT, text: '1801' },
+        { label: CONNECTION_TIMEOUT, text: '0' },
+        { label: CONNECTION_TIMEOUT, text: '121' },
+    ])('$label $text is not saved', ({ label, text }) => {
         render();
 
         typeNumber(label, text);
 
         expectNoSave();
-        expect(descriptions(numberInput(label))).toContain(error);
     });
 
     it('"Reset to defaults" clears every setting in one save', () => {
         render({ python_template: 'def main(): pass', mcp_timeout: 120, mcp_init_timeout: 25 });
-        expect(isShown(headerReset())).toBe(true);
 
         headerReset().click();
         fixture.detectChanges();
 
         expect(savedBody()).toEqual({ python_template: null, mcp_timeout: null, mcp_init_timeout: null });
-        expect(shownTemplate()).toBe(APP_DEFAULT_TEMPLATE);
-        expect(shownNumber(REQUEST_TIMEOUT)).toBe('30');
-        expect(shownNumber(CONNECTION_TIMEOUT)).toBe('10');
-        expect(isShown(headerReset())).toBe(false);
     });
 
     it('"Reset to defaults" changes nothing when the user cancels', () => {

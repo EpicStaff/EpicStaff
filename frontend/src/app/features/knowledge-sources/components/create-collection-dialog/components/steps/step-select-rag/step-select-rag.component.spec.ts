@@ -80,28 +80,19 @@ describe('StepSelectRagComponent embedder', () => {
         fixture.detectChanges();
     }
 
-    function shownEmbedder(): string | undefined {
-        return (fixture.nativeElement as HTMLElement).querySelector('app-select .selector__btn')?.textContent?.trim();
+    /** The embedder the step hands to the dialog, which creates the RAG with it. */
+    function chosenEmbedder(): number | null {
+        return fixture.componentInstance.selectedEmbedder();
     }
 
     it.each([
-        { case: 'mine in this org', embedderId: { [ORGANIZATION_A.id]: 6 }, picked: null, shown: 'Large' },
-        {
-            case: 'mine the org no longer has',
-            embedderId: { [ORGANIZATION_A.id]: 99 },
-            picked: null,
-            shown: 'Select option',
-        },
-        {
-            case: 'mine in another org only',
-            embedderId: { [ORGANIZATION_B.id]: 6 },
-            picked: null,
-            shown: 'Select option',
-        },
-        { case: 'the one already picked', embedderId: { [ORGANIZATION_A.id]: 6 }, picked: 5, shown: 'Small' },
-    ])('opens with $case', ({ embedderId, picked, shown }) => {
+        { case: 'mine in this org', embedderId: { [ORGANIZATION_A.id]: 6 }, picked: null, chosen: 6 },
+        { case: 'mine the org no longer has', embedderId: { [ORGANIZATION_A.id]: 99 }, picked: null, chosen: null },
+        { case: 'mine in another org only', embedderId: { [ORGANIZATION_B.id]: 6 }, picked: null, chosen: null },
+        { case: 'the one already picked', embedderId: { [ORGANIZATION_A.id]: 6 }, picked: 5, chosen: 5 },
+    ])('opens with $case', ({ embedderId, picked, chosen }) => {
         render(embedderId, picked);
 
-        expect(shownEmbedder()).toBe(shown);
+        expect(chosenEmbedder()).toBe(chosen);
     });
 });

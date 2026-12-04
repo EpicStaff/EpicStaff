@@ -207,6 +207,20 @@
         font-size: 0.75rem;
         line-height: 1.2;
         color: var(--color-error, #e5484d);
+
+        // Under a host's box, as that host's own messages there. Keep in step with `.trigger-card__error` in the
+        // webhook trigger card, whose styles cannot be shared across view encapsulation.
+        &--outside {
+            margin: 4px 0 0;
+            font-size: var(--text-body-small-size);
+            font-weight: var(--text-body-small-weight);
+            line-height: var(--text-body-small-line-height);
+            word-break: break-word;
+        }
+    }
+
+    &__note--outside {
+        margin-top: 4px;
     }
 
     &__empty {

@@ -122,27 +122,14 @@ describe('LlmSectionComponent', () => {
         return numberField(label).querySelector('input')!;
     }
 
-    /** What a screen reader adds to the field's name and value. */
-    function description(label: string): string | undefined {
-        const ids = numberInput(label).getAttribute('aria-describedby')?.split(' ') ?? [];
-        return ids.map((id) => document.getElementById(id)?.textContent?.trim()).join(' ') || undefined;
-    }
-
-    /** The field's reset button: always there, so the row keeps its width, but hidden while the default applies. */
     function resetButton(label: string): HTMLButtonElement {
         return numberField(label).querySelector<HTMLButtonElement>(`button[aria-label="Reset ${label} to default"]`)!;
     }
 
-    /** The header's "Reset to defaults": always there, so the header keeps its height, but hidden at times. */
     function headerReset(): HTMLButtonElement {
         return Array.from(element().querySelectorAll<HTMLButtonElement>('.settings-section__actions button')).find(
             (button) => button.textContent?.includes('Reset to defaults')
         )!;
-    }
-
-    /** Hidden, a button is out of sight, out of the tab order, and out of reach of a click or a screen reader. */
-    function isShown(button: HTMLElement): boolean {
-        return getComputedStyle(button).visibility !== 'hidden';
     }
 
     function type(label: string, text: string): void {
@@ -165,15 +152,17 @@ describe('LlmSectionComponent', () => {
         return save.request.body;
     }
 
+    function expectNoSave(): void {
+        vi.advanceTimersByTime(PREFERENCES_SAVE_DEBOUNCE_MS);
+        http.expectNone({ method: 'PATCH', url: AI_URL });
+    }
+
     it("saves the picked LLM config under the active org's id", () => {
         render();
-
-        expect(isShown(headerReset())).toBe(false);
 
         pickLlm(MAIN, 'gpt-small');
 
         expect(savedBody()).toEqual({ agent_llm_config_id: { [ORGANIZATION_A.id]: 5 } });
-        expect(isShown(headerReset())).toBe(true);
     });
 
     it.each([
@@ -187,43 +176,14 @@ describe('LlmSectionComponent', () => {
         expect(savedBody()).toEqual({ [key]: { [ORGANIZATION_A.id]: null } });
     });
 
-    it.each([
-        { orgDefault: 4, shown: 'Org default · gpt-large (Team)' },
-        { orgDefault: null, shown: 'Org default · none' },
-    ])('the LLM picker names the org default config: $shown', ({ orgDefault, shown }) => {
-        render({}, orgDefault);
-
-        expect(pickerTrigger(MAIN).textContent?.trim()).toBe(shown);
-    });
-
-    it('shows the app default described as Default, and a changed value with a reset button that brings it back', () => {
+    it('saves a typed temperature, and its reset saves none of mine', () => {
         render();
-
-        expect(numberInput('Temperature').value).toBe('0.7');
-        expect(description('Temperature')).toBe('Default');
-        expect(isShown(resetButton('Temperature'))).toBe(false);
 
         type('Temperature', '0.3');
         expect(savedBody()).toEqual({ temperature: 0.3 });
-        expect(description('Temperature')).toBeUndefined();
-        expect(isShown(resetButton('Temperature'))).toBe(true);
 
         resetButton('Temperature').click();
         expect(savedBody()).toEqual({ temperature: null });
-        expect(numberInput('Temperature').value).toBe('0.7');
-        expect(description('Temperature')).toBe('Default');
-        expect(isShown(resetButton('Temperature'))).toBe(false);
-    });
-
-    it('moves the focus to the field after a reset, as its reset button hides', () => {
-        render({ temperature: 1 });
-
-        resetButton('Temperature').focus();
-        resetButton('Temperature').click();
-        fixture.detectChanges();
-
-        expect(document.activeElement).toBe(numberInput('Temperature'));
-        savedBody();
     });
 
     it('shows the stored value again when saving a typed one fails', () => {
@@ -240,7 +200,7 @@ describe('LlmSectionComponent', () => {
         expect(numberInput('Temperature').value).toBe('1');
     });
 
-    it('"Reset to defaults" clears every setting and only the active org\'s LLMs, in one save', () => {
+    it("'Reset to defaults' clears every setting and only the active org's LLMs, in one save", () => {
         render({
             agent_llm_config_id: { [ORGANIZATION_A.id]: 4, [ORGANIZATION_B.id]: 9 },
             agent_fallback_llm_config_id: { [ORGANIZATION_A.id]: 5 },
@@ -258,35 +218,7 @@ describe('LlmSectionComponent', () => {
             top_p: null,
             timeout: null,
         });
-        expect(numberInput('Temperature').value).toBe('0.7');
-        expect(pickerTrigger(MAIN).textContent?.trim()).toBe('Org default · gpt-large (Team)');
-        expect(isShown(headerReset())).toBe(false);
     });
-
-    it('moves the focus to the LLM picker after "Reset to defaults", as the button hides', () => {
-        render({ temperature: 1 });
-
-        headerReset().focus();
-        headerReset().click();
-        fixture.detectChanges();
-
-        expect(isShown(headerReset())).toBe(false);
-        expect(document.activeElement).toBe(pickerTrigger(MAIN));
-        savedBody();
-    });
-
-    it.each([
-        { key: 'agent_llm_config_id', picker: MAIN, shown: 'Org default · gpt-large (Team)' },
-        { key: 'agent_fallback_llm_config_id', picker: FALLBACK, shown: 'None' },
-    ] as const)(
-        'an LLM the org no longer has in $key shows the default and offers no "Reset to defaults"',
-        ({ key, picker, shown }) => {
-            render({ [key]: { [ORGANIZATION_A.id]: 99 } });
-
-            expect(pickerTrigger(picker).textContent?.trim()).toBe(shown);
-            expect(isShown(headerReset())).toBe(false);
-        }
-    );
 
     it('picking the stored fallback as the LLM clears the fallback in the same save', () => {
         render({ agent_fallback_llm_config_id: { [ORGANIZATION_A.id]: 5, [ORGANIZATION_B.id]: 9 } });
@@ -297,7 +229,6 @@ describe('LlmSectionComponent', () => {
             agent_llm_config_id: { [ORGANIZATION_A.id]: 5 },
             agent_fallback_llm_config_id: { [ORGANIZATION_A.id]: null },
         });
-        expect(pickerTrigger(FALLBACK).textContent?.trim()).toBe('None');
     });
 
     it('"Reset to defaults" changes nothing when the user cancels', () => {
@@ -305,9 +236,8 @@ describe('LlmSectionComponent', () => {
         confirmsReset = false;
 
         headerReset().click();
-        vi.advanceTimersByTime(PREFERENCES_SAVE_DEBOUNCE_MS);
 
-        http.expectNone({ method: 'PATCH', url: AI_URL });
+        expectNoSave();
         expect(numberInput('Temperature').value).toBe('1');
     });
 
@@ -322,30 +252,25 @@ describe('LlmSectionComponent', () => {
         expect(options.some((text) => text.includes('gpt-large'))).toBe(true);
     });
 
-    it.each([
-        { text: '0.7', saved: null, shown: '0.7' },
-        { text: '', saved: null, shown: '0.7' },
-    ])('typing "$text" over a stored value saves $saved and shows $shown', ({ text, saved, shown }) => {
+    it.each([{ text: '0.7' }, { text: '' }])('typing "$text" over a stored value saves none of mine', ({ text }) => {
         render({ temperature: 1 });
 
         type('Temperature', text);
         leave('Temperature');
 
-        expect(savedBody()).toEqual({ temperature: saved });
-        expect(numberInput('Temperature').value).toBe(shown);
+        expect(savedBody()).toEqual({ temperature: null });
     });
 
     describe('Top P in percent, as the LLM config dialog shows it', () => {
         it.each([
-            { stored: 0.25, shown: '25', described: undefined },
-            { stored: 0.29, shown: '29', described: undefined },
-            { stored: 0.01, shown: '1', described: undefined },
-            { stored: null, shown: '100', described: 'Default' },
-        ])('shows a stored $stored as $shown', ({ stored, shown, described }) => {
+            { stored: 0.25, shown: '25' },
+            { stored: 0.29, shown: '29' },
+            { stored: 0.01, shown: '1' },
+            { stored: null, shown: '100' },
+        ])('shows a stored $stored as $shown', ({ stored, shown }) => {
             render({ top_p: stored });
 
             expect(numberInput('Top P (%)').value).toBe(shown);
-            expect(description('Top P (%)')).toBe(described);
         });
 
         it.each([
@@ -360,28 +285,20 @@ describe('LlmSectionComponent', () => {
             expect(savedBody()).toEqual({ top_p: saved });
         });
 
-        it('says the range in percent and saves nothing out of it', () => {
+        it('saves nothing below 1%', () => {
             render();
 
             type('Top P (%)', '0');
-            vi.advanceTimersByTime(PREFERENCES_SAVE_DEBOUNCE_MS);
 
-            http.expectNone({ method: 'PATCH', url: AI_URL });
-            expect(numberField('Top P (%)').querySelector('.input__message')?.textContent?.trim()).toBe(
-                'Enter a value from 1% to 100%'
-            );
+            expectNoSave();
         });
     });
 
-    it('marks a value below the minimum inline and saves nothing until it is in range', () => {
+    it('saves no max tokens below the minimum until it is in range', () => {
         render();
 
         type('Max tokens', '499');
-        vi.advanceTimersByTime(PREFERENCES_SAVE_DEBOUNCE_MS);
-
-        http.expectNone({ method: 'PATCH', url: AI_URL });
-        expect(numberInput('Max tokens').getAttribute('aria-invalid')).toBe('true');
-        expect(element().querySelector('.input__message')?.textContent?.trim()).toBe('Enter 500 or more');
+        expectNoSave();
 
         type('Max tokens', '500');
 

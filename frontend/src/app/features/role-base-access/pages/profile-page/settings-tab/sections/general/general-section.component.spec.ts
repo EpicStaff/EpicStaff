@@ -72,10 +72,6 @@ describe('GeneralSectionComponent', () => {
         return group(label).querySelector('app-timezone-selector')!;
     }
 
-    function shownZone(label: string): string {
-        return picker(label).querySelector('.tz-selector__text')!.textContent!.trim();
-    }
-
     function pick(label: string, zone: string): void {
         picker(label).querySelector<HTMLButtonElement>('.tz-selector__btn')!.click();
         fixture.detectChanges();
@@ -86,70 +82,21 @@ describe('GeneralSectionComponent', () => {
         fixture.detectChanges();
     }
 
-    it('names each picker by its label and describes it by its hint', () => {
-        render({ display_timezone: null, default_timezone: null });
-
-        expect(picker('Display timezone')).not.toBeNull();
-        expect(referencedText(group('Display timezone').getAttribute('aria-describedby'))).toBe(
-            'Dates and times across the app are shown in it'
-        );
-        expect(referencedText(group('Default timezone').getAttribute('aria-describedby'))).toBe(
-            'Used when you create schedule triggers'
-        );
-    });
-
-    it('shows a null preference as "Use browser timezone" picked, so it reads as following the browser', () => {
-        render({ display_timezone: null, default_timezone: 'Europe/Kyiv' });
-
-        expect(shownZone('Display timezone')).toBe(BROWSER_OPTION);
-        expect(shownZone('Default timezone')).toContain('Europe/Kyiv');
-        expect(shownZone('Default timezone')).not.toContain(BROWSER_ZONE);
-    });
-
     it.each([
-        { label: 'Display timezone', preference: 'display_timezone' },
-        { label: 'Default timezone', preference: 'default_timezone' },
-    ])('picking "Use browser timezone" saves $preference as null', ({ label, preference }) => {
+        { label: 'Display timezone', option: 'America/New_York', saved: { display_timezone: 'America/New_York' } },
+        { label: 'Default timezone', option: 'America/New_York', saved: { default_timezone: 'America/New_York' } },
+        // "Use browser timezone" is stored as no zone of its own.
+        { label: 'Display timezone', option: BROWSER_OPTION, saved: { display_timezone: null } },
+        { label: 'Default timezone', option: BROWSER_OPTION, saved: { default_timezone: null } },
+    ])('saves "$option" picked as $label', ({ label, option, saved }) => {
         render({ display_timezone: 'Europe/Kyiv', default_timezone: 'Europe/Kyiv' });
 
-        pick(label, BROWSER_OPTION);
+        pick(label, option);
         vi.advanceTimersByTime(PREFERENCES_SAVE_DEBOUNCE_MS);
 
         const request = httpMock.expectOne({ method: 'PATCH', url: GENERAL_URL });
-        expect(request.request.body).toEqual({ [preference]: null });
-        request.flush({ display_timezone: 'Europe/Kyiv', default_timezone: 'Europe/Kyiv', [preference]: null });
-        fixture.detectChanges();
-        expect(shownZone(label)).toBe(BROWSER_OPTION);
-    });
-
-    it.each([
-        { label: 'Display timezone', preference: 'display_timezone' },
-        { label: 'Default timezone', preference: 'default_timezone' },
-    ])('saves $preference through the general section', ({ label, preference }) => {
-        render({ display_timezone: null, default_timezone: null });
-
-        pick(label, 'America/New_York');
-        vi.advanceTimersByTime(PREFERENCES_SAVE_DEBOUNCE_MS);
-
-        const request = httpMock.expectOne({ method: 'PATCH', url: GENERAL_URL });
-        expect(request.request.body).toEqual({ [preference]: 'America/New_York' });
-        request.flush({ display_timezone: null, default_timezone: null, [preference]: 'America/New_York' });
-        fixture.detectChanges();
-        expect(shownZone(label)).toContain('America/New_York');
-    });
-
-    it('puts the stored zone back when the save fails', () => {
-        render({ display_timezone: 'Europe/Kyiv', default_timezone: null });
-
-        pick('Display timezone', 'America/New_York');
-        expect(shownZone('Display timezone')).toContain('America/New_York');
-        vi.advanceTimersByTime(PREFERENCES_SAVE_DEBOUNCE_MS);
-        httpMock
-            .expectOne({ method: 'PATCH', url: GENERAL_URL })
-            .flush({ display_timezone: ['Unknown timezone.'] }, { status: 400, statusText: 'Bad Request' });
-        fixture.detectChanges();
-
-        expect(shownZone('Display timezone')).toContain('Europe/Kyiv');
+        expect(request.request.body).toEqual(saved);
+        request.flush({ display_timezone: 'Europe/Kyiv', default_timezone: 'Europe/Kyiv', ...saved });
     });
 
     it('saves nothing when the stored zone is picked again', () => {

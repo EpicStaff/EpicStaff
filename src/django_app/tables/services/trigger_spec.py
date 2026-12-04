@@ -22,7 +22,7 @@ class TriggerSpec:
 
     `trigger_type` always agrees with whichever node id is populated, because
     the only intended way to build one is through the named constructors below
-    (`manual`, `schedule`, `webhook`, `telegram`, `parent_flow`). There is no
+    (`manual`, `schedule`, `webhook`, `telegram`, `parent_flow`, `dispatched_by_flow`). There is no
     check constraint on `SessionTrigger` enforcing this — the invariant holds
     by construction instead.
     """
@@ -34,6 +34,7 @@ class TriggerSpec:
     webhook_trigger_node_id: int | None = None
     telegram_trigger_node_id: int | None = None
     triggered_by_session_id: int | None = None
+    dispatch_root_session_id: int | None = None
     triggered_by_user: GraphOrganizationUser | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
@@ -86,6 +87,16 @@ class TriggerSpec:
             triggered_by_session_id=parent_session_id,
         )
 
+    @classmethod
+    def dispatched_by_flow(
+        cls, parent_session_id: int, dispatch_root_session_id: int
+    ) -> "TriggerSpec":
+        return cls(
+            trigger_type=SessionTrigger.TriggerType.DISPATCHED_BY_FLOW,
+            triggered_by_session_id=parent_session_id,
+            dispatch_root_session_id=dispatch_root_session_id,
+        )
+
     @staticmethod
     def _extract_telegram_chat_id(payload: dict) -> int | None:
         """Telegram update payloads carry the chat id at `message.chat.id` or,
@@ -128,6 +139,7 @@ class TriggerSpec:
             "webhook_trigger_node_id": self.webhook_trigger_node_id,
             "telegram_trigger_node_id": self.telegram_trigger_node_id,
             "triggered_by_session_id": self.triggered_by_session_id,
+            "dispatch_root_session_id": self.dispatch_root_session_id,
             "triggered_by_user": self.triggered_by_user,
             "extra": self.extra,
         }

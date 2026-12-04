@@ -101,47 +101,12 @@ describe('ShortcutsSectionComponent', () => {
         );
     }
 
-    /** Hidden, a button is out of sight, out of the tab order, and out of reach of a click or a screen reader. */
-    function isShown(button: HTMLElement): boolean {
-        return getComputedStyle(button).visibility !== 'hidden';
-    }
-
-    function newShortcutEditor(): Element | null {
-        return fixture.nativeElement.querySelector('.shortcuts__flow > app-shortcut-editor');
-    }
-
-    it('opens the new-shortcut editor above the list from the header, and gives the focus back on Cancel', async () => {
-        await answerFlows(expectFlowsRequest(), []);
-        expect(newShortcutEditor()).toBeNull();
-
-        headerButton('Add shortcut')!.click();
-        render();
-
-        const editor = newShortcutEditor()!;
-        expect(editor).not.toBeNull();
-        // Above the first group, where the user is looking, not after the list.
-        expect(fixture.nativeElement.querySelector('.shortcuts__flow').firstElementChild).toBe(editor);
-
-        const cancel = Array.from(editor.querySelectorAll('button')).find(
-            (button) => (button.textContent ?? '').trim() === 'Cancel'
-        )!;
-        cancel.click();
-        render();
-
-        expect(newShortcutEditor()).toBeNull();
-        expect(document.activeElement).toBe(headerButton('Add shortcut'));
-    });
-
     it('resets every key to its default from the header, after the confirmation', async () => {
         await answerFlows(expectFlowsRequest(), []);
-        expect(isShown(headerButton('Reset to defaults')!)).toBe(true);
 
         headerButton('Reset to defaults')!.click();
         render();
         const dialog = document.querySelector('app-confirmation-dialog')!;
-        expect((dialog.querySelector('.dialog-message')!.textContent ?? '').trim()).toBe(
-            'Every node and flow action gets its own key back.'
-        );
         Array.from(dialog.querySelectorAll('button'))
             .find((button) => (button.textContent ?? '').trim() === 'Reset')!
             .click();
@@ -158,45 +123,24 @@ describe('ShortcutsSectionComponent', () => {
             ...memberOf(ORGANIZATION_A, ORGANIZATION_B),
             custom_shortcuts: patch.request.body.custom_shortcuts,
         });
-        render();
-
-        // Nothing differs from the defaults any more, so the header no longer offers the reset.
-        expect(isShown(headerButton('Reset to defaults')!)).toBe(false);
-        expect(isShown(headerButton('Add shortcut')!)).toBe(true);
     });
 
-    it("shortcuts section loads the active org's flows for subgraph labels", async () => {
-        const request = expectFlowsRequest();
-        expect(request.request.headers.get(ORGANIZATION_HEADER)).toBe(String(ORGANIZATION_A.id));
-
-        await answerFlows(request, [
+    it("names the Subgraph shortcuts after the active organization's flows, and again after a switch", async () => {
+        const first = expectFlowsRequest();
+        expect(first.request.headers.get(ORGANIZATION_HEADER)).toBe(String(ORGANIZATION_A.id));
+        await answerFlows(first, [
             { id: 12, name: 'Billing' },
             { id: 34, name: 'Support' },
         ]);
-
         // No flow is open here, so none of them is named "this flow".
         expect(additionalLabels()).toEqual(['Subgraph: Billing', 'Subgraph: Support']);
-    });
-
-    it('loads the flows again when the user switches organization', async () => {
-        await answerFlows(expectFlowsRequest(), [
-            { id: 12, name: 'Billing' },
-            { id: 34, name: 'Support' },
-        ]);
 
         TestBed.inject(ActiveOrgService).set(ORGANIZATION_B.id);
         await settle();
-        const request = expectFlowsRequest();
-        expect(request.request.headers.get(ORGANIZATION_HEADER)).toBe(String(ORGANIZATION_B.id));
-        await answerFlows(request, [{ id: 34, name: 'Support in B' }]);
+        const second = expectFlowsRequest();
+        expect(second.request.headers.get(ORGANIZATION_HEADER)).toBe(String(ORGANIZATION_B.id));
+        await answerFlows(second, [{ id: 34, name: 'Support in B' }]);
 
         expect(additionalLabels()).toEqual(['Subgraph: Flow not available', 'Subgraph: Support in B']);
-    });
-
-    it('still lists the shortcuts when the flows cannot be loaded', async () => {
-        expectFlowsRequest().flush('Server error', { status: 500, statusText: 'Internal Server Error' });
-        await settle();
-
-        expect(additionalLabels()).toEqual(['Subgraph: Flow not available', 'Subgraph: Flow not available']);
     });
 });

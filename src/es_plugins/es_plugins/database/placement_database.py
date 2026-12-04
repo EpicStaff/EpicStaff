@@ -63,7 +63,7 @@ class PlacementDatabase:
         self._last_error = None
 
     def failed(self, error: str, *, ledger: tuple[LedgerEntry, ...] | None = None) -> None:
-        """The attempt failed; `ledger` is what a failed migration run left, when it was read."""
+        """The attempt failed; `ledger` is what its migrations left, when it was read."""
         self._state = "failed"
         self._last_error = error
         if ledger is not None:

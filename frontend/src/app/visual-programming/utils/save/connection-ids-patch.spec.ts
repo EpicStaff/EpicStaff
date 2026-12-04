@@ -67,28 +67,17 @@ describe('inline-surface connection ids after a save', () => {
         return { sentPatched, livePatched };
     }
 
-    it('gives a new connection the id the server saved it under', () => {
+    it('gives each new connection the id the server saved it under, matched by content in any response order', () => {
         const staging = connection({ name: 'staging', settings: { db_uri: 'postgres://staging' } });
-
-        const { sentPatched, livePatched } = savedFlows(
-            [PRODUCTION, staging],
-            responseWith(PRODUCTION, { ...staging, id: 71 })
-        );
-
-        expect(connectionIds(sentPatched)).toEqual([70, 71]);
-        expect(connectionIds(livePatched)).toEqual([70, 71]);
-    });
-
-    it('matches several new connections of one tool by content, whatever order the response lists them in', () => {
-        const staging = connection({ name: 'staging' });
         const testing = connection({ name: 'testing' });
 
-        const { sentPatched } = savedFlows(
+        const { sentPatched, livePatched } = savedFlows(
             [PRODUCTION, staging, testing],
             responseWith({ ...testing, id: 72 }, PRODUCTION, { ...staging, id: 71 })
         );
 
         expect(connectionIds(sentPatched)).toEqual([70, 71, 72]);
+        expect(connectionIds(livePatched)).toEqual([70, 71, 72]);
     });
 
     it('leaves a connection edited on the live canvas while the save was in flight without an id', () => {

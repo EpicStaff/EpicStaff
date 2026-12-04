@@ -27,4 +27,5 @@ class KnowledgeEventSink(Protocol):
         result: list[FoundChunk] | str,
         error: str | None = None,
         usage: SearchUsage | None = None,
+        duration_ms: int | None = None,
     ) -> None: ...

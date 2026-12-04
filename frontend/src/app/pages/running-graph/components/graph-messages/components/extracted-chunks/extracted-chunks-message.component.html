@@ -45,6 +45,14 @@
                 } @else if (ragKind !== 'graph') {
                     <span class="chip">{{ chunkCountLabel }}</span>
                 }
+                @if (durationLabel(); as duration) {
+                    <span
+                        class="chip"
+                        matTooltip="Search time"
+                    >
+                        {{ duration }}
+                    </span>
+                }
             </div>
         </div>
 

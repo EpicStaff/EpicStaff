@@ -38,23 +38,16 @@ describe('LLMConfigService', () => {
 
     afterEach(() => httpMock.verify());
 
-    it('sends dry_run=true in the query and a body of exactly { ids } for a dry run', () => {
-        service.bulkDelete([1, 2], { dryRun: true }).subscribe();
+    it.each([
+        { name: 'a dry run', options: { dryRun: true }, dryRun: 'true' },
+        { name: 'a real delete', options: {}, dryRun: null },
+    ])('posts { ids } to the bulk-delete endpoint for $name', ({ options, dryRun }) => {
+        service.bulkDelete([1, 2], options).subscribe();
 
         const req = httpMock.expectOne((request) => request.url === '/api/llm-configs/bulk-delete/');
         expect(req.request.method).toBe('POST');
-        expect(req.request.params.get('dry_run')).toBe('true');
+        expect(req.request.params.get('dry_run')).toBe(dryRun);
         expect(req.request.body).toEqual({ ids: [1, 2] });
-        req.flush(buildResponse({ dry_run: true, deletable_ids: [1, 2] }));
-    });
-
-    it('sends no dry_run param and a body of exactly { ids } for a real delete', () => {
-        service.bulkDelete([1, 2]).subscribe();
-
-        const req = httpMock.expectOne((request) => request.url === '/api/llm-configs/bulk-delete/');
-        expect(req.request.method).toBe('POST');
-        expect(req.request.params.has('dry_run')).toBe(false);
-        expect(req.request.body).toEqual({ ids: [1, 2] });
-        req.flush(buildResponse({ deleted_ids: [1, 2], deleted_count: 2 }));
+        req.flush(buildResponse());
     });
 });

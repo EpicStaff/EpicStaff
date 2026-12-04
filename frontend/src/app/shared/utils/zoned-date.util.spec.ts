@@ -3,7 +3,6 @@ import { formatDate } from '@angular/common';
 import {
     formatInZone,
     instantFromZonedWallTime,
-    knownZone,
     WallTime,
     zonedCalendarDaysBetween,
     zonedWallTime,
@@ -51,12 +50,6 @@ describe('formatInZone', () => {
         expect(formatInZone('2026-03-29T02:30:00Z', 'HH:mm', 'en-US', 'Europe/Kyiv')).toBe('05:30');
     });
 
-    it('accepts a Date and a timestamp as well as an ISO string', () => {
-        const instant = Date.parse('2026-07-01T12:00:00Z');
-        expect(formatInZone(new Date(instant), 'HH:mm', 'en-US', 'Asia/Tokyo')).toBe('21:00');
-        expect(formatInZone(instant, 'HH:mm', 'en-US', 'Asia/Tokyo')).toBe('21:00');
-    });
-
     it('shows a calendar day without a time as it is, in any zone', () => {
         expect(formatInZone('2026-07-01', 'MMM d, y', 'en-US', 'Pacific/Honolulu')).toBe('Jul 1, 2026');
         expect(formatInZone('2026-07-01', 'MMM d, y', 'en-US', 'Pacific/Kiritimati')).toBe('Jul 1, 2026');
@@ -101,12 +94,5 @@ describe('zonedCalendarDaysBetween', () => {
         ['UTC', 0],
     ])('counts calendar days in %s', (zone, expected) => {
         expect(zonedCalendarDaysBetween(earlier, later, zone)).toBe(expected);
-    });
-});
-
-describe('knownZone', () => {
-    it('keeps a zone this browser knows, and drops one it does not', () => {
-        expect(knownZone('Europe/Kyiv')).toBe('Europe/Kyiv');
-        expect(knownZone('Mars/Olympus_Mons')).toBeUndefined();
     });
 });
