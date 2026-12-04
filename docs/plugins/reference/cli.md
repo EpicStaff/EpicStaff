@@ -993,11 +993,15 @@ Upload a package you built and signed as a build.
 
 Also takes [common options](#common-options) `--market`, `--allow-http`, `--profile`, `--json`, `--no-input`; `--wait` and `--wait-timeout` for a [pending action](#pending-actions).
 
-**Who:** A CLI session, or a token with `builds:write` (or a higher level of that area). A token restricted to named plugins uploads only those (`plugin_not_in_token`). **Calls:** `POST /api/cli/uploads`, `GET /api/cli/uploads/{id}`.
+**Who:** A CLI session, or a token with `builds:write` (or a higher level of that area). A token restricted to named plugins uploads only those (`plugin_not_in_token`). **Calls:** `POST /api/cli/uploads`, `GET /api/cli/uploads/{id}`, and with `--wait` once at the end `GET /api/cli/developer/releases/{id}`.
 
 Before anything is sent, the package is read with the rules EpicStaff applies at upload (a package that breaks one is `invalid` and `loc: message` lines, exit `1`), and must carry a signature that names it (unsigned is exit `2`). When the package has an app but no `locks/spa/package-lock.json`, a `warning:` line says the market will block it. `--repository` and `--commit` (40 or 64 lower-case hexadecimal digits) go together and are published in the market's index as declared by you, not verified.
 
 With `--wait` it asks for the build's state every 5 seconds, backing off to 30 (longer when the market answers `429` with a `Retry-After`), through `verifying`, `checking` and `approved`, until it is `ready` (exit `0`, with the `market dev builds submit` command to run), `in_review` or `published` (exit `0`), or `failed` or `rejected` (exit `1`). The wait ending before a decision is exit `3`: the timeout, 10 unanswered reads in a row, a refused status read, a state this tool does not know, or you stopping it; its last line is the `market dev builds status` command to follow it.
+
+A decided build ends with its verdict on standard error, after the status lines: ready, in review or published with the check policy version, any steps that did not block (*Checks reduced*), the findings per check, why a person reviews it, the submit command and the build's page in the market's console; `Check failed` with the blocking findings per check; `Failed` with the market's reason. Never with `--json`.
+
+When standard error is an interactive terminal, without `--json` or `--no-input` and with `TERM` other than `dumb`, the upload shows a progress bar (bytes, rate, time left) and `--wait` one line redrawn in place, `Uploaded ─── Verifying ─── Checking ─── Ready`, with the time in the current step, instead of the `state:` lines. `NO_COLOR` turns its colours off; a terminal that is not UTF-8 gets ASCII symbols. Pipes, CI logs and `--json` get the plain lines.
 
 The market's refusals: `signature_missing`, `signature_invalid`, `signature_comment_mismatch`, `package_invalid`, `invalid_declared_source` (400); `key_not_registered`, `key_not_yours`, `key_revoked`, `key_not_for_release`, `plugin_id_not_registered`, `uploads_not_allowed`, `plugin_not_in_token` (403); `package_already_uploaded`, `version_already_published`, `version_spent`, `origin_not_allowed_for_plugin`, `plugin_claimed_for_uploads` (409); `upload_too_large` (413); `too_many_uploads` (429, exit `7`); `session_expired` (401: the CLI session ended while the package was sent).
 

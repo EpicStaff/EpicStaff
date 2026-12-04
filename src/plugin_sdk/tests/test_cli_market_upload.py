@@ -1,7 +1,8 @@
 """`epicstaff-plugin market dev upload`, `market dev builds status` and `market dev keys proof`
 against a fake market: what an upload sends (the signed package, with its SPA lock inside it, and
 an optional declared source), what is refused before anything is sent, how `--wait` follows the
-build to its exit code, and how a key-proof challenge is signed offline."""
+build to its exit code and the verdict it ends with, what a terminal is shown live, and how a
+key-proof challenge is signed offline."""
 
 import io
 import json
@@ -12,6 +13,8 @@ import pytest
 
 from conftest import MINISIGN_FIXTURES
 from epicstaff_plugin.cli.main import main
+from epicstaff_plugin.cli.market_service import progress
+from epicstaff_plugin.cli.market_service.progress import SHOW_CURSOR, UNICODE_SYMBOLS, LiveTerminal
 from epicstaff_plugin.signing import PublicKey, SignatureFile
 from fake_market import DEVELOPER_TOKEN, ORIGIN, clean_user, error, install, multipart_parts
 
@@ -215,7 +218,8 @@ def test_the_market_s_cookies_are_never_sent_back(fake, package, capsys):
 
     assert _upload(package, "--wait") == 0
 
-    assert [request.headers.get("cookie") for request in fake[0].requests] == [None, None]
+    # The upload, the status read, and the build's detail the verdict reads.
+    assert [request.headers.get("cookie") for request in fake[0].requests] == [None, None, None]
 
 
 def test_a_market_that_cannot_be_reached_is_exit_7_without_the_token(fake, package, monkeypatch, capsys):
@@ -402,6 +406,78 @@ def test_stopping_the_wait_shows_how_to_follow_the_upload_on_its_market(fake, pa
         "see where it is with: epicstaff-plugin market dev builds status "
         f"{RELEASE_ID} --market http://localhost:8080 --allow-http"
     ) in capsys.readouterr().err.splitlines()
+
+
+# --- the live display and the verdict ------------------------------------------------------------------------
+
+
+def _check_kinds(**counts):
+    return [
+        {"kind": kind, "result": "passed", "blocking": blocking, "advisory": advisory, "excepted": 0, "omitted": 0}
+        for kind, (blocking, advisory) in counts.items()
+    ]
+
+
+BUILD_PAGE = f"{ORIGIN}/plugins/weather/builds/{RELEASE_ID}"
+
+
+PLAIN_READY = [
+    "package: weather 0.1.0, signed with key ",
+    "warning: the package has a single-page app but no locks/spa/package-lock.json; the market blocks an SPA without its lock (pack it again with --spa-lock)",
+    f"uploaded weather 0.1.0: release {RELEASE_ID}, state verifying",
+    f"status: {ORIGIN}/api/cli{STATUS_PATH}",
+    "state: checking",
+    "state: ready",
+]
+DETAIL = {"release_id": RELEASE_ID, "checks": {"policy_version": 2, "reduced": [], "kinds": _check_kinds(static_analysis=(0, 4))}}
+VERDICT = [
+    "✓ Ready to submit · checks passed under check policy v2",
+    "  Findings: 0 blocking · 4 reported  (static analysis 4)",
+    f"  Next: epicstaff-plugin market dev builds submit {RELEASE_ID}",
+    f"  Details: {BUILD_PAGE}?tab=checks",
+]
+
+
+def test_without_a_terminal_the_verdict_only_follows_today_s_lines(fake, package, capsys):
+    fake[0].answer("GET", STATUS_PATH, _status("checking"), _status("ready"))
+    fake[0].answer("GET", f"/developer/releases/{RELEASE_ID}", httpx.Response(200, json=DETAIL))
+
+    assert _upload(package, "--wait") == 0
+
+    output = capsys.readouterr()
+    assert "\x1b" not in output.err
+    lines = output.err.splitlines()
+    assert lines[0].startswith(PLAIN_READY[0])
+    assert lines[1:] == PLAIN_READY[1:] + VERDICT
+    assert output.out.splitlines()[-1] == f"Ready to submit: epicstaff-plugin market dev builds submit {RELEASE_ID}"
+
+
+def test_with_json_there_is_no_verdict_and_no_detail_read(fake, package, capsys):
+    fake[0].answer("GET", STATUS_PATH, _status("ready"))
+
+    assert _upload(package, "--wait", "--json") == 0
+
+    output = capsys.readouterr()
+    assert json.loads(output.out)["data"]["state"] == "ready"
+    assert "Ready to submit ·" not in output.err
+    assert [request.url.path for request in fake[0].requests] == ["/api/cli/uploads", f"/api/cli{STATUS_PATH}"]
+
+
+def test_on_a_terminal_the_upload_and_the_wait_are_drawn_live_and_the_package_is_sent_unchanged(fake, package, monkeypatch, capsys):
+    screen = io.StringIO()
+    monkeypatch.setattr(progress, "live_terminal", lambda stream, **_: LiveTerminal(stream=screen, color=False, symbols=UNICODE_SYMBOLS))
+    fake[0].answer("GET", STATUS_PATH, _status("checking"), _status("failed", failure={"code": "check_failed", "message": "x"}))
+
+    assert _upload(package, "--wait") == 1
+
+    drawn = screen.getvalue()
+    size = progress.size_text(package.stat().st_size)
+    assert f"✓ Uploaded  {size} in 0s\n" in drawn
+    assert "✓ Uploaded ─── ✓ Verifying ─── ✗ Checking ─── ○ Ready  Check failed\n" in drawn
+    assert drawn.endswith(SHOW_CURSOR)
+    assert "state: " not in capsys.readouterr().err
+    upload_request = fake[0].requests[0]
+    assert multipart_parts(upload_request)["package"][2] == package.read_bytes()
 
 
 # --- builds status ------------------------------------------------------------------------------------------

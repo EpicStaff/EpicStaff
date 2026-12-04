@@ -11,18 +11,27 @@ travels inside the signed package (`locks/spa/package-lock.json`, written by
     GET  /api/cli/uploads/<id>    the upload's state, failure, checks and review reasons
 
 `--wait` polls the status until a person or the market decides. The upload was accepted, so
-anything that ends the wait before a decision is exit 3, never a refusal.
+anything that ends the wait before a decision is exit 3, never a refusal. A decided build ends
+with its verdict (`verdict.py`), which reads the build's detail once for the check policy and
+the findings per check.
+
+On an interactive terminal the upload shows a byte bar and `--wait` one timeline line of the
+build's steps (`progress.py`); with `--json`, `--no-input`, a pipe or `TERM=dumb` the lines are
+plain, as they always were.
 """
 
 import contextlib
 import json
 import re
+import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
 
+from epicstaff_plugin.cli.market_service import progress
 from epicstaff_plugin.cli.market_service.call import (
     FIRST_POLL_SECONDS,
     MAX_POLL_SECONDS,
@@ -31,7 +40,9 @@ from epicstaff_plugin.cli.market_service.call import (
     Done,
 )
 from epicstaff_plugin.cli.market_service.client import MarketError, segment
+from epicstaff_plugin.cli.market_service.progress import LiveTerminal, StatusDisplay
 from epicstaff_plugin.cli.market_service.render import shown
+from epicstaff_plugin.cli.market_service.verdict import verdict_lines
 from epicstaff_plugin.cli.output import (
     EXIT_INVALID,
     EXIT_OK,
@@ -48,6 +59,7 @@ from epicstaff_plugin.signing import (
 )
 
 UPLOADS_PATH = "/uploads"
+RELEASE_DETAIL_PATH = "/developer/releases"
 WAIT_STATES = frozenset({"ready", "in_review", "published", "failed", "rejected"})
 """States `--wait` stops at: the developer, a person or the market decides from there."""
 REFUSED_STATES = frozenset({"failed", "rejected"})
@@ -101,6 +113,10 @@ def upload(call: Call) -> Any:
             message=str(error),
         ) from None
     declared_source = _declared_source(arguments.repository, arguments.commit)
+    terminal = progress.live_terminal(
+        sys.stderr,
+        machine_output=call.output.json_mode or getattr(arguments, "no_input", False),
+    )
 
     call.output.note(f"package: {manifest.id} {manifest.version}, signed with key {verdict.key_id}")
     if manifest.spa is not None and not any(file.path == SPA_LOCK_PATH for file in package.files):
@@ -118,7 +134,12 @@ def upload(call: Call) -> Any:
         if declared_source is not None:
             declared = json.dumps(declared_source.model_dump(mode="json")).encode("utf-8")
             parts.append(("declared_source", (None, declared, "application/json")))
-        package_file = files.enter_context(package_path.open("rb"))
+        package_file: Any = files.enter_context(package_path.open("rb"))
+        if terminal is not None:
+            shown_progress = files.enter_context(
+                progress.UploadProgress(terminal, package_path.stat().st_size)
+            )
+            package_file = shown_progress.reader(package_file)
         parts.append(("package", (package_path.name, package_file, "application/octet-stream")))
         answer = call.client.upload_multipart(UPLOADS_PATH, parts).data
     identifier = answer.get("release_id") if isinstance(answer, dict) else None
@@ -133,7 +154,7 @@ def upload(call: Call) -> Any:
     call.output.note(f"status: {call.client.url(f'{UPLOADS_PATH}/{segment(identifier)}')}")
     if not arguments.wait:
         return answer
-    return _wait(call, identifier, state, arguments.wait_timeout)
+    return _wait(call, identifier, state, arguments.wait_timeout, terminal)
 
 
 def status(call: Call) -> Any:
@@ -152,63 +173,27 @@ def _status(call: Call, identifier: str) -> dict[str, Any]:
     return answer
 
 
-def _wait(call: Call, identifier: str, state: str, minutes: int) -> Any:
-    """Poll every 5 seconds, backing off to 30, and as long as a `429` asks."""
-    deadline = time.monotonic() + minutes * 60
-    delay = FIRST_POLL_SECONDS
-    unreachable_reads = 0
-    answer: dict[str, Any] = {"release_id": identifier, "state": state}
-    try:
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                _outcome_unknown(
-                    call, identifier, answer, f"stopped waiting after {minutes} minutes"
-                )
-            time.sleep(min(delay, remaining))
-            delay = min(delay * 2, MAX_POLL_SECONDS)
-            try:
-                answer = _status(call, identifier)
-            except MarketError as error:
-                if error.status == 429:
-                    if error.retry_after_seconds is not None:
-                        delay = max(delay, float(error.retry_after_seconds))
-                    call.output.note(
-                        f"note: the market asks to slow down; asking again in {delay:g} seconds"
-                    )
-                    continue
-                if not error.transient:
-                    _outcome_unknown(
-                        call,
-                        identifier,
-                        answer,
-                        f"the market refused the status read: {error.code}: {error}",
-                    )
-                unreachable_reads += 1
-                if unreachable_reads >= MAX_UNREACHABLE_READS:
-                    _outcome_unknown(
-                        call,
-                        identifier,
-                        answer,
-                        f"the market did not answer {unreachable_reads} times in a row: {error}",
-                    )
-                call.output.note(f"note: {error}; asking again")
-                continue
-            unreachable_reads = 0
-            current = shown(answer.get("state"))
-            if current != state:
-                state = current
-                call.output.note(f"state: {state}")
-            if state in WAIT_STATES:
-                break
-            if state not in PASSING_STATES:
-                _print_status(call, answer)
-                _outcome_unknown(
-                    call, identifier, answer, f"this tool does not know the state {state}"
-                )
-    except KeyboardInterrupt:
-        _outcome_unknown(call, identifier, answer, "stopped waiting")
+@dataclass(frozen=True)
+class _Waited:
+    answer: dict[str, Any]
+    state: str
+    stopped: str | None = None
+    """Why the wait ended before a decision; None when the market decided."""
+    unknown_state: bool = False
+
+
+def _wait(
+    call: Call, identifier: str, state: str, minutes: int, terminal: LiveTerminal | None
+) -> Any:
+    with progress.status_display(terminal, state, call.output.note) as display:
+        waited = _follow(call, identifier, state, minutes, display)
+    answer, state = waited.answer, waited.state
+    if waited.stopped is not None:
+        if waited.unknown_state:
+            _print_status(call, answer)
+        _outcome_unknown(call, identifier, answer, waited.stopped)
     _print_status(call, answer)
+    _print_verdict(call, identifier, answer, terminal)
     if state in REFUSED_STATES:
         raise Done(
             answer,
@@ -218,6 +203,78 @@ def _wait(call: Call, identifier: str, state: str, minutes: int) -> Any:
             message=f"the build is {state}",
         )
     raise Done(answer, EXIT_OK, printed=not call.output.json_mode)
+
+
+def _follow(
+    call: Call, identifier: str, state: str, minutes: int, display: StatusDisplay
+) -> _Waited:
+    """Poll every 5 seconds, backing off to 30, and as long as a `429` asks."""
+    deadline = time.monotonic() + minutes * 60
+    delay = FIRST_POLL_SECONDS
+    unreachable_reads = 0
+    answer: dict[str, Any] = {"release_id": identifier, "state": state}
+
+    def stopped(reason: str, *, unknown_state: bool = False) -> _Waited:
+        display.stopped()
+        return _Waited(answer, state, reason, unknown_state)
+
+    try:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return stopped(f"stopped waiting after {minutes} minutes")
+            time.sleep(min(delay, remaining))
+            delay = min(delay * 2, MAX_POLL_SECONDS)
+            try:
+                answer = _status(call, identifier)
+            except MarketError as error:
+                if error.status == 429:
+                    if error.retry_after_seconds is not None:
+                        delay = max(delay, float(error.retry_after_seconds))
+                    display.note(
+                        f"note: the market asks to slow down; asking again in {delay:g} seconds"
+                    )
+                    continue
+                if not error.transient:
+                    return stopped(f"the market refused the status read: {error.code}: {error}")
+                unreachable_reads += 1
+                if unreachable_reads >= MAX_UNREACHABLE_READS:
+                    return stopped(
+                        f"the market did not answer {unreachable_reads} times in a row: {error}"
+                    )
+                display.note(f"note: {error}; asking again")
+                continue
+            unreachable_reads = 0
+            current = shown(answer.get("state"))
+            if current != state:
+                state = current
+                failure = answer.get("failure")
+                display.changed(
+                    state, shown(failure.get("code")) if isinstance(failure, dict) else None
+                )
+            if state in WAIT_STATES:
+                return _Waited(answer, state)
+            if state not in PASSING_STATES:
+                return stopped(f"this tool does not know the state {state}", unknown_state=True)
+    except KeyboardInterrupt:
+        return stopped("stopped waiting")
+
+
+def _print_verdict(
+    call: Call, identifier: str, answer: dict[str, Any], terminal: LiveTerminal | None
+) -> None:
+    """The decided build's verdict, after the status lines, on standard error; never with
+    `--json`. The build's detail is read once for it; without it the verdict is shorter."""
+    if call.output.json_mode:
+        return
+    try:
+        release: Any = call.get(f"{RELEASE_DETAIL_PATH}/{segment(identifier)}")
+    except MarketError:
+        release = None
+    symbols = terminal.symbols if terminal is not None else progress.symbols_for(sys.stderr)
+    color = terminal is not None and terminal.color
+    for segments in verdict_lines(answer, release, call.origin, symbols):
+        call.output.note(progress.colored(segments, color=color))
 
 
 def _outcome_unknown(call: Call, identifier: str, answer: dict[str, Any], reason: str) -> None:

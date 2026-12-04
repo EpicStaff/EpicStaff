@@ -166,6 +166,18 @@ you built from. The market does not fetch or check it, and **it is published in 
 index**, shown as "declared by the developer, not verified". Leave it out for a private
 repository you do not want to name.
 
+In a terminal the package's upload is a progress bar, and `--wait` one line that moves along
+the build's steps, with the time spent in the current one:
+
+```
+✓ Uploaded  38.1 MB in 18s
+✓ Uploaded ─── ✓ Verifying ─── ⠹ Checking 2m 10s ─── ○ Ready
+```
+
+In a pipe, in CI, with `--json` or `--no-input` (and with `TERM=dumb`) the command prints plain
+lines instead, as below. `NO_COLOR` turns the colours off; a terminal that is not UTF-8 gets
+ASCII symbols. Either way, a decided build ends with the same status lines, then its verdict:
+
 ```
 package: weather 0.7.0, signed with key 41B1052724E3F245
 uploaded weather 0.7.0: release 0b1c2d3e-4f50-4617-8829-3a4b5c6d7e8f, state verifying
@@ -177,7 +189,15 @@ plugin: weather 0.7.0
 state: ready
 Ready to submit: epicstaff-plugin market dev builds submit 0b1c2d3e-4f50-4617-8829-3a4b5c6d7e8f
 checks: pass
+✓ Ready to submit · checks passed under check policy v2
+  Findings: 0 blocking · 23 reported  (static analysis 17 · licences 6)
+  Next: epicstaff-plugin market dev builds submit 0b1c2d3e-4f50-4617-8829-3a4b5c6d7e8f
+  Details: https://market.example.com/plugins/weather/builds/0b1c2d3e-4f50-4617-8829-3a4b5c6d7e8f?tab=checks
 ```
+
+The lines from `release:` to `checks:` go to standard output, every other one to standard error,
+so a script reading standard output gets what it always did; `--json` prints only its JSON
+document there, and no verdict.
 
 A refusal is printed as `epicstaff-plugin: <code>: <message>`, exit `1`. The common ones:
 
@@ -200,8 +220,20 @@ A refusal is printed as `epicstaff-plugin: <code>: <message>`, exit `1`. The com
 With `--wait`, the command asks for the build's state every 5 seconds, backing off to 30, until
 it is ready to submit, failed or rejected (exit `0` when ready, `1` when failed or rejected). It
 gives up after 30 minutes (`--wait-timeout` changes that), when the market stops answering, or on
-a state it does not know, with exit `3`: the build goes on, so check it later. Without `--wait`,
-or later:
+a state it does not know, with exit `3`: the build goes on, so check it later.
+
+The verdict a decided build ends with says what happened and what to do next. *Checks reduced*
+appears when the market's check policy let some checks report only or skipped them. A failure
+reads, for example:
+
+```
+✗ Check failed · 68 blocking findings
+  Blocking: static analysis 60 · hidden code 8
+  Fix and upload a new build. Details: https://market.example.com/plugins/weather/builds/0b1c2d3e-4f50-4617-8829-3a4b5c6d7e8f?tab=checks
+```
+
+`✗ Failed` with the market's reason means the package was refused before its checks ran. Without
+`--wait`, or later:
 
 ```bash
 epicstaff-plugin market dev builds status 0b1c2d3e-4f50-4617-8829-3a4b5c6d7e8f
