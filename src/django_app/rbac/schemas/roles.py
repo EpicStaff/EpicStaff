@@ -226,7 +226,10 @@ ROLES_UPDATE_PATCH = {
         "`entity_permission_changes` sets or removes the role's own rules on "
         "single items and touches only the items it lists; a folder's removal "
         "with `include_inside` also removes the role's rules on every item "
-        "inside it, those the caller cannot view included. An item that is "
+        "inside it, those the caller cannot view included. "
+        "`remove_actions_everywhere` takes actions out of every own rule of the "
+        "role on a kind of item, hidden ones included; an item "
+        "`entity_permission_changes` lists keeps its own change. An item that is "
         "missing, in the recycle bin, in another organization or hidden from "
         "the caller is refused as 'Not found.' (400). Built-in roles are "
         "immutable; the ceiling rule applies to added bits. Changes take "
@@ -288,6 +291,11 @@ ROLES_UPDATE_PATCH = {
                     {"entity_kind": "flow", "entity_id": 15, "actions": None},
                 ],
             },
+            request_only=True,
+        ),
+        OpenApiExample(
+            "Take Edit out of every own rule on files",
+            value={"remove_actions_everywhere": [{"entity_kind": "file", "actions": ["update"]}]},
             request_only=True,
         ),
         OpenApiExample(

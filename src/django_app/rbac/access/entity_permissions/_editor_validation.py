@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 _DEFAULT_ACTIONS_FIELD = "permissions"
 _AUTO_GRANT_FIELD = "auto_grant_new_entities"
 _RULES_FIELD = "entity_permission_changes"
+_REMOVED_EVERYWHERE_FIELD = "remove_actions_everywhere"
 
 _NOT_FOUND = "Not found."
 _SHARED_ITEM = "A built-in item is shared by every organization and cannot have its own rule."
@@ -102,6 +103,7 @@ class _AccessChangeValidator(BaseRBACValidator):
         refused = {
             _AUTO_GRANT_FIELD: changes.auto_grant_new_entities,
             _RULES_FIELD: changes.entity_rules,
+            _REMOVED_EVERYWHERE_FIELD: changes.remove_actions_everywhere,
         }
         return [
             FieldError(field, None, _BUILT_IN_ROLE) for field, given in refused.items() if given

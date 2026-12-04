@@ -242,3 +242,21 @@ def test_more_than_200_changes_are_capped(
         f'Flow "Flow {number}": set to no actions' for number in range(1, MAX_LINES)
     ]
     assert event.details[-1] == expected_tail
+
+
+def test_removing_an_action_everywhere_is_one_line_counting_hidden_items(
+    django_user_model, acme, sent_events, django_capture_on_commit_callbacks
+):
+    edited = make_role(acme, "Files support", files=READ)
+    saver_role = make_role(acme, "Files admin", roles=READ | UPDATE, files=READ | UPDATE)
+    plan, hidden = store(acme, "hr/plan.csv", "hr/pay.csv")
+    RoleFileEntityPermission.objects.create(role=saver_role, storage_file=hidden, permissions=0)
+    for item in (plan, hidden):
+        RoleFileEntityPermission.objects.create(role=edited, storage_file=item, permissions=READ | UPDATE)
+    saver = django_user_model.objects.create_user(email="files-admin@example.com", password="StrongPass123!")
+    OrganizationUser.objects.create(user=saver, org=acme, role=saver_role)
+    body = {"remove_actions_everywhere": [{"entity_kind": "file", "actions": ["update"]}]}
+
+    patch_role(client_of(saver, acme), edited, body, django_capture_on_commit_callbacks)
+
+    assert sent_events[0].details == ["Removed Edit from 2 own rules on files (1 hidden from the saver)"]

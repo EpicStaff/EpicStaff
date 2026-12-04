@@ -43,6 +43,22 @@ class _EntityPermissionChangeInputSerializer(serializers.Serializer):
     )
 
 
+class _RemoveActionsEverywhereInputSerializer(serializers.Serializer):
+    """Actions to take out of every own rule of the role on one kind of item."""
+
+    entity_kind = serializers.ChoiceField(choices=list(ENTITY_PERMISSION_KINDS))
+    actions = serializers.ListField(
+        child=serializers.CharField(),
+        allow_empty=True,
+        help_text=(
+            "Taken out of every own rule of the role on the kind's items, those the caller "
+            "cannot view included; items in the recycle bin keep their rules. Taking out "
+            "`read` takes out every action: the rules stay, with no actions. An item listed "
+            "in `entity_permission_changes` keeps its own change."
+        ),
+    )
+
+
 class RoleWriteSerializer(serializers.Serializer):
     """Create/update body. `org_id` is required on create, absent on
     update (the role's org is derived from the row). Validation of names,
@@ -55,6 +71,7 @@ class RoleWriteSerializer(serializers.Serializer):
     description = serializers.CharField(required=False, allow_null=True, allow_blank=True)
     permissions = RolePermissionInputSerializer(many=True, required=False)
     entity_permission_changes = _EntityPermissionChangeInputSerializer(many=True, required=False)
+    remove_actions_everywhere = _RemoveActionsEverywhereInputSerializer(many=True, required=False)
 
 
 class RoleDuplicateSerializer(serializers.Serializer):

@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import reduce
 from operator import or_
 
@@ -53,11 +53,16 @@ class RoleAccessChanges:
         auto_grant_new_entities: Per resource type, whether the Default Actions apply to
             items other roles create. Only the types being changed.
         entity_rules: The own rules to set or remove; an item is listed once at most.
+        remove_actions_everywhere: Per kind, the actions to take out of every own rule
+            of the role on the kind's stored items, those the saver cannot view
+            included. Taking out View takes out every action: the rule stays, with
+            no actions. An item `entity_rules` names keeps its own change.
     """
 
     default_actions: Mapping[str, int] | None
     auto_grant_new_entities: Mapping[str, bool]
     entity_rules: Sequence[EntityRuleChange]
+    remove_actions_everywhere: Mapping[EntityPermissionKind, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

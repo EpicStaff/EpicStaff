@@ -46,6 +46,10 @@ class RoleValidationService(BaseRBACValidator):
             data.get("entity_permission_changes")
         )
         errors.extend(rule_errors)
+        removals, removal_errors = self._validate_remove_actions_everywhere(
+            data.get("remove_actions_everywhere")
+        )
+        errors.extend(removal_errors)
         self._raise_if_any(errors)
         return {
             "org_id": int(data["org_id"]),
@@ -54,6 +58,7 @@ class RoleValidationService(BaseRBACValidator):
             "permissions": permissions,
             "auto_grant_new_entities": auto_grant,
             "entity_permission_changes": rule_changes,
+            "remove_actions_everywhere": removals,
         }
 
     def validate_duplicate(self, data: dict) -> dict:
@@ -99,6 +104,13 @@ class RoleValidationService(BaseRBACValidator):
             errors.extend(rule_errors)
             if not rule_errors:
                 cleaned["entity_permission_changes"] = rule_changes
+        if "remove_actions_everywhere" in data:
+            removals, removal_errors = self._validate_remove_actions_everywhere(
+                data.get("remove_actions_everywhere")
+            )
+            errors.extend(removal_errors)
+            if not removal_errors:
+                cleaned["remove_actions_everywhere"] = removals
         self._raise_if_any(errors)
         return cleaned
 
@@ -263,6 +275,51 @@ class RoleValidationService(BaseRBACValidator):
                     }
                 )
         return cleaned, errors
+
+    def _validate_remove_actions_everywhere(
+        self, value: Any
+    ) -> tuple[list[dict], list[FieldError]]:
+        """Return the cleaned removals of actions from every own rule of a kind, and the errors.
+
+        Each removal is cleaned to `{entity_kind, bitmask}`; a kind is listed once at most.
+        """
+        field = "remove_actions_everywhere"
+        if value is None:
+            return [], []
+        if not isinstance(value, list):
+            return [], [FieldError(field, value, "Must be a list.")]
+        cleaned: list[dict] = []
+        errors: list[FieldError] = []
+        for index, entry in enumerate(value):
+            entry_field = f"{field}[{index}]"
+            if not isinstance(entry, dict):
+                errors.append(FieldError(entry_field, entry, "Must be an object."))
+                continue
+            entity_kind = entry.get("entity_kind")
+            entry_errors = [
+                *self._entity_kind_errors(entry_field, entity_kind),
+                *self._removed_actions_errors(entry_field, entry.get("actions")),
+            ]
+            if not entry_errors and any(
+                removal["entity_kind"] == entity_kind for removal in cleaned
+            ):
+                reason = "Listed more than once; list each kind at most once."
+                entry_errors.append(FieldError(f"{entry_field}.entity_kind", entity_kind, reason))
+            errors.extend(entry_errors)
+            if not entry_errors:
+                cleaned.append(
+                    {"entity_kind": entity_kind, "bitmask": actions_to_bitmask(entry["actions"])}
+                )
+        return cleaned, errors
+
+    @staticmethod
+    def _removed_actions_errors(field: str, actions: Any) -> list[FieldError]:
+        if not isinstance(actions, list):
+            return [FieldError(f"{field}.actions", actions, "Must be a list.")]
+        unknown = [action for action in actions if action not in _ACTION_CODES]
+        if unknown:
+            return [FieldError(f"{field}.actions", actions, f"Unknown actions {unknown}.")]
+        return []
 
     @staticmethod
     def _entity_kind_errors(field: str, entity_kind: Any) -> list[FieldError]:

@@ -38,7 +38,12 @@ from rbac.models.enums import BuiltInRole, Permission, ResourceType
 
 # The keys of a partial update that change what the role may do.
 _ACCESS_CHANGE_KEYS = frozenset(
-    {"permissions", "auto_grant_new_entities", "entity_permission_changes"}
+    {
+        "permissions",
+        "auto_grant_new_entities",
+        "entity_permission_changes",
+        "remove_actions_everywhere",
+    }
 )
 
 
@@ -93,10 +98,12 @@ class RoleManagementService(CrossOrgResourceService):
         permissions,
         auto_grant_new_entities=None,
         entity_permission_changes=(),
+        remove_actions_everywhere=(),
     ) -> Role:
         """Create an org-scoped custom role. `permissions` is a list of
         {resource_type, bitmask}; `auto_grant_new_entities` and
-        `entity_permission_changes` are as `RoleValidationService` cleans
+        `entity_permission_changes` and `remove_actions_everywhere` are as
+        `RoleValidationService` cleans
         them. Enforces per-org CREATE; the escalation ceiling is held by the
         editor, after its validation. Atomic.
 
@@ -111,7 +118,10 @@ class RoleManagementService(CrossOrgResourceService):
             access = self._access_editor.apply(
                 role=role,
                 changes=self._access_changes(
-                    permissions, auto_grant_new_entities, entity_permission_changes
+                    permissions,
+                    auto_grant_new_entities,
+                    entity_permission_changes,
+                    remove_actions_everywhere,
                 ),
                 actor=effective,
             )
@@ -768,6 +778,7 @@ class RoleManagementService(CrossOrgResourceService):
                 changes.get("permissions"),
                 changes.get("auto_grant_new_entities"),
                 changes.get("entity_permission_changes"),
+                changes.get("remove_actions_everywhere"),
             ),
             actor=actor,
             dry_run=dry_run,
@@ -775,7 +786,7 @@ class RoleManagementService(CrossOrgResourceService):
 
     @staticmethod
     def _access_changes(
-        permissions, auto_grant_new_entities, entity_permission_changes
+        permissions, auto_grant_new_entities, entity_permission_changes, remove_actions_everywhere
     ) -> RoleAccessChanges:
         """Adapt the validator's cleaned shapes onto the editor's input. Collapsing
         `permissions` into a mapping cannot lose an entry -- RoleValidationService
@@ -797,4 +808,8 @@ class RoleManagementService(CrossOrgResourceService):
                 )
                 for change in entity_permission_changes or ()
             ],
+            remove_actions_everywhere={
+                kind_for(removal["entity_kind"]): removal["bitmask"]
+                for removal in remove_actions_everywhere or ()
+            },
         )

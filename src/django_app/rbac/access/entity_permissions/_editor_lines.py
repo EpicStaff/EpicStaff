@@ -65,6 +65,7 @@ class _ChangeLines:
             *map(self._default_actions_line, self._diff.default_actions),
             *map(self._auto_grant_line, self._diff.auto_grant),
             *self._own_rule_lines(),
+            *self._removed_everywhere_lines(),
         ]
 
     def _own_rule_lines(self) -> list[str]:
@@ -77,7 +78,7 @@ class _ChangeLines:
                 inside[change.kind, change.inside_folder.entity_id].append(change)
         lines = []
         for change in self._diff.rules:
-            if change.inside_folder is not None:
+            if change.inside_folder is not None or change.removed_everywhere is not None:
                 continue
             line = self._own_rule_line(change)
             taken_along = inside.pop((change.kind, change.entity_id), None)
@@ -89,12 +90,31 @@ class _ChangeLines:
             lines.append(f"{folder}: {self._counted_rules(changes)} reset to default")
         return lines
 
+    def _removed_everywhere_lines(self) -> list[str]:
+        """One line per kind whose own rules all lose some actions: "Removed Edit from 7 own
+        rules on files (2 you can't see)"."""
+        narrowed: dict[tuple[EntityPermissionKind, int], list[_OwnRuleChange]] = defaultdict(list)
+        for change in self._diff.rules:
+            if change.removed_everywhere is not None:
+                narrowed[change.kind, change.removed_everywhere].append(change)
+        return [
+            f"Removed {_listed(removed)} from {len(changes)} own "
+            f"{_plural('rule', len(changes))} on {_plural(_item_noun(kind.code), 2)}"
+            f"{self._hidden_count(changes)}"
+            for (kind, removed), changes in narrowed.items()
+        ]
+
     def _counted_rules(self, changes: Sequence["_OwnRuleChange"]) -> str:
         """Return "3 rules inside it (1 you can't see)": the rules removed with a folder."""
+        return (
+            f"{len(changes)} {_plural('rule', len(changes))} inside it{self._hidden_count(changes)}"
+        )
+
+    def _hidden_count(self, changes: Sequence["_OwnRuleChange"]) -> str:
+        """Return " (1 you can't see)", or "" when the saver can view every item changed."""
         hidden_count = sum(change.hidden for change in changes)
         hidden_from = "you can't see" if self._to_the_saver else "hidden from the saver"
-        hidden = f" ({hidden_count} {hidden_from})" if hidden_count else ""
-        return f"{len(changes)} {_plural('rule', len(changes))} inside it{hidden}"
+        return f" ({hidden_count} {hidden_from})" if hidden_count else ""
 
     @staticmethod
     def _default_actions_line(change: "_DefaultActionsChange") -> str:

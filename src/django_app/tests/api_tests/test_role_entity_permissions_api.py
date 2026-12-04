@@ -746,3 +746,132 @@ def test_include_inside_needs_a_folder_reset(admin_client, support, acme, folder
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
     assert [error["field"] for error in response.json()["errors"]] == [field]
     assert rule_paths(support) == ["hr/", "hr/plan.csv", "hr/sub/pay.csv", "other.csv"]
+
+
+# ---- removing actions from every own rule of a kind ----
+
+
+def remove_everywhere(entity_kind, *actions):
+    return {"remove_actions_everywhere": [{"entity_kind": entity_kind, "actions": list(actions)}]}
+
+
+def flow_rules(role):
+    rules = RoleFlowEntityPermission.objects.filter(role=role)
+    return dict(rules.values_list("graph__name", "permissions"))
+
+
+@pytest.fixture
+def flows_with_rules(acme, beta, limited_role, support):
+    """Support's own rules on flows: one the limited admin can view, one hidden from them,
+    one without Edit and one on a binned flow; plus Edit rules of another role and of a
+    role in another organization."""
+    refund, payroll, billing, binned = (
+        Graph.objects.create(name=name, org=acme) for name in ("Refund bot", "Payroll bot", "Billing bot", "Old bot")
+    )
+    give_rule(limited_role, payroll, 0)
+    for flow, mask in ((refund, READ | UPDATE | EXPORT), (payroll, READ | UPDATE), (billing, READ), (binned, READ | UPDATE)):
+        give_rule(support, flow, mask)
+    move_to_recycle_bin(binned, None)
+    other_role = make_role(acme, "Other", flows=READ)
+    give_rule(other_role, refund, READ | UPDATE)
+    beta_role = make_role(beta, "Beta support", flows=READ)
+    give_rule(beta_role, Graph.objects.create(name="Beta bot", org=beta), READ | UPDATE)
+    return refund, other_role, beta_role
+
+
+@pytest.mark.django_db
+def test_removing_an_action_everywhere_narrows_every_own_rule_hidden_included(
+    limited_admin_client, support, flows_with_rules
+):
+    _refund, other_role, beta_role = flows_with_rules
+
+    response = limited_admin_client.patch(role_url(support), remove_everywhere("flow", "update"), format="json")
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    # The binned flow keeps its rule, as with a folder reset.
+    assert flow_rules(support) == {
+        "Refund bot": READ | EXPORT,
+        "Payroll bot": READ,
+        "Billing bot": READ,
+        "Old bot": READ | UPDATE,
+    }
+    assert flow_rules(other_role) == {"Refund bot": READ | UPDATE}
+    assert flow_rules(beta_role) == {"Beta bot": READ | UPDATE}
+
+
+@pytest.mark.django_db
+def test_removing_view_everywhere_leaves_rules_with_no_actions(limited_admin_client, support, flows_with_rules):
+    response = limited_admin_client.patch(role_url(support), remove_everywhere("flow", "read"), format="json")
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    # A rule with no actions stays: it hides the item, the narrowing asked for.
+    assert flow_rules(support) == {"Refund bot": 0, "Payroll bot": 0, "Billing bot": 0, "Old bot": READ | UPDATE}
+
+
+@pytest.mark.django_db
+def test_an_item_named_in_the_save_keeps_its_change_over_removing_everywhere(
+    limited_admin_client, support, flows_with_rules
+):
+    refund, *_ = flows_with_rules
+    body = {
+        **remove_everywhere("flow", "update"),
+        "entity_permission_changes": [{"entity_kind": "flow", "entity_id": refund.id, "actions": ["read", "update"]}],
+    }
+
+    response = limited_admin_client.patch(role_url(support), body, format="json")
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert flow_rules(support)["Refund bot"] == READ | UPDATE
+    assert flow_rules(support)["Payroll bot"] == READ
+
+
+@pytest.mark.django_db
+def test_dry_run_of_removing_everywhere_counts_the_rules(limited_admin_client, support, flows_with_rules):
+    response = limited_admin_client.patch(
+        f"{role_url(support)}?dry_run=true", remove_everywhere("flow", "update"), format="json"
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json() == {
+        "changed": True,
+        "summary": [
+            "Removed Edit from 2 own rules on flows (1 you can't see)",
+            "Edit will be removed from 1 flow and 1 item you can't see.",
+        ],
+    }
+    assert flow_rules(support)["Payroll bot"] == READ | UPDATE
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("entry", "field"),
+    [
+        ({"entity_kind": "nothing", "actions": ["update"]}, "remove_actions_everywhere[0].entity_kind"),
+        ({"entity_kind": "flow", "actions": ["fly"]}, "remove_actions_everywhere[0].actions"),
+    ],
+    ids=["unknown-kind", "unknown-action"],
+)
+def test_removing_everywhere_refuses_an_unknown_kind_or_action(admin_client, support, flows_with_rules, entry, field):
+    response = admin_client.patch(role_url(support), {"remove_actions_everywhere": [entry]}, format="json")
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert [error["field"] for error in response.json()["errors"]] == [field]
+    assert flow_rules(support)["Payroll bot"] == READ | UPDATE
+
+
+@pytest.mark.django_db
+def test_removing_view_everywhere_on_files_keeps_create_on_folders(admin_client, support, acme):
+    drop_box, shared, plan = store(acme, "inbox/", "hr/", "hr/plan.csv")
+    for item, mask in ((drop_box, CREATE), (shared, READ | UPDATE | CREATE), (plan, READ | UPDATE)):
+        RoleFileEntityPermission.objects.create(role=support, storage_file=item, permissions=mask)
+
+    response = admin_client.patch(role_url(support), remove_everywhere("file", "read"), format="json")
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    # A folder with Create and no View is a drop box: the one action kept without View.
+    rules = RoleFileEntityPermission.objects.filter(role=support)
+    assert dict(rules.values_list("storage_file__path", "permissions")) == {
+        "inbox/": CREATE,
+        "hr/": CREATE,
+        "hr/plan.csv": 0,
+    }
