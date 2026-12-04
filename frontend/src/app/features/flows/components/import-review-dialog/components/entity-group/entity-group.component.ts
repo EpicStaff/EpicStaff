@@ -55,7 +55,8 @@ export class EntityGroupComponent {
         return (
             this.isRowExpandable(item) ||
             this.store.hasPythonCode(this.entityType(), position) ||
-            this.store.isMcpTool(this.entityType(), position)
+            this.store.isMcpTool(this.entityType(), position) ||
+            this.store.hasConfigDetails(this.entityType(), position)
         );
     }
 
@@ -72,7 +73,7 @@ export class EntityGroupComponent {
             this.toggleItem(status, item.id);
             return;
         }
-        this.store.goToToolCode(this.entityType(), position);
+        this.store.openEntityDetails(this.entityType(), position);
     }
 
     private itemKey(status: ItemStatus, id: number | string): string {

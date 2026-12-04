@@ -214,7 +214,7 @@ describe('CollectionDetailsComponent collection name autosave', () => {
     it('saves a name typed just before switching to the collection that was being edited', () => {
         const page = renderPage();
         select(page, 7);
-        const name = page.host.querySelector<HTMLInputElement>('input#collection-name')!;
+        const name = page.host.querySelector<HTMLInputElement>('input#col-name')!;
         name.value = 'CoreStack v2';
         name.dispatchEvent(new Event('input'));
 

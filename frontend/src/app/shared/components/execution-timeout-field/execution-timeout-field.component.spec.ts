@@ -770,7 +770,7 @@ describe('ExecutionTimeoutFieldComponent', () => {
             const host = fixture.nativeElement as HTMLElement;
 
             expect(host.querySelector('.execution-timeout__readonly-value')?.textContent?.trim()).toBe(shown);
-            expect(visibleLabel()).toBe('Execution timeout');
+            expect(visibleLabel()).toBe('Code timeout');
             expect(host.querySelector('input')).toBeNull();
             expect(host.querySelector('.execution-timeout__step')).toBeNull();
         }

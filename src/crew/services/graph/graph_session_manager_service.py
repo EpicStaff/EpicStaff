@@ -8,6 +8,7 @@ from typing import Any
 
 import redis
 from clients.key_value import KeyValueClient
+from clients.subflow_dispatch import SubflowDispatchClient
 from dotdict import DotDict
 from foundation.cryptographer import AbstractCryptographer
 from loguru import logger
@@ -128,6 +129,7 @@ class GraphSessionManagerService(metaclass=SingletonMeta):
         secrets_cryptographer: AbstractCryptographer,
         agent_task_service: AgentTaskService | None = None,
         key_value_client: KeyValueClient | None = None,
+        subflow_dispatch_client: SubflowDispatchClient | None = None,
         max_concurrent_sessions: int = 20,
     ):
         """
@@ -143,6 +145,8 @@ class GraphSessionManagerService(metaclass=SingletonMeta):
                 execution to the agent microservice.
             key_value_client (KeyValueClient | None): The client used by KeyValueNode to read/write/delete
                 key-value table entries.
+            subflow_dispatch_client (SubflowDispatchClient | None): The client a Subflow node
+                uses to start its child flow as a separate session.
         """
 
         self.redis_service = redis_service
@@ -154,6 +158,7 @@ class GraphSessionManagerService(metaclass=SingletonMeta):
         self.secrets_cryptographer = secrets_cryptographer
         self.agent_task_service = agent_task_service
         self.key_value_client = key_value_client
+        self.subflow_dispatch_client = subflow_dispatch_client
         self.session_graph_pool: dict[int, SessionCoroItem] = {}
         self.session_queue = asyncio.Queue()
         self._worker_task: asyncio.Task | None = None
@@ -199,6 +204,7 @@ class GraphSessionManagerService(metaclass=SingletonMeta):
                 secrets_cryptographer=self.secrets_cryptographer,
                 agent_task_service=self.agent_task_service,
                 key_value_client=self.key_value_client,
+                subflow_dispatch_client=self.subflow_dispatch_client,
             )
 
             graph = session_graph_builder.compile_from_schema(session_data=session_data)

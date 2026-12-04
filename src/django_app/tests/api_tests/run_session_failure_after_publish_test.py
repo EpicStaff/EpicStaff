@@ -13,13 +13,27 @@ from django.db import connection
 from django.urls import reverse
 from rest_framework import status
 
+from agents.services.node_surface_service import NodeSurfaceService
 from tables.models import Session
 from tables.models.graph_models import Edge, EndNode, StartNode
 from tables.models.session_models import SessionWarningMessage
+from tables.services.outdated_knowledge_warning_service import (
+    OutdatedKnowledgeWarningService,
+)
+from tables.services.session_manager_service import SessionManagerService
 from tables.services.surface_knowledge_warning_service import SurfaceKnowledgeWarningService
 from tests.fixtures import *
 
-WARNINGS = [{"type": "surface_knowledge", "message": "A knowledge source has no search settings."}]
+WARNINGS = [
+    {
+        "type": "knowledge_collection_without_search_config",
+        "reason": "A knowledge source has no search settings.",
+    }
+]
+RUN_WARNING = "A persistent variable warning."
+OUTDATED_WARNINGS = [
+    {"type": "knowledge_rag_outdated", "reason": "A searched knowledge index is outdated."}
+]
 
 
 def _fail_with_a_database_error(*args, **kwargs):
@@ -90,3 +104,50 @@ def test_the_warnings_of_a_started_session_are_saved(
     _assert_started_once(response, redis_client_mock)
     saved = SessionWarningMessage.objects.get(session_id=response.data["session_id"])
     assert saved.messages == WARNINGS
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("failing_target", "failing_attribute", "expected_messages"),
+    [
+        (NodeSurfaceService, "load_combined_surfaces", [RUN_WARNING]),
+        (SurfaceKnowledgeWarningService, "build_warnings", [RUN_WARNING, *OUTDATED_WARNINGS]),
+        (OutdatedKnowledgeWarningService, "build_warnings", [RUN_WARNING, *WARNINGS]),
+    ],
+)
+def test_a_failing_warning_source_does_not_drop_the_other_warnings(
+    auth_client,
+    runnable_flow,
+    redis_client_mock,
+    mocker,
+    failing_target,
+    failing_attribute,
+    expected_messages,
+):
+    # The singleton's instance, not its class: an earlier test that undid a
+    # `monkeypatch.setattr(instance, ...)` left a bound method in the instance's `__dict__`,
+    # where it shadows any class patch.
+    persistent_variables_service = SessionManagerService().persistent_variables_service
+    build_run_variables = persistent_variables_service.build_run_variables
+
+    def build_run_variables_with_a_warning(*args, **kwargs):
+        result = build_run_variables(*args, **kwargs)
+        result.warnings.append(RUN_WARNING)
+        return result
+
+    mocker.patch.object(
+        persistent_variables_service, "build_run_variables", build_run_variables_with_a_warning
+    )
+    mocker.patch.object(SurfaceKnowledgeWarningService, "build_warnings", return_value=WARNINGS)
+    mocker.patch.object(
+        OutdatedKnowledgeWarningService, "build_warnings", return_value=OUTDATED_WARNINGS
+    )
+    mocker.patch.object(
+        failing_target, failing_attribute, side_effect=_fail_with_a_database_error
+    )
+
+    response = auth_client.post(reverse("run-session"), runnable_flow, format="json")
+
+    _assert_started_once(response, redis_client_mock)
+    saved = SessionWarningMessage.objects.get(session_id=response.data["session_id"])
+    assert saved.messages == expected_messages

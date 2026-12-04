@@ -289,8 +289,36 @@ function choose(fixture: ComponentFixture<ModelConfigDialogComponent>, selector:
     fixture.detectChanges();
 }
 
+/** The issues panel's cards, as the "Show issues" toggle opens it to list them. */
+function issues(
+    fixture: ComponentFixture<ModelConfigDialogComponent>
+): { label: string; title: string; message: string }[] {
+    openIssuesPanel(fixture);
+    return Array.from(element(fixture).querySelectorAll('.issues-panel__item'), (item) => ({
+        label: item.querySelector('.issues-panel__label')?.textContent?.trim() ?? '',
+        title: item.querySelector('.issues-panel__title')?.textContent?.trim() ?? '',
+        message: item.querySelector('.issues-panel__message')?.textContent?.trim() ?? '',
+    }));
+}
+
+/** Warning-change messages, matching the old `.dialog__change-list` tests. */
 function changeList(fixture: ComponentFixture<ModelConfigDialogComponent>): string[] {
-    return Array.from(element(fixture).querySelectorAll('.dialog__change-list li'), (item) => item.textContent!.trim());
+    return issues(fixture)
+        .filter((item) => item.title === 'Fitted to the model' || item.title === 'Changed for the new model')
+        .map((item) => `${item.label}: ${item.message}`);
+}
+
+/** Clicks the "N issues" pill in the header, if it is shown, so the issues panel is rendered. */
+function openIssuesPanel(fixture: ComponentFixture<ModelConfigDialogComponent>): void {
+    if (element(fixture).querySelector('.issues-panel')) return;
+    const toggle = element(fixture).querySelector<HTMLButtonElement>('app-button[aria-expanded] button');
+    toggle?.click();
+    fixture.detectChanges();
+}
+
+/** True when the header's "Show issues" pill is on screen. */
+function hasIssuesToggle(fixture: ComponentFixture<ModelConfigDialogComponent>): boolean {
+    return !!element(fixture).querySelector('app-button[aria-expanded] button');
 }
 
 function buttonLabelled(fixture: ComponentFixture<ModelConfigDialogComponent>, label: string): HTMLButtonElement {
@@ -450,9 +478,7 @@ describe('ModelConfigDialogComponent', () => {
                 schemas
             );
 
-            const note = element(rendered.fixture).querySelector('.dialog__changes')!;
-            expect(note.getAttribute('role')).toBe('status');
-            expect(note.textContent).toContain('The stored configuration was changed to fit the model');
+            expect(issues(rendered.fixture).map((item) => item.title)).toContain('Fitted to the model');
             expect(changeList(rendered.fixture)).toEqual([
                 'Max tokens: 20000 → 16384',
                 'Top P: 100% → 90%',
@@ -494,9 +520,9 @@ describe('ModelConfigDialogComponent', () => {
                 review_reasons: ['The model left the catalog.'],
             });
 
-            const note = element(rendered.fixture).querySelector('.dialog__changes')!.textContent;
-            expect(note).toContain('This configuration needs review.');
-            expect(note).toContain('The model left the catalog.');
+            const reviewIssues = issues(rendered.fixture).filter((item) => item.title === 'Configuration needs review');
+            expect(reviewIssues).toHaveLength(1);
+            expect(reviewIssues[0].message).toContain('The model left the catalog.');
         });
 
         it("shows why the config needs review when its model's settings cannot be loaded", () => {
@@ -507,9 +533,10 @@ describe('ModelConfigDialogComponent', () => {
             });
 
             expect(banner(rendered.fixture)).toBe("Failed to load the model's settings.");
-            const text = element(rendered.fixture).querySelector('.dialog__body')!.textContent;
-            expect(text).toContain('This configuration needs review.');
-            expect(text).toContain('The model left the catalog.');
+            expect(hasIssuesToggle(rendered.fixture)).toBe(true);
+            const reviewIssues = issues(rendered.fixture).filter((item) => item.title === 'Configuration needs review');
+            expect(reviewIssues).toHaveLength(1);
+            expect(reviewIssues[0].message).toContain('The model left the catalog.');
         });
 
         it("clears the failed load once another model's settings load, and keeps the review note", () => {
@@ -523,15 +550,9 @@ describe('ModelConfigDialogComponent', () => {
             answer(rendered, '/api/ai-models/schemas/', SMALL_SCHEMAS, { model: 'gpt-small' });
 
             expect(banner(rendered.fixture)).toBe('');
-            const notes = element(rendered.fixture).querySelectorAll('app-warning-note');
-            expect(
-                Array.from(notes, (note) => note.textContent)
-                    .join(' ')
-                    .match(/needs review/g)
-            ).toHaveLength(1);
-            expect(element(rendered.fixture).querySelector('.dialog__changes')!.textContent).toContain(
-                'The model left the catalog.'
-            );
+            const reviewIssues = issues(rendered.fixture).filter((item) => item.title === 'Configuration needs review');
+            expect(reviewIssues).toHaveLength(1);
+            expect(reviewIssues[0].message).toContain('The model left the catalog.');
         });
 
         it('opens a config without a model with nothing to look up, and saves it once a model is picked', () => {
@@ -559,7 +580,7 @@ describe('ModelConfigDialogComponent', () => {
         it('shows no review note for a config that needs none', () => {
             const rendered = renderEdit();
 
-            expect(element(rendered.fixture).textContent).not.toContain('needs review');
+            expect(issues(rendered.fixture).map((item) => item.title)).not.toContain('Configuration needs review');
         });
 
         it('closes with an error instead of leaving an empty form when the config cannot be loaded', () => {

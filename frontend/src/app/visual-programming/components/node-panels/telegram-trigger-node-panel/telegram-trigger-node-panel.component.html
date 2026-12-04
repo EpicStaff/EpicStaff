@@ -82,7 +82,7 @@
                     <div class="webhook-section">
                         <app-webhook-trigger-card
                             [(trigger)]="resolvedTrigger"
-                            [disallowedAuthKinds]="['webhook', 'twilio']"
+                            [disallowedAuthKinds]="['webhook']"
                             [readonly]="isReadOnly()"
                             disallowedTriggerMessage="This trigger is not supported for Telegram. Use a trigger with Telegram auth."
                             (switched)="onTriggerSwitched()"

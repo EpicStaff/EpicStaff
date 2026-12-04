@@ -83,4 +83,29 @@
  make env-update [DEV=1]
    Append the variables src/.env lacks (from src/env.yaml);
    existing lines are never changed. DEV=1: development defaults.
+
+ END-TO-END TESTS
+----------------------------------------------------------------
+ Need Docker (8 GB+ memory) and uv; stop the dev stack first.
+ Each run starts a fresh isolated stack (~10-15 min), runs the
+ suite and removes the stack.
+
+ make e2e ARGS="<options> [-- <pytest-args>]"
+   Whole suite: API tests and browser (Playwright) journeys.
+   Example: make e2e
+   Example: make e2e ARGS="--image-tag latest"
+   Example: make e2e ARGS="--build frontend -- -k flows"
+   Example: make e2e ARGS="--from-checkout"  (test a release or
+   fix branch: every image built from this checkout, not pulled)
+ make e2e-ui ARGS="<options> [-- <pytest-args>]"
+   Browser journeys only (same as make e2e ARGS="--ui-only ...").
+   Example: make e2e-ui ARGS="--build frontend -- -k flows"
+   Options: --image-tag <tag> (default developer), --build
+   <service...>, --from-checkout, --no-pull, --keep (leave the
+   stack running)
+ make e2e ARGS="--with-audit -- -m audit"
+   Audit trail tests: also starts OpenSearch (at half its default
+   memory) and the auditor; the first start can take minutes.
+ make e2e ARGS="--with-chat -- -m chat"
+   Chat tests: also starts the chat service and its database.
 ================================================================

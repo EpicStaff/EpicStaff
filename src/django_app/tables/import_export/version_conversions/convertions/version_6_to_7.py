@@ -6,11 +6,9 @@ from tables.import_export.version_conversions.base import VersionConverter
 def v6_to_v7(data: dict) -> dict:
     """
     v6 -> v7:
-    - The webhook provider `localhost` is now `direct`: a trigger reached on the server's
-      own public address, with no settings of its own. A v6 file never carried the
-      localhost config's name or domain, so only the provider value changes.
+    - A webhook trigger has no provider any more: every trigger is reached on the server's
+      own public address. The `provider_type` key is dropped, whatever it held.
     """
     for trigger in data.get(EntityType.WEBHOOK_TRIGGER, []):
-        if trigger.get("provider_type") == "localhost":
-            trigger["provider_type"] = "direct"
+        trigger.pop("provider_type", None)
     return data

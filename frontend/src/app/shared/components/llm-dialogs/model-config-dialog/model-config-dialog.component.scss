@@ -1,5 +1,18 @@
+// Holds the 560px dialog alone; the issues panel hangs off the dialog's right edge via absolute positioning so
+// opening it does not grow this wrapper and the CDK overlay does not re-center the dialog.
+.dialog-wrapper {
+    position: relative;
+    display: inline-block;
+    max-width: 100%;
+    // The panel sits outside the dialog's box; the overlay pane must not clip it.
+    overflow: visible;
+}
+
 // UI kit Dialog: 560 wide, at most 800 tall (and never past the viewport), header and footer fixed, the body scrolls.
+// `position: relative` makes it the positioning context for the absolutely positioned side panel, so the panel's
+// `height: 100%` tracks the dialog's own height without a `ResizeObserver`.
 .dialog {
+    position: relative;
     display: flex;
     flex-direction: column;
     box-sizing: border-box;
@@ -17,10 +30,17 @@
         flex-shrink: 0;
         align-items: center;
         justify-content: space-between;
+        gap: 8px;
         box-sizing: border-box;
         height: 72px;
         padding: 20px;
         border-bottom: 1px solid var(--color-ks-line);
+    }
+
+    &__header-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
     }
 
     &__title {
@@ -70,28 +90,6 @@
         line-height: var(--text-body-medium-line-height);
     }
 
-    // 20px from the note to the first field, as between the body's edge and it.
-    &__review {
-        margin-bottom: 20px;
-    }
-
-    // A sentence with the list of reasons or changes under it.
-    &__review,
-    &__changes {
-        flex-direction: column;
-        align-items: flex-start;
-    }
-
-    // The changes' sentence after the review reasons starts a block of its own.
-    &__note-heading:not(:first-child) {
-        margin-top: 8px;
-    }
-
-    &__change-list {
-        margin: 4px 0 0;
-        padding-left: 16px;
-    }
-
     &__footer {
         display: flex;
         flex-shrink: 0;
@@ -99,6 +97,17 @@
         gap: 8px;
         padding: 16px 20px;
     }
+}
+
+// The issues panel hangs off the dialog's right edge. Absolute positioning against `.dialog-wrapper` (whose box equals
+// the dialog's own, since it holds nothing else) means opening the panel does not grow the wrapper, so the CDK overlay
+// has nothing to re-center against and the dialog stays put. `max-height: 100%` caps the panel at the dialog's
+// height while letting it shrink to fit a short list of issues.
+.dialog-wrapper__panel {
+    position: absolute;
+    top: 0;
+    left: calc(100% + 12px);
+    max-height: 100%;
 }
 
 // A lone stepper in a small dialog takes at most half its width.

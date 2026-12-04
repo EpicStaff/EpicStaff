@@ -11,7 +11,7 @@ import { WebhookTriggerStatesStorageService } from './webhook-trigger-states-sto
 const TRIGGERS_URL = '/api/webhook-triggers/';
 
 function trigger(id: number, isEnabled = true): WebhookTriggerModel {
-    return { id, path: `hook-${id}`, provider_type: 'direct', ngrok_config: null, is_enabled: isEnabled };
+    return { id, path: `hook-${id}`, is_enabled: isEnabled };
 }
 
 let store: WebhookTriggerStatesStorageService;

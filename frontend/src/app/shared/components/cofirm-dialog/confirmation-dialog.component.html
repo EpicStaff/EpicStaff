@@ -1,5 +1,6 @@
 <div
     class="dialog-container"
+    data-test="confirm-dialog"
     [ngClass]="data.type || 'info'"
     [class.raised]="data.appearance === 'raised'"
     (appEnterSubmit)="onEnterSubmit()"
@@ -120,6 +121,7 @@
             <input
                 type="text"
                 class="verification-input"
+                data-test="confirm-dialog-verification-input"
                 autocomplete="off"
                 spellcheck="false"
                 cdkFocusInitial
@@ -145,6 +147,7 @@
         <button
             type="button"
             class="button cancel-button"
+            data-test="confirm-dialog-cancel-button"
             (click)="onCancel()"
         >
             {{ data.cancelText || 'Cancel' }}
@@ -153,6 +156,7 @@
             <button
                 type="button"
                 class="button confirm-button"
+                data-test="confirm-dialog-confirm-button"
                 [ngClass]="data.type || 'info'"
                 [disabled]="isConfirmBlocked()"
                 (click)="onConfirm()"

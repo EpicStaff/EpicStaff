@@ -3,7 +3,7 @@
 from unittest.mock import MagicMock
 
 import pytest
-from application.ports import AbstractUnitOfWork
+from application.ports import AbstractDocumentContentReader, AbstractUnitOfWork
 from application.ports.task_register import AbstractTaskRegister
 from application.results import SearchResult
 from foundation.cryptographer import AbstractCryptographer
@@ -48,7 +48,12 @@ def orchestrator(monkeypatch) -> _RecordingOrchestrator:
 def client(orchestrator):
     app = Litestar(
         route_handlers=[RagController],
-        signature_types=[AbstractUnitOfWork, AbstractCryptographer, AbstractTaskRegister],
+        signature_types=[
+            AbstractUnitOfWork,
+            AbstractCryptographer,
+            AbstractTaskRegister,
+            AbstractDocumentContentReader,
+        ],
         # The orchestrators are replaced, so none of these is used.
         dependencies={
             "uow": Provide(lambda: MagicMock(spec=AbstractUnitOfWork), sync_to_thread=False),
@@ -57,6 +62,9 @@ def client(orchestrator):
             ),
             "task_register": Provide(
                 lambda: MagicMock(spec=AbstractTaskRegister), sync_to_thread=False
+            ),
+            "content_reader": Provide(
+                lambda: MagicMock(spec=AbstractDocumentContentReader), sync_to_thread=False
             ),
         },
         exception_handlers=get_error_handlers(),

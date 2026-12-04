@@ -20,8 +20,6 @@ describe('WebhookTriggerEnabledSwitchComponent', () => {
     const ONLINE: WebhookTriggerModel = {
         id: 7,
         path: 'invoices',
-        provider_type: 'direct',
-        ngrok_config: null,
         live_url: 'https://epicstaff.example.com/webhooks/0123456789abcdef0123456789abcdef/invoices',
         auth: { kind: 'webhook', secret_tail: 'a1b2', secret_id: 3 },
         is_enabled: true,

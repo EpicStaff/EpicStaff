@@ -1,4 +1,4 @@
-import { ValidatorFn, Validators } from '@angular/forms';
+import { ValidatorFn } from '@angular/forms';
 
 import { TableRow } from '../../../../../shared/components/dynamic-table/dynamic-table.models';
 import {
@@ -53,21 +53,10 @@ export function createCellExtraValidators(
         if (colKey !== 'default_value') return [];
         const type = row.data['type'];
 
-        if (inputType === 'user_input') {
-            if (type === 'object') {
-                const children = (row.data['children'] as ToolVariable[]) ?? [];
-                return hasValidChild(children) ? [] : [objectChildrenRequiredValidator];
-            }
-            switch (type) {
-                case 'integer':
-                    return [Validators.required, integerValueValidator];
-                case 'number':
-                    return [Validators.required, numberValueValidator];
-                case 'boolean':
-                    return [Validators.required, booleanValueValidator];
-                default:
-                    return [Validators.required];
-            }
+        // A user_input value may stay empty: the tool is then usable only through a surface connection that sets it.
+        if (inputType === 'user_input' && type === 'object') {
+            const children = (row.data['children'] as ToolVariable[]) ?? [];
+            return hasValidChild(children) ? [] : [objectChildrenRequiredValidator];
         }
 
         switch (type) {
@@ -83,15 +72,6 @@ export function createCellExtraValidators(
     };
 }
 
-function hasRequiredValue(v: ToolVariable): boolean {
-    if (v.input_type === 'user_input' && v.type !== 'object' && v.type !== 'array') {
-        if (v.default_value === null || v.default_value === undefined || v.default_value === '') {
-            return false;
-        }
-    }
-    return true;
-}
-
 function isVariableShallowValid(v: ToolVariable): boolean {
     const name = v.name?.trim();
     if (!name) return false;
@@ -102,14 +82,11 @@ function isVariableShallowValid(v: ToolVariable): boolean {
         return false;
     }
 
-    return hasRequiredValue(v);
+    return true;
 }
 
 function isElementValid(v: ToolVariable): boolean {
-    if (typeof v.description === 'string' && v.description.length > DESCRIPTION_MAX_LENGTH) {
-        return false;
-    }
-    return hasRequiredValue(v);
+    return typeof v.description !== 'string' || v.description.length <= DESCRIPTION_MAX_LENGTH;
 }
 
 export function validateVariablesTree(vars: ToolVariable[], asArrayElements = false): boolean {

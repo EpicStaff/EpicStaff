@@ -74,6 +74,7 @@
                             class="version-edit-input"
                             maxlength="255"
                             [(ngModel)]="editingValue"
+                            [ngModelOptions]="{ standalone: true }"
                             (click)="$event.stopPropagation()"
                             (keydown)="onEditKeydown($event, version)"
                         />
@@ -96,6 +97,7 @@
                             class="version-edit-input version-edit-input--description"
                             placeholder="Enter description..."
                             [(ngModel)]="editingValue"
+                            [ngModelOptions]="{ standalone: true }"
                             (click)="$event.stopPropagation()"
                             (keydown)="onEditKeydown($event, version)"
                         />

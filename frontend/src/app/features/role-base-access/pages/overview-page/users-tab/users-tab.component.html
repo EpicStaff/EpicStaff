@@ -1,5 +1,6 @@
 <div class="toolbar">
     <app-search
+        data-test="users-search-input"
         placeholder="Enter name or email..."
         [width]="'240px'"
         [(searchTerm)]="searchTerm"
@@ -164,6 +165,7 @@
             }
             @if (showReactivate(row)) {
                 <app-activate-button
+                    data-test="users-reactivate-button"
                     tooltip="Reactivate account"
                     (triggered)="onReactivate(row)"
                 />
@@ -171,6 +173,7 @@
             @if (showDeactivate(row)) {
                 <app-stop-button
                     variant="pause"
+                    data-test="users-deactivate-button"
                     tooltip="Deactivate account"
                     (triggered)="onDeactivate(row)"
                 />

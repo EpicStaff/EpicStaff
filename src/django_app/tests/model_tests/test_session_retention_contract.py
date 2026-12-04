@@ -146,3 +146,22 @@ def test_manager_role_is_granted_every_retention_table():
     assert retention_tables <= granted, (
         f"{sorted(retention_tables - granted)} not granted to the manager role. " + UPDATE_CONTRACT
     )
+
+
+def test_manager_role_may_clear_every_set_null_column():
+    # A cleared column needs its own UPDATE grant, or retention fails at night with
+    # "permission denied" on the UPDATE ... SET column = NULL.
+    updatable = {
+        SessionTreeLink(table_grant.table, column)
+        for table_grant in MANAGER_GRANTS.tables
+        for column in table_grant.update_columns
+    } | {
+        SessionTreeLink(table_grant.table, link.column)
+        for table_grant in MANAGER_GRANTS.tables
+        if "UPDATE" in table_grant.privileges
+        for link in SESSION_SET_NULL_COLUMNS
+        if link.table == table_grant.table
+    }
+
+    missing = set(SESSION_SET_NULL_COLUMNS) - updatable
+    assert not missing, f"{sorted(missing)} not updatable by the manager role. " + UPDATE_CONTRACT

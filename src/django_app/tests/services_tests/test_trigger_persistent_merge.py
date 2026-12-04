@@ -1,5 +1,5 @@
 import pytest
-from src.shared.models import GraphData, SessionData
+from src.shared.models import GraphData, SessionData, trigger_config_id
 
 from storage_credentials.services.session_credential_service import (
     session_credential_service,
@@ -13,7 +13,7 @@ from tables.models.graph_models import (
     WebhookTriggerNode,
 )
 from tables.models.session_models import Session
-from tables.models.webhook_models import ProviderType, WebhookTrigger
+from tables.models.webhook_models import WebhookTrigger
 from tables.services.session_manager_service import SessionManagerService
 from tables.services.telegram_trigger_service import TelegramTriggerService
 from tables.services.webhook_trigger_service import WebhookTriggerService
@@ -90,7 +90,7 @@ def test_telegram_trigger_merges_org_and_keeps_payload(default_org, monkeypatch)
     )
     GraphOrganization.objects.create(graph=graph, persistent_variables={"counter": 5})
     trigger = WebhookTrigger.objects.create(
-        path="tgpath", org=default_org, provider_type=ProviderType.DIRECT
+        path="tgpath", org=default_org
     )
     _stub_telegram_registration(monkeypatch)
 
@@ -101,7 +101,7 @@ def test_telegram_trigger_merges_org_and_keeps_payload(default_org, monkeypatch)
     _stub_publish(monkeypatch)
 
     TelegramTriggerService().handle_telegram_trigger(
-        path="tgpath", payload={"m": 1}, config_id=f"direct:{default_org.id}:tgpath"
+        path="tgpath", payload={"m": 1}, config_id=trigger_config_id(default_org.id, "tgpath")
     )
 
     session = Session.objects.filter(graph=graph).order_by("-id").first()
@@ -122,7 +122,7 @@ def test_telegram_trigger_payload_sets_org_path_declared_under_its_key(
         graph=graph,
         node_name="tg_node",
         webhook_trigger=WebhookTrigger.objects.create(
-            path="tgpath", org=default_org, provider_type=ProviderType.DIRECT
+            path="tgpath", org=default_org
         ),
     )
     _stub_publish(monkeypatch)
@@ -130,7 +130,7 @@ def test_telegram_trigger_payload_sets_org_path_declared_under_its_key(
     TelegramTriggerService().handle_telegram_trigger(
         path="tgpath",
         payload={"last_event": "new"},
-        config_id=f"direct:{default_org.id}:tgpath",
+        config_id=trigger_config_id(default_org.id, "tgpath"),
     )
 
     session = Session.objects.get(graph=graph)
@@ -147,7 +147,7 @@ def test_webhook_trigger_payload_sets_org_path_declared_under_its_key(
         node_name="wh_node",
         python_code=PythonCode.objects.create(code="def main(**kwargs): ..."),
         webhook_trigger=WebhookTrigger.objects.create(
-            path="whpath", org=default_org, provider_type=ProviderType.DIRECT
+            path="whpath", org=default_org
         ),
     )
     _stub_publish(monkeypatch)
@@ -155,7 +155,7 @@ def test_webhook_trigger_payload_sets_org_path_declared_under_its_key(
     WebhookTriggerService().handle_webhook_trigger(
         path="whpath",
         payload={"last_event": "new"},
-        config_id=f"direct:{default_org.id}:whpath",
+        config_id=trigger_config_id(default_org.id, "whpath"),
     )
 
     session = Session.objects.get(graph=graph)

@@ -1,6 +1,15 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { HttpErrorResponse } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, DestroyRef, inject, OnInit, signal, viewChild } from '@angular/core';
+import {
+    ChangeDetectionStrategy,
+    Component,
+    computed,
+    DestroyRef,
+    inject,
+    OnInit,
+    signal,
+    viewChild,
+} from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormBuilder, FormGroup, ReactiveFormsModule } from '@angular/forms';
 import { EnterSubmitDirective } from '@shared/directives';
@@ -9,9 +18,13 @@ import { extractHttpErrorMessage, isClientError, showTelegramRegistrationWarning
 
 import { ToastService } from '../../../services/notifications';
 import { WebhookTriggerService } from '../../services/webhook-trigger/webhook-trigger.service';
-import { ButtonComponent } from '../buttons';
+import { ButtonComponent, IconButtonComponent } from '../buttons';
 import { ErrorBannerComponent } from '../error-banner/error-banner.component';
+import { Issue, IssuesPanelComponent } from '../issues-panel';
 import { WebhookTriggerFieldComponent } from '../webhook-trigger-field/webhook-trigger-field.component';
+
+/** The id of the dialog's heading, which names the dialog (`ariaLabelledBy`). Only one such dialog is open at a time. */
+export const WEBHOOK_TRIGGER_DIALOG_TITLE_ID = 'webhook-trigger-dialog-title';
 
 export interface WebhookTriggerDialogData {
     trigger: WebhookTriggerModel | null;
@@ -26,7 +39,9 @@ export interface WebhookTriggerDialogData {
     imports: [
         ReactiveFormsModule,
         ButtonComponent,
+        IconButtonComponent,
         ErrorBannerComponent,
+        IssuesPanelComponent,
         WebhookTriggerFieldComponent,
         EnterSubmitDirective,
     ],
@@ -40,12 +55,18 @@ export class WebhookTriggerDialogComponent implements OnInit {
     private service = inject(WebhookTriggerService);
     private toastService = inject(ToastService);
     private destroyRef = inject(DestroyRef);
+    private readonly field = viewChild(WebhookTriggerFieldComponent);
 
     data: WebhookTriggerDialogData = inject(DIALOG_DATA);
     protected readonly isReadonly = this.data.readonly ?? false;
 
+    protected readonly titleId = WEBHOOK_TRIGGER_DIALOG_TITLE_ID;
+
     isSubmitting = signal(false);
     errorMessage = signal<string | null>(null);
+
+    protected readonly issues = computed<Issue[]>(() => this.field()?.issues() ?? []);
+    protected readonly isIssuesPanelOpen = signal(false);
 
     form!: FormGroup;
 
@@ -92,5 +113,17 @@ export class WebhookTriggerDialogComponent implements OnInit {
 
     onCancel(): void {
         this.dialogRef.close(null);
+    }
+
+    protected toggleIssuesPanel(): void {
+        this.isIssuesPanelOpen.update((open) => !open);
+    }
+
+    protected closeIssuesPanel(): void {
+        this.isIssuesPanelOpen.set(false);
+    }
+
+    protected onScrollToIssue(issue: Issue): void {
+        this.field()?.scrollToIssue(issue);
     }
 }

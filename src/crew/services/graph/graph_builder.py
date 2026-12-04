@@ -1,4 +1,5 @@
 from clients.key_value import KeyValueClient
+from clients.subflow_dispatch import SubflowDispatchClient
 from foundation.cryptographer import AbstractCryptographer
 from langgraph.graph import StateGraph
 from langgraph.graph.state import CompiledStateGraph
@@ -52,6 +53,7 @@ class SessionGraphBuilder:
         secrets_cryptographer: AbstractCryptographer,
         agent_task_service: AgentTaskService | None = None,
         key_value_client: KeyValueClient | None = None,
+        subflow_dispatch_client: SubflowDispatchClient | None = None,
     ):
         """
         Initializes the SessionGraphBuilder with the required services and session details.
@@ -66,6 +68,8 @@ class SessionGraphBuilder:
                 execution to the agent microservice. Required if the graph schema contains task nodes.
             key_value_client (KeyValueClient | None): The client used by KeyValueNode to read/write/delete
                 key-value table entries. Required if the graph schema contains Key-Value nodes.
+            subflow_dispatch_client (SubflowDispatchClient | None): The client a Subflow node
+                uses to start its child flow as a separate session instead of waiting for it.
         """
 
         self.session_id = session_id
@@ -74,6 +78,7 @@ class SessionGraphBuilder:
         self.knowledge_search_service = knowledge_search_service
         self.agent_task_service = agent_task_service
         self.key_value_client = key_value_client
+        self.subflow_dispatch_client = subflow_dispatch_client
         self.secrets_cryptographer = secrets_cryptographer
         self.remembered_outputs_store = RememberedOutputsStore(redis_service=redis_service)
 
@@ -309,6 +314,7 @@ class SessionGraphBuilder:
                 llm_parameters=knowledge_node_data.llm_parameters,
                 embedder_main_secret_argument=knowledge_node_data.embedder_main_secret_argument,
                 llm_main_secret_argument=knowledge_node_data.llm_main_secret_argument,
+                continue_on_search_error=knowledge_node_data.continue_on_search_error,
             )
             self.add_node(knowledge_node)
 

@@ -24,6 +24,7 @@ from loguru import logger
 from rbac.authorship import OMIT_AUTHORSHIP_CONTEXT_KEY
 from src.shared.models import (
     BaseToolData,
+    CombinedSurfacePythonToolData,
     GraphRagBasicSearchParams,
     GraphRagDriftSearchParams,
     GraphRagGlobalSearchParams,
@@ -147,13 +148,23 @@ class RealtimeSurfaceService:
         storage_org_prefix: str | None,
         org_id: int | None,
     ) -> list[BaseToolData]:
-        allowed_tool_ids = [
-            entry["python_tool"] for entry in python_tool_entries if entry["mode"] == "allow"
+        connections = [
+            CombinedSurfacePythonToolData(**entry)
+            for entry in python_tool_entries
+            if entry["mode"] == "allow"
         ]
+        python_tools_by_id = {
+            python_tool.pk: python_tool
+            for python_tool in PythonCodeTool.objects.filter(
+                pk__in={connection.python_tool for connection in connections}
+            ).select_related("python_code__venv")
+        }
         tools = []
-        for python_tool in PythonCodeTool.objects.filter(pk__in=allowed_tool_ids).select_related(
-            "python_code__venv"
-        ):
+        # One payload per connection: a tool connected twice is two functions for the model.
+        for connection in connections:
+            python_tool = python_tools_by_id.get(connection.python_tool)
+            if python_tool is None:
+                continue
             # A storage tool with no attached files is kept (not dropped, not an
             # error): no storage account is minted for the chat, and the realtime
             # service tells the model the tool has no files when it is called.
@@ -163,6 +174,7 @@ class RealtimeSurfaceService:
                     storage_allowed_paths_override=storage_allowed_paths,
                     storage_org_prefix_override=storage_org_prefix,
                     org_id_override=org_id,
+                    connection=connection,
                 )
             )
         return tools

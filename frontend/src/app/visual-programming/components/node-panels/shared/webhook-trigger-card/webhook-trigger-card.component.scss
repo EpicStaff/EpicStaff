@@ -1,7 +1,8 @@
 @use '../../../../../../styles/diff-value-mark';
 @use '../../../../../../styles/one-line-scroll';
 
-// The label, the card, and under it the switch's error and the missing-reference note.
+// The label, the card, and under it the switch's error, the select's disallowed / recycle-bin messages and the
+// missing-reference note.
 :host {
     display: flex;
     flex-direction: column;
@@ -116,6 +117,7 @@
         background-color: var(--color-input-border);
     }
 
+    // Keep in step with `.wts__warning--outside` in the trigger select, which looks the same under this card.
     &__error {
         margin: 4px 0 0;
         font-size: var(--text-body-small-size);

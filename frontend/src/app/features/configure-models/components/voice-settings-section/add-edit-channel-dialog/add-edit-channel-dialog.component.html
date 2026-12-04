@@ -1,121 +1,151 @@
-<div
-    class="dialog"
-    (appEnterSubmit)="onSubmit()"
-    [appEnterSubmitDisabled]="form.invalid || isSubmitting()"
->
-    <div class="dialog__header">
-        {{ data.action === 'create' ? 'Create Channel' : 'Edit Channel' }}
-    </div>
-
-    <form
-        class="dialog__form"
-        [formGroup]="form"
+<div class="dialog-wrapper">
+    <div
+        class="dialog"
+        (appEnterSubmit)="onSubmit()"
+        [appEnterSubmitDisabled]="form.invalid || isSubmitting()"
     >
-        <app-error-banner [message]="errorMessage()" />
-
-        <div>
-            <app-custom-input
-                label="Channel Name"
-                formControlName="name"
-                [required]="true"
-                placeholder="e.g. Support Line"
-            />
+        <div class="dialog__header">
+            <h2 class="dialog__title">
+                {{ data.action === 'create' ? 'Create Channel' : 'Edit Channel' }}
+            </h2>
+            <div class="dialog__header-actions">
+                @if (issues().length > 0) {
+                    <app-button
+                        iconSize="0.75rem"
+                        type="secondary"
+                        mod="small"
+                        leftIcon="exclamation-circle"
+                        [attr.aria-expanded]="isIssuesPanelOpen()"
+                        [attr.aria-label]="
+                            issues().length + ' issues. ' + (isIssuesPanelOpen() ? 'Hide' : 'Show') + ' issues panel'
+                        "
+                        (click)="toggleIssuesPanel()"
+                    >
+                        Show Issues
+                    </app-button>
+                }
+            </div>
         </div>
 
-        <app-select
-            label="Realtime Agent"
-            formControlName="realtime_agent_definition"
-            [items]="agentDefinitionItems()"
-            placeholder="Select an agent"
-            tooltipText="The realtime agent that will handle calls on this channel"
+        <app-error-banner
+            class="dialog__banner"
+            [message]="errorMessage()"
         />
 
-        <div class="dialog__section-divider">
-            <span class="dialog__section-label">Twilio Settings</span>
-        </div>
-
-        <div>
-            <app-custom-input
-                label="Account SID"
-                formControlName="account_sid"
-                placeholder="ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-                tooltipText="Found on your Twilio Console dashboard, under Account Info"
-                [required]="true"
-            />
-        </div>
-
-        <div>
-            <app-select
-                formControlName="auth_token_secret_id"
-                label="Auth Token"
-                variant="boxed"
-                tooltipText="The secret holding your Twilio Auth Token, found next to the Account SID on your Twilio Console dashboard"
-                placeholder="Select a secret"
-                [required]="true"
-                [items]="secretItems()"
-                [showSearch]="true"
-                searchPlaceholder="Search a secret..."
-            />
-            <app-binned-secret-note [selected]="form.get('auth_token_secret_id')?.value" />
-        </div>
-
-        <app-select
-            label="Phone Number"
-            formControlName="phone_number"
-            [items]="phoneNumberItems()"
-            [loading]="phoneNumbersLoading()"
-            [disabled]="phoneNumberSelectDisabled()"
-            placeholder="Select a phone number"
-            [tooltipText]="
-                phoneNumberSelectDisabled()
-                    ? 'Save the channel first to look up available phone numbers'
-                    : 'Twilio phone number in E.164 format'
-            "
-            (opened)="onPhoneSelectOpened()"
-        />
-        @if (phoneLoadError()) {
-            <p class="dialog__field-error">
-                {{ phoneLoadError() }}
-            </p>
-        }
-
-        <app-toggle-switch
-            label="Is enabled"
-            formControlName="is_enabled"
-        />
-
-        <div class="dialog__section-divider">
-            <span class="dialog__section-label">Incoming Webhook</span>
-        </div>
-
-        <app-webhook-trigger-field
-            formControlName="webhook_trigger"
-            [pathRequired]="false"
-            [showAuth]="false"
-            [existingAuthKindFilter]="'twilio'"
-            (triggerResolved)="onTriggerResolved($event)"
-        ></app-webhook-trigger-field>
-        @if (offlineTriggerNote(); as note) {
-            <app-hint-message>{{ note }}</app-hint-message>
-        }
-    </form>
-
-    <div class="dialog__actions">
-        <app-button
-            type="outline-primary"
-            (click)="onCancel()"
-            >Cancel</app-button
+        <form
+            class="dialog__body"
+            [formGroup]="form"
         >
-        <app-button
-            type="primary"
-            (click)="onSubmit()"
-            [disabled]="form.invalid || isSubmitting()"
-        >
-            @if (isSubmitting()) {
-                {{ data.action === 'create' ? 'Creating…' : 'Saving…' }}
-            } @else {
-                {{ data.action === 'create' ? 'Create' : 'Save' }}
-            }
-        </app-button>
+            <section class="dialog__section">
+                <div>
+                    <app-custom-input
+                        label="Channel Name"
+                        formControlName="name"
+                        [required]="true"
+                        placeholder="e.g. Support Line"
+                    />
+                </div>
+
+                <div>
+                    <app-select
+                        label="Realtime Agent"
+                        formControlName="realtime_agent_definition"
+                        [items]="agentDefinitionItems()"
+                        placeholder="Select an agent"
+                        tooltipText="The realtime agent that will handle calls on this channel"
+                    />
+                </div>
+            </section>
+
+            <section class="dialog__section">
+                <h3 class="dialog__section-title">Twilio Settings</h3>
+
+                <div>
+                    <app-custom-input
+                        label="Account SID"
+                        formControlName="account_sid"
+                        placeholder="ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+                        tooltipText="Found on your Twilio Console dashboard, under Account Info"
+                        [required]="true"
+                    />
+                </div>
+
+                <div>
+                    <app-select
+                        formControlName="auth_token_secret_id"
+                        label="Auth Token"
+                        variant="boxed"
+                        tooltipText="The secret holding your Twilio Auth Token, found next to the Account SID on your Twilio Console dashboard"
+                        placeholder="Select a secret"
+                        [required]="true"
+                        [items]="secretItems()"
+                        [showSearch]="true"
+                        searchPlaceholder="Search a secret..."
+                    />
+                    <app-binned-secret-note [selected]="form.get('auth_token_secret_id')?.value" />
+                </div>
+
+                <div>
+                    <app-select
+                        label="Phone Number"
+                        formControlName="phone_number"
+                        [items]="phoneNumberItems()"
+                        [loading]="phoneNumbersLoading()"
+                        placeholder="Select a phone number"
+                        [tooltipText]="
+                            phoneNumberSelectDisabled()
+                                ? 'Save the channel first to look up available phone numbers'
+                                : 'Twilio phone number in E.164 format'
+                        "
+                        (opened)="onPhoneSelectOpened()"
+                    />
+                    @if (phoneLoadError()) {
+                        <p class="dialog__field-error">
+                            {{ phoneLoadError() }}
+                        </p>
+                    }
+                    @if (voiceUrlError(); as error) {
+                        <app-hint-message
+                            tone="warning"
+                            role="alert"
+                            >{{ error }}</app-hint-message
+                        >
+                    }
+                </div>
+
+                <app-toggle-switch
+                    label="Online"
+                    formControlName="is_enabled"
+                />
+            </section>
+        </form>
+
+        <div class="dialog__footer">
+            <app-button
+                type="outline-primary"
+                (click)="onCancel()"
+                >Cancel</app-button
+            >
+            <app-button
+                type="primary"
+                (click)="onSubmit()"
+                [disabled]="form.invalid || isSubmitting()"
+            >
+                @if (isSubmitting()) {
+                    {{ data.action === 'create' ? 'Creating…' : 'Saving…' }}
+                } @else {
+                    {{ data.action === 'create' ? 'Create' : 'Save' }}
+                }
+            </app-button>
+        </div>
     </div>
+
+    @if (isIssuesPanelOpen() && issues().length > 0) {
+        <app-issues-panel
+            class="dialog-wrapper__panel"
+            [issues]="issues()"
+            (scrollTo)="onScrollToIssue($event)"
+            (closed)="closeIssuesPanel()"
+        />
+    }
 </div>
