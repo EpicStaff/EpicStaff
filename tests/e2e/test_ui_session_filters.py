@@ -39,7 +39,9 @@ def filter_by_status(page: Page, status: str) -> None:
 def test_sessions_are_filtered_by_flow_and_status(editor_page: Page, session_dataset: SessionDataset) -> None:
     page = editor_page
     page.goto("/sessions")
-    expect(session_row(page, session_dataset.plain_ended_id)).to_be_visible(timeout=LIST_TIMEOUT_MILLISECONDS)
+    # Any row: the list has loaded. A given session may be past the first page once a full run has
+    # made hundreds; the flow filter below brings this test's sessions in.
+    expect(page.locator('[data-test^="session-row-"]').first).to_be_visible(timeout=LIST_TIMEOUT_MILLISECONDS)
 
     filter_by_flow(page, session_dataset.mixed_flow.created["name"])
 
