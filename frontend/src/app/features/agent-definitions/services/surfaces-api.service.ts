@@ -1,4 +1,4 @@
-import { HttpClient, HttpHeaders, HttpParams } from '@angular/common/http';
+import { HttpClient, HttpContext, HttpHeaders, HttpParams } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
 import { ActionCode, LLMProvider, ResourceCode } from '@shared/models';
 import { map, Observable } from 'rxjs';
@@ -49,8 +49,8 @@ export class SurfacesApiService {
         return this.http.post<Surface>(this.baseUrl, body, { headers: this.httpHeaders });
     }
 
-    partialUpdate(id: number, body: PartialUpdateSurfaceRequest): Observable<Surface> {
-        return this.http.patch<Surface>(`${this.baseUrl}${id}/`, body, { headers: this.httpHeaders });
+    partialUpdate(id: number, body: PartialUpdateSurfaceRequest, context?: HttpContext): Observable<Surface> {
+        return this.http.patch<Surface>(`${this.baseUrl}${id}/`, body, { headers: this.httpHeaders, context });
     }
 
     delete(id: number): Observable<void> {

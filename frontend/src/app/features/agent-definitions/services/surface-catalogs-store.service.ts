@@ -1,6 +1,5 @@
 import { DestroyRef, effect, inject, Injectable, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { SelectDropdownTreeNode } from '@shared/components';
 import { Observable, of } from 'rxjs';
 import { finalize, map, shareReplay, tap } from 'rxjs/operators';
 
@@ -17,26 +16,18 @@ export interface StorageFileMeta {
     type: 'file' | 'folder';
 }
 
-function toDropdownNode(
-    node: StorageTreeNode,
+function indexStorageNodes(
+    nodes: readonly StorageTreeNode[],
     meta: Map<number, StorageFileMeta>,
     folderIdByPath: Map<string, number>
-): SelectDropdownTreeNode {
-    const folderPath = node.path.replace(/\/+$/, '');
-    const id: number | string = node.type === 'file' && node.id != null ? node.id : folderPath;
-    if (node.id != null) {
-        meta.set(node.id, { name: node.name, path: node.path, type: node.type });
-        if (node.type === 'folder') folderIdByPath.set(folderPath, node.id);
+): void {
+    for (const node of nodes) {
+        if (node.id != null) {
+            meta.set(node.id, { name: node.name, path: node.path, type: node.type });
+            if (node.type === 'folder') folderIdByPath.set(node.path.replace(/\/+$/, ''), node.id);
+        }
+        if (node.type === 'folder') indexStorageNodes(node.children ?? [], meta, folderIdByPath);
     }
-    return {
-        id,
-        name: node.name,
-        type: node.type,
-        children:
-            node.type === 'folder'
-                ? (node.children ?? []).map((c) => toDropdownNode(c, meta, folderIdByPath))
-                : undefined,
-    };
 }
 
 @Injectable()
@@ -50,7 +41,7 @@ export class SurfaceCatalogsStore {
     private readonly pythonSignal = signal<SurfaceToolOption[]>([]);
     private readonly mcpSignal = signal<SurfaceToolOption[]>([]);
     private readonly collectionsSignal = signal<SurfaceCollectionOption[]>([]);
-    private readonly storageTreeSignal = signal<SelectDropdownTreeNode[]>([]);
+    private readonly storageTreeSignal = signal<StorageTreeNode[]>([]);
     private readonly storageFileMetaSignal = signal<ReadonlyMap<number, StorageFileMeta>>(new Map());
     private readonly folderIdByPathSignal = signal<ReadonlyMap<string, number>>(new Map());
 
@@ -72,7 +63,7 @@ export class SurfaceCatalogsStore {
     private pythonRequest$?: Observable<SurfaceToolOption[]>;
     private mcpRequest$?: Observable<SurfaceToolOption[]>;
     private collectionsRequest$?: Observable<SurfaceCollectionOption[]>;
-    private storageTreeRequest$?: Observable<SelectDropdownTreeNode[]>;
+    private storageTreeRequest$?: Observable<StorageTreeNode[]>;
 
     constructor() {
         let seen = false;
@@ -143,14 +134,15 @@ export class SurfaceCatalogsStore {
         return this.collectionsRequest$;
     }
 
-    loadStorageTree(): Observable<SelectDropdownTreeNode[]> {
+    loadStorageTree(): Observable<StorageTreeNode[]> {
         if (this.storageTreeLoaded) return of(this.storageTreeSignal());
         if (this.storageTreeRequest$) return this.storageTreeRequest$;
         this.storageTreeRequest$ = this.storageApi.tree().pipe(
             map((res) => {
                 const meta = new Map<number, StorageFileMeta>();
                 const folderIdByPath = new Map<string, number>();
-                const nodes = (res.tree.children ?? []).map((n) => toDropdownNode(n, meta, folderIdByPath));
+                const nodes = res.tree.children ?? [];
+                indexStorageNodes(nodes, meta, folderIdByPath);
                 return { nodes, meta, folderIdByPath };
             }),
             tap(({ nodes, meta, folderIdByPath }) => {
@@ -166,7 +158,7 @@ export class SurfaceCatalogsStore {
         return this.storageTreeRequest$;
     }
 
-    reloadStorageTree(): Observable<SelectDropdownTreeNode[]> {
+    reloadStorageTree(): Observable<StorageTreeNode[]> {
         this.storageTreeLoaded = false;
         this.storageTreeRequest$ = undefined;
         return this.loadStorageTree();

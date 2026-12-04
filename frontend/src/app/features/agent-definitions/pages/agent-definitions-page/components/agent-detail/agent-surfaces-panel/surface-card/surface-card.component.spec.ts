@@ -408,10 +408,10 @@ describe('SurfaceCardComponent file permissions table', () => {
                         pythonTools: signal([]),
                         mcpTools: signal([]),
                         collections: signal([]),
-                        storageTree: signal([]),
-                        storageFileMeta: signal(
-                            new Map([[7, { name: 'report.pdf', path: 'docs/report.pdf', type: 'file' }]])
-                        ),
+                        storageTree: signal([
+                            { id: 7, name: 'report.pdf', path: 'docs/report.pdf', type: 'file', children: null },
+                        ]),
+                        storageFileMeta: signal(new Map()),
                     },
                 },
                 { provide: StorageDragService, useValue: { isDragging: signal(false) } },

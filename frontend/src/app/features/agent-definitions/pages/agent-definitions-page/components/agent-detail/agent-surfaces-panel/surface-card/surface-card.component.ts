@@ -25,6 +25,7 @@ import {
     AuthorshipDetailsDialogService,
     CheckboxComponent,
     ConfirmationDialogService,
+    MachineFileAccessListComponent,
     SelectDropdownComponent,
     SelectDropdownHeaderAction,
     SelectDropdownListItem,
@@ -48,7 +49,6 @@ import {
     CreateFolderDialogResult,
 } from '../../../../../../../files/components/create-folder-dialog/create-folder-dialog.component';
 import { StorageItem } from '../../../../../../../files/models/storage.models';
-import { StorageApiService } from '../../../../../../../files/services/storage-api.service';
 import { StorageDragService } from '../../../../../../../files/services/storage-drag.service';
 import { CreateCollectionDialogComponent } from '../../../../../../../knowledge-sources/components/create-collection-dialog/create-collection-dialog.component';
 import { CollectionsStorageService } from '../../../../../../../knowledge-sources/services/collections-storage.service';
@@ -57,7 +57,6 @@ import { AgentSurfacePlace } from '../../../../../../models/agent-definition.mod
 import {
     CreateSurfaceRequest,
     PartialUpdateSurfaceRequest,
-    PermTriState,
     Surface,
     SurfaceKnowledge,
     SurfaceMcpTool,
@@ -69,23 +68,17 @@ import {
 import {
     getFirstAvailableSurfaceTab,
     missingConnectionSettings,
-    nextPermState,
-    SURFACE_FILE_PERM_COLUMNS,
     SurfaceCollectionOption,
-    SurfaceFileDisplayRow,
-    SurfaceFilePerms,
-    SurfaceFileRow,
     SurfaceTabId,
     SurfaceToolOption,
 } from '../../../../../../models/surface-card.model';
 import { categoryToPlace, SurfaceCategoryId } from '../../../../../../models/surface-category.model';
-import { StorageFileMeta, SurfaceCatalogsStore } from '../../../../../../services/surface-catalogs-store.service';
+import { SurfaceCatalogsStore } from '../../../../../../services/surface-catalogs-store.service';
 import { DELETE_CONFIRM_DIALOG_WIDTH } from '../../../../../../utils/delete-confirmation.util';
 import {
     buildClearSurfaceBundleDialog,
     SurfaceBundleClearKind,
 } from '../../../../../../utils/surface-bundle-confirmation.util';
-import { buildSurfaceFileDisplayRows, buildSurfaceFileStats } from '../../../../../../utils/surface-file-tree.util';
 import { SurfaceKnowledgeAdvancedComponent } from './surface-knowledge-advanced/surface-knowledge-advanced.component';
 import {
     ToolConnectionDialogComponent,
@@ -107,6 +100,7 @@ import { ToolConnectionListComponent } from './tool-connection-list/tool-connect
         SurfaceKnowledgeAdvancedComponent,
         ToolConnectionListComponent,
         CheckboxComponent,
+        MachineFileAccessListComponent,
         OverlayModule,
         CdkTrapFocus,
         HasPermissionDirective,
@@ -118,7 +112,6 @@ import { ToolConnectionListComponent } from './tool-connection-list/tool-connect
 })
 export class SurfaceCardComponent {
     private readonly catalogs: SurfaceCatalogsStore = inject(SurfaceCatalogsStore);
-    private readonly storageApi: StorageApiService = inject(StorageApiService);
     private readonly storageDrag = inject(StorageDragService);
     private readonly toast = inject(ToastService);
     private readonly collectionsStorage: CollectionsStorageService = inject(CollectionsStorageService);
@@ -402,7 +395,6 @@ export class SurfaceCardComponent {
     ];
 
     readonly toolsExpanded = signal<boolean>(false);
-    readonly filesExpanded = signal<boolean>(false);
     readonly collectionsExpanded = signal<boolean>(false);
 
     readonly toolOptions = computed<SurfaceToolOption[]>(() => [
@@ -557,50 +549,12 @@ export class SurfaceCardComponent {
         this.emitToolsChange();
     }
 
-    readonly fileRows = signal<SurfaceFileRow[]>([]);
+    /** The surface's file access rows as shown; rows of files the reader can't see included. */
+    readonly storageItems = signal<SurfaceStorageItem[]>([]);
     private lastSentStorageItems: string | null = null;
-    readonly collapsedFolderPaths = signal<Set<string>>(new Set());
-    readonly permColumns = SURFACE_FILE_PERM_COLUMNS;
-
-    readonly fileDropdownNodes = this.catalogs.storageTree;
-    private readonly fileMetaById = new Map<number, StorageFileMeta>();
-    private readonly requestedFileMetaIds = new Set<number>();
-
-    /** Shared tree cache first, then this card's filesByIds backfill. */
-    private metaFor(id: number): StorageFileMeta | undefined {
-        return this.catalogs.storageFileMeta().get(id) ?? this.fileMetaById.get(id);
-    }
-
-    readonly filesHeaderAction: SelectDropdownHeaderAction = { icon: 'plus', label: 'Add files to storage' };
-
-    readonly visiblePermColumns = computed(() => {
-        if (!this.readOnly()) return SURFACE_FILE_PERM_COLUMNS;
-        const used = new Set<keyof SurfaceFilePerms>();
-        for (const row of this.fileRows()) {
-            for (const col of SURFACE_FILE_PERM_COLUMNS) {
-                if (row.perms[col.key] !== 'unset') used.add(col.key);
-            }
-        }
-        return SURFACE_FILE_PERM_COLUMNS.filter((c) => used.has(c.key));
-    });
-
-    readonly selectedFileIds = computed<number[]>(() =>
-        this.fileRows()
-            .filter((r) => r.type === 'file')
-            .map((r) => r.id)
-    );
-    // Folder rows resolved back to their dropdown ids (path strings) so the tree pre-checks them.
-    readonly selectedFolderPaths = computed<string[]>(() =>
-        this.fileRows()
-            .filter((r) => r.type === 'folder')
-            .map((r) => r.path.replace(/\/+$/, ''))
-    );
-
-    readonly fileStats = computed(() => buildSurfaceFileStats(this.fileRows()));
-
-    readonly displayFileRows = computed(() =>
-        buildSurfaceFileDisplayRows(this.fileRows(), this.collapsedFolderPaths())
-    );
+    readonly fileTree = this.catalogs.storageTree;
+    /** The backend's refusal of this card's last file access save, shown above the list until the next change. */
+    readonly fileAccessRefusal = signal<string | null>(null);
 
     readonly collectionOptions = this.catalogs.collections;
     readonly knowledgeItems = signal<SurfaceKnowledge[]>([]);
@@ -662,6 +616,7 @@ export class SurfaceCardComponent {
                 this.lastSurfaceId = s?.id ?? null;
                 this.lastSaveErrorTick = errorForThis;
                 this.clearSentSnapshots();
+                this.fileAccessRefusal.set(null);
             } else if (errorForThis != null && errorForThis !== this.lastSaveErrorTick) {
                 // Only a NEW failure of this surface clears the snapshots. Guarding on
                 // "!= null && changed" (not just "changed") stops another surface's error —
@@ -669,6 +624,7 @@ export class SurfaceCardComponent {
                 // in-flight edit on this card.
                 this.lastSaveErrorTick = errorForThis;
                 this.clearSentSnapshots();
+                untracked(() => this.showFileAccessRefusal(error?.fileAccessRefusal ?? null));
             }
 
             // Autosave PATCHes one field at a time but the backend always returns the
@@ -720,23 +676,7 @@ export class SurfaceCardComponent {
                 this.lastSentStorageItems == null ||
                 this.lastSentStorageItems === serializeStorageItems(storageItems)
             ) {
-                this.fileRows.set(
-                    storageItems.map((si) => {
-                        const meta = untracked(() => this.metaFor(si.storage_file));
-                        return {
-                            id: si.storage_file,
-                            type: meta?.type ?? 'file',
-                            name: meta?.name ?? `File #${si.storage_file}`,
-                            path: meta?.path ?? '',
-                            perms: {
-                                list: si.can_list,
-                                view: si.can_view,
-                                edit: si.can_edit,
-                                delete: si.can_delete,
-                            },
-                        };
-                    })
-                );
+                this.storageItems.set(storageItems);
             }
         });
 
@@ -752,26 +692,6 @@ export class SurfaceCardComponent {
             if (this.readOnly()) return;
             if (!this.expanded() && !this.hideHeader()) return;
             untracked(() => this.showFilesTab());
-        });
-
-        effect(() => {
-            if (!this.expanded() && !this.hideHeader()) return;
-            const missing = this.fileRows()
-                .map((r) => r.id)
-                .filter((id) => this.metaFor(id) == null && !this.requestedFileMetaIds.has(id));
-            if (!missing.length) return;
-            missing.forEach((id) => this.requestedFileMetaIds.add(id));
-            this.storageApi
-                .filesByIds(missing)
-                .pipe(takeUntilDestroyed(this.destroyRef))
-                .subscribe({
-                    next: (files) => {
-                        for (const f of files)
-                            this.fileMetaById.set(f.id, { name: f.name, path: f.path, type: f.item_type });
-                        this.refreshFileRowNames();
-                    },
-                    error: () => missing.forEach((id) => this.requestedFileMetaIds.delete(id)),
-                });
         });
 
         effect(() => {
@@ -806,26 +726,11 @@ export class SurfaceCardComponent {
     }
 
     private refreshStorageRoot(): void {
-        this.catalogs
-            .loadStorageTree()
-            .pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe(() => this.refreshFileRowNames());
+        this.catalogs.loadStorageTree().pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
     }
 
     private reloadStorageRoot(): void {
-        this.catalogs
-            .reloadStorageTree()
-            .pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe(() => this.refreshFileRowNames());
-    }
-
-    private refreshFileRowNames(): void {
-        this.fileRows.update((rows) =>
-            rows.map((r) => {
-                const meta = this.metaFor(r.id);
-                return meta ? { ...r, name: meta.name, path: meta.path, type: meta.type } : r;
-            })
-        );
+        this.catalogs.reloadStorageTree().pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
     }
 
     selectTab(tab: SurfaceTabId): void {
@@ -1051,6 +956,7 @@ export class SurfaceCardComponent {
         const payload = this.buildToolsPayload();
         // Recorded even when nothing is sent, so a server echo of an older save does not wipe the local edit.
         this.lastSentTools = serializeTools(payload.python_tools, payload.mcp_tools);
+        this.fileAccessRefusal.set(null);
         // A connection missing a required setting is refused by the backend: the tools go out once it is filled in.
         if (this.connectionsIncomplete()) return;
         if (this.isCreating()) {
@@ -1094,82 +1000,16 @@ export class SurfaceCardComponent {
         this.emitToolsChange();
     }
 
-    onFilesSelectionChange(detail: { fileIds: unknown[]; folderIds: (string | number)[] }): void {
+    onStorageItemsChange(rows: SurfaceStorageItem[]): void {
         if (this.readOnly()) return;
-        const byId = new Map(this.fileRows().map((r) => [r.id, r]));
-        const next: SurfaceFileRow[] = [];
-
-        for (const raw of detail.fileIds) {
-            if (typeof raw !== 'number') continue;
-            next.push(byId.get(raw) ?? this.newFileRow(raw, 'file'));
-        }
-        // Folder dropdown ids are path strings; resolve each to its numeric StorageFile id.
-        for (const raw of detail.folderIds) {
-            const id = typeof raw === 'number' ? raw : this.catalogs.folderIdForPath(String(raw));
-            if (id == null) continue;
-            next.push(byId.get(id) ?? this.newFileRow(id, 'folder'));
-        }
-
-        this.fileRows.set(next);
+        this.storageItems.set(rows);
         this.emitStorageChange();
     }
 
-    private newFileRow(id: number, type: 'file' | 'folder'): SurfaceFileRow {
-        const meta = this.metaFor(id);
-        return {
-            id,
-            type: meta?.type ?? type,
-            name: meta?.name ?? `File #${id}`,
-            path: meta?.path ?? '',
-            perms: defaultFilePerms(),
-        };
-    }
-
-    togglePerm(row: SurfaceFileRow, key: keyof SurfaceFilePerms): void {
-        if (this.readOnly()) return;
-        this.fileRows.update((rows) =>
-            rows.map((r) => (r.id === row.id ? { ...r, perms: { ...r.perms, [key]: nextPermState(r.perms[key]) } } : r))
-        );
-        this.emitStorageChange();
-    }
-
-    columnPermState(key: keyof SurfaceFilePerms): PermTriState {
-        const rows = this.fileRows();
-        if (!rows.length) return 'unset';
-        const first = rows[0].perms[key];
-        return rows.every((r) => r.perms[key] === first) ? first : 'unset';
-    }
-
-    permCellLabel(row: SurfaceFileRow, column: { key: keyof SurfaceFilePerms; label: string }): string {
-        return `${row.name}, ${column.label}: ${row.perms[column.key]}`;
-    }
-
-    toggleColumnPerm(key: keyof SurfaceFilePerms): void {
-        if (this.readOnly()) return;
-        const next = nextPermState(this.columnPermState(key));
-        this.fileRows.update((rows) => rows.map((r) => ({ ...r, perms: { ...r.perms, [key]: next } })));
-        this.emitStorageChange();
-    }
-
-    removeFileRow(row: SurfaceFileRow, event: MouseEvent): void {
-        if (this.readOnly()) return;
-        event.stopPropagation();
-        this.fileRows.update((rows) => rows.filter((r) => r.id !== row.id));
-        this.emitStorageChange();
-    }
-
-    clearFiles(): void {
-        if (this.readOnly()) return;
-        this.fileRows.update((rows) =>
-            rows.map((r) => ({ ...r, perms: { list: 'unset', view: 'unset', edit: 'unset', delete: 'unset' } }))
-        );
-        this.emitStorageChange();
-    }
-
-    clearAllFiles(event: MouseEvent): void {
-        event.stopPropagation();
-        this.confirmClearBundle('files', this.fileRows().length, () => {
-            this.fileRows.set([]);
+    clearAllFiles(): void {
+        this.confirmClearBundle('files', this.storageItems().length, () => {
+            // Rows of files the reader can't see stay: they are not the reader's to remove.
+            this.storageItems.update((rows) => rows.filter((row) => row.storage_file === null));
             this.emitStorageChange();
         });
     }
@@ -1182,14 +1022,6 @@ export class SurfaceCardComponent {
             .subscribe((result) => {
                 if (result?.type === 'upload') this.reloadStorageRoot();
             });
-    }
-
-    selectAllFilePerms(): void {
-        if (this.readOnly()) return;
-        this.fileRows.update((rows) =>
-            rows.map((r) => ({ ...r, perms: { list: 'allow', view: 'allow', edit: 'allow', delete: 'allow' } }))
-        );
-        this.emitStorageChange();
     }
 
     readonly fileDropActive = signal<boolean>(false);
@@ -1243,11 +1075,11 @@ export class SurfaceCardComponent {
             this.toast.info(`Could not find "${item.name}" in storage`);
             return;
         }
-        if (this.fileRows().some((r) => r.id === resolved)) {
+        if (this.storageItems().some((row) => row.storage_file === resolved)) {
             this.toast.info(`"${item.name}" is already in this surface`);
             return;
         }
-        this.fileRows.update((rows) => [...rows, this.newFileRow(resolved, item.type)]);
+        this.storageItems.update((rows) => [...rows, droppedStorageItem(resolved)]);
         this.emitStorageChange();
     }
 
@@ -1263,18 +1095,13 @@ export class SurfaceCardComponent {
     }
 
     private buildStoragePayload(): SurfaceStorageItem[] {
-        return this.fileRows().map((r) => ({
-            storage_file: r.id,
-            can_list: r.perms.list,
-            can_view: r.perms.view,
-            can_edit: r.perms.edit,
-            can_delete: r.perms.delete,
-        }));
+        return this.storageItems();
     }
 
     private emitStorageChange(): void {
         const payload = this.buildStoragePayload();
         this.lastSentStorageItems = serializeStorageItems(payload);
+        this.fileAccessRefusal.set(null);
         if (this.isCreating()) {
             this.notifyDraftContent();
             return;
@@ -1369,6 +1196,12 @@ export class SurfaceCardComponent {
         );
     }
 
+    /** A refused file access save is told above the file list, so the list is brought into view. */
+    private showFileAccessRefusal(refusal: string | null): void {
+        this.fileAccessRefusal.set(refusal);
+        if (refusal) this.showFilesTab();
+    }
+
     // Leaving the knowledge tab destroys its settings (dropping the invalid edit), so drag
     // spring-loading only switches tabs while they are valid.
     private showFilesTab(): void {
@@ -1409,31 +1242,13 @@ export class SurfaceCardComponent {
         this.cancel.emit();
     }
 
-    toggleFolder(path: string, event: MouseEvent): void {
-        event.stopPropagation();
-        this.collapsedFolderPaths.update((set) => {
-            const next = new Set(set);
-            if (next.has(path)) next.delete(path);
-            else next.add(path);
-            return next;
-        });
-    }
-
-    fileTrackBy(_i: number, row: SurfaceFileRow): number {
-        return row.id;
-    }
-
-    displayRowTrackBy(_i: number, row: SurfaceFileDisplayRow): string {
-        if (row.kind === 'file') return `file:${row.row.id}`;
-        return row.row ? `folder:${row.row.id}` : `folder-path:${row.path}`;
-    }
-
     protected readonly ResourceCode = ResourceCode;
     protected readonly ActionCode = ActionCode;
 }
 
-function defaultFilePerms(): SurfaceFilePerms {
-    return { list: 'allow', view: 'allow', edit: 'unset', delete: 'unset' };
+/** A file or folder dropped on the card: readable by the agent, nothing more. */
+function droppedStorageItem(storageFile: number): SurfaceStorageItem {
+    return { storage_file: storageFile, can_list: 'allow', can_view: 'allow', can_edit: 'unset', can_delete: 'unset' };
 }
 
 function toolEntriesFromSurface(surface: Surface | null): [string, ToolMode][] {
@@ -1531,11 +1346,21 @@ function canonicalJson(value: unknown): string {
     );
 }
 
-function serializeStorageItems(items: SurfaceStorageItem[]): string {
+/** The rows as one comparable string, in any order; a row of a hidden file is told apart by its name. */
+function serializeStorageItems(items: readonly SurfaceStorageItem[]): string {
     return JSON.stringify(
-        [...items]
-            .sort((a, b) => a.storage_file - b.storage_file)
-            .map((si) => [si.storage_file, si.can_list, si.can_view, si.can_edit, si.can_delete])
+        items
+            .map((item) =>
+                JSON.stringify([
+                    item.storage_file,
+                    item.storage_file === null ? (item.reference_names?.storage_file ?? null) : null,
+                    item.can_list,
+                    item.can_view,
+                    item.can_edit,
+                    item.can_delete,
+                ])
+            )
+            .sort()
     );
 }
 

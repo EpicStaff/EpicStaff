@@ -5,6 +5,8 @@ export type ToolMode = 'allow' | 'deny';
 export interface SurfaceSaveError {
     surfaceId: number;
     tick: number;
+    /** The backend's refusal of the surface's file access (a file action the saver lacks, too many single files). */
+    fileAccessRefusal?: string | null;
 }
 
 export type PermTriState = 'allow' | 'unset' | 'deny';
@@ -32,11 +34,14 @@ export interface SurfaceMcpTool {
 }
 
 export interface SurfaceStorageItem {
-    storage_file: number;
+    /** Null on a row whose file the reader can't see; send it back as it is, the backend keeps it. */
+    storage_file: number | null;
     can_list: PermTriState;
     can_view: PermTriState;
     can_edit: PermTriState;
     can_delete: PermTriState;
+    /** `storage_file`: the file's name, given also when the reader can't see the file. Read only. */
+    reference_names?: { storage_file?: string | null };
 }
 
 export interface SurfaceNaiveSearchConfig {

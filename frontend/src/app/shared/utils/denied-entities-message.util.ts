@@ -32,6 +32,20 @@ export function formatDeniedEntitiesMessage(body: unknown, fallback = 'Forbidden
     return `${message} ${LIST_INTRODUCTION} ${names.join(', ')}${hidden}.`;
 }
 
+/**
+ * Refusals of a machine's file access list that its editor shows above the list: a file action the saver lacks
+ * (403, items named) and a list too long for one storage credential (400 "Too many single files").
+ */
+const FILE_ACCESS_REFUSAL_CODES = new Set<string>(['entity_permission_denied', 'temporary_policy_too_large']);
+
+/** The sentence a file access list shows for a refused save, or null when the error is not such a refusal. */
+export function fileAccessRefusalMessage(body: unknown): string | null {
+    if (typeof body !== 'object' || body === null) return null;
+    const { code } = body as { code?: unknown };
+    if (typeof code !== 'string' || !FILE_ACCESS_REFUSAL_CODES.has(code)) return null;
+    return formatDeniedEntitiesMessage(body);
+}
+
 function entityLabel(entity: DeniedEntity): string {
     return `${ENTITY_KIND_LABELS[entity.entity_type]} "${entity.name}"`;
 }

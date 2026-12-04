@@ -1,13 +1,20 @@
-﻿import { HttpErrorResponse } from '@angular/common/http';
+﻿import { HttpContext, HttpErrorResponse } from '@angular/common/http';
 import { computed, DestroyRef, inject, Injectable, ResourceRef, signal } from '@angular/core';
 import { rxResource, takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActionCode, LabelDto, ResourceCode } from '@shared/models';
 import { ExportOptionsDialogService } from '@shared/services';
-import { computeUniqueCopyName, computeUniqueName, movedToRecycleBinMessage, showCopyWarnings } from '@shared/utils';
+import {
+    computeUniqueCopyName,
+    computeUniqueName,
+    fileAccessRefusalMessage,
+    movedToRecycleBinMessage,
+    showCopyWarnings,
+} from '@shared/utils';
 import { forkJoin, Observable, of, Subject } from 'rxjs';
 import { catchError, debounceTime, groupBy, map, mergeMap, shareReplay, switchMap, tap } from 'rxjs/operators';
 
 import { wasHandledByForbiddenInterceptor } from '../../../core/interceptors/forbidden-interceptor-handled.util';
+import { SKIP_FORBIDDEN_RELOAD } from '../../../core/interceptors/skip-forbidden-reload.context';
 import { TransferExportService } from '../../../core/services/transfer-export.service';
 import { StartedTransferJob, TransferJobsService } from '../../../core/services/transfer-jobs.service';
 import { PermissionsService } from '../../../services/auth/permissions.service';
@@ -1240,7 +1247,11 @@ export class AgentsPageStore {
         const patch = this.pendingSurfacePatch.get(id);
         if (!patch) return;
         this.pendingSurfacePatch.delete(id);
-        this.surfacesApi.partialUpdate(id, patch).subscribe({
+        // A save of file rows or tools is checked against the saver's file actions: the card tells a refusal above
+        // its file list, so the 403 toast is switched off for it.
+        const touchesFileAccess = patch.storage_items !== undefined || patch.python_tools !== undefined;
+        const context = new HttpContext().set(SKIP_FORBIDDEN_RELOAD, touchesFileAccess);
+        this.surfacesApi.partialUpdate(id, patch, context).subscribe({
             next: (updated) => {
                 this.bumpSurfaceVersion(id);
                 this.surfaces.update((list) => list.map((s) => (s.id === id ? updated : s)));
@@ -1248,10 +1259,13 @@ export class AgentsPageStore {
             },
             error: (err) => {
                 this.saving.set(false);
-                this.toast.error(this.extractError(err, 'Failed to save surface'));
+                const fileAccessRefusal = touchesFileAccess ? fileAccessRefusalMessage(err?.error) : null;
+                if (!fileAccessRefusal && !wasHandledByForbiddenInterceptor(err, context)) {
+                    this.toast.error(this.extractError(err, 'Failed to save surface'));
+                }
                 // Revert the card's optimistic fields immediately (the store isn't optimistic,
                 // so this needs no round-trip); the getById below just reconciles with server.
-                this.surfaceSaveError.set({ surfaceId: id, tick: ++this.surfaceErrorTick });
+                this.surfaceSaveError.set({ surfaceId: id, tick: ++this.surfaceErrorTick, fileAccessRefusal });
                 this.resyncSurface(id);
             },
         });

@@ -1,4 +1,4 @@
-import { formatDeniedEntitiesMessage } from './denied-entities-message.util';
+import { fileAccessRefusalMessage, formatDeniedEntitiesMessage } from './denied-entities-message.util';
 
 describe('formatDeniedEntitiesMessage', () => {
     it.each([
@@ -41,5 +41,37 @@ describe('formatDeniedEntitiesMessage', () => {
         { case: 'no body', body: null, expected: 'Forbidden' },
     ])('$case', ({ body, expected }) => {
         expect(formatDeniedEntitiesMessage(body)).toBe(expected);
+    });
+});
+
+describe('fileAccessRefusalMessage', () => {
+    it.each([
+        {
+            case: 'a file action the saver lacks is told with the folder named',
+            body: {
+                code: 'entity_permission_denied',
+                message: `You can't give a machine view on the folder "hr": your role lacks View on something inside it.`,
+                denied_entities: [{ entity_type: 'file', id: 31, name: 'hr', action: 'read' }],
+                hidden_denied_count: 2,
+            },
+            expected: `You can't give a machine view on the folder "hr": your role lacks View on something inside it. Not allowed: 2 items you can't see.`,
+        },
+        {
+            case: 'too many single files is told as the backend says it',
+            body: {
+                status_code: 400,
+                code: 'temporary_policy_too_large',
+                message: 'Too many single files — grant their folder instead',
+            },
+            expected: 'Too many single files — grant their folder instead',
+        },
+        {
+            case: 'any other refusal is not',
+            body: { code: 'validation_error', message: 'name: required' },
+            expected: null,
+        },
+        { case: 'no body', body: null, expected: null },
+    ])('$case', ({ body, expected }) => {
+        expect(fileAccessRefusalMessage(body)).toBe(expected);
     });
 });

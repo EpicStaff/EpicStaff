@@ -65,6 +65,7 @@ export * from './list';
 export * from './listbox/listbox.component';
 export * from './llm-model-selector';
 export * from './loading-spinner/loading-spinner.component';
+export * from './machine-file-access-list/machine-file-access-list.component';
 export * from './multi-select/multi-select.component';
 export * from './multi-select/multi-select-trigger.directive';
 export * from './number-stepper/number-stepper.component';

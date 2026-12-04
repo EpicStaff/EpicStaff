@@ -79,7 +79,7 @@ function withSurface<T extends AgentNodeModel | TaskNodeModel>(node: T, inlineSu
     return { ...node, data: { ...node.data, inline_surface: inlineSurface } };
 }
 
-function filesOf(node: AgentNodeModel | TaskNodeModel): number[] | undefined {
+function filesOf(node: AgentNodeModel | TaskNodeModel): (number | null)[] | undefined {
     return node.data.inline_surface?.storage_items.map((item) => item.storage_file);
 }
 

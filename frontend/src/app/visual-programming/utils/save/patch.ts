@@ -154,7 +154,11 @@ function buildStaleStorageFilesByNodeId(
     for (const responseNode of [...(responseGraph.agent_node_list ?? []), ...(responseGraph.task_node_list ?? [])]) {
         responseFilesByBackendId.set(
             responseNode.id,
-            new Set((responseNode.inline_surface?.storage_items ?? []).map((item) => item.storage_file))
+            new Set(
+                (responseNode.inline_surface?.storage_items ?? []).flatMap((item) =>
+                    item.storage_file != null ? [item.storage_file] : []
+                )
+            )
         );
     }
 
@@ -171,10 +175,11 @@ function buildStaleStorageFilesByNodeId(
         const responseFiles = backendId != null ? responseFilesByBackendId.get(backendId) : undefined;
         if (!responseFiles) continue;
 
+        // A hidden row (null file) is never judged: the server keeps it.
         const staleFiles = new Set(
             (sentNode.data.inline_surface?.storage_items ?? [])
                 .map((item) => item.storage_file)
-                .filter((file) => !responseFiles.has(file))
+                .filter((file): file is number => file != null && !responseFiles.has(file))
         );
         if (staleFiles.size > 0) staleByNodeId.set(sentNode.id, staleFiles);
     }
@@ -184,14 +189,15 @@ function buildStaleStorageFilesByNodeId(
 /** The node without the stale storage items; the same object when it holds none. Never drops the surface itself. */
 function dropStaleStorageItems<T extends AgentNodeModel | TaskNodeModel>(node: T, staleFiles: Set<number>): T {
     const surface = node.data.inline_surface;
-    if (!surface?.storage_items.some((item) => staleFiles.has(item.storage_file))) return node;
+    const isStale = (file: number | null): boolean => file != null && staleFiles.has(file);
+    if (!surface?.storage_items.some((item) => isStale(item.storage_file))) return node;
     return {
         ...node,
         data: {
             ...node.data,
             inline_surface: {
                 ...surface,
-                storage_items: surface.storage_items.filter((item) => !staleFiles.has(item.storage_file)),
+                storage_items: surface.storage_items.filter((item) => !isStale(item.storage_file)),
             },
         },
     };
