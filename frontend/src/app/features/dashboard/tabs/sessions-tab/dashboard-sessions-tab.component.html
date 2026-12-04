@@ -84,7 +84,7 @@
         <app-flow-duration-card
             [flows]="stats.value().flows"
             [count]="stats.value().flow_count"
-            [range]="range()"
+            [range]="filters()"
             [runType]="runType()"
         />
         <app-trigger-sessions-card [triggers]="stats.value().triggers" />

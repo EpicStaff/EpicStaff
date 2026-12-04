@@ -15,23 +15,21 @@
     role="group"
     aria-label="Period"
 >
-    <span class="dashboard-toolbar__label">Last</span>
-    <app-number-stepper
-        size="sm"
-        ariaLabel="Period length"
-        [alwaysShowButtons]="true"
-        [integer]="true"
-        [min]="1"
-        [value]="filters().period"
-        (changed)="onPeriodChange($event)"
+    <span class="dashboard-toolbar__label">Date</span>
+    <app-date-picker
+        class="dashboard-toolbar__date"
+        [allowPastDates]="true"
+        [dropdownMinWidth]="calendarMinWidth"
+        [ngModel]="toPickerDate(filters().from)"
+        (ngModelChange)="onFromChange($event)"
     />
-    <app-select
-        class="dashboard-toolbar__unit"
-        mod="small"
-        tooltip="Period unit"
-        [items]="unitItems"
-        [selectedValue]="filters().unit"
-        (changed)="onUnitChange($event)"
+    <span class="dashboard-toolbar__label">—</span>
+    <app-date-picker
+        class="dashboard-toolbar__date"
+        [allowPastDates]="true"
+        [dropdownMinWidth]="calendarMinWidth"
+        [ngModel]="toPickerDate(filters().to)"
+        (ngModelChange)="onToChange($event)"
     />
 </div>
 

@@ -11,11 +11,9 @@ export enum DashboardRunType {
 }
 
 export interface DashboardFilters {
-    period: number;
+    from: Date;
+    to: Date;
     unit: DashboardPeriodUnit;
 }
 
-export const DEFAULT_DASHBOARD_FILTERS: DashboardFilters = {
-    period: 14,
-    unit: DashboardPeriodUnit.Day,
-};
+export const DEFAULT_DASHBOARD_DAYS = 14;

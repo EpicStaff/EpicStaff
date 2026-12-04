@@ -19,7 +19,6 @@ import { DashboardFiltersService } from '../../services/dashboard-filters.servic
 import { DashboardLiveService } from '../../services/dashboard-live.service';
 import { DashboardReportService } from '../../services/dashboard-report.service';
 import { formatDuration } from '../../utils/dashboard-duration.util';
-import { toRange } from '../../utils/dashboard-range.util';
 import { toSessionsCsv } from '../../utils/dashboard-sessions-csv.util';
 
 @Component({
@@ -46,7 +45,6 @@ export class DashboardSessionsTabComponent {
     protected readonly reportResource = this.reportService.resource;
     protected readonly report = this.reportService.report;
     protected readonly filters = this.filtersService.filters;
-    protected readonly range = computed(() => toRange(this.filters()));
 
     protected readonly runTypes = DASHBOARD_RUN_TYPES;
     protected readonly runType = signal(DashboardRunType.All);
@@ -57,8 +55,7 @@ export class DashboardSessionsTabComponent {
             runType: this.runType(),
             refresh: this.filtersService.refreshCount(),
         }),
-        stream: ({ params: { filters, runType } }) =>
-            this.api.getStats<DashboardStats>(toRange(filters), filters.unit, runType),
+        stream: ({ params: { filters, runType } }) => this.api.getStats<DashboardStats>(filters, filters.unit, runType),
     });
 
     private readonly liveSessions = inject(DashboardLiveService).live;
@@ -101,7 +98,7 @@ export class DashboardSessionsTabComponent {
         if (!report || !this.stats.hasValue()) return [];
         return toSessionsCsv({
             stats: this.stats.value(),
-            range: this.range(),
+            range: this.filters(),
             runTypeLabel: this.runTypeLabel(),
             live: this.live(),
             reportBuiltAt: report.built_at,

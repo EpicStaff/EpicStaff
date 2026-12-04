@@ -68,7 +68,7 @@
             [rows]="usage.value().flows.rows"
             [count]="usage.value().flows.count"
             [periodTotal]="kpis()?.current?.total ?? 0"
-            [range]="range()"
+            [range]="filters()"
         />
         <app-token-usage-card
             kind="source"
@@ -78,7 +78,7 @@
             [rows]="usage.value().sources.rows"
             [count]="usage.value().sources.count"
             [periodTotal]="kpis()?.current?.total ?? 0"
-            [range]="range()"
+            [range]="filters()"
         />
     </div>
 

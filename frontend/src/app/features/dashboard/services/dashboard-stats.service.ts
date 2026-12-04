@@ -3,7 +3,7 @@ import { rxResource } from '@angular/core/rxjs-interop';
 import { forkJoin } from 'rxjs';
 
 import { DashboardStats } from '../models/dashboard-stats.model';
-import { toPreviousRange, toRange } from '../utils/dashboard-range.util';
+import { toPreviousRange } from '../utils/dashboard-range.util';
 import { DashboardApiService } from './dashboard-api.service';
 import { DashboardFiltersService } from './dashboard-filters.service';
 
@@ -14,12 +14,10 @@ export class DashboardStatsService {
 
     readonly resource = rxResource({
         params: () => ({ filters: this.filtersService.filters(), refresh: this.filtersService.refreshCount() }),
-        stream: ({ params: { filters } }) => {
-            const current = toRange(filters);
-            return forkJoin({
-                current: this.api.getStats<DashboardStats>(current, filters.unit),
-                previous: this.api.getStats<DashboardStats>(toPreviousRange(filters, current), filters.unit),
-            });
-        },
+        stream: ({ params: { filters } }) =>
+            forkJoin({
+                current: this.api.getStats<DashboardStats>(filters, filters.unit),
+                previous: this.api.getStats<DashboardStats>(toPreviousRange(filters), filters.unit),
+            }),
     });
 }

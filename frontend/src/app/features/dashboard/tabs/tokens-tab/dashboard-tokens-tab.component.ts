@@ -17,7 +17,7 @@ import { DashboardExportService } from '../../services/dashboard-export.service'
 import { DashboardFiltersService } from '../../services/dashboard-filters.service';
 import { DashboardReportService } from '../../services/dashboard-report.service';
 import { DashboardStatsService } from '../../services/dashboard-stats.service';
-import { previousPeriodLabel, toRange } from '../../utils/dashboard-range.util';
+import { previousPeriodLabel } from '../../utils/dashboard-range.util';
 import { flowUsageRow, sourceUsageRow, sumTokens } from '../../utils/dashboard-token-usage.util';
 import { toTokensCsv } from '../../utils/dashboard-tokens-csv.util';
 
@@ -49,10 +49,9 @@ export class DashboardTokensTabComponent {
     protected readonly report = this.reportService.report;
     protected readonly stats = inject(DashboardStatsService).resource;
     protected readonly filters = this.filtersService.filters;
-    protected readonly range = computed(() => toRange(this.filters()));
 
     protected readonly usage = rxResource({
-        params: () => ({ range: this.range(), refresh: this.filtersService.refreshCount() }),
+        params: () => ({ range: this.filters(), refresh: this.filtersService.refreshCount() }),
         stream: ({ params: { range } }) =>
             forkJoin({
                 flows: this.api.getFlows({ range, runType: DashboardRunType.All, graphIds: [], ...PREVIEW_PAGE }),
@@ -88,7 +87,7 @@ export class DashboardTokensTabComponent {
         if (!report || !this.stats.hasValue() || !this.usage.hasValue()) return [];
         return toTokensCsv({
             stats: this.stats.value().current,
-            range: this.range(),
+            range: this.filters(),
             flows: this.usage.value().flows.rows,
             sources: this.usage.value().sources.rows,
             knowledge: report.knowledge_usage,

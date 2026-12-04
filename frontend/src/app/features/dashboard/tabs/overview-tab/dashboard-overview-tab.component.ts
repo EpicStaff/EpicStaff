@@ -19,7 +19,7 @@ import { DashboardLiveService } from '../../services/dashboard-live.service';
 import { DashboardReportService } from '../../services/dashboard-report.service';
 import { DashboardStatsService } from '../../services/dashboard-stats.service';
 import { toOverviewCsv } from '../../utils/dashboard-overview-csv.util';
-import { previousPeriodLabel, toRange } from '../../utils/dashboard-range.util';
+import { previousPeriodLabel } from '../../utils/dashboard-range.util';
 import { sumStats, sumTriggerCounts } from '../../utils/dashboard-stats.util';
 
 @Component({
@@ -89,7 +89,7 @@ export class DashboardOverviewTabComponent {
         return toOverviewCsv({
             report,
             stats: this.stats.hasValue() ? this.stats.value().current : null,
-            range: toRange(this.filters()),
+            range: this.filters(),
             resourceCards: this.resourceCards(),
             live: this.live(),
         });

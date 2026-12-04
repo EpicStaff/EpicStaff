@@ -1,30 +1,72 @@
-import { DashboardFilters, DashboardPeriodUnit } from '../models/dashboard-filters.model';
+import { DashboardPeriodUnit } from '../models/dashboard-filters.model';
 
 export interface DashboardRange {
     from: Date;
     to: Date;
 }
 
-export function toRange({ period, unit }: DashboardFilters, to = todayUtc()): DashboardRange {
-    const from = new Date(to);
-    if (unit === DashboardPeriodUnit.Day) from.setUTCDate(from.getUTCDate() - (period - 1));
-    if (unit === DashboardPeriodUnit.Month) from.setUTCMonth(from.getUTCMonth() - (period - 1), 1);
-    if (unit === DashboardPeriodUnit.Year) from.setUTCFullYear(from.getUTCFullYear() - (period - 1), 0, 1);
-    return { from, to };
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_DAYS_BY_DAY = 62;
+const MAX_MONTHS_BY_MONTH = 36;
+
+export function rangeDays({ from, to }: DashboardRange): number {
+    return Math.round((to.getTime() - from.getTime()) / DAY_MS) + 1;
 }
 
-export function toPreviousRange(filters: DashboardFilters, current: DashboardRange): DashboardRange {
-    const to = new Date(current.from);
-    to.setUTCDate(to.getUTCDate() - 1);
-    return toRange(filters, to);
+export function toPeriodUnit(range: DashboardRange): DashboardPeriodUnit {
+    if (rangeDays(range) <= MAX_DAYS_BY_DAY) return DashboardPeriodUnit.Day;
+    const months =
+        (range.to.getUTCFullYear() - range.from.getUTCFullYear()) * 12 +
+        range.to.getUTCMonth() -
+        range.from.getUTCMonth() +
+        1;
+    return months <= MAX_MONTHS_BY_MONTH ? DashboardPeriodUnit.Month : DashboardPeriodUnit.Year;
 }
 
-export function previousPeriodLabel({ period, unit }: DashboardFilters): string {
-    return `vs previous ${period} ${unit}${period === 1 ? '' : 's'}`;
+export function lastDays(days: number, to = todayUtc()): DashboardRange {
+    return { from: new Date(to.getTime() - (days - 1) * DAY_MS), to };
+}
+
+export function toPreviousRange(range: DashboardRange): DashboardRange {
+    return lastDays(rangeDays(range), new Date(range.from.getTime() - DAY_MS));
+}
+
+export function previousPeriodLabel(range: DashboardRange): string {
+    const { from, to } = toPreviousRange(range);
+    const withYear = from.getUTCFullYear() !== todayUtc().getUTCFullYear();
+    const format = (date: Date) =>
+        date.toLocaleDateString('en-US', {
+            month: 'short',
+            day: 'numeric',
+            year: withYear ? 'numeric' : undefined,
+            timeZone: 'UTC',
+        });
+    return from.getTime() === to.getTime() ? `vs ${format(from)}` : `vs ${format(from)} – ${format(to)}`;
 }
 
 export function toIsoDate(date: Date): string {
     return date.toISOString().slice(0, 10);
+}
+
+export function parseIsoDate(value: string | null): Date | null {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value ?? '');
+    return match ? toUtcDate(Number(match[1]), Number(match[2]), Number(match[3])) : null;
+}
+
+export function toPickerDate(date: Date): string {
+    const day = String(date.getUTCDate()).padStart(2, '0');
+    const month = String(date.getUTCMonth() + 1).padStart(2, '0');
+    return `${day}.${month}.${date.getUTCFullYear()}`;
+}
+
+export function parsePickerDate(value: string): Date | null {
+    const match = /^(\d{2})\.(\d{2})\.(\d{4})$/.exec(value);
+    return match ? toUtcDate(Number(match[3]), Number(match[2]), Number(match[1])) : null;
+}
+
+function toUtcDate(year: number, month: number, day: number): Date | null {
+    const date = new Date(Date.UTC(year, month - 1, day));
+    return date.getUTCMonth() === month - 1 && date.getUTCDate() === day ? date : null;
 }
 
 function todayUtc(): Date {
