@@ -24,7 +24,7 @@ Quickstart is a one-call setup that creates all required model configs for a giv
 Quickstart works in two steps:
 
 1. **Create configs** — `POST /api/quickstart/` creates LLM, embedding, realtime, and transcription configs for the chosen provider using the provided API key.
-2. **Apply configs** — `POST /api/quickstart/apply/` sets those configs as the active defaults used by agents, memory, voice, and transcription.
+2. **Apply configs** — `POST /api/quickstart/apply/` sets those configs as the organization's default models: the LLM for agents, agent function calling, the Flow Assistant and the Classification Decision Table, and the embedding model.
 
 These are intentionally separate actions so you can review what was created before activating it.
 
@@ -86,7 +86,7 @@ Returns the current quickstart status: supported providers, the last created qui
 
 **`last_config`** is `null` if quickstart has never been run.
 
-**`is_synced`** is `true` when all system defaults (DefaultModels) currently point to the configs carrying the `quickstart:latest` tag. It becomes `false` again if you run quickstart again without applying, or if the defaults are changed manually.
+**`is_synced`** is `true` when every default quickstart fills (the four LLM defaults and `embedding_config`, see [apply](#post-apiquickstartapply)) points to the configs carrying the `quickstart:latest` tag. It becomes `false` again if you run quickstart again without applying, or if the defaults are changed manually.
 
 ---
 
@@ -135,33 +135,44 @@ Creates configs for the given provider and API key. Does **not** apply them to t
 
 ### POST /api/quickstart/apply/
 
-Applies the current quickstart configs (the ones tagged `quickstart:latest`) to the system defaults. No body is required.
+Applies the current quickstart configs (the ones tagged `quickstart:latest`) to the organization's `DefaultModels`.
 
-This sets the following fields on `DefaultModels`:
+It fills these fields:
 
 | DefaultModels field | Set to |
 |---|---|
 | `agent_llm_config` | LLMConfig with `quickstart:latest` |
 | `agent_fcm_llm_config` | LLMConfig with `quickstart:latest` |
-| `project_manager_llm_config` | LLMConfig with `quickstart:latest` |
-| `memory_llm_config` | LLMConfig with `quickstart:latest` |
-| `memory_embedding_config` | EmbeddingConfig with `quickstart:latest` |
-| `voice_llm_config` | RealtimeConfig with `quickstart:latest` |
-| `transcription_llm_config` | RealtimeTranscriptionConfig with `quickstart:latest` |
+| `flow_assistant_llm_config` | LLMConfig with `quickstart:latest` |
+| `cdt_llm_config` (Classification Decision Table) | LLMConfig with `quickstart:latest` |
+| `embedding_config` | EmbeddingConfig with `quickstart:latest` |
 
-**Request:** no body required (or empty `{}`).
+`voice_llm_config` and `transcription_llm_config` are never changed by apply.
 
-**Response `200 OK`** — the updated DefaultModels object:
+**Request:**
+
+```json
+{ "overwrite": false }
+```
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `overwrite` | boolean | `false` | `false`: fill only the fields above that are empty, so defaults a user already chose are kept. `true`: replace all of them. |
+
+The body may be omitted (same as `"overwrite": false`). The frontend sends `false` on the automatic first apply and `true` from the "Update default models" button. A value that is not a boolean returns `400`.
+
+**Response `200 OK`** — the updated DefaultModels object (config ids):
 
 ```json
 {
-  "agent_llm_config": { "id": 1, ... },
-  "agent_fcm_llm_config": { "id": 1, ... },
-  "project_manager_llm_config": { "id": 1, ... },
-  "memory_llm_config": { "id": 1, ... },
-  "memory_embedding_config": { "id": 1, ... },
-  "voice_llm_config": { "id": 1, ... },
-  "transcription_llm_config": { "id": 1, ... }
+  "id": 1,
+  "agent_llm_config": 12,
+  "agent_fcm_llm_config": 12,
+  "flow_assistant_llm_config": 12,
+  "cdt_llm_config": 12,
+  "embedding_config": 7,
+  "voice_llm_config": null,
+  "transcription_llm_config": null
 }
 ```
 
@@ -173,7 +184,7 @@ This sets the following fields on `DefaultModels`:
 }
 ```
 
-After a successful apply, `GET /api/quickstart/` will return `is_synced: true`.
+After an apply with `"overwrite": true`, `GET /api/quickstart/` returns `is_synced: true`. With `"overwrite": false` it does only if every field above was empty or already pointed at the quickstart configs.
 
 ---
 
@@ -183,7 +194,7 @@ After a successful apply, `GET /api/quickstart/` will return `is_synced: true`.
 
 ```
 POST /api/quickstart/   { "provider": "openai", "api_key": "sk-..." }
-POST /api/quickstart/apply/
+POST /api/quickstart/apply/   { "overwrite": false }
 ```
 
 Check status:
@@ -198,11 +209,11 @@ GET /api/quickstart/    →  is_synced: true
 POST /api/quickstart/   { "provider": "openai", "api_key": "sk-new-key" }
 ```
 
-At this point `is_synced` becomes `false` — the new configs exist but are not applied yet.
+At this point `is_synced` becomes `false` — the new configs exist but are not applied yet. The defaults are all set by now, so only an apply with `"overwrite": true` replaces them.
 
 ```
 GET /api/quickstart/    →  is_synced: false
-POST /api/quickstart/apply/
+POST /api/quickstart/apply/   { "overwrite": true }
 GET /api/quickstart/    →  is_synced: true
 ```
 

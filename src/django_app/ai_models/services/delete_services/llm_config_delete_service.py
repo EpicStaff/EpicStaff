@@ -23,9 +23,10 @@ class LLMConfigDeleteService(BaseDeleteService):
     decision-table node and an assistant -- and BucketCollector folds each such
     parent into one reference.
 
-    Deliberately not counted: `TemplateAgent.*` and the global `DefaultModels` /
-    `DefaultCrewConfig` / `DefaultAgentConfig` singleton fields -- they have no
-    ViewSet or resource type to check the caller's visibility against.
+    Deliberately not counted: `TemplateAgent.*`, the `DefaultModels` LLM
+    defaults and the global `DefaultCrewConfig` / `DefaultAgentConfig` singleton
+    fields -- they have no ViewSet or resource type to check the caller's
+    visibility against.
 
     Flow nodes that run an agent (`AgentNode` / `TaskNode`) need no FLOWS source
     of their own: they reach an LLM config through `AgentDefinition.llm_config` /

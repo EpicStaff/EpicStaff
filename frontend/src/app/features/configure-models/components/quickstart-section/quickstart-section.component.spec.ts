@@ -1,4 +1,6 @@
-import { HttpErrorResponse } from '@angular/common/http';
+import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { EnvironmentProviders, Provider } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { ConfirmationDialogService } from '@shared/components';
@@ -12,6 +14,7 @@ import {
 import { NEVER, Observable, of, throwError } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
+import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
 import { GetQuickstartResponse } from '../../models/quickstart.model';
 import { DefaultModelsStorageService } from '../../services/default-models-storage.service';
@@ -65,38 +68,45 @@ interface Rendered {
     toastError: ReturnType<typeof vi.fn>;
 }
 
+/** Everything the section needs but the quickstart API; `toastError` receives the error toasts. */
+function sectionProviders(toastError: ReturnType<typeof vi.fn>): (Provider | EnvironmentProviders)[] {
+    const configStorage = { getAllConfigs: () => of([]) };
+    return [
+        provideRouter([]),
+        {
+            provide: LlmProvidersStorageService,
+            useValue: { getProvidersByType: () => of([{ id: 1, name: 'openai' }]) },
+        },
+        { provide: LlmConfigStorageService, useValue: configStorage },
+        { provide: EmbeddingConfigStorageService, useValue: configStorage },
+        { provide: RealtimeConfigStorageService, useValue: configStorage },
+        { provide: TranscriptionConfigStorageService, useValue: configStorage },
+        { provide: OpenAIRealtimeConfigStorageService, useValue: configStorage },
+        { provide: GeminiRealtimeConfigStorageService, useValue: configStorage },
+        { provide: ElevenLabsRealtimeConfigStorageService, useValue: configStorage },
+        {
+            provide: DefaultModelsStorageService,
+            useValue: { markDefaultModelsOutdated: vi.fn(), updateModelsInStorage: vi.fn() },
+        },
+        { provide: ConfirmationDialogService, useValue: { confirm: () => of(true) } },
+        { provide: PermissionsService, useValue: { canApplyQuickstart: () => true } },
+        { provide: ToastService, useValue: { success: vi.fn(), error: toastError } },
+    ];
+}
+
 /** Renders the section; a quickstart call not given here stays in flight. */
 function render(
     createQuickstart: QuickstartCall = () => NEVER,
     applyQuickstart: QuickstartCall = () => NEVER
 ): Rendered {
     const toastError = vi.fn();
-    const configStorage = { getAllConfigs: () => of([]) };
     TestBed.configureTestingModule({
         providers: [
-            provideRouter([]),
+            ...sectionProviders(toastError),
             {
                 provide: QuickstartService,
                 useValue: { getQuickstart: () => of(STATUS), createQuickstart, applyQuickstart },
             },
-            {
-                provide: LlmProvidersStorageService,
-                useValue: { getProvidersByType: () => of([{ id: 1, name: 'openai' }]) },
-            },
-            { provide: LlmConfigStorageService, useValue: configStorage },
-            { provide: EmbeddingConfigStorageService, useValue: configStorage },
-            { provide: RealtimeConfigStorageService, useValue: configStorage },
-            { provide: TranscriptionConfigStorageService, useValue: configStorage },
-            { provide: OpenAIRealtimeConfigStorageService, useValue: configStorage },
-            { provide: GeminiRealtimeConfigStorageService, useValue: configStorage },
-            { provide: ElevenLabsRealtimeConfigStorageService, useValue: configStorage },
-            {
-                provide: DefaultModelsStorageService,
-                useValue: { markDefaultModelsOutdated: vi.fn(), updateModelsInStorage: vi.fn() },
-            },
-            { provide: ConfirmationDialogService, useValue: { confirm: () => of(true) } },
-            { provide: PermissionsService, useValue: { canApplyQuickstart: () => true } },
-            { provide: ToastService, useValue: { success: vi.fn(), error: toastError } },
         ],
     });
     const fixture = TestBed.createComponent(QuickstartSectionComponent);
@@ -185,5 +195,72 @@ describe('QuickstartSectionComponent errors', () => {
 
         expect(toastError).toHaveBeenCalledWith('Failed to update default models.');
         expect(bannerText(fixture)).toBe('');
+    });
+});
+
+describe('QuickstartSectionComponent applying to the default models', () => {
+    let backend: HttpTestingController;
+
+    beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+    afterEach(() => {
+        backend.verify();
+        vi.unstubAllGlobals();
+    });
+
+    /** Renders the section against the real quickstart API, answering its status request with `status`. */
+    function renderAgainstBackend(status: GetQuickstartResponse): ComponentFixture<QuickstartSectionComponent> {
+        TestBed.configureTestingModule({
+            providers: [
+                ...sectionProviders(vi.fn()),
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                { provide: ConfigService, useValue: { apiUrl: '/api/' } },
+            ],
+        });
+        backend = TestBed.inject(HttpTestingController);
+        const fixture = TestBed.createComponent(QuickstartSectionComponent);
+        fixture.detectChanges();
+        backend.expectOne({ method: 'GET', url: '/api/quickstart/' }).flush(status);
+        fixture.detectChanges();
+        return fixture;
+    }
+
+    const EXISTING_QUICKSTART: GetQuickstartResponse = {
+        ...STATUS,
+        last_config: { config_name: 'openai quickstart' } as GetQuickstartResponse['last_config'],
+    };
+
+    it('fills only the empty default models after the first activation', () => {
+        const fixture = renderAgainstBackend(STATUS);
+
+        activate(fixture);
+        backend.expectOne({ method: 'POST', url: '/api/quickstart/' }).flush({});
+
+        const apply = backend.expectOne({ method: 'POST', url: '/api/quickstart/apply/' });
+        expect(apply.request.body).toEqual({ overwrite: false });
+        apply.flush({});
+    });
+
+    it('does not touch the default models when a quickstart already exists', () => {
+        const fixture = renderAgainstBackend(EXISTING_QUICKSTART);
+
+        activate(fixture);
+        backend.expectOne({ method: 'POST', url: '/api/quickstart/' }).flush({});
+
+        backend.expectNone('/api/quickstart/apply/');
+    });
+
+    it('replaces the assigned default models on Update default models', () => {
+        const fixture = renderAgainstBackend(EXISTING_QUICKSTART);
+        const action = (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>(
+            '[data-test="quickstart-result-action-button"]'
+        )!;
+        expect(action.textContent!.trim()).toBe('Update default models');
+
+        action.click();
+
+        const apply = backend.expectOne({ method: 'POST', url: '/api/quickstart/apply/' });
+        expect(apply.request.body).toEqual({ overwrite: true });
+        apply.flush({});
     });
 });

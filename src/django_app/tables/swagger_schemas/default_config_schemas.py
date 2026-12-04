@@ -2,7 +2,10 @@ from ai_models.serializers.default_config_serializers import DefaultModelsSerial
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiExample, OpenApiResponse
 
-from tables.serializers.quickstart_serializers import QuickstartSerializer
+from tables.serializers.quickstart_serializers import (
+    QuickstartApplySerializer,
+    QuickstartSerializer,
+)
 from tables.swagger_schemas.common_schemas import UNAUTHORIZED_401_RESPONSE
 
 DEFAULT_MODELS_GET = {
@@ -158,9 +161,44 @@ QUICKSTART_POST = {
 
 QUICKSTART_APPLY_POST = {
     "summary": "Apply quickstart configuration",
-    "description": "Applies the quickstart configuration to the system, activating any new settings or resources created during the quickstart process.",
+    "description": (
+        "Points the organization's default models at its latest quickstart configuration: "
+        "the quickstart LLM config becomes the agent, agent function calling, Flow "
+        "Assistant and Classification Decision Table default, and the quickstart embedding "
+        "config the embedding default. Voice and transcription defaults are never changed. "
+        "With `overwrite` false (the default) only empty defaults are filled; with `true` "
+        "the defaults that are already set are replaced too."
+    ),
+    "request": QuickstartApplySerializer,
+    "examples": [
+        OpenApiExample(
+            "Fill only empty defaults",
+            value={"overwrite": False},
+            request_only=True,
+        ),
+        OpenApiExample(
+            "Replace every default",
+            value={"overwrite": True},
+            request_only=True,
+        ),
+    ],
     "responses": {
         200: DefaultModelsSerializer,
+        400: OpenApiResponse(
+            response=OpenApiTypes.STR,
+            description="Validation Error",
+            examples=[
+                OpenApiExample(
+                    "Invalid overwrite flag",
+                    value={
+                        "code": "invalid",
+                        "message": "overwrite: Must be a valid boolean.",
+                        "status_code": 400,
+                    },
+                    response_only=True,
+                ),
+            ],
+        ),
         401: UNAUTHORIZED_401_RESPONSE,
         404: OpenApiResponse(
             response=OpenApiTypes.STR,

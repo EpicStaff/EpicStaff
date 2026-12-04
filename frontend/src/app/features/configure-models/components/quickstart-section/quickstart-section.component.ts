@@ -191,7 +191,8 @@ export class QuickstartSectionComponent implements OnInit {
             .pipe(
                 switchMap(() => {
                     if (this.quickstartStatus() === null) {
-                        return this.quickstartService.applyQuickstart();
+                        // The first activation fills only the defaults nobody has chosen yet.
+                        return this.quickstartService.applyQuickstart({ overwrite: false });
                     }
                     this.quickstartStatus.set('updated');
                     this.hasActivatedInThisVisit.set(true);
@@ -271,7 +272,7 @@ export class QuickstartSectionComponent implements OnInit {
                 takeUntilDestroyed(this.destroyRef),
                 filter((result) => result === true),
                 tap(() => this.errorMessage.set(null)),
-                switchMap(() => this.quickstartService.applyQuickstart()),
+                switchMap(() => this.quickstartService.applyQuickstart({ overwrite: true })),
                 tap((models) => {
                     this.defaultModelsStorageService.updateModelsInStorage(models);
                     this.quickstartStatus.set('synced');

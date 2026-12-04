@@ -200,11 +200,14 @@ def test_apply_to_default_models_ignores_same_named_config_of_another_org(db):
     own_llm_config = LLMConfig.objects.create(custom_name="shared-name", org=org_b)
     own_embedding_config = EmbeddingConfig.objects.create(custom_name="shared-name", org=org_b)
 
-    default_models = QuickstartService().apply_to_default_models("shared-name", org_id=org_b.id)
+    default_models = QuickstartService().apply_to_default_models(
+        "shared-name", org_id=org_b.id, overwrite=True
+    )
 
     assert default_models.org_id == org_b.id
     assert default_models.agent_llm_config_id == own_llm_config.id
-    assert default_models.memory_embedding_config_id == own_embedding_config.id
+    assert default_models.cdt_llm_config_id == own_llm_config.id
+    assert default_models.embedding_config_id == own_embedding_config.id
 
 
 @pytest.mark.django_db

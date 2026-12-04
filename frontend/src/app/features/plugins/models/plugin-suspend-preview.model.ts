@@ -39,11 +39,11 @@ export interface PluginPreviewTrigger {
 export type PluginDefaultModelSetting =
     | 'agent_llm_config'
     | 'agent_fcm_llm_config'
+    | 'flow_assistant_llm_config'
+    | 'cdt_llm_config'
+    | 'embedding_config'
     | 'voice_llm_config'
-    | 'transcription_llm_config'
-    | 'project_manager_llm_config'
-    | 'memory_embedding_config'
-    | 'memory_llm_config';
+    | 'transcription_llm_config';
 
 /** A default-model setting that points at a config the plugin owns. */
 export interface PluginDefaultModelReference {

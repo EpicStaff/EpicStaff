@@ -4,7 +4,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Observable, of, Subject, throwError } from 'rxjs';
 import type { Mock } from 'vitest';
 
-import { DEFAULT_LLMS_SECTIONS } from '../../../configure-models/constants/default-llms-sections.constant';
+import { DEFAULT_LLMS_CARDS } from '../../../configure-models/constants/default-llms-cards.constant';
 import { PluginGrant } from '../../models/plugin-admin.model';
 import { PluginDefaultModelSetting, PluginSuspendPreview } from '../../models/plugin-suspend-preview.model';
 import { PluginsAdminStorageService } from '../../services/plugins-admin-storage.service';
@@ -34,14 +34,14 @@ const ORGANIZATION_FLOWS = 'Flows of this organization that will stop';
 const DEFAULT_MODELS = "Default-model settings that use Weather's model configurations";
 const BASE_HINT = 'New agents and features outside runs, such as the flow assistant, keep using these settings.';
 const REPOINT_HINT = 'Repoint them in Settings → AI Models.';
-const SETTINGS_ON_THE_PAGE: PluginDefaultModelSetting[] = ['agent_llm_config', 'agent_fcm_llm_config'];
-const SETTINGS_WITHOUT_A_PAGE: PluginDefaultModelSetting[] = [
-    'voice_llm_config',
-    'transcription_llm_config',
-    'project_manager_llm_config',
-    'memory_embedding_config',
-    'memory_llm_config',
+const SETTINGS_ON_THE_PAGE: PluginDefaultModelSetting[] = [
+    'agent_llm_config',
+    'agent_fcm_llm_config',
+    'flow_assistant_llm_config',
+    'cdt_llm_config',
+    'embedding_config',
 ];
+const SETTINGS_WITHOUT_A_PAGE: PluginDefaultModelSetting[] = ['voice_llm_config', 'transcription_llm_config'];
 const EVERY_DEFAULT_MODEL_SETTING = [...SETTINGS_ON_THE_PAGE, ...SETTINGS_WITHOUT_A_PAGE];
 
 describe('PluginSuspendDialogComponent', () => {
@@ -276,20 +276,20 @@ describe('PluginSuspendDialogComponent', () => {
         expect(items(DEFAULT_MODELS)).toEqual([
             'Agent LLM → Weather summaries',
             'Agent Function Calling LLM → Weather summaries',
+            'Flow Assistant LLM → Weather summaries',
+            'Classification Decision Table LLM → Weather summaries',
+            'Embedding Model → Weather summaries',
             'Voice LLM → Weather summaries',
             'Transcription LLM → Weather summaries',
-            'Project Manager LLM → Weather summaries',
-            'Memory Embedding Model → Weather summaries',
-            'Memory LLM → Weather summaries',
         ]);
     });
 
     it.each<{ listed: string; settings: readonly PluginDefaultModelSetting[]; hint: string }>([
-        { listed: 'only agent settings', settings: SETTINGS_ON_THE_PAGE, hint: `${BASE_HINT} ${REPOINT_HINT}` },
+        { listed: 'only settings on the page', settings: SETTINGS_ON_THE_PAGE, hint: `${BASE_HINT} ${REPOINT_HINT}` },
         { listed: 'only settings without a page', settings: SETTINGS_WITHOUT_A_PAGE, hint: BASE_HINT },
         {
-            listed: 'agent settings and settings without a page',
-            settings: ['voice_llm_config', 'agent_fcm_llm_config', 'memory_llm_config'],
+            listed: 'settings on the page and settings without a page',
+            settings: ['voice_llm_config', 'embedding_config', 'transcription_llm_config'],
             hint: `${BASE_HINT} ${REPOINT_HINT}`,
         },
     ])('points to the settings page only when it can change one of them: $listed', ({ settings, hint }) => {
@@ -300,7 +300,7 @@ describe('PluginSuspendDialogComponent', () => {
     });
 
     it('uses the titles of the AI Models default roles, and knows which settings it shows', () => {
-        const cards = DEFAULT_LLMS_SECTIONS.flatMap((pageSection) => pageSection.cards);
+        const cards = DEFAULT_LLMS_CARDS;
         expect(cards.length).toBeGreaterThan(0);
 
         for (const card of cards) {

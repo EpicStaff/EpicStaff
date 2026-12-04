@@ -195,11 +195,11 @@ const NO_DEFAULTS: GetDefaultModelsResponse = {
     id: 1,
     agent_llm_config: null,
     agent_fcm_llm_config: null,
+    flow_assistant_llm_config: null,
+    cdt_llm_config: null,
+    embedding_config: null,
     voice_llm_config: null,
     transcription_llm_config: null,
-    project_manager_llm_config: null,
-    memory_embedding_config: null,
-    memory_llm_config: null,
 };
 
 /** The Default Models body loads and saves on its own; the page only places it. */
@@ -295,7 +295,7 @@ function render(
                 useValue: {
                     defaultModels: signal(defaults),
                     loadDefaultModels: () => of(defaults),
-                    markDefaultModelsOutdated: vi.fn(),
+                    reloadDefaultModels: () => of(defaults),
                 },
             },
             { provide: ToastService, useValue: { success: vi.fn(), error: vi.fn() } },
@@ -1051,7 +1051,7 @@ describe('AiModelsPageComponent sections', () => {
                 (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>('.library-section'),
                 headingText
             )
-        ).toEqual(['LLM 2', 'Embeddings 1', 'Voice 2', 'System One 1', 'Default Models 0 of 2 roles assigned']);
+        ).toEqual(['LLM 2', 'Embeddings 1', 'Voice 2', 'System One 1', 'Default Models 0 of 5 roles assigned']);
     });
 
     it('groups every realtime provider under the one Voice section', () => {
@@ -1085,10 +1085,18 @@ describe('AiModelsPageComponent sections', () => {
         expect(toggle(fixture, 'LLM').getAttribute('aria-expanded')).toBe('false');
     });
 
-    it('counts the default roles that have a config', () => {
-        const { fixture } = render([], { defaults: { ...NO_DEFAULTS, agent_llm_config: SHARED_ID } });
+    it('counts the default roles that have a config, the voice ones aside', () => {
+        const { fixture } = render([], {
+            defaults: {
+                ...NO_DEFAULTS,
+                agent_llm_config: SHARED_ID,
+                embedding_config: SHARED_ID,
+                voice_llm_config: 7,
+                transcription_llm_config: 8,
+            },
+        });
 
-        expect(headingText(sectionElement(fixture, 'Default Models'))).toBe('Default Models 1 of 2 roles assigned');
+        expect(headingText(sectionElement(fixture, 'Default Models'))).toBe('Default Models 2 of 5 roles assigned');
     });
 
     it("opens the embedding dialog from the Embeddings section's Add", () => {
@@ -1352,5 +1360,18 @@ describe('AiModelsPageComponent card badges', () => {
         expect((marked.nativeElement as HTMLElement).textContent!.trim()).toBe('Default');
         expect(marked.injector.get(MatTooltip).message).toBe('Agent LLM\nAgent Function Calling LLM');
         expect(badge(cardOf(fixture, embeddingModel), 'default')).toBeNull();
+    });
+
+    it('marks the embedding config the Embedding Model role uses, and not the LLM config sharing its id', () => {
+        const llmModel = libraryModel(ModelTypes.LLM, SHARED_ID);
+        const embeddingModel = libraryModel(ModelTypes.EMBEDDING, SHARED_ID);
+        const { fixture } = render([llmModel, embeddingModel], {
+            defaults: { ...NO_DEFAULTS, embedding_config: SHARED_ID },
+        });
+
+        const marked = badge(cardOf(fixture, embeddingModel), 'default')!;
+
+        expect(marked.injector.get(MatTooltip).message).toBe('Embedding Model');
+        expect(badge(cardOf(fixture, llmModel), 'default')).toBeNull();
     });
 });

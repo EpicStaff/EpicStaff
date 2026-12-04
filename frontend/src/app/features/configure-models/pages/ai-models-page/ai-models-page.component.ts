@@ -75,7 +75,7 @@ import {
     SystemOneConfigDialogComponent,
     SystemOneConfigDialogData,
 } from '../../components/system-one-config-dialog/system-one-config-dialog.component';
-import { DEFAULT_LLMS_SECTIONS } from '../../constants/default-llms-sections.constant';
+import { DEFAULT_LLMS_CARDS } from '../../constants/default-llms-cards.constant';
 import { AI_MODELS_SECTION_TITLES, SYSTEM_ONE_LABEL } from '../../constants/llm-library-capabilities.constant';
 import { SYSTEM_ONE_PROVIDERS } from '../../constants/system-one-providers.constant';
 import {
@@ -180,9 +180,6 @@ const SYSTEM_ONE_BULK_DELETE_LABEL: BulkDeleteLabel = {
 
 /** A collapsible section of the page: one of the config sections, or Default Models. */
 type PageSectionKey = LibrarySectionKey | 'defaults';
-
-/** The default roles the page shows, in the Default Models section's order. */
-const DEFAULT_ROLE_CARDS = DEFAULT_LLMS_SECTIONS.flatMap((section) => section.cards);
 
 /** The Voice dialog has a fixed height, the others' maximum; the model config and System One dialogs size themselves. */
 const VOICE_DIALOG_SIZE = { height: '800px', maxHeight: '90vh', width: '560px' };
@@ -332,7 +329,7 @@ export class AiModelsPageComponent implements OnInit {
         const defaults = this.defaultModelsStorageService.defaultModels();
         const roles = new Map<string, string[]>();
         if (!defaults) return roles;
-        for (const card of DEFAULT_ROLE_CARDS) {
+        for (const card of DEFAULT_LLMS_CARDS) {
             const configId = defaults[card.field];
             if (configId === null) continue;
             const key = llmLibrarySelectionKey(
@@ -345,9 +342,9 @@ export class AiModelsPageComponent implements OnInit {
     });
     protected readonly assignedRolesCount = computed(() => {
         const defaults = this.defaultModelsStorageService.defaultModels();
-        return defaults ? DEFAULT_ROLE_CARDS.filter((card) => defaults[card.field] !== null).length : 0;
+        return defaults ? DEFAULT_LLMS_CARDS.filter((card) => defaults[card.field] !== null).length : 0;
     });
-    protected readonly totalRolesCount = DEFAULT_ROLE_CARDS.length;
+    protected readonly totalRolesCount = DEFAULT_LLMS_CARDS.length;
 
     /** Keys of every card currently rendered (not hidden behind a section/provider error), collapsed or not. */
     private readonly visibleSelectionKeys = computed<ReadonlySet<string>>(
@@ -539,7 +536,7 @@ export class AiModelsPageComponent implements OnInit {
         this.bulkDeleteService
             .run([group])
             .pipe(
-                tap((outcomes) => this.applyDefaultModelsOutdated(outcomes)),
+                tap((outcomes) => this.refreshAfterDelete(outcomes)),
                 tap(() => this.focusAddAfterDelete()),
                 takeUntilDestroyed(this.destroyRef)
             )
@@ -647,7 +644,7 @@ export class AiModelsPageComponent implements OnInit {
         this.bulkDeleteService
             .run([this.buildModelGroup(model)])
             .pipe(
-                tap((outcomes) => this.applyDefaultModelsOutdated(outcomes)),
+                tap((outcomes) => this.refreshAfterDelete(outcomes)),
                 tap(() => this.focusAddAfterDelete()),
                 takeUntilDestroyed(this.destroyRef)
             )
@@ -725,7 +722,7 @@ export class AiModelsPageComponent implements OnInit {
             .run(groups)
             .pipe(
                 tap((outcomes) => {
-                    this.applyDefaultModelsOutdated(outcomes);
+                    this.refreshAfterDelete(outcomes);
                     this.exitSelectMode();
                     this.focusAddAfterDelete();
                 }),
@@ -994,7 +991,9 @@ export class AiModelsPageComponent implements OnInit {
         }
     }
 
-    private applyDefaultModelsOutdated(outcomes: BulkDeleteOutcome[]): void {
+    /** Reloads what the server changed itself when it deleted configs, since the caches still hold the old values. */
+    private refreshAfterDelete(outcomes: BulkDeleteOutcome[]): void {
+        // The server clears the default roles that used a deleted LLM or embedding config.
         const hasDefaultModelChange = outcomes.some(
             (outcome) =>
                 (outcome.group.target === this.llmConfigStorageService ||
@@ -1002,7 +1001,12 @@ export class AiModelsPageComponent implements OnInit {
                 (outcome.response?.deleted_count ?? 0) > 0
         );
         if (hasDefaultModelChange) {
-            this.defaultModelsStorageService.markDefaultModelsOutdated();
+            this.defaultModelsStorageService
+                .reloadDefaultModels()
+                .pipe(takeUntilDestroyed(this.destroyRef))
+                .subscribe({
+                    error: () => {},
+                });
         }
         // The server clears the LLM link of a System One config whose LLM config was deleted.
         const deletedLlmConfig = outcomes.some(

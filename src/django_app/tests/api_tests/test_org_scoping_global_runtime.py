@@ -8,7 +8,7 @@ import pytest
 from rest_framework.test import APIClient
 
 from agents.models import AgentDefinition
-from ai_models.models import DefaultModels, LLMConfig
+from ai_models.models import DefaultModels, EmbeddingConfig, LLMConfig
 from tables.models.python_models import PythonCode, PythonCodeResult, PythonCodeTool
 from tables.models.realtime_models import (
     ConversationRecording,
@@ -98,30 +98,68 @@ def test_default_models_write_permitted_for_superadmin(client_super):
     )
 
 
+DEFAULT_MODEL_FIELDS = pytest.mark.parametrize(
+    ("field_name", "config_model"),
+    [
+        ("agent_llm_config", LLMConfig),
+        ("flow_assistant_llm_config", LLMConfig),
+        ("cdt_llm_config", LLMConfig),
+        ("embedding_config", EmbeddingConfig),
+    ],
+)
+
+
+@DEFAULT_MODEL_FIELDS
 @pytest.mark.django_db
-def test_default_models_write_allowed_for_org_admin(client_org_admin, org_a):
-    config = LLMConfig.objects.create(custom_name="own-llm", org=org_a)
+def test_default_models_write_allowed_for_org_admin(
+    client_org_admin, org_a, field_name, config_model
+):
+    config = config_model.objects.create(custom_name="own-config", org=org_a)
 
     resp = client_org_admin.put(
-        "/api/default-models/", {"agent_llm_config": config.id}, format="json"
+        "/api/default-models/", {field_name: config.id}, format="json"
     )
 
     assert resp.status_code == 200, resp.data
-    assert resp.data["agent_llm_config"] == config.id
-    assert DefaultModels.objects.get(org=org_a).agent_llm_config_id == config.id
+    assert resp.data[field_name] == config.id
+    assert getattr(DefaultModels.objects.get(org=org_a), f"{field_name}_id") == config.id
 
 
+@DEFAULT_MODEL_FIELDS
 @pytest.mark.django_db
-def test_default_models_write_rejects_other_orgs_config(client_org_admin, org_a, org_b):
-    foreign_config = LLMConfig.objects.create(custom_name="foreign-llm", org=org_b)
+def test_default_models_write_rejects_other_orgs_config(
+    client_org_admin, org_a, org_b, field_name, config_model
+):
+    foreign_config = config_model.objects.create(custom_name="foreign-config", org=org_b)
 
     resp = client_org_admin.put(
-        "/api/default-models/", {"agent_llm_config": foreign_config.id}, format="json"
+        "/api/default-models/", {field_name: foreign_config.id}, format="json"
     )
 
     assert resp.status_code == 400, resp.data
-    assert "agent_llm_config" in resp.data
-    assert DefaultModels.load_for_org(org_a.id).agent_llm_config_id is None
+    assert field_name in resp.data
+    assert getattr(DefaultModels.load_for_org(org_a.id), f"{field_name}_id") is None
+
+
+@pytest.mark.django_db
+def test_default_models_read_lists_one_default_per_role(client_member):
+    resp = client_member.get("/api/default-models/")
+
+    assert resp.status_code == 200, resp.data
+    assert {
+        "agent_llm_config",
+        "agent_fcm_llm_config",
+        "flow_assistant_llm_config",
+        "cdt_llm_config",
+        "embedding_config",
+        "voice_llm_config",
+        "transcription_llm_config",
+    } <= set(resp.data)
+    assert not {
+        "project_manager_llm_config",
+        "memory_llm_config",
+        "memory_embedding_config",
+    } & set(resp.data)
 
 
 @pytest.mark.django_db

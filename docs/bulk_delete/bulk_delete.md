@@ -240,8 +240,8 @@ One bucket:
 - `knowledge_sources` — `GraphRag.embedder` and `NaiveRag.embedder`, merged. A
   collection with both kinds of RAG on the same embedder is one collection.
 
-Not counted: the global default-model singletons
-(`DefaultModels.memory_embedding_config`, `DefaultCrewConfig.embedding_config`),
+Not counted: the default-model fields
+(`DefaultModels.embedding_config`, `DefaultCrewConfig.embedding_config`),
 which have no resource type to check the caller's visibility against.
 
 ### Realtime voice configs (OpenAI, ElevenLabs, Gemini)

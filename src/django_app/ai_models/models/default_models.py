@@ -3,7 +3,12 @@ from rbac.models.org_scoped import OrgScopedModel
 
 
 class DefaultModels(OrgScopedModel):
-    """Per-organization row that stores the default config instances shown to users in the frontend."""
+    """Per-organization row that stores the default model configuration of each role.
+
+    The AI Models page shows the agent, agent function calling, Flow Assistant,
+    Classification Decision Table and embedding defaults; voice and transcription are
+    kept but not shown.
+    """
 
     agent_llm_config = models.ForeignKey(
         "LLMConfig",
@@ -21,6 +26,30 @@ class DefaultModels(OrgScopedModel):
         default=None,
         related_name="default_models_agent_fcm_llm",
     )
+    flow_assistant_llm_config = models.ForeignKey(
+        "LLMConfig",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        default=None,
+        related_name="default_models_flow_assistant_llm",
+    )
+    cdt_llm_config = models.ForeignKey(
+        "LLMConfig",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        default=None,
+        related_name="default_models_cdt_llm",
+    )
+    embedding_config = models.ForeignKey(
+        "EmbeddingConfig",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        default=None,
+        related_name="default_models_embedding",
+    )
     voice_llm_config = models.ForeignKey(
         "tables.RealtimeConfig",
         on_delete=models.SET_NULL,
@@ -36,30 +65,6 @@ class DefaultModels(OrgScopedModel):
         blank=True,
         default=None,
         related_name="default_models_transcription_llm",
-    )
-    project_manager_llm_config = models.ForeignKey(
-        "LLMConfig",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        default=None,
-        related_name="default_models_manager_llm",
-    )
-    memory_embedding_config = models.ForeignKey(
-        "EmbeddingConfig",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        default=None,
-        related_name="default_models_memory_embedding",
-    )
-    memory_llm_config = models.ForeignKey(
-        "LLMConfig",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        default=None,
-        related_name="default_models_memory_llm",
     )
 
     class Meta(OrgScopedModel.Meta):

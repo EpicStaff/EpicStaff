@@ -4,13 +4,13 @@ import { LlmConfigStorageService } from '@shared/services';
 import { catchError, EMPTY, forkJoin } from 'rxjs';
 
 import { ToastService } from '../../../../services/notifications';
-import { DEFAULT_LLMS_SECTIONS } from '../../constants/default-llms-sections.constant';
+import { DEFAULT_LLMS_CARDS } from '../../constants/default-llms-cards.constant';
 import { DefaultLlmsCard } from '../../interfaces/default-llms-card.interface';
 import { UpdateDefaultModelsRequest } from '../../models/default-models.model';
 import { DefaultModelsStorageService } from '../../services/default-models-storage.service';
 import { DefaultLlmsCardComponent } from '../default-llms-card/default-llms-card.component';
 
-/** The body of the AI Models page's Default Models section: the role cards, grouped ("For Agents"). */
+/** The body of the AI Models page's Default Models section: one grid of the role cards. */
 @Component({
     selector: 'app-default-llms-section',
     imports: [DefaultLlmsCardComponent],
@@ -24,7 +24,7 @@ export class DefaultLlmsSectionComponent implements OnInit {
     private readonly destroyRef = inject(DestroyRef);
     private readonly toast = inject(ToastService);
 
-    public readonly sections = DEFAULT_LLMS_SECTIONS;
+    public readonly cards = DEFAULT_LLMS_CARDS;
     public readonly defaultModels = this.defaultModelsStorageService.defaultModels;
 
     ngOnInit(): void {
@@ -58,10 +58,6 @@ export class DefaultLlmsSectionComponent implements OnInit {
     }
 
     private findCardField(cardId: string): string | null {
-        for (const section of this.sections) {
-            const card = section.cards.find((c) => c.id === cardId);
-            if (card) return card.field;
-        }
-        return null;
+        return this.cards.find((card) => card.id === cardId)?.field ?? null;
     }
 }

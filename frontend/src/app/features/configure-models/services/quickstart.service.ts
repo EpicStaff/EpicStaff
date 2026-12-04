@@ -4,7 +4,12 @@ import { Observable } from 'rxjs';
 
 import { ConfigService } from '../../../services/config';
 import { GetDefaultModelsResponse } from '../models/default-models.model';
-import { CreateQuickstartRequest, CreateQuickstartResponse, GetQuickstartResponse } from '../models/quickstart.model';
+import {
+    ApplyQuickstartRequest,
+    CreateQuickstartRequest,
+    CreateQuickstartResponse,
+    GetQuickstartResponse,
+} from '../models/quickstart.model';
 
 @Injectable({
     providedIn: 'root',
@@ -33,7 +38,7 @@ export class QuickstartService {
         });
     }
 
-    applyQuickstart(): Observable<GetDefaultModelsResponse> {
-        return this.http.post<GetDefaultModelsResponse>(`${this.apiUrl}apply/`, {});
+    applyQuickstart(data: ApplyQuickstartRequest): Observable<GetDefaultModelsResponse> {
+        return this.http.post<GetDefaultModelsResponse>(`${this.apiUrl}apply/`, data);
     }
 }

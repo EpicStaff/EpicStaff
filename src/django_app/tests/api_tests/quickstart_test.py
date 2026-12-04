@@ -417,35 +417,156 @@ def test_post_quickstart_does_not_auto_apply_to_default_models(
 
     dm = DefaultModels.load_for_org(default_org.id)
     assert dm.agent_llm_config is None
-    assert dm.memory_embedding_config is None
+    assert dm.embedding_config is None
 
 
 # ---------------------------------------------------------------------------
 # POST /api/quickstart/apply/
 # ---------------------------------------------------------------------------
 
+QUICKSTART_LLM_FIELDS = (
+    "agent_llm_config",
+    "agent_fcm_llm_config",
+    "flow_assistant_llm_config",
+    "cdt_llm_config",
+)
 
-@pytest.mark.django_db
-def test_post_apply_sets_default_models(
-    auth_client, quickstart_url, quickstart_apply_url, openai_provider_seeded, default_org
-):
-    auth_client.post(
+
+@pytest.fixture
+def quickstart_configs(auth_client, quickstart_url, openai_provider_seeded):
+    """Run quickstart once and return its LLM and embedding configs."""
+    response = auth_client.post(
         quickstart_url, {"provider": "openai", "api_key": "sk-test"}, format="json"
     )
+    assert response.status_code == status.HTTP_200_OK, response.content
+    return (
+        LLMConfig.objects.get(custom_name="quickstart_openai"),
+        EmbeddingConfig.objects.get(custom_name="quickstart_openai"),
+    )
 
-    response = auth_client.post(quickstart_apply_url, format="json")
+
+@pytest.fixture
+def chosen_defaults(default_org, openai_realtime_model_config, realtime_transcription_config):
+    """A DefaultModels row whose every default the user already chose."""
+    own_llm = LLMConfig.objects.create(custom_name="own llm", org=default_org)
+    own_embedding = EmbeddingConfig.objects.create(custom_name="own embedding", org=default_org)
+    DefaultModels.objects.create(
+        org=default_org,
+        **{field_name: own_llm for field_name in QUICKSTART_LLM_FIELDS},
+        embedding_config=own_embedding,
+        voice_llm_config=openai_realtime_model_config,
+        transcription_llm_config=realtime_transcription_config,
+    )
+    return own_llm, own_embedding
+
+
+def _default_ids(org) -> dict[str, int | None]:
+    dm = DefaultModels.objects.get(org=org)
+    return {
+        field_name: getattr(dm, f"{field_name}_id")
+        for field_name in (
+            *QUICKSTART_LLM_FIELDS,
+            "embedding_config",
+            "voice_llm_config",
+            "transcription_llm_config",
+        )
+    }
+
+
+@pytest.mark.parametrize("body", [None, {}, {"overwrite": False}, {"overwrite": True}])
+@pytest.mark.django_db
+def test_post_apply_fills_every_quickstart_default_of_an_empty_row(
+    auth_client, quickstart_apply_url, quickstart_configs, default_org, body
+):
+    llm, embedding = quickstart_configs
+
+    response = auth_client.post(quickstart_apply_url, body, format="json")
 
     assert response.status_code == status.HTTP_200_OK, response.content
+    assert _default_ids(default_org) == {
+        "agent_llm_config": llm.id,
+        "agent_fcm_llm_config": llm.id,
+        "flow_assistant_llm_config": llm.id,
+        "cdt_llm_config": llm.id,
+        "embedding_config": embedding.id,
+        "voice_llm_config": None,
+        "transcription_llm_config": None,
+    }
 
-    dm = DefaultModels.objects.get(org=default_org)
-    llm = LLMConfig.objects.get(custom_name="quickstart_openai")
-    embedding = EmbeddingConfig.objects.get(custom_name="quickstart_openai")
 
-    assert dm.agent_llm_config_id == llm.id
-    assert dm.agent_fcm_llm_config_id == llm.id
-    assert dm.project_manager_llm_config_id == llm.id
-    assert dm.memory_llm_config_id == llm.id
-    assert dm.memory_embedding_config_id == embedding.id
+@pytest.mark.parametrize("body", [None, {}, {"overwrite": False}])
+@pytest.mark.django_db
+def test_post_apply_without_overwrite_fills_only_empty_defaults(
+    auth_client, quickstart_apply_url, quickstart_configs, default_org, body
+):
+    llm, embedding = quickstart_configs
+    own_llm = LLMConfig.objects.create(custom_name="own llm", org=default_org)
+    DefaultModels.objects.create(
+        org=default_org, agent_llm_config=own_llm, flow_assistant_llm_config=own_llm
+    )
+
+    response = auth_client.post(quickstart_apply_url, body, format="json")
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert _default_ids(default_org) == {
+        "agent_llm_config": own_llm.id,
+        "agent_fcm_llm_config": llm.id,
+        "flow_assistant_llm_config": own_llm.id,
+        "cdt_llm_config": llm.id,
+        "embedding_config": embedding.id,
+        "voice_llm_config": None,
+        "transcription_llm_config": None,
+    }
+
+
+@pytest.mark.django_db
+def test_post_apply_without_overwrite_keeps_a_fully_chosen_row(
+    auth_client, quickstart_apply_url, quickstart_configs, chosen_defaults, default_org
+):
+    before = _default_ids(default_org)
+
+    response = auth_client.post(quickstart_apply_url, {"overwrite": False}, format="json")
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert _default_ids(default_org) == before
+
+
+@pytest.mark.django_db
+def test_post_apply_with_overwrite_replaces_quickstart_defaults_but_not_voice(
+    auth_client,
+    quickstart_apply_url,
+    quickstart_configs,
+    chosen_defaults,
+    default_org,
+    openai_realtime_model_config,
+    realtime_transcription_config,
+):
+    llm, embedding = quickstart_configs
+
+    response = auth_client.post(quickstart_apply_url, {"overwrite": True}, format="json")
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert _default_ids(default_org) == {
+        "agent_llm_config": llm.id,
+        "agent_fcm_llm_config": llm.id,
+        "flow_assistant_llm_config": llm.id,
+        "cdt_llm_config": llm.id,
+        "embedding_config": embedding.id,
+        "voice_llm_config": openai_realtime_model_config.id,
+        "transcription_llm_config": realtime_transcription_config.id,
+    }
+
+
+@pytest.mark.parametrize("overwrite", ["maybe", 2, None, [True]])
+@pytest.mark.django_db
+def test_post_apply_rejects_an_overwrite_that_is_not_a_boolean(
+    auth_client, quickstart_apply_url, quickstart_configs, default_org, overwrite
+):
+    response = auth_client.post(quickstart_apply_url, {"overwrite": overwrite}, format="json")
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert response.data["message"].startswith("overwrite:")
+    assert not DefaultModels.objects.filter(org=default_org).exists()
 
 
 @pytest.mark.django_db
@@ -456,26 +577,89 @@ def test_post_apply_returns_404_when_no_quickstart(auth_client, quickstart_apply
 
 
 @pytest.mark.django_db
-def test_post_apply_response_contains_default_models_shape(
-    auth_client, quickstart_url, quickstart_apply_url, openai_provider_seeded
+def test_post_apply_response_lists_one_default_per_role(
+    auth_client, quickstart_apply_url, quickstart_configs
 ):
-    auth_client.post(
-        quickstart_url, {"provider": "openai", "api_key": "sk-test"}, format="json"
-    )
+    llm, embedding = quickstart_configs
 
     response = auth_client.post(quickstart_apply_url, format="json")
 
     assert response.status_code == status.HTTP_200_OK, response.content
-    for field in [
-        "agent_llm_config",
-        "agent_fcm_llm_config",
+    assert {field_name: response.data[field_name] for field_name in QUICKSTART_LLM_FIELDS} == {
+        field_name: llm.id for field_name in QUICKSTART_LLM_FIELDS
+    }
+    assert response.data["embedding_config"] == embedding.id
+    assert response.data["voice_llm_config"] is None
+    assert response.data["transcription_llm_config"] is None
+    assert not {
         "project_manager_llm_config",
         "memory_llm_config",
         "memory_embedding_config",
-        "voice_llm_config",
-        "transcription_llm_config",
-    ]:
-        assert field in response.data, f"Missing field: {field}"
+    } & set(response.data)
+
+
+@pytest.mark.parametrize("field_name", [*QUICKSTART_LLM_FIELDS, "embedding_config"])
+@pytest.mark.django_db
+def test_get_quickstart_is_not_synced_once_any_quickstart_default_differs(
+    auth_client, quickstart_url, quickstart_apply_url, quickstart_configs, default_org, field_name
+):
+    auth_client.post(quickstart_apply_url, {"overwrite": True}, format="json")
+    config_model = EmbeddingConfig if field_name == "embedding_config" else LLMConfig
+    other_config = config_model.objects.create(custom_name="other", org=default_org)
+    DefaultModels.objects.filter(org=default_org).update(**{field_name: other_config})
+
+    response = auth_client.get(quickstart_url)
+
+    assert response.data["is_synced"] is False
+
+
+@pytest.mark.django_db
+def test_get_quickstart_ignores_voice_and_transcription_for_is_synced(
+    auth_client,
+    quickstart_url,
+    quickstart_apply_url,
+    quickstart_configs,
+    default_org,
+    openai_realtime_model_config,
+    realtime_transcription_config,
+):
+    auth_client.post(quickstart_apply_url, {"overwrite": True}, format="json")
+    DefaultModels.objects.filter(org=default_org).update(
+        voice_llm_config=openai_realtime_model_config,
+        transcription_llm_config=realtime_transcription_config,
+    )
+
+    response = auth_client.get(quickstart_url)
+
+    assert response.data["is_synced"] is True
+
+
+@pytest.mark.django_db
+def test_get_quickstart_is_not_synced_after_an_apply_that_kept_chosen_defaults(
+    auth_client, quickstart_url, quickstart_apply_url, quickstart_configs, chosen_defaults
+):
+    auth_client.post(quickstart_apply_url, {"overwrite": False}, format="json")
+
+    response = auth_client.get(quickstart_url)
+
+    assert response.data["is_synced"] is False
+
+
+@pytest.mark.django_db
+def test_is_synced_compares_only_the_config_types_the_quickstart_has(default_org):
+    llm = LLMConfig.objects.create(custom_name="quickstart llm", org=default_org)
+    other_embedding = EmbeddingConfig.objects.create(custom_name="other", org=default_org)
+    DefaultModels.objects.create(
+        org=default_org,
+        **{field_name: llm for field_name in QUICKSTART_LLM_FIELDS},
+        embedding_config=other_embedding,
+    )
+    service = QuickstartService()
+
+    assert service.is_synced({"llm_config": llm, "embedding_config": None}, org_id=default_org.id)
+    assert not service.is_synced(
+        {"llm_config": None, "embedding_config": None}, org_id=default_org.id
+    )
 
 
 @pytest.mark.django_db
