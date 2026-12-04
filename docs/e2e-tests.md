@@ -307,8 +307,7 @@ journey checks.
   them. Wait for what stays: the server state through the API (`helpers.polling.poll`), a
   status on the page, a button that becomes enabled. Then check the page.
 - **On failure** a trace and a screenshot are kept under
-  `tests/e2e/.playwright-results/` (CI: `reports/playwright/` in the `e2e-reports`
-  artifact). Open a trace with `uv run --project tests/e2e playwright show-trace <trace.zip>`.
+  `tests/e2e/.playwright-results/`. Open a trace with `uv run --project tests/e2e playwright show-trace <trace.zip>`.
   A trace records what was typed and the requests, the test users' passwords and tokens
   included: share traces only from a throwaway stack.
 - **Watch a run:** add `--headed --slowmo 300`.
@@ -382,8 +381,9 @@ Each pytest invocation runs the bootstrap again, so reset the stack between invo
 
 ## CI
 
-`.github/workflows/e2e.yml` runs the suite on a GitHub-hosted runner. It is manual only, and
-it is not a required check.
+`.github/workflows/e2e.yml` runs the API tests on a GitHub-hosted runner. It is manual only, and
+it is not a required check. The browser journeys (marker `ui`) are local only: CI deselects them
+and installs no browser; run them with `make e2e` or `make e2e-ui`.
 
 ### Starting a run
 
@@ -393,14 +393,14 @@ From a terminal:
 ```bash
 gh workflow run e2e.yml --ref <branch>                                   # build images
 gh workflow run e2e.yml --ref <branch> -f images=existing -f image_tag=e2e-1a2b3c4
-gh workflow run e2e.yml --ref <branch> -f pytest_args='-m "not load"'
+gh workflow run e2e.yml --ref <branch> -f pytest_args='-m "not ui and not load"'
 ```
 
 | Input | Default | Meaning |
 |---|---|---|
 | `images` | `build` | `build`: build and push every image as `ghcr.io/epicstaff/<service>:e2e-<sha7>` first (15–25 min). `existing`: skip the build and pull `image_tag`. |
 | `image_tag` | empty | Only with `images=existing`. Best is the `e2e-<sha7>` of an earlier run on the same commit. `latest` or a branch slug also work, but then the images and the checked-out compose file and tests can come from different commits. |
-| `pytest_args` | empty | Added to the pytest command, e.g. `-k sse`, `-m "not load"`. |
+| `pytest_args` | empty | Added to the pytest command, e.g. `-k sse`. A `-m` replaces CI's `-m "not ui"`, so keep it in: `-m "not ui and not load"`. |
 
 A new run on the same branch cancels the one still running.
 
@@ -413,7 +413,7 @@ A new run on the same branch cancels the one still running.
 3. Generates `src/.env`, pulls the images, runs `$DC up -d` with the same `DC` as above.
 4. Waits with `wait_for_stack.py` and the container check (10 min at most), then fails at once
    if the sandbox log says executions "will be refused".
-5. Runs the suite, then always collects logs and stops the stack.
+5. Runs the API tests (`-m "not ui"`), then always collects logs and stops the stack.
 
 ### Reading the results
 
