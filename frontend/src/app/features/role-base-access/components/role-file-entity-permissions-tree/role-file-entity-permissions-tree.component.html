@@ -1,9 +1,22 @@
 @if (roleId() === null) {
     <p class="hint">Save the role to set rules for single items</p>
 } @else {
+    @if (!readonly()) {
+        <div class="toolbar">
+            <app-button
+                type="ghost"
+                mod="small"
+                leftIcon="refresh"
+                [disabled]="!hasResettableRows()"
+                (click)="resetAll()"
+                >Reset all to default / inherited</app-button
+            >
+            <p class="status">"Reset all" leaves the rules of top-level items you can't see.</p>
+        </div>
+    }
     <div
         class="grid"
-        role="treegrid"
+        role="table"
         aria-label="Files and folders"
         [style.--action-count]="columns().length"
     >
@@ -31,8 +44,6 @@
                 <div
                     class="grid-row"
                     role="row"
-                    [attr.aria-level]="view.depth + 1"
-                    [attr.aria-expanded]="view.isFolder ? view.expanded : null"
                 >
                     <span
                         class="item-name"
@@ -41,8 +52,10 @@
                     >
                         @if (view.isFolder) {
                             <button
+                                #folderToggle
                                 type="button"
                                 class="icon-button"
+                                [attr.data-entity-id]="view.row.entity_id"
                                 [attr.aria-label]="(view.expanded ? 'Close ' : 'Open ') + view.row.name"
                                 [attr.aria-expanded]="view.expanded"
                                 (click)="toggleFolder(view)"
@@ -102,8 +115,10 @@
                     >
                         @if (view.isOwn && !view.isReadOnly && !readonly()) {
                             <button
+                                #resetButton
                                 type="button"
                                 class="icon-button"
+                                [attr.data-entity-id]="view.row.entity_id"
                                 [attr.aria-label]="'Reset ' + view.row.name + ' to default'"
                                 matTooltip="Reset to default"
                                 (click)="onReset(view)"
@@ -117,65 +132,73 @@
                     </span>
                 </div>
                 @if (resetPromptId() === view.row.entity_id) {
-                    <div
-                        class="reset-prompt"
-                        role="group"
-                        [attr.aria-label]="'Reset ' + view.row.name"
-                        [style.padding-left.px]="indent(view.depth) + 24"
-                    >
-                        <label class="reset-option">
-                            <app-checkbox
-                                color="secondary"
-                                [checked]="resetInside()"
-                                (changed)="resetInside.set($event)"
-                            />
-                            {{ resetInsideLabel(view) }}
-                        </label>
-                        <div class="reset-actions">
-                            <app-button
-                                type="ghost"
-                                mod="small"
-                                (click)="cancelFolderReset()"
-                                >Cancel</app-button
+                    <div role="row">
+                        <div
+                            class="reset-prompt"
+                            role="cell"
+                            [attr.aria-label]="'Reset ' + view.row.name"
+                            [style.padding-left.px]="indent(view.depth) + 24"
+                            (keydown.escape)="cancelFolderReset(view)"
+                        >
+                            <label
+                                #resetOption
+                                class="reset-option"
                             >
-                            <app-button
-                                type="primary"
-                                mod="small"
-                                (click)="confirmFolderReset(view)"
-                                >Reset</app-button
-                            >
+                                <app-checkbox
+                                    color="secondary"
+                                    [checked]="resetInside()"
+                                    (changed)="resetInside.set($event)"
+                                />
+                                {{ resetInsideLabel(view) }}
+                            </label>
+                            <div class="reset-actions">
+                                <app-button
+                                    type="ghost"
+                                    mod="small"
+                                    (click)="cancelFolderReset(view)"
+                                    >Cancel</app-button
+                                >
+                                <app-button
+                                    type="primary"
+                                    mod="small"
+                                    (click)="confirmFolderReset(view)"
+                                    >Reset</app-button
+                                >
+                            </div>
                         </div>
                     </div>
                 }
             } @else {
-                <div
-                    class="status-line"
-                    role="row"
-                    [style.padding-left.px]="indent(line.depth) + 24"
-                >
-                    @switch (line.kind) {
-                        @case ('loading') {
-                            <span role="status">Loading…</span>
-                        }
-                        @case ('failed') {
-                            <span
-                                class="error"
-                                role="alert"
-                            >
-                                Could not load the items.
-                                <button
-                                    type="button"
-                                    class="retry-button"
-                                    (click)="retry(line.folderPath)"
+                <div role="row">
+                    <div
+                        class="status-line"
+                        role="cell"
+                        [style.padding-left.px]="indent(line.depth) + 24"
+                    >
+                        @switch (line.kind) {
+                            @case ('loading') {
+                                <span role="status">Loading…</span>
+                            }
+                            @case ('failed') {
+                                <span
+                                    class="error"
+                                    role="alert"
                                 >
-                                    Retry
-                                </button>
-                            </span>
+                                    Could not load the items.
+                                    <button
+                                        type="button"
+                                        class="retry-button"
+                                        (click)="retry(line.folderPath)"
+                                    >
+                                        Retry
+                                    </button>
+                                </span>
+                            }
+                            @case ('empty') {
+                                <span>No items</span>
+                            }
                         }
-                        @case ('empty') {
-                            <span>No items</span>
-                        }
-                    }
+                    </div>
                 </div>
             }
         }

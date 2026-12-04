@@ -150,3 +150,9 @@
     font: inherit;
     text-decoration: underline;
 }
+
+.toolbar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}

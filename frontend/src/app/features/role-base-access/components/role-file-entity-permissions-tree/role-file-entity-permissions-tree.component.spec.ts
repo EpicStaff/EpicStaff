@@ -1,6 +1,8 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { MatTooltip } from '@angular/material/tooltip';
+import { By } from '@angular/platform-browser';
 import {
     ActionCode,
     CatalogAction,
@@ -190,13 +192,28 @@ describe('RoleFileEntityPermissionsTreeComponent', () => {
         expect(rowElement('inbox').textContent).toContain('Upload only');
     });
 
+    function resetPromptButton(label: 'Reset' | 'Cancel'): HTMLButtonElement | null {
+        return (
+            [...fixture.nativeElement.querySelectorAll('.reset-actions app-button')]
+                .find((candidate: HTMLElement) => candidate.textContent?.trim() === label)
+                ?.querySelector('button') ?? null
+        );
+    }
+
+    function tooltipOf(name: string, label: string): string {
+        const cell = fixture.debugElement
+            .queryAll(By.directive(MatTooltip))
+            .find((element) => element.nativeElement.contains(box(name, label)));
+        return cell?.injector.get(MatTooltip).message ?? '';
+    }
+
     it.each([
         {
-            case: 'with the rules inside: the folder change carries includeInside, each loaded own rule inside resets',
+            case: 'with the rules inside: the folder change carries includeInside, an unsaved change inside resets',
             tickInside: true,
             expected: [
                 { entityKind: 'file', entityId: 1, actions: null, includeInside: true },
-                { entityKind: 'file', entityId: 2, actions: null },
+                { entityKind: 'file', entityId: 5, actions: null },
             ],
         },
         {
@@ -205,13 +222,17 @@ describe('RoleFileEntityPermissionsTreeComponent', () => {
             expected: [{ entityKind: 'file', entityId: 1, actions: null }],
         },
     ])('resets a folder $case', ({ tickInside, expected }) => {
-        render();
+        render({
+            pendingChanges: [{ entity_kind: 'file', entity_id: 5, actions: [ActionCode.Read, ActionCode.Update] }],
+        });
         answer(expectFolderCall(''), [
             item({ entity_id: 1, path: 'hr/', source: 'own', actions: [ActionCode.Read], own_rules_inside: 3 }),
         ]);
         click(button('Open hr'));
         answer(expectFolderCall('hr/'), [
+            // A saved rule inside: the folder change with includeInside resets it, so it gets no change of its own.
             item({ entity_id: 2, path: 'hr/plan.csv', source: 'own', actions: [ActionCode.Read] }),
+            item({ entity_id: 5, path: 'hr/draft.csv', source: 'inherited', inherited_from: 'hr/' }),
             item({ entity_id: 4, path: 'hr/free.csv', source: 'inherited', inherited_from: 'hr/' }),
         ]);
 
@@ -220,12 +241,120 @@ describe('RoleFileEntityPermissionsTreeComponent', () => {
         const option = fixture.nativeElement.querySelector('.reset-option') as HTMLElement;
         expect(option.textContent).toContain('Also reset the 3 rules inside this folder, some you may not see');
         if (tickInside) click(option.querySelector('input'));
-        click(
-            [...fixture.nativeElement.querySelectorAll('.reset-actions app-button')]
-                .find((candidate: HTMLElement) => candidate.textContent?.trim() === 'Reset')
-                ?.querySelector('button') ?? null
-        );
+        click(resetPromptButton('Reset'));
 
         expect(emitted).toEqual(expected);
+    });
+
+    it('closes the reset prompt on Escape and gives the focus back to the reset icon', async () => {
+        render();
+        answer(expectFolderCall(''), [
+            item({ entity_id: 1, path: 'hr/', source: 'own', actions: [ActionCode.Read], own_rules_inside: 1 }),
+        ]);
+        click(button('Reset hr to default'));
+        await fixture.whenStable();
+
+        const prompt = fixture.nativeElement.querySelector('.reset-prompt') as HTMLElement;
+        expect(document.activeElement).toBe(prompt.querySelector('input'));
+        prompt.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        fixture.detectChanges();
+        await fixture.whenStable();
+
+        expect(fixture.nativeElement.querySelector('.reset-prompt')).toBeNull();
+        expect(document.activeElement).toBe(button('Reset hr to default'));
+        expect(emitted).toEqual([]);
+    });
+
+    it('keeps the boxes of a folder waiting for its reset with the rules inside until the save', () => {
+        render({ pendingChanges: [{ entity_kind: 'file', entity_id: 1, actions: null, include_inside: true }] });
+        answer(expectFolderCall(''), [
+            item({ entity_id: 1, path: 'hr/', source: 'own', actions: [ActionCode.Read], own_rules_inside: 2 }),
+            item({ entity_id: 2, path: 'a.csv' }),
+        ]);
+
+        expect(box('hr', 'View')?.disabled).toBe(true);
+        expect(box('hr', 'Create')?.disabled).toBe(true);
+        expect(tooltipOf('hr', 'Edit')).toBe('Save to change this folder');
+        expect(box('a.csv', 'View')?.disabled).toBe(false);
+    });
+
+    it('"Reset all" resets every top-level folder with the rules inside and every own top-level file', () => {
+        render();
+        answer(expectFolderCall(''), [
+            item({ entity_id: 1, path: 'hr/', own_rules_inside: 2 }),
+            item({ entity_id: 2, path: 'empty/' }),
+            item({ entity_id: 3, path: 'a.csv', source: 'own', actions: [ActionCode.Read] }),
+            item({ entity_id: 4, path: 'b.csv' }),
+        ]);
+
+        expect(fixture.nativeElement.textContent).toContain(
+            '"Reset all" leaves the rules of top-level items you can\'t see.'
+        );
+        click(
+            [...fixture.nativeElement.querySelectorAll('.toolbar app-button button')].find((candidate: HTMLElement) =>
+                candidate.textContent?.includes('Reset all to default / inherited')
+            ) ?? null
+        );
+
+        expect(emitted).toEqual([
+            { entityKind: 'file', entityId: 1, actions: null, includeInside: true },
+            { entityKind: 'file', entityId: 3, actions: null },
+        ]);
+    });
+
+    it('lets the admin take away an action they do not hold, and greys it once it is off', () => {
+        const own = item({
+            entity_id: 3,
+            path: 'a.csv',
+            source: 'own',
+            actions: [ActionCode.Read, ActionCode.Update],
+            editable_actions: [ActionCode.Read],
+        });
+        render();
+        answer(expectFolderCall(''), [own]);
+
+        expect(box('a.csv', 'Edit')?.disabled).toBe(false);
+        click(box('a.csv', 'Edit'));
+        expect(emitted).toEqual([{ entityKind: 'file', entityId: 3, actions: [ActionCode.Read] }]);
+
+        fixture.componentRef.setInput('pendingChanges', [
+            { entity_kind: 'file', entity_id: 3, actions: [ActionCode.Read] },
+        ]);
+        fixture.detectChanges();
+        expect(box('a.csv', 'Edit')?.checked).toBe(false);
+        expect(box('a.csv', 'Edit')?.disabled).toBe(true);
+        expect(tooltipOf('a.csv', 'Edit')).toBe("You don't have Edit on this item, so you can't give it");
+    });
+
+    it.each([
+        {
+            case: 'unticking View on a folder clears Create too',
+            path: 'hr/',
+            start: ['read', 'create'],
+            click: 'View',
+            expected: [],
+        },
+        {
+            case: 'unticking View on a file clears the row',
+            path: 'a.csv',
+            start: ['read', 'update'],
+            click: 'View',
+            expected: [],
+        },
+        {
+            case: 'unticking Create on a folder keeps View',
+            path: 'hr/',
+            start: ['read', 'create'],
+            click: 'Create',
+            expected: ['read'],
+        },
+    ])('$case', ({ path, start, click: label, expected }) => {
+        const own = item({ entity_id: 9, path, source: 'own', actions: start as ActionCode[] });
+        render();
+        answer(expectFolderCall(''), [own]);
+
+        click(box(own.name, label));
+
+        expect(emitted).toEqual([{ entityKind: 'file', entityId: 9, actions: expected }]);
     });
 });

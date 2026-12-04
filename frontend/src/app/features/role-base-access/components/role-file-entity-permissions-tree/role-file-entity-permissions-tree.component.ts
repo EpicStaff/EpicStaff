@@ -1,4 +1,18 @@
-import { Component, computed, DestroyRef, effect, inject, input, output, signal, untracked } from '@angular/core';
+import {
+    afterNextRender,
+    Component,
+    computed,
+    DestroyRef,
+    effect,
+    ElementRef,
+    inject,
+    Injector,
+    input,
+    output,
+    signal,
+    untracked,
+    viewChildren,
+} from '@angular/core';
 import { MatTooltip } from '@angular/material/tooltip';
 import { AppSvgIconComponent, ButtonComponent, CheckboxComponent } from '@shared/components';
 import {
@@ -32,6 +46,9 @@ interface FileRowView {
     itemsInsideDiffer: boolean;
     /** Built-in role, or nothing the admin may give on this item. */
     isReadOnly: boolean;
+    /** An unsaved reset of the folder with the rules inside: its boxes wait for the save (the backend takes a
+     *  reset with the rules inside only without actions). */
+    awaitsInsideReset: boolean;
 }
 
 /** A line of the tree: an item, or the state of a folder whose items are not in yet. `key` is unique in the tree. */
@@ -82,6 +99,10 @@ export class RoleFileEntityPermissionsTreeComponent {
         includeInside?: boolean;
     }>();
 
+    private readonly resetButtons = viewChildren<ElementRef<HTMLButtonElement>>('resetButton');
+    private readonly folderToggles = viewChildren<ElementRef<HTMLButtonElement>>('folderToggle');
+    private readonly resetOptions = viewChildren<ElementRef<HTMLElement>>('resetOption');
+
     private readonly folders = signal<ReadonlyMap<string, FolderContents>>(new Map());
     private readonly expandedPaths = signal<ReadonlySet<string>>(new Set());
     /** The folder whose reset waits for the "also the rules inside" answer. */
@@ -126,6 +147,18 @@ export class RoleFileEntityPermissionsTreeComponent {
         return lines;
     });
     protected readonly rootState = computed(() => this.folders().get(ROOT_PATH));
+    /** The top-level items "Reset all" reaches: folders holding a rule (own or inside), own files. */
+    private readonly resettableTopLevel = computed(() =>
+        (this.folders().get(ROOT_PATH)?.rows ?? [])
+            .map((row) => this.toRowView(row, 0))
+            .filter(
+                (view) =>
+                    !view.isReadOnly &&
+                    !view.awaitsInsideReset &&
+                    (view.isOwn || (view.isFolder && this.ownRulesInside(view) > 0))
+            )
+    );
+    protected readonly hasResettableRows = computed(() => this.resettableTopLevel().length > 0);
 
     private readonly reloadOnRoleChange = effect(() => {
         const roleId = this.roleId();
@@ -134,7 +167,10 @@ export class RoleFileEntityPermissionsTreeComponent {
     });
 
     private readonly api = inject(RoleEntityPermissionsApiService);
+    private readonly injector = inject(Injector);
     private query: { roleId: number; orgId: number | null } | null = null;
+    /** Every open folder load; a reload (another role or organization) cancels them all at once, which
+     *  `takeUntilDestroyed` alone would not. */
     private folderLoads = new Subscription();
 
     constructor() {
@@ -161,7 +197,7 @@ export class RoleFileEntityPermissionsTreeComponent {
     }
 
     protected isCellDisabled(view: FileRowView, action: ActionCode): boolean {
-        if (this.readonly() || view.isReadOnly) return true;
+        if (this.readonly() || view.isReadOnly || view.awaitsInsideReset) return true;
         // Taking an action away is always allowed; giving one needs the admin to hold it on the item.
         return !view.actions.has(action) && !view.row.editable_actions.includes(action);
     }
@@ -169,6 +205,7 @@ export class RoleFileEntityPermissionsTreeComponent {
     /** Why a cell is greyed: only for an action the admin could give on other items but does not hold on this one. */
     protected cellTooltip(view: FileRowView, action: ActionColumn): string {
         if (this.readonly() || view.isReadOnly || !this.hasCell(view, action)) return '';
+        if (view.awaitsInsideReset) return 'Save to change this folder';
         if (!this.isCellDisabled(view, action.code)) return '';
         return `You don't have ${action.label} on this item, so you can't give it`;
     }
@@ -200,6 +237,9 @@ export class RoleFileEntityPermissionsTreeComponent {
         if (view.isFolder && this.ownRulesInside(view) > 0) {
             this.resetInside.set(false);
             this.resetPromptId.set(view.row.entity_id);
+            afterNextRender(() => this.resetOptions()[0]?.nativeElement.querySelector('input')?.focus(), {
+                injector: this.injector,
+            });
             return;
         }
         this.ruleChange.emit({ entityKind: 'file', entityId: view.row.entity_id, actions: null });
@@ -207,21 +247,24 @@ export class RoleFileEntityPermissionsTreeComponent {
 
     protected confirmFolderReset(view: FileRowView): void {
         const includeInside = this.resetInside();
-        this.resetPromptId.set(null);
-        if (!includeInside) {
-            this.ruleChange.emit({ entityKind: 'file', entityId: view.row.entity_id, actions: null });
-            return;
-        }
-        // The loaded items inside are reset one by one too, so their unsaved changes go with the folder's.
-        const ownInside = this.loadedViewsInside(view.row.path).filter((inside) => inside.isOwn);
-        this.ruleChange.emit({ entityKind: 'file', entityId: view.row.entity_id, actions: null, includeInside: true });
-        ownInside.forEach((inside) =>
-            this.ruleChange.emit({ entityKind: 'file', entityId: inside.row.entity_id, actions: null })
-        );
+        this.closeResetPrompt(view.row.entity_id);
+        if (includeInside) this.resetFolderWithInside(view.row);
+        else this.ruleChange.emit({ entityKind: 'file', entityId: view.row.entity_id, actions: null });
     }
 
-    protected cancelFolderReset(): void {
-        this.resetPromptId.set(null);
+    protected cancelFolderReset(view: FileRowView): void {
+        this.closeResetPrompt(view.row.entity_id);
+    }
+
+    /**
+     * Spec 7.2 "Reset all to default / inherited": every top-level folder with the rules inside it, and every own
+     * top-level file. Top-level items the admin cannot view are not listed, so their rules stay.
+     */
+    protected resetAll(): void {
+        for (const view of this.resettableTopLevel()) {
+            if (view.isFolder) this.resetFolderWithInside(view.row);
+            else this.ruleChange.emit({ entityKind: 'file', entityId: view.row.entity_id, actions: null });
+        }
     }
 
     /** Own rules inside the folder: the saved count (hidden ones included), at least the loaded ones shown "Own". */
@@ -248,6 +291,32 @@ export class RoleFileEntityPermissionsTreeComponent {
 
     protected indent(depth: number): number {
         return depth * INDENT_PX;
+    }
+
+    /**
+     * One change resets the folder and every saved rule inside it (hidden ones included). A loaded item inside
+     * with an unsaved change gets its own reset, since the backend keeps a change named in the same save.
+     */
+    private resetFolderWithInside(folder: RoleFileEntityPermissionRow): void {
+        this.ruleChange.emit({ entityKind: 'file', entityId: folder.entity_id, actions: null, includeInside: true });
+        for (const row of this.rowsByPath().values()) {
+            if (row.path !== folder.path && row.path.startsWith(folder.path) && this.pendingById().has(row.entity_id)) {
+                this.ruleChange.emit({ entityKind: 'file', entityId: row.entity_id, actions: null });
+            }
+        }
+    }
+
+    /** Back to the folder's reset icon, or to its open/close button once the reset took the icon away. */
+    private closeResetPrompt(folderId: number): void {
+        this.resetPromptId.set(null);
+        afterNextRender(
+            () => {
+                const byId = (buttons: readonly ElementRef<HTMLButtonElement>[]) =>
+                    buttons.find((button) => button.nativeElement.dataset['entityId'] === String(folderId));
+                (byId(this.resetButtons()) ?? byId(this.folderToggles()))?.nativeElement.focus();
+            },
+            { injector: this.injector }
+        );
     }
 
     private appendFolder(folderPath: string, depth: number, lines: TreeLine[]): void {
@@ -284,11 +353,12 @@ export class RoleFileEntityPermissionsTreeComponent {
             expanded: isFolder && this.expandedPaths().has(row.path),
             itemsInsideDiffer: row.items_inside_differ && !insideReset && !pending?.include_inside,
             isReadOnly: row.editable_actions.length === 0,
+            awaitsInsideReset: pending?.include_inside === true,
         };
         const ownActions = pending ? pending.actions : !insideReset && row.source === 'own' ? row.actions : null;
         if (ownActions)
             return { ...base, actions: this.shownOn(isFolder, ownActions), isOwn: true, inheritedFrom: null };
-        const inherited = this.inheritedRule(row, ancestors);
+        const inherited = this.inheritedRule(ancestors);
         return {
             ...base,
             actions: this.shownOn(isFolder, inherited.actions),
@@ -298,10 +368,8 @@ export class RoleFileEntityPermissionsTreeComponent {
     }
 
     /** The nearest folder above whose rule (saved or unsaved, and not reset) the item follows, else the defaults. */
-    private inheritedRule(
-        row: RoleFileEntityPermissionRow,
-        ancestors: string[]
-    ): { actions: Iterable<ActionCode>; from: string | null } {
+    private inheritedRule(ancestors: string[]): { actions: Iterable<ActionCode>; from: string | null } {
+        // Every folder above a shown item is loaded: the item was listed by opening it.
         for (const [index, path] of ancestors.entries()) {
             const ancestor = this.rowsByPath().get(path);
             const pending = ancestor && this.pendingById().get(ancestor.entity_id);
@@ -309,8 +377,6 @@ export class RoleFileEntityPermissionsTreeComponent {
             const resetFromAbove = ancestors.slice(index + 1).some((above) => this.insideResetPaths().has(above));
             if (pending || resetFromAbove) continue;
             if (ancestor?.source === 'own') return { actions: ancestor.actions, from: path };
-            // A folder above that the tree has not loaded: trust what the backend said about it.
-            if (!ancestor && row.inherited_from === path) return { actions: row.actions, from: path };
         }
         return { actions: this.defaultActions(), from: null };
     }
