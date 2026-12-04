@@ -146,6 +146,11 @@ def _message_columns(message_type: str | None, data: dict) -> tuple[dict, dict]:
         return {"input": rest.pop("input", None)}, rest
     if message_type == "subgraph_finish":
         return {"output": rest.pop("output", None)}, rest
+    if message_type == "subgraph_dispatch":
+        output = {
+            field: rest.pop(field, None) for field in ("started", "child_session_id", "error")
+        }
+        return {"input": rest.pop("input", None), "output": output}, rest
     if message_type == "extracted_chunks":
         return {"input": rest.pop("knowledge_query", None), "error": rest.pop("error", None)}, rest
     if message_type == "classification_prompt":

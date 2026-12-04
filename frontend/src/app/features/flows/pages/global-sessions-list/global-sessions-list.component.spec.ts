@@ -1,7 +1,8 @@
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
+import { Component } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { provideRouter, Router } from '@angular/router';
 import { GraphSessionStatus } from '@shared/models';
 import { firstValueFrom, throwError } from 'rxjs';
 
@@ -320,5 +321,50 @@ describe('GlobalSessionsListComponent bulk actions', () => {
             expect(expectExportJob().request.body).toEqual({ is_error_cause: true, export_format: 'json' });
             respondWithSessions([session(1)]);
         });
+    });
+});
+
+@Component({ template: '' })
+class SessionPageStubComponent {}
+
+describe('GlobalSessionsListComponent started-by link', () => {
+    beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('opens the starting session', async () => {
+        TestBed.configureTestingModule({
+            providers: [
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                provideRouter([{ path: 'graph/:graphId/session/:sessionId', component: SessionPageStubComponent }]),
+                { provide: ConfigService, useValue: { apiUrl: '/api/' } as unknown as ConfigService },
+                {
+                    provide: PermissionsService,
+                    useValue: { can: () => true, canAny: () => true } as unknown as PermissionsService,
+                },
+            ],
+        });
+        const http = TestBed.inject(HttpTestingController);
+        const fixture = TestBed.createComponent(GlobalSessionsListComponent);
+        fixture.detectChanges();
+        http.expectOne((request) => request.url === '/api/graph-light/').flush({ count: 0, next: null, results: [] });
+        fixture.detectChanges();
+        const dispatched: GraphSessionLight = {
+            ...session(5),
+            trigger: {
+                trigger_type: 'dispatched_by_flow',
+                trigger_id: 12,
+                triggered_by_session_graph_id: 3,
+                triggered_by_session_graph_name: 'Parent flow',
+            },
+        };
+        http.expectOne((request) => request.url === '/api/sessions/').flush({ count: 1, results: [dispatched] });
+        fixture.detectChanges();
+
+        (fixture.nativeElement as HTMLElement).querySelector<HTMLAnchorElement>('a.trigger-link')!.click();
+        await fixture.whenStable();
+
+        expect(TestBed.inject(Router).url).toBe('/graph/3/session/12');
+        fixture.destroy();
     });
 });

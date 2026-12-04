@@ -165,6 +165,33 @@ def _patch_builder(
 
 
 @pytest.mark.asyncio
+async def test_session_graph_builder_receives_the_subflow_dispatch_client(service, monkeypatch):
+    built = []
+    compiled_graph = FakeCompiledGraph([make_finish_chunk(1, total_tokens=1)])
+
+    class RecordingSessionGraphBuilder:
+        end_node_result: dict = {}
+        remembered_outputs_store = FakeRememberedOutputsStore()
+
+        def __init__(self, **kwargs):
+            built.append(kwargs)
+
+        def compile_from_schema(self, session_data):
+            return compiled_graph
+
+    monkeypatch.setattr(
+        "services.graph.graph_session_manager_service.SessionGraphBuilder",
+        RecordingSessionGraphBuilder,
+    )
+    dispatch_client = object()
+    service.subflow_dispatch_client = dispatch_client
+
+    await service.run_session(_session_data(1), StopEvent())
+
+    assert [kwargs["subflow_dispatch_client"] for kwargs in built] == [dispatch_client]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("finish_tokens", "budget", "default_budget", "expected_statuses"),
     [

@@ -87,6 +87,7 @@ export const FIELD_DISPLAY = {
     'tasks[].output_schema': { label: 'Task output schema' },
     'tasks[].context_tasks': { label: 'Task context (task positions)' },
     subgraph: { label: 'Subflow', kind: 'entityRef' },
+    separate_session: { label: 'Separate session' },
     source_collection: { label: 'Collection', kind: 'entityRef' },
     rag_type: { label: 'RAG type' },
     rag_id: { label: 'RAG', kind: 'entityRef' },

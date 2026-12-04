@@ -22,6 +22,7 @@ export enum MessageType {
     EXTRACTED_CHUNKS = 'extracted_chunks',
     SUBGRAPH_START = 'subgraph_start',
     SUBGRAPH_FINISH = 'subgraph_finish',
+    SUBGRAPH_DISPATCH = 'subgraph_dispatch',
     GRAPH_END = 'graph_end',
     CONDITION_GROUP = 'condition_group',
     CLASSIFICATION_PROMPT = 'classification_prompt',
@@ -174,6 +175,18 @@ export interface FinishSubflowMessageData {
     output: Record<string, unknown>;
     state: SubflowState;
     message_type: MessageType.SUBGRAPH_FINISH;
+}
+
+// A Subflow node that does not wait for its flow: the flow runs as a separate session. `started` is false when
+// the dispatch was refused or failed, and `error` then says why; `child_session_id` can still be set in that case.
+export interface DispatchSubflowMessageData {
+    input: Record<string, unknown>;
+    state: Record<string, unknown>;
+    subgraph_id: number;
+    started: boolean;
+    child_session_id: number | null;
+    error: string | null;
+    message_type: MessageType.SUBGRAPH_DISPATCH;
 }
 
 export interface GraphEndMessageData {
@@ -369,6 +382,7 @@ export type MessageData =
     | ExtractedChunksMessageData
     | StartSubflowMessageData
     | FinishSubflowMessageData
+    | DispatchSubflowMessageData
     | GraphEndMessageData
     | ConditionGroupMessageData
     | ClassificationPromptMessageData

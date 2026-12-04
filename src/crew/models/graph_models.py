@@ -72,6 +72,19 @@ class SubGraphFinishMessageData:
 
 
 @dataclass
+class SubGraphDispatchMessageData:
+    """A Subflow node started its child flow as a separate session without waiting for it."""
+
+    state: dict
+    input: object
+    subgraph_id: int
+    started: bool
+    child_session_id: int | None
+    error: str | None
+    message_type: str = "subgraph_dispatch"
+
+
+@dataclass
 class FinishMessageData:
     output: object
     state: dict

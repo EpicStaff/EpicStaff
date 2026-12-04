@@ -1,8 +1,9 @@
 import { CommonModule } from '@angular/common';
 import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
-import { HasPermissionDirective } from '@shared/directives';
+import { MatTooltip } from '@angular/material/tooltip';
+import { provideRouter, RouterLink } from '@angular/router';
+import { HasPermissionDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, GraphSessionStatus, ResourceCode } from '@shared/models';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
@@ -135,5 +136,96 @@ describe('FlowSessionsTableComponent stop button', () => {
         ['hides Stop from a user who cannot run flows', false, 0],
     ])('%s', (_case, canRun, stopButtons) => {
         expect(renderRunningSession(canRun).querySelectorAll('app-stop-button')).toHaveLength(stopButtons);
+    });
+});
+
+describe('FlowSessionsTableComponent dispatched trigger', () => {
+    let tableFixture: ComponentFixture<FlowSessionsTableComponent>;
+
+    // jsdom has no ResizeObserver; the overflow tooltip directive needs it to exist.
+    class ResizeObserverStub {
+        observe(): void {}
+        unobserve(): void {}
+        disconnect(): void {}
+    }
+    beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+    afterEach(() => vi.unstubAllGlobals());
+
+    function renderTriggerCell(trigger: SessionTrigger): HTMLElement {
+        TestBed.configureTestingModule({
+            providers: [
+                provideRouter([]),
+                {
+                    provide: PermissionsService,
+                    useValue: { can: () => false, canAny: () => false } as unknown as PermissionsService,
+                },
+            ],
+        });
+        TestBed.overrideComponent(FlowSessionsTableComponent, {
+            set: {
+                imports: [
+                    CommonModule,
+                    RouterLink,
+                    MatTooltip,
+                    TooltipOnOverflowDirective,
+                    HasPermissionDirective,
+                    FlowSessionTypeFilterDropdownComponent,
+                ],
+                schemas: [CUSTOM_ELEMENTS_SCHEMA],
+            },
+        });
+        tableFixture = render([session(8, trigger)]);
+        return (tableFixture.nativeElement as HTMLElement).querySelector('td.col-trigger') as HTMLElement;
+    }
+
+    it('links to the session that started this one', () => {
+        const cell = renderTriggerCell({
+            trigger_type: 'dispatched_by_flow',
+            trigger_id: 12,
+            triggered_by_session_graph_id: 7,
+            triggered_by_session_graph_name: 'Parent flow',
+        });
+
+        expect(cell.querySelector('a')?.getAttribute('href')).toBe('/graph/7/session/12');
+    });
+
+    it('hands a plain click to the host instead of following the link, and leaves a ctrl-click to the browser', () => {
+        const cell = renderTriggerCell({
+            trigger_type: 'dispatched_by_flow',
+            trigger_id: 12,
+            triggered_by_session_graph_id: 7,
+            triggered_by_session_graph_name: 'Parent flow',
+        });
+        const link = cell.querySelector('a')!;
+        const plain = new MouseEvent('click', { bubbles: true, cancelable: true });
+        const withCtrl = new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true });
+        const opened: unknown[] = [];
+        tableFixture.componentInstance.viewStartingSession.subscribe((ref) => opened.push(ref));
+
+        // Runs after the link's own handler; stops jsdom from really navigating on the ctrl-click.
+        const preventedByLink: boolean[] = [];
+        cell.addEventListener('click', (event) => {
+            preventedByLink.push(event.defaultPrevented);
+            event.preventDefault();
+        });
+
+        link.dispatchEvent(withCtrl);
+        expect(preventedByLink).toEqual([false]);
+        expect(opened).toEqual([]);
+
+        link.dispatchEvent(plain);
+        expect(preventedByLink).toEqual([false, true]);
+        expect(opened).toEqual([{ graphId: 7, sessionId: 12 }]);
+    });
+
+    it('shows no link when the starting session is not visible', () => {
+        const cell = renderTriggerCell({
+            trigger_type: 'dispatched_by_flow',
+            trigger_id: 12,
+            triggered_by_session_graph_id: null,
+            triggered_by_session_graph_name: null,
+        });
+
+        expect(cell.querySelector('a')).toBeNull();
     });
 });
