@@ -23,7 +23,7 @@ from django.apps import apps
 from django.core.exceptions import FieldDoesNotExist
 from django.db import models
 
-from ai_models.models.mixins import UsesDefaultModelConfig
+from ai_models.default_model_config import UsesDefaultModelConfig
 from plugins.ownership.ownership_recorder import ownable_models
 from tables.services.run_resources import (
     RUN_ORG_DEFAULTS,

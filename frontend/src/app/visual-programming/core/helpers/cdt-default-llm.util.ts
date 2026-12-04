@@ -8,10 +8,6 @@ import {
 
 import { ClassificationDecisionTableData, PromptConfig } from '../models/classification-decision-table.model';
 
-/** Shown on the disabled "Use Default Config" option while the organization has no default for the table. */
-export const NO_CDT_DEFAULT_LLM_HINT =
-    'No default Classification Decision Table LLM is set. Set one in Settings > AI Models.';
-
 /** How a table stores its Default LLM: while the flag is on, `default_llm_config` is null. */
 export type CdtDefaultLlmFields = Required<
     Pick<ClassificationDecisionTableData, 'default_llm_config' | 'use_default_llm_config'>

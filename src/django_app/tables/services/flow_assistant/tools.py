@@ -909,9 +909,6 @@ def _resolve_knowledge_metadata(
     ]
 
 
-ORGANIZATION_DEFAULT_LLM_SUMMARY = "Uses the organization default model of its role."
-
-
 def _resolve_llm_config_summary(llm_config) -> dict | None:
     """Return {provider, model, temperature} for an LLMConfig instance, or None."""
     if llm_config is None:
@@ -948,9 +945,11 @@ def _serialize_agent_definition(agent_definition) -> dict | None:
 
     No field here carries credential data: llm_config_summary
     (_resolve_llm_config_summary) deliberately excludes the API key at the
-    source, so there is nothing left in this shape to redact. An agent that
-    uses the organization default reports that instead of a model: the default
-    is resolved when a run starts and may change before then.
+    source, so there is nothing left in this shape to redact.
+
+    `use_default_llm_config` is True for an agent that runs on its organization's
+    default agent model. Its `llm_config_summary` is then None: the default is
+    resolved when a run starts and may change before then, so no model is named.
     """
     if agent_definition is None:
         return None
@@ -960,11 +959,8 @@ def _serialize_agent_definition(agent_definition) -> dict | None:
         "name": agent_definition.name,
         "description": agent_definition.description,
         "instructions": agent_definition.instructions,
-        "llm_config_summary": (
-            ORGANIZATION_DEFAULT_LLM_SUMMARY
-            if agent_definition.use_default_llm_config
-            else _resolve_llm_config_summary(agent_definition.llm_config)
-        ),
+        "use_default_llm_config": agent_definition.use_default_llm_config,
+        "llm_config_summary": _resolve_llm_config_summary(agent_definition.llm_config),
     }
 
 
@@ -1191,7 +1187,9 @@ TOOL_SPECS: list[ToolSpec] = [
             "includes `decision_rules` with the full branching logic; classification "
             "decision tables also include their prompt entries (`prompt_entries`). "
             "For agent and task nodes, the response includes `agent_definition` "
-            "(role/instructions/llm_config_summary of the assigned agent), `tools` "
+            "(name/instructions/llm_config_summary of the assigned agent; when its "
+            "`use_default_llm_config` is true, the agent runs on the organization's "
+            "default agent model and `llm_config_summary` is null), `tools` "
             "(python/mcp tools the node can actually call at runtime, resolved with "
             "the same allow/deny precedence flow execution uses — denied tools are "
             "omitted), and `knowledge_sources` (attached knowledge collections — "

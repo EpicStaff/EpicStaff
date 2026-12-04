@@ -18,9 +18,13 @@ export interface DefaultableLlmConfig {
 
 /** What a model select offers besides the configs: the default of one role, and why it can't be chosen without one. */
 export interface DefaultConfigOption {
-    /** The organization's current default config of the role; null while it has none. */
-    configId: number | null;
-    /** Shown on the disabled option while there is no default, e.g. where to set one. */
+    /**
+     * The organization's current default config of the role: its id, null when the organization has none, or
+     * undefined while that is not known (the defaults are loading or failed to load). Only null disables the option
+     * and shows `unavailableHint`; an unknown default keeps it selectable and shows no hint.
+     */
+    configId: number | null | undefined;
+    /** Shown on the disabled option while there is no default, e.g. where to set one (see `noDefaultConfigHint`). */
     unavailableHint: string;
 }
 
@@ -42,4 +46,9 @@ export function effectiveLlmConfigId(selection: LlmConfigSelection, defaultConfi
 /** "Use Default Config (name)", or just "Use Default Config" while the default's name is unknown. */
 export function useDefaultConfigLabel(defaultConfigName: string | null | undefined): string {
     return defaultConfigName ? `${USE_DEFAULT_CONFIG_LABEL} (${defaultConfigName})` : USE_DEFAULT_CONFIG_LABEL;
+}
+
+/** Where to set a default, shown while the organization has none for the role, e.g. `noDefaultConfigHint('Agent')`. */
+export function noDefaultConfigHint(roleName: string): string {
+    return `No default ${roleName} LLM is set. Set one in Settings > AI Models.`;
 }

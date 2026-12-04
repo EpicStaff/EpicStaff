@@ -790,16 +790,23 @@ describe('FlowGraphComponent', () => {
                 expect(added()).toEqual([[NodeType.CLASSIFICATION_TABLE, { x: 400, y: 300 }, defaultLlm]]);
             });
 
-            it('waits for defaults still loading, then adds the table on the default where the pointer was', () => {
-                setUp();
-                hoverCanvasAt(400, 300);
+            it.each([{ forcedReload: false }, { forcedReload: true }])(
+                'waits for defaults still loading, then adds the table on the default where the pointer was (a forced reload emptying the cache before it is created: $forcedReload)',
+                ({ forcedReload }) => {
+                    setUp();
+                    const storage = TestBed.inject(DefaultModelsStorageService);
+                    const http = TestBed.inject(HttpTestingController);
+                    if (forcedReload) {
+                        // Answered before the table's own wait: a forced reload (the flow page sends one) marks the
+                        // cache outdated after the defaults arrived but before the table is created.
+                        storage.loadDefaultModels().subscribe(() => storage.reloadDefaultModels().subscribe());
+                    }
+                    hoverCanvasAt(400, 300);
 
-                pressShiftC();
-                expect(added()).toEqual([]);
-                hoverCanvasAt(100, 100);
-                TestBed.inject(HttpTestingController)
-                    .expectOne((request) => request.url.endsWith('default-models/'))
-                    .flush({
+                    pressShiftC();
+                    expect(added()).toEqual([]);
+                    hoverCanvasAt(100, 100);
+                    http.expectOne((request) => request.url.endsWith('default-models/')).flush({
                         id: 1,
                         agent_llm_config: null,
                         flow_assistant_llm_config: null,
@@ -808,15 +815,20 @@ describe('FlowGraphComponent', () => {
                         voice_llm_config: null,
                         transcription_llm_config: null,
                     });
+                    if (forcedReload) {
+                        expect(storage.isDefaultModelsLoaded()).toBe(false);
+                        http.expectOne((request) => request.url.endsWith('default-models/'));
+                    }
 
-                expect(added()).toEqual([
-                    [
-                        NodeType.CLASSIFICATION_TABLE,
-                        { x: 400, y: 300 },
-                        { default_llm_config: null, use_default_llm_config: true },
-                    ],
-                ]);
-            });
+                    expect(added()).toEqual([
+                        [
+                            NodeType.CLASSIFICATION_TABLE,
+                            { x: 400, y: 300 },
+                            { default_llm_config: null, use_default_llm_config: true },
+                        ],
+                    ]);
+                }
+            );
         });
 
         it('still adds a node picked from the node menu where the menu was opened', () => {

@@ -11,6 +11,7 @@ from tables.services.delete_services.usage import (
     build_reports,
 )
 
+from ai_models.default_model_config import DefaultModelRole
 from ai_models.models import DefaultModels, LLMConfig
 
 # The organization's LLM defaults that something runs on at run time.
@@ -18,7 +19,7 @@ _RUNTIME_DEFAULT_ROLES = (
     AgentDefinition.default_model_role,
     ClassificationDecisionTableNode.default_model_role,
     # An assistant without its own `llm_config` runs on this default.
-    DefaultModels.Role.FLOW_ASSISTANT,
+    DefaultModelRole.FLOW_ASSISTANT,
 )
 
 
@@ -155,7 +156,7 @@ class LLMConfigDeleteService(BaseDeleteService):
 
         # A flow whose assistant was never opened has no FlowAssistant row and is not
         # listed: it has no assistant yet to lose a model.
-        flow_assistant_default = filled_defaults.get(DefaultModels.Role.FLOW_ASSISTANT)
+        flow_assistant_default = filled_defaults.get(DefaultModelRole.FLOW_ASSISTANT)
         if flow_assistant_default is not None:
             flows.add_rows(
                 (flow_assistant_default, graph_id, graph_name)

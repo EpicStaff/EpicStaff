@@ -420,15 +420,42 @@ describe('AgentDetailComponent default agent model', () => {
         expect(dirty()).toBe(false);
     });
 
-    it('offers the default disabled, with where to set one, while the organization has none', () => {
+    it.each([
+        {
+            when: 'while the defaults are loading',
+            answer: (): void => {},
+            disabled: false,
+            hint: null,
+        },
+        {
+            when: 'after the defaults failed to load',
+            answer: (): void => {
+                TestBed.inject(HttpTestingController)
+                    .expectOne(DEFAULT_MODELS_URL)
+                    .flush('boom', { status: 500, statusText: 'Server Error' });
+            },
+            disabled: false,
+            hint: null,
+        },
+        {
+            when: 'once loaded while the organization has no default',
+            answer: (): void => answerDefaultModels(null),
+            disabled: true,
+            hint: 'No default Agent LLM is set. Set one in Settings > AI Models.',
+        },
+    ])('offers "Use Default Config" disabled=$disabled, hint=$hint, $when', ({ answer, disabled, hint }) => {
         const { fixture, overlay } = render(null, true);
-        answerDefaultModels(null);
+        answer();
         fixture.detectChanges();
 
         expect(selectorTrigger(fixture, PRIMARY).textContent?.trim()).toBe('Select AI model');
         openSelector(fixture, PRIMARY);
-        expect(defaultOption(overlay)?.disabled).toBe(true);
-        expect(overlay.textContent).toContain('No default Agent LLM is set. Set one in Settings > AI Models.');
+        const option = defaultOption(overlay)!;
+        expect(option.textContent?.trim()).toBe('Use Default Config');
+        expect(option.disabled).toBe(disabled);
+        const hintId = option.getAttribute('aria-describedby');
+        expect(hintId ? document.getElementById(hintId)?.textContent?.trim() : null).toBe(hint);
+        expect(overlay.textContent?.includes('No default')).toBe(hint !== null);
     });
 
     it('creates a named draft on the default with no own model', () => {

@@ -8,14 +8,13 @@ import {
     computed,
     DestroyRef,
     ElementRef,
-    EventEmitter,
     forwardRef,
     inject,
     Input,
     input,
     OnDestroy,
     OnInit,
-    Output,
+    output,
     signal,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -172,13 +171,13 @@ const PANEL_MIN_WIDTH_PX = 280;
                                     data-test="llm-model-selector-default-option"
                                     [class.selected]="followsDefault()"
                                     [attr.aria-pressed]="followsDefault()"
-                                    [attr.aria-describedby]="option.configId == null ? defaultHintId : null"
-                                    [disabled]="option.configId == null"
+                                    [attr.aria-describedby]="option.configId === null ? defaultHintId : null"
+                                    [disabled]="option.configId === null"
                                     (click)="selectDefault()"
                                 >
                                     {{ defaultOptionLabel() }}
                                 </button>
-                                @if (option.configId == null) {
+                                @if (option.configId === null) {
                                     <span
                                         class="default-option__hint"
                                         data-test="llm-model-selector-default-hint"
@@ -559,7 +558,8 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
 
     /**
      * Offers "Use Default Config" above the configs, following the organization's default of one role; its value is
-     * `USE_DEFAULT_CONFIG`. Disabled, with the hint, while the role has no default. Null leaves the option out.
+     * `USE_DEFAULT_CONFIG`. Disabled, with the hint, while the role has no default; selectable without a hint while the
+     * default is not known yet. Null leaves the option out.
      */
     readonly defaultConfigOption = input<DefaultConfigOption | null>(null);
 
@@ -570,7 +570,7 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
     readonly ariaLabelledby = input<string | null>(null);
 
     /** The new value: a config id, `USE_DEFAULT_CONFIG`, or null once cleared. */
-    @Output() modelSelected = new EventEmitter<LlmConfigSelection>();
+    readonly modelSelected = output<LlmConfigSelection>();
 
     private readonly fullLLMConfigService = inject(FullLLMConfigService);
     private readonly fullRealtimeConfigService = inject(FullRealtimeConfigService);
@@ -751,7 +751,8 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
     }
 
     selectDefault(): void {
-        if (this.defaultConfigOption()?.configId == null) return;
+        const option = this.defaultConfigOption();
+        if (!option || option.configId === null) return;
         this.selectedConfigId.set(USE_DEFAULT_CONFIG);
         this.onChange(USE_DEFAULT_CONFIG);
         this.onTouched();

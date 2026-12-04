@@ -11,7 +11,7 @@ import { generatePortsForNode } from '../core/helpers/helpers';
 import { isNumberedNodeType } from '../core/helpers/node-number.util';
 import { findNearestFreePosition, getCollisionBounds, snapPointToGrid } from '../core/helpers/node-placement.utils';
 import { getDefaultNodeSize } from '../core/helpers/node-size.util';
-import { loadedOrgDefaultConfigId, orgDefaultConfigIdWhenLoaded } from '../core/helpers/org-default-models.util';
+import { orgDefaultConfigIdWhenLoaded } from '../core/helpers/org-default-models.util';
 import { defaultScheduleStartDateTime, generateScheduleName } from '../core/helpers/schedule-trigger-defaults.util';
 import { newNodeStorageGrants } from '../core/helpers/storage-grants.util';
 import { ClassificationDecisionTableNodeModel, NodeModel } from '../core/models/node.model';
@@ -19,6 +19,15 @@ import { ViewPort } from '../core/models/port.model';
 import { ScheduleTriggerNodeData } from '../core/models/schedule-trigger.model';
 import { FlowService } from './flow.service';
 import { FlowSettingsService } from './flow-settings.service';
+
+/** What a new node starts with that has to be loaded first; `whenReadyToCreate` emits it for `createNode`. */
+export interface NodeCreationDefaults {
+    /**
+     * A classification decision table: the organization's default config for it, null when there is none or the
+     * defaults failed to load. Absent for every other type, and for a table it means none.
+     */
+    cdtOrgDefaultConfigId?: number | null;
+}
 
 @Injectable({ providedIn: 'root' })
 export class NodeFactoryService {
@@ -30,16 +39,19 @@ export class NodeFactoryService {
      * Emits once the data a new node of `type` starts with is known: at once (synchronously) for most types; for a
      * classification decision table only after the organization's defaults have loaded, so whether it starts on
      * "Use Default Config" never depends on how fast the flow page's defaults request returns.
-     * Call `createNode` from the emission.
+     * Pass the emission to `createNode`. It carries the loaded default rather than leaving `createNode` to read the
+     * cache again: a newer load (the flow page forces one) can empty the cache in between.
      */
-    whenReadyToCreate(type: NodeType): Observable<void> {
-        if (type !== NodeType.CLASSIFICATION_TABLE) return of(undefined);
-        return orgDefaultConfigIdWhenLoaded(this.defaultModelsStorage, 'cdt_llm_config').pipe(map(() => undefined));
+    whenReadyToCreate(type: NodeType): Observable<NodeCreationDefaults> {
+        if (type !== NodeType.CLASSIFICATION_TABLE) return of({});
+        return orgDefaultConfigIdWhenLoaded(this.defaultModelsStorage, 'cdt_llm_config').pipe(
+            map((cdtOrgDefaultConfigId) => ({ cdtOrgDefaultConfigId }))
+        );
     }
 
-    createNode(type: NodeType, overrides?: Partial<NodeModel>): NodeModel {
+    createNode(type: NodeType, overrides?: Partial<NodeModel>, defaults: NodeCreationDefaults = {}): NodeModel {
         const id = generateUuid();
-        const nodeData = overrides?.data ?? this.createDefaultData(type);
+        const nodeData = overrides?.data ?? this.createDefaultData(type, defaults);
 
         if (type === NodeType.SCHEDULE_TRIGGER && nodeData) {
             (nodeData as ScheduleTriggerNodeData).timezone = this.flowSettings.timezone();
@@ -79,17 +91,17 @@ export class NodeFactoryService {
     /**
      * A new schedule already proposes its first run, the one its panel would offer, so the canvas shows
      * the schedule's name ("Once on … at …") before the panel is ever opened. It stays inactive.
-     * A new classification decision table follows the organization's default LLM when there is one
-     * (see `whenReadyToCreate`; defaults that failed to load count as none).
+     * A new classification decision table follows the organization's default LLM when `defaults` names one
+     * (see `whenReadyToCreate`).
      */
-    private createDefaultData(type: NodeType): NodeModel['data'] {
+    private createDefaultData(type: NodeType, defaults: NodeCreationDefaults): NodeModel['data'] {
         const data = DEFAULT_NODE_DATA[type]?.() ?? {};
         if (type === NodeType.SCHEDULE_TRIGGER) {
             return { ...(data as ScheduleTriggerNodeData), startDateTime: defaultScheduleStartDateTime() };
         }
         if (type === NodeType.CLASSIFICATION_TABLE) {
             const tableData = data as ClassificationDecisionTableNodeModel['data'];
-            const orgDefaultConfigId = loadedOrgDefaultConfigId(this.defaultModelsStorage, 'cdt_llm_config') ?? null;
+            const orgDefaultConfigId = defaults.cdtOrgDefaultConfigId ?? null;
             return { ...tableData, table: { ...tableData.table, ...newCdtDefaultLlmFields(orgDefaultConfigId) } };
         }
         return data as NodeModel['data'];

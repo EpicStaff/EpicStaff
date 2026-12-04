@@ -220,6 +220,8 @@ export class DecisionTableNodePanelComponent extends BaseSidePanel<DecisionTable
                 // The new table starts on the organization's default LLM when there is one: wait until the
                 // defaults are known, so the result never depends on whether the flow page has loaded them yet.
                 // Not tied to the panel's lifetime: closing the panel meanwhile must not drop a confirmed conversion.
+                // An accepted trade-off: what is converted is the `dtNode` snapshot taken at confirm time, so when the
+                // defaults are slow, an edit made to the decision table while they load is not in the new table.
                 switchMap((dtNode) =>
                     orgDefaultConfigIdWhenLoaded(this.defaultModelsStorage, 'cdt_llm_config').pipe(
                         map((orgDefaultConfigId) => ({ dtNode, orgDefaultConfigId }))

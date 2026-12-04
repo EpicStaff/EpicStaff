@@ -588,7 +588,7 @@
                                                         <ng-container *ngTemplateOutlet="promptName" />
                                                         <div class="prompt-field">
                                                             <label class="field-label"
-                                                                ><span [id]="promptLlmLabelId(prompt.id)"
+                                                                ><span [id]="promptLlmLabelId($index)"
                                                                     >LLM Override</span
                                                                 >
                                                                 <span class="required-star">*</span></label
@@ -603,7 +603,7 @@
                                                                     [ngModel]="getLlmIdAsNumber(prompt.llm_config)"
                                                                     [ngModelOptions]="{ standalone: true }"
                                                                     [readonly]="isReadOnly()"
-                                                                    [ariaLabelledby]="promptLlmLabelId(prompt.id)"
+                                                                    [ariaLabelledby]="promptLlmLabelId($index)"
                                                                     (modelSelected)="
                                                                         onPromptLlmChange(prompt.id, $event)
                                                                     "

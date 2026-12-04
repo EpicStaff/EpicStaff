@@ -23,6 +23,7 @@ from tables.models import (
     WebhookTrigger,
 )
 from ai_models.models import DefaultModels, EmbeddingConfig, LLMConfig
+from ai_models.default_model_config import DefaultModelRole
 from tables.models.graph_models import (
     AgentNode,
     ClassificationDecisionTableNode,
@@ -288,14 +289,14 @@ def _org_default(organization, role: str, name: str) -> LLMConfig:
 
 
 def _agent_llm_config_through_the_org_default(organization) -> Reach:
-    config = _org_default(organization, DefaultModels.Role.AGENT, "Weather summaries")
+    config = _org_default(organization, DefaultModelRole.AGENT, "Weather summaries")
     writer = agent(organization, _unique("writer"), use_default_llm_config=True)
     return Reach(agent_node_flow(organization, _unique("Digest"), writer), config)
 
 
 def _decision_table_llm_config_through_the_org_default(organization) -> Reach:
     config = _org_default(
-        organization, DefaultModels.Role.CLASSIFICATION_DECISION_TABLE, "Weather classifier"
+        organization, DefaultModelRole.CLASSIFICATION_DECISION_TABLE, "Weather classifier"
     )
     graph = flow(organization, _unique("Digest"))
     ClassificationDecisionTableNode.objects.create(graph=graph, node_name="cdt", use_default_llm_config=True)

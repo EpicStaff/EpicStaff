@@ -1,5 +1,4 @@
-from ai_models.models.default_models import DefaultModels
-from ai_models.models.mixins import UsesDefaultModelConfig
+from ai_models.default_model_config import DefaultModelRole, UsesDefaultModelConfig
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from rbac.models.last_edit import LastEditTrackedModel
@@ -39,7 +38,7 @@ class AgentDefinition(
     UsesDefaultModelConfig,
 ):
     default_model_config_field = "llm_config"
-    default_model_role = DefaultModels.Role.AGENT
+    default_model_role = DefaultModelRole.AGENT
 
     # Identity
     name = models.CharField(

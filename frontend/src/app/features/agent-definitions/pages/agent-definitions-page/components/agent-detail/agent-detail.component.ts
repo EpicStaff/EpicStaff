@@ -28,11 +28,13 @@ import {
     fromLlmConfigSelection,
     LabelDto,
     LlmConfigSelection,
+    noDefaultConfigHint,
     ResourceCode,
     toLlmConfigSelection,
     USE_DEFAULT_CONFIG,
 } from '@shared/models';
 import { DefaultModelsStorageService } from '@shared/services';
+import { catchError, EMPTY } from 'rxjs';
 
 import { PermissionsService } from '../../../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../../../services/notifications';
@@ -105,9 +107,6 @@ interface AgentFormValue {
     llm_config: LlmConfigSelection;
     fallback_llm_config: number | null;
 }
-
-/** Shown on the disabled "Use Default Config" option while the organization has no default agent model. */
-const NO_AGENT_DEFAULT_HINT = 'No default Agent LLM is set. Set one in Settings > AI Models.';
 
 @Component({
     selector: 'app-agent-detail',
@@ -200,9 +199,10 @@ export class AgentDetailComponent implements OnInit {
         () => this.defaultModelsStorage.defaultModels()?.agent_llm_config ?? null
     );
 
+    /** "Use Default Config" for the primary model; whether there is a default is unknown until the defaults load. */
     protected readonly agentDefaultOption = computed<DefaultConfigOption>(() => ({
-        configId: this.agentDefaultConfigId(),
-        unavailableHint: NO_AGENT_DEFAULT_HINT,
+        configId: this.defaultModelsStorage.isDefaultModelsLoaded() ? this.agentDefaultConfigId() : undefined,
+        unavailableHint: noDefaultConfigHint('Agent'),
     }));
 
     // Live (unsaved) primary selection — the fallback selector and the Surfaces panel's RAG config need it
@@ -334,7 +334,14 @@ export class AgentDetailComponent implements OnInit {
         // The LLM data (configs/models/providers) is loaded by the embedded
         // app-llm-model-selector itself, which also shows its own loading spinner — so no
         // redundant load here. The organization's defaults decide the "Use Default Config" option.
-        this.defaultModelsStorage.loadDefaultModels().pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
+        // A failed load leaves the defaults unknown: "Use Default Config" stays usable and shows no hint.
+        this.defaultModelsStorage
+            .loadDefaultModels()
+            .pipe(
+                catchError(() => EMPTY),
+                takeUntilDestroyed(this.destroyRef)
+            )
+            .subscribe();
         this.form.valueChanges
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe(() => this.dirtyChange.emit(this.hasUnsavedEdits()));

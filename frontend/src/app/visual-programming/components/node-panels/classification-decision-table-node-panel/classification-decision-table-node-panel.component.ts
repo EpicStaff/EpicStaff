@@ -46,6 +46,7 @@ import {
     DefaultConfigOption,
     effectiveLlmConfigId,
     LlmConfigSelection,
+    noDefaultConfigHint,
     NodeType,
     ResourceCode,
     USE_DEFAULT_CONFIG,
@@ -65,7 +66,7 @@ import {
     getProviderIconPath,
     SECRET_CODE_NEEDS_USE_MESSAGE,
 } from '@shared/utils';
-import { Subject } from 'rxjs';
+import { catchError, EMPTY, Subject } from 'rxjs';
 import { debounceTime } from 'rxjs/operators';
 
 import { ExportFormat } from '../../../../core/models/transfer-job.model';
@@ -78,13 +79,10 @@ import { CodeEditorComponent } from '../../../../user-settings-page/tools/custom
 import { CODE_DIFF_HINT_EXPAND_EDITOR, CODE_DIFF_HINT_EXPAND_PANEL } from '../../../core/constants/code-diff-hints';
 import { OUTPUT_SCHEMA_EXAMPLE_HINT } from '../../../core/constants/output-schema-example-hint';
 import { IfFlowEditableDirective } from '../../../core/directives/if-flow-editable.directive';
-import {
-    cdtDefaultLlmFields,
-    cdtDefaultLlmSelection,
-    NO_CDT_DEFAULT_LLM_HINT,
-} from '../../../core/helpers/cdt-default-llm.util';
+import { cdtDefaultLlmFields, cdtDefaultLlmSelection } from '../../../core/helpers/cdt-default-llm.util';
 import { generatePortsForClassificationDecisionTableNode } from '../../../core/helpers/helpers';
 import { getClassificationTableVisualHeight, TABLE_NODE_WIDTH } from '../../../core/helpers/node-size.util';
+import { loadedOrgDefaultConfigId } from '../../../core/helpers/org-default-models.util';
 import { getNodeStorageGrants, storageGrantLockOf } from '../../../core/helpers/storage-grants.util';
 import { CdtSection, reconcileCdtSections } from '../../../core/models/cdt-section.model';
 import {
@@ -238,15 +236,30 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
         'LLM',
         (id) => this.llmConfigOptions().find((option) => option.id === id)?.label
     );
-    /** The organization's default Classification Decision Table config; null while it has none or it has not loaded. */
-    private readonly orgDefaultLlmId = computed<number | null>(
-        () => this.defaultModelsStorage.defaultModels()?.cdt_llm_config ?? null
+    /**
+     * The organization's default Classification Decision Table config: its id, null when it has none, undefined while
+     * the defaults are loading or failed to load.
+     */
+    private readonly orgDefaultLlmId = computed(() =>
+        loadedOrgDefaultConfigId(this.defaultModelsStorage, 'cdt_llm_config')
     );
-    /** "Use Default Config" in the Default LLM select, disabled with where to set a default while there is none. */
+    /**
+     * "Use Default Config" in the Default LLM select, disabled with where to set a default only while the organization
+     * is known to have none.
+     */
     protected readonly defaultLlmOption = computed<DefaultConfigOption>(() => ({
         configId: this.orgDefaultLlmId(),
-        unavailableHint: NO_CDT_DEFAULT_LLM_HINT,
+        unavailableHint: noDefaultConfigHint('Classification Decision Table'),
     }));
+    /** The Default LLM chosen in the form; follows its control, which `initializeForm` builds anew for each node. */
+    private readonly defaultLlmSelection = signal<LlmConfigSelection>(null);
+    /**
+     * The config a prompt without its own LLM runs with: the chosen Default LLM, or the organization's default while
+     * "Use Default Config" is chosen; null when there is none or that default is not known yet.
+     */
+    protected readonly effectiveDefaultLlmId = computed<number | null>(() =>
+        effectiveLlmConfigId(this.defaultLlmSelection(), this.orgDefaultLlmId() ?? null)
+    );
     /** Id of the Default LLM label, which names its model select for screen readers. */
     protected readonly defaultLlmLabelId = inject(_IdGenerator).getId('cdt-default-llm-label-');
     /** How a diff tooltip names the Default LLM: a config as `llmFormat` does, or "Use Default Config (name)". */
@@ -545,7 +558,14 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
             .subscribe(() => this.sidePanelService.triggerAutosave());
         this.fullLlmConfigService.getFullLLMConfigs().pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
         this.systemOneConfigStorage.getAllConfigs().pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
-        this.defaultModelsStorage.loadDefaultModels().pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
+        // A failed load leaves the defaults unknown: "Use Default Config" stays usable and shows no hint.
+        this.defaultModelsStorage
+            .loadDefaultModels()
+            .pipe(
+                catchError(() => EMPTY),
+                takeUntilDestroyed(this.destroyRef)
+            )
+            .subscribe();
     }
 
     public availableNodeItems = computed<SelectItem[]>(() => {
@@ -579,9 +599,12 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
         return `prompts[key=${promptId}].${field}`;
     }
 
-    /** Id of a prompt's "LLM Override" label, which names its model select for screen readers. */
-    protected promptLlmLabelId(promptId: string): string {
-        return `${this.defaultLlmLabelId}-prompt-${promptId}`;
+    /**
+     * Id of the "LLM Override" label of the prompt at `promptIndex`, which names its model select for screen readers.
+     * Built from the position, never the prompt's name: a name may hold spaces, which split an `aria-labelledby` list.
+     */
+    protected promptLlmLabelId(promptIndex: number): string {
+        return `${this.defaultLlmLabelId}-prompt-${promptIndex}`;
     }
 
     get activeColor(): string {
@@ -692,6 +715,11 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
                 this.postInputMapVersion.update((v) => v + 1);
                 this.codeChange$.next();
             });
+
+        this.defaultLlmSelection.set(form.get('default_llm_config')!.value);
+        form.get('default_llm_config')!
+            .valueChanges.pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe((selection: LlmConfigSelection) => this.defaultLlmSelection.set(selection));
 
         ['pre_output_variable_path', 'post_output_variable_path'].forEach((controlName) => {
             form.get(controlName)!
@@ -1102,14 +1130,6 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
         const parsed = llmId === '' || llmId == null ? null : Number(llmId);
         const finalValue = Number.isFinite(parsed) ? parsed : null;
         this.updatePrompt(promptId, 'llm_config', finalValue);
-    }
-
-    /**
-     * The config a prompt without its own LLM runs with: the chosen Default LLM, or the organization's default while
-     * "Use Default Config" is chosen; null when there is none.
-     */
-    protected effectiveDefaultLlmId(): number | null {
-        return effectiveLlmConfigId(this.form.value.default_llm_config ?? null, this.orgDefaultLlmId());
     }
 
     public getLlmIdAsNumber(llmConfig: number | null): number | null {

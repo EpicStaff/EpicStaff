@@ -104,7 +104,8 @@ class FollowOrgDefault:
     `model` uses `UsesDefaultModelConfig`: while a row's `use_default_llm_config` is on, a
     run resolves its LLM config from the `DefaultModels` row of the row's organization,
     under the model's `default_model_role`. The walk reaches the config that default holds
-    now. `org_lookup` is the lookup from the row to its organization's id.
+    now. `org_lookup` is the lookup from the row to its organization's id; the walk reads it,
+    and the flag, in the same query as the row's other fields.
     """
 
     model: str
@@ -691,9 +692,10 @@ class _Walk:
     together, so the number of queries depends on the table and on how often references
     lead back to an earlier model, never on how many rows there are. A row's markers
     are read in the same query as its other fields, and the names found are looked up once
-    the passes reach nothing more: one query for every name of every row. Organization
-    defaults are resolved at the same point: one query per model with new rows, for the
-    rows that use the default, and one for the defaults of all their organizations.
+    the passes reach nothing more: one query for every name of every row. Whether a row
+    uses its organization's default model, and its organization, are read in that same
+    query too; the defaults are looked up at the same point as the names, in one query for
+    every organization with such a row, and in none when no reached row uses a default.
     """
 
     def __init__(self, plan: _WalkPlan) -> None:
@@ -705,8 +707,9 @@ class _Walk:
         self._marker_names: dict[ResourceRef, frozenset[str]] = {}
         # (organization id, name) -> the rows whose markers name it, not yet looked up.
         self._unresolved_markers: dict[tuple[int | None, str], set[ResourceRef]] = defaultdict(set)
-        # Model -> its reached rows whose use of the organization default is not looked up yet.
-        self._unresolved_org_defaults: dict[str, set[int]] = defaultdict(set)
+        # (organization id, DefaultModels column) -> the rows that run on that default, not
+        # looked up yet.
+        self._unresolved_org_defaults: dict[tuple[int, str], set[ResourceRef]] = defaultdict(set)
 
     def run(self, starts: Iterable[ResourceRef]) -> None:
         for start in starts:
@@ -766,13 +769,10 @@ class _Walk:
         if target not in self._reached:
             self._reached.add(target)
             self._pending[target.model_label].add(target.pk)
-            if target.model_label in self._plan.org_defaults:
-                self._unresolved_org_defaults[target.model_label].add(target.pk)
 
     def _follow_forward_fields(self, model_label: str, pks: set[int]) -> None:
-        fields = self._plan.forward_fields.get(model_label, ())
-        markers = self._plan.marker_fields.get(model_label, ())
-        if not fields and not markers:
+        columns = _RowColumns.of(self._plan, model_label)
+        if not columns:
             return
         unread = [pk for pk in pks if ResourceRef(model_label, pk) not in self._fields_read]
         if not unread:
@@ -780,10 +780,10 @@ class _Walk:
         rows = (
             apps.get_model(model_label)
             ._base_manager.filter(pk__in=unread)
-            .values_list("pk", *_row_columns(fields, markers))
+            .values_list("pk", *columns.names())
         )
         for pk, *values in rows:
-            self._record_row(ResourceRef(model_label, pk), fields, markers, values)
+            self._record_row(ResourceRef(model_label, pk), columns, values)
 
     def _follow_many_to_many_fields(self, model_label: str, pks: set[int]) -> None:
         for field in self._plan.many_to_many_fields.get(model_label, ()):
@@ -821,65 +821,51 @@ class _Walk:
 
     def _follow_child_link(self, model_label: str, link: _ChildLink, pks: set[int]) -> None:
         # The child's own fields come in the same query, so its rows need no second read.
-        fields = self._plan.forward_fields.get(link.child, ())
-        markers = self._plan.marker_fields.get(link.child, ())
+        columns = _RowColumns.of(self._plan, link.child)
         rows = (
             apps.get_model(link.child)
             ._default_manager.filter(**{f"{link.fk_attname}__in": pks})
-            .values_list("pk", link.fk_attname, *_row_columns(fields, markers))
+            .values_list("pk", link.fk_attname, *columns.names())
         )
         for pk, parent_pk, *values in rows:
             child = ResourceRef(link.child, pk)
             self._reach(ResourceRef(model_label, parent_pk), child)
-            if fields or markers:
-                self._record_row(child, fields, markers, values)
+            if columns:
+                self._record_row(child, columns, values)
 
-    def _record_row(
-        self,
-        source: ResourceRef,
-        fields: tuple[_ForwardField, ...],
-        markers: tuple[str, ...],
-        values: list,
-    ) -> None:
-        """Reach what one row's fields point at, and note the names its markers give."""
+    def _record_row(self, source: ResourceRef, columns: "_RowColumns", values: list) -> None:
+        """Reach what one row's fields point at, note the names its markers give, and note
+        the organization default it runs on."""
         self._fields_read.add(source)
-        for field, value in zip(fields, values[: len(fields)], strict=True):
+        field_values, org_default_values, marker_values = columns.split(values)
+        for field, value in zip(columns.fields, field_values, strict=True):
             if value is not None:
                 self._reach(source, ResourceRef(field.target, value))
-        if not markers:
-            return
-        organization_id, *headers = values[len(fields) :]
-        names = frozenset().union(*(extract_secret_marker_names(value) for value in headers))
-        if names:
-            self._marker_names[source] = names
-            for name in names:
-                self._unresolved_markers[(organization_id, name)].add(source)
+        if org_default_values:
+            uses_default, organization_id = org_default_values
+            if uses_default and organization_id is not None:
+                self._unresolved_org_defaults[
+                    (organization_id, columns.org_default.role_attname)
+                ].add(source)
+        if marker_values:
+            organization_id, *headers = marker_values
+            names = frozenset().union(*(extract_secret_marker_names(value) for value in headers))
+            if names:
+                self._marker_names[source] = names
+                for name in names:
+                    self._unresolved_markers[(organization_id, name)].add(source)
 
     def _resolve_org_defaults(self) -> None:
         """Reach, for each row noted since the last call that uses its organization's
         default, the config that default holds now."""
         if not self._unresolved_org_defaults:
             return
-        unresolved, self._unresolved_org_defaults = self._unresolved_org_defaults, defaultdict(set)
-        # (organization id, DefaultModels column) -> the rows that run on that default.
-        users: dict[tuple[int, str], set[ResourceRef]] = defaultdict(set)
-        targets: dict[str, str] = {}
-        for model_label, pks in unresolved.items():
-            org_default = self._plan.org_defaults[model_label]
-            targets[org_default.role_attname] = org_default.target
-            rows = (
-                apps.get_model(model_label)
-                ._base_manager.filter(pk__in=pks, **{_USE_DEFAULT_FLAG: True})
-                .values_list("pk", org_default.org_lookup)
-            )
-            for pk, organization_id in rows:
-                if organization_id is not None:
-                    users[(organization_id, org_default.role_attname)].add(
-                        ResourceRef(model_label, pk)
-                    )
-        if not users:
-            return
-        role_attnames = sorted(targets)
+        users, self._unresolved_org_defaults = self._unresolved_org_defaults, defaultdict(set)
+        targets = {
+            org_default.role_attname: org_default.target
+            for org_default in self._plan.org_defaults.values()
+        }
+        role_attnames = sorted({role_attname for _, role_attname in users})
         defaults = (
             apps.get_model(_DEFAULT_MODELS)
             ._base_manager.filter(org_id__in={organization_id for organization_id, _ in users})
@@ -919,8 +905,40 @@ class _Walk:
                 self._reach(source, ResourceRef(_SECRET, pk))
 
 
-def _row_columns(fields: tuple[_ForwardField, ...], markers: tuple[str, ...]) -> tuple[str, ...]:
-    """The columns `_Walk._record_row` reads: the fields to follow, then the markers' organization
-    and header fields."""
-    marker_columns = (_ORGANIZATION_COLUMN, *markers) if markers else ()
-    return (*(field.attname for field in fields), *marker_columns)
+@dataclass(frozen=True)
+class _RowColumns:
+    """The columns `_Walk._record_row` reads from one row of a model, in this order: the
+    fields to follow; the default flag and the organization, when the model can use its
+    organization's default; the markers' organization and header fields."""
+
+    fields: tuple[_ForwardField, ...]
+    org_default: _OrgDefault | None
+    markers: tuple[str, ...]
+
+    @classmethod
+    def of(cls, plan: _WalkPlan, model_label: str) -> "_RowColumns":
+        return cls(
+            fields=plan.forward_fields.get(model_label, ()),
+            org_default=plan.org_defaults.get(model_label),
+            markers=plan.marker_fields.get(model_label, ()),
+        )
+
+    def __bool__(self) -> bool:
+        return bool(self.fields or self.org_default or self.markers)
+
+    def names(self) -> tuple[str, ...]:
+        org_default_columns = (
+            (_USE_DEFAULT_FLAG, self.org_default.org_lookup) if self.org_default else ()
+        )
+        marker_columns = (_ORGANIZATION_COLUMN, *self.markers) if self.markers else ()
+        return (
+            *(field.attname for field in self.fields),
+            *org_default_columns,
+            *marker_columns,
+        )
+
+    def split(self, values: list) -> tuple[list, list, list]:
+        """Split a row's values into those of the fields, the default and the markers."""
+        fields_end = len(self.fields)
+        org_default_end = fields_end + (2 if self.org_default else 0)
+        return values[:fields_end], values[fields_end:org_default_end], values[org_default_end:]

@@ -16,7 +16,8 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import timedelta
 
-from ai_models.models import DefaultModels, LLMConfig
+from ai_models.default_model_config import DefaultModelRole
+from ai_models.models import LLMConfig
 from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
 from asgiref.sync import sync_to_async
 from django.core.serializers.json import DjangoJSONEncoder
@@ -214,7 +215,7 @@ class FlowAssistantService:
         if flow_assistant.llm_config is not None:
             return flow_assistant.llm_config
         org_id = flow_assistant.graph.org_id
-        role = DefaultModels.Role.FLOW_ASSISTANT
+        role = DefaultModelRole.FLOW_ASSISTANT
         return OrgDefaultModelResolver(org_id, roles=(role,)).config_for(role, org_id=org_id)
 
     def start_conversation(self, flow_assistant: FlowAssistant, user) -> FlowAssistantConversation:

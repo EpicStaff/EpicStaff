@@ -56,7 +56,7 @@ Extends `AbstractDefaultFillableModel` (from [`tables/models/base_models.py`](..
 | Field | Type | Notes |
 |---|---|---|
 | `llm_config` | FK → `ai_models.LLMConfig`, `SET_NULL`, null, default `None` | `related_name="agent_definitions"`. Primary LLM for reasoning and tool selection. Empty while `use_default_llm_config` is on. |
-| `use_default_llm_config` | `BooleanField`, default `False` | From `UsesDefaultModelConfig` ([`ai_models/models/mixins.py`](../../src/django_app/ai_models/models/mixins.py)). The agent runs on its organization's current default agent model (`DefaultModels.agent_llm_config`), resolved when a run is built, so changing the default changes every such agent without saving it. Check constraint `agentdefinition_default_or_own_llm_config`: never set together with `llm_config`. Agents saved before the flag existed keep `False`. |
+| `use_default_llm_config` | `BooleanField`, default `False` | From `UsesDefaultModelConfig` ([`ai_models/default_model_config.py`](../../src/django_app/ai_models/default_model_config.py)). The agent runs on its organization's current default agent model (`DefaultModels.agent_llm_config`), resolved when a run is built, so changing the default changes every such agent without saving it. Check constraint `agentdefinition_default_or_own_llm_config`: never set together with `llm_config`. Agents saved before the flag existed keep `False`. |
 | `fallback_llm_config` | FK → `ai_models.LLMConfig`, `SET_NULL`, null, default `None` | `related_name="fallback_agent_definitions"`. Used instead of the primary when it fails with a transient error. Must differ from `llm_config` and requires `llm_config` or `use_default_llm_config`. |
 
 ### Execution config

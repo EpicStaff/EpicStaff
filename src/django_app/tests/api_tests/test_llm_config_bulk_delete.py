@@ -16,6 +16,7 @@ import pytest
 from agents.models import AgentDefinition
 from tables.models import Graph
 from ai_models.models import DefaultModels, LLMConfig
+from ai_models.default_model_config import DefaultModelRole
 from tables.models.flow_assistant_models import FlowAssistant
 from tables.models.graph_models import ClassificationDecisionTableNode
 from tables.models.knowledge_models.collection_models import (
@@ -342,9 +343,9 @@ def _assistant_on_the_default(org, name):
 
 
 DEFAULT_USERS = {
-    DefaultModels.Role.AGENT: _agent_on_the_default,
-    DefaultModels.Role.CLASSIFICATION_DECISION_TABLE: _table_on_the_default,
-    DefaultModels.Role.FLOW_ASSISTANT: _assistant_on_the_default,
+    DefaultModelRole.AGENT: _agent_on_the_default,
+    DefaultModelRole.CLASSIFICATION_DECISION_TABLE: _table_on_the_default,
+    DefaultModelRole.FLOW_ASSISTANT: _assistant_on_the_default,
 }
 
 

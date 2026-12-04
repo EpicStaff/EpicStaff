@@ -1369,8 +1369,14 @@ describe('ClassificationDecisionTableNodePanelComponent — the Default LLM sele
 
     let fixture: ComponentFixture<ClassificationDecisionTableNodePanelComponent>;
 
-    /** The live panel on a table with `defaultLlm`, the organization's default table model being `orgDefault`. */
-    function open(defaultLlm: Partial<ClassificationDecisionTableData>, orgDefault: number | null): HTMLElement {
+    /**
+     * The live panel on a table with `defaultLlm`, the organization's default table model being `orgDefault`:
+     * `'loading'` leaves the defaults request unanswered, `'failed'` answers it with a server error.
+     */
+    function open(
+        defaultLlm: Partial<ClassificationDecisionTableData>,
+        orgDefault: number | null | 'loading' | 'failed'
+    ): HTMLElement {
         configurePanelTestBed({
             providers: [
                 {
@@ -1386,7 +1392,13 @@ describe('ClassificationDecisionTableNodePanelComponent — the Default LLM sele
             data: { ...node.data, table: { ...node.data.table, ...defaultLlm } },
         } as ClassificationDecisionTableNodeModel);
         fixture.detectChanges();
-        answerDefaultModels({ cdt_llm_config: orgDefault });
+        if (orgDefault === 'failed') {
+            TestBed.inject(HttpTestingController)
+                .expectOne((request) => request.url.endsWith('default-models/'))
+                .flush('boom', { status: 500, statusText: 'Server Error' });
+        } else if (orgDefault !== 'loading') {
+            answerDefaultModels({ cdt_llm_config: orgDefault });
+        }
         fixture.detectChanges();
         return fixture.nativeElement;
     }
@@ -1444,18 +1456,56 @@ describe('ClassificationDecisionTableNodePanelComponent — the Default LLM sele
         expect(trigger(root).textContent?.trim()).toBe('Use Default Config (Org default model)');
     });
 
-    it('offers the default disabled, with where to set one, while the organization has none', () => {
-        const root = open({ default_llm_config: TRIAGE_MODEL, use_default_llm_config: false }, null);
+    it.each([
+        { when: 'while the defaults are loading', orgDefault: 'loading' as const, disabled: false, hint: null },
+        { when: 'after the defaults failed to load', orgDefault: 'failed' as const, disabled: false, hint: null },
+        {
+            when: 'once loaded while the organization has none',
+            orgDefault: null,
+            disabled: true,
+            hint: 'No default Classification Decision Table LLM is set. Set one in Settings > AI Models.',
+        },
+    ])('offers "Use Default Config" disabled=$disabled, hint=$hint, $when', ({ orgDefault, disabled, hint }) => {
+        const root = open({ default_llm_config: TRIAGE_MODEL, use_default_llm_config: false }, orgDefault);
 
         openSelect(root);
 
         const option = Array.from(overlay().querySelectorAll<HTMLButtonElement>('button')).find((button) =>
             button.textContent?.trim().startsWith('Use Default Config')
-        );
-        expect(option?.disabled).toBe(true);
-        expect(overlay().textContent).toContain(
-            'No default Classification Decision Table LLM is set. Set one in Settings > AI Models.'
-        );
+        )!;
+        expect(option.textContent?.trim()).toBe('Use Default Config');
+        expect(option.disabled).toBe(disabled);
+        const hintId = option.getAttribute('aria-describedby');
+        expect(hintId ? document.getElementById(hintId)?.textContent?.trim() : null).toBe(hint);
+        expect(overlay().textContent?.includes('No default')).toBe(hint !== null);
+    });
+
+    it("hands the grid the organization's default once the Default LLM is switched to it, on the next table too", () => {
+        const root = open({ default_llm_config: TRIAGE_MODEL, use_default_llm_config: false }, ORG_DEFAULT);
+        const gridDefaultLlm = (): unknown =>
+            (
+                fixture.debugElement.query(By.directive(GridStubComponent)).componentInstance as GridStubComponent
+            ).defaultLlmId();
+        expect(gridDefaultLlm()).toBe(TRIAGE_MODEL);
+
+        pick(root, 'Use Default Config');
+        expect(gridDefaultLlm()).toBe(ORG_DEFAULT);
+
+        // The panel switches to another table: it follows that table's Default LLM control, not the first one's.
+        const other = tableNode();
+        fixture.componentRef.setInput('node', {
+            ...other,
+            id: 'table2',
+            data: {
+                ...other.data,
+                table: { ...other.data.table, default_llm_config: TRIAGE_MODEL, use_default_llm_config: false },
+            },
+        } as ClassificationDecisionTableNodeModel);
+        fixture.detectChanges();
+        expect(gridDefaultLlm()).toBe(TRIAGE_MODEL);
+
+        pick(root, 'Use Default Config');
+        expect(gridDefaultLlm()).toBe(ORG_DEFAULT);
     });
 
     it('names the select by its visible label', () => {
@@ -1861,5 +1911,61 @@ describe('ClassificationDecisionTableNodePanelComponent — a prompt text the la
         fixture.detectChanges();
 
         expect(shownUnder('extract')).toEqual([]);
+    });
+});
+
+describe('ClassificationDecisionTableNodePanelComponent — the LLM Override select of a prompt', () => {
+    const llmPrompt = {
+        prompt_text: 'Classify',
+        llm_config: null,
+        output_schema: { type: 'object' },
+        result_variable: 'result',
+        variable_mappings: {},
+    };
+    let fixture: ComponentFixture<ClassificationDecisionTableNodePanelComponent>;
+
+    beforeEach(() => {
+        configurePanelTestBed();
+        // The JSON editor runs Monaco, which jsdom cannot.
+        TestBed.overrideComponent(ClassificationDecisionTableNodePanelComponent, {
+            remove: { imports: [JsonEditorComponent] },
+            add: { schemas: [NO_ERRORS_SCHEMA] },
+        });
+        const node = tableNode();
+        const prompts = { 'My prompt': { ...llmPrompt }, 'Other prompt': { ...llmPrompt } };
+        fixture = TestBed.createComponent(ClassificationDecisionTableNodePanelComponent);
+        fixture.componentRef.setInput('node', {
+            ...node,
+            data: { ...node.data, table: { ...node.data.table, prompts } },
+        } as ClassificationDecisionTableNodeModel);
+        fixture.detectChanges();
+        fixture.componentInstance.activeTab.set('prompts');
+        fixture.detectChanges();
+    });
+
+    /** Opens the card of `promptId` and returns the ids its LLM Override select is labelled by. */
+    function labelledByOfOpenedCard(promptId: string): string[] {
+        const card = Array.from(
+            (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>('.prompt-card')
+        ).find((candidate) => candidate.querySelector('.prompt-id')?.textContent?.trim() === promptId)!;
+        card.querySelector<HTMLElement>('.prompt-id')!.click();
+        fixture.detectChanges();
+        const trigger = card.querySelector<HTMLElement>('app-llm-model-selector .selected-model')!;
+        return trigger.getAttribute('aria-labelledby')!.split(' ');
+    }
+
+    it('is named by its visible label even when the prompt name holds spaces', () => {
+        const ids = labelledByOfOpenedCard('My prompt');
+
+        expect(ids.every((id) => document.getElementById(id) !== null)).toBe(true);
+        expect(document.getElementById(ids[0])?.textContent?.trim()).toBe('LLM Override');
+    });
+
+    it('gets a label of its own on each prompt', () => {
+        const [firstLabelId] = labelledByOfOpenedCard('My prompt');
+        const [secondLabelId] = labelledByOfOpenedCard('Other prompt');
+
+        expect(document.getElementById(secondLabelId)?.textContent?.trim()).toBe('LLM Override');
+        expect(secondLabelId).not.toBe(firstLabelId);
     });
 });

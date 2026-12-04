@@ -12,8 +12,9 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule } from '@angular/forms';
 import { MatTooltip } from '@angular/material/tooltip';
 import { AppSvgIconComponent } from '@shared/components';
-import { GetLlmConfigRequest, useDefaultConfigLabel } from '@shared/models';
+import { GetLlmConfigRequest, noDefaultConfigHint, useDefaultConfigLabel } from '@shared/models';
 import { DefaultModelsStorageService, LlmConfigStorageService } from '@shared/services';
+import { catchError, EMPTY } from 'rxjs';
 
 import { FlowAssistantService } from '../../flow-assistant.service';
 
@@ -59,6 +60,8 @@ export class FlowAssistantSettingsComponent implements OnInit {
     protected readonly saveLabel = computed(() => (this.isSaving() ? 'Saving…' : 'Save'));
 
     // 5. Public template-bound
+    /** Shown under the select while the organization has no default Flow Assistant model. */
+    protected readonly noDefaultHint = noDefaultConfigHint('Flow Assistant');
     readonly form = new FormGroup({
         llm_config: new FormControl<number | null>(null),
     });
@@ -71,7 +74,14 @@ export class FlowAssistantSettingsComponent implements OnInit {
 
     ngOnInit(): void {
         this.loadLlmConfigs();
-        this.defaultModelsStorage.loadDefaultModels().pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
+        // A failed load leaves the defaults unknown: "Use Default Config" stays usable and shows no hint.
+        this.defaultModelsStorage
+            .loadDefaultModels()
+            .pipe(
+                catchError(() => EMPTY),
+                takeUntilDestroyed(this.destroyRef)
+            )
+            .subscribe();
 
         const cfg = this.config();
         if (cfg) {

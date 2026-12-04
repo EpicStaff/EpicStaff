@@ -1,12 +1,30 @@
+"""The default model roles, and the mixin of an entity that can run on its organization's default.
+
+Kept outside `ai_models.models` and free of model imports: the models of `tables` and `agents`
+inherit the mixin, and importing the `ai_models.models` package while `tables.models` loads
+would make the two apps' model packages import each other.
+"""
+
 from typing import TYPE_CHECKING, ClassVar
 
 from django.db import models
 
-from ai_models.models.default_models import DefaultModels
-
 if TYPE_CHECKING:
     from ai_models.models.llm_models import LLMConfig
     from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
+
+
+class DefaultModelRole(models.TextChoices):
+    """The defaults something runs on, each valued as the `DefaultModels` field that holds it.
+
+    A member is a `str`, so it is used directly as the field name: in `getattr`,
+    `values()`, `update_fields` and lookups such as `f"{role}__isnull"`.
+    """
+
+    AGENT = "agent_llm_config"
+    FLOW_ASSISTANT = "flow_assistant_llm_config"
+    CLASSIFICATION_DECISION_TABLE = "cdt_llm_config"
+    EMBEDDING = "embedding_config"
 
 
 class UsesDefaultModelConfig(models.Model):
@@ -19,13 +37,13 @@ class UsesDefaultModelConfig(models.Model):
 
     Subclasses set:
         default_model_config_field: Name of the entity's own LLM config FK.
-        default_model_role: The `DefaultModels.Role` of the default it uses.
+        default_model_role: The `DefaultModelRole` of the default it uses.
 
     and add `default_or_own_constraint(...)` to their `Meta.constraints`.
     """
 
     default_model_config_field: ClassVar[str]
-    default_model_role: ClassVar[DefaultModels.Role]
+    default_model_role: ClassVar[DefaultModelRole]
 
     use_default_llm_config = models.BooleanField(
         default=False,

@@ -2,8 +2,7 @@ import hashlib
 import json
 import uuid
 
-from ai_models.models.default_models import DefaultModels
-from ai_models.models.mixins import UsesDefaultModelConfig
+from ai_models.default_model_config import DefaultModelRole, UsesDefaultModelConfig
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import models
 from django.db.models import F
@@ -879,7 +878,7 @@ class ClassificationDecisionTableNode(
     UsesDefaultModelConfig,
 ):
     default_model_config_field = "default_llm_config"
-    default_model_role = DefaultModels.Role.CLASSIFICATION_DECISION_TABLE
+    default_model_role = DefaultModelRole.CLASSIFICATION_DECISION_TABLE
 
     graph = models.ForeignKey(
         "Graph",

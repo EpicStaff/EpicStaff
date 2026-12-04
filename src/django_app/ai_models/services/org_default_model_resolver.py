@@ -3,6 +3,7 @@
 from collections.abc import Iterable
 from functools import cached_property
 
+from ai_models.default_model_config import DefaultModelRole
 from ai_models.models import DefaultModels, LLMConfig
 
 
@@ -18,15 +19,15 @@ class OrgDefaultModelResolver:
     query for its config.
     """
 
-    def __init__(self, org_id: int | None, roles: Iterable[DefaultModels.Role]) -> None:
+    def __init__(self, org_id: int | None, roles: Iterable[DefaultModelRole]) -> None:
         self.org_id = org_id
         self._roles = tuple(roles)
 
-    def config_for(self, role: DefaultModels.Role, *, org_id: int | None) -> LLMConfig | None:
+    def config_for(self, role: DefaultModelRole, *, org_id: int | None) -> LLMConfig | None:
         """Return the default of `role` an entity of organization `org_id` runs on.
 
         Args:
-            role: The role of the default, e.g. `DefaultModels.Role.AGENT`.
+            role: The role of the default, e.g. `DefaultModelRole.AGENT`.
             org_id: The organization the entity belongs to. An entity of another
                 organization than the resolver's never takes its default: the result is
                 None, as when the organization has no default of `role`.
