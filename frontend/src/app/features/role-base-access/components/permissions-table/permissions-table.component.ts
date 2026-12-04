@@ -16,13 +16,10 @@ import { AppSvgIconComponent, ButtonComponent, CheckboxComponent, SearchComponen
 import { ActionCode, CatalogAction, CatalogResponse, ResourceCode } from '@shared/models';
 
 import { ACTION_ICONS } from '../../constants/permission-table.constant';
-import { PermissionMatrixGroup, PermissionMatrixRow } from './permission-matrix.model';
+import { PermissionMatrixGroup, PermissionMatrixRow, ResourceActionState } from './permission-matrix.model';
 import { catalogMatrixGroups, permissionKey } from './permission-matrix.util';
 
 type TriState = 'checked' | 'indeterminate' | 'empty';
-
-/** Whether every item of a type has an action (Default Actions and per-item rules together), some, or none. */
-type ResourceActionState = 'all' | 'some' | 'none';
 
 /** What "new {items}" reads as, by resource type; any other type falls back to its lowercased label. */
 const ITEMS_NOUN: Partial<Record<string, string>> = {
@@ -72,7 +69,9 @@ export class PermissionsTableComponent {
     /** `resourceType` is the row's code: a catalog resource code or an extension row's code. `select` is what the
      *  click asks for: a cell showing "all" or "some" items is unticked everywhere. */
     permissionToggle = output<{ resourceType: string; action: ActionCode; select: boolean }>();
-    /** Toggles ALL applicable & grantable actions for a resource on/off. */
+    /** Toggles ALL applicable & grantable actions for a resource on/off. Like every header box (this one,
+     *  `groupToggle`, `groupActionToggle`), `select: false` means "untick every cell it reaches, everywhere": the
+     *  Default Actions tick and the action on every single item. */
     resourceToggle = output<{ resourceCode: string; select: boolean }>();
     /** Toggles ALL applicable & grantable actions across every resource in a group. */
     groupToggle = output<{ groupKey: string; select: boolean }>();
@@ -336,10 +335,16 @@ export class PermissionsTableComponent {
         return row.actions.some((action) => this.isCellOn(row.code, action));
     }
 
-    /** Ticked: the type's state when it has one ("some" counts as on), else the Default Actions tick. */
-    protected isCellOn(resourceCode: string, actionCode: ActionCode): boolean {
+    /** A cell's state: the type's per-item state when the caller gives one, else the Default Actions tick. Every
+     *  box of the table (cell, row, group, column) counts through this. */
+    private cellState(resourceCode: string, actionCode: ActionCode): ResourceActionState {
         const state = this.resourceActionStates().get(permissionKey(resourceCode, actionCode));
-        return state === undefined ? this.isChecked(resourceCode, actionCode) : state !== 'none';
+        return state ?? (this.isChecked(resourceCode, actionCode) ? 'all' : 'none');
+    }
+
+    /** On: ticked or "some" (a click on it unticks). */
+    protected isCellOn(resourceCode: string, actionCode: ActionCode): boolean {
+        return this.cellState(resourceCode, actionCode) !== 'none';
     }
 
     /** The box's tick: off for "some", which shows as "-". */
@@ -348,7 +353,7 @@ export class PermissionsTableComponent {
     }
 
     protected isCellIndeterminate(resourceCode: string, actionCode: ActionCode): boolean {
-        return this.resourceActionStates().get(permissionKey(resourceCode, actionCode)) === 'some';
+        return this.cellState(resourceCode, actionCode) === 'some';
     }
 
     isCellDisabled(resourceCode: string, actionCode: ActionCode): boolean {
@@ -361,38 +366,12 @@ export class PermissionsTableComponent {
 
     /** Tri-state for a single resource row. Considers only grantable actions. */
     resourceState(row: PermissionMatrixRow): TriState {
-        const selected = this.selectedPermissions();
-        const disabled = this.disabledPermissions();
-        let grantable = 0;
-        let sel = 0;
-        for (const action of row.actions) {
-            const key = permissionKey(row.code, action);
-            if (disabled.has(key)) continue;
-            grantable++;
-            if (selected.has(key)) sel++;
-        }
-        if (grantable === 0 || sel === 0) return 'empty';
-        if (sel === grantable) return 'checked';
-        return 'indeterminate';
+        return this.headerState(row.actions.map((action) => [row.code, action] as const));
     }
 
     /** Tri-state for a group header checkbox. Considers only grantable actions in the group. */
     groupState(group: PermissionMatrixGroup): TriState {
-        const selected = this.selectedPermissions();
-        const disabled = this.disabledPermissions();
-        let grantable = 0;
-        let sel = 0;
-        for (const row of group.rows) {
-            for (const action of row.actions) {
-                const key = permissionKey(row.code, action);
-                if (disabled.has(key)) continue;
-                grantable++;
-                if (selected.has(key)) sel++;
-            }
-        }
-        if (grantable === 0 || sel === 0) return 'empty';
-        if (sel === grantable) return 'checked';
-        return 'indeterminate';
+        return this.headerState(group.rows.flatMap((row) => row.actions.map((action) => [row.code, action] as const)));
     }
 
     /** Whether the row-checkbox should render as fully-checked (drives the `checked` input). */
@@ -414,20 +393,9 @@ export class PermissionsTableComponent {
 
     /** Tri-state for a single action across all resources of a group. Considers only applicable & grantable cells. */
     groupActionState(group: PermissionMatrixGroup, actionCode: ActionCode): TriState {
-        const selected = this.selectedPermissions();
-        const disabled = this.disabledPermissions();
-        let grantable = 0;
-        let sel = 0;
-        for (const row of group.rows) {
-            if (!row.actions.includes(actionCode)) continue;
-            const key = permissionKey(row.code, actionCode);
-            if (disabled.has(key)) continue;
-            grantable++;
-            if (selected.has(key)) sel++;
-        }
-        if (grantable === 0 || sel === 0) return 'empty';
-        if (sel === grantable) return 'checked';
-        return 'indeterminate';
+        return this.headerState(
+            group.rows.filter((row) => row.actions.includes(actionCode)).map((row) => [row.code, actionCode] as const)
+        );
     }
 
     groupActionCheckboxChecked(group: PermissionMatrixGroup, actionCode: ActionCode): boolean {
@@ -472,9 +440,7 @@ export class PermissionsTableComponent {
         this.groupActionToggle.emit({ groupKey: group.key, actionCode, select });
         if (!select && actionCode === ActionCode.Read) {
             for (const row of group.rows) {
-                if (this.followsStrictView(row) && !disabled.has(permissionKey(row.code, ActionCode.Read))) {
-                    this.resourceToggle.emit({ resourceCode: row.code, select: false });
-                }
+                if (!disabled.has(permissionKey(row.code, ActionCode.Read))) this.untickActionsBesideView(row);
             }
         }
     }
@@ -501,17 +467,16 @@ export class PermissionsTableComponent {
         this.groupToggle.emit({ groupKey: group.key, select });
     }
 
-    /** A cell click. On a catalog row every action requires View: ticking one ticks View first, unticking View clears
-     *  the row. */
+    /** A cell click. On a catalog row every action requires View: ticking one ticks View first; unticking View
+     *  unticks every other action of the row that is on, each as its own `permissionToggle`, so "untick everywhere"
+     *  carries the rule to single items too. */
     onPermissionCellToggle(row: PermissionMatrixRow, action: ActionCode, checkbox: CheckboxComponent): void {
         const select = !this.isCellOn(row.code, action);
         checkbox.checked.set(select);
         this.lastToggledResources.set(new Set([row.code]));
         if (select && action !== ActionCode.Read) this.tickViewFirst(row);
         this.permissionToggle.emit({ resourceType: row.code, action, select });
-        if (!select && action === ActionCode.Read && this.followsStrictView(row)) {
-            this.resourceToggle.emit({ resourceCode: row.code, select: false });
-        }
+        if (!select && action === ActionCode.Read) this.untickActionsBesideView(row);
     }
 
     protected onAutoGrantToggle(row: PermissionMatrixRow, value: boolean): void {
@@ -538,12 +503,16 @@ export class PermissionsTableComponent {
         return this.autoGrantNewEntities()?.get(resourceCode) ?? true;
     }
 
-    /** The checkbox's name and what it does (also its tooltip; screen readers do not read a tooltip). */
     protected autoGrantLabel(row: PermissionMatrixRow): string {
+        return `Apply Default Actions to new ${this.itemsNoun(row)}`;
+    }
+
+    /** What the setting does; the tooltip of the cell (read with the focus, as the tooltip describes its host). */
+    protected autoGrantExplanation(row: PermissionMatrixRow): string {
         const items = this.itemsNoun(row);
         const capitalized = items.charAt(0).toUpperCase() + items.slice(1);
         return (
-            `Apply Default Actions to new ${items}. When off, this role doesn't see ${items} created by other roles. ` +
+            `When off, this role doesn't see ${items} created by other roles. ` +
             `${capitalized} created by members of this role always get its Default Actions.`
         );
     }
@@ -649,6 +618,26 @@ export class PermissionsTableComponent {
 
     private followsStrictView(row: PermissionMatrixRow): boolean {
         return this.catalogCodes().has(row.code) && row.actions.includes(ActionCode.Read);
+    }
+
+    /** Unticks, everywhere, every action of a catalog row that is on, except View. */
+    private untickActionsBesideView(row: PermissionMatrixRow): void {
+        if (!this.followsStrictView(row)) return;
+        for (const action of row.actions) {
+            if (action === ActionCode.Read || !this.isCellOn(row.code, action)) continue;
+            this.permissionToggle.emit({ resourceType: row.code, action, select: false });
+        }
+    }
+
+    /** A header box over the cells, grantable ones only: "-" when any cell is "some" or the cells differ. */
+    private headerState(cells: readonly (readonly [string, ActionCode])[]): TriState {
+        const disabled = this.disabledPermissions();
+        const states = cells
+            .filter(([code, action]) => !disabled.has(permissionKey(code, action)))
+            .map(([code, action]) => this.cellState(code, action));
+        if (states.length === 0 || states.every((state) => state === 'none')) return 'empty';
+        if (states.every((state) => state === 'all')) return 'checked';
+        return 'indeterminate';
     }
 
     /** Ticks the row's View (its Default Actions) when an action is about to be ticked without it. */

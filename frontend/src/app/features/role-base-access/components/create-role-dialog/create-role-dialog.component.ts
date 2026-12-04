@@ -317,9 +317,8 @@ export class CreateRoleDialogComponent implements OnInit {
         });
     }
 
-    onPermissionToggle(event: { resourceType: string; action: ActionCode }): void {
-        const key = permissionKey(event.resourceType, event.action);
-        this.setCells([key], !this.matrixSelection().has(key));
+    onPermissionToggle(event: { resourceType: string; action: ActionCode; select: boolean }): void {
+        this.setCells([permissionKey(event.resourceType, event.action)], event.select);
     }
 
     onSelectAll(): void {

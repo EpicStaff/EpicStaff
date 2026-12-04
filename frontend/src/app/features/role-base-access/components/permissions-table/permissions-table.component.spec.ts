@@ -213,6 +213,39 @@ describe('PermissionsTableComponent per-item rules', () => {
     });
 
     it.each([
+        ['View ticked', new Map<string, 'all' | 'some' | 'none'>()],
+        ['View on "some" items', new Map<string, 'all' | 'some' | 'none'>([['flows:read', 'some']])],
+    ])('unticks every other action that is on when %s is unticked', (_case, states) => {
+        host.selected.set(new Set(['flows:read', 'flows:update']));
+        host.states.set(states);
+        fixture.detectChanges();
+
+        click(cell('Flows: View'));
+
+        expect(host.permissionEvents).toEqual([
+            { resourceType: 'flows', action: 'read', select: false },
+            { resourceType: 'flows', action: 'update', select: false },
+        ]);
+    });
+
+    it.each(['All Flows permissions', 'Edit for all core', 'All core permissions'])(
+        'shows "%s" as "-" when one type cell is "some" though every Default Action is ticked',
+        (label) => {
+            host.selected.set(
+                new Set(ENTITY_CATALOG.resource_types.flatMap((type) => [`${type.code}:read`, `${type.code}:update`]))
+            );
+            host.states.set(new Map([['flows:update', 'some']]));
+            fixture.detectChanges();
+
+            const box = element().querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+            expect({ checked: box.checked, indeterminate: box.indeterminate }).toEqual({
+                checked: false,
+                indeterminate: true,
+            });
+        }
+    );
+
+    it.each([
         ['all', { checked: true, indeterminate: false }],
         ['some', { checked: false, indeterminate: true }],
         ['none', { checked: false, indeterminate: false }],
@@ -238,7 +271,7 @@ describe('PermissionsTableComponent per-item rules', () => {
     it('emits the new-items checkbox, on when the role has no value for the type', () => {
         const box = row('flows').querySelector<HTMLInputElement>('.auto-grant-cell input')!;
         expect(box.checked).toBe(true);
-        expect(box.getAttribute('aria-label')).toContain('Apply Default Actions to new flows');
+        expect(box.getAttribute('aria-label')).toBe('Apply Default Actions to new flows');
 
         click(box);
 
@@ -265,6 +298,16 @@ describe('PermissionsTableComponent per-item rules', () => {
         const autoGrantCell = row('flows').querySelector<HTMLElement>('.auto-grant-cell')!;
         expect(autoGrantCell.querySelector('input')).toBeNull();
         expect(autoGrantCell.textContent?.trim()).toBe('Off');
+        const state = autoGrantCell.querySelector<HTMLElement>('[tabindex="0"]')!;
+        expect(state.getAttribute('aria-label')).toBe('Apply Default Actions to new flows: off');
+    });
+
+    it('keeps a read-only row whose items hold an action, though its Default Actions are empty', () => {
+        host.readonly.set(true);
+        host.states.set(new Map([['flows:update', 'some']]));
+        fixture.detectChanges();
+
+        expect([row('flows'), row('llm_configs')].map((found) => found !== null)).toEqual([true, false]);
     });
 
     it('expands a row with per-item rules into the content the dialog gives', () => {
@@ -283,10 +326,12 @@ describe('PermissionsTableComponent per-item rules', () => {
         expect(row('flows').querySelector('.expand-button')).toBeNull();
     });
 
-    it('shows the refusal of the backend under its row', () => {
+    it('shows the refusal of the backend', () => {
         host.rowErrors.set(new Map([['flows', 'Edit cannot be given without View.']]));
         fixture.detectChanges();
 
-        expect(row('flows').nextElementSibling?.textContent?.trim()).toBe('Edit cannot be given without View.');
+        expect(element().querySelector('[role="alert"]')?.textContent?.trim()).toBe(
+            'Edit cannot be given without View.'
+        );
     });
 });

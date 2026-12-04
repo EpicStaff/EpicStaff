@@ -1,5 +1,8 @@
 import { ActionCode } from '@shared/models';
 
+/** Whether every item of a type has an action (Default Actions and per-item rules together), some, or none. */
+export type ResourceActionState = 'all' | 'some' | 'none';
+
 /** A row of the permission matrix: a catalog resource type, or a row an extension adds. */
 export interface PermissionMatrixRow {
     /** A cell's selection key is `<code>:<action>`. */
