@@ -1,0 +1,55 @@
+@if (canReadRoles()) {
+    @if (access.isLoading()) {
+        <div
+            class="entity-access-panel__loading text-body"
+            role="status"
+        >
+            <app-spinner2 [size]="20" />
+            Loading who has access…
+        </div>
+    } @else if (access.error()) {
+        <app-fetch-error-state
+            mod="small"
+            title="Couldn't load who has access"
+            (retry)="access.reload()"
+        />
+    } @else {
+        <table class="entity-access-panel__table text-body">
+            <thead>
+                <tr>
+                    <th scope="col">Role</th>
+                    <th scope="col">Actions</th>
+                    <th scope="col">Source</th>
+                    <th scope="col"><span class="visually-hidden">Edit</span></th>
+                </tr>
+            </thead>
+            <tbody>
+                @for (row of rows(); track row.roleId) {
+                    <tr>
+                        <td class="entity-access-panel__role">{{ row.roleName }}</td>
+                        <td>{{ row.actions }}</td>
+                        <td class="entity-access-panel__source">{{ row.source }}</td>
+                        <td class="entity-access-panel__edit">
+                            @if (row.editSearch !== null) {
+                                <a
+                                    routerLink="/workspace/roles"
+                                    [queryParams]="{ search: row.editSearch }"
+                                    >Edit in role</a
+                                >
+                            }
+                        </td>
+                    </tr>
+                } @empty {
+                    <tr>
+                        <td
+                            class="entity-access-panel__empty"
+                            colspan="4"
+                        >
+                            No roles in this organization.
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+}

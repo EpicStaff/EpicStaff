@@ -6,7 +6,7 @@ import { MatTooltip } from '@angular/material/tooltip';
 import { provideRouter, withComponentInputBinding } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { ConfirmationDialogService } from '@shared/components';
-import { ActionCode, Secret } from '@shared/models';
+import { ActionCode, ResourceCode, Secret } from '@shared/models';
 import { of } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
@@ -67,7 +67,7 @@ class ResizeObserverStub {
 beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
 afterEach(() => vi.unstubAllGlobals());
 
-function render(): {
+function render(can: (resource: ResourceCode, action: ActionCode) => boolean = () => true): {
     fixture: ComponentFixture<SecretsSectionComponent>;
     http: HttpTestingController;
     toasts: ToastRecorder;
@@ -78,7 +78,7 @@ function render(): {
             provideHttpClient(),
             provideHttpClientTesting(),
             { provide: ConfigService, useValue: { apiUrl: API_URL } },
-            { provide: PermissionsService, useValue: { can: () => true, canAny: () => true } },
+            { provide: PermissionsService, useValue: { can, canAny: () => true } },
             { provide: ConfirmationDialogService, useValue: { confirm: () => of(true) } },
             { provide: RecycleBinSettingsService, useValue: { retentionDays: signal(7) } },
             { provide: ToastService, useValue: toasts },
@@ -173,6 +173,32 @@ describe('SecretsSectionComponent delete by the actions on each secret', () => {
             .query((element) => element.nativeElement === bulkDelete.parentElement)
             .injector.get(MatTooltip).message;
         expect(reason).toBe("You can't delete 1 of the selected items");
+    });
+});
+
+describe('SecretsSectionComponent "Who has access" row action', () => {
+    it.each([
+        {
+            case: 'on each secret the user can view, to a user who can read roles',
+            readsRoles: true,
+            shown: [true, false],
+        },
+        { case: 'to nobody who cannot read roles', readsRoles: false, shown: [false, false] },
+    ])('is offered $case, with no secret to delete', ({ readsRoles, shown }) => {
+        const { fixture, http } = render(
+            (resource, action) => action !== ActionCode.Delete && (readsRoles || resource !== ResourceCode.Roles)
+        );
+        fixture.detectChanges();
+        answerListLoad(http, [
+            { ...OPENAI, entity_actions_allowed: [ActionCode.Read] },
+            { ...ANTHROPIC, entity_actions_allowed: [] },
+        ]);
+        fixture.detectChanges();
+
+        const offered = Array.from(host(fixture).querySelectorAll('.table-row')).map(
+            (row) => row.querySelector('app-view-button') !== null
+        );
+        expect(offered).toEqual(shown);
     });
 });
 

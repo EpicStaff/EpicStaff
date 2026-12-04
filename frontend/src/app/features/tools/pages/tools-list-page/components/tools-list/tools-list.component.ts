@@ -24,6 +24,7 @@ import {
     AuthorshipDetailsDialogService,
     AuthorshipDetailsSource,
     ConfirmationDialogService,
+    EntityAccessDialogService,
     FetchErrorStateComponent,
     IncludeExcludeTab,
     LoadingSpinnerComponent,
@@ -93,6 +94,7 @@ export class ToolsListComponent implements OnInit {
     private readonly confirmationDialogService = inject(ConfirmationDialogService);
     private readonly recycleBinSettings = inject(RecycleBinSettingsService);
     private readonly authorshipDetailsDialog = inject(AuthorshipDetailsDialogService);
+    private readonly entityAccessDialog = inject(EntityAccessDialogService);
     private readonly toolsSearchService = inject(ToolsSearchService);
     private readonly labelsStorage = inject(ToolsLabelsStorageService);
     private readonly port = inject<ToolsListPort<Tool>>(TOOLS_LIST_PORT);
@@ -282,6 +284,16 @@ export class ToolsListComponent implements OnInit {
                 if (tool) this.authorshipDetailsDialog.open('Tool Details', tool, payload.trigger);
                 return;
             }
+            case 'who_has_access':
+                this.entityAccessDialog.open(
+                    {
+                        entityKind: this.port.kind === 'custom' ? 'python_tool' : 'mcp_tool',
+                        entityId: payload.tool.id,
+                        itemName: payload.tool.name,
+                    },
+                    payload.trigger
+                );
+                return;
             case 'show_used_places':
                 this.port
                     .getUsageDetail(payload.tool.id)

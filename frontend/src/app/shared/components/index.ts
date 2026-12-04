@@ -32,6 +32,7 @@ export * from './duplicate-button/duplicate-button.component';
 export * from './dynamic-table/dynamic-table.component';
 export * from './edit-button/edit-button.component';
 export * from './embedding-model-selector';
+export * from './entity-access-panel';
 export * from './error-banner/error-banner.component';
 export * from './execution-timeout-field/execution-timeout-field.component';
 export * from './execution-timeout-field/execution-timeout-form-field';

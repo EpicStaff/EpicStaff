@@ -1,8 +1,12 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
 import { ActionCode, ResourceCode, UserSummary } from '@shared/models';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
+import { ConfigService } from '../../../../services/config';
 import { StorageGraph, StorageItemInfo } from '../../models/storage.models';
 import { StorageDetailsDialogComponent } from './storage-details-dialog.component';
 
@@ -60,6 +64,10 @@ function mount(
 ): HTMLElement {
     TestBed.configureTestingModule({
         providers: [
+            provideHttpClient(),
+            provideHttpClientTesting(),
+            provideRouter([]),
+            { provide: ConfigService, useValue: { apiUrl: '/api/' } },
             { provide: PermissionsService, useValue: { can } },
             { provide: DIALOG_DATA, useValue: { ...data, usedIn } },
             { provide: DialogRef, useValue: { close: vi.fn() } },
@@ -95,7 +103,7 @@ describe('StorageDetailsDialogComponent authorship', () => {
     it('shows the owner and last editor of a file above the existing sections', () => {
         expect(render(AUTHORED_FILE)).toEqual({
             title: 'File Details',
-            sections: ['authorship', 'DATA', 'STORAGE PATH', 'USED IN FLOWS'],
+            sections: ['authorship', 'DATA', 'STORAGE PATH', 'USED IN FLOWS', 'WHO HAS ACCESS'],
             names: ['Ivan Bohun', 'Olena Pchilka'],
         });
     });
@@ -103,7 +111,7 @@ describe('StorageDetailsDialogComponent authorship', () => {
     it('shows the authorship block of a folder with untracked authorship as dashes', () => {
         expect(render(UNTRACKED_FOLDER)).toEqual({
             title: 'Folder Details',
-            sections: ['authorship', 'DATA', 'STORAGE PATH', 'USED IN FLOWS'],
+            sections: ['authorship', 'DATA', 'STORAGE PATH', 'USED IN FLOWS', 'WHO HAS ACCESS'],
             names: ['—', '—'],
         });
     });
@@ -118,6 +126,38 @@ describe('StorageDetailsDialogComponent used in flows', () => {
         const canAllButReadFlows = (resource: ResourceCode, action: ActionCode): boolean =>
             !(resource === ResourceCode.Flows && action === ActionCode.Read);
 
-        expect(render(AUTHORED_FILE, canAllButReadFlows).sections).toEqual(['authorship', 'DATA', 'STORAGE PATH']);
+        expect(render(AUTHORED_FILE, canAllButReadFlows).sections).toEqual([
+            'authorship',
+            'DATA',
+            'STORAGE PATH',
+            'WHO HAS ACCESS',
+        ]);
+    });
+});
+
+describe('StorageDetailsDialogComponent who has access', () => {
+    it('asks who has access to the item by its path', () => {
+        mount(AUTHORED_FILE);
+
+        TestBed.tick();
+        TestBed.inject(HttpTestingController).expectOne('/api/storage/role-access/?path=Marketing/Copywriting.txt');
+    });
+
+    it.each([
+        {
+            case: 'a user who cannot read roles',
+            item: AUTHORED_FILE,
+            can: (resource: ResourceCode): boolean => resource !== ResourceCode.Roles,
+        },
+        {
+            case: 'an item the user cannot view',
+            item: { ...AUTHORED_FILE, entity_actions_allowed: [ActionCode.Update] },
+            can: ALL_PERMISSIONS,
+        },
+    ])('is not shown to $case, and nothing is asked', ({ item, can }) => {
+        expect(render(item, can).sections).not.toContain('WHO HAS ACCESS');
+
+        TestBed.tick();
+        TestBed.inject(HttpTestingController).verify();
     });
 });

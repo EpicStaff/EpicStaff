@@ -30,7 +30,13 @@ export interface ToolCardVM {
     unused?: boolean;
 }
 
-export type ToolCardMenuAction = 'duplicate' | 'export' | 'show_used_places' | 'view_details' | 'delete';
+export type ToolCardMenuAction =
+    | 'duplicate'
+    | 'export'
+    | 'show_used_places'
+    | 'view_details'
+    | 'who_has_access'
+    | 'delete';
 
 export interface ToolCardMenuActionEvent {
     tool: ToolCardVM;

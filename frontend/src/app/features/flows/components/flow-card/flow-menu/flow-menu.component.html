@@ -61,6 +61,14 @@
                 label="View details"
                 (itemClick)="onActionClick($event, 'viewDetails')"
             ></app-flow-menu-item>
+            <!-- Read-only, on a flow the user can view; the report needs Read on roles. -->
+            <ng-container *appHasPermission="[ResourceCode.Roles, ActionCode.Read]">
+                <app-flow-menu-item
+                    *appHasEntityAction="[flow(), ActionCode.Read, ResourceCode.Flows]"
+                    label="Who has access"
+                    (itemClick)="onActionClick($event, 'whoHasAccess')"
+                ></app-flow-menu-item>
+            </ng-container>
             <app-flow-menu-item
                 *appHasEntityAction="[flow(), ActionCode.Delete, ResourceCode.Flows]"
                 label="Delete"

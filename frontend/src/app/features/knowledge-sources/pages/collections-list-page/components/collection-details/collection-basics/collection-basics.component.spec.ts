@@ -168,19 +168,19 @@ const EDITOR = [ActionCode.Read, ActionCode.Update, ActionCode.Delete];
 const VIEWER = [ActionCode.Read];
 
 describe('CollectionBasicsComponent ⋮ menu', () => {
-    it('offers "View details" and "Delete" to a user who may delete, with the trigger marked active', () => {
+    it('offers "View details", "Who has access" and "Delete" to a user who may delete, with the trigger marked active', () => {
         const rendered = render(EDITOR);
 
         const items = openMenu(rendered);
 
-        expect(items.map((item) => item.textContent?.trim())).toEqual(['View details', 'Delete']);
+        expect(items.map((item) => item.textContent?.trim())).toEqual(['View details', 'Who has access', 'Delete']);
         expect(moreButton(rendered.host).classList).toContain('basics__menu-trigger--active');
     });
 
-    it('offers only "View details" to a user who may not delete', () => {
+    it('offers no "Delete" to a user who may not delete', () => {
         const items = openMenu(render(VIEWER));
 
-        expect(items.map((item) => item.textContent?.trim())).toEqual(['View details']);
+        expect(items.map((item) => item.textContent?.trim())).toEqual(['View details', 'Who has access']);
     });
 
     it('emits the ⋮ button with "View details", for the dialog to restore focus to, and closes the menu', () => {
@@ -198,7 +198,9 @@ describe('CollectionBasicsComponent ⋮ menu', () => {
     it('emits deleteClick with "Delete"', () => {
         const rendered = render(EDITOR);
 
-        openMenu(rendered)[1].click();
+        openMenu(rendered)
+            .find((item) => item.textContent?.trim() === 'Delete')!
+            .click();
         rendered.fixture.detectChanges();
 
         expect(rendered.deletes).toBe(1);
@@ -224,13 +226,13 @@ describe('CollectionBasicsComponent by the actions on this collection', () => {
             case: 'without Edit or Delete: read-only name, no Delete',
             actions: [ActionCode.Read],
             edit: false,
-            menu: ['View details'],
+            menu: ['View details', 'Who has access'],
         },
         {
             case: 'with Edit and Delete: editable name, Delete offered',
             actions: [ActionCode.Read, ActionCode.Update, ActionCode.Delete],
             edit: true,
-            menu: ['View details', 'Delete'],
+            menu: ['View details', 'Who has access', 'Delete'],
         },
     ])('a collection $case, whatever the role grants', ({ actions, edit, menu }) => {
         const everything = Object.values(ActionCode);

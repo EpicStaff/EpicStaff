@@ -24,12 +24,14 @@ import {
     ButtonComponent,
     ConfirmationDialogService,
     DeleteButtonComponent,
+    EntityAccessDialogService,
     FetchErrorStateComponent,
     LoadingSpinnerComponent,
     SearchComponent,
     SelectComponent,
     SelectItem,
     TableRow,
+    ViewButtonComponent,
 } from '@shared/components';
 import { HasPermissionDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
@@ -86,6 +88,7 @@ const KEPT_LINKS_NOTE =
         AppTableCellDirective,
         AppSvgIconComponent,
         DeleteButtonComponent,
+        ViewButtonComponent,
         SelectComponent,
         LoadingSpinnerComponent,
         MatTooltip,
@@ -105,6 +108,7 @@ export class SecretsSectionComponent implements OnInit {
     private readonly destroyRef = inject(DestroyRef);
     private readonly permissionsService = inject(PermissionsService);
     private readonly recycleBinSettings = inject(RecycleBinSettingsService);
+    private readonly entityAccessDialog = inject(EntityAccessDialogService);
     private readonly usedByFilterSelect = viewChild.required<SelectComponent>('usedByFilterSelect');
     private readonly addSecretButton = viewChild('addSecretButton', { read: ButtonComponent });
     private readonly injector = inject(Injector);
@@ -125,6 +129,16 @@ export class SecretsSectionComponent implements OnInit {
             )
     );
     public readonly canDeleteSecrets = computed(() => this.deletableSecretIds().size > 0);
+    /** The secrets whose "Who has access" the user may open: View on the secret and Read on roles. */
+    private readonly accessViewableSecretIds = computed(() => {
+        if (!this.permissionsService.can(ResourceCode.Roles, ActionCode.Read)) return new Set<number>();
+        return new Set(
+            this.secretsStorageService
+                .secrets()
+                .filter((secret) => canOnEntity(secret, ActionCode.Read, this.permissionsService, ResourceCode.Secrets))
+                .map((secret) => secret.id)
+        );
+    });
 
     public readonly searchTerm = linkedSignal(() => this.search() ?? '');
     public readonly usedByFilterItems = USED_BY_FILTER_ITEMS;
@@ -188,7 +202,7 @@ export class SecretsSectionComponent implements OnInit {
             headerBadgeCount: this.usedByFilter() !== null ? this.secrets().length : 0,
         },
         { key: 'updated', label: 'UPDATED', width: '128px' },
-        ...(this.canDeleteSecrets()
+        ...(this.canDeleteSecrets() || this.accessViewableSecretIds().size > 0
             ? [{ key: 'actions', label: 'ACTIONS', width: '96px', align: 'end' as const }]
             : []),
     ]);
@@ -225,6 +239,18 @@ export class SecretsSectionComponent implements OnInit {
 
     protected canDeleteRow(row: TableRow): boolean {
         return this.deletableSecretIds().has(row['id'] as number);
+    }
+
+    protected canViewAccessOfRow(row: TableRow): boolean {
+        return this.accessViewableSecretIds().has(row['id'] as number);
+    }
+
+    protected onWhoHasAccess(row: TableRow): void {
+        this.entityAccessDialog.open({
+            entityKind: 'secret',
+            entityId: row['id'] as number,
+            itemName: row['name'] as string,
+        });
     }
 
     public onSelectionChange(rows: TableRow[]): void {

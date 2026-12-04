@@ -129,12 +129,12 @@ describe('ToolCardComponent menu by the actions on this tool', () => {
         {
             case: 'without Edit hides Manage labels',
             actions: [ActionCode.Read, ActionCode.Export, ActionCode.Delete],
-            menu: ['Duplicate', 'Export', 'Show used places', 'View details', 'Delete'],
+            menu: ['Duplicate', 'Export', 'Show used places', 'Who has access', 'View details', 'Delete'],
         },
         {
             case: 'with only Edit shows Manage labels',
             actions: [ActionCode.Read, ActionCode.Update],
-            menu: ['Duplicate', 'Manage labels', 'Show used places', 'View details'],
+            menu: ['Duplicate', 'Manage labels', 'Show used places', 'Who has access', 'View details'],
         },
     ])('a tool $case, though the role grants every action on tools', ({ actions, menu }) => {
         const { fixture, overlay } = render({ ...CUSTOM_TOOL, entity_actions_allowed: actions });

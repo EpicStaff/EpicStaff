@@ -1,10 +1,12 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { AppSvgIconComponent, AuthorshipDetailsComponent } from '@shared/components';
+import { AppSvgIconComponent, AuthorshipDetailsComponent, EntityAccessPanelComponent } from '@shared/components';
 import { HasPermissionDirective } from '@shared/directives';
 import { ActionCode, ResourceCode, UserSummary } from '@shared/models';
+import { canOnEntity } from '@shared/utils';
 
+import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { FileSizePipe } from '../../../../shared/pipes/file-size.pipe';
 import { StorageGraph, StorageItemInfo } from '../../models/storage.models';
 
@@ -14,7 +16,14 @@ interface StorageDetailsDialogData extends StorageItemInfo {
 
 @Component({
     selector: 'app-storage-details-dialog',
-    imports: [AppSvgIconComponent, AuthorshipDetailsComponent, MatTooltipModule, FileSizePipe, HasPermissionDirective],
+    imports: [
+        AppSvgIconComponent,
+        AuthorshipDetailsComponent,
+        MatTooltipModule,
+        FileSizePipe,
+        HasPermissionDirective,
+        EntityAccessPanelComponent,
+    ],
     templateUrl: './storage-details-dialog.component.html',
     styleUrls: ['./storage-details-dialog.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
@@ -29,6 +38,14 @@ export class StorageDetailsDialogComponent {
     protected readonly createdAt: string | null = this.data.created_at ?? null;
     protected readonly lastEditor: UserSummary | null = this.data.last_edited_by ?? null;
     protected readonly lastEditedAt: string | null = this.data.last_edited_at ?? null;
+    /** "Who has access" is shown on an item the user can view, to a user who can read roles. */
+    protected readonly canViewAccess = computed(
+        () =>
+            this.permissions.can(ResourceCode.Roles, ActionCode.Read) &&
+            canOnEntity(this.data, ActionCode.Read, this.permissions, ResourceCode.Files)
+    );
+
+    private readonly permissions = inject(PermissionsService);
 
     get modifiedAt(): string {
         return this.formatDate(this.data.modified);

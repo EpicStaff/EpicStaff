@@ -18,9 +18,15 @@ import {
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { AppSvgIconComponent, HelpTooltipComponent, LlmModelSelectorComponent } from '@shared/components';
+import {
+    AppSvgIconComponent,
+    EntityAccessPanelComponent,
+    HelpTooltipComponent,
+    LlmModelSelectorComponent,
+} from '@shared/components';
 import { EnterBlurDirective, HasPermissionDirective, HideInlineSubtitleOnOverflowDirective } from '@shared/directives';
 import { ActionCode, LabelDto, ResourceCode } from '@shared/models';
+import { canOnEntity } from '@shared/utils';
 
 import { PermissionsService } from '../../../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../../../services/notifications';
@@ -106,6 +112,7 @@ interface AgentFormValue {
         AgentInstructionsListComponent,
         MatTooltipModule,
         HasPermissionDirective,
+        EntityAccessPanelComponent,
     ],
     templateUrl: './agent-detail.component.html',
     styleUrls: ['./agent-detail.component.scss'],
@@ -170,6 +177,18 @@ export class AgentDetailComponent implements OnInit {
             this.permissionService.can(ResourceCode.Agents, ActionCode.Update)
         );
     });
+
+    /** "Who has access" is offered on an agent the user can view, to a user who can read roles. */
+    protected readonly canViewAccess = computed(() => {
+        const agent = this.agent();
+        return (
+            agent !== null &&
+            this.permissionService.can(ResourceCode.Roles, ActionCode.Read) &&
+            canOnEntity(agent, ActionCode.Read, this.permissionService, ResourceCode.Agents)
+        );
+    });
+    /** Collapsed by default; kept open while the user moves between agents. */
+    protected readonly isAccessOpen = signal(false);
 
     readonly form = this.fb.nonNullable.group({
         name: ['', [Validators.required, Validators.maxLength(255)]],

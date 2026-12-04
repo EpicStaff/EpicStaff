@@ -18,6 +18,7 @@ import { Router, RouterLink } from '@angular/router';
 import {
     AuthorshipDetailsDialogService,
     AuthorshipDetailsSource,
+    EntityAccessDialogService,
     FetchErrorStateComponent,
     LoadingSpinnerComponent,
 } from '@shared/components';
@@ -68,6 +69,7 @@ export class MyFlowsComponent implements AfterViewChecked {
     private readonly recycleBinSettings = inject(RecycleBinSettingsService);
     private readonly labelsStorage = inject(LabelsStorageService);
     private readonly authorshipDetailsDialog = inject(AuthorshipDetailsDialogService);
+    private readonly entityAccessDialog = inject(EntityAccessDialogService);
     private readonly destroyRef = inject(DestroyRef);
 
     private readonly recentSection = viewChild<ElementRef<HTMLElement>>('recentSection');
@@ -233,6 +235,13 @@ export class MyFlowsComponent implements AfterViewChecked {
 
             case 'viewDetails':
                 this.openFlowDetails(flow, event.trigger);
+                break;
+
+            case 'whoHasAccess':
+                this.entityAccessDialog.open(
+                    { entityKind: 'flow', entityId: flow.id, itemName: flow.name },
+                    event.trigger
+                );
                 break;
 
             default:

@@ -46,6 +46,18 @@
     >
         <span class="label">Show used places</span>
     </button>
+    <!-- Read-only, on a tool the user can view; the report needs Read on roles. -->
+    <ng-container *appHasPermission="[ResourceCode.Roles, ActionCode.Read]">
+        <button
+            *appHasEntityAction="[tool(), ActionCode.Read, ResourceCode.Tools]"
+            type="button"
+            class="menu-item"
+            role="menuitem"
+            (click)="onSelect('who_has_access')"
+        >
+            <span class="label">Who has access</span>
+        </button>
+    </ng-container>
     @if (!isBuiltIn()) {
         <!-- Read-only: anyone who sees the tool may see who authored it. Built-in tools have no author. -->
         <button
