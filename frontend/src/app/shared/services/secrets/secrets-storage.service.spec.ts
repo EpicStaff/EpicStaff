@@ -19,16 +19,19 @@ function setup(binned$ = of([BINNED])) {
 }
 
 describe('SecretsStorageService', () => {
-    it('offers live secrets only, until a binned one is the picked value', async () => {
+    it('offers live secrets only, and names a picked binned or just-deleted secret as in the recycle bin', async () => {
         const { storage } = setup();
         await firstValueFrom(storage.getSecrets());
 
         expect(storage.selectItems(null).map((item) => item.value)).toEqual([1]);
+
+        await firstValueFrom(storage.deleteSecret(1));
+
+        expect(storage.secrets()).toEqual([]);
         expect(storage.selectItems([1, 7])).toEqual([
-            { name: 'OpenAI key', value: 1, tip: '••••abcd' },
             { name: 'Old key (in the recycle bin)', value: 7 },
+            { name: 'OpenAI key (in the recycle bin)', value: 1 },
         ]);
-        expect(storage.isBinned(7)).toBe(true);
     });
 
     it('keeps the live list when the recycle bin cannot be read', async () => {
@@ -36,15 +39,5 @@ describe('SecretsStorageService', () => {
 
         expect(await firstValueFrom(storage.getSecrets())).toEqual([LIVE]);
         expect(storage.binnedSecrets()).toEqual([]);
-    });
-
-    it('moves a deleted secret to the recycle bin, so a picker still holding it names it', async () => {
-        const { storage } = setup(of([]));
-        await firstValueFrom(storage.getSecrets());
-
-        await firstValueFrom(storage.deleteSecret(1));
-
-        expect(storage.secrets()).toEqual([]);
-        expect(storage.selectItems(1)).toEqual([{ name: 'OpenAI key (in the recycle bin)', value: 1 }]);
     });
 });

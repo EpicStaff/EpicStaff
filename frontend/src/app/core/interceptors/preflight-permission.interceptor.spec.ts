@@ -84,6 +84,7 @@ describe('preflightPermissionInterceptor', () => {
     }
 
     describe.each(scopeCases)('$name', (scope) => {
+        // Unknown is not denied: a set not loaded yet, or cleared mid org-switch, must let the server answer.
         it('sends the request when the permission set was never loaded', async () => {
             await expectSentToNetwork(scope.context());
         });

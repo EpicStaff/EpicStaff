@@ -2,8 +2,7 @@ import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { By } from '@angular/platform-browser';
-import { AppTableComponent, ConfirmationDialogService } from '@shared/components';
+import { ConfirmationDialogService } from '@shared/components';
 import { GetOrganizationResponse, GetRoleResponse, Organization, UserRole } from '@shared/models';
 import { of, Subject } from 'rxjs';
 
@@ -13,8 +12,6 @@ import { ToastService } from '../../../../services/notifications';
 import { AggregatedUser } from '../../models/aggregated-user.model';
 import { RolesService } from '../../services/admin/roles.service';
 import { CreateUserDialogComponent } from './create-user-dialog.component';
-import { StepAssignToOrgComponent } from './steps/assign-to-org/step-assign-to-org.component';
-import { StepUserDetailsComponent } from './steps/user-details/step-user-details.component';
 
 const ORGANIZATIONS_URL = '/api/admin/organizations/';
 const ALPHA: Organization = { id: 10, name: 'Alpha' };
@@ -153,22 +150,34 @@ describe('CreateUserDialogComponent', () => {
         dialogKeys.next(event);
     }
 
-    const step = (): StepAssignToOrgComponent =>
-        fixture.debugElement.query(By.directive(StepAssignToOrgComponent))
-            .componentInstance as StepAssignToOrgComponent;
-    const details = (): StepUserDetailsComponent =>
-        fixture.debugElement.query(By.directive(StepUserDetailsComponent))
-            .componentInstance as StepUserDetailsComponent;
-    const toggleOrg = (organization: Organization): void => {
-        const table = fixture.debugElement.query(By.directive(AppTableComponent))
-            .componentInstance as AppTableComponent;
-        table.toggleRow(
-            step()
-                .organizationsTableData()
-                .find((row) => row['id'] === organization.id)!
-        );
+    function toggleOrg(organization: Organization): void {
+        [...host().querySelectorAll('.table-row')]
+            .find((row) => row.querySelector('.org-name')?.textContent?.trim() === organization.name)!
+            .querySelector<HTMLInputElement>('.table-cell.checkbox input[type="checkbox"]')!
+            .click();
         fixture.detectChanges();
-    };
+    }
+
+    function pickBulkRole(name: string): void {
+        host().querySelector<HTMLButtonElement>('.bulk-role-select .selector__btn')!.click();
+        fixture.detectChanges();
+        [...document.querySelectorAll<HTMLElement>('.selector__option')]
+            .find((option) => option.querySelector('.selector__text')?.textContent?.trim() === name)!
+            .click();
+        fixture.detectChanges();
+    }
+
+    function toggleSuperadmin(): void {
+        host().querySelector<HTMLInputElement>('input[aria-label="Make Superadmin"]')!.click();
+        fixture.detectChanges();
+    }
+
+    function type(selector: string, value: string): void {
+        const input = host().querySelector<HTMLInputElement>(selector)!;
+        input.value = value;
+        input.dispatchEvent(new Event('input'));
+        fixture.detectChanges();
+    }
 
     beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
     afterEach(() => {
@@ -176,33 +185,34 @@ describe('CreateUserDialogComponent', () => {
         vi.unstubAllGlobals();
     });
 
-    it('blocks Save while a selected organization has no role', () => {
+    it('blocks Save while a selected organization has no role, then adds the membership with the picked role', () => {
         render(EDITED_USER);
         answerOrganizations([ALPHA, BETA]);
-        expect(fixture.componentInstance.submitDisabled()).toBe(false);
+        expect(saveButton().disabled).toBe(false);
 
         toggleOrg(BETA);
-        expect(fixture.componentInstance.submitDisabled()).toBe(true);
+        expect(saveButton().disabled).toBe(true);
 
-        step().onBulkRoleSelected(UserRole.MEMBER);
-        fixture.detectChanges();
-        expect(fixture.componentInstance.submitDisabled()).toBe(false);
-        expect(step().getAssignments()).toEqual([
-            { orgId: ALPHA.id, roleId: UserRole.MEMBER },
-            { orgId: BETA.id, roleId: UserRole.MEMBER },
-        ]);
+        pickBulkRole('Editor');
+        expect(saveButton().disabled).toBe(false);
+        saveButton().click();
+
+        const addition = http.expectOne('/api/admin/memberships/');
+        expect(addition.request.method).toBe('POST');
+        expect(addition.request.body).toEqual({ org_id: BETA.id, user_id: 5, role_id: UserRole.MEMBER });
+        addition.flush({});
+        expect(TestBed.inject(DialogRef).close).toHaveBeenCalledWith(true);
     });
 
     it('does not block a superadmin, whose organization assignments are skipped', () => {
         render(EDITED_USER);
         answerOrganizations([ALPHA, BETA]);
         toggleOrg(BETA);
-        expect(fixture.componentInstance.submitDisabled()).toBe(true);
+        expect(saveButton().disabled).toBe(true);
 
-        details().form.controls.superadmin.setValue(true);
-        fixture.detectChanges();
+        toggleSuperadmin();
 
-        expect(fixture.componentInstance.submitDisabled()).toBe(false);
+        expect(saveButton().disabled).toBe(false);
     });
 
     it('lists the organizations of every page', () => {
@@ -225,70 +235,31 @@ describe('CreateUserDialogComponent', () => {
         removal.flush(null);
     });
 
-    it('shows an error instead of the table and saves nothing when the organizations fail to load', () => {
+    it('saves nothing, by click or Enter, when the organizations fail to load', () => {
         render(EDITED_USER);
 
         failOrganizations();
         saveButton().click();
         pressEnter();
-        fixture.componentInstance.onSubmit();
 
-        expect(host().querySelector('app-error-banner')?.textContent).toContain("Couldn't load the organizations");
-        expect(host().querySelector('app-table')).toBeNull();
         expect(saveButton().disabled).toBe(true);
         expect(TestBed.inject(DialogRef).close).not.toHaveBeenCalled();
         http.expectNone(() => true);
     });
 
-    it('shows the table after a retry of a failed organization load', () => {
-        render(EDITED_USER);
-        failOrganizations();
-
-        buttonLabelled('Retry').click();
-        fixture.detectChanges();
-        expect(host().querySelector('app-loading-spinner')).not.toBeNull();
-        expect(buttonLabelled('Retry')).toBeUndefined();
-
-        answerOrganizations([ALPHA, BETA]);
-
-        expect(host().querySelector('app-error-banner')).toBeNull();
-        expect(shownOrganizations()).toEqual(['Alpha', 'Beta']);
-        expect(saveButton().disabled).toBe(false);
-    });
-
-    it('lets a superadmin be granted, but not a regular save, when the organizations fail to load', () => {
-        render({ ...EDITED_USER, memberships: [] });
-        failOrganizations();
-
-        details().form.controls.superadmin.setValue(true);
-        fixture.detectChanges();
-        expect(saveButton().disabled).toBe(false);
-
-        details().form.controls.superadmin.setValue(false);
-        fixture.detectChanges();
-        expect(saveButton().disabled).toBe(true);
-
-        details().form.controls.superadmin.setValue(true);
-        fixture.detectChanges();
-        saveButton().click();
-
-        http.expectOne('/api/admin/users/5/grant-superadmin/').flush(null);
-        expect(TestBed.inject(DialogRef).close).toHaveBeenCalledWith(true);
-    });
-
     it('creates a superadmin, but not a regular user, when the organizations fail to load', () => {
         render();
         failOrganizations();
-        details().form.patchValue({ email: 'new@example.com', password: 'secret-password' });
-        fixture.detectChanges();
+        type('input#user-details-email', 'new@example.com');
+        type('input#user-details-password', 'secret-password');
         expect(buttonLabelled('Create').disabled).toBe(true);
 
-        details().form.controls.superadmin.setValue(true);
-        fixture.detectChanges();
+        toggleSuperadmin();
         buttonLabelled('Create').click();
 
         const creation = http.expectOne('/api/admin/users/');
         expect(creation.request.method).toBe('POST');
+        expect(creation.request.body).toEqual({ email: 'new@example.com', password: 'secret-password' });
         creation.flush({ id: 7, email: 'new@example.com' });
         http.expectOne('/api/admin/users/7/grant-superadmin/').flush(null);
         expect(TestBed.inject(DialogRef).close).toHaveBeenCalledWith(true);

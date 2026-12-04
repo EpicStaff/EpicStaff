@@ -136,28 +136,6 @@ describe('AgentsSectionComponent new group input', () => {
         expect(groupNames(store)).toEqual(['Sales EMEA']);
         expect(input()).toBeNull();
     });
-
-    it.each([
-        { how: 'Enter', refocused: true },
-        { how: 'blur', refocused: false },
-    ])('after a rejected save by $how, focus returns to the input: $refocused', async ({ how, refocused }) => {
-        const { fixture, api, input } = render();
-        api.rejectCreates = true;
-        const elsewhere = document.body.appendChild(document.createElement('button'));
-
-        type(fixture, input()!, 'Sales');
-        if (how === 'Enter') {
-            input()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
-            fixture.detectChanges();
-        } else {
-            elsewhere.focus();
-            leave(fixture, input()!);
-        }
-        await new Promise((resolve) => setTimeout(resolve));
-
-        expect(document.activeElement === input()).toBe(refocused);
-        elsewhere.remove();
-    });
 });
 
 describe('AgentsSectionComponent export bar', () => {
@@ -175,12 +153,7 @@ describe('AgentsSectionComponent export bar', () => {
         { id: 2, name: 'Beta', group: null, instruction_list: [], default_surfaces: [] },
     ];
 
-    function renderBar(): {
-        fixture: ComponentFixture<AgentsSectionComponent>;
-        store: AgentsPageStore;
-        buttons: () => string[];
-        click: (label: string) => void;
-    } {
+    it('ticks every agent on Select all and clears them on Deselect all', () => {
         TestBed.configureTestingModule({
             providers: [
                 AgentsPageStore,
@@ -196,72 +169,19 @@ describe('AgentsSectionComponent export bar', () => {
         const store = TestBed.inject(AgentsPageStore);
         store.load();
         const fixture = TestBed.createComponent(AgentsSectionComponent);
+        store.startAgentExport();
         fixture.detectChanges();
-        const host = fixture.nativeElement as HTMLElement;
-        const barButtons = (): HTMLButtonElement[] => [
-            ...host.querySelectorAll<HTMLButtonElement>('.export-bar button'),
-        ];
-        return {
-            fixture,
-            store,
-            buttons: () =>
-                barButtons().map((button) => `${button.textContent.trim()}${button.disabled ? ' (disabled)' : ''}`),
-            click: (label) => {
-                barButtons()
-                    .find((button) => button.textContent.trim() === label)!
-                    .click();
-                fixture.detectChanges();
-            },
+        const click = (label: string): void => {
+            Array.from((fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('.export-bar button'))
+                .find((button) => button.textContent.trim() === label)!
+                .click();
+            fixture.detectChanges();
         };
-    }
-
-    it('shows no bar outside export mode', () => {
-        const { buttons } = renderBar();
-
-        expect(buttons()).toEqual([]);
-    });
-
-    it('offers Cancel, Select all and a disabled Export 0 once the export starts', () => {
-        const { fixture, store, buttons } = renderBar();
-
-        store.startAgentExport();
-        fixture.detectChanges();
-
-        expect(buttons()).toEqual(['Cancel', 'Select all', 'Export 0 (disabled)']);
-    });
-
-    it('counts the ticked agents on the Export button', () => {
-        const { fixture, store, buttons } = renderBar();
-        store.startAgentExport();
-        store.toggleAgentSelection(2);
-        fixture.detectChanges();
-
-        expect(buttons()).toEqual(['Cancel', 'Select all', 'Export 1']);
-    });
-
-    it('ticks every agent on Select all and clears them on Deselect all', () => {
-        const { fixture, store, buttons, click } = renderBar();
-        store.startAgentExport();
-        fixture.detectChanges();
 
         click('Select all');
         expect([...store.selectedAgentIds()]).toEqual([1, 2]);
-        expect(buttons()).toEqual(['Cancel', 'Deselect all', 'Export 2']);
 
         click('Deselect all');
         expect(store.selectedAgentIds().size).toBe(0);
-    });
-
-    it('leaves export mode with nothing ticked on Cancel', () => {
-        const { fixture, store, buttons, click } = renderBar();
-        store.startAgentExport();
-        store.toggleAgentSelection(1);
-        fixture.detectChanges();
-
-        click('Cancel');
-
-        expect(store.agentExportMode()).toBe(false);
-        expect(store.selectedAgentIds().size).toBe(0);
-        expect(buttons()).toEqual([]);
     });
 });

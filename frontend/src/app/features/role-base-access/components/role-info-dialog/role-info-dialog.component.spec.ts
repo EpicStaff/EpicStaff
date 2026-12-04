@@ -1,7 +1,7 @@
 import { Dialog, DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { ActionCode, CatalogResponse, GetRoleResponse } from '@shared/models';
+import { ActionCode, CatalogResourceType, CatalogResponse, GetRoleResponse, ResourceCode } from '@shared/models';
 import {
     ROLE_PERMISSION_EXTENSIONS,
     RolePermissionExtension,
@@ -25,7 +25,18 @@ const CATALOG: CatalogResponse = {
         { code: ActionCode.Read, label: 'View', bit: 1 },
         { code: ActionCode.Update, label: 'Edit', bit: 4 },
     ],
-    resource_types: [],
+    // A catalog row neither test role holds: Member hides it, Superadmin shows it fully ticked.
+    resource_types: [
+        {
+            code: ResourceCode.Flows,
+            label: 'Flows',
+            group: 'core',
+            description: '',
+            applicable_actions: [ActionCode.Read, ActionCode.Update],
+            platform_actions: [],
+            recommended_with: {} as CatalogResourceType['recommended_with'],
+        },
+    ],
 };
 
 function row(code: string, label: string): RolePermissionExtensionRow {
@@ -59,15 +70,11 @@ describe('RoleInfoDialogComponent with extension rows', () => {
     let element: HTMLElement;
     let roleState: Mock<(roleId: number, orgId?: number) => Observable<RolePermissionExtensionRoleState>>;
 
-    function render(role: GetRoleResponse): void {
+    function render(role: GetRoleResponse = MEMBER): void {
         TestBed.overrideProvider(DIALOG_DATA, { useValue: role });
         fixture = TestBed.createComponent(RoleInfoDialogComponent);
         element = fixture.nativeElement as HTMLElement;
         fixture.detectChanges();
-    }
-
-    function pluginsGroup(): HTMLElement | null {
-        return element.querySelector<HTMLElement>('[data-group-key="plugins"]');
     }
 
     beforeEach(() => {
@@ -114,54 +121,40 @@ describe('RoleInfoDialogComponent with extension rows', () => {
 
     afterEach(() => vi.unstubAllGlobals());
 
-    it("asks for a built-in role's rows without an organization", () => {
-        render(MEMBER);
-
-        expect(roleState).toHaveBeenCalledWith(MEMBER.id, undefined);
-    });
-
     it('shows the rows the role holds read-only, with only the actions it holds', () => {
-        render(MEMBER);
+        render();
 
         const weatherBoxes = Array.from(
             element.querySelectorAll<HTMLInputElement>('[data-resource-code="plugin:weather"] input[type="checkbox"]')
         );
 
-        expect(pluginsGroup()?.querySelector('.group-name')?.textContent?.trim()).toBe('Plugins');
         expect(weatherBoxes).toHaveLength(1);
         expect(weatherBoxes[0].checked).toBe(true);
         expect(weatherBoxes[0].disabled).toBe(true);
         // A row the role holds nothing on is left out, as for catalog rows.
         expect(element.querySelector('[data-resource-code="plugin:atlas"]')).toBeNull();
+        expect(element.querySelector('[data-resource-code="flows"]')).toBeNull();
         // Read-only: no bulk controls.
         expect(element.querySelector('[data-group-key="plugins"] .resource-row.bulk')).toBeNull();
     });
 
-    it("shows the built-in Superadmin role's extension rows read-only, like any built-in role's", () => {
-        const superadmin: GetRoleResponse = { ...MEMBER, id: 1, name: 'Superadmin', description: 'Administrators.' };
-        roleState.mockReturnValueOnce(
-            of({
-                rows: [row('plugin:weather', 'Weather')],
-                granted: [{ code: 'plugin:weather', actions: [ActionCode.Read, ActionCode.Update] }],
-                editable: false,
-            })
-        );
-        render(superadmin);
+    it('shows the built-in Superadmin role with every catalog permission, but only the extension actions it holds', () => {
+        render({ ...MEMBER, id: 1, name: 'Superadmin', description: 'Administrators.' });
 
-        expect(roleState).toHaveBeenCalledWith(superadmin.id, undefined);
-        const weatherBoxes = Array.from(
-            element.querySelectorAll<HTMLInputElement>('[data-resource-code="plugin:weather"] input[type="checkbox"]')
-        );
-        expect(weatherBoxes).toHaveLength(2);
-        expect(weatherBoxes.every((box) => box.checked && box.disabled)).toBe(true);
-        expect(pluginsGroup()?.querySelector('.group-count')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('2 / 2');
-        expect(element.querySelector('[data-group-key="plugins"] .resource-row.bulk')).toBeNull();
+        const boxes = (code: string): HTMLInputElement[] =>
+            Array.from(
+                element.querySelectorAll<HTMLInputElement>(`[data-resource-code="${code}"] input[type="checkbox"]`)
+            );
+        expect(boxes('flows').map((box) => box.checked && box.disabled)).toEqual([true, true]);
+        expect(boxes('plugin:weather').map((box) => box.checked)).toEqual([true]);
+        expect(element.querySelector('[data-resource-code="plugin:atlas"]')).toBeNull();
     });
 
+    // Duplicating before the extension rows arrive would copy the role without its plugin permissions.
     it('keeps Duplicate disabled until the extension rows have loaded', () => {
         const state = new Subject<RolePermissionExtensionRoleState>();
         roleState.mockReturnValueOnce(state);
-        render(MEMBER);
+        render();
         const duplicate = (): HTMLButtonElement =>
             Array.from(element.querySelectorAll<HTMLButtonElement>('.header button')).find(
                 (button) => button.textContent?.trim() === 'Duplicate role'

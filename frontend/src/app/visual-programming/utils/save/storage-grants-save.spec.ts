@@ -3,7 +3,6 @@ import { GetFileExtractorNodeRequest } from '../../core/models/file-extractor.mo
 import { FlowModel } from '../../core/models/flow.model';
 import { ClassificationDecisionTableNodeModel, NodeModel, PythonNodeModel } from '../../core/models/node.model';
 import { PythonNode } from '../../core/models/python-node.model';
-import { StorageGrants } from '../../core/models/storage-grants.model';
 import { mapClassificationDecisionTableNodeToModel } from '../load/nodes/classification-decision-table-node.mapper';
 import { mapFileExtractorNodeToModel } from '../load/nodes/file-extractor-node.mapper';
 import { mapPythonNodeToModel } from '../load/nodes/python-node.mapper';
@@ -105,7 +104,7 @@ describe('python node storage grants save', () => {
         });
     });
 
-    it('sends all three flags after a user ticks one box', () => {
+    it('saves a node whose only change is a ticked grant, sending all three flags', () => {
         const loaded = mapPythonNodeToModel({
             ...PYTHON_DTO,
             storage_grant_read: false,
@@ -114,26 +113,15 @@ describe('python node storage grants save', () => {
         });
         const ticked: PythonNodeModel = { ...loaded, storageGrants: { read: false, write: true, delete: false } };
 
-        const [item] = savedItems('python_node_list', loaded, ticked);
-
-        expect(item).toMatchObject({
-            storage_grant_read: false,
-            storage_grant_write: true,
-            storage_grant_delete: false,
-        });
-    });
-
-    it('saves a node whose only change is a grant', () => {
-        const loaded = mapPythonNodeToModel({
-            ...PYTHON_DTO,
-            storage_grant_read: false,
-            storage_grant_write: false,
-            storage_grant_delete: false,
-        });
-        const grants: StorageGrants = { read: true, write: false, delete: false };
-
-        expect(savedItems('python_node_list', loaded, { ...loaded, storageGrants: grants })).toHaveLength(1);
-        expect(savedItems('python_node_list', loaded, { ...loaded })).toHaveLength(0);
+        expect(savedItems('python_node_list', loaded, { ...loaded })).toEqual([]);
+        expect(savedItems('python_node_list', loaded, ticked)).toEqual([
+            expect.objectContaining({
+                id: 7,
+                storage_grant_read: false,
+                storage_grant_write: true,
+                storage_grant_delete: false,
+            }),
+        ]);
     });
 
     it('leaves the columns out when the server sent none of them', () => {
