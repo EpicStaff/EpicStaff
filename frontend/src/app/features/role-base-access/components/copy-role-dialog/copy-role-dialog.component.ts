@@ -16,7 +16,7 @@ import {
 } from '@shared/components';
 import { EnterSubmitDirective } from '@shared/directives';
 import { ActionCode, DuplicateRoleResponse, GetRoleResponse, ResourceCode } from '@shared/models';
-import { formatDeniedEntitiesMessage } from '@shared/utils';
+import { formatDeniedEntitiesMessage, roleDisplayName } from '@shared/utils';
 import { filter, finalize } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
@@ -57,7 +57,8 @@ export class CopyRoleDialogComponent {
     readonly source = this.data.source;
 
     readonly form = new FormGroup({
-        name: new FormControl(this.source.name, {
+        // Every Duplicate (roles list, role view, editor) opens here, so this is the one place the name is proposed.
+        name: new FormControl(`${roleDisplayName(this.source.name)} (Copy)`, {
             nonNullable: true,
             validators: [Validators.required, Validators.minLength(3), Validators.maxLength(50)],
         }),

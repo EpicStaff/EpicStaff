@@ -61,6 +61,8 @@ export class PermissionsTableComponent {
     /** "Apply Default Actions to new {items}" by resource type; a type left out reads as on. `null` hides the column
      *  (a built-in role, which behaves as on). */
     autoGrantNewEntities = input<ReadonlyMap<string, boolean> | null>(null);
+    /** Greys the "new items" checkboxes: the admin may not change the setting (a built-in role). */
+    autoGrantNewEntitiesDisabled = input(false);
     /** Why the backend refused a row's actions, by row code; shown under the row. */
     rowErrors = input<ReadonlyMap<string, string>>(new Map());
     /** What an expanded row shows (its rules on single items); without it no row has an expand control. */

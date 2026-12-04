@@ -104,7 +104,15 @@
                 Ticking an action adds it to the Default Actions; items with their own rules keep those rules.
             </p>
         }
-        @if (catalog(); as cat) {
+        @if (entityRowsLoading()) {
+            <!-- Unticking before the items land would miss them in the list. -->
+            <p
+                class="rule-hint"
+                role="status"
+            >
+                Loading items…
+            </p>
+        } @else if (catalog(); as cat) {
             <app-permissions-table
                 [catalog]="cat"
                 [extensionGroups]="extensionRows.groups()"
@@ -112,6 +120,7 @@
                 [disabledPermissions]="disabledPermissions()"
                 [resourceActionStates]="resourceActionStates()"
                 [autoGrantNewEntities]="autoGrantNewEntities()"
+                [autoGrantNewEntitiesDisabled]="autoGrantLocked()"
                 [rowErrors]="rowErrors()"
                 [rowExpansion]="ruleExpansion"
                 (permissionToggle)="onPermissionToggle($event)"

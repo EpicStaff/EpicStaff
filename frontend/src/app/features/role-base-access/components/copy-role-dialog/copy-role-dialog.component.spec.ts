@@ -109,7 +109,7 @@ describe('CopyRoleDialogComponent', () => {
             clickDuplicate();
             const request = http.expectOne('http://api/admin/roles/7/duplicate/');
             expect(request.request.body).toEqual({
-                name: 'Forecasters',
+                name: 'Forecasters (Copy)',
                 description: 'Reads the weather.',
                 org_id: org.id,
             });

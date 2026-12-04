@@ -112,6 +112,7 @@ const ENTITY_CATALOG = {
             [readonly]="readonly()"
             [resourceActionStates]="states()"
             [autoGrantNewEntities]="autoGrant()"
+            [autoGrantNewEntitiesDisabled]="autoGrantDisabled()"
             [rowErrors]="rowErrors()"
             [rowExpansion]="withExpansion() ? expansion : undefined"
             (permissionToggle)="onPermissionToggle($event)"
@@ -134,6 +135,7 @@ class RoleDialogStandInComponent {
     readonly readonly = signal(false);
     readonly states = signal<ReadonlyMap<string, 'all' | 'some' | 'none'>>(new Map());
     readonly autoGrant = signal<ReadonlyMap<string, boolean> | null>(new Map());
+    readonly autoGrantDisabled = signal(false);
     readonly rowErrors = signal<ReadonlyMap<string, string>>(new Map());
     readonly withExpansion = signal(true);
     readonly permissionEvents: { resourceType: string; action: ActionCode; select: boolean }[] = [];
@@ -276,6 +278,13 @@ describe('PermissionsTableComponent per-item rules', () => {
         click(box);
 
         expect(host.autoGrantEvents).toEqual([{ resourceType: 'flows', value: false }]);
+    });
+
+    it.each([false, true])('greys the new-items checkbox only when the setting cannot be changed (%s)', (locked) => {
+        host.autoGrantDisabled.set(locked);
+        fixture.detectChanges();
+
+        expect(row('flows').querySelector<HTMLInputElement>('.auto-grant-cell input')!.disabled).toBe(locked);
     });
 
     it.each(['files', 'llm_configs'])('has no new-items checkbox on the %s row', (code) => {

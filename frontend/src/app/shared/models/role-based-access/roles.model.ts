@@ -21,6 +21,13 @@ export interface EntityPermissionChange {
     include_inside?: boolean;
 }
 
+/** Takes actions off every own rule of the role on items of one kind, items the saver can't see included. Taking
+ *  View off takes every action off too, except Create on a folder. */
+export interface RemoveActionsEverywhere {
+    entity_kind: EntityKind;
+    actions: ActionCode[];
+}
+
 export interface GetRoleResponse {
     id: number;
     name: string;
@@ -56,6 +63,8 @@ export interface UpdateRoleRequest {
     description?: string | null;
     permissions?: RolePermission[];
     entity_permission_changes?: EntityPermissionChange[];
+    /** An item named in `entity_permission_changes` keeps that change. */
+    remove_actions_everywhere?: RemoveActionsEverywhere[];
 }
 
 /** Response of `PATCH /api/admin/roles/{id}/?dry_run=true`: what the save would change, one line each. */

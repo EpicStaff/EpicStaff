@@ -18,6 +18,7 @@ import { PermissionsService } from '../../../../services/auth/permissions.servic
 import { RoleDisplayNamePipe } from '../../../../shared/pipes/role-display-name.pipe';
 import { RoleEntityPermissionsApiService } from '../../services/admin/role-entity-permissions-api.service';
 import {
+    autoGrantOf,
     defaultActionsByResource,
     entityActionColumns,
     entityActionStates,
@@ -109,13 +110,7 @@ export class RoleInfoDialogComponent implements OnInit {
     /** "Apply Default Actions to new {items}" of a custom role; a built-in role has none (the column hides). */
     readonly autoGrantNewEntities: ReadonlyMap<string, boolean> | null = this.role.is_built_in
         ? null
-        : new Map(
-              this.role.permissions.flatMap((entry) =>
-                  entry.auto_grant_new_entities === undefined
-                      ? []
-                      : [[entry.resource_type, entry.auto_grant_new_entities] as const]
-              )
-          );
+        : autoGrantOf(this.role);
 
     protected readonly entityColumns = computed<ReadonlyMap<string, CatalogAction[]>>(() => {
         const catalog = this.catalog();

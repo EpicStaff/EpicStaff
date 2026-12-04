@@ -136,12 +136,13 @@ describe('CreateRoleDialogComponent with extension rows', () => {
     };
     let extension: ReturnType<typeof createExtension>;
     let toast: { success: Mock; error: Mock };
+    let http: HttpTestingController;
 
     function render(data: CreateRoleDialogData): void {
         TestBed.configureTestingModule({
             imports: [CreateRoleDialogComponent],
             providers: [
-                // The role's items load from the API; these tests leave those requests unanswered.
+                // The role's items load from the API; `settle` answers that there are none.
                 provideHttpClient(),
                 provideHttpClientTesting(),
                 { provide: ConfigService, useValue: { apiUrl: 'http://api/' } },
@@ -166,13 +167,18 @@ describe('CreateRoleDialogComponent with extension rows', () => {
                 { provide: ROLE_PERMISSION_EXTENSIONS, useValue: [extension] },
             ],
         });
+        http = TestBed.inject(HttpTestingController);
         fixture = TestBed.createComponent(CreateRoleDialogComponent);
         element = fixture.nativeElement as HTMLElement;
         settle();
     }
 
+    /** Also answers a load of the role's items (none): the table shows once they have landed. */
     function settle(): void {
         fixture.detectChanges();
+        for (const request of http.match((candidate) => candidate.url.includes('/entity-permissions/'))) {
+            request.flush({ count: 0, next: null, previous: null, results: [] });
+        }
         TestBed.tick();
         fixture.detectChanges();
     }
@@ -676,39 +682,64 @@ describe('CreateRoleDialogComponent rules on single items', () => {
         expect(cellBox(ResourceCode.Files, 0).indeterminate).toBe(true);
     });
 
+    const EVERY_FLOW_ACTION = { entity_kind: 'flow', actions: [ActionCode.Read, ActionCode.Update, ActionCode.Export] };
+    const EVERY_FILE_ACTION = { entity_kind: 'file', actions: [ActionCode.Read, ActionCode.Update] };
+
     it.each([
+        { unticked: 'the Edit cell', box: 1, removed: [{ entity_kind: 'flow', actions: [ActionCode.Update] }] },
         {
-            unticked: 'Edit',
-            column: 1,
-            permissions: [{ resource_type: ResourceCode.Flows, actions: [ActionCode.Read] }],
-            changes: [{ entity_kind: 'flow', entity_id: 1, actions: [ActionCode.Read] }],
+            unticked: 'the View cell',
+            box: 0,
+            removed: [{ entity_kind: 'flow', actions: [ActionCode.Read, ActionCode.Update] }],
         },
+        { unticked: 'the Flows row', box: 'All Flows permissions', removed: [EVERY_FLOW_ACTION] },
         {
-            unticked: 'View',
-            column: 0,
-            permissions: [],
-            changes: [
-                { entity_kind: 'flow', entity_id: 1, actions: [] },
-                { entity_kind: 'flow', entity_id: 3, actions: [] },
-            ],
+            unticked: 'the group',
+            box: 'All Organization Resources permissions',
+            removed: [EVERY_FLOW_ACTION, EVERY_FILE_ACTION],
         },
+        { unticked: 'Clear all', box: null, removed: [EVERY_FLOW_ACTION, EVERY_FILE_ACTION] },
     ])(
-        'unticking $unticked everywhere also takes it off the items with own rules, and sends only those',
-        ({ column, permissions, changes }) => {
+        'unticking $unticked takes the actions off every item: off the loaded ones at once, off all on save',
+        ({ box, removed }) => {
             renderEditing();
 
-            cellBox(ResourceCode.Flows, column).click();
+            if (typeof box === 'number') cellBox(ResourceCode.Flows, box).click();
+            else if (box) element.querySelector<HTMLInputElement>(`input[aria-label="${box}"]`)!.click();
+            else
+                Array.from(element.querySelectorAll<HTMLButtonElement>('app-permissions-table button'))
+                    .find((button) => button.textContent?.trim() === 'Clear all')!
+                    .click();
             settle();
-            clickPrimary();
 
-            expect(expectDryRun().request.body).toEqual({
-                name: 'Forecasters',
-                description: null,
-                permissions,
-                entity_permission_changes: changes,
-            });
+            // Billing's own Edit is gone from the list: no flow holds Edit any more.
+            const edit = cellBox(ResourceCode.Flows, 1);
+            expect([edit.checked, edit.indeterminate]).toEqual([false, false]);
+            clickPrimary();
+            const body = expectDryRun().request.body;
+            expect(body.remove_actions_everywhere).toEqual(removed);
+            // The loaded items' rules lose only what the removal takes, so they are not named one by one.
+            expect(body.entity_permission_changes).toBeUndefined();
         }
     );
+
+    it('ticking an action again after unticking it everywhere calls the removal off and only adds it to the Default Actions', () => {
+        renderEditing();
+
+        cellBox(ResourceCode.Flows, 1).click();
+        settle();
+        cellBox(ResourceCode.Flows, 1).click();
+        settle();
+
+        // Billing holds Edit again; Reports keeps its own rule without it.
+        expect(cellBox(ResourceCode.Flows, 1).indeterminate).toBe(true);
+        clickPrimary();
+        expect(expectDryRun().request.body).toEqual({
+            name: 'Forecasters',
+            description: null,
+            permissions: [{ resource_type: ResourceCode.Flows, actions: [ActionCode.Read, ActionCode.Update] }],
+        });
+    });
 
     describe('saving', () => {
         /** Ticks Export for every flow (Default Actions), then saves. */

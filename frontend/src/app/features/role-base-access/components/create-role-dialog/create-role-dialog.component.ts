@@ -23,6 +23,7 @@ import {
     EntityKind,
     EntityPermissionChange,
     GetRoleResponse,
+    RemoveActionsEverywhere,
     ResourceCode,
     RolePermission,
     UpdateRoleRequest,
@@ -36,14 +37,22 @@ import { OrganizationsStorageService } from '../../services/admin/organizations-
 import { RoleEntityPermissionsApiService } from '../../services/admin/role-entity-permissions-api.service';
 import { RolesService } from '../../services/admin/roles.service';
 import {
+    autoGrantOf,
+    changesAfterRemovals,
+    changesBeyondRemovedEverywhere,
     defaultActionsByResource,
     entityActionColumns,
     entityActionStates,
     FLAT_ENTITY_KINDS_OF_RESOURCE,
+    itemsNarrowedEverywhere,
     loadRoleEntityRows,
+    OrderedRuleChange,
+    removableEverywhere,
+    RemovalOrder,
+    RemovedEverywhere,
+    removedEverywhereOf,
     resourceOfEntityKind,
     RoleEntityRows,
-    withoutActionsOnItems,
 } from '../../utils/role-entity-action-states.util';
 import { CopyRoleDialogComponent, CopyRoleDialogData } from '../copy-role-dialog/copy-role-dialog.component';
 import {
@@ -161,10 +170,29 @@ export class CreateRoleDialogComponent implements OnInit {
     /** What the role holds on the items, loaded once when the dialog edits a role. */
     private readonly entityRows = signal<RoleEntityRows>(new Map());
 
-    /** Unsaved changes of the role's rules on single items, by `<kind>:<id>`; the last change of an item wins. */
-    private readonly entityChanges = signal<ReadonlyMap<string, EntityPermissionChange>>(new Map());
+    /** Whether the role's items are loading; until they land nothing can be unticked or saved. */
+    readonly entityRowsLoading = signal(false);
 
-    readonly pendingEntityChanges = computed<EntityPermissionChange[]>(() => [...this.entityChanges().values()]);
+    /** Unsaved changes made on single items, by `<kind>:<id>`; the last change of an item wins. */
+    private readonly entityChanges = signal<ReadonlyMap<string, OrderedRuleChange>>(new Map());
+
+    /** Actions unticked for every item of a kind: the save takes them off every own rule, items not loaded included.
+     *  Ticking the action again cancels it. */
+    private readonly removals = signal<RemovalOrder>(new Map());
+
+    private readonly removedEverywhere = computed<RemovedEverywhere>(() => removedEverywhereOf(this.removals()));
+
+    /** The changes made on single items, without what was unticked everywhere after them; these are sent. */
+    private readonly itemChanges = computed<EntityPermissionChange[]>(() =>
+        changesAfterRemovals([...this.entityChanges().values()], this.removals())
+    );
+
+    /** What the list, the tree and the states show: the changes made on single items, and the loaded items the
+     *  removals narrow. */
+    readonly pendingEntityChanges = computed<EntityPermissionChange[]>(() => [
+        ...this.itemChanges(),
+        ...itemsNarrowedEverywhere(this.entityRows(), this.itemChanges(), this.removedEverywhere()),
+    ]);
 
     readonly catalog = computed<CatalogResponse | null>(() => this.permissionsService.catalog());
 
@@ -172,7 +200,13 @@ export class CreateRoleDialogComponent implements OnInit {
     readonly resourceActionStates = computed<ReadonlyMap<string, ResourceActionState>>(() => {
         const catalog = this.catalog();
         if (!catalog) return new Map();
-        return entityActionStates(catalog, this.entityRows(), this.pendingEntityChanges(), this.selectedPermissions());
+        return entityActionStates(
+            catalog,
+            this.entityRows(),
+            this.pendingEntityChanges(),
+            this.selectedPermissions(),
+            this.removedEverywhere()
+        );
     });
 
     /** Whether some items hold an action others lack: ticking it then leaves the narrower rules as they are. */
@@ -187,6 +221,9 @@ export class CreateRoleDialogComponent implements OnInit {
     });
 
     protected readonly defaultActions = computed(() => defaultActionsByResource(this.selectedPermissions()));
+
+    /** A built-in role's "Apply Default Actions to new {items}" cannot be changed. */
+    protected readonly autoGrantLocked = computed(() => this.editedRole()?.is_built_in ?? false);
 
     /** Why the backend refused a row, by row code; shown under the row until the next submit. */
     readonly rowErrors = signal<ReadonlyMap<string, string>>(new Map());
@@ -245,6 +282,7 @@ export class CreateRoleDialogComponent implements OnInit {
         if (!this.isEditMode() && this.targetOrgId() === null) return false;
         // Saving before the extension rows land would drop what is ticked in them.
         if (this.extensionRows.isLoading()) return false;
+        if (this.entityRowsLoading()) return false;
         return true;
     });
 
@@ -293,14 +331,8 @@ export class CreateRoleDialogComponent implements OnInit {
     /** Whether "Role created" was already said (the dialog stays open on the role it created). */
     private createdAnnounced = false;
 
-    /** Whether a Duplicate button should be shown in the header (edit-mode only, and only if the actor
-     *  can create roles somewhere). */
-    canDuplicate(): boolean {
-        if (!this.isEditMode()) return false;
-        if (this.permissionsService.isSuperadmin) return true;
-        return this.permissionsService.orgsWith(ResourceCode.Roles, ActionCode.Create).length > 0;
-    }
-
+    /** Orders changes on single items and removals everywhere (see `RemovalOrder`). */
+    private sequence = 0;
     ngOnInit(): void {
         // disableClose keeps a stray backdrop click from losing the form; Escape is asked for, so it cancels.
         // A dropdown that closed on this Escape has taken it.
@@ -328,35 +360,12 @@ export class CreateRoleDialogComponent implements OnInit {
         this.loadCreatableOrgs();
     }
 
-    private loadCreatableOrgs(): void {
-        if (this.permissionsService.isSuperadmin) {
-            this.orgStorage
-                .getOrganizations()
-                .pipe(takeUntilDestroyed(this.destroyRef))
-                .subscribe((orgs) => {
-                    const opts = orgs.filter((o) => o.is_active).map((o) => ({ name: o.name, value: o.id }));
-                    this.orgOptions.set(opts);
-                    this.reconcileTargetOrg(opts);
-                });
-            return;
-        }
-
-        const creatable = this.permissionsService.orgsWith(ResourceCode.Roles, ActionCode.Create);
-        const opts: SelectItem<number>[] = creatable.map((o) => ({ name: o.name, value: o.id }));
-        this.orgOptions.set(opts);
-        this.reconcileTargetOrg(opts);
-    }
-
-    /** Drops a preselected org that isn't in the creatable set; auto-picks the single option when nothing is
-     *  selected. */
-    private reconcileTargetOrg(opts: SelectItem<number>[]): void {
-        const current = this.targetOrgId();
-        if (current !== null && !opts.some((o) => o.value === current)) {
-            this.targetOrgId.set(null);
-        }
-        if (this.targetOrgId() === null && opts.length === 1) {
-            this.targetOrgId.set(opts[0].value);
-        }
+    /** Whether a Duplicate button should be shown in the header (edit-mode only, and only if the actor
+     *  can create roles somewhere). */
+    canDuplicate(): boolean {
+        if (!this.isEditMode()) return false;
+        if (this.permissionsService.isSuperadmin) return true;
+        return this.permissionsService.orgsWith(ResourceCode.Roles, ActionCode.Create).length > 0;
     }
 
     onTargetOrgChanged(value: unknown): void {
@@ -380,12 +389,13 @@ export class CreateRoleDialogComponent implements OnInit {
         if (!this.catalog()) return;
         const disabled = this.disabledPermissions();
         const grantable = matrixRowKeys(this.matrixRows()).filter((key) => !disabled.has(key));
+        this.cancelRemovals(grantable);
         this.selectedPermissions.set(new Set(grantable.filter((key) => !this.extensionRows.owns(key))));
         this.extensionRows.replaceSelection(grantable.filter((key) => this.extensionRows.owns(key)));
     }
 
     onClearAll(): void {
-        this.clearFromItems(matrixRowKeys(this.matrixRows()));
+        this.removeEverywhere(matrixRowKeys(this.matrixRows()));
         this.selectedPermissions.set(new Set());
         this.extensionRows.replaceSelection([]);
     }
@@ -427,12 +437,13 @@ export class CreateRoleDialogComponent implements OnInit {
                 next.delete(key);
                 return next;
             }
-            return next.set(key, {
+            const change: EntityPermissionChange = {
                 entity_kind: event.entityKind,
                 entity_id: event.entityId,
                 actions: event.actions,
                 ...(event.includeInside ? { include_inside: true } : {}),
-            });
+            };
+            return next.set(key, { change, order: ++this.sequence });
         });
     }
 
@@ -444,8 +455,10 @@ export class CreateRoleDialogComponent implements OnInit {
         const name = this.form.controls.name.value.trim();
         const description = this.form.controls.description.value?.trim() || null;
         const permissions = this.permissionsPayload();
-        const entityChanges = this.pendingEntityChanges();
-        // Only what changed on single items is sent, never the role's whole list of rules.
+        const removed = this.removedEverywhere();
+        // Only what changed on single items is sent, never the role's whole list of rules; a change that only does
+        // what removing the actions everywhere does is left to that.
+        const entityChanges = changesBeyondRemovedEverywhere(this.entityRows(), this.itemChanges(), removed);
         const changesPayload = entityChanges.length > 0 ? { entity_permission_changes: entityChanges } : {};
         const editedRole = this.editedRole();
 
@@ -455,7 +468,13 @@ export class CreateRoleDialogComponent implements OnInit {
         this.saveRefusal.set(null);
 
         const roleSave$ = editedRole
-            ? this.updateAfterSummary(editedRole.id, { name, description, permissions, ...changesPayload })
+            ? this.updateAfterSummary(editedRole.id, {
+                  name,
+                  description,
+                  permissions,
+                  ...changesPayload,
+                  ...(removed.size > 0 ? { remove_actions_everywhere: removedPayload(removed) } : {}),
+              })
             : this.rolesService.createRole({
                   org_id: this.targetOrgId()!,
                   name,
@@ -490,6 +509,64 @@ export class CreateRoleDialogComponent implements OnInit {
             });
     }
 
+    /** Copies the saved role in the backend (with its rules on single items within the organization), then opens
+     *  the editor on a copy made in the same organization. */
+    onDuplicate(): void {
+        const source = this.editedRole();
+        if (!this.canDuplicate() || !source) return;
+        this.dialog
+            .open<DuplicateRoleResponse, CopyRoleDialogData>(CopyRoleDialogComponent, {
+                width: '480px',
+                disableClose: true,
+                data: { source },
+            })
+            .closed.pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe((copy) => {
+                if (!copy || copy.org_id !== source.org_id) return;
+                this.dialog.open<CreateRoleDialogResult, CreateRoleDialogData>(CreateRoleDialogComponent, {
+                    width: 'calc(100vw - 2rem)',
+                    height: 'calc(100vh - 2rem)',
+                    disableClose: true,
+                    data: { role: copy },
+                });
+            });
+    }
+
+    onCancel(): void {
+        this.dialogRef.close(this.result);
+    }
+
+    private loadCreatableOrgs(): void {
+        if (this.permissionsService.isSuperadmin) {
+            this.orgStorage
+                .getOrganizations()
+                .pipe(takeUntilDestroyed(this.destroyRef))
+                .subscribe((orgs) => {
+                    const opts = orgs.filter((o) => o.is_active).map((o) => ({ name: o.name, value: o.id }));
+                    this.orgOptions.set(opts);
+                    this.reconcileTargetOrg(opts);
+                });
+            return;
+        }
+
+        const creatable = this.permissionsService.orgsWith(ResourceCode.Roles, ActionCode.Create);
+        const opts: SelectItem<number>[] = creatable.map((o) => ({ name: o.name, value: o.id }));
+        this.orgOptions.set(opts);
+        this.reconcileTargetOrg(opts);
+    }
+
+    /** Drops a preselected org that isn't in the creatable set; auto-picks the single option when nothing is
+     *  selected. */
+    private reconcileTargetOrg(opts: SelectItem<number>[]): void {
+        const current = this.targetOrgId();
+        if (current !== null && !opts.some((o) => o.value === current)) {
+            this.targetOrgId.set(null);
+        }
+        if (this.targetOrgId() === null && opts.length === 1) {
+            this.targetOrgId.set(opts[0].value);
+        }
+    }
+
     /** By what this dialog did to the role: created it (also when a retry finished the job) or updated it. */
     private successToast(): string {
         return this.result?.action === 'created' && !this.createdAnnounced ? 'Role created' : 'Role updated';
@@ -520,49 +597,27 @@ export class CreateRoleDialogComponent implements OnInit {
         this.switchToEditing(role);
     }
 
+    /** Edits the saved role from a clean slate: its saved settings, no pending changes, its items loaded again. */
     private switchToEditing(role: GetRoleResponse): void {
         this.editedRole.set(role);
         this.mode.set('edit');
         this.savedAutoGrant.set(autoGrantOf(role));
         this.autoGrantNewEntities.set(this.savedAutoGrant());
         this.entityChanges.set(new Map());
+        this.removals.set(new Map());
         this.loadEntityRows(role.id);
     }
 
     /** The role is saved, its extension rows are not: stay open on the saved role so Save can try them again. */
     private onExtensionSaveFailed(role: GetRoleResponse, failures: PermissionExtensionFailure[]): void {
         const wasCreated = !this.isEditMode();
-        if (wasCreated) this.switchToEditing(role);
-        else this.editedRole.set(role);
+        this.switchToEditing(role);
         const groups = failures.map((failure) => failure.groupLabel).join(', ');
         const reasons = failures.map((failure) => failure.message).join(' ');
         this.extensionError.set(
             `${wasCreated ? 'The role was created' : 'The role was saved'}, but its ${groups} permissions were not. ` +
                 `${reasons} Fix them and save again.`
         );
-    }
-
-    /** Copies the saved role in the backend (with its rules on single items within the organization), then opens
-     *  the editor on a copy made in the same organization. */
-    onDuplicate(): void {
-        const source = this.editedRole();
-        if (!this.canDuplicate() || !source) return;
-        this.dialog
-            .open<DuplicateRoleResponse, CopyRoleDialogData>(CopyRoleDialogComponent, {
-                width: '480px',
-                disableClose: true,
-                data: { source },
-            })
-            .closed.pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe((copy) => {
-                if (!copy || copy.org_id !== source.org_id) return;
-                this.dialog.open<CreateRoleDialogResult, CreateRoleDialogData>(CreateRoleDialogComponent, {
-                    width: 'calc(100vw - 2rem)',
-                    height: 'calc(100vh - 2rem)',
-                    disableClose: true,
-                    data: { role: copy },
-                });
-            });
     }
 
     private handleError(err: HttpErrorResponse): void {
@@ -643,18 +698,16 @@ export class CreateRoleDialogComponent implements OnInit {
         return null;
     }
 
-    onCancel(): void {
-        this.dialogRef.close(this.result);
-    }
-
-    /** Ticks or clears cells, skipping disabled ones; extension cells go to their extension, the rest to the catalog.
-     *  Clearing takes the actions off single items too (removing is always allowed, so disabled cells included). */
+    /** Ticks or clears cells. Ticking skips disabled cells and cancels unticking the actions everywhere; clearing
+     *  reaches disabled cells too, since removing is always allowed (extension cells excepted: each extension judges
+     *  its own), and takes the actions off every item. Extension cells go to their extension, the rest to the
+     *  catalog. */
     private setCells(keys: readonly string[], select: boolean): void {
-        if (!select) this.clearFromItems(keys);
+        if (select) this.cancelRemovals(keys);
+        else this.removeEverywhere(keys);
         const disabled = this.disabledPermissions();
-        const grantable = keys.filter((key) => !disabled.has(key));
-        const extensionKeys = grantable.filter((key) => this.extensionRows.owns(key));
-        const catalogKeys = grantable.filter((key) => !this.extensionRows.owns(key));
+        const extensionKeys = keys.filter((key) => this.extensionRows.owns(key) && !disabled.has(key));
+        const catalogKeys = keys.filter((key) => !this.extensionRows.owns(key) && (!select || !disabled.has(key)));
         if (extensionKeys.length > 0) this.extensionRows.setSelected(extensionKeys, select);
         if (catalogKeys.length === 0) return;
         this.selectedPermissions.update((set) => {
@@ -667,9 +720,24 @@ export class CreateRoleDialogComponent implements OnInit {
         });
     }
 
-    /** Takes the cells' actions off every loaded item that holds them by its own rule. Items not loaded (what folders
-     *  hold) are checked by the save: a rule left with an action but no View is refused there. */
-    private clearFromItems(keys: readonly string[]): void {
+    /** Unticks the cells' actions for every item of their types: the save takes them off every own rule (items not
+     *  loaded included); the loaded items and the changes made so far show it at once. A new role has no rules on
+     *  items yet. */
+    private removeEverywhere(keys: readonly string[]): void {
+        this.updateRemovals(keys, (actions, action) => actions.set(action, ++this.sequence));
+    }
+
+    /** Ticking an action again: unticking it everywhere is called off, and the items show what they held. */
+    private cancelRemovals(keys: readonly string[]): void {
+        this.updateRemovals(keys, (actions, action) => actions.delete(action));
+    }
+
+    private updateRemovals(
+        keys: readonly string[],
+        apply: (actions: Map<ActionCode, number>, action: ActionCode) => void
+    ): void {
+        const catalog = this.catalog();
+        if (!this.isEditMode() || !catalog) return;
         const actionsByResource = new Map<string, ActionCode[]>();
         for (const key of keys) {
             // Extension row codes contain `:` themselves; the action is always the last part.
@@ -678,25 +746,27 @@ export class CreateRoleDialogComponent implements OnInit {
             const action = key.slice(separator + 1) as ActionCode;
             actionsByResource.set(resourceCode, [...(actionsByResource.get(resourceCode) ?? []), action]);
         }
-        for (const [resourceCode, actions] of actionsByResource) {
-            for (const change of withoutActionsOnItems(
-                this.entityRows(),
-                this.pendingEntityChanges(),
-                resourceCode,
-                actions
-            )) {
-                this.onRuleChange({
-                    entityKind: change.entity_kind,
-                    entityId: change.entity_id,
-                    actions: change.actions,
-                });
+        this.removals.update((removals) => {
+            const next = new Map(removals);
+            for (const [resourceCode, actions] of actionsByResource) {
+                for (const [kind, removable] of removableEverywhere(catalog, resourceCode, actions)) {
+                    const kindActions = new Map(next.get(kind) ?? []);
+                    for (const action of removable) apply(kindActions, action);
+                    if (kindActions.size > 0) next.set(kind, kindActions);
+                    else next.delete(kind);
+                }
             }
-        }
+            return next;
+        });
     }
 
     private loadEntityRows(roleId: number): void {
+        this.entityRowsLoading.set(true);
         loadRoleEntityRows(this.entityPermissionsApi, roleId)
-            .pipe(takeUntilDestroyed(this.destroyRef))
+            .pipe(
+                finalize(() => this.entityRowsLoading.set(false)),
+                takeUntilDestroyed(this.destroyRef)
+            )
             .subscribe((rows) => this.entityRows.set(rows));
     }
 
@@ -718,13 +788,7 @@ export class CreateRoleDialogComponent implements OnInit {
     }
 }
 
-/** The role's saved "Apply Default Actions to new {items}" values, by resource type. */
-function autoGrantOf(role: GetRoleResponse | undefined): ReadonlyMap<string, boolean> {
-    return new Map(
-        (role?.permissions ?? []).flatMap((entry) =>
-            entry.auto_grant_new_entities === undefined
-                ? []
-                : [[entry.resource_type, entry.auto_grant_new_entities] as const]
-        )
-    );
+/** The actions unticked for every item, as the role save takes them. */
+function removedPayload(removed: RemovedEverywhere): RemoveActionsEverywhere[] {
+    return Array.from(removed, ([entityKind, actions]) => ({ entity_kind: entityKind, actions: [...actions] }));
 }

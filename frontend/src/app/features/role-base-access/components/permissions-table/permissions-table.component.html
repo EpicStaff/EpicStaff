@@ -281,6 +281,7 @@
                                                             color="secondary"
                                                             [ariaLabel]="autoGrantLabel(resource)"
                                                             [checked]="isAutoGrantOn(resource.code)"
+                                                            [disabled]="autoGrantNewEntitiesDisabled()"
                                                             (changed)="onAutoGrantToggle(resource, $event)"
                                                         />
                                                     </div>
