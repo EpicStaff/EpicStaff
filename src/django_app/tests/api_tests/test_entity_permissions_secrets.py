@@ -605,6 +605,24 @@ def test_a_trigger_shows_a_hidden_secret_as_no_secret_and_keeps_its_kind(support
 
 
 @pytest.mark.django_db
+def test_a_trigger_names_its_secrets_in_reference_names_hidden_or_viewable(support_client, acme, secrets):
+    hidden = ngrok_trigger_using(acme, "payroll", secrets.hidden)
+    shown = ngrok_trigger_using(acme, "orders", secrets.view_only)
+
+    listed = {row["id"]: row for row in rows_of(support_client.get("/api/webhook-triggers/"))}
+
+    hidden_row = listed[hidden.id]
+    assert hidden_row["auth"] == {"kind": "webhook", "secret_id": None, "secret_tail": None}
+    assert hidden_row["reference_names"] == {"auth_secret_id": secrets.hidden.name}
+    assert hidden_row["ngrok_config"]["auth_token_secret_id"] is None
+    assert hidden_row["ngrok_config"]["reference_names"] == {"auth_token_secret_id": secrets.hidden.name}
+    shown_row = listed[shown.id]
+    assert shown_row["auth"]["secret_id"] == secrets.view_only.id
+    assert shown_row["reference_names"] == {"auth_secret_id": secrets.view_only.name}
+    assert shown_row["ngrok_config"]["reference_names"] == {"auth_token_secret_id": secrets.view_only.name}
+
+
+@pytest.mark.django_db
 def test_echoing_a_hidden_secret_as_null_keeps_it_and_replacing_it_is_refused(
     support_client, acme, secrets, redis_client_mock
 ):

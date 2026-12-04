@@ -17,7 +17,12 @@ from tables.models.webhook_models import (
     webhook_path_validator,
 )
 from tables.serializers.utils.list_fields import BoundedListField
-from tables.serializers.utils.reference_names import _rendered_objects, _shown_id
+from tables.serializers.utils.reference_names import (
+    _rendered_objects,
+    _renders_for_a_person,
+    _RequestReferences,
+    _shown_id,
+)
 from tables.serializers.utils.soft_delete_fields import KeptLinkPrimaryKeyRelatedField
 from tables.services.webhook_allowed_senders import (
     MAX_RAW_ALLOWED_SENDER_ENTRIES,
@@ -216,6 +221,10 @@ class WebhookTriggerNestedSerializer(
             rep["ngrok_config"]["auth_token_secret_id"] = self._shown_secret_id(
                 ngrok.auth_token_secret_id
             )
+            if _renders_for_a_person(self.context):
+                rep["ngrok_config"]["reference_names"] = {
+                    "auth_token_secret_id": self._secret_name(ngrok.auth_token_secret_id)
+                }
         try:
             base_url = WebhookTriggerService().get_tunnel_url_for_trigger(instance)
             if base_url is None:
@@ -244,6 +253,12 @@ class WebhookTriggerNestedSerializer(
             else None
         )
 
+        if _renders_for_a_person(self.context):
+            # Spec 6.4: the name of a related secret is shown even when it is hidden.
+            rep["reference_names"] = {
+                "auth_secret_id": self._secret_name(auth.secret_id if auth is not None else None)
+            }
+
         telegram_registration_warning = getattr(instance, "_telegram_registration_warning", None)
         if telegram_registration_warning:
             rep["telegram_registration_warning"] = telegram_registration_warning
@@ -266,6 +281,26 @@ class WebhookTriggerNestedSerializer(
                 for entity_id in _persisted_ids(trigger, path)
             },
         )
+
+    def _secret_name(self, secret_id: int | None) -> str | None:
+        """The name of a secret the trigger names, whether or not the reader may View it.
+
+        The secrets of every trigger rendered next to this one are read together.
+        """
+        if secret_id is None:
+            return None
+        references = _RequestReferences.of(self.context["request"])
+        references.load(
+            "secret",
+            {
+                entity_id
+                for trigger in _rendered_objects(self) or []
+                for path in _WEBHOOK_TRIGGER_SECRET_PATHS
+                for entity_id in _persisted_ids(trigger, path)
+            },
+        )
+        reference = references.get("secret", secret_id)
+        return reference.name if reference else None
 
     def get_current_secret_reference(self, source):
         """The persisted secret on this trigger's auth row, for the `auth_secret_id` kept-link field.
