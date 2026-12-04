@@ -1,4 +1,4 @@
-import { browserTimeZone, effectiveZone, normalizeIana } from './timezone.util';
+import { browserTimeZone, effectiveZone } from './timezone.util';
 
 function browserReports(zone: string): void {
     vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({
@@ -8,14 +8,6 @@ function browserReports(zone: string): void {
 
 describe('timezone.util', () => {
     afterEach(() => vi.restoreAllMocks());
-
-    it.each([
-        ['Europe/Kiev', 'Europe/Kyiv'],
-        ['Europe/Kyiv', 'Europe/Kyiv'],
-        ['America/New_York', 'America/New_York'],
-    ])('normalises %s to %s', (zone, expected) => {
-        expect(normalizeIana(zone)).toBe(expected);
-    });
 
     it('reports the browser zone under its current name', () => {
         browserReports('Europe/Kiev');

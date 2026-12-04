@@ -34,6 +34,9 @@ class Session(models.Model):
         STOP = "stop"
         EXPIRED = "expired"
 
+    # A run in these statuses is still going, so crew may still call back for it.
+    ACTIVE_STATUSES = (SessionStatus.PENDING, SessionStatus.RUN, SessionStatus.WAIT_FOR_USER)
+
     graph = models.ForeignKey("Graph", on_delete=models.CASCADE, null=True)
     parent_session = models.ForeignKey(
         "self",
@@ -147,6 +150,7 @@ class SessionTrigger(models.Model):
         WEBHOOK = "webhook"
         TELEGRAM = "telegram"
         PARENT_FLOW = "parent_flow"
+        DISPATCHED_BY_FLOW = "dispatched_by_flow"
 
     session = models.OneToOneField(Session, on_delete=models.CASCADE, related_name="trigger")
     trigger_type = models.CharField(max_length=32, choices=TriggerType.choices, db_index=True)
@@ -182,6 +186,17 @@ class SessionTrigger(models.Model):
         default=None,
         related_name="+",
     )
+    # Set only for `dispatched_by_flow`: the session that started the chain of dispatches
+    # this session belongs to. The dispatch limit counts per root, so a chain of flows
+    # that each dispatch cannot multiply it.
+    dispatch_root_session = models.ForeignKey(
+        Session,
+        on_delete=models.SET_NULL,
+        null=True,
+        default=None,
+        related_name="+",
+        db_index=True,
+    )
     triggered_by_user = models.ForeignKey(
         GraphOrganizationUser,
         on_delete=models.SET_NULL,
@@ -190,7 +205,7 @@ class SessionTrigger(models.Model):
         related_name="+",
     )
 
-    # non-relational bits: telegram chat_id, webhook path, ngrok config name, test-run flag
+    # non-relational bits: telegram chat_id, webhook path, test-run flag
     extra = models.JSONField(default=dict)
 
     # The trigger nodes and the GraphOrganizationUser are binned with their flow;
@@ -210,6 +225,7 @@ class SessionTrigger(models.Model):
         TriggerType.WEBHOOK: "webhook_trigger_node_id",
         TriggerType.TELEGRAM: "telegram_trigger_node_id",
         TriggerType.PARENT_FLOW: "triggered_by_session_id",
+        TriggerType.DISPATCHED_BY_FLOW: "triggered_by_session_id",
     }
 
     @property

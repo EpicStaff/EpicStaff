@@ -35,7 +35,7 @@ class RedisService:
             decode_responses=True,
             # Without these a command on a dead connection, or a connect to an unreachable
             # host, waits for the kernel to give up (minutes; about 15 for a command on
-            # Linux), and the tunnel config listener hangs that long in its sync request
+            # Linux), and the trigger config listener hangs that long in its sync request
             # instead of resubscribing. A read given its own timeout, as the listener's
             # polls are, uses that one instead of socket_timeout.
             socket_timeout=REDIS_SOCKET_TIMEOUT_SECONDS,
@@ -78,14 +78,6 @@ class RedisService:
             ) from e
         if receiver_count == 0:
             raise NoWebhookSubscriberError(self.webhook_channel)
-
-    async def set_tunnel_url(self, unique_id: str, url: str) -> None:
-        await self.client.hset(settings.TUNNEL_URLS_HASH_KEY, unique_id, url)
-        logger.debug(f"Stored tunnel URL for '{unique_id}': {url}")
-
-    async def delete_tunnel_url(self, unique_id: str) -> None:
-        await self.client.hdel(settings.TUNNEL_URLS_HASH_KEY, unique_id)
-        logger.debug(f"Removed tunnel URL for '{unique_id}'")
 
     async def close(self):
         """Closes the Redis connection."""

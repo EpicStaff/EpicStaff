@@ -166,11 +166,10 @@ def check_mcp_tool_write(actor: SecretActor | None, instance, data: dict) -> Non
 
 
 def check_webhook_trigger_write(actor: SecretActor | None, instance, data: dict) -> None:
-    """Gate a WebhookTrigger write: its auth secret and its nested ngrok auth token.
+    """Gate a WebhookTrigger write: its auth secret.
 
-    Both live on one-to-one rows of the trigger (`auth`, `ngrok`), which a trigger
-    may not have yet; a missing row links to no secret. An omitted `ngrok_config`,
-    or one sent as null, leaves the token as it is.
+    It lives on the trigger's one-to-one `auth` row, which a trigger may not have yet;
+    a missing row links to no secret.
     """
     current_auth = _one_to_one_row(instance, "auth")
     current_auth_secret_id = current_auth.secret_id if current_auth is not None else None
@@ -179,20 +178,6 @@ def check_webhook_trigger_write(actor: SecretActor | None, instance, data: dict)
         field_path=("auth_secret_id",),
         current=current_auth_secret_id,
         incoming=data.get("auth_secret_id", current_auth_secret_id),
-    )
-
-    ngrok_data = data.get("ngrok_config")
-    if not ngrok_data:
-        return
-    current_ngrok = _one_to_one_row(instance, "ngrok")
-    current_token_secret_id = (
-        current_ngrok.auth_token_secret_id if current_ngrok is not None else None
-    )
-    secret_use_service.check_references(
-        actor,
-        field_path=("ngrok_config", "auth_token_secret_id"),
-        current=current_token_secret_id,
-        incoming=ngrok_data.get("auth_token_secret", current_token_secret_id),
     )
 
 

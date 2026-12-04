@@ -61,6 +61,7 @@ class NaiveRagDocumentConfigExportSerializer(serializers.ModelSerializer):
             "indexed_chunk_size",
             "indexed_chunk_overlap",
             "indexed_additional_params",
+            "indexed_content_hash",
             "chunks_path",
         ]
 
@@ -132,7 +133,7 @@ class GraphRagDocumentExportSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = GraphRagDocument
-        fields = ["id", "document", "status"]
+        fields = ["id", "document", "status", "indexed_content_hash"]
 
 
 class GraphRagExportSerializer(serializers.ModelSerializer):

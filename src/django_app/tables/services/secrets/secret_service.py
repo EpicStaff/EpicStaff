@@ -39,7 +39,7 @@ class SecretService:
 
         Everything bound to the secret (by FK, by name, by header marker) uses the new
         value from its next run. The integrations that hold the value between runs get
-        it after commit: the post_save signal re-pushes the tunnel registry, then
+        it after commit: the post_save signal re-pushes the trigger registry, then
         `push_changed_value` re-registers Telegram webhooks and drops realtime Twilio
         caches. Records one UPDATED user action and the last edit; neither carries the
         value or its tail.
@@ -58,7 +58,7 @@ class SecretService:
         secret_encryption.encrypt(text=text).write_to(secret)
         secret.save(update_fields=["value", "tail", "updated_at"])
         forget_telegram_registrations(secret.pk)
-        # Registered after save, so it runs after the signal's tunnel registry re-push.
+        # Registered after save, so it runs after the signal's trigger registry re-push.
         # robust: the change has committed, so a failing push must not turn it into a 500.
         transaction.on_commit(functools.partial(push_changed_value, secret.pk), robust=True)
         record_last_edit(secret, actor.user if actor is not None else None)

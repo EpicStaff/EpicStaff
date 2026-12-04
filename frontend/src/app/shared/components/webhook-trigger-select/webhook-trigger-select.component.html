@@ -36,22 +36,8 @@
         }
     </button>
 
-    @if (selectedIsDisallowed()) {
-        <div
-            class="wts__warning"
-            role="alert"
-        >
-            {{ disallowedTriggerMessage() }}
-        </div>
-    }
-
-    @if (selectedIsBinned()) {
-        <app-warning-note class="wts__note">
-            This trigger is in the recycle bin, so it gets no requests.
-            @if (!isReadonlyView()) {
-                Restore it from the Recycle Bin, or pick another one.
-            }
-        </app-warning-note>
+    @if (!messagesOutside()) {
+        <ng-container *ngTemplateOutlet="messages" />
     }
 </div>
 
@@ -97,7 +83,7 @@
                         [matTooltip]="isTriggerDisallowed(t) ? disallowedTriggerMessage() : ''"
                         (click)="onSelect(t)"
                     >
-                        <span class="wts__item-label">{{ displayLabel(t) }}</span>
+                        <span class="wts__item-label">{{ triggerName(t) }}</span>
                         @if (isTriggerOffline(t)) {
                             <app-webhook-trigger-offline-tag />
                         }
@@ -108,4 +94,29 @@
             }
         </ul>
     </div>
+</ng-template>
+
+<!-- The warnings about the picked trigger: under the field, or drawn by the host through `messagesTemplate`. -->
+<ng-template #messages>
+    @if (selectedIsDisallowed()) {
+        <div
+            class="wts__warning"
+            [class.wts__warning--outside]="messagesOutside()"
+            role="alert"
+        >
+            {{ disallowedTriggerMessage() }}
+        </div>
+    }
+
+    @if (selectedIsBinned()) {
+        <app-warning-note
+            class="wts__note"
+            [class.wts__note--outside]="messagesOutside()"
+        >
+            This trigger is in the recycle bin, so it gets no requests.
+            @if (!isReadonlyView()) {
+                Restore it from the Recycle Bin, or pick another one.
+            }
+        </app-warning-note>
+    }
 </ng-template>

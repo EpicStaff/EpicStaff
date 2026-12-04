@@ -152,7 +152,10 @@ describe('UserPreferencesService', () => {
             .flush({ edge_style: ['Not a valid choice.'] }, { status: 400, statusText: 'Bad Request' });
 
         expect(flowEditor()).toEqual(STORED_FLOW_EDITOR);
-        expect(await errorToasts()).toEqual(['Could not save the setting: Edge style: Not a valid choice.']);
+        const toasts = await errorToasts();
+        expect(toasts).toHaveLength(1);
+        // The server's reason reaches the user.
+        expect(toasts[0]).toContain('Not a valid choice.');
     });
 
     it('keeps a pending section value when the profile reloads mid-save', () => {

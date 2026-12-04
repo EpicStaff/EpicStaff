@@ -156,7 +156,6 @@ class TestWebhookTriggerImportPathCollision:
         assert set(exported_trigger) == {
             "id",
             "path",
-            "provider_type",
             "source_mode",
             "allowed_source_cidrs",
             "is_enabled",

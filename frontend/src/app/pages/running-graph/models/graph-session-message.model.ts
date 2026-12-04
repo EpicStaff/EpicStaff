@@ -22,6 +22,7 @@ export enum MessageType {
     EXTRACTED_CHUNKS = 'extracted_chunks',
     SUBGRAPH_START = 'subgraph_start',
     SUBGRAPH_FINISH = 'subgraph_finish',
+    SUBGRAPH_DISPATCH = 'subgraph_dispatch',
     GRAPH_END = 'graph_end',
     CONDITION_GROUP = 'condition_group',
     CLASSIFICATION_PROMPT = 'classification_prompt',
@@ -138,6 +139,8 @@ export interface ExtractedChunksMessageData {
     token_usage?: KnowledgeSearchTokenUsage;
     /** Only on a failed search: public text with a log reference id; `chunks` is then `[]`. */
     error?: string;
+    /** Whole milliseconds the agent's search took; missing on Knowledge-node messages and on old saved ones. */
+    duration_ms?: number | null;
     message_type: MessageType.EXTRACTED_CHUNKS;
     rag_search_config: RagSearchConfig;
 }
@@ -171,6 +174,18 @@ export interface FinishSubflowMessageData {
     output: Record<string, unknown>;
     state: SubflowState;
     message_type: MessageType.SUBGRAPH_FINISH;
+}
+
+// A Subflow node that does not wait for its flow: the flow runs as a separate session. `started` is false when
+// the dispatch was refused or failed, and `error` then says why; `child_session_id` can still be set in that case.
+export interface DispatchSubflowMessageData {
+    input: Record<string, unknown>;
+    state: Record<string, unknown>;
+    subgraph_id: number;
+    started: boolean;
+    child_session_id: number | null;
+    error: string | null;
+    message_type: MessageType.SUBGRAPH_DISPATCH;
 }
 
 export interface GraphEndMessageData {
@@ -301,6 +316,8 @@ export interface NodeStreamToolResultData {
     truncated?: boolean;
     token_usage?: Record<string, number>;
     task?: NodeStreamTaskRef;
+    /** Whole milliseconds from the call to its result; null when the call was never seen, missing on old messages. */
+    duration_ms?: number | null;
 }
 
 export interface NodeStreamTaskStartData {
@@ -364,6 +381,7 @@ export type MessageData =
     | ExtractedChunksMessageData
     | StartSubflowMessageData
     | FinishSubflowMessageData
+    | DispatchSubflowMessageData
     | GraphEndMessageData
     | ConditionGroupMessageData
     | ClassificationPromptMessageData

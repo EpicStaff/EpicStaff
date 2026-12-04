@@ -60,7 +60,6 @@ export type SecretUsageResourceType =
     | 'mcp_tool'
     | 'python_code_tool'
     | 'twilio_channel'
-    | 'ngrok_webhook_config'
     | 'webhook_trigger_auth';
 
 export interface SecretUsageNamedItemDto {

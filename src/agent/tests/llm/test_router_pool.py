@@ -78,7 +78,7 @@ async def _never_cancelled() -> bool:
 def _model_config(provider: str, llm_config: LLMConfigData) -> dict:
     agent = AgentSpec(id=1, name="a", instructions="i", llm=LLMData(provider=provider, config=llm_config))
     context = AgentContext(agent=agent, attachments=[], correlation_id="c", is_cancelled=_never_cancelled)
-    return _build_model_config(context, agent_cryptographer())
+    return _build_model_config(context, agent_cryptographer(), lambda value: None)
 
 
 async def _deployment_params(built_routers, provider: str, llm_config: LLMConfigData) -> dict:

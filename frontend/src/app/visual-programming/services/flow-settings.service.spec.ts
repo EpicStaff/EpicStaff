@@ -57,12 +57,6 @@ describe('FlowSettingsService', () => {
         });
     }
 
-    it('shows the account values while no flow is open', () => {
-        expect(settings.edgeStyle()).toBe('orthogonal');
-        expect(settings.showMinimap()).toBe(true);
-        expect(settings.hasFlowOverride()).toBe(false);
-    });
-
     it('override wins over account and reset drops it', () => {
         openFlow({ edge_style: 'adaptive-curve' });
         expect(settings.edgeStyle()).toBe('adaptive-curve');

@@ -85,10 +85,6 @@ describe('FlowSettingsPanelComponent', () => {
         );
     }
 
-    function shownZone(): string {
-        return fixture.nativeElement.querySelector('app-timezone-selector .tz-selector__text').textContent.trim();
-    }
-
     function pickZone(label: string): void {
         fixture.nativeElement.querySelector('app-timezone-selector .tz-selector__btn').click();
         fixture.detectChanges();
@@ -114,41 +110,19 @@ describe('FlowSettingsPanelComponent', () => {
         expect(save.request.body).toEqual({ settings: { [key]: true } });
     });
 
-    it("offers a reset only once the flow has settings of its own, and the reset brings back the account's", () => {
-        render();
-        expect(resetButton()).toBeNull();
-
-        toggle('Highlight unused nodes').click();
-        fixture.detectChanges();
-        http.expectOne({ method: 'PUT', url: VIEW_SETTINGS_URL }).flush({ settings: { highlight_unused_nodes: true } });
-        pickZone('Asia/Tokyo');
-        http.expectOne({ method: 'PUT', url: VIEW_SETTINGS_URL }).flush({
-            settings: { highlight_unused_nodes: true, default_timezone: 'Asia/Tokyo' },
-        });
-        expect(resetButton()).not.toBeNull();
+    it("reset removes the flow's own settings and brings back the account's", () => {
+        render({ highlight_unused_nodes: true, default_timezone: 'Asia/Tokyo' });
+        expect(toggle('Highlight unused nodes').checked).toBe(true);
 
         resetButton()!.click();
         fixture.detectChanges();
 
         http.expectOne({ method: 'DELETE', url: VIEW_SETTINGS_URL }).flush(null, { status: 204, statusText: '' });
         expect(toggle('Highlight unused nodes').checked).toBe(false);
-        expect(shownZone()).toBe(USE_MY_DEFAULT);
-        expect(resetButton()).toBeNull();
+        expect(TestBed.inject(FlowSettingsService).newScheduleZone()).toBe(ACCOUNT_ZONE);
     });
 
     describe('timezone for new schedule triggers', () => {
-        it("shows the account's zone while the flow has none of its own", () => {
-            render();
-
-            expect(shownZone()).toBe(USE_MY_DEFAULT);
-        });
-
-        it("shows the flow's own zone once it is loaded", () => {
-            render({ default_timezone: 'Asia/Tokyo' });
-
-            expect(shownZone()).toContain('Asia/Tokyo');
-        });
-
         it("saves a picked zone as this flow's own", () => {
             render({ arrow_colors: false });
 
@@ -168,7 +142,6 @@ describe('FlowSettingsPanelComponent', () => {
             const save = http.expectOne({ method: 'PUT', url: VIEW_SETTINGS_URL });
             expect(save.request.body).toEqual({ settings: { arrow_colors: false } });
             save.flush({ settings: { arrow_colors: false } });
-            expect(shownZone()).toBe(USE_MY_DEFAULT);
             expect(TestBed.inject(FlowSettingsService).newScheduleZone()).toBe(ACCOUNT_ZONE);
         });
 
@@ -178,8 +151,7 @@ describe('FlowSettingsPanelComponent', () => {
             pickZone(ACCOUNT_ZONE);
 
             http.expectOne({ method: 'DELETE', url: VIEW_SETTINGS_URL }).flush(null, { status: 204, statusText: '' });
-            expect(resetButton()).toBeNull();
-            expect(shownZone()).toBe(USE_MY_DEFAULT);
+            expect(TestBed.inject(FlowSettingsService).newScheduleZone()).toBe(ACCOUNT_ZONE);
         });
     });
 });

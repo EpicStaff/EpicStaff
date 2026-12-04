@@ -180,7 +180,7 @@ The result file gets the same treatment, assigned *into* `result_data` rather th
 so if scrubbing ever raised, the swallowing `except` leaves `result_data` as `None` instead
 of returning the raw value.
 
-### 4.1 `sandbox_new`: `ExecutionOrchestrator` and `secret_scrubber.py`
+### 4.1 `sandbox_new`: `ExecutionOrchestrator` and `src/shared/secret_scrubber.py`
 
 The code above is `src/sandbox`. In `sandbox_new` the scrub runs once, in
 `ExecutionOrchestrator._build_result` (`worker/application/orchestrator.py`), not in a
@@ -209,6 +209,12 @@ dicts by name drops whichever value loses the key collision: a user secret named
 argument to three `scrub()` calls and a generator would be empty from the second one on.
 
 ### 4.2 `secret_scrubber.py`
+
+`sandbox_new` and the agent service share one scrubber, `src/shared/secret_scrubber.py` (the
+agent masks the LLM and MCP credentials it opens out of its live tool events); `src/sandbox`
+keeps its older copy with a `secrets: dict` API. The shared scrubber is tested in
+`src/agent/tests/shared/test_secret_scrubber.py`, since the shared package has no test target of
+its own.
 
 | Behavior | Why |
 |---|---|

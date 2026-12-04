@@ -24,6 +24,7 @@ import {
     CopyButtonComponent,
     FetchErrorStateComponent,
     LoadingSpinnerComponent,
+    WEBHOOK_TRIGGER_DIALOG_TITLE_ID,
     WebhookLegacyUrlComponent,
     WebhookLegacyUrlStopCheck,
     WebhookTriggerDialogComponent,
@@ -223,6 +224,7 @@ export class WebhookTriggersSectionComponent implements OnInit {
         this.dialog
             .open<WebhookTriggerModel | null, WebhookTriggerDialogData>(WebhookTriggerDialogComponent, {
                 disableClose: true,
+                ariaLabelledBy: WEBHOOK_TRIGGER_DIALOG_TITLE_ID,
                 data: { trigger, readonly },
             })
             .closed.pipe(takeUntilDestroyed(this.destroyRef))

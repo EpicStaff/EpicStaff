@@ -104,6 +104,7 @@ from tables.views.model_view_sets import (
 from tables.views.recycle_bin_views import RecycleBinEmptyView, RecycleBinSettingsView
 from tables.views.sse_views import RunSessionSSEView
 from tables.views.storage_views import StorageAPIView
+from tables.views.subflow_dispatch_views import SubflowDispatchAPIView
 from tables.views.transfer_job_views import TransferJobViewSet
 from tables.views.views import (
     CancelRagIndexingView,
@@ -246,6 +247,11 @@ urlpatterns = [
         )
         for operation in ("read", "write", "delete")
     ],
+    path(
+        "internal/sessions/<int:session_id>/subflow-dispatch/",
+        SubflowDispatchAPIView.as_view(),
+        name="subflow-dispatch",
+    ),
     path("default-models/", DefaultModelsAPIView.as_view(), name="default_models"),
     path(
         "execution-timeout-limits/",

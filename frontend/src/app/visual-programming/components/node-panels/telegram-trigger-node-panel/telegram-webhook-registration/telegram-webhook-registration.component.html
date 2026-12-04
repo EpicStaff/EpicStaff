@@ -163,12 +163,6 @@
                                 current status, then try again.
                             </span>
                         }
-                        @case ('failed-tunnel') {
-                            <span class="telegram-registration__muted telegram-registration__register-error">
-                                Couldn't register the webhook: the trigger's tunnel is not available yet. Check the
-                                trigger's tunnel and try again.
-                            </span>
-                        }
                         @case ('failed-bot-key-rejected') {
                             <span class="telegram-registration__muted telegram-registration__register-error">
                                 {{ botKeyRejectedText }}

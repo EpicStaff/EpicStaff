@@ -79,7 +79,6 @@ const CONFIG_TYPE_LABELS = new Map<SecretUsageResourceType, string>([
     ['realtime_transcription_config', 'Transcription'],
     ['system_one_config', 'System One'],
     ['twilio_channel', 'Twilio Channel'],
-    ['ngrok_webhook_config', 'Ngrok Webhook'],
     ['webhook_trigger_auth', 'Webhook Auth'],
 ]);
 
@@ -198,8 +197,8 @@ export class SecretUsageDialogComponent implements OnInit {
 
     /**
      * Twilio channels open the same Edit dialog the Voice Channels section uses, found by name.
-     * Ngrok and webhook-trigger auth are edited inside the Webhooks section rather than from a
-     * channel of their own, so point the user there with a toast instead of failing silently.
+     * Webhook-trigger auth is edited inside the Webhooks section rather than from a
+     * channel of its own, so point the user there with a toast instead of failing silently.
      */
     private navigateToChannel(item: SecretUsageResourceItem): void {
         if (item.type !== 'twilio_channel') {
@@ -217,7 +216,7 @@ export class SecretUsageDialogComponent implements OnInit {
                 }
                 this.dialog.open<boolean, AddEditChannelDialogData>(AddEditChannelDialogComponent, {
                     disableClose: true,
-                    data: { channel: match, action: 'update' },
+                    data: { channel: match, action: 'update', voiceUrlError: match.twilio?.voice_url_error ?? null },
                 });
             });
     }

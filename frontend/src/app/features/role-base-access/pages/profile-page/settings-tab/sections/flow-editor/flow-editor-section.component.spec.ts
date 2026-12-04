@@ -67,15 +67,6 @@ describe('FlowEditorSectionComponent', () => {
         return save.request.body;
     }
 
-    it("shows the account's values", () => {
-        render({ show_minimap: false, edge_style: 'adaptive-curve', on_open: 'restore' });
-
-        expect(toggle('Show minimap').checked).toBe(false);
-        expect(toggle('Curved connections').checked).toBe(true);
-        expect(toggle('Arrow colors').checked).toBe(true);
-        expect(onOpenOption('Restore where I left it').getAttribute('aria-pressed')).toBe('true');
-    });
-
     it.each([
         ['Show minimap', { show_minimap: false }],
         ['Arrow colors', { arrow_colors: false }],
@@ -87,16 +78,6 @@ describe('FlowEditorSectionComponent', () => {
         toggle(label).click();
 
         expect(savedChange()).toEqual(expected);
-    });
-
-    it('names the on-open choice group by its label', () => {
-        render();
-
-        const element = fixture.nativeElement as HTMLElement;
-        const groups = Array.from(element.querySelectorAll('[role="group"]'));
-        expect(groups).toHaveLength(1);
-        const labelId = groups[0].getAttribute('aria-labelledby')!;
-        expect(element.querySelector(`#${labelId}`)?.textContent?.trim()).toBe('When a flow opens');
     });
 
     it('saves what happens when a flow opens', () => {

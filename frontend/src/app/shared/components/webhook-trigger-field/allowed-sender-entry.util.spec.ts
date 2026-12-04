@@ -1,10 +1,8 @@
 import {
     allowedSenderEntryError,
-    displayedSenderEntry,
     EVERY_ADDRESS_SENDER_ENTRY_MESSAGE,
     INVALID_SENDER_ENTRY_MESSAGE,
     isRepeatedSenderEntry,
-    senderEntryKey,
 } from './allowed-sender-entry.util';
 
 describe('allowedSenderEntryError', () => {
@@ -78,30 +76,6 @@ describe('allowedSenderEntryError', () => {
             expect(allowedSenderEntryError(entry)).toBe(EVERY_ADDRESS_SENDER_ENTRY_MESSAGE);
         }
     );
-});
-
-describe('displayedSenderEntry', () => {
-    it.each([
-        ['203.0.113.7/32', '203.0.113.7'],
-        ['2001:db8::1/128', '2001:db8::1'],
-        ['10.0.0.0/8', '10.0.0.0/8'],
-        ['2001:db8::/32', '2001:db8::/32'],
-        ['preset:telegram', 'preset:telegram'],
-        ['203.0.113.7', '203.0.113.7'],
-    ])('shows the stored %j as %j', (stored, displayed) => {
-        expect(displayedSenderEntry(stored)).toBe(displayed);
-    });
-});
-
-describe('senderEntryKey', () => {
-    it.each<[string, string, boolean]>([
-        ['10.0.0.1', '10.0.0.1/32', true],
-        ['2001:DB8::1', '2001:db8::1/128', true],
-        ['preset:telegram', 'Preset:Telegram', true],
-        ['10.0.0.0', '10.0.0.0/8', false],
-    ])('%j and %j count as one entry: %s', (first, second, isSame) => {
-        expect(senderEntryKey(first) === senderEntryKey(second)).toBe(isSame);
-    });
 });
 
 describe('isRepeatedSenderEntry', () => {

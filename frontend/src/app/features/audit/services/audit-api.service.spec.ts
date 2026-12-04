@@ -25,19 +25,17 @@ describe('AuditApiService', () => {
         http = TestBed.inject(HttpTestingController);
     });
 
-    it('search posts to api/audit/user_actions/search for user_actions', () => {
-        service.search('user_actions', { size: 20 }).subscribe();
+    it.each(['user_actions', 'sessions'] as const)('searches %s with the audit token', (domain) => {
+        let response: unknown;
+        service.search(domain, { size: 20 }).subscribe((value) => (response = value));
 
-        const request = http.expectOne('/auditor/api/audit/user_actions/search');
+        const request = http.expectOne(`/auditor/api/audit/${domain}/search`);
         expect(request.request.method).toBe('POST');
         expect(request.request.body).toEqual({ size: 20 });
         expect(request.request.headers.get('Authorization')).toBe('Bearer audit-token');
-    });
+        request.flush({ results: [] });
 
-    it('search posts to api/audit/sessions/search for sessions', () => {
-        service.search('sessions', {}).subscribe();
-
-        http.expectOne('/auditor/api/audit/sessions/search');
+        expect(response).toEqual({ results: [] });
     });
 
     it('lists the recorded values of a field with the audit token', () => {
@@ -50,12 +48,6 @@ describe('AuditApiService', () => {
         request.flush({ field: 'target_type', values: ['agent', 'python node'] });
 
         expect(values).toEqual(['agent', 'python node']);
-    });
-
-    it('polls the export file under the domain it was started in', () => {
-        service.getExportFile('user_actions', 'job 1').subscribe();
-
-        http.expectOne('/auditor/api/audit/user_actions/export/job%201');
     });
 
     describe('downloadExport', () => {

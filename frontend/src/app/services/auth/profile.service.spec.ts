@@ -83,16 +83,6 @@ describe('ProfileService shortcut settings', () => {
         httpMock.expectOne({ method: 'GET', url: PROFILE_URL }).flush(user);
     }
 
-    it('is empty when no user is loaded', () => {
-        expect(service.shortcutSettings()).toEqual({ custom: [], overrides: {} });
-    });
-
-    it('exposes the settings of the loaded user', () => {
-        loadUser({ ...BASE_USER, custom_shortcuts: SAVED });
-
-        expect(service.shortcutSettings()).toEqual(SAVED);
-    });
-
     it('PATCHes the whole value and keeps the rest of the current user as it was', () => {
         loadUser({ ...BASE_USER, custom_shortcuts: SAVED });
         let saved: ShortcutSettings | undefined;

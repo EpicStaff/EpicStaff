@@ -1,8 +1,7 @@
 """Telegram trigger: a Telegram update, sent as a test run, reaches the flow through the node's fields.
 
 Only the test-run path: Telegram itself cannot reach the e2e stack. A Telegram trigger needs a
-public https address (an ngrok tunnel, or the direct provider with a public
-WEBHOOK_PUBLIC_BASE_URL) and the bot is registered at the fixed api.telegram.org, so an update
+public https address (WEBHOOK_PUBLIC_BASE_URL) and the bot is registered at the fixed api.telegram.org, so an update
 posted by Telegram needs the internet. The node is saved without
 a webhook trigger or a bot token (both optional); its registration then fails and is only
 logged. A test run starts the flow at the node with the payload as `telegram_payload`, as a
