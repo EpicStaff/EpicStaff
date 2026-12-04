@@ -155,7 +155,23 @@ class RoleManagementService(CrossOrgResourceService):
             rules_copied = self._access_editor.copy_access(
                 source=source, target=role, actor=effective
             )
+            # Imported here: the plugins app depends on rbac, so a module-level import cycles.
+            from plugins.access.role_permission_service import PluginRolePermissionService
+            from plugins.audit import log_role_plugin_actions
+
+            plugin_changes = PluginRolePermissionService().copy_role_permissions(
+                actor, source, role, effective
+            )
             record_user_action(action=UserAction.CREATED, org_id=target_org_id, target=role)
+        for grant, before, after in plugin_changes:
+            log_role_plugin_actions(
+                actor,
+                role_id=role.pk,
+                org_id=role.org_id,
+                identifier=grant.plugin.identifier,
+                before=before,
+                after=after,
+            )
         response_role = self._build_role_response(role_id=role.id)
         response_role._entity_permissions_copied = rules_copied
         return response_role
