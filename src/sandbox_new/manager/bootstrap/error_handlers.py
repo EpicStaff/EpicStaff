@@ -1,7 +1,17 @@
-"""Handlers for this service's own domain errors.
+"""Handlers for this service's own errors, and the one place they meet HTTP.
+
+The status each error class is answered with is chosen here and nowhere else:
+
+- `NotFoundError` and `ExecutionNotFoundError`: 404, the addressed resource is missing.
+- `ConflictError`: 409, the request conflicts with what is stored.
+- `BadRequestError`: 400, the request itself is invalid.
+- `SandboxOverloadedError`: 503 with `Retry-After`, the sandbox is full for now.
+
+The build errors in `manager.application.ports.errors` have no handler: they are never
+raised as a request error, but recorded on the failed venv or wheel.
 
 The HTTP boundary decides what a client is told. The code is the error class's own
-(`code` on each class in `manager.domain.errors`); the text for it is a fixed `detail`
+(the `code` on each error class); the text for it is a fixed `detail`
 that names no id or internal name, chosen in `manager.presentation.rest.error_answers`
 so a failed venv or wheel reads the same. The error's own text and fields --
 the ids, names and counts it is about -- go to the log only. The django gateway hands a
@@ -14,6 +24,7 @@ from foundation.utils.litestar import error_handler
 from litestar import Request, Response, status_codes
 from loguru import logger
 
+from manager.application.intake import SandboxOverloadedError
 from manager.domain import errors
 from manager.presentation.rest.error_answers import public_error
 
@@ -52,8 +63,8 @@ def handle_bad_request_error(request: Request, error: errors.BadRequestError) ->
     return _refuse(request, error, status_codes.HTTP_400_BAD_REQUEST)
 
 
-@error_handler.registry(errors.SandboxOverloadedError)
-def handle_overloaded_error(request: Request, error: errors.SandboxOverloadedError) -> Response:
+@error_handler.registry(SandboxOverloadedError)
+def handle_overloaded_error(request: Request, error: SandboxOverloadedError) -> Response:
     # Not logged here: the intake gate already logs every refusal as a BENCH checkpoint.
     # Built directly rather than through `create_response`, which takes no headers;
     # the envelope is the same one it produces.

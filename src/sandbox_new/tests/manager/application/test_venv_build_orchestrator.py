@@ -10,7 +10,8 @@ import pytest
 
 from manager.application.orchestrators import VenvBuildOrchestrator
 from manager.domain.enums import VenvStatus, WheelStatus
-from manager.domain.errors import UVPackageNotFoundError, VenvNotFoundError
+from manager.application.ports.errors import PackageNotFoundError
+from manager.domain.errors import VenvNotFoundError
 from manager.domain.models import CustomLibrary, Wheel
 from tests.builders import make_library, make_venv
 from tests.fakes import FakeUnitOfWork
@@ -104,7 +105,7 @@ async def test_a_uv_failure_keeps_its_text_naming_the_users_package(
     uow, uv_provider, venvs_dir, file_storage
 ):
     stored = uow.venv_repo.seed(make_venv(libs=[make_library(name="ghost-package")]))[0]
-    uv_provider.fail_apply = UVPackageNotFoundError(package="ghost-package")
+    uv_provider.fail_apply = PackageNotFoundError(package="ghost-package")
 
     await VenvBuildOrchestrator(uow, uv_provider, file_storage).build(stored)
 

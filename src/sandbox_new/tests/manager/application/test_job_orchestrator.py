@@ -16,13 +16,12 @@ import pytest
 
 from common.failure_codes import SandboxFailureCode
 from manager.application.holding import JobHoldingRegistry
-from manager.application.intake import IntakeGate
+from manager.application.intake import IntakeGate, SandboxOverloadedError
 from manager.application.orchestrators import JobOrchestrator
 from manager.application.registry import ExecutionRegistry
 from manager.bootstrap import di as manager_di
 from manager.domain.enums import ExecutionStatus, VenvStatus
 from manager.domain.errors import (
-    SandboxOverloadedError,
     SecretNotDecryptableError,
     SystemVenvNotFoundError,
     VenvNotFoundError,

@@ -30,6 +30,7 @@ from manager.application.ports import (
     AbstractUnitOfWork,
     AbstractUVProvider,
 )
+from manager.application.ports.errors import EnvironmentBuildError
 from manager.application.registry import ExecutionRegistry
 from manager.domain.enums import (
     ExecutionStatus,
@@ -50,7 +51,6 @@ from manager.domain.errors import (
     SystemVenvNotFoundError,
     SystemVenvProtectedError,
     UnsupportedUploadError,
-    UVBuildError,
     VenvNotFoundError,
     WheelInUseError,
     WheelNameMismatchError,
@@ -1086,12 +1086,12 @@ class WheelBuildOrchestrator:
         can still take it.
 
         Raises:
-            UVBuildError: There is no source archive, or the build produced nothing.
+            EnvironmentBuildError: There is no source archive, or the build produced nothing.
             WheelNameMismatchError: The source builds a different distribution.
             WheelVersionTakenError: This library already holds that version.
         """
         if wheel.source_key is None or wheel.source_filename is None:
-            raise UVBuildError("This wheel has no source archive to build.")
+            raise EnvironmentBuildError("This wheel has no source archive to build.")
 
         archive = await self.file_storage.get(wheel.source_key)
         with tempfile.TemporaryDirectory() as workspace:

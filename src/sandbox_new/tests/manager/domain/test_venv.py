@@ -3,6 +3,7 @@
 import pytest
 from pydantic import ValidationError
 
+from manager.application.ports import errors as port_errors
 from manager.domain import errors
 from manager.domain.enums import VenvStatus
 from manager.domain.models import Library, Venv
@@ -267,7 +268,7 @@ def test_venv_mark_as_completed_clears_the_error():
             id="domain-error-naming-an-id",
         ),
         pytest.param(
-            errors.UVPackageNotFoundError(package="ghost"),
+            port_errors.PackageNotFoundError(package="ghost"),
             "package_not_found",
             "Package 'ghost' does not exist.",
             id="uv-package-not-found",
@@ -287,7 +288,7 @@ def test_venv_mark_as_failed_records_the_code_and_keeps_only_the_users_own_words
 
 def test_venv_set_libs_clears_the_failure_code_with_the_text():
     venv = make_venv()
-    venv.mark_as_failed(errors.UVPackageNotFoundError(package="ghost"))
+    venv.mark_as_failed(port_errors.PackageNotFoundError(package="ghost"))
 
     venv.set_libs([make_library(name="pandas")])
 

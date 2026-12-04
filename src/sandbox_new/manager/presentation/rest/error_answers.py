@@ -1,4 +1,4 @@
-"""What a client reads for each domain error code.
+"""What a client reads for each error code of this service.
 
 Chosen here, at the boundary, and nowhere else: a fixed text per code that names no id
 or internal name. Two places answer with it -- a refused request (the handlers in
@@ -9,11 +9,13 @@ error's own text and fields stay in the log.
 
 from foundation.schemas import ErrorDetailSchema
 
+from manager.application.intake import SandboxOverloadedError
+from manager.application.ports import errors as port_errors
 from manager.domain import errors
 
 __all__ = ["failure_text", "public_error"]
 
-# Read for a failure that is no domain error, and for a stored code nothing here knows
+# Read for a failure that is none of this service's errors, and for a stored code nothing here knows
 # (one written by a newer release, or renamed since).
 _SERVER_FAILURE_TEXT = "The build failed because of a server error."
 
@@ -56,11 +58,11 @@ _ANSWERS: dict[str, str] = {
     ),
     # For a build failure whose own text was not kept: the generic one stored by earlier
     # releases, which the data migration drops.
-    errors.UVBuildError.code: "The environment couldn't be built.",
+    port_errors.EnvironmentBuildError.code: "The environment couldn't be built.",
     errors.SecretNotDecryptableError.code: (
         "A secret couldn't be decrypted, so the code wasn't run."
     ),
-    errors.SandboxOverloadedError.code: "The sandbox is full; retry later.",
+    SandboxOverloadedError.code: "The sandbox is full; retry later.",
 }
 
 

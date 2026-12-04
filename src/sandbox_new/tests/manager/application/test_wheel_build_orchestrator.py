@@ -17,7 +17,7 @@ import pytest
 
 from manager.application.orchestrators import WheelBuildOrchestrator
 from manager.domain.enums import WheelStatus
-from manager.domain.errors import UVBuildError
+from manager.application.ports.errors import EnvironmentBuildError
 from manager.domain.models import CustomLibrary, Wheel
 
 BUILT_WHEEL = "my_library-1.4.2-py3-none-any.whl"
@@ -141,7 +141,7 @@ async def test_a_build_that_fails_says_why_on_the_row_instead_of_raising(
     orchestrator, uv_provider, uow, declared, library
 ):
     """The source's own build output is the user's to read: it says what to fix."""
-    uv_provider.fail_build_wheel = UVBuildError(
+    uv_provider.fail_build_wheel = EnvironmentBuildError(
         "Could not build a wheel from this source: ModuleNotFoundError: No module named 'hatch'"
     )
     wheel = declared(tar_archive({"my-library-1.4.2/pyproject.toml": PYPROJECT}))

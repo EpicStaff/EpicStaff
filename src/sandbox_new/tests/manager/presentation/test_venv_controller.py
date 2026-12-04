@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 import pytest
 from litestar import status_codes
 
+from manager.application.ports import errors as port_errors
 from manager.domain import errors
 from manager.domain.enums import VenvStatus
 from tests.builders import make_library, make_venv
@@ -138,12 +139,12 @@ GENERIC_FAILURE = "The build failed because of a server error."
             id="id-bearing-domain-error",
         ),
         pytest.param(
-            errors.UVVersionNotFoundError(package="pandas", specification=">=99"),
+            port_errors.PackageVersionNotFoundError(package="pandas", specification=">=99"),
             "Package 'pandas' has no version matching '>=99'.",
             id="uv-failure-keeps-its-text",
         ),
         pytest.param(
-            errors.UVBuildError(),
+            port_errors.EnvironmentBuildError(),
             "The environment couldn't be built.",
             id="uv-generic-build-failure",
         ),

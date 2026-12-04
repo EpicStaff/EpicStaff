@@ -39,10 +39,22 @@ class ErrorDetailSchema(Schema):
 
     Serialised with every key, `attr` and `context` included as null when absent, so a
     client reads the same four keys from every item.
+
+    `detail` is always safe to show the end user as it is: a client may put it on screen
+    without filtering. Raw material -- tracebacks, exception text, a provider's or an
+    upstream service's response, server paths, tool output, ids, hosts, storage keys --
+    never goes into it; it is written to the log. An id a client needs goes in `context`.
     """
 
     code: str = Field(description="Machine-readable name for what went wrong.")
-    detail: str = Field(description="What went wrong, in words.")
+    detail: str = Field(
+        description=(
+            "What went wrong, in words safe to show the end user as they are. Never raw "
+            "material: tracebacks, exception text, provider or upstream responses, server "
+            "paths, tool output, ids, hosts or storage keys go to the log, not here. Ids "
+            "a client needs belong in `context`."
+        )
+    )
     attr: str | None = Field(
         default=None,
         description=(

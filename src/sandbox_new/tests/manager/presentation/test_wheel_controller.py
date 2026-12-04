@@ -17,7 +17,7 @@ import pytest
 from litestar import status_codes
 
 from manager.domain.enums import WheelStatus
-from manager.domain.errors import UVBuildError
+from manager.application.ports.errors import EnvironmentBuildError
 from manager.domain.models import CustomLibrary, Wheel
 
 WHEEL_NAME = "my_library-1.0.0-py3-none-any.whl"
@@ -186,7 +186,7 @@ def test_retrieve_of_a_version_whose_build_failed_reads_as_the_build_output(
     client, path, uow, library
 ):
     failure = "Could not build a wheel from this source: No module named 'setuptools'"
-    stored = failed_version(uow, library, UVBuildError(failure))
+    stored = failed_version(uow, library, EnvironmentBuildError(failure))
 
     assert client.get(f"{path}/{stored.id}").json()["error"] == failure
 

@@ -12,14 +12,9 @@ __all__ = [
     "CustomLibraryStillBuildingError",
     "ExecutionNotFoundError",
     "NotFoundError",
-    "SandboxOverloadedError",
     "SecretNotDecryptableError",
     "SystemVenvNotFoundError",
     "SystemVenvProtectedError",
-    "UVBuildError",
-    "UVDependencyResolutionError",
-    "UVPackageNotFoundError",
-    "UVVersionNotFoundError",
     "UnsupportedUploadError",
     "VenvNotFoundError",
     "WheelInUseError",
@@ -37,7 +32,7 @@ SERVER_ERROR_CODE = "server_error"
 
 
 class BaseError(Exception):
-    """Base class for domain errors.
+    """Base class for domain errors, and for the application's errors that build on it.
 
     Every subclass names its own `code`: what went wrong, stable and snake_case, never
     renamed when the wording changes. The keyword arguments name what the error is
@@ -55,8 +50,8 @@ class BaseError(Exception):
     # True only when every text the error can carry is built from the user's own input
     # -- a package name, a version specification, their own source's build output --
     # and never from an id or the sandbox's own state. The build output is not free of
-    # paths: the build backend runs in a temporary directory, and the lines
-    # `UVBuildError` keeps can quote paths inside it (`/tmp/tmpk3x9/pkg/README.md`).
+    # paths: the build backend runs in a temporary directory, and the lines a failed
+    # wheel build keeps can quote paths inside it (`/tmp/tmpk3x9/pkg/README.md`).
     message_is_for_users: ClassVar[bool] = False
 
     def __init__(self, message: str = "", **fields: object) -> None:
@@ -67,19 +62,19 @@ class BaseError(Exception):
 
 
 class NotFoundError(BaseError):
-    """The addressed resource does not exist. Rendered as 404."""
+    """The addressed resource does not exist."""
 
     code: ClassVar[str] = "not_found"
 
 
 class ConflictError(BaseError):
-    """The request clashes with what is already stored. Rendered as 409."""
+    """The request conflicts with what is already stored."""
 
     code: ClassVar[str] = "conflict"
 
 
 class BadRequestError(BaseError):
-    """The request itself is wrong, whatever is stored. Rendered as 400.
+    """The request itself is invalid, whatever is stored.
 
     For what the schemas cannot check on their own: a rule that needs the stored
     state, such as an uploaded wheel belonging to a different library.
@@ -214,51 +209,9 @@ class SecretNotDecryptableError(BadRequestError):
     default_message: str = "Secret '{name}' could not be decrypted; the job was not run."
 
 
-class UVBuildError(BaseError):
-    code: ClassVar[str] = "build_failed"
-    message_is_for_users: ClassVar[bool] = True
-    default_message: str = "The environment couldn't be built."
-
-
-class UVPackageNotFoundError(BaseError):
-    code: ClassVar[str] = "package_not_found"
-    message_is_for_users: ClassVar[bool] = True
-    default_message: str = "Package '{package}' does not exist."
-
-
-class UVVersionNotFoundError(BaseError):
-    code: ClassVar[str] = "package_version_not_found"
-    message_is_for_users: ClassVar[bool] = True
-    default_message: str = "Package '{package}' has no version matching '{specification}'."
-
-
-class UVDependencyResolutionError(BaseError):
-    code: ClassVar[str] = "dependency_conflict"
-    message_is_for_users: ClassVar[bool] = True
-    default_message: str = (
-        "Package '{package}' requires versions of its dependencies "
-        "that conflict with the other requested packages."
-    )
-
-
 class ExecutionNotFoundError(BaseError):
     code: ClassVar[str] = "execution_not_found"
     default_message: str = "Execution(id={execution_id}) not found."
 
     def __init__(self, execution_id: str) -> None:
         super().__init__(execution_id=execution_id)
-
-
-class SandboxOverloadedError(BaseError):
-    """The sandbox cannot take another execution now.
-
-    Args:
-        retry_after: Seconds the caller should wait before re-posting.
-    """
-
-    code: ClassVar[str] = "overloaded"
-    default_message: str = "The sandbox is full; retry later."
-
-    def __init__(self, *, retry_after: int) -> None:
-        super().__init__()
-        self.retry_after = retry_after

@@ -10,7 +10,7 @@ import pytest
 from pydantic import ValidationError
 
 from manager.domain.enums import WheelStatus
-from manager.domain.errors import UVBuildError
+from manager.application.ports.errors import EnvironmentBuildError
 from manager.domain.models import Wheel
 
 SHA256 = "a" * 64
@@ -94,7 +94,7 @@ def test_failing_records_the_code_and_keeps_the_users_own_words():
     keeps the failure's own words only when they name nothing but the user's input."""
     wheel = make_wheel()
 
-    wheel.mark_as_failed(UVBuildError("Could not build a wheel from this source."))
+    wheel.mark_as_failed(EnvironmentBuildError("Could not build a wheel from this source."))
 
     assert wheel.status is WheelStatus.FAILED
     assert (wheel.error_code, wheel.error) == (

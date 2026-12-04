@@ -17,6 +17,8 @@ from litestar.testing import create_test_client
 from loguru import logger
 
 import manager.bootstrap  # noqa: F401  registers the error handlers
+from manager.application import intake
+from manager.application.ports import errors as port_errors
 from manager.domain import errors
 
 # Values no fixed text could contain by chance: if one shows up in the answer, the
@@ -166,19 +168,23 @@ def test_a_refusal_has_its_own_code_and_a_fixed_text_while_the_log_keeps_the_err
 
 
 def subclasses(base: type) -> set[type]:
-    """Every class under `base` that `manager.domain.errors` itself defines."""
+    """Every class under `base` that this service itself defines, in any of its modules.
+
+    Matched by package rather than by a list of modules, so an error class declared in a
+    new module is checked without anyone remembering to add it here.
+    """
     found = set()
     for subclass in base.__subclasses__():
-        if subclass.__module__ == errors.__name__:
+        if subclass.__module__.startswith("manager."):
             found |= {subclass} | subclasses(subclass)
     return found
 
 
-DOMAIN_ERRORS = sorted(subclasses(errors.BaseError), key=lambda error_class: error_class.__name__)
+SERVICE_ERRORS = sorted(subclasses(errors.BaseError), key=lambda error_class: error_class.__name__)
 
 
-def test_no_two_domain_errors_share_a_code():
-    codes = [error_class.code for error_class in DOMAIN_ERRORS]
+def test_no_two_error_classes_share_a_code():
+    codes = [error_class.code for error_class in SERVICE_ERRORS]
 
     assert len(codes) == len(set(codes))
 
@@ -196,7 +202,7 @@ def test_every_domain_error_a_handler_answers_has_a_case_here():
 
 
 def test_an_overloaded_sandbox_answers_503_with_retry_after_and_a_fixed_text():
-    response, _ = refusal_of(errors.SandboxOverloadedError(retry_after=17))
+    response, _ = refusal_of(intake.SandboxOverloadedError(retry_after=17))
 
     assert response.status_code == status_codes.HTTP_503_SERVICE_UNAVAILABLE
     assert response.headers["Retry-After"] == "17"
@@ -204,14 +210,14 @@ def test_an_overloaded_sandbox_answers_503_with_retry_after_and_a_fixed_text():
     assert (error["code"], error["detail"]) == ("overloaded", "The sandbox is full; retry later.")
 
 
-def test_only_the_uv_failures_keep_their_own_words_for_the_user():
+def test_only_the_build_failures_keep_their_own_words_for_the_user():
     """A failed build shows these errors' text as it is: each one must name nothing but
     the user's own input. Adding a class here is a decision, not a side effect."""
-    kept = {error_class for error_class in DOMAIN_ERRORS if error_class.message_is_for_users}
+    kept = {error_class for error_class in SERVICE_ERRORS if error_class.message_is_for_users}
 
     assert kept == {
-        errors.UVBuildError,
-        errors.UVPackageNotFoundError,
-        errors.UVVersionNotFoundError,
-        errors.UVDependencyResolutionError,
+        port_errors.EnvironmentBuildError,
+        port_errors.PackageNotFoundError,
+        port_errors.PackageVersionNotFoundError,
+        port_errors.DependencyConflictError,
     }

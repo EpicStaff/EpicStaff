@@ -13,7 +13,8 @@ import zipfile
 from litestar import status_codes
 
 from manager.domain.enums import WheelStatus
-from manager.domain.errors import UVBuildError, WheelNameMismatchError
+from manager.application.ports.errors import EnvironmentBuildError
+from manager.domain.errors import WheelNameMismatchError
 from manager.domain.models import CustomLibrary, Wheel
 
 WHEEL_NAME = "My_Library-1.0.0-py3-none-any.whl"
@@ -72,7 +73,7 @@ def test_list_carries_the_state_of_each_librarys_versions(client, uow):
         CustomLibrary(name="a"), CustomLibrary(name="b"), CustomLibrary(name="c")
     )
     uow.wheel_repo.seed(
-        make_wheel(failing.id, WheelStatus.FAILED, UVBuildError(BUILD_FAILURE)),
+        make_wheel(failing.id, WheelStatus.FAILED, EnvironmentBuildError(BUILD_FAILURE)),
         make_wheel(building.id, WheelStatus.PROCESSING),
     )
 
@@ -88,7 +89,7 @@ def test_list_carries_the_state_of_each_librarys_versions(client, uow):
 
 def test_retrieve_carries_the_state_of_the_librarys_versions(client, uow):
     stored = uow.custom_library_repo.seed(CustomLibrary(name="my-library"))[0]
-    uow.wheel_repo.seed(make_wheel(stored.id, WheelStatus.FAILED, UVBuildError(BUILD_FAILURE)))
+    uow.wheel_repo.seed(make_wheel(stored.id, WheelStatus.FAILED, EnvironmentBuildError(BUILD_FAILURE)))
 
     body = client.get(f"/custom-libraries/{stored.id}").json()
 

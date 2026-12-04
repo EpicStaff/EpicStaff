@@ -14,7 +14,7 @@ from models.graph_models import (
 )
 from models.state import State
 from services.graph.exceptions import NODE_FAILED_CODE
-from utils.node_label import runtime_node_name_to_label
+from src.shared.runtime_node_name import runtime_node_name_to_label
 
 
 class CustomSessionMessageWriter:
