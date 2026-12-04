@@ -56,6 +56,9 @@
                     {{ actionLabel(action) }}
                 </div>
             }
+            @if (autoGrantNewEntities() !== null) {
+                <div class="action-col">New items</div>
+            }
         </div>
 
         @if (!readonly()) {
@@ -152,6 +155,9 @@
                                         }
                                     </div>
                                 }
+                                @if (autoGrantNewEntities() !== null) {
+                                    <div class="action-cell"></div>
+                                }
                             </div>
                         }
 
@@ -177,6 +183,23 @@
                                 </div>
                                 <div class="resource-info">
                                     <span class="resource-name">
+                                        @if (resource.expandable && rowExpansion()) {
+                                            <button
+                                                type="button"
+                                                class="expand-button"
+                                                [attr.aria-expanded]="isExpanded(resource.code)"
+                                                [attr.aria-label]="expandLabel(resource)"
+                                                [matTooltip]="expandLabel(resource)"
+                                                (click)="onResourceExpandToggle(resource)"
+                                            >
+                                                <app-svg-icon
+                                                    [icon]="
+                                                        isExpanded(resource.code) ? 'chevron-down' : 'chevron-right'
+                                                    "
+                                                    size="14px"
+                                                />
+                                            </button>
+                                        }
                                         @if (resource.iconUrl) {
                                             <img
                                                 class="resource-icon"
@@ -203,14 +226,16 @@
                                         (focusout)="cellTooltipRef.hide()"
                                     >
                                         @if (isApplicable(resource, action)) {
-                                            @if (!readonly() || isChecked(resource.code, action.code)) {
+                                            @if (!readonly() || isCellOn(resource.code, action.code)) {
                                                 <app-checkbox
+                                                    #cellBox
                                                     [class.recommended]="isRecommended(resource.code, action.code)"
                                                     color="secondary"
                                                     [ariaLabel]="cellAriaLabel(resource, action.code)"
-                                                    [checked]="isChecked(resource.code, action.code)"
+                                                    [checked]="isCellTicked(resource.code, action.code)"
+                                                    [indeterminate]="isCellIndeterminate(resource.code, action.code)"
                                                     [disabled]="isCellDisabled(resource.code, action.code)"
-                                                    (checkedChange)="onPermissionCellToggle(resource.code, action.code)"
+                                                    (changed)="onPermissionCellToggle(resource, action.code, cellBox)"
                                                 />
                                             }
                                         } @else {
@@ -218,7 +243,36 @@
                                         }
                                     </div>
                                 }
+                                @if (autoGrantNewEntities() !== null) {
+                                    <div class="action-cell auto-grant-cell">
+                                        @if (resource.supportsAutoGrant) {
+                                            @if (readonly()) {
+                                                <span
+                                                    class="auto-grant-state"
+                                                    [matTooltip]="autoGrantLabel(resource)"
+                                                    >{{ isAutoGrantOn(resource.code) ? 'On' : 'Off' }}</span
+                                                >
+                                            } @else {
+                                                <app-checkbox
+                                                    color="secondary"
+                                                    [ariaLabel]="autoGrantLabel(resource)"
+                                                    [checked]="isAutoGrantOn(resource.code)"
+                                                    (changed)="onAutoGrantToggle(resource, $event)"
+                                                />
+                                            }
+                                        }
+                                    </div>
+                                }
                             </div>
+
+                            @if (rowErrors().get(resource.code); as error) {
+                                <p
+                                    class="row-error"
+                                    role="alert"
+                                >
+                                    {{ error }}
+                                </p>
+                            }
 
                             @if (!readonly()) {
                                 @let rec = recommendationFor(resource.code);
@@ -257,6 +311,15 @@
                                             >Dismiss</app-button
                                         >
                                     }
+                                </div>
+                            }
+
+                            @if (isExpanded(resource.code) && rowExpansion(); as expansion) {
+                                <div class="row-expansion">
+                                    <ng-container
+                                        [ngTemplateOutlet]="expansion"
+                                        [ngTemplateOutletContext]="{ $implicit: resource }"
+                                    />
                                 </div>
                             }
                         }

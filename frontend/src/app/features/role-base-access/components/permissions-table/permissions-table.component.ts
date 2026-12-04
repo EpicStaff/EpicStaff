@@ -1,3 +1,4 @@
+import { NgTemplateOutlet } from '@angular/common';
 import {
     ChangeDetectionStrategy,
     Component,
@@ -7,11 +8,12 @@ import {
     input,
     output,
     signal,
+    TemplateRef,
     viewChildren,
 } from '@angular/core';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { AppSvgIconComponent, ButtonComponent, CheckboxComponent, SearchComponent } from '@shared/components';
-import { ActionCode, CatalogAction, CatalogResponse } from '@shared/models';
+import { ActionCode, CatalogAction, CatalogResponse, ResourceCode } from '@shared/models';
 
 import { ACTION_ICONS } from '../../constants/permission-table.constant';
 import { PermissionMatrixGroup, PermissionMatrixRow } from './permission-matrix.model';
@@ -19,12 +21,32 @@ import { catalogMatrixGroups, permissionKey } from './permission-matrix.util';
 
 type TriState = 'checked' | 'indeterminate' | 'empty';
 
+/** Whether every item of a type has an action (Default Actions and per-item rules together), some, or none. */
+type ResourceActionState = 'all' | 'some' | 'none';
+
+/** What "new {items}" reads as, by resource type; any other type falls back to its lowercased label. */
+const ITEMS_NOUN: Partial<Record<string, string>> = {
+    [ResourceCode.Flows]: 'flows',
+    [ResourceCode.Agents]: 'agents',
+    [ResourceCode.Tools]: 'tools',
+    [ResourceCode.KnowledgeSources]: 'knowledge sources',
+    [ResourceCode.Secrets]: 'secrets',
+    [ResourceCode.Files]: 'files',
+};
+
 @Component({
     selector: 'app-permissions-table',
     templateUrl: './permissions-table.component.html',
     styleUrls: ['./permissions-table.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [AppSvgIconComponent, SearchComponent, CheckboxComponent, ButtonComponent, MatTooltipModule],
+    imports: [
+        AppSvgIconComponent,
+        SearchComponent,
+        CheckboxComponent,
+        ButtonComponent,
+        MatTooltipModule,
+        NgTemplateOutlet,
+    ],
 })
 export class PermissionsTableComponent {
     catalog = input.required<CatalogResponse>();
@@ -36,9 +58,20 @@ export class PermissionsTableComponent {
     /** Set of `${resource}:${action}` keys the actor is NOT allowed to grant (ceiling rule).
      *  Ignored in readonly mode (all cells are already non-interactive). */
     disabledPermissions = input<ReadonlySet<string>>(new Set<string>());
+    /** By cell key (`<code>:<action>`), for types with per-item rules: whether every item has the action, some or
+     *  none. Such a cell shows this instead of the Default Actions tick; a cell without an entry shows the tick. */
+    resourceActionStates = input<ReadonlyMap<string, ResourceActionState>>(new Map());
+    /** "Apply Default Actions to new {items}" by resource type; a type left out reads as on. `null` hides the column
+     *  (a built-in role, which behaves as on). */
+    autoGrantNewEntities = input<ReadonlyMap<string, boolean> | null>(null);
+    /** Why the backend refused a row's actions, by row code; shown under the row. */
+    rowErrors = input<ReadonlyMap<string, string>>(new Map());
+    /** What an expanded row shows (its rules on single items); without it no row has an expand control. */
+    rowExpansion = input<TemplateRef<{ $implicit: PermissionMatrixRow }>>();
 
-    /** `resourceType` is the row's code: a catalog resource code or an extension row's code. */
-    permissionToggle = output<{ resourceType: string; action: ActionCode }>();
+    /** `resourceType` is the row's code: a catalog resource code or an extension row's code. `select` is what the
+     *  click asks for: a cell showing "all" or "some" items is unticked everywhere. */
+    permissionToggle = output<{ resourceType: string; action: ActionCode; select: boolean }>();
     /** Toggles ALL applicable & grantable actions for a resource on/off. */
     resourceToggle = output<{ resourceCode: string; select: boolean }>();
     /** Toggles ALL applicable & grantable actions across every resource in a group. */
@@ -49,6 +82,8 @@ export class PermissionsTableComponent {
     clearAllClick = output<void>();
     /** Adds the missing recommended keys triggered by a specific resource to the selection. */
     enableRecommendedForResource = output<{ resourceCode: string; keys: string[] }>();
+    autoGrantToggle = output<{ resourceType: string; value: boolean }>();
+    resourceExpandToggle = output<{ resourceCode: string; expanded: boolean }>();
 
     /** Not Tab stops: a row takes the focus when its recommendation banner, and the button that had it, goes. */
     private readonly resourceRows = viewChildren<ElementRef<HTMLElement>>('resourceRow');
@@ -62,6 +97,7 @@ export class PermissionsTableComponent {
     dismissedSignatures = signal<Set<string>>(new Set());
     lastToggledResources = signal<Set<string>>(new Set());
     lastShownPendingResourceCode = signal<string | null>(null);
+    protected readonly expandedResources = signal<ReadonlySet<string>>(new Set());
 
     totalSelected = computed(() => this.selectedPermissions().size);
 
@@ -71,6 +107,11 @@ export class PermissionsTableComponent {
     ]);
 
     private readonly allRows = computed<PermissionMatrixRow[]>(() => this.groups().flatMap((group) => group.rows));
+
+    /** Catalog rows follow the strict rule "every action requires View"; extension rows have their own `requires`. */
+    private readonly catalogCodes = computed<ReadonlySet<string>>(
+        () => new Set(this.catalog().resource_types.map((resourceType) => resourceType.code))
+    );
 
     /** The row each cell key belongs to. Row codes may contain `:` themselves, so a key is never split to find it. */
     private readonly rowCodeByKey = computed<Map<string, string>>(() => {
@@ -292,8 +333,22 @@ export class PermissionsTableComponent {
     }
 
     private hasGrantedPermission(row: PermissionMatrixRow): boolean {
-        const selected = this.selectedPermissions();
-        return row.actions.some((action) => selected.has(permissionKey(row.code, action)));
+        return row.actions.some((action) => this.isCellOn(row.code, action));
+    }
+
+    /** Ticked: the type's state when it has one ("some" counts as on), else the Default Actions tick. */
+    protected isCellOn(resourceCode: string, actionCode: ActionCode): boolean {
+        const state = this.resourceActionStates().get(permissionKey(resourceCode, actionCode));
+        return state === undefined ? this.isChecked(resourceCode, actionCode) : state !== 'none';
+    }
+
+    /** The box's tick: off for "some", which shows as "-". */
+    protected isCellTicked(resourceCode: string, actionCode: ActionCode): boolean {
+        return this.isCellOn(resourceCode, actionCode) && !this.isCellIndeterminate(resourceCode, actionCode);
+    }
+
+    protected isCellIndeterminate(resourceCode: string, actionCode: ActionCode): boolean {
+        return this.resourceActionStates().get(permissionKey(resourceCode, actionCode)) === 'some';
     }
 
     isCellDisabled(resourceCode: string, actionCode: ActionCode): boolean {
@@ -408,7 +463,20 @@ export class PermissionsTableComponent {
                     .map((row) => row.code)
             )
         );
+        if (select && actionCode !== ActionCode.Read) {
+            for (const row of group.rows) {
+                if (!row.actions.includes(actionCode) || disabled.has(permissionKey(row.code, actionCode))) continue;
+                this.tickViewFirst(row);
+            }
+        }
         this.groupActionToggle.emit({ groupKey: group.key, actionCode, select });
+        if (!select && actionCode === ActionCode.Read) {
+            for (const row of group.rows) {
+                if (this.followsStrictView(row) && !disabled.has(permissionKey(row.code, ActionCode.Read))) {
+                    this.resourceToggle.emit({ resourceCode: row.code, select: false });
+                }
+            }
+        }
     }
 
     /**
@@ -433,9 +501,55 @@ export class PermissionsTableComponent {
         this.groupToggle.emit({ groupKey: group.key, select });
     }
 
-    onPermissionCellToggle(resourceType: string, action: ActionCode): void {
-        this.lastToggledResources.set(new Set([resourceType]));
-        this.permissionToggle.emit({ resourceType, action });
+    /** A cell click. On a catalog row every action requires View: ticking one ticks View first, unticking View clears
+     *  the row. */
+    onPermissionCellToggle(row: PermissionMatrixRow, action: ActionCode, checkbox: CheckboxComponent): void {
+        const select = !this.isCellOn(row.code, action);
+        checkbox.checked.set(select);
+        this.lastToggledResources.set(new Set([row.code]));
+        if (select && action !== ActionCode.Read) this.tickViewFirst(row);
+        this.permissionToggle.emit({ resourceType: row.code, action, select });
+        if (!select && action === ActionCode.Read && this.followsStrictView(row)) {
+            this.resourceToggle.emit({ resourceCode: row.code, select: false });
+        }
+    }
+
+    protected onAutoGrantToggle(row: PermissionMatrixRow, value: boolean): void {
+        this.autoGrantToggle.emit({ resourceType: row.code, value });
+    }
+
+    protected onResourceExpandToggle(row: PermissionMatrixRow): void {
+        const expanded = !this.isExpanded(row.code);
+        this.expandedResources.update((set) => {
+            const next = new Set(set);
+            if (expanded) next.add(row.code);
+            else next.delete(row.code);
+            return next;
+        });
+        this.resourceExpandToggle.emit({ resourceCode: row.code, expanded });
+    }
+
+    protected isExpanded(resourceCode: string): boolean {
+        return this.expandedResources().has(resourceCode);
+    }
+
+    /** A missing value reads as on. */
+    protected isAutoGrantOn(resourceCode: string): boolean {
+        return this.autoGrantNewEntities()?.get(resourceCode) ?? true;
+    }
+
+    /** The checkbox's name and what it does (also its tooltip; screen readers do not read a tooltip). */
+    protected autoGrantLabel(row: PermissionMatrixRow): string {
+        const items = this.itemsNoun(row);
+        const capitalized = items.charAt(0).toUpperCase() + items.slice(1);
+        return (
+            `Apply Default Actions to new ${items}. When off, this role doesn't see ${items} created by other roles. ` +
+            `${capitalized} created by members of this role always get its Default Actions.`
+        );
+    }
+
+    protected expandLabel(row: PermissionMatrixRow): string {
+        return `${this.isExpanded(row.code) ? 'Hide' : 'Show'} rules for single ${this.itemsNoun(row)}`;
     }
 
     actionLabel(action: CatalogAction): string {
@@ -529,5 +643,23 @@ export class PermissionsTableComponent {
         container.scrollTo({ top: Math.max(0, currentOffset - stickyOffset), behavior: 'smooth' });
     }
 
-    readonly gridTemplate = computed(() => `24px minmax(280px, 1fr) repeat(${this.catalog().actions.length}, 100px)`);
+    private itemsNoun(row: PermissionMatrixRow): string {
+        return ITEMS_NOUN[row.code] ?? row.label.toLowerCase();
+    }
+
+    private followsStrictView(row: PermissionMatrixRow): boolean {
+        return this.catalogCodes().has(row.code) && row.actions.includes(ActionCode.Read);
+    }
+
+    /** Ticks the row's View (its Default Actions) when an action is about to be ticked without it. */
+    private tickViewFirst(row: PermissionMatrixRow): void {
+        if (!this.followsStrictView(row) || this.isChecked(row.code, ActionCode.Read)) return;
+        this.permissionToggle.emit({ resourceType: row.code, action: ActionCode.Read, select: true });
+    }
+
+    readonly gridTemplate = computed(() => {
+        const actionColumns = `repeat(${this.catalog().actions.length}, 100px)`;
+        const autoGrantColumn = this.autoGrantNewEntities() === null ? '' : ' 120px';
+        return `24px minmax(280px, 1fr) ${actionColumns}${autoGrantColumn}`;
+    });
 }
