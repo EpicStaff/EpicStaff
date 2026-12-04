@@ -1,0 +1,27 @@
+@use 'settings-layout' as layout;
+@use '../../../../../../../styles/reset-icon-button' as reset-button;
+
+// The field, then the reset button. Top-aligned, as an error under the field makes it taller.
+:host {
+    display: flex;
+    align-items: flex-start;
+    gap: layout.$reset-button-gap;
+    width: 100%;
+}
+
+.settings-resettable-field__field {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.settings-resettable-field__reset {
+    // As tall as the field beside it.
+    @include reset-button.reset-icon-button(layout.$reset-button-size);
+}
+
+// Out of sight and out of the tab order, but still taking its room.
+.settings-resettable-field__reset--hidden {
+    visibility: hidden;
+}

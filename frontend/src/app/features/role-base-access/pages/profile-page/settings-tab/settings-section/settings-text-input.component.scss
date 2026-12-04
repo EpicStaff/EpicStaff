@@ -1,0 +1,12 @@
+@use 'settings-layout' as layout;
+
+:host {
+    display: block;
+    width: 100%;
+}
+
+// As tall as the number fields and pickers in the column, and the reset button beside it. Deep, as the input is
+// drawn by the shared text field.
+:host ::ng-deep app-custom-input .text-input {
+    height: layout.$control-min-height;
+}

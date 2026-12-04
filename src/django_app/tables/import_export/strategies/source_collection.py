@@ -572,15 +572,15 @@ class SourceCollectionStrategy(EntityImportExportStrategy):
             base_rag_type=base,
             embedder_id=id_mapper.get_or_none(EntityType.EMBEDDING_CONFIG, entry["embedder"]),
         )
-        # Creating the RAG already added a config per document; fill those in.
+        # A config per document with the app defaults; the archive's settings fill them in.
         configs = {
             config.document_id: config
-            for config in NaiveRagDocumentConfig.objects.filter(naive_rag=naive_rag).select_related(
-                "document"
-            )
+            for config in NaiveRagService.init_document_configs(naive_rag.naive_rag_id)
         }
-        # The signal that adds them logs its failures instead of raising; a document
-        # without its config would lose its chunks without a word.
+        # The loop below skips an archive config whose document has no config here, so
+        # that document would arrive without its chunks and nothing would say so.
+        # Initializing gives every document of the new collection one; this keeps a
+        # later change to it from dropping index data silently.
         if set(configs) != set(document_ids.values()):
             raise ValidationError(
                 {"code": "import_failed", "detail": "Could not prepare the collection's documents."}

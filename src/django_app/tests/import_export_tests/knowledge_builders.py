@@ -41,7 +41,7 @@ def make_naive_rag(collection, embedder=None) -> NaiveRag:
 
 
 def make_config(naive_rag, document, **fields) -> NaiveRagDocumentConfig:
-    # Creating a NaiveRag already adds a config for every document it can see.
+    # A RAG created through NaiveRagService already has a config for each document; one built here does not.
     config, _ = NaiveRagDocumentConfig.objects.update_or_create(
         naive_rag=naive_rag, document=document, defaults=fields
     )

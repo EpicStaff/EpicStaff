@@ -1,0 +1,56 @@
+@use 'settings-layout' as layout;
+
+:host {
+    @include layout.row;
+}
+
+// A hairline between rows; none above the first, so it does not compete with the section header.
+:host:not(:first-child) {
+    @include layout.row-divider;
+}
+
+.settings-row__text {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    gap: layout.$row-text-gap;
+    min-width: 0;
+}
+
+.settings-row__label {
+    @include layout.row-label;
+}
+
+.settings-row__hint {
+    @include layout.row-hint;
+}
+
+// Every control but a toggle gets the same box, right-aligned, so they line up: a picker, the segmented choice, and a
+// number field with its reset button. It narrows with the page before the label does.
+.settings-row__control {
+    display: flex;
+    flex: 0 1 layout.$control-width;
+    align-items: center;
+    justify-content: flex-end;
+    min-width: 0;
+    min-height: layout.$control-min-height;
+
+    // A toggle needs only its own width: the row's text takes the rest, so a hint is not wrapped next to empty space.
+    &:has(> app-toggle-switch) {
+        flex: 0 0 auto;
+    }
+
+    // The control fills the box, whatever its own width: a select would otherwise size to its text. (A toggle's box is
+    // only as wide as the toggle.) Deep, as the control is projected and carries its section's style scope.
+    ::ng-deep > * {
+        flex: 1 1 auto;
+        min-width: 0;
+    }
+
+    // A picker here always shows a value: with nothing stored, the option that stands for it ("None", "Auto", the org
+    // default). The shared pickers draw that as a placeholder, in grey; here it is a value like any other, so it takes
+    // the text colour. Deep, as each picker draws its own trigger.
+    ::ng-deep :is(.selector__btn--placeholder, .selected-model.placeholder, .placeholder-text) {
+        color: var(--color-text-primary);
+    }
+}

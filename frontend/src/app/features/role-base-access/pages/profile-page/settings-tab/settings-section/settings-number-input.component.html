@@ -1,0 +1,20 @@
+<app-settings-resettable-field
+    #resettable
+    [label]="preference().label"
+    [followsDefault]="followsDefault()"
+    (reset)="resetToDefault()"
+>
+    <app-input-number
+        #field
+        [formControl]="control"
+        [ariaLabel]="preference().label"
+        [ariaDescribedby]="followsDefault() ? resettable.defaultNoteId : null"
+        [placeholder]="placeholder()"
+        [min]="shown().min"
+        [max]="shown().max"
+        [allowDecimal]="preference().allowDecimal ?? false"
+        [stepSize]="preference().stepSize ?? 1"
+        [errorMessage]="rangeError()"
+        (focusout)="onFocusOut($event)"
+    />
+</app-settings-resettable-field>

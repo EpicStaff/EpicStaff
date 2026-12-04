@@ -1,0 +1,24 @@
+<div class="settings-resettable-field__field">
+    <ng-content />
+</div>
+@if (followsDefault()) {
+    <span
+        class="visually-hidden"
+        [id]="defaultNoteId"
+        >Default</span
+    >
+}
+<!-- Hidden, not removed, while the default applies: the fields of every row keep one width. -->
+<button
+    type="button"
+    class="settings-resettable-field__reset"
+    [class.settings-resettable-field__reset--hidden]="followsDefault()"
+    matTooltip="Reset to default"
+    [attr.aria-label]="'Reset ' + label() + ' to default'"
+    (click)="reset.emit()"
+>
+    <app-svg-icon
+        icon="arrow-back-up"
+        size="18px"
+    />
+</button>

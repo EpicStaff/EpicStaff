@@ -1,0 +1,75 @@
+<app-settings-section
+    heading="Code"
+    description="What new Python nodes and new MCP tools start with. Each node and tool can still change them."
+>
+    <ng-container ngProjectAs="[settingsSectionActions]">
+        <!-- Hidden, not removed, while nothing differs from the defaults: the header keeps its height. -->
+        <app-button
+            type="outline-secondary"
+            [style.visibility]="hasOverrides() ? null : 'hidden'"
+            (click)="confirmReset()"
+            >Reset to defaults</app-button
+        >
+    </ng-container>
+
+    <!-- A code editor needs the column's width, so its label and hint sit above it rather than beside it. -->
+    <div
+        class="python-template"
+        role="group"
+        [attr.aria-labelledby]="templateLabelId"
+        [attr.aria-describedby]="templateDescribedBy(resettable.defaultNoteId)"
+        [attr.aria-invalid]="templateTooLong()"
+    >
+        <div class="python-template__text">
+            <span
+                class="python-template__label"
+                [id]="templateLabelId"
+                >{{ templateLabel }}</span
+            >
+            <span
+                class="python-template__hint"
+                [id]="templateHintId"
+                >Your template needs a <code>main</code> function — new Python nodes call it.</span
+            >
+        </div>
+        <app-settings-resettable-field
+            #resettable
+            [label]="templateLabel"
+            [followsDefault]="code().python_template === null"
+            (reset)="resetTemplate()"
+        >
+            <div
+                class="python-template__editor"
+                [class.python-template__editor--invalid]="templateTooLong()"
+            >
+                <app-code-editor
+                    #templateEditor
+                    [pythonCode]="templateText()"
+                    [editorHeight]="templateEditorHeight"
+                    (pythonCodeChange)="editTemplate($event)"
+                />
+            </div>
+            @if (templateTooLong()) {
+                <small
+                    class="python-template__error"
+                    role="alert"
+                    [id]="templateErrorId"
+                    >{{ templateLengthError }}</small
+                >
+            }
+        </app-settings-resettable-field>
+    </div>
+
+    @for (timeout of timeouts; track timeout.key) {
+        <app-settings-row
+            [label]="timeout.label"
+            [hint]="timeout.hint"
+        >
+            <app-settings-number-input
+                [preference]="timeout"
+                [value]="code()[timeout.key]"
+                (valueChange)="saveTimeout(timeout.key, $event)"
+            />
+        </app-settings-row>
+    }
+</app-settings-section>

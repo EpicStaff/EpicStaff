@@ -1,0 +1,48 @@
+@use '../../settings-section/settings-layout' as layout;
+
+:host {
+    display: block;
+}
+
+// The template's label and hint, then its editor across the column, with the reset button at the right edge where
+// the other rows' reset buttons sit. Spaced like a row, so it reads as one.
+.python-template {
+    display: flex;
+    flex-direction: column;
+    gap: layout.$row-padding-block;
+    padding: layout.$row-padding-block 0;
+}
+
+.python-template__text {
+    display: flex;
+    flex-direction: column;
+    gap: layout.$row-text-gap;
+}
+
+.python-template__label {
+    @include layout.row-label;
+}
+
+.python-template__hint {
+    @include layout.row-hint;
+}
+
+// The editor draws no frame of its own: a transparent one keeps its place, so the red one of a template too long, like
+// the number fields' below, does not move it. No radius or clipping: Monaco's widgets reach past the editor.
+.python-template__editor {
+    border: 1px solid transparent;
+}
+
+.python-template__editor--invalid {
+    border-color: var(--color-status-failed);
+}
+
+// Small red text under the field, as the number fields below show their errors.
+.python-template__error {
+    display: block;
+    margin-top: 0.25rem;
+    color: var(--color-status-failed);
+    font-size: var(--text-body-small-size);
+    font-weight: var(--text-body-small-weight);
+    line-height: var(--text-body-small-line-height);
+}

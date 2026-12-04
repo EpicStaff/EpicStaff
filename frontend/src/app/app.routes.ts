@@ -533,6 +533,76 @@ export const routes: Routes = [
                                         (m) => m.ProfileApiKeysTabComponent
                                     ),
                             },
+                            {
+                                path: 'settings',
+                                loadComponent: () =>
+                                    import('./features/role-base-access/pages/profile-page/settings-tab/settings-tab.component').then(
+                                        (m) => m.SettingsTabComponent
+                                    ),
+                                children: [
+                                    {
+                                        path: '',
+                                        redirectTo: 'general',
+                                        pathMatch: 'full',
+                                    },
+                                    {
+                                        path: 'general',
+                                        loadComponent: () =>
+                                            import('./features/role-base-access/pages/profile-page/settings-tab/sections/general/general-section.component').then(
+                                                (m) => m.GeneralSectionComponent
+                                            ),
+                                    },
+                                    {
+                                        path: 'flow-editor',
+                                        loadComponent: () =>
+                                            import('./features/role-base-access/pages/profile-page/settings-tab/sections/flow-editor/flow-editor-section.component').then(
+                                                (m) => m.FlowEditorSectionComponent
+                                            ),
+                                    },
+                                    {
+                                        path: 'shortcuts',
+                                        loadComponent: () =>
+                                            import('./features/role-base-access/pages/profile-page/settings-tab/sections/shortcuts/shortcuts-section.component').then(
+                                                (m) => m.ShortcutsSectionComponent
+                                            ),
+                                    },
+                                    {
+                                        path: 'llm',
+                                        loadComponent: () =>
+                                            import('./features/role-base-access/pages/profile-page/settings-tab/sections/llm/llm-section.component').then(
+                                                (m) => m.LlmSectionComponent
+                                            ),
+                                    },
+                                    {
+                                        path: 'agents',
+                                        loadComponent: () =>
+                                            import('./features/role-base-access/pages/profile-page/settings-tab/sections/agents/agents-section.component').then(
+                                                (m) => m.AgentsSectionComponent
+                                            ),
+                                    },
+                                    {
+                                        path: 'knowledge',
+                                        loadComponent: () =>
+                                            import('./features/role-base-access/pages/profile-page/settings-tab/sections/knowledge/knowledge-section.component').then(
+                                                (m) => m.KnowledgeSectionComponent
+                                            ),
+                                    },
+                                    {
+                                        path: 'voice',
+                                        loadComponent: () =>
+                                            import('./features/role-base-access/pages/profile-page/settings-tab/sections/voice/voice-section.component').then(
+                                                (m) => m.VoiceSectionComponent
+                                            ),
+                                    },
+                                    {
+                                        path: 'code',
+                                        loadComponent: () =>
+                                            import('./features/role-base-access/pages/profile-page/settings-tab/sections/code/code-section.component').then(
+                                                (m) => m.CodeSectionComponent
+                                            ),
+                                    },
+                                ],
+                            },
                         ],
                     },
                 ],

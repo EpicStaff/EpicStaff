@@ -239,6 +239,11 @@ export class CodeEditorComponent implements OnChanges, OnDestroy {
         this.action.emit();
     }
 
+    /** Moves the focus into the editor; does nothing until the editor has loaded. */
+    public focus(): void {
+        this.monacoEditor?.focus();
+    }
+
     public copyCode(): void {
         navigator.clipboard
             .writeText(this.pythonCode)

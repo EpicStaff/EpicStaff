@@ -1,0 +1,51 @@
+<app-settings-section
+    heading="LLM"
+    description="What new agents and new LLM configs start with. Each model's own limits still apply."
+>
+    <ng-container ngProjectAs="[settingsSectionActions]">
+        <!-- Hidden, not removed, while nothing differs from the defaults: the header keeps its height. -->
+        <app-button
+            type="outline-secondary"
+            [style.visibility]="hasOverrides() ? null : 'hidden'"
+            (click)="confirmReset()"
+            >Reset to defaults</app-button
+        >
+    </ng-container>
+
+    <app-settings-row
+        label="LLM for new agents"
+        hint="Preselected when you create an agent in this organization"
+    >
+        <app-llm-model-selector
+            #llmPicker
+            [formControl]="agentLlmConfig"
+            [placeholder]="orgDefaultLabel()"
+            [emptyOptionLabel]="orgDefaultLabel()"
+        />
+    </app-settings-row>
+
+    <app-settings-row
+        label="Fallback LLM for new agents"
+        hint="Used when the main LLM of a new agent fails"
+    >
+        <app-llm-model-selector
+            [formControl]="agentFallbackLlmConfig"
+            [placeholder]="noFallbackLabel"
+            [emptyOptionLabel]="noFallbackLabel"
+            [excludedConfigId]="effectiveLlmConfigId()"
+        />
+    </app-settings-row>
+
+    @for (preference of numberPreferences; track preference.key) {
+        <app-settings-row
+            [label]="preference.label"
+            [hint]="preference.hint"
+        >
+            <app-settings-number-input
+                [preference]="preference"
+                [value]="ai()[preference.key]"
+                (valueChange)="saveNumber(preference.key, $event)"
+            />
+        </app-settings-row>
+    }
+</app-settings-section>

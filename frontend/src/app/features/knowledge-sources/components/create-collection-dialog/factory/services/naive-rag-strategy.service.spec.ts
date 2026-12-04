@@ -1,7 +1,15 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
+import { KnowledgeDefaults } from '@shared/models';
 
+import { ProfileService } from '../../../../../../services/auth/profile.service';
+import {
+    API_URL,
+    memberOf,
+    ORGANIZATION_A,
+    PROFILE_URL,
+} from '../../../../../../services/auth/testing/current-user-fixtures';
 import { ConfigService } from '../../../../../../services/config';
 import { NaiveRagChunkStrategy } from '../../../../enums/naive-rag-chunk-strategy';
 import { NaiveRagDocumentConfig } from '../../../../models/naive-rag-document.model';
@@ -89,4 +97,51 @@ describe('NaiveRagStrategy estimateIndexing', () => {
         strategy.estimateIndexing([2]).subscribe();
         expect('document_configs' in http.expectOne(ESTIMATE_URL).request.body).toBe(false);
     });
+});
+
+describe('NaiveRagStrategy create', () => {
+    it.each([
+        { case: 'no chunk settings of mine', knowledge: {}, chunkSettings: {} },
+        {
+            case: 'all my chunk settings',
+            knowledge: { chunk_strategy: 'character', chunk_size: 500, chunk_overlap: 50 },
+            chunkSettings: { chunk_strategy: 'character', chunk_size: 500, chunk_overlap: 50 },
+        },
+        {
+            case: 'my size of exactly twice the default overlap',
+            knowledge: { chunk_size: 300 },
+            chunkSettings: { chunk_size: 300 },
+        },
+        {
+            case: 'my strategy only, when my size is less than twice the default overlap',
+            knowledge: { chunk_strategy: 'character', chunk_size: 299 },
+            chunkSettings: { chunk_strategy: 'character' },
+        },
+    ] satisfies { case: string; knowledge: Partial<KnowledgeDefaults>; chunkSettings: object }[])(
+        'sends $case with a new RAG',
+        ({ knowledge, chunkSettings }) => {
+            TestBed.configureTestingModule({
+                providers: [
+                    provideHttpClient(),
+                    provideHttpClientTesting(),
+                    { provide: ConfigService, useValue: { apiUrl: API_URL } },
+                ],
+            });
+            const http = TestBed.inject(HttpTestingController);
+            const user = memberOf(ORGANIZATION_A);
+            TestBed.inject(ProfileService).getCurrentUser().subscribe();
+            http.expectOne(PROFILE_URL).flush({
+                ...user,
+                preferences: { ...user.preferences, knowledge: { ...user.preferences.knowledge, ...knowledge } },
+            });
+
+            TestBed.inject(NaiveRagStrategy).create(5, 1).subscribe();
+
+            expect(http.expectOne('/api/naive-rag/collections/5/naive-rag/').request.body).toEqual({
+                embedder_id: 1,
+                ...chunkSettings,
+            });
+            http.verify();
+        }
+    );
 });

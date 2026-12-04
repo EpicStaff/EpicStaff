@@ -1,6 +1,7 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
+import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import {
     CatalogModel,
@@ -13,6 +14,7 @@ import {
 import { SecretsApiService } from '@shared/services';
 import { of, Subject } from 'rxjs';
 
+import { ProfileService } from '../../../../services/auth/profile.service';
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
 import { ModelConfigDialogComponent, ModelConfigDialogData } from './model-config-dialog.component';
@@ -338,6 +340,55 @@ describe('ModelConfigDialogComponent', () => {
         expect(body).not.toHaveProperty('model');
         for (const field of FLAT_FIELDS) expect(body).not.toHaveProperty(field);
         expect(changeList(rendered.fixture)).toEqual([]);
+    });
+
+    describe('a new LLM config with my AI defaults', () => {
+        function signInWithAiDefaults(ai: Partial<Record<string, number | null>>): void {
+            TestBed.overrideProvider(ProfileService, {
+                useValue: { currentUserSignal: signal({ id: 7, preferences: { ai } }) },
+            });
+        }
+
+        it.each([
+            {
+                case: 'my temperature and timeout',
+                ai: { temperature: 0.3, timeout: 300 },
+                parameters: { temperature: 0.3, max_tokens: 4096 },
+                timeout: 300,
+            },
+            {
+                case: 'my max_tokens clamped to the model maximum',
+                ai: { max_tokens: 50000 },
+                parameters: { temperature: 0.7, max_tokens: 16384 },
+                timeout: 120,
+            },
+            {
+                case: 'no top_p of mine when the model has no such setting',
+                ai: { top_p: 0.5 },
+                parameters: { temperature: 0.7, max_tokens: 4096 },
+                timeout: 120,
+            },
+        ])('saves $case', ({ ai, parameters, timeout }) => {
+            signInWithAiDefaults(ai);
+            const rendered = renderCreate();
+            choose(rendered.fixture, '.dialog__model', 'gpt-large');
+            answer(rendered, '/api/ai-models/schemas/', LARGE_SCHEMAS, { model: 'gpt-large' });
+
+            const body = save(rendered, '/api/llm-configs/', 'POST');
+
+            expect(body['parameters']).toEqual(parameters);
+            expect(body['timeout']).toBe(timeout);
+        });
+
+        it('an edited LLM config keeps its own settings and timeout over my defaults', () => {
+            signInWithAiDefaults({ temperature: 0.9, max_tokens: 2000, top_p: 0.5, timeout: 300 });
+            const rendered = renderEdit();
+
+            const body = save(rendered, '/api/llm-configs/3/', 'PUT');
+
+            expect(body['parameters']).toEqual({ temperature: 0.2, max_tokens: 10000, seed: 42 });
+            expect(body['timeout']).toBe(120);
+        });
     });
 
     describe('a stored config opened for editing', () => {

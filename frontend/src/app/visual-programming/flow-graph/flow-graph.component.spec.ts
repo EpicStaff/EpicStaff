@@ -411,6 +411,8 @@ describe('FlowGraphComponent', () => {
                     beforeCreate: () =>
                         TestBed.overrideProvider(ProfileService, {
                             useValue: {
+                                // Read for the flow settings: nobody signed in, so the defaults apply.
+                                currentUserSignal: signal(null),
                                 shortcutSettings: signal(SAVED_SHORTCUTS),
                                 updateShortcutSettings: () => EMPTY,
                             },
