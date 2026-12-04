@@ -21,7 +21,10 @@ class EmbeddingConfigDeleteService(BaseDeleteService):
 
     Deliberately not counted: the `DefaultModels.embedding_config` default
     and the global `DefaultCrewConfig.embedding_config` singleton field -- they have no
-    ViewSet or resource type to check the caller's visibility against.
+    ViewSet or resource type to check the caller's visibility against. Unlike the
+    LLM defaults, nothing runs on the embedding default: a collection copies it into
+    its own RAG config when created, so emptying the default takes no collection's
+    embedder and there is nothing to list behind it.
     """
 
     model = EmbeddingConfig

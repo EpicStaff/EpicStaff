@@ -1,11 +1,14 @@
 import { SystemOneQuestion } from '@shared/models';
 
+import { TEST_EXECUTION_TIMEOUT_LIMITS } from '../../../shared/services/execution-timeout-limits/execution-timeout-limits.testing';
 import { CdtExplanation, PromptConfig } from '../../core/models/classification-decision-table.model';
 import { GetClassificationDecisionTableNodeRequest } from '../../core/models/classification-decision-table-node.model';
 import { ConnectionModel } from '../../core/models/connection.model';
 import { ConditionGroup } from '../../core/models/decision-table.model';
 import { FlowModel } from '../../core/models/flow.model';
 import { ClassificationDecisionTableNodeModel, NodeModel } from '../../core/models/node.model';
+import { diffProjections } from '../diff/diff-fields';
+import { projectNode } from '../diff/semantic-projections';
 import { mapClassificationDecisionTableNodeToModel } from '../load/nodes/classification-decision-table-node.mapper';
 import { getNodeDiff } from './diff';
 import { buildBulkSavePayload } from './payload';
@@ -183,6 +186,54 @@ describe('classification decision table save: fallback LLM', () => {
 
         expect(item['id']).toBe(21);
         expect(item['fallback_llm_config']).toBe(after);
+    });
+});
+
+describe('classification decision table save: Default LLM following the organization default', () => {
+    const ON_DEFAULT = { default_llm_config: null, use_default_llm_config: true };
+    const ON_CONFIG = { default_llm_config: 7, use_default_llm_config: false };
+
+    it.each([
+        { case: 'the default', loaded: ON_DEFAULT, sent: ON_DEFAULT },
+        { case: 'a config', loaded: ON_CONFIG, sent: ON_CONFIG },
+        {
+            case: 'no flag (a server before the default)',
+            loaded: { default_llm_config: 7 },
+            sent: ON_CONFIG,
+        },
+    ])('sends back the Default LLM it loaded: $case', ({ loaded, sent }) => {
+        const node = mapClassificationDecisionTableNodeToModel({ ...DTO, ...loaded });
+
+        const [item] = payloadFor(flow([]), flow([{ ...node, backendId: null }]));
+
+        expect(item).toMatchObject(sent);
+    });
+
+    it.each([
+        { case: 'to the default', before: ON_CONFIG, after: ON_DEFAULT },
+        { case: 'off the default', before: ON_DEFAULT, after: ON_CONFIG },
+    ])('sends a node whose only change is its Default LLM switched $case', ({ before, after }) => {
+        const saved = mapClassificationDecisionTableNodeToModel({ ...DTO, ...before });
+        const edited = { ...saved, data: { ...saved.data, table: { ...saved.data.table, ...after } } };
+
+        const [item] = payloadFor(flow([saved]), flow([edited]));
+
+        expect(item).toMatchObject({ id: 21, ...after });
+    });
+
+    it('shows a version on the default and a canvas on a config as one changed Default LLM', () => {
+        const context = {
+            nodeKey: (canvasId: string | null) => canvasId,
+            executionTimeoutLimits: TEST_EXECUTION_TIMEOUT_LIMITS,
+        };
+        const version = mapClassificationDecisionTableNodeToModel({ ...DTO, ...ON_DEFAULT });
+        const canvas = mapClassificationDecisionTableNodeToModel({ ...DTO, ...ON_CONFIG });
+
+        const changes = diffProjections(projectNode(canvas, context), projectNode(version, context));
+
+        expect(changes.map(({ path, current, version: versionValue }) => ({ path, current, versionValue }))).toEqual([
+            { path: 'default_llm_config', current: 7, versionValue: 'use-default' },
+        ]);
     });
 });
 

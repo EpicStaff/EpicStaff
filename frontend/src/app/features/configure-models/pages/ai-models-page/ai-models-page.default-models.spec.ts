@@ -7,6 +7,7 @@ import { ActivatedRoute, convertToParamMap, Router } from '@angular/router';
 import {
     BulkDeleteResponse,
     EmbeddingConfig,
+    GetDefaultModelsResponse,
     GetLlmConfigRequest,
     LlmLibraryModel,
     LlmLibraryProviderGroup,
@@ -24,7 +25,6 @@ import { AI_MODELS_DEFAULTS_FRAGMENT } from '../../../../core/guards/settings.gu
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
-import { GetDefaultModelsResponse } from '../../models/default-models.model';
 import { ElevenLabsRealtimeConfigStorageService } from '../../services/llms/elevenlabs-realtime-config-storage.service';
 import { GeminiRealtimeConfigStorageService } from '../../services/llms/gemini-realtime-config-storage.service';
 import { OpenAIRealtimeConfigStorageService } from '../../services/llms/openai-realtime-config-storage.service';

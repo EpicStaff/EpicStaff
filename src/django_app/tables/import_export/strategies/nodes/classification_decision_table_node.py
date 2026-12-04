@@ -98,11 +98,19 @@ class ClassificationDecisionTableNodeStrategy(EntityImportExportStrategy):
 
         serializer = self.serializer_class(data={**data, "graph": graph_id})
         serializer.is_valid(raise_exception=True)
+        # The file is untrusted: a node that uses the organization default keeps no own
+        # Default LLM, so the check constraint can never fail the import.
+        own_default_llm_config = (
+            {"default_llm_config": None}
+            if serializer.validated_data.get("use_default_llm_config")
+            else {}
+        )
         node = serializer.save(
             created_by=resolve_author(kwargs.get("user")),
             node_number=kwargs.get("node_number"),
             pre_python_code=pre_python_code,
             post_python_code=post_python_code,
+            **own_default_llm_config,
         )
 
         section_id_mapping = {}

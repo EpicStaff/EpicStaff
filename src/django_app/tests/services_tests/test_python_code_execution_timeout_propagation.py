@@ -9,6 +9,7 @@ the default would let user code run longer, or shorter, than its author set.
 
 import pytest
 
+from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
 from tables.graph_versioning.services import GraphVersioningService
 from tables.models import Edge, PythonCode, PythonCodeTool, PythonCodeToolConfig, StartNode
 from tables.services.converter_service import ConverterService
@@ -121,7 +122,11 @@ def test_session_schema_carries_the_execution_timeout(slot, graph, node):
     Edge.objects.create(graph=graph, start_node_id=start_node.id, end_node_id=node.id)
 
     graph_data = SessionManagerService()._build_graph_data(
-        graph, None, None, start_node=start_node
+        graph,
+        None,
+        None,
+        start_node=start_node,
+        default_model_resolver=OrgDefaultModelResolver(graph.org_id, roles=()),
     )
 
     [node_data] = getattr(graph_data, slot.session_list_key)

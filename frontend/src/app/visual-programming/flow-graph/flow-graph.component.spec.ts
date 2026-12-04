@@ -26,7 +26,7 @@ import {
 import { ConfirmationDialogService } from '@shared/components';
 import { HasPermissionDirective } from '@shared/directives';
 import { ActionCode, NodeType, ResourceCode, ShortcutSettings } from '@shared/models';
-import { WebhookTriggerService } from '@shared/services';
+import { DefaultModelsStorageService, WebhookTriggerService } from '@shared/services';
 import { SECRET_CODE_COPY_NEEDS_USE_MESSAGE } from '@shared/utils';
 import { EMPTY, of } from 'rxjs';
 
@@ -736,6 +736,87 @@ describe('FlowGraphComponent', () => {
             pressShiftA();
 
             expect(addedNodes()).toEqual([]);
+        });
+
+        describe('a new classification decision table', () => {
+            function pressShiftC(): void {
+                press({ code: 'KeyC', key: 'C', shiftKey: true });
+            }
+
+            function orgDefaultsLoaded(cdtDefault: number | null): void {
+                TestBed.inject(DefaultModelsStorageService).updateModelsInStorage({
+                    id: 1,
+                    agent_llm_config: null,
+                    flow_assistant_llm_config: null,
+                    cdt_llm_config: cdtDefault,
+                    embedding_config: null,
+                    voice_llm_config: null,
+                    transcription_llm_config: null,
+                });
+            }
+
+            /** What an added node is, where it is, and the Default LLM a table starts with. */
+            function added(): unknown[] {
+                return addedNodes().map((node) => {
+                    const table = (node as ClassificationDecisionTableNodeModel).data.table;
+                    return [
+                        node.type,
+                        node.position,
+                        {
+                            default_llm_config: table.default_llm_config,
+                            use_default_llm_config: table.use_default_llm_config,
+                        },
+                    ];
+                });
+            }
+
+            it.each([
+                {
+                    case: 'has a default',
+                    cdtDefault: 6,
+                    defaultLlm: { default_llm_config: null, use_default_llm_config: true },
+                },
+                {
+                    case: 'has none',
+                    cdtDefault: null,
+                    defaultLlm: { default_llm_config: null, use_default_llm_config: false },
+                },
+            ])('starts on the organization default only when the organization $case', ({ cdtDefault, defaultLlm }) => {
+                setUp({ beforeCreate: () => orgDefaultsLoaded(cdtDefault) });
+                hoverCanvasAt(400, 300);
+
+                pressShiftC();
+
+                expect(added()).toEqual([[NodeType.CLASSIFICATION_TABLE, { x: 400, y: 300 }, defaultLlm]]);
+            });
+
+            it('waits for defaults still loading, then adds the table on the default where the pointer was', () => {
+                setUp();
+                hoverCanvasAt(400, 300);
+
+                pressShiftC();
+                expect(added()).toEqual([]);
+                hoverCanvasAt(100, 100);
+                TestBed.inject(HttpTestingController)
+                    .expectOne((request) => request.url.endsWith('default-models/'))
+                    .flush({
+                        id: 1,
+                        agent_llm_config: null,
+                        flow_assistant_llm_config: null,
+                        cdt_llm_config: 6,
+                        embedding_config: null,
+                        voice_llm_config: null,
+                        transcription_llm_config: null,
+                    });
+
+                expect(added()).toEqual([
+                    [
+                        NodeType.CLASSIFICATION_TABLE,
+                        { x: 400, y: 300 },
+                        { default_llm_config: null, use_default_llm_config: true },
+                    ],
+                ]);
+            });
         });
 
         it('still adds a node picked from the node menu where the menu was opened', () => {

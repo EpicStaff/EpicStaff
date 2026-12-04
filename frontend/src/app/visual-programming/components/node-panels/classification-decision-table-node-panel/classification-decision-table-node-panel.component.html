@@ -81,6 +81,28 @@
                             />
                         </app-diff-field-mark>
 
+                        <!-- A group: the model select draws no diff border of its own. -->
+                        <app-diff-field-mark
+                            [diffField]="'default_llm_config'"
+                            [diffFormat]="defaultLlmFormat"
+                            [diffGroup]="true"
+                        >
+                            <div class="default-llm-field">
+                                <app-tooltip
+                                    label="Default LLM (all prompts)"
+                                    [labelId]="defaultLlmLabelId"
+                                    tooltipText="Every LLM prompt without its own LLM runs with it. Use Default Config follows the organization's default Classification Decision Table LLM."
+                                />
+                                <app-llm-model-selector
+                                    formControlName="default_llm_config"
+                                    placeholder="None"
+                                    [readonly]="isReadOnly()"
+                                    [defaultConfigOption]="defaultLlmOption()"
+                                    [ariaLabelledby]="defaultLlmLabelId"
+                                />
+                            </div>
+                        </app-diff-field-mark>
+
                         <app-diff-field-mark
                             [diffField]="'fallback_llm_config'"
                             [diffFormat]="llmFormat"
@@ -96,17 +118,6 @@
                                 [transparent]="true"
                             />
                         </app-diff-field-mark>
-
-                        <!-- Changes tab only, when a restore changes it: the panel has no control for it. -->
-                        @if (defaultLlmChanged()) {
-                            <app-diff-field-mark
-                                class="default-llm-mark"
-                                [diffField]="'default_llm_config'"
-                                [diffFormat]="llmFormat"
-                            >
-                                <p class="default-llm-line">Default LLM: {{ defaultLlmName() }}</p>
-                            </app-diff-field-mark>
-                        }
                     </div>
 
                     <!-- Tabs row -->
@@ -190,7 +201,7 @@
                             [currentNodeId]="node().id"
                             [storageNodeId]="gridStorageId()"
                             [prompts]="prompts()"
-                            [defaultLlmId]="form.value.default_llm_config || null"
+                            [defaultLlmId]="effectiveDefaultLlmId()"
                             [llmConfigs]="llmConfigOptions()"
                             [preInputMapKeys]="inputMapVariableNames()"
                             [domainKeys]="domainKeys()"
@@ -577,7 +588,9 @@
                                                         <ng-container *ngTemplateOutlet="promptName" />
                                                         <div class="prompt-field">
                                                             <label class="field-label"
-                                                                >LLM Override
+                                                                ><span [id]="promptLlmLabelId(prompt.id)"
+                                                                    >LLM Override</span
+                                                                >
                                                                 <span class="required-star">*</span></label
                                                             >
                                                             <app-diff-field-mark
@@ -590,6 +603,7 @@
                                                                     [ngModel]="getLlmIdAsNumber(prompt.llm_config)"
                                                                     [ngModelOptions]="{ standalone: true }"
                                                                     [readonly]="isReadOnly()"
+                                                                    [ariaLabelledby]="promptLlmLabelId(prompt.id)"
                                                                     (modelSelected)="
                                                                         onPromptLlmChange(prompt.id, $event)
                                                                     "

@@ -4,6 +4,7 @@ import { generateUuid } from '@shared/utils';
 import { ClassificationDecisionTableData } from '../models/classification-decision-table.model';
 import { ConditionGroup } from '../models/decision-table.model';
 import { ClassificationDecisionTableNodeModel, DecisionTableNodeModel } from '../models/node.model';
+import { newCdtDefaultLlmFields } from './cdt-default-llm.util';
 import { generatePortsForClassificationDecisionTableNode } from './helpers';
 import { getClassificationTableVisualHeight, TABLE_NODE_WIDTH } from './node-size.util';
 import { newNodeStorageGrants } from './storage-grants.util';
@@ -17,15 +18,20 @@ import { newNodeStorageGrants } from './storage-grants.util';
  * - A new nodeUuid: the CDT is a new node, not the DT under another type.
  * - nodeNumber is preserved to maintain visual ordering.
  * - condition_groups, default_next_node, next_error_node are carried verbatim.
- * - CDT-only fields (prompts, pre/post_computation, default_llm_config,
- *   fallback_llm_config, route_variable_name) are initialised to safe empty defaults.
+ * - CDT-only fields (prompts, pre/post_computation, fallback_llm_config,
+ *   route_variable_name) are initialised to safe empty defaults.
+ * - The Default LLM is that of any new table: "Use Default Config" when the
+ *   organization has a default (`orgDefaultLlmConfigId`), none otherwise.
  * - Ports are regenerated for the new node id.
  * - Each condition group is auto-assigned a unique route_code (preserved if
  *   already set) so per-row CDT route ports are created correctly.
  * - portIdMap maps each DT per-rule output port id to the corresponding CDT
  *   route port id, allowing the caller to remap outgoing edges precisely.
  */
-export function convertDecisionTableToCdt(dtNode: DecisionTableNodeModel): {
+export function convertDecisionTableToCdt(
+    dtNode: DecisionTableNodeModel,
+    orgDefaultLlmConfigId: number | null = null
+): {
     node: ClassificationDecisionTableNodeModel;
     portIdMap: Record<string, string>;
 } {
@@ -89,7 +95,7 @@ export function convertDecisionTableToCdt(dtNode: DecisionTableNodeModel): {
         route_variable_name: 'route_code',
         default_next_node: dtTable.default_next_node ?? null,
         next_error_node: dtTable.next_error_node ?? null,
-        default_llm_config: null,
+        ...newCdtDefaultLlmFields(orgDefaultLlmConfigId),
         fallback_llm_config: null,
         prompts: {},
     };

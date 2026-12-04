@@ -1,13 +1,12 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, OnInit } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { LlmConfigStorageService } from '@shared/services';
+import { UpdateDefaultModelsRequest } from '@shared/models';
+import { DefaultModelsStorageService, LlmConfigStorageService } from '@shared/services';
 import { catchError, EMPTY, forkJoin } from 'rxjs';
 
 import { ToastService } from '../../../../services/notifications';
 import { DEFAULT_LLMS_CARDS } from '../../constants/default-llms-cards.constant';
 import { DefaultLlmsCard } from '../../interfaces/default-llms-card.interface';
-import { UpdateDefaultModelsRequest } from '../../models/default-models.model';
-import { DefaultModelsStorageService } from '../../services/default-models-storage.service';
 import { DefaultLlmsCardComponent } from '../default-llms-card/default-llms-card.component';
 
 /** The body of the AI Models page's Default Models section: one grid of the role cards. */

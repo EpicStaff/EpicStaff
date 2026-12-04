@@ -11,6 +11,7 @@ import {
     ElevenLabsRealtimeConfig,
     EmbeddingConfig,
     GeminiRealtimeConfig,
+    GetDefaultModelsResponse,
     GetLlmConfigRequest,
     LlmLibraryModel,
     LlmLibraryProviderGroup,
@@ -22,6 +23,7 @@ import {
 } from '@shared/models';
 import {
     BulkDeleteService,
+    DefaultModelsStorageService,
     EmbeddingConfigStorageService,
     LlmConfigStorageService,
     LLMLibraryService,
@@ -37,8 +39,6 @@ import { LlmLibraryCardComponent } from '../../components/llm-library-card/llm-l
 import { RealtimeConfigDialogComponent } from '../../components/realtime-config-dialog/realtime-config-dialog.component';
 import { RealtimeProvider } from '../../components/realtime-config-form/realtime-config-form.component';
 import { SystemOneConfigDialogComponent } from '../../components/system-one-config-dialog/system-one-config-dialog.component';
-import { GetDefaultModelsResponse } from '../../models/default-models.model';
-import { DefaultModelsStorageService } from '../../services/default-models-storage.service';
 import { ElevenLabsRealtimeConfigStorageService } from '../../services/llms/elevenlabs-realtime-config-storage.service';
 import { GeminiRealtimeConfigStorageService } from '../../services/llms/gemini-realtime-config-storage.service';
 import { OpenAIRealtimeConfigStorageService } from '../../services/llms/openai-realtime-config-storage.service';

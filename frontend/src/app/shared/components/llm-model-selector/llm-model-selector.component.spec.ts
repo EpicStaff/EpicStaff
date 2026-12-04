@@ -95,6 +95,6 @@ describe('LlmModelSelectorComponent Clear', () => {
         overlay.querySelector<HTMLElement>('.dropdown-footer button')!.click();
 
         expect(onChange).toHaveBeenCalledWith(null);
-        expect(emitted).toEqual([undefined]);
+        expect(emitted).toEqual([null]);
     });
 });

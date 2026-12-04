@@ -166,10 +166,21 @@ def org(db):
     return Organization.objects.create(name="Org")
 
 
-def _llm_config(org, provider_name, model_name):
+def _llm_config(org, provider_name, model_name, custom_name=None):
     provider = Provider.objects.get_or_create(name=provider_name)[0] if provider_name else None
     model = LLMModel.objects.create(name=model_name, llm_provider=provider)
-    return LLMConfig.objects.create(custom_name=f"{provider_name}-cfg", model=model, org=org)
+    return LLMConfig.objects.create(
+        custom_name=custom_name or f"{provider_name}-cfg", model=model, org=org
+    )
+
+
+def _org_defaults(org, *, flow_assistant: LLMConfig) -> DefaultModels:
+    """The org's Flow Assistant default, next to an OpenAI agent default it must not use."""
+    return DefaultModels.objects.create(
+        org=org,
+        agent_llm_config=_llm_config(org, "openai", "gpt-4.1", custom_name="agent default"),
+        flow_assistant_llm_config=flow_assistant,
+    )
 
 
 @pytest.mark.django_db
@@ -235,16 +246,15 @@ def test_system_prompt_for_assistant_without_llm_config_is_the_default_one(graph
 @pytest.mark.parametrize(
     "own_llm, expected_format",
     [
-        # No LLM of its own: the org's default agent LLM (Anthropic) decides the format.
+        # No LLM of its own: the org's Flow Assistant default (Anthropic) decides the
+        # format, not its agent default (OpenAI).
         (None, '"cells": [["Alice", 95], ["Bob", 72]]'),
         # Its own LLM wins over the org default.
         (("openai", "gpt-4o"), '"rows": [{"name": "Alice", "score": 95}'),
     ],
 )
 def test_system_prompt_follows_the_llm_the_assistant_runs_on(org, graph, own_llm, expected_format):
-    DefaultModels.objects.create(
-        org=org, agent_llm_config=_llm_config(org, "anthropic", "claude-opus-4-8")
-    )
+    _org_defaults(org, flow_assistant=_llm_config(org, "anthropic", "claude-opus-4-8"))
     assistant = FlowAssistant.objects.create(
         graph=graph, llm_config=_llm_config(org, *own_llm) if own_llm else None
     )
@@ -334,7 +344,7 @@ async def _run_reply(graph, org, llm_config, reply, *, fail_after_reply=False, c
 @pytest.mark.django_db(transaction=True)
 async def test_an_assistant_without_its_own_llm_replies_on_the_org_default(graph, org):
     default_config = await sync_to_async(_llm_config)(org, "anthropic", "claude-opus-4-8")
-    await sync_to_async(DefaultModels.objects.create)(org=org, agent_llm_config=default_config)
+    await sync_to_async(_org_defaults)(org, flow_assistant=default_config)
 
     events, get_client, _ = await _run_reply(graph, org, None, CELLS_REPLY)
 

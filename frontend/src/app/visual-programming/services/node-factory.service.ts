@@ -1,16 +1,20 @@
 import { inject, Injectable } from '@angular/core';
 import { NodeType } from '@shared/models';
+import { DefaultModelsStorageService } from '@shared/services';
 import { generateUuid } from '@shared/utils';
+import { map, Observable, of } from 'rxjs';
 
 import { DEFAULT_NODE_DATA } from '../core/constants/default-node-data';
+import { newCdtDefaultLlmFields } from '../core/helpers/cdt-default-llm.util';
 import { generateNodeDisplayName } from '../core/helpers/generate-node-display-name.util';
 import { generatePortsForNode } from '../core/helpers/helpers';
 import { isNumberedNodeType } from '../core/helpers/node-number.util';
 import { findNearestFreePosition, getCollisionBounds, snapPointToGrid } from '../core/helpers/node-placement.utils';
 import { getDefaultNodeSize } from '../core/helpers/node-size.util';
+import { loadedOrgDefaultConfigId, orgDefaultConfigIdWhenLoaded } from '../core/helpers/org-default-models.util';
 import { defaultScheduleStartDateTime, generateScheduleName } from '../core/helpers/schedule-trigger-defaults.util';
 import { newNodeStorageGrants } from '../core/helpers/storage-grants.util';
-import { NodeModel } from '../core/models/node.model';
+import { ClassificationDecisionTableNodeModel, NodeModel } from '../core/models/node.model';
 import { ViewPort } from '../core/models/port.model';
 import { ScheduleTriggerNodeData } from '../core/models/schedule-trigger.model';
 import { FlowService } from './flow.service';
@@ -20,6 +24,18 @@ import { FlowSettingsService } from './flow-settings.service';
 export class NodeFactoryService {
     private readonly flowService = inject(FlowService);
     private readonly flowSettings = inject(FlowSettingsService);
+    private readonly defaultModelsStorage = inject(DefaultModelsStorageService);
+
+    /**
+     * Emits once the data a new node of `type` starts with is known: at once (synchronously) for most types; for a
+     * classification decision table only after the organization's defaults have loaded, so whether it starts on
+     * "Use Default Config" never depends on how fast the flow page's defaults request returns.
+     * Call `createNode` from the emission.
+     */
+    whenReadyToCreate(type: NodeType): Observable<void> {
+        if (type !== NodeType.CLASSIFICATION_TABLE) return of(undefined);
+        return orgDefaultConfigIdWhenLoaded(this.defaultModelsStorage, 'cdt_llm_config').pipe(map(() => undefined));
+    }
 
     createNode(type: NodeType, overrides?: Partial<NodeModel>): NodeModel {
         const id = generateUuid();
@@ -63,11 +79,18 @@ export class NodeFactoryService {
     /**
      * A new schedule already proposes its first run, the one its panel would offer, so the canvas shows
      * the schedule's name ("Once on … at …") before the panel is ever opened. It stays inactive.
+     * A new classification decision table follows the organization's default LLM when there is one
+     * (see `whenReadyToCreate`; defaults that failed to load count as none).
      */
     private createDefaultData(type: NodeType): NodeModel['data'] {
         const data = DEFAULT_NODE_DATA[type]?.() ?? {};
         if (type === NodeType.SCHEDULE_TRIGGER) {
             return { ...(data as ScheduleTriggerNodeData), startDateTime: defaultScheduleStartDateTime() };
+        }
+        if (type === NodeType.CLASSIFICATION_TABLE) {
+            const tableData = data as ClassificationDecisionTableNodeModel['data'];
+            const orgDefaultConfigId = loadedOrgDefaultConfigId(this.defaultModelsStorage, 'cdt_llm_config') ?? null;
+            return { ...tableData, table: { ...tableData.table, ...newCdtDefaultLlmFields(orgDefaultConfigId) } };
         }
         return data as NodeModel['data'];
     }

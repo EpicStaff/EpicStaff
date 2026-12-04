@@ -3,6 +3,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { GetDefaultModelsResponse } from '@shared/models';
 import {
     EmbeddingConfigStorageService,
     LlmConfigStorageService,
@@ -14,7 +15,6 @@ import { of } from 'rxjs';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
-import { GetDefaultModelsResponse } from '../../models/default-models.model';
 import { DefaultLlmsSectionComponent } from './default-llms-section.component';
 
 const DEFAULT_MODELS_URL = '/api/default-models/';

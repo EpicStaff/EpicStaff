@@ -34,6 +34,8 @@ RULE_COLUMNS = [
 ]
 
 LLM_CONFIG_COLUMNS = ["Configuration Name", "Model", "Temperature", "Max Tokens"]
+# The default is resolved when a run starts, so the export names no model for it.
+ORGANIZATION_DEFAULT_LABEL = "Organization default"
 
 
 def _collect_llm_configs(
@@ -109,7 +111,14 @@ def export_condition_groups_csv(node: ClassificationDecisionTableNode) -> io.Str
 
     write(["CLASSIFICATION DECISION TABLE"])
     write(["Node Name", node_label(node_name=node.node_name, node_number=node.node_number)])
-    write(["Default AI Model", _llm_config_label(node.default_llm_config)])
+    write(
+        [
+            "Default AI Model",
+            ORGANIZATION_DEFAULT_LABEL
+            if node.use_default_llm_config
+            else _llm_config_label(node.default_llm_config),
+        ]
+    )
     write(["Fallback AI Model", _llm_config_label(node.fallback_llm_config)])
     write(["Pre-processing Script", _yes_no(node.pre_python_code_id)])
     write(["Post-processing Script", _yes_no(node.post_python_code_id)])

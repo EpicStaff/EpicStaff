@@ -18,6 +18,7 @@ import uuid
 import pytest
 from rest_framework.test import APIRequestFactory
 
+from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
 from agents.models import AgentDefinition, Surface
 from agents.models.surface_models import AgentInlineSurface, SurfaceStorageItem
 from tables.models.graph_models import (
@@ -556,7 +557,11 @@ def test_build_agent_node_data_orders_tasks_and_resolves_context_to_names(
 
     service = AgentNodePayloadService(ConverterService())
     data = service.build_agent_node_data(
-        agent_node, node_name="agent-node-1 #1", graph_id=None, session_id=None
+        agent_node,
+        node_name="agent-node-1 #1",
+        graph_id=None,
+        session_id=None,
+        default_model_resolver=OrgDefaultModelResolver(None, roles=()),
     )
 
     assert data.node_name == "agent-node-1 #1"
@@ -574,7 +579,11 @@ def test_build_agent_node_data_orders_tasks_and_resolves_context_to_names(
 def test_build_agent_node_data_without_agent_definition_is_none(agent_node):
     service = AgentNodePayloadService(ConverterService())
     data = service.build_agent_node_data(
-        agent_node, node_name="agent-node-1 #1", graph_id=None, session_id=None
+        agent_node,
+        node_name="agent-node-1 #1",
+        graph_id=None,
+        session_id=None,
+        default_model_resolver=OrgDefaultModelResolver(None, roles=()),
     )
 
     assert data.agent_definition is None
@@ -637,6 +646,7 @@ def test_agent_files_are_capped_by_what_the_flow_has_attached(
         node_name="agent-node-s3-pool #1",
         graph_id=org_scoped_agent_node.graph_id if pass_graph_id else None,
         session_id=None,
+        default_model_resolver=OrgDefaultModelResolver(None, roles=()),
     )
 
     assert [file.id for file in data.s3_files] == [files[key].pk for key in expected]

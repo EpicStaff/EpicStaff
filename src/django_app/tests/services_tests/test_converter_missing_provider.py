@@ -2,6 +2,7 @@
 
 import pytest
 
+from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
 from rbac.models import Organization
 from tables.exceptions import ConfigProviderMissingError
 from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel, Provider
@@ -100,7 +101,10 @@ class TestClassificationDecisionTableMissingProvider:
 
         node = type(node).objects.get(pk=node.pk)
         return ConverterService().convert_classification_decision_table_node_to_pydantic(
-            node, resolver=NodeNameResolver(graph_id=node.graph_id), graph_id=node.graph_id
+            node,
+            resolver=NodeNameResolver(graph_id=node.graph_id),
+            graph_id=node.graph_id,
+            default_model_resolver=OrgDefaultModelResolver(None, roles=()),
         )
 
     def _config(self, org, name, provider):

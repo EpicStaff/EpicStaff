@@ -1,6 +1,4 @@
-import { ModelTypes } from '@shared/models';
-
-import { GetDefaultModelsResponse } from '../models/default-models.model';
+import { GetDefaultModelsResponse, ModelTypes } from '@shared/models';
 
 export interface DefaultLlmsCard {
     id: string;

@@ -1,9 +1,9 @@
 import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
+import { GetDefaultModelsResponse } from '@shared/models';
 import { Observable } from 'rxjs';
 
 import { ConfigService } from '../../../services/config';
-import { GetDefaultModelsResponse } from '../models/default-models.model';
 import {
     ApplyQuickstartRequest,
     CreateQuickstartRequest,

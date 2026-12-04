@@ -84,10 +84,14 @@ class AgentDefinitionCopyService(BaseCopyService):
             instruction_list=agent.instruction_list,
             metadata=agent.metadata,
             llm_config_id=agent.llm_config_id,
-            # A fallback needs a primary: deleting the primary config leaves the
-            # fallback behind, and the copy must not inherit that broken pair.
+            use_default_llm_config=agent.use_default_llm_config,
+            # A fallback needs a primary (the own config or the organization default):
+            # deleting the primary config leaves the fallback behind, and the copy must
+            # not inherit that broken pair.
             fallback_llm_config_id=(
-                agent.fallback_llm_config_id if agent.llm_config_id is not None else None
+                agent.fallback_llm_config_id
+                if agent.llm_config_id is not None or agent.use_default_llm_config
+                else None
             ),
             max_iter=agent.max_iter,
             max_rpm=agent.max_rpm,

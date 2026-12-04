@@ -1,9 +1,9 @@
 import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
+import { GetDefaultModelsResponse, UpdateDefaultModelsRequest } from '@shared/models';
 import { Observable } from 'rxjs';
 
 import { ConfigService } from '../../../services/config';
-import { GetDefaultModelsResponse, UpdateDefaultModelsRequest } from '../models/default-models.model';
 
 @Injectable({
     providedIn: 'root',

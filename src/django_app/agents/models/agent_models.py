@@ -1,3 +1,5 @@
+from ai_models.models.default_models import DefaultModels
+from ai_models.models.mixins import UsesDefaultModelConfig
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from rbac.models.last_edit import LastEditTrackedModel
@@ -30,8 +32,15 @@ class DefaultAgentDefinitionConfig(models.Model):
 
 
 class AgentDefinition(
-    OrgScopedModel, LastEditTrackedModel, AbstractDefaultFillableModel, SoftDeleteMixin
+    OrgScopedModel,
+    LastEditTrackedModel,
+    AbstractDefaultFillableModel,
+    SoftDeleteMixin,
+    UsesDefaultModelConfig,
 ):
+    default_model_config_field = "llm_config"
+    default_model_role = DefaultModels.Role.AGENT
+
     # Identity
     name = models.CharField(
         max_length=255,
@@ -60,7 +69,7 @@ class AgentDefinition(
         null=True,
         related_name="agent_definitions",
         default=None,
-        help_text="Primary LLM used for reasoning and tool selection.",
+        help_text="Primary LLM used for reasoning and tool selection. Empty while use_default_llm_config is on.",
     )
     fallback_llm_config = models.ForeignKey(
         "ai_models.LLMConfig",
@@ -68,7 +77,7 @@ class AgentDefinition(
         null=True,
         related_name="fallback_agent_definitions",
         default=None,
-        help_text="Optional LLM used instead of llm_config when the primary fails with a transient error. Must differ from llm_config; requires llm_config.",
+        help_text="Optional LLM used instead of the primary when it fails with a transient error. Must differ from llm_config; requires llm_config or use_default_llm_config.",
     )
 
     # Execution config
@@ -174,6 +183,9 @@ class AgentDefinition(
                 condition=models.Q(fallback_llm_config__isnull=True)
                 | ~models.Q(fallback_llm_config=models.F("llm_config")),
                 name="agent_fallback_llm_differs_from_primary",
+            ),
+            UsesDefaultModelConfig.default_or_own_constraint(
+                "llm_config", "agentdefinition_default_or_own_llm_config"
             ),
             models.UniqueConstraint(
                 fields=["org", "name"],

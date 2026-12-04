@@ -1,9 +1,14 @@
 from __future__ import annotations
 
 from ai_models.models import LLMConfig
+from ai_models.serializers.uses_default_model_mixin import UsesDefaultModelConfigSerializerMixin
 from django.db import IntegrityError
 from rbac.authorship import AuthorStampingSerializerMixin, LastEditFieldsSerializerMixin
-from rbac.scoping.fields import OrgScopedPrimaryKeyRelatedField, OrgScopedUniqueValidator
+from rbac.scoping.fields import (
+    OrgScopedPrimaryKeyRelatedField,
+    OrgScopedUniqueValidator,
+    resolve_active_org_id,
+)
 from rest_framework import serializers
 from tables.models.label_models import Label
 
@@ -124,6 +129,7 @@ class AgentDefinitionReadSerializer(LastEditFieldsSerializerMixin, serializers.M
             "instruction_list",
             "instructions",
             "llm_config",
+            "use_default_llm_config",
             "fallback_llm_config",
             "max_iter",
             "max_rpm",
@@ -147,7 +153,20 @@ class AgentDefinitionReadSerializer(LastEditFieldsSerializerMixin, serializers.M
 DUPLICATE_NAME_MESSAGE = "An agent with this name already exists in the organization."
 
 
-class AgentDefinitionWriteSerializer(AuthorStampingSerializerMixin, serializers.ModelSerializer):
+class AgentDefinitionWriteSerializer(
+    UsesDefaultModelConfigSerializerMixin,
+    AuthorStampingSerializerMixin,
+    serializers.ModelSerializer,
+):
+    """Create and update an agent definition.
+
+    The model is either the agent's own `llm_config` or, with `use_default_llm_config`,
+    the organization's current default agent model, resolved when a run starts. A create
+    that sends neither field uses the default when the organization has one. Sending a
+    non-null `llm_config` turns the default off; sending `use_default_llm_config: true`
+    clears `llm_config`; sending both is a 400. See `UsesDefaultModelConfigSerializerMixin`.
+    """
+
     last_edit_state_serializer_class = AgentDefinitionReadSerializer
 
     llm_config = OrgScopedPrimaryKeyRelatedField(
@@ -184,6 +203,7 @@ class AgentDefinitionWriteSerializer(AuthorStampingSerializerMixin, serializers.
             "description",
             "instruction_list",
             "llm_config",
+            "use_default_llm_config",
             "fallback_llm_config",
             "max_iter",
             "max_rpm",
@@ -200,6 +220,12 @@ class AgentDefinitionWriteSerializer(AuthorStampingSerializerMixin, serializers.
             "default_surfaces",
         ]
 
+    def default_model_org_id(self, attrs: dict) -> int | None:
+        if self.instance is not None:
+            return self.instance.org_id
+        # A new agent is created in the active organization (OrgScopedViewSetMixin).
+        return resolve_active_org_id(self.context["request"])
+
     def validate(self, attrs):
         # Released clients still send the old single `instructions` text; refuse it loudly
         # instead of saving the agent without them.
@@ -208,6 +234,7 @@ class AgentDefinitionWriteSerializer(AuthorStampingSerializerMixin, serializers.
                 {"instructions": "This field is read-only. Send instruction_list instead."}
             )
 
+        self.validate_default_model_choice(attrs)
         self._validate_fallback_llm_config(attrs)
 
         default_surfaces_data = attrs.get("default_surfaces")
@@ -223,19 +250,25 @@ class AgentDefinitionWriteSerializer(AuthorStampingSerializerMixin, serializers.
     def _validate_fallback_llm_config(self, attrs):
         # A partial update sends only some fields: judge the saved pair after the write.
         primary = attrs.get("llm_config", self.instance.llm_config if self.instance else None)
+        uses_default = attrs.get(
+            "use_default_llm_config",
+            self.instance.use_default_llm_config if self.instance else False,
+        )
         fallback = attrs.get(
             "fallback_llm_config", self.instance.fallback_llm_config if self.instance else None
         )
         if fallback is None:
             return
         # Deleting the primary config leaves (None, fallback) behind. Resending that stored
-        # pair must not lock the agent out of every edit.
-        if self.instance and (primary, fallback) == (
+        # pair must not lock the agent out of every edit; turning the default off is a change.
+        if self.instance and (primary, uses_default, fallback) == (
             self.instance.llm_config,
+            self.instance.use_default_llm_config,
             self.instance.fallback_llm_config,
         ):
             return
-        if primary is None:
+        # The organization default counts as a primary, whether or not it is set right now.
+        if primary is None and not uses_default:
             raise serializers.ValidationError(
                 {"fallback_llm_config": "Set a primary LLM config before a fallback."}
             )

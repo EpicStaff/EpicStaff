@@ -22,7 +22,14 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ControlValueAccessor, FormsModule, NG_VALUE_ACCESSOR } from '@angular/forms';
 import { MatTooltip } from '@angular/material/tooltip';
 import { HasPermissionDirective } from '@shared/directives';
-import { ActionCode, ResourceCode } from '@shared/models';
+import {
+    ActionCode,
+    DefaultConfigOption,
+    LlmConfigSelection,
+    ResourceCode,
+    USE_DEFAULT_CONFIG,
+    useDefaultConfigLabel,
+} from '@shared/models';
 import {
     DropdownManagerService,
     FullLLMConfig,
@@ -70,7 +77,7 @@ const PANEL_MIN_WIDTH_PX = 280;
                 <!-- Read-only: the value as plain text, nothing to open. -->
                 <div
                     class="selected-model readonly"
-                    [class.placeholder]="!selectedConfig()"
+                    [class.placeholder]="!hasSelection()"
                     [class.loading]="isLoading"
                 >
                     <ng-container *ngTemplateOutlet="selectedModel" />
@@ -81,11 +88,13 @@ const PANEL_MIN_WIDTH_PX = 280;
                     #trigger="cdkOverlayOrigin"
                     cdkOverlayOrigin
                     class="selected-model"
-                    [class.placeholder]="!selectedConfig()"
+                    [class.placeholder]="!hasSelection()"
                     [class.loading]="isLoading"
                     [class.open]="isDropdownOpen()"
                     [disabled]="isLoading"
                     [attr.aria-expanded]="isDropdownOpen()"
+                    [attr.id]="triggerLabelledBy() ? triggerId : null"
+                    [attr.aria-labelledby]="triggerLabelledBy()"
                     [matTooltip]="placeholder"
                     (click)="toggleDropdown($event)"
                 >
@@ -155,6 +164,31 @@ const PANEL_MIN_WIDTH_PX = 280;
                             </button>
                         </div>
 
+                        @if (defaultConfigOption(); as option) {
+                            <div class="default-option">
+                                <button
+                                    type="button"
+                                    class="default-option__button"
+                                    data-test="llm-model-selector-default-option"
+                                    [class.selected]="followsDefault()"
+                                    [attr.aria-pressed]="followsDefault()"
+                                    [attr.aria-describedby]="option.configId == null ? defaultHintId : null"
+                                    [disabled]="option.configId == null"
+                                    (click)="selectDefault()"
+                                >
+                                    {{ defaultOptionLabel() }}
+                                </button>
+                                @if (option.configId == null) {
+                                    <span
+                                        class="default-option__hint"
+                                        data-test="llm-model-selector-default-hint"
+                                        [id]="defaultHintId"
+                                        >{{ option.unavailableHint }}</span
+                                    >
+                                }
+                            </div>
+                        }
+
                         <!-- Models List -->
                         <div class="models-list">
                             @if (filteredConfigs().length === 0) {
@@ -184,7 +218,7 @@ const PANEL_MIN_WIDTH_PX = 280;
                         <div class="dropdown-footer">
                             <app-button
                                 type="outline-primary"
-                                [disabled]="!selectedConfig()"
+                                [disabled]="!hasSelection()"
                                 (click)="deselectConfig()"
                                 >Clear</app-button
                             >
@@ -198,7 +232,15 @@ const PANEL_MIN_WIDTH_PX = 280;
             @if (isLoading) {
                 <span class="loading-spinner"></span>
             }
-            @if (selectedConfig() && !isLoading) {
+            @if (followsDefault() && !isLoading) {
+                <span class="model-info">
+                    <span
+                        class="model-name"
+                        data-test="llm-model-selector-default-value"
+                        >{{ defaultOptionLabel() }}</span
+                    >
+                </span>
+            } @else if (selectedConfig() && !isLoading) {
                 <span class="model-info">
                     <app-svg-icon
                         [icon]="getProviderIcon(selectedConfig()!)"
@@ -440,6 +482,55 @@ const PANEL_MIN_WIDTH_PX = 280;
                 background-color: var(--color-modals-background);
             }
 
+            .default-option {
+                display: flex;
+                flex-direction: column;
+                gap: 4px;
+                flex-shrink: 0;
+            }
+
+            .default-option__button {
+                display: block;
+                width: 100%;
+                height: 40px;
+                padding: 0.25rem 1rem;
+                border: 1px solid var(--color-divider-subtle);
+                border-radius: 4px;
+                background-color: var(--color-ks-line);
+                color: var(--color-text-primary);
+                font-size: var(--text-body-size);
+                font-weight: var(--text-body-weight);
+                line-height: var(--text-body-line-height);
+                text-align: left;
+                cursor: pointer;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+                transition:
+                    border-color 0.15s ease,
+                    background-color 0.15s ease;
+            }
+
+            .default-option__button:is(:hover, :focus-visible):not(:disabled) {
+                background-color: var(--color-ks-hover-row);
+            }
+
+            .default-option__button.selected {
+                border-color: var(--accent-color);
+            }
+
+            .default-option__button:disabled {
+                cursor: not-allowed;
+                opacity: 0.5;
+            }
+
+            .default-option__hint {
+                font-size: var(--text-body-small-size);
+                font-weight: var(--text-body-small-weight);
+                line-height: var(--text-body-small-line-height);
+                color: var(--color-text-secondary);
+            }
+
             .no-results {
                 padding: 12px;
                 text-align: center;
@@ -466,7 +557,20 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
     // It is not hidden from the trigger if it is already the selected value.
     readonly excludedConfigId = input<number | null>(null);
 
-    @Output() modelSelected = new EventEmitter<number>();
+    /**
+     * Offers "Use Default Config" above the configs, following the organization's default of one role; its value is
+     * `USE_DEFAULT_CONFIG`. Disabled, with the hint, while the role has no default. Null leaves the option out.
+     */
+    readonly defaultConfigOption = input<DefaultConfigOption | null>(null);
+
+    /**
+     * Id of the visible label the host draws for this field. The trigger is then labelled by that element and by its
+     * own text, so the selected model is still announced (e.g. "Fallback LLM GPT-4o"). Null: by its content alone.
+     */
+    readonly ariaLabelledby = input<string | null>(null);
+
+    /** The new value: a config id, `USE_DEFAULT_CONFIG`, or null once cleared. */
+    @Output() modelSelected = new EventEmitter<LlmConfigSelection>();
 
     private readonly fullLLMConfigService = inject(FullLLMConfigService);
     private readonly fullRealtimeConfigService = inject(FullRealtimeConfigService);
@@ -476,7 +580,7 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
     private readonly elementRef = inject<ElementRef<HTMLElement>>(ElementRef);
 
     public readonly searchTerm = signal('');
-    public readonly selectedConfigId = signal<number | null>(null);
+    public readonly selectedConfigId = signal<LlmConfigSelection>(null);
     public readonly isDropdownOpen = signal(false);
     public readonly triggerWidth = signal(0);
     protected readonly panelMinWidthPx = PANEL_MIN_WIDTH_PX;
@@ -510,8 +614,17 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
 
     public readonly selectedConfig = computed<SelectorConfig | null>(() => {
         const id = this.selectedConfigId();
-        if (id == null) return null;
+        if (id == null || id === USE_DEFAULT_CONFIG) return null;
         return this.configs().find((c) => c.id === id) ?? null;
+    });
+
+    protected readonly followsDefault = computed<boolean>(() => this.selectedConfigId() === USE_DEFAULT_CONFIG);
+    protected readonly hasSelection = computed<boolean>(() => this.followsDefault() || !!this.selectedConfig());
+
+    protected readonly defaultOptionLabel = computed<string>(() => {
+        const defaultId = this.defaultConfigOption()?.configId ?? null;
+        const defaultConfig = defaultId == null ? null : this.configs().find((config) => config.id === defaultId);
+        return useDefaultConfigLabel(defaultConfig?.custom_name || defaultConfig?.modelDetails?.name);
     });
 
     public readonly filteredConfigs = computed<SelectorConfig[]>(() => {
@@ -536,14 +649,22 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
     ];
 
     private readonly dropdownId: string;
+    protected readonly defaultHintId: string;
+    protected readonly triggerId: string;
+    protected readonly triggerLabelledBy = computed<string | null>(() => {
+        const labelId = this.ariaLabelledby();
+        return labelId ? `${labelId} ${this.triggerId}` : null;
+    });
 
     // ControlValueAccessor implementation
-    private onChange: (value: number | null) => void = () => {};
+    private onChange: (value: LlmConfigSelection) => void = () => {};
     private onTouched: () => void = () => {};
 
     constructor() {
         // Generate unique ID for this dropdown instance
         this.dropdownId = `llm-selector-${Math.random().toString(36).slice(2, 11)}`;
+        this.defaultHintId = `${this.dropdownId}-default-hint`;
+        this.triggerId = `${this.dropdownId}-trigger`;
     }
 
     ngOnInit(): void {
@@ -617,7 +738,7 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
         this.selectedConfigId.set(null);
         this.onChange(null);
         this.onTouched();
-        this.modelSelected.emit(undefined);
+        this.modelSelected.emit(null);
         this.closeDropdown();
     }
 
@@ -626,6 +747,15 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
         this.onChange(config.id);
         this.onTouched();
         this.modelSelected.emit(config.id);
+        this.closeDropdown();
+    }
+
+    selectDefault(): void {
+        if (this.defaultConfigOption()?.configId == null) return;
+        this.selectedConfigId.set(USE_DEFAULT_CONFIG);
+        this.onChange(USE_DEFAULT_CONFIG);
+        this.onTouched();
+        this.modelSelected.emit(USE_DEFAULT_CONFIG);
         this.closeDropdown();
     }
 
@@ -650,11 +780,11 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
     }
 
     // ControlValueAccessor implementation
-    writeValue(value: number | null): void {
+    writeValue(value: LlmConfigSelection): void {
         this.selectedConfigId.set(value);
     }
 
-    registerOnChange(fn: (value: number | null) => void): void {
+    registerOnChange(fn: (value: LlmConfigSelection) => void): void {
         this.onChange = fn;
     }
 

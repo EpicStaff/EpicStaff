@@ -4,7 +4,12 @@ import { getDebugNode, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MatTooltip } from '@angular/material/tooltip';
 import { NODE_COLORS, NODE_ICONS, NodeType, WebhookTriggerModel } from '@shared/models';
-import { LlmConfigStorageService, SystemOneConfigStorageService, WebhookTriggerService } from '@shared/services';
+import {
+    DefaultModelsStorageService,
+    LlmConfigStorageService,
+    SystemOneConfigStorageService,
+    WebhookTriggerService,
+} from '@shared/services';
 import { of } from 'rxjs';
 
 import { AgentDefinitionsApiService } from '../../../features/agent-definitions/services/agent-definitions-api.service';
@@ -23,6 +28,7 @@ import { SavedFlowStateService } from '../../services/saved-flow-state.service';
 import { WebhookTriggerStatesStorageService } from '../../services/webhook-trigger-states-storage.service';
 import { NodeDiffStatus } from '../../utils/diff';
 import { mapGraphDtoToFlowModel } from '../../utils/load/map-graph-dto-to-flow-model';
+import { mapAgentNodeToModel } from '../../utils/load/nodes/agent-node.mapper';
 import { mapDecisionTableNodeToModel } from '../../utils/load/nodes/decision-table-node.mapper';
 import { mapGraphNoteToModel } from '../../utils/load/nodes/graph-note.mapper';
 import { mapKeyValueNodeToModel } from '../../utils/load/nodes/key-value-node.mapper';
@@ -31,6 +37,7 @@ import { mapSubGraphNodeToModel } from '../../utils/load/nodes/subgraph-node.map
 import { buildPreviewFlowModel } from '../../utils/load/snapshot/map-snapshot-to-graph-dto';
 import {
     LIVE_WEBHOOK_TRIGGER_ID,
+    liveAgent,
     liveDecisionTable,
     liveGraph,
     liveNote,
@@ -849,5 +856,63 @@ describe('FlowBaseNodeComponent "on" dot of a trigger node', () => {
 
         // http.verify() fails on any request.
         expect(hasDot(render(webhookNode(LIVE_WEBHOOK_TRIGGER_ID)))).toBe(false);
+    });
+});
+
+describe('FlowBaseNodeComponent agent model warning', () => {
+    const AGENT_ID = 3;
+    const NO_ORG_DEFAULT_MESSAGE =
+        'The assigned agent uses the default Agent LLM, but the organization has none. Set one in Settings > AI Models.';
+
+    /** An agent node whose agent follows the organization's default agent model. */
+    function render(orgDefaults: { agentDefault: number | null } | 'loading'): HTMLElement {
+        TestBed.configureTestingModule({
+            providers: [
+                ...HTTP_PROVIDERS,
+                { provide: FlowReadOnlyService, useValue: { isReadOnly: signal(false) } },
+                {
+                    provide: AgentDefinitionsApiService,
+                    useValue: {
+                        definitions: signal([{ id: AGENT_ID, llm_config: null, use_default_llm_config: true }]),
+                    },
+                },
+                { provide: LlmConfigStorageService, useValue: { isConfigsLoaded: signal(true), configs: signal([]) } },
+                { provide: KeyValueTablesStorageService, useValue: { tables: signal([]), loadTables: () => of([]) } },
+            ],
+        });
+        if (orgDefaults !== 'loading') {
+            TestBed.inject(DefaultModelsStorageService).updateModelsInStorage({
+                id: 1,
+                agent_llm_config: orgDefaults.agentDefault,
+                flow_assistant_llm_config: null,
+                cdt_llm_config: null,
+                embedding_config: null,
+                voice_llm_config: null,
+                transcription_llm_config: null,
+            });
+        }
+        const fixture = TestBed.createComponent(FlowBaseNodeComponent);
+        fixture.componentRef.setInput('node', mapAgentNodeToModel({ ...liveAgent, agent_definition: AGENT_ID }));
+        fixture.detectChanges();
+        return fixture.nativeElement;
+    }
+
+    /** The tooltips of the node's "No LLM" badges. */
+    function noLlmWarnings(host: HTMLElement): string[] {
+        return Array.from<HTMLElement>(host.querySelectorAll('.node-badge'))
+            .filter((badge) => badge.textContent!.trim() === 'No LLM')
+            .map((badge) => getDebugNode(badge)!.injector.get(MatTooltip).message);
+    }
+
+    it.each([
+        { case: 'the organization has a default agent model', orgDefaults: { agentDefault: 5 }, expected: [] },
+        {
+            case: 'the organization has none',
+            orgDefaults: { agentDefault: null },
+            expected: [NO_ORG_DEFAULT_MESSAGE],
+        },
+        { case: "the organization's defaults are still loading", orgDefaults: 'loading' as const, expected: [] },
+    ])('warns about an agent on the default model only when $case', ({ orgDefaults, expected }) => {
+        expect(noLlmWarnings(render(orgDefaults))).toEqual(expected);
     });
 });

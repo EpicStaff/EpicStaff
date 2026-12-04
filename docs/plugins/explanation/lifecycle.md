@@ -59,7 +59,8 @@ Suspending takes effect at once:
   a day for the same cause.
 
 A run *uses* a resource the plugin owns when the flow reaches it in any way a run can: a node,
-an agent with its LLM configs, default surfaces and voice configs, a surface's tools, knowledge
+an agent with its LLM configs (the organization's default model when the agent uses it, and
+likewise for a decision table), default surfaces and voice configs, a surface's tools, knowledge
 and files, a knowledge collection with every one of its RAGs' embedders and LLMs, a Secret that
 code or a configuration declares, the venv code runs in, a file under a folder the flow
 attaches, a subflow, and so on. The rule is deliberately broad, so it refuses some runs that

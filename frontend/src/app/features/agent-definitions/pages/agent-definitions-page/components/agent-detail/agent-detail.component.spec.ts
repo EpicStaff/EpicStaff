@@ -1,6 +1,6 @@
 import { OverlayContainer } from '@angular/cdk/overlay';
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { Component, CUSTOM_ELEMENTS_SCHEMA, forwardRef, input, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ControlValueAccessor, NG_VALUE_ACCESSOR, ReactiveFormsModule } from '@angular/forms';
@@ -8,11 +8,18 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
 import { AppSvgIconComponent, HelpTooltipComponent, LlmModelSelectorComponent } from '@shared/components';
 import { EnterBlurDirective, HasPermissionDirective } from '@shared/directives';
-import { FullLLMConfig, FullLLMConfigService, FullRealtimeConfigService } from '@shared/services';
+import { DefaultConfigOption, GetDefaultModelsResponse } from '@shared/models';
+import {
+    DefaultModelsStorageService,
+    FullLLMConfig,
+    FullLLMConfigService,
+    FullRealtimeConfigService,
+} from '@shared/services';
 import { of } from 'rxjs';
 
 import { tourAnchorSelector } from '../../../../../../core/guided-tour';
 import { PermissionsService } from '../../../../../../services/auth/permissions.service';
+import { ConfigService } from '../../../../../../services/config';
 import { ToastService } from '../../../../../../services/notifications';
 import { CREATE_AGENT_TOUR_ANCHORS } from '../../../../../create-agent-tour/create-agent-tour-anchors';
 import { AgentDefinition } from '../../../../models/agent-definition.model';
@@ -34,6 +41,7 @@ const AGENT: AgentDefinition = {
     instructions: '',
     instruction_list: [],
     llm_config: 1,
+    use_default_llm_config: false,
     fallback_llm_config: 2,
     agent_definition_realtime_config_id: null,
     has_realtime_definition: false,
@@ -55,9 +63,33 @@ const AGENT: AgentDefinition = {
     last_edited_at: null,
 };
 
+const DEFAULT_MODELS_URL = '/api/default-models/';
+
+/** The organization's default models, as `GET default-models/` returns them. */
+function defaultModels(agentDefault: number | null): GetDefaultModelsResponse {
+    return {
+        id: 1,
+        agent_llm_config: agentDefault,
+        flow_assistant_llm_config: null,
+        cdt_llm_config: null,
+        embedding_config: null,
+        voice_llm_config: null,
+        transcription_llm_config: null,
+    };
+}
+
+function answerDefaultModels(agentDefault: number | null): void {
+    TestBed.inject(HttpTestingController).expectOne(DEFAULT_MODELS_URL).flush(defaultModels(agentDefault));
+}
+
+/**
+ * Renders the editor. `defaultsLoadedFirst` answers the organization's default models before the editor opens, as when
+ * another page loaded them; without it the request stays open until a test answers it with `answerDefaultModels`.
+ */
 function render(
     agent: AgentDefinition | null,
-    isCreating = false
+    isCreating = false,
+    defaultsLoadedFirst?: { agentDefault: number | null }
 ): {
     fixture: ComponentFixture<AgentDetailComponent>;
     saved: AgentSavePayload[];
@@ -75,6 +107,7 @@ function render(
             { provide: PermissionsService, useValue: { active: signal(null), can: () => true, canAny: () => true } },
             { provide: ToastService, useValue: {} },
             { provide: RealtimeAgentDefinitionsApiService, useValue: {} },
+            { provide: ConfigService, useValue: { apiUrl: '/api/' } },
         ],
     });
     TestBed.overrideComponent(AgentDetailComponent, {
@@ -91,6 +124,10 @@ function render(
             schemas: [CUSTOM_ELEMENTS_SCHEMA],
         },
     });
+    if (defaultsLoadedFirst) {
+        TestBed.inject(DefaultModelsStorageService).loadDefaultModels().subscribe();
+        answerDefaultModels(defaultsLoadedFirst.agentDefault);
+    }
     const fixture = TestBed.createComponent(AgentDetailComponent);
     fixture.componentRef.setInput('agent', agent);
     fixture.componentRef.setInput('isCreating', isCreating);
@@ -126,6 +163,14 @@ function clearSelection(fixture: ComponentFixture<AgentDetailComponent>, overlay
     selectorTrigger(fixture, index).click();
     fixture.detectChanges();
     overlay.querySelector<HTMLElement>('.dropdown-footer button')!.click();
+    fixture.detectChanges();
+}
+
+function typeName(fixture: ComponentFixture<AgentDetailComponent>, name: string): void {
+    const input = fixture.nativeElement.querySelector('input[aria-label="Agent Name"]') as HTMLInputElement;
+    input.value = name;
+    input.dispatchEvent(new Event('input'));
+    input.dispatchEvent(new Event('blur'));
     fixture.detectChanges();
 }
 
@@ -236,14 +281,6 @@ describe('AgentDetailComponent unsaved edits', () => {
         expect(dirty()).toBe(true);
     });
 
-    function typeName(fixture: ComponentFixture<AgentDetailComponent>, name: string): void {
-        const input = fixture.nativeElement.querySelector('input[aria-label="Agent Name"]') as HTMLInputElement;
-        input.value = name;
-        input.dispatchEvent(new Event('input'));
-        input.dispatchEvent(new Event('blur'));
-        fixture.detectChanges();
-    }
-
     it('keeps a draft unsaved when creating it fails', () => {
         const { fixture, saved } = render(null, true);
         typeName(fixture, 'CV Processor');
@@ -338,6 +375,128 @@ describe('AgentDetailComponent unsaved edits', () => {
     });
 });
 
+describe('AgentDetailComponent default agent model', () => {
+    beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+    afterEach(() => vi.unstubAllGlobals());
+
+    const AGENT_ON_DEFAULT: AgentDefinition = {
+        ...AGENT,
+        llm_config: null,
+        use_default_llm_config: true,
+        fallback_llm_config: null,
+    };
+
+    function lastDirty(fixture: ComponentFixture<AgentDetailComponent>): () => boolean | undefined {
+        const emitted: boolean[] = [];
+        fixture.componentInstance.dirtyChange.subscribe((dirty) => emitted.push(dirty));
+        return () => emitted.at(-1);
+    }
+
+    function openSelector(fixture: ComponentFixture<AgentDetailComponent>, index: number): void {
+        selectorTrigger(fixture, index).click();
+        fixture.detectChanges();
+    }
+
+    function defaultOption(overlay: HTMLElement): HTMLButtonElement | undefined {
+        return Array.from(overlay.querySelectorAll<HTMLButtonElement>('button')).find((button) =>
+            button.textContent?.includes('Use Default Config')
+        );
+    }
+
+    it('preselects the default on a new agent when the defaults were loaded before it opened', () => {
+        const { fixture } = render(null, true, { agentDefault: 1 });
+
+        expect(selectorTrigger(fixture, PRIMARY).textContent?.trim()).toBe('Use Default Config (gpt-primary)');
+    });
+
+    it('preselects the default on a new agent once the defaults arrive, without counting it as an edit', () => {
+        const { fixture } = render(null, true);
+        const dirty = lastDirty(fixture);
+
+        answerDefaultModels(1);
+        fixture.detectChanges();
+
+        expect(selectorTrigger(fixture, PRIMARY).textContent?.trim()).toBe('Use Default Config (gpt-primary)');
+        expect(dirty()).toBe(false);
+    });
+
+    it('offers the default disabled, with where to set one, while the organization has none', () => {
+        const { fixture, overlay } = render(null, true);
+        answerDefaultModels(null);
+        fixture.detectChanges();
+
+        expect(selectorTrigger(fixture, PRIMARY).textContent?.trim()).toBe('Select AI model');
+        openSelector(fixture, PRIMARY);
+        expect(defaultOption(overlay)?.disabled).toBe(true);
+        expect(overlay.textContent).toContain('No default Agent LLM is set. Set one in Settings > AI Models.');
+    });
+
+    it('creates a named draft on the default with no own model', () => {
+        const { fixture, saved } = render(null, true);
+        answerDefaultModels(1);
+        fixture.detectChanges();
+
+        typeName(fixture, 'CV Processor');
+
+        expect(saved).toHaveLength(1);
+        expect(saved[0]).toMatchObject({ llm_config: null, use_default_llm_config: true });
+    });
+
+    it('saves an own model picked on an agent that followed the default', () => {
+        const { fixture, saved, overlay } = render(AGENT_ON_DEFAULT);
+        answerDefaultModels(1);
+        fixture.detectChanges();
+
+        pickOption(fixture, overlay, PRIMARY, 'claude-backup');
+
+        expect(saved).toHaveLength(1);
+        expect(saved[0]).toMatchObject({ llm_config: 2, use_default_llm_config: false });
+    });
+
+    it('saves the default picked on an agent with its own model', () => {
+        const { fixture, saved, overlay } = render({ ...AGENT, fallback_llm_config: null });
+        answerDefaultModels(1);
+        fixture.detectChanges();
+
+        openSelector(fixture, PRIMARY);
+        defaultOption(overlay)!.click();
+        fixture.detectChanges();
+
+        expect(saved).toHaveLength(1);
+        expect(saved[0]).toMatchObject({ llm_config: null, use_default_llm_config: true });
+    });
+
+    it('lets an agent on the default pick a fallback other than the default', () => {
+        const { fixture, saved, overlay } = render(AGENT_ON_DEFAULT);
+        answerDefaultModels(1);
+        fixture.detectChanges();
+
+        openSelector(fixture, FALLBACK);
+        const names = Array.from(overlay.querySelectorAll('.models-list .model-name')).map((el) =>
+            el.textContent?.trim()
+        );
+        expect(names).toEqual(['claude-backup', 'gemini-extra']);
+        Array.from(overlay.querySelectorAll<HTMLElement>('.model-item'))
+            .find((item) => item.textContent?.includes('gemini-extra'))!
+            .click();
+        fixture.detectChanges();
+
+        expect(saved).toHaveLength(1);
+        expect(saved[0]).toMatchObject({ llm_config: null, use_default_llm_config: true, fallback_llm_config: 3 });
+    });
+
+    it('names each model select by its visible label', () => {
+        const { fixture } = render(AGENT);
+
+        const labelOf = (index: number): string | undefined => {
+            const labelId = selectorTrigger(fixture, index).getAttribute('aria-labelledby')?.split(' ')[0];
+            return labelId ? document.getElementById(labelId)?.textContent?.trim() : undefined;
+        };
+        expect(labelOf(PRIMARY)).toBe('Model configuration');
+        expect(labelOf(FALLBACK)).toBe('Fallback LLM');
+    });
+});
+
 /** Stands in for the LLM model selector, which loads every LLM configuration of the organization. */
 @Component({
     selector: 'app-llm-model-selector',
@@ -349,6 +508,8 @@ describe('AgentDetailComponent unsaved edits', () => {
 class LlmModelSelectorStubComponent implements ControlValueAccessor {
     readonly excludedConfigId = input<number | null>(null);
     readonly readonly = input(false);
+    readonly defaultConfigOption = input<DefaultConfigOption | null>(null);
+    readonly ariaLabelledby = input<string | null>(null);
 
     writeValue(): void {}
 

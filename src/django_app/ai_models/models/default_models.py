@@ -9,6 +9,18 @@ class DefaultModels(OrgScopedModel):
     embedding defaults; voice and transcription are kept but not shown.
     """
 
+    class Role(models.TextChoices):
+        """The defaults something runs on, each valued as the field that holds it.
+
+        A member is a `str`, so it is used directly as the field name: in `getattr`,
+        `values()`, `update_fields` and lookups such as `f"{role}__isnull"`.
+        """
+
+        AGENT = "agent_llm_config"
+        FLOW_ASSISTANT = "flow_assistant_llm_config"
+        CLASSIFICATION_DECISION_TABLE = "cdt_llm_config"
+        EMBEDDING = "embedding_config"
+
     agent_llm_config = models.ForeignKey(
         "LLMConfig",
         on_delete=models.SET_NULL,

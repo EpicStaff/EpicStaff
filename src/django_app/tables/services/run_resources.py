@@ -11,10 +11,15 @@ surfaces and its voice configs, a collection with every RAG's embedder and LLM, 
 attached folder with every file under it. Over-counting shows in what a suspension stops;
 a missed reference would let a run use something it should not.
 
+A `FollowOrgDefault` row follows, for a row that uses its organization's default model
+(`UsesDefaultModelConfig`), the config that default holds now, as a run resolves it when it
+starts.
+
 Adding a reference (a new node type, a new FK on a model the walk reaches, a new child row):
 add a `FollowField` or `FollowChildren` row, or an entry in `RUN_REFERENCE_EXEMPTIONS` or
 `RUN_TRAVERSAL_STOPS` with the reason it is not followed. A new field a run resolves markers
 in (a field whose name ends in `extra_headers` or `connection`) gets a `FollowSecretMarkers`
+row. A model the walk reaches that uses `UsesDefaultModelConfig` gets a `FollowOrgDefault`
 row.
 `tests/plugins_tests/test_run_resource_collector_coverage.py` fails until one is added.
 """
@@ -90,6 +95,20 @@ class FollowSecretMarkers:
 
     model: str
     field: str
+
+
+@dataclass(frozen=True)
+class FollowOrgDefault:
+    """Follow the organization default a row of `model` runs on while it uses it.
+
+    `model` uses `UsesDefaultModelConfig`: while a row's `use_default_llm_config` is on, a
+    run resolves its LLM config from the `DefaultModels` row of the row's organization,
+    under the model's `default_model_role`. The walk reaches the config that default holds
+    now. `org_lookup` is the lookup from the row to its organization's id.
+    """
+
+    model: str
+    org_lookup: str
 
 
 RUN_REFERENCES: tuple[FollowField | FollowChildren, ...] = (
@@ -242,6 +261,12 @@ RUN_SECRET_MARKERS: tuple[FollowSecretMarkers, ...] = (
     FollowSecretMarkers("ai_models.EmbeddingConfig", "connection"),
 )
 
+# Every model the walk reaches that can run on its organization's default model.
+RUN_ORG_DEFAULTS: tuple[FollowOrgDefault, ...] = (
+    FollowOrgDefault("agents.AgentDefinition", "org_id"),
+    FollowOrgDefault("tables.ClassificationDecisionTableNode", "graph__org_id"),
+)
+
 # Forward references of a model the walk reaches that it does not follow: (model, field).
 RUN_REFERENCE_EXEMPTIONS: Mapping[tuple[str, str], str] = MappingProxyType(
     {
@@ -307,6 +332,8 @@ RUN_START_MODELS: Mapping[RunKind, str] = MappingProxyType(
 )
 
 _GRAPH = "tables.Graph"
+_DEFAULT_MODELS = "ai_models.DefaultModels"
+_USE_DEFAULT_FLAG = "use_default_llm_config"
 _PYTHON_CODE = "tables.PythonCode"
 _SECRET = "tables.Secret"
 _STORAGE_FILE = "tables.StorageFile"
@@ -319,9 +346,10 @@ class RunResourceCollector:
     """Collect what runs use by walking `RUN_REFERENCES` from their start rows.
 
     The number of queries depends on the table and on how deep references go (subflows
-    of subflows), never on how many nodes, flows or rows there are. Organizations play no
-    part in the walk: it follows ids, and callers match the result against their own
-    organization's rows.
+    of subflows), never on how many nodes, flows or rows there are. The walk follows ids,
+    and callers match the result against their own organization's rows; organizations
+    play a part only where a run looks something up in one: a secret named by a marker,
+    and the default model a row uses (each in the organization of the row).
 
     A code run (`RunKind.CODE`) walks the code itself (its secrets) and adds, without
     walking them, the rows that hold it: a tool with that code, or the flow of a node with
@@ -409,6 +437,14 @@ class _CodeHolder:
 
 
 @dataclass(frozen=True)
+class _OrgDefault:
+    org_lookup: str
+    # The `DefaultModels` column the row runs on, and the model it points at.
+    role_attname: str
+    target: str
+
+
+@dataclass(frozen=True)
 class _WalkPlan:
     forward_fields: Mapping[str, tuple[_ForwardField, ...]]
     # The header fields whose markers are followed, by model, as column names.
@@ -420,11 +456,12 @@ class _WalkPlan:
     recursive_links: Mapping[str, tuple[_ChildLink, ...]]
     unqueried_children: frozenset[FollowChildren]
     model_order: tuple[str, ...]
+    org_defaults: Mapping[str, _OrgDefault] = MappingProxyType({})
 
 
 @cache
 def _walk_plan() -> _WalkPlan:
-    return _build_plan(RUN_REFERENCES, RUN_SECRET_MARKERS)
+    return _build_plan(RUN_REFERENCES, RUN_SECRET_MARKERS, RUN_ORG_DEFAULTS)
 
 
 @cache
@@ -460,12 +497,23 @@ def _related_label(model_label: str, field_name: str) -> str:
 def _build_plan(
     references: tuple[FollowField | FollowChildren, ...],
     secret_markers: tuple[FollowSecretMarkers, ...] = (),
+    org_defaults: tuple[FollowOrgDefault, ...] = (),
 ) -> _WalkPlan:
     forward_fields: dict[str, list[_ForwardField]] = defaultdict(list)
     marker_fields: dict[str, list[str]] = defaultdict(list)
     for marker in secret_markers:
         marker_fields[marker.model].append(
             apps.get_model(marker.model)._meta.get_field(marker.field).attname
+        )
+    org_default_plan: dict[str, _OrgDefault] = {}
+    for org_default in org_defaults:
+        role_field = apps.get_model(_DEFAULT_MODELS)._meta.get_field(
+            apps.get_model(org_default.model).default_model_role
+        )
+        org_default_plan[org_default.model] = _OrgDefault(
+            org_lookup=org_default.org_lookup,
+            role_attname=role_field.attname,
+            target=role_field.related_model._meta.label,
         )
     many_to_many_fields: dict[str, list[_ManyToManyField]] = defaultdict(list)
     children: list[tuple[str, FollowChildren, _ChildLink]] = []
@@ -493,7 +541,9 @@ def _build_plan(
             children.append((parent, reference, _ChildLink(reference.child, field.attname)))
 
     # A model leads somewhere if it has a field to follow, or a child that leads somewhere.
-    leads_somewhere = set(forward_fields) | set(marker_fields) | set(many_to_many_fields)
+    leads_somewhere = (
+        set(forward_fields) | set(marker_fields) | set(many_to_many_fields) | set(org_default_plan)
+    )
     grew = True
     while grew:
         grew = False
@@ -523,6 +573,8 @@ def _build_plan(
         leads_to[model].add(_SECRET)
     for model, fields in many_to_many_fields.items():
         leads_to[model] |= {field.target for field in fields}
+    for model, org_default in org_default_plan.items():
+        leads_to[model].add(org_default.target)
     for parent, links in (*child_links.items(), *recursive_links.items()):
         leads_to[parent] |= {link.child for link in links}
 
@@ -534,6 +586,7 @@ def _build_plan(
         recursive_links=MappingProxyType({k: tuple(v) for k, v in recursive_links.items()}),
         unqueried_children=frozenset(unqueried_children),
         model_order=_model_order(leads_to),
+        org_defaults=MappingProxyType(org_default_plan),
     )
 
 
@@ -638,7 +691,9 @@ class _Walk:
     together, so the number of queries depends on the table and on how often references
     lead back to an earlier model, never on how many rows there are. A row's markers
     are read in the same query as its other fields, and the names found are looked up once
-    the passes reach nothing more: one query for every name of every row.
+    the passes reach nothing more: one query for every name of every row. Organization
+    defaults are resolved at the same point: one query per model with new rows, for the
+    rows that use the default, and one for the defaults of all their organizations.
     """
 
     def __init__(self, plan: _WalkPlan) -> None:
@@ -650,13 +705,17 @@ class _Walk:
         self._marker_names: dict[ResourceRef, frozenset[str]] = {}
         # (organization id, name) -> the rows whose markers name it, not yet looked up.
         self._unresolved_markers: dict[tuple[int | None, str], set[ResourceRef]] = defaultdict(set)
+        # Model -> its reached rows whose use of the organization default is not looked up yet.
+        self._unresolved_org_defaults: dict[str, set[int]] = defaultdict(set)
 
     def run(self, starts: Iterable[ResourceRef]) -> None:
         for start in starts:
             self._reach(None, start)
         while self._pending:
             self._run_passes()
-            # A secret a marker reaches is a row like any other: its turn comes next.
+            # A config a default holds and a secret a marker reaches are rows like any
+            # other: their turn comes next.
+            self._resolve_org_defaults()
             self._resolve_secret_markers()
 
     def secret_marker_names(self, refs: Iterable[ResourceRef]) -> frozenset[str]:
@@ -707,6 +766,8 @@ class _Walk:
         if target not in self._reached:
             self._reached.add(target)
             self._pending[target.model_label].add(target.pk)
+            if target.model_label in self._plan.org_defaults:
+                self._unresolved_org_defaults[target.model_label].add(target.pk)
 
     def _follow_forward_fields(self, model_label: str, pks: set[int]) -> None:
         fields = self._plan.forward_fields.get(model_label, ())
@@ -793,6 +854,43 @@ class _Walk:
             self._marker_names[source] = names
             for name in names:
                 self._unresolved_markers[(organization_id, name)].add(source)
+
+    def _resolve_org_defaults(self) -> None:
+        """Reach, for each row noted since the last call that uses its organization's
+        default, the config that default holds now."""
+        if not self._unresolved_org_defaults:
+            return
+        unresolved, self._unresolved_org_defaults = self._unresolved_org_defaults, defaultdict(set)
+        # (organization id, DefaultModels column) -> the rows that run on that default.
+        users: dict[tuple[int, str], set[ResourceRef]] = defaultdict(set)
+        targets: dict[str, str] = {}
+        for model_label, pks in unresolved.items():
+            org_default = self._plan.org_defaults[model_label]
+            targets[org_default.role_attname] = org_default.target
+            rows = (
+                apps.get_model(model_label)
+                ._base_manager.filter(pk__in=pks, **{_USE_DEFAULT_FLAG: True})
+                .values_list("pk", org_default.org_lookup)
+            )
+            for pk, organization_id in rows:
+                if organization_id is not None:
+                    users[(organization_id, org_default.role_attname)].add(
+                        ResourceRef(model_label, pk)
+                    )
+        if not users:
+            return
+        role_attnames = sorted(targets)
+        defaults = (
+            apps.get_model(_DEFAULT_MODELS)
+            ._base_manager.filter(org_id__in={organization_id for organization_id, _ in users})
+            .values_list("org_id", *role_attnames)
+        )
+        for organization_id, *config_ids in defaults:
+            for role_attname, config_id in zip(role_attnames, config_ids, strict=True):
+                if config_id is None:
+                    continue
+                for source in users.get((organization_id, role_attname), ()):
+                    self._reach(source, ResourceRef(targets[role_attname], config_id))
 
     def _resolve_secret_markers(self) -> None:
         """Reach, for each name noted since the last call, the live secret a run resolves it to."""

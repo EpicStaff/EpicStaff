@@ -8,6 +8,7 @@ The rows are created through the ORM to stand in for that pre-existing data.
 
 import pytest
 
+from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
 from tables.models import Edge, StartNode
 from tables.models.graph_models import (
     ConditionGroup,
@@ -78,7 +79,11 @@ def test_session_graph_data_does_not_expose_foreign_node_names(graph, local_node
     )
 
     graph_data = SessionManagerService()._build_graph_data(
-        graph, None, None, start_node=start_node
+        graph,
+        None,
+        None,
+        start_node=start_node,
+        default_model_resolver=OrgDefaultModelResolver(graph.org_id, roles=()),
     )
 
     assert FOREIGN_NAME not in graph_data.model_dump_json()
@@ -116,5 +121,5 @@ def test_converter_rendering_a_stored_node_reference_requires_an_explicit_resolv
     # would render another organization's node name.
     method = getattr(ConverterService(), converter_method)
 
-    with pytest.raises(TypeError, match="required keyword-only argument: 'resolver'"):
+    with pytest.raises(TypeError, match=r"required keyword-only arguments?: 'resolver'"):
         method(object())

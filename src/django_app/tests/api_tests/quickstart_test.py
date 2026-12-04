@@ -1,4 +1,8 @@
+import threading
+import time
+
 import pytest
+from django.db import connection, transaction
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -541,30 +545,52 @@ def test_post_apply_with_overwrite_replaces_quickstart_defaults_but_not_voice(
     }
 
 
-@pytest.mark.django_db
+def _wait_until_blocked_or_done(worker: threading.Thread, timeout: float = 10) -> None:
+    """Return once `worker` finished or a connection waits on a row lock."""
+    deadline = time.monotonic() + timeout
+    while worker.is_alive() and time.monotonic() < deadline:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT count(*) FROM pg_locks WHERE NOT granted")
+            if cursor.fetchone()[0]:
+                return
+        time.sleep(0.01)
+    if worker.is_alive():
+        pytest.fail("the apply neither finished nor waited on a lock")
+
+
+@pytest.mark.django_db(transaction=True)
 def test_post_apply_keeps_a_default_another_request_saved_meanwhile(
     auth_client,
     quickstart_apply_url,
     quickstart_configs,
     default_org,
-    monkeypatch,
 ):
-    """Apply decides which defaults are empty from the row it locked, so an agent
-    default that a concurrent request saved after the row was created is kept, not
-    replaced on the strength of an earlier, empty read."""
+    """An apply that starts while another request is saving the agent default decides
+    which defaults are empty only once that save committed: it keeps the saved default
+    instead of overwriting it with the quickstart config, and still fills the others."""
     llm, embedding = quickstart_configs
     own_llm = LLMConfig.objects.create(custom_name="own llm", org=default_org)
-    load_for_org = DefaultModels.load_for_org
+    DefaultModels.objects.create(org=default_org)
+    responses = []
 
-    def load_then_save_agent_default_elsewhere(org_id):
-        default_models = load_for_org(org_id)
-        DefaultModels.objects.filter(pk=default_models.pk).update(agent_llm_config=own_llm)
-        return default_models
+    def apply():
+        try:
+            responses.append(
+                auth_client.post(quickstart_apply_url, {"overwrite": False}, format="json")
+            )
+        finally:
+            connection.close()
 
-    monkeypatch.setattr(DefaultModels, "load_for_org", load_then_save_agent_default_elsewhere)
+    applier = threading.Thread(target=apply)
+    # The other request has written the agent default and not committed yet.
+    with transaction.atomic():
+        DefaultModels.objects.filter(org=default_org).update(agent_llm_config=own_llm)
+        applier.start()
+        _wait_until_blocked_or_done(applier)
+    applier.join(timeout=10)
 
-    response = auth_client.post(quickstart_apply_url, {"overwrite": False}, format="json")
-
+    assert not applier.is_alive()
+    [response] = responses
     assert response.status_code == status.HTTP_200_OK, response.content
     assert _default_ids(default_org) == {
         "agent_llm_config": own_llm.id,

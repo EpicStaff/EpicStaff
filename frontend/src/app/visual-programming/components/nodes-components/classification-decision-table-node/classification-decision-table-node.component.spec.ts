@@ -1,13 +1,18 @@
+import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { getDebugNode, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MatTooltip } from '@angular/material/tooltip';
 import { FFlowModule } from '@foblex/flow';
 import { NODE_COLORS, NODE_ICONS, NodeType } from '@shared/models';
-import { LlmConfigStorageService, SystemOneConfigStorageService } from '@shared/services';
+import { DefaultModelsStorageService, LlmConfigStorageService, SystemOneConfigStorageService } from '@shared/services';
 import { of } from 'rxjs';
 
 import { generatePortsForClassificationDecisionTableNode } from '../../../core/helpers/helpers';
-import { PromptConfig } from '../../../core/models/classification-decision-table.model';
+import {
+    ClassificationDecisionTableData,
+    PromptConfig,
+} from '../../../core/models/classification-decision-table.model';
 import { ClassificationDecisionTableNodeModel } from '../../../core/models/node.model';
 import { FlowService } from '../../../services/flow.service';
 import { FlowDiffStateService } from '../../../services/flow-diff-state.service';
@@ -169,9 +174,13 @@ describe('ClassificationDecisionTableNodeComponent config warnings', () => {
     const systemOneConfigs = signal<{ id: number }[]>([]);
     const systemOneLoaded = signal(false);
 
+    type TableLlms = Partial<
+        Pick<ClassificationDecisionTableData, 'default_llm_config' | 'use_default_llm_config' | 'fallback_llm_config'>
+    >;
+
     function nodeWith(
         prompts: Record<string, PromptConfig>,
-        fallbackLlmConfig: number | null = null
+        llms: TableLlms = {}
     ): ClassificationDecisionTableNodeModel {
         return {
             data: {
@@ -179,7 +188,8 @@ describe('ClassificationDecisionTableNodeComponent config warnings', () => {
                     prompts,
                     condition_groups: [],
                     default_llm_config: null,
-                    fallback_llm_config: fallbackLlmConfig,
+                    fallback_llm_config: null,
+                    ...llms,
                 },
             },
         } as unknown as ClassificationDecisionTableNodeModel;
@@ -199,10 +209,23 @@ describe('ClassificationDecisionTableNodeComponent config warnings', () => {
         return { ...llmPrompt(null), kind: 'system_one', system_one_config: config };
     }
 
-    function messagesFor(prompts: Record<string, PromptConfig>, fallbackLlmConfig: number | null = null): string[] {
+    function messagesFor(prompts: Record<string, PromptConfig>, llms: TableLlms = {}): string[] {
         const component = TestBed.runInInjectionContext(() => new ClassificationDecisionTableNodeComponent());
-        component.node = nodeWith(prompts, fallbackLlmConfig);
+        component.node = nodeWith(prompts, llms);
         return component.errorMessages;
+    }
+
+    /** The organization's default models as the flow page loaded them. */
+    function orgDefaultsLoaded(cdtDefault: number | null): void {
+        TestBed.inject(DefaultModelsStorageService).updateModelsInStorage({
+            id: 1,
+            agent_llm_config: null,
+            flow_assistant_llm_config: null,
+            cdt_llm_config: cdtDefault,
+            embedding_config: null,
+            voice_llm_config: null,
+            transcription_llm_config: null,
+        });
     }
 
     beforeEach(() => {
@@ -210,6 +233,8 @@ describe('ClassificationDecisionTableNodeComponent config warnings', () => {
         systemOneLoaded.set(true);
         TestBed.configureTestingModule({
             providers: [
+                provideHttpClient(),
+                provideHttpClientTesting(),
                 { provide: FlowService, useValue: {} },
                 { provide: FlowReadOnlyService, useValue: { isReadOnly: signal(false) } },
                 { provide: FlowSettingsService, useValue: {} },
@@ -256,9 +281,30 @@ describe('ClassificationDecisionTableNodeComponent config warnings', () => {
         expect(messagesFor({ check: systemOnePrompt(7) })).not.toContain(LLM_MESSAGE);
     });
 
-    it('still raises the LLM warning for an LLM prompt with no LLM', () => {
-        expect(messagesFor({ check: llmPrompt(null) })).toEqual([LLM_MESSAGE]);
-    });
+    // A prompt without its own LLM runs with the table's Default LLM, which may follow the organization's default.
+    it.each([
+        { case: 'the table has no Default LLM', llms: {}, orgDefault: 5, expected: [LLM_MESSAGE] },
+        { case: 'the table has a Default LLM', llms: { default_llm_config: 2 }, orgDefault: null, expected: [] },
+        {
+            case: 'the table follows an organization default',
+            llms: { use_default_llm_config: true },
+            orgDefault: 5,
+            expected: [],
+        },
+        {
+            case: 'the table follows the default of an organization that has none',
+            llms: { use_default_llm_config: true },
+            orgDefault: null,
+            expected: [LLM_MESSAGE],
+        },
+    ])(
+        'warns about an LLM prompt with no LLM of its own only when $case leaves it none',
+        ({ llms, orgDefault, expected }) => {
+            orgDefaultsLoaded(orgDefault);
+
+            expect(messagesFor({ check: llmPrompt(null) }, llms)).toEqual(expected);
+        }
+    );
 
     // A deleted fallback (e.g. after restoring an old version) would fail the next save, like a deleted default.
     it.each([
@@ -266,7 +312,7 @@ describe('ClassificationDecisionTableNodeComponent config warnings', () => {
         { case: 'a fallback LLM that exists', fallback: 2, expected: [] },
         { case: 'a fallback LLM that was deleted', fallback: 99, expected: [LLM_MESSAGE] },
     ])('warns about a missing LLM config only when it is gone: $case', ({ fallback, expected }) => {
-        expect(messagesFor({ check: llmPrompt(2) }, fallback)).toEqual(expected);
+        expect(messagesFor({ check: llmPrompt(2) }, { fallback_llm_config: fallback })).toEqual(expected);
     });
 
     describe('header badge', () => {

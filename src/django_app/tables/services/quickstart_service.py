@@ -40,11 +40,11 @@ class QuickstartService(metaclass=SingletonMeta):
     # The DefaultModels roles a quickstart config fills. The voice and transcription
     # defaults are deliberately left out: quickstart never changes them.
     QUICKSTART_LLM_DEFAULT_FIELDS = (
-        "agent_llm_config",
-        "flow_assistant_llm_config",
-        "cdt_llm_config",
+        DefaultModels.Role.AGENT,
+        DefaultModels.Role.FLOW_ASSISTANT,
+        DefaultModels.Role.CLASSIFICATION_DECISION_TABLE,
     )
-    QUICKSTART_EMBEDDING_DEFAULT_FIELDS = ("embedding_config",)
+    QUICKSTART_EMBEDDING_DEFAULT_FIELDS = (DefaultModels.Role.EMBEDDING,)
 
     # `llm_config` and `embedding_config` hold settings that replace the model's catalog
     # defaults in that provider's quickstart config, each only where the catalog allows it
@@ -249,7 +249,7 @@ class QuickstartService(metaclass=SingletonMeta):
         """Point the organization's LLM and embedding defaults at the given quickstart config.
 
         The LLM config goes to every LLM role in `QUICKSTART_LLM_DEFAULT_FIELDS`, the
-        embedding config to `embedding_config`. Voice and transcription defaults are never
+        embedding config to `DefaultModels.Role.EMBEDDING`. Voice and transcription defaults are never
         touched.
 
         Creates the organization's row if it has none, then reads it under a row lock held

@@ -48,6 +48,7 @@ import {
 } from '@shared/models';
 import {
     BulkDeleteService,
+    DefaultModelsStorageService,
     EmbeddingConfigStorageService,
     LlmConfigStorageService,
     LLMLibraryService,
@@ -88,7 +89,6 @@ import {
     LibrarySectionKey,
     VoiceProvider,
 } from '../../models/llm-library.model';
-import { DefaultModelsStorageService } from '../../services/default-models-storage.service';
 import { ElevenLabsRealtimeConfigStorageService } from '../../services/llms/elevenlabs-realtime-config-storage.service';
 import { GeminiRealtimeConfigStorageService } from '../../services/llms/gemini-realtime-config-storage.service';
 import { OpenAIRealtimeConfigStorageService } from '../../services/llms/openai-realtime-config-storage.service';

@@ -24,7 +24,7 @@ Quickstart is a one-call setup that creates all required model configs for a giv
 Quickstart works in two steps:
 
 1. **Create configs** — `POST /api/quickstart/` creates LLM, embedding, realtime, and transcription configs for the chosen provider using the provided API key.
-2. **Apply configs** — `POST /api/quickstart/apply/` sets those configs as the organization's default models: the LLM for agents, the Flow Assistant and the Classification Decision Table, and the embedding model.
+2. **Apply configs** — `POST /api/quickstart/apply/` sets those configs as the organization's default models: the LLM for agents, the Flow Assistant and the Classification Decision Table, and the embedding model. Agents and Classification Decision Tables set to "Use Default Config" (`use_default_llm_config`), and a Flow Assistant without an LLM of its own, run on the new defaults from their next run on.
 
 These are intentionally separate actions so you can review what was created before activating it.
 

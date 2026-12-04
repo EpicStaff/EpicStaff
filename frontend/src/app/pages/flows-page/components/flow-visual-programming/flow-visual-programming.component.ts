@@ -34,9 +34,13 @@ import {
     NODE_COLORS,
     NodeType,
     ResourceCode,
-    SystemOnePromptKind,
 } from '@shared/models';
-import { ExecutionTimeoutLimitsStorageService, LABELS_STORE, LlmConfigStorageService } from '@shared/services';
+import {
+    DefaultModelsStorageService,
+    ExecutionTimeoutLimitsStorageService,
+    LABELS_STORE,
+    LlmConfigStorageService,
+} from '@shared/services';
 import { escapeHtml, extractHttpErrorMessage, formatNodeLabel, generateUuid, joinErrorMessages } from '@shared/utils';
 import {
     catchError,
@@ -98,8 +102,10 @@ import { ConfigService } from '../../../../services/config';
 import { EasterEggTriggerService } from '../../../../services/easter-egg-trigger.service';
 import { ToastService } from '../../../../services/notifications';
 import { getNodeTitle } from '../../../../visual-programming/core/enums/node-title.util';
+import { hasMissingCdtLlmConfig } from '../../../../visual-programming/core/helpers/cdt-default-llm.util';
 import { invalidKeyValueNodeMessages } from '../../../../visual-programming/core/helpers/key-value-node.helpers';
 import { renumberUnsavedNodesHolding } from '../../../../visual-programming/core/helpers/node-number.util';
+import { loadedOrgDefaultConfigId } from '../../../../visual-programming/core/helpers/org-default-models.util';
 import { isTriggerNodeType } from '../../../../visual-programming/core/helpers/trigger-node-type.util';
 import { EditorActionId } from '../../../../visual-programming/core/keymap/editor-actions';
 import {
@@ -307,6 +313,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
     protected readonly currentFlowId = computed(() => this.graphState()?.id ?? null);
     /** The as-persisted snapshot used for dirty tracking; shared so panels can compare against it. */
     private readonly savedFlowStateService = inject(SavedFlowStateService);
+    private readonly defaultModelsStorage = inject(DefaultModelsStorageService);
     protected readonly collaborationEditors = this.wsService.editors;
     public readonly loadedFlowState = computed<FlowModel>(() => {
         const graph = this.graphState();
@@ -1887,10 +1894,14 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
         }
 
         const loadedFlow = this.loadedFlowState();
-        this.llmConfigStorageService
-            .getAllConfigs()
+        // The organization's defaults fresh on every load too: new tables follow them, and the CDT and agent "missing
+        // LLM" warnings depend on them. Without them no warning is raised for a node that follows a default.
+        forkJoin([
+            this.llmConfigStorageService.getAllConfigs(),
+            this.defaultModelsStorage.loadDefaultModels(true).pipe(catchError(() => of(null))),
+        ])
             .pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe((configs) => {
+            .subscribe(([configs]) => {
                 const cdtMissingCount = this.countCdtNodesWithMissingLlmConfig(loadedFlow, configs);
                 if (cdtMissingCount > 0) {
                     this.toastService.warning(
@@ -1911,48 +1922,16 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
     }
 
     private countCdtNodesWithMissingLlmConfig(flowModel: FlowModel, configs: GetLlmConfigRequest[]): number {
-        const availableIds = new Set(configs.map((c) => c.id));
-        return flowModel.nodes.filter((node) => {
-            if (node.type !== NodeType.CLASSIFICATION_TABLE) return false;
-            const table = (
-                node as {
-                    data?: {
-                        table?: {
-                            default_llm_config?: number | null;
-                            fallback_llm_config?: number | null;
-                            prompts?: Record<string, { llm_config: number | null; kind?: SystemOnePromptKind }>;
-                        };
-                    };
-                }
-            ).data?.table;
-            if (!table) return false;
-
-            // Any prompt with no LLM config selected counts as missing.
-            if (table.prompts) {
-                for (const prompt of Object.values(table.prompts)) {
-                    if (prompt.kind !== 'system_one' && prompt.llm_config == null) return true;
-                }
-            }
-            // Deleted-config references also count as missing, the fallback included.
-            if (
-                [table.default_llm_config, table.fallback_llm_config].some(
-                    (configId) => configId != null && !availableIds.has(configId)
-                )
-            ) {
-                return true;
-            }
-            if (table.prompts) {
-                for (const prompt of Object.values(table.prompts)) {
-                    if (
-                        prompt.kind !== 'system_one' &&
-                        prompt.llm_config != null &&
-                        !availableIds.has(prompt.llm_config)
-                    )
-                        return true;
-                }
-            }
-            return false;
-        }).length;
+        const availability = {
+            configIds: new Set(configs.map((config) => config.id)),
+            orgDefaultConfigId: loadedOrgDefaultConfigId(this.defaultModelsStorage, 'cdt_llm_config'),
+        };
+        return flowModel.nodes.filter(
+            (node) =>
+                node.type === NodeType.CLASSIFICATION_TABLE &&
+                !!node.data.table &&
+                hasMissingCdtLlmConfig(node.data.table, availability)
+        ).length;
     }
 
     private warnIfCdtMissingLlmConfig(flowState: FlowModel): void {

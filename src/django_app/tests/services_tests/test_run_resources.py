@@ -478,6 +478,41 @@ def test_a_flow_run_follows_the_fallback_llm_of_its_classification_table(world):
 
 
 @pytest.mark.django_db
+def test_a_flow_run_follows_the_org_default_its_rows_run_on_and_only_that(world):
+    agent_default, table_default, assistant_default = (world.llm_config() for _ in range(3))
+    world.make(
+        "ai_models.DefaultModels",
+        org=world.org,
+        agent_llm_config=agent_default,
+        cdt_llm_config=table_default,
+        flow_assistant_llm_config=assistant_default,
+    )
+    on_defaults = world.make("tables.Graph", name="on-defaults", org=world.org)
+    agent = world.make(
+        "agents.AgentDefinition", name=world.name("agent"), org=world.org, use_default_llm_config=True
+    )
+    world.make("tables.TaskNode", graph=on_defaults, agent_definition=agent)
+    world.make(
+        "tables.ClassificationDecisionTableNode", graph=on_defaults, use_default_llm_config=True
+    )
+    without_defaults = world.make("tables.Graph", name="without-defaults", org=world.org)
+    world.make(
+        "tables.TaskNode",
+        graph=without_defaults,
+        agent_definition=world.make("agents.AgentDefinition", name=world.name("agent"), org=world.org),
+    )
+    world.make("tables.ClassificationDecisionTableNode", graph=without_defaults)
+    every_default = {ref(agent_default), ref(table_default), ref(assistant_default)}
+
+    on_defaults_refs = _collect(RunKind.FLOW, on_defaults).refs
+    without_defaults_refs = _collect(RunKind.FLOW, without_defaults).refs
+
+    assert on_defaults_refs & every_default == {ref(agent_default), ref(table_default)}
+    assert ref(agent_default.api_key_secret) in on_defaults_refs
+    assert without_defaults_refs & every_default == set()
+
+
+@pytest.mark.django_db
 def test_a_binned_forward_target_is_still_followed(world):
     flow = world.make("tables.Graph", name="binned-agent", org=world.org)
     agent = world.agent_definition()

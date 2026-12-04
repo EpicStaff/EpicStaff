@@ -15,6 +15,7 @@ import {
 } from '@shared/components';
 import { LLMProvider, ModelTypes } from '@shared/models';
 import {
+    DefaultModelsStorageService,
     EmbeddingConfigStorageService,
     LlmConfigStorageService,
     LlmProvidersStorageService,
@@ -30,7 +31,6 @@ import { PermissionsService } from '../../../../services/auth/permissions.servic
 import { ToastService } from '../../../../services/notifications';
 import { QUICK_START_TOUR_ANCHORS, QuickStartResultStatus } from '../../../quick-start-tour/quick-start-tour-anchors';
 import { CreateQuickstartRequest } from '../../models/quickstart.model';
-import { DefaultModelsStorageService } from '../../services/default-models-storage.service';
 import { ElevenLabsRealtimeConfigStorageService } from '../../services/llms/elevenlabs-realtime-config-storage.service';
 import { GeminiRealtimeConfigStorageService } from '../../services/llms/gemini-realtime-config-storage.service';
 import { OpenAIRealtimeConfigStorageService } from '../../services/llms/openai-realtime-config-storage.service';

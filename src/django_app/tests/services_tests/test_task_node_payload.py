@@ -13,6 +13,7 @@ from decimal import Decimal
 
 import pytest
 
+from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
 from agents.exceptions import SurfaceValidationError
 from agents.models import (
     AgentDefinition,
@@ -1001,6 +1002,7 @@ class TestAgentNodeCollectionDescription:
             node_name=agent_node.node_name,
             graph_id=graph.pk,
             session_id=None,
+            default_model_resolver=OrgDefaultModelResolver(None, roles=()),
         )
 
         assert agent_node_data.collections[0].description == "Support runbooks."
@@ -1224,7 +1226,11 @@ class TestStorageToolAllowedPathsScopedToGraphAttachedFiles:
 
         service = TaskNodePayloadService(ConverterService())
         task_data = service.build_task_node_data(
-            task_node, node_name="task-node-payload", graph_id=None, session_id=None
+            task_node,
+            node_name="task-node-payload",
+            graph_id=None,
+            session_id=None,
+            default_model_resolver=OrgDefaultModelResolver(None, roles=()),
         )
 
         assert [f.id for f in task_data.s3_files] == [storage_file.pk]

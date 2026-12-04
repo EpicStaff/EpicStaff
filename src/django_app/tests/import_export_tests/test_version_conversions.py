@@ -1146,7 +1146,9 @@ class TestV5ToV6:
 
 
 class TestV6ToV7:
-    """An agent has no function calling model from v7 on: `fcm_llm_config` is dropped."""
+    """From v7 on an agent has no function calling model (`fcm_llm_config` is dropped),
+    and agents and Classification Decision Table nodes may use the organization default
+    model. A v6 entity never did, so it imports with `use_default_llm_config` off."""
 
     def test_the_function_calling_model_key_is_dropped_whatever_it_held(self):
         data = v6_to_v7(
@@ -1161,10 +1163,68 @@ class TestV6ToV7:
         )
 
         assert data[EntityType.AGENT_DEFINITION] == [
-            {"id": 1, "name": "writer", "llm_config": 70},
-            {"id": 2, "name": "reviewer", "llm_config": 70},
-            {"id": 3, "name": "editor", "llm_config": None},
+            {"id": 1, "name": "writer", "llm_config": 70, "use_default_llm_config": False},
+            {"id": 2, "name": "reviewer", "llm_config": 70, "use_default_llm_config": False},
+            {"id": 3, "name": "editor", "llm_config": None, "use_default_llm_config": False},
         ]
+
+    def test_an_entity_without_a_model_does_not_start_using_the_organization_default(self):
+        data = v6_to_v7(
+            {
+                EntityType.AGENT_DEFINITION: [{"id": 1, "llm_config": None}],
+                EntityType.GRAPH: [
+                    {
+                        "id": 10,
+                        "nodes": [
+                            {
+                                "id": 2,
+                                "node_type": "ClassificationDecisionTableNode",
+                                "default_llm_config": None,
+                            },
+                            {"id": 3, "node_type": "PythonNode"},
+                        ],
+                    }
+                ],
+                # A partial export lists its nodes at the top level, untagged.
+                EntityType.CLASSIFICATION_DECISION_TABLE_NODE: [
+                    {"id": 4, "default_llm_config": None}
+                ],
+            }
+        )
+
+        assert data[EntityType.AGENT_DEFINITION] == [
+            {"id": 1, "llm_config": None, "use_default_llm_config": False}
+        ]
+        assert data[EntityType.GRAPH][0]["nodes"] == [
+            {
+                "id": 2,
+                "node_type": "ClassificationDecisionTableNode",
+                "default_llm_config": None,
+                "use_default_llm_config": False,
+            },
+            {"id": 3, "node_type": "PythonNode"},
+        ]
+        assert data[EntityType.CLASSIFICATION_DECISION_TABLE_NODE] == [
+            {"id": 4, "default_llm_config": None, "use_default_llm_config": False}
+        ]
+
+    def test_an_entry_already_using_the_organization_default_keeps_it(self):
+        data = v6_to_v7(
+            {
+                EntityType.AGENT_DEFINITION: [
+                    {"id": 1, "llm_config": None, "use_default_llm_config": True}
+                ],
+                EntityType.CLASSIFICATION_DECISION_TABLE_NODE: [
+                    {"id": 2, "default_llm_config": None, "use_default_llm_config": True}
+                ],
+            }
+        )
+
+        assert data[EntityType.AGENT_DEFINITION][0]["use_default_llm_config"] is True
+        assert (
+            data[EntityType.CLASSIFICATION_DECISION_TABLE_NODE][0]["use_default_llm_config"]
+            is True
+        )
 
 
 # ──────────────────────────────────────────

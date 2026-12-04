@@ -828,12 +828,12 @@ class NaiveRagIndexNotReadyException(RagIndexNotReadyException):
 
 
 class LLMConfigMissingError(CustomAPIExeption):
-    """Raised when the Flow Assistant has no LLM config and its org has no default agent LLM."""
+    """Raised when the Flow Assistant has no LLM config and its org has no Flow Assistant default."""
 
     status_code = 400
     default_detail = (
         "No LLM is set for the Flow Assistant. Choose one in the assistant settings, "
-        "or set a default agent LLM in Settings → AI Models."
+        "or set the Flow Assistant default in Settings → AI Models."
     )
     default_code = "flow_assistant_llm_config_missing"
 

@@ -909,6 +909,9 @@ def _resolve_knowledge_metadata(
     ]
 
 
+ORGANIZATION_DEFAULT_LLM_SUMMARY = "Uses the organization default model of its role."
+
+
 def _resolve_llm_config_summary(llm_config) -> dict | None:
     """Return {provider, model, temperature} for an LLMConfig instance, or None."""
     if llm_config is None:
@@ -945,7 +948,9 @@ def _serialize_agent_definition(agent_definition) -> dict | None:
 
     No field here carries credential data: llm_config_summary
     (_resolve_llm_config_summary) deliberately excludes the API key at the
-    source, so there is nothing left in this shape to redact.
+    source, so there is nothing left in this shape to redact. An agent that
+    uses the organization default reports that instead of a model: the default
+    is resolved when a run starts and may change before then.
     """
     if agent_definition is None:
         return None
@@ -955,7 +960,11 @@ def _serialize_agent_definition(agent_definition) -> dict | None:
         "name": agent_definition.name,
         "description": agent_definition.description,
         "instructions": agent_definition.instructions,
-        "llm_config_summary": _resolve_llm_config_summary(agent_definition.llm_config),
+        "llm_config_summary": (
+            ORGANIZATION_DEFAULT_LLM_SUMMARY
+            if agent_definition.use_default_llm_config
+            else _resolve_llm_config_summary(agent_definition.llm_config)
+        ),
     }
 
 

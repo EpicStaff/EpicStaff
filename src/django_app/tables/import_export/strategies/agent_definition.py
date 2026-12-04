@@ -33,6 +33,7 @@ from tables.import_export.utils import (
 # and immune to serializer/field additions.
 COMPARED_FIELDS = (
     "description",
+    "use_default_llm_config",
     "instruction_list",
     "metadata",
     "max_iter",
@@ -408,15 +409,23 @@ class AgentDefinitionStrategy(EntityImportExportStrategy):
         old_fallback_llm_config_id,
         id_mapper: IDMapper,
     ):
-        new_llm_config_id = id_mapper.get_or_none(EntityType.LLM_CONFIG, old_llm_config_id)
+        # The file is untrusted: an agent that uses the organization default keeps no
+        # own config, so the check constraint can never fail the import.
+        new_llm_config_id = (
+            None
+            if agent_definition.use_default_llm_config
+            else id_mapper.get_or_none(EntityType.LLM_CONFIG, old_llm_config_id)
+        )
         new_fallback_llm_config_id = id_mapper.get_or_none(
             EntityType.LLM_CONFIG, old_fallback_llm_config_id
         )
         # Two exported configs with identical content can resolve to one existing
         # row. The primary then wins and the fallback is dropped, because a
         # fallback equal to the primary violates the agent's check constraint.
-        # A fallback without a resolved primary is dropped too: the API rejects it.
-        if new_llm_config_id is None or new_fallback_llm_config_id == new_llm_config_id:
+        # A fallback without a primary (a resolved own config or the organization
+        # default) is dropped too: the API rejects it.
+        has_primary = new_llm_config_id is not None or agent_definition.use_default_llm_config
+        if not has_primary or new_fallback_llm_config_id == new_llm_config_id:
             new_fallback_llm_config_id = None
 
         agent_definition.llm_config = LLMConfig.objects.filter(id=new_llm_config_id).first()

@@ -9,6 +9,7 @@ route between them.
 
 import pytest
 
+from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
 from tables.models import Edge, EndNode, StartNode
 from tables.models.graph_models import (
     AgentNode,
@@ -96,7 +97,11 @@ def test_session_graph_data_uses_numbered_runtime_names_in_lockstep(graph):
     Edge.objects.create(graph=graph, start_node_id=agent_node.id, end_node_id=end_node.id)
 
     graph_data = SessionManagerService()._build_graph_data(
-        graph, None, None, start_node=start_node
+        graph,
+        None,
+        None,
+        start_node=start_node,
+        default_model_resolver=OrgDefaultModelResolver(graph.org_id, roles=()),
     )
 
     python_name = f"Py #3 #{python_node.id}"

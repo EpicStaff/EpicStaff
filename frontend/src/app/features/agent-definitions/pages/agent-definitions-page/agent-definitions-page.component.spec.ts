@@ -16,7 +16,7 @@ import {
     UnsavedChangesDialogService,
 } from '@shared/components';
 import { EnterBlurDirective, HasPermissionDirective } from '@shared/directives';
-import { ActionCode, ResourceCode } from '@shared/models';
+import { ActionCode, DefaultConfigOption, ResourceCode } from '@shared/models';
 import { Observable, of, Subject } from 'rxjs';
 
 import { tourAnchorSelector } from '../../../../core/guided-tour';
@@ -45,6 +45,7 @@ const AGENT: AgentDefinition = {
     instructions: '',
     instruction_list: [],
     llm_config: null,
+    use_default_llm_config: false,
     fallback_llm_config: null,
     agent_definition_realtime_config_id: null,
     has_realtime_definition: false,
@@ -576,36 +577,35 @@ describe('AgentDefinitionsPageComponent usage opened from a surface card', () =>
 });
 
 describe('AgentDefinitionsPageComponent saving the agent', () => {
-    const payload = {
-        id: AGENT.id,
-        name: AGENT.name,
-        description: '',
-        llm_config: 1,
-        fallback_llm_config: 2,
-    };
+    const ownModel = { llm_config: 1, use_default_llm_config: false, fallback_llm_config: 2 };
+    const defaultModel = { llm_config: null, use_default_llm_config: true, fallback_llm_config: 2 };
 
-    it('sends the fallback LLM with an update', () => {
+    function payload(model: typeof ownModel | typeof defaultModel) {
+        return { id: AGENT.id, name: AGENT.name, description: '', ...model };
+    }
+
+    it.each([
+        ['its own model', ownModel],
+        ['the default model', defaultModel],
+    ])('sends the model choice with an update of an agent on %s', (_case, model) => {
         const { fixture } = render(true);
         const store = fixture.debugElement.injector.get(AgentsPageStore);
 
-        fixture.componentInstance.onSaveAgent(payload);
+        fixture.componentInstance.onSaveAgent(payload(model));
 
-        expect(store.updateAgent).toHaveBeenCalledWith(
-            AGENT.id,
-            expect.objectContaining({ llm_config: 1, fallback_llm_config: 2 })
-        );
+        expect(store.updateAgent).toHaveBeenCalledWith(AGENT.id, expect.objectContaining(model));
     });
 
-    it('sends the fallback LLM when creating the agent', () => {
+    it.each([
+        ['its own model', ownModel],
+        ['the default model', defaultModel],
+    ])('sends the model choice when creating an agent on %s', (_case, model) => {
         const { fixture } = render(true);
         const store = fixture.debugElement.injector.get(AgentsPageStore);
 
-        fixture.componentInstance.onSaveAgent({ ...payload, id: null });
+        fixture.componentInstance.onSaveAgent({ ...payload(model), id: null });
 
-        expect(store.saveNewAgent).toHaveBeenCalledWith(
-            expect.objectContaining({ llm_config: 1, fallback_llm_config: 2 }),
-            false
-        );
+        expect(store.saveNewAgent).toHaveBeenCalledWith(expect.objectContaining(model), false);
     });
 });
 
@@ -620,6 +620,8 @@ describe('AgentDefinitionsPageComponent saving the agent', () => {
 class LlmModelSelectorStubComponent implements ControlValueAccessor {
     readonly excludedConfigId = input<number | null>(null);
     readonly readonly = input(false);
+    readonly defaultConfigOption = input<DefaultConfigOption | null>(null);
+    readonly ariaLabelledby = input<string | null>(null);
 
     private onChange: (configId: number | null) => void = () => undefined;
 

@@ -1797,13 +1797,24 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
             return;
         }
 
-        this.arrangeAnimator.markUnarranged();
-        this.undoRedoService.stateChanged();
-
+        // The drop point is taken now: the canvas may pan while a node type waits for the data it starts with.
         const screenPoint = clientPoint ?? this.canvasCenter();
         const position = this.fFlowComponent.getPositionInFlow(
             PointExtensions.initialize(screenPoint.x, screenPoint.y)
         );
+        this.nodeFactory
+            .whenReadyToCreate(request.type)
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe(() => this.addCreatedNode(request, position));
+    }
+
+    private addCreatedNode(request: CreateNodeRequest, position: IPoint): void {
+        // The canvas may have turned read-only (e.g. a version preview) while the node waited.
+        if (this.flowReadOnly.isNodeTypeReadOnly(request.type)) return;
+
+        this.arrangeAnimator.markUnarranged();
+        this.undoRedoService.stateChanged();
+
         const overrides = request.overrides ?? {};
         const noteOverrides =
             request.type === NodeType.NOTE

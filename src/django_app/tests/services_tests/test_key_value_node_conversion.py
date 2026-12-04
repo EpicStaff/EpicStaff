@@ -1,5 +1,6 @@
 import pytest
 
+from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
 from tables.models import Edge, KeyValueNode, KeyValueTable, StartNode
 from tables.services.converter_service import ConverterService
 from tables.services.session_manager_service import SessionManagerService
@@ -37,6 +38,10 @@ def test_graph_data_carries_key_value_nodes(graph, node):
 
     # _build_graph_data has no public wrapper; it is the unit that assembles GraphData.
     graph_data = SessionManagerService()._build_graph_data(
-        graph, None, None, start_node=start_node
+        graph,
+        None,
+        None,
+        start_node=start_node,
+        default_model_resolver=OrgDefaultModelResolver(graph.org_id, roles=()),
     )
     assert [item.node_name for item in graph_data.key_value_node_list] == [f"persist #2 #{node.id}"]
