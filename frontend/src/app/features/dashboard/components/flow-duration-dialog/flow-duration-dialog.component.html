@@ -23,7 +23,12 @@
                 appTableCell="graph_name"
                 let-row
             >
-                {{ row['graph_name'] }}
+                <a
+                    class="flow-duration-dialog__flow-link"
+                    [routerLink]="['/flows', row['graph_id']]"
+                >
+                    {{ row['graph_name'] }}
+                </a>
             </ng-template>
             <ng-template
                 appTableCell="runs"

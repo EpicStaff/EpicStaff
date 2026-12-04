@@ -1,5 +1,6 @@
 import { Dialog } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
+import { RouterLink } from '@angular/router';
 
 import { DashboardRunType } from '../../models/dashboard-filters.model';
 import { DashboardFlowStats } from '../../models/dashboard-stats.model';
@@ -13,7 +14,7 @@ import {
 
 @Component({
     selector: 'app-flow-duration-card',
-    imports: [FlowDurationBarComponent],
+    imports: [FlowDurationBarComponent, RouterLink],
     templateUrl: './flow-duration-card.component.html',
     styleUrls: ['./flow-duration-card.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,

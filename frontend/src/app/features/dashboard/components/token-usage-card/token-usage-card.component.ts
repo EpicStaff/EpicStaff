@@ -1,5 +1,6 @@
 import { Dialog } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, inject, input } from '@angular/core';
+import { RouterLink } from '@angular/router';
 import { formatCostUsd, formatTokens } from '@shared/utils';
 
 import { DashboardRange } from '../../utils/dashboard-range.util';
@@ -12,6 +13,7 @@ import {
 
 @Component({
     selector: 'app-token-usage-card',
+    imports: [RouterLink],
     templateUrl: './token-usage-card.component.html',
     styleUrls: ['./token-usage-card.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,

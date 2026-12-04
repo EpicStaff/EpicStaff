@@ -33,7 +33,12 @@
                 appTableCell="flow"
                 let-row
             >
-                {{ row['flow'] }}
+                <a
+                    class="triggers-dialog__flow-link"
+                    [routerLink]="['/flows', row['graphId']]"
+                >
+                    {{ row['flow'] }}
+                </a>
             </ng-template>
             <ng-template
                 appTableCell="when"

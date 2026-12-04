@@ -9,6 +9,7 @@ import {
 
 export interface DashboardTokenUsageRow {
     id: string;
+    graphId?: number;
     name: string;
     icon: string;
     kind: string;
@@ -29,6 +30,7 @@ export interface DashboardTokenSums {
 export function flowUsageRow(flow: DashboardFlowStats): DashboardTokenUsageRow {
     return {
         id: String(flow.graph_id),
+        graphId: flow.graph_id,
         name: flow.graph_name,
         icon: 'ti-share',
         kind: 'Flow',

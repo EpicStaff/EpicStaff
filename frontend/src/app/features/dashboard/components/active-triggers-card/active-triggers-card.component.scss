@@ -60,3 +60,7 @@
 .active-triggers-card__view-all {
     @include dashboard-card.view-all;
 }
+
+.active-triggers-card__flow-link {
+    @include dashboard-card.flow-link;
+}

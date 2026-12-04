@@ -1,3 +1,5 @@
+@use '../../styles/dashboard-card';
+
 :host {
     display: block;
     width: 100%;
@@ -21,4 +23,8 @@
 .token-usage-dialog__unknown::after {
     content: ' *';
     color: var(--color-text-secondary);
+}
+
+.token-usage-dialog__flow-link {
+    @include dashboard-card.flow-link;
 }

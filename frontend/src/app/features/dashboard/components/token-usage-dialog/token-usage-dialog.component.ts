@@ -1,6 +1,7 @@
 import { DIALOG_DATA } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, computed, inject, linkedSignal, signal } from '@angular/core';
 import { rxResource } from '@angular/core/rxjs-interop';
+import { RouterLink } from '@angular/router';
 import {
     AppTableCellDirective,
     AppTableColumnDef,
@@ -43,7 +44,7 @@ const SOURCE_KIND_FILTER_ITEMS = Object.entries(DASHBOARD_SOURCE_KINDS).map(([va
 
 @Component({
     selector: 'app-token-usage-dialog',
-    imports: [AppTableComponent, AppTableCellDirective, DashboardDialogComponent, FetchErrorStateComponent],
+    imports: [AppTableComponent, AppTableCellDirective, DashboardDialogComponent, FetchErrorStateComponent, RouterLink],
     templateUrl: './token-usage-dialog.component.html',
     styleUrls: ['./token-usage-dialog.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,

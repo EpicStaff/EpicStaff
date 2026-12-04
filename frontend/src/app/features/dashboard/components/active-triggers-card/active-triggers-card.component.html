@@ -44,7 +44,14 @@
                                 Session #{{ session.session_id }}
                             </span>
                         </td>
-                        <td>{{ session.graph_name }}</td>
+                        <td>
+                            <a
+                                class="active-triggers-card__flow-link"
+                                [routerLink]="['/flows', session.graph_id]"
+                            >
+                                {{ session.graph_name }}
+                            </a>
+                        </td>
                         <td class="active-triggers-card__muted">Started {{ getRelativeTime(session.created_at) }}</td>
                         <td>
                             <span class="active-triggers-card__status active-triggers-card__status--waiting">
@@ -70,7 +77,14 @@
                                 {{ type.label }}
                             </span>
                         </td>
-                        <td>{{ trigger.graph_name }}</td>
+                        <td>
+                            <a
+                                class="active-triggers-card__flow-link"
+                                [routerLink]="['/flows', trigger.graph_id]"
+                            >
+                                {{ trigger.graph_name }}
+                            </a>
+                        </td>
                         <td class="active-triggers-card__muted">
                             @if (trigger.next_run_at) {
                                 {{ trigger.next_run_at | date: 'MMM d, HH:mm' }}

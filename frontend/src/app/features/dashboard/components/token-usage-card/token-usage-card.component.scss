@@ -99,3 +99,7 @@
     content: ' *';
     color: var(--color-text-secondary);
 }
+
+.token-usage-card__flow-link {
+    @include dashboard-card.flow-link;
+}

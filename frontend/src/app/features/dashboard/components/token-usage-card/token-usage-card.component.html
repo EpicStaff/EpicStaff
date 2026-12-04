@@ -45,7 +45,16 @@
                                 [class]="'ti ' + row.icon"
                                 aria-hidden="true"
                             ></i>
-                            {{ row.name }}
+                            @if (row.graphId) {
+                                <a
+                                    class="token-usage-card__flow-link"
+                                    [routerLink]="['/flows', row.graphId]"
+                                >
+                                    {{ row.name }}
+                                </a>
+                            } @else {
+                                {{ row.name }}
+                            }
                         </td>
                         <td>
                             <div class="token-usage-card__share">

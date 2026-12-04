@@ -1,6 +1,7 @@
 import { DIALOG_DATA } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, computed, inject, linkedSignal, signal } from '@angular/core';
 import { rxResource } from '@angular/core/rxjs-interop';
+import { RouterLink } from '@angular/router';
 import {
     AppTableCellDirective,
     AppTableColumnDef,
@@ -33,6 +34,7 @@ const PAGE_SIZE = 20;
         DashboardDialogComponent,
         FetchErrorStateComponent,
         FlowDurationBarComponent,
+        RouterLink,
     ],
     templateUrl: './flow-duration-dialog.component.html',
     styleUrls: ['./flow-duration-dialog.component.scss'],

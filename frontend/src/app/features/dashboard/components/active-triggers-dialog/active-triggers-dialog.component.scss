@@ -17,3 +17,7 @@
 .triggers-dialog__muted {
     color: var(--color-text-secondary);
 }
+
+.triggers-dialog__flow-link {
+    @include dashboard-card.flow-link;
+}

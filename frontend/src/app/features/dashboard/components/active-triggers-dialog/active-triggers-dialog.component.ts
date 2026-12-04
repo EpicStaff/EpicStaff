@@ -1,6 +1,7 @@
 import { formatDate } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, linkedSignal, signal } from '@angular/core';
 import { rxResource } from '@angular/core/rxjs-interop';
+import { RouterLink } from '@angular/router';
 import {
     AppTableCellDirective,
     AppTableColumnDef,
@@ -24,7 +25,7 @@ const TYPE_FILTER_ITEMS = Object.entries(DASHBOARD_TRIGGER_TYPES).map(([value, t
 
 @Component({
     selector: 'app-active-triggers-dialog',
-    imports: [AppTableComponent, AppTableCellDirective, DashboardDialogComponent, FetchErrorStateComponent],
+    imports: [AppTableComponent, AppTableCellDirective, DashboardDialogComponent, FetchErrorStateComponent, RouterLink],
     templateUrl: './active-triggers-dialog.component.html',
     styleUrls: ['./active-triggers-dialog.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
@@ -66,6 +67,7 @@ export class ActiveTriggersDialogComponent {
                 icon: type.icon,
                 label: type.label,
                 flow: trigger.graph_name,
+                graphId: trigger.graph_id,
                 when: trigger.next_run_at
                     ? formatDate(trigger.next_run_at, 'MMM d, HH:mm', 'en-US')
                     : getRelativeTime(trigger.last_event_at),

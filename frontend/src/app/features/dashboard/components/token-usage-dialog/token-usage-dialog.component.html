@@ -32,7 +32,16 @@
                         [class]="'ti ' + row['icon']"
                         aria-hidden="true"
                     ></i>
-                    {{ row['name'] }}
+                    @if (row['graphId']) {
+                        <a
+                            class="token-usage-dialog__flow-link"
+                            [routerLink]="['/flows', row['graphId']]"
+                        >
+                            {{ row['name'] }}
+                        </a>
+                    } @else {
+                        {{ row['name'] }}
+                    }
                 </span>
             </ng-template>
             <ng-template

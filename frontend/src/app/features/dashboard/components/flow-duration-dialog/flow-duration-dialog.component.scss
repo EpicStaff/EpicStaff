@@ -1,3 +1,5 @@
+@use '../../styles/dashboard-card';
+
 :host {
     display: block;
     width: 100%;
@@ -6,4 +8,8 @@
 
 .flow-duration-dialog__bar {
     width: 100%;
+}
+
+.flow-duration-dialog__flow-link {
+    @include dashboard-card.flow-link;
 }

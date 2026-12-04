@@ -54,3 +54,7 @@
 .flow-duration-card__view-all {
     @include dashboard-card.view-all;
 }
+
+.flow-duration-card__flow-link {
+    @include dashboard-card.flow-link;
+}
