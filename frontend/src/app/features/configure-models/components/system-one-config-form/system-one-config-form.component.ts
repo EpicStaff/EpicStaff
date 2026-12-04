@@ -27,7 +27,14 @@ import {
 import { SYSTEM_ONE_MODELS } from '@shared/constants';
 import { SystemOneConfig, SystemOneConfigWrite, SystemOneProvider } from '@shared/models';
 import { LlmConfigStorageService, SecretsStorageService, SystemOneConfigStorageService } from '@shared/services';
-import { extractHttpErrorMessage, getProviderIconPath, isClientError, trackPickedSecrets } from '@shared/utils';
+import {
+    extractHttpErrorMessage,
+    getProviderIconPath,
+    hiddenSecretOf,
+    isClientError,
+    relaxRequiredForHiddenSecret,
+    trackPickedSecrets,
+} from '@shared/utils';
 
 type KeyProvider = Exclude<SystemOneProvider, 'llm'>;
 
@@ -127,8 +134,7 @@ export class SystemOneConfigFormComponent implements OnInit {
     /** The edited config's saved secret the user can't see, by name: the backend keeps it while sent back null. */
     protected readonly hiddenApiKey = computed(() => {
         const config = this.config();
-        const name = config?.api_key_secret_id === null ? config.reference_names?.api_key_secret_id : null;
-        return name ? { name, kind: 'secret' } : null;
+        return hiddenSecretOf(config?.api_key_secret_id, config?.reference_names?.api_key_secret_id);
     });
 
     protected readonly form = new FormGroup({
@@ -153,10 +159,7 @@ export class SystemOneConfigFormComponent implements OnInit {
                 api_key_secret_id: config.api_key_secret_id,
             });
         }
-        if (this.hiddenApiKey()) {
-            // The hidden secret fills the required field: null keeps it.
-            this.form.controls.api_key_secret_id.removeValidators(Validators.required);
-        }
+        relaxRequiredForHiddenSecret(this.form.controls.api_key_secret_id, this.hiddenApiKey());
         this.toggleApiKey();
 
         trackPickedSecrets(this.form, ['api_key_secret_id'], this.pickedApiKeyIds, this.destroyRef);

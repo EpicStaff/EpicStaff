@@ -9,6 +9,8 @@ import { StorageService } from '../app-storage.service';
 import { SecretsApiService } from './secrets-api.service';
 
 const TAIL_LENGTH = 4;
+/** Why a selected secret is locked in a picker: read out with it, since a disabled option takes no tooltip. */
+const SECRET_NOT_USABLE = "You can't use this secret";
 
 @Injectable({ providedIn: 'root' })
 export class SecretsStorageService implements StorageService {
@@ -74,7 +76,7 @@ export class SecretsStorageService implements StorageService {
             .filter((secret) => this.isUsable(secret) || selectedIds.has(secret.id))
             .map((secret): SecretSelectItem => {
                 const item = { name: secret.name, value: secret.id, tip: this.maskTail(secret.tail) };
-                return this.isUsable(secret) ? item : { ...item, icon: 'lock', disabled: true };
+                return this.isUsable(secret) ? item : { ...item, tip: SECRET_NOT_USABLE, icon: 'lock', disabled: true };
             });
         const binned = this.binnedSignal()
             .filter((secret) => selectedIds.has(secret.id))

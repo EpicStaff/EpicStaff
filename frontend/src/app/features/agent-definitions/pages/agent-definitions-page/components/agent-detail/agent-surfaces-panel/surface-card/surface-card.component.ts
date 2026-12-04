@@ -476,10 +476,6 @@ export class SurfaceCardComponent {
         return `${allowed} allowed, ${denied} denied`;
     });
 
-    protected hiddenReferenceLabel(kind: string): string {
-        return `You don't have access to this ${kind}`;
-    }
-
     toolKey(t: SurfaceToolOption): string {
         return `${t.kind}:${t.id}`;
     }
@@ -951,8 +947,10 @@ export class SurfaceCardComponent {
     clearTools(event: MouseEvent): void {
         event.stopPropagation();
         this.confirmClearBundle('tools', this.selectedTools().length, () => {
-            // Tools the reader can't see stay: they are not the reader's to remove.
-            this.applyToolKeys(new Set(this.hiddenTools().map((tool) => tool.value)));
+            // Only the tools on screen go. Any other (one the reader can't see, or not in a list being reloaded)
+            // stays: it is not the reader's to remove.
+            const visible = new Set(this.toolOptions().map((tool) => this.toolKey(tool)));
+            this.applyToolKeys(new Set([...this.selectedToolKeys()].filter((key) => !visible.has(key))));
             this.emitToolsChange();
         });
     }
@@ -1154,8 +1152,13 @@ export class SurfaceCardComponent {
 
     onCollectionsChange(values: unknown[]): void {
         if (this.readOnly()) return;
-        // The picker offers only visible collections; the hidden ones stay as they are.
-        const ids = [...(values as number[]), ...this.hiddenCollections().map((collection) => collection.value)];
+        // The picker offers only visible collections; every other one (hidden, or not in a list being reloaded)
+        // stays as it is.
+        const visible = this.visibleCollectionIds();
+        const kept = this.knowledgeItems()
+            .map((item) => item.collection)
+            .filter((id) => !visible.has(id));
+        const ids = [...(values as number[]), ...kept];
         const byId = new Map(this.knowledgeItems().map((k) => [k.collection, k]));
         this.knowledgeItems.set(ids.map((id) => byId.get(id) ?? { collection: id }));
         this.emitKnowledgeChange();
@@ -1178,8 +1181,8 @@ export class SurfaceCardComponent {
     clearCollections(event: MouseEvent): void {
         event.stopPropagation();
         this.confirmClearBundle('collections', this.selectedCollections().length, () => {
-            const hidden = new Set(this.hiddenCollections().map((collection) => collection.value));
-            this.knowledgeItems.update((items) => items.filter((item) => hidden.has(item.collection)));
+            const visible = this.visibleCollectionIds();
+            this.knowledgeItems.update((items) => items.filter((item) => !visible.has(item.collection)));
             this.emitKnowledgeChange();
         });
     }
@@ -1285,6 +1288,14 @@ export class SurfaceCardComponent {
 
     onCancel(): void {
         this.cancel.emit();
+    }
+
+    protected hiddenReferenceLabel(kind: string): string {
+        return `You don't have access to this ${kind}`;
+    }
+
+    private visibleCollectionIds(): Set<number> {
+        return new Set(this.collectionOptions().map((collection) => collection.id));
     }
 
     protected readonly ResourceCode = ResourceCode;

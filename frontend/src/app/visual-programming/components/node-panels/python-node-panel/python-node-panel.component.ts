@@ -27,6 +27,7 @@ import { toVenvSelectItems } from '../../../../features/virtual-environments/uti
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { CodeEditorComponent } from '../../../../user-settings-page/tools/custom-tool-editor/code-editor/code-editor.component';
 import { CODE_DIFF_HINT_EXPAND_PANEL } from '../../../core/constants/code-diff-hints';
+import { visibleSecretIds, withHiddenSecretIds } from '../../../core/helpers/code-secret-ids.util';
 import { PythonNodeModel } from '../../../core/models/node.model';
 import { BaseSidePanel } from '../../../core/models/node-panel.abstract';
 import { PythonNode } from '../../../core/models/python-node.model';
@@ -369,7 +370,7 @@ export class PythonNodePanelComponent extends BaseSidePanel<PythonNodeModel> {
     initializeForm(): FormGroup {
         this.codeTestRun.reset();
 
-        this.selectedSecretIds.set(this.node().data.secret_ids ?? []);
+        this.selectedSecretIds.set(visibleSecretIds(this.node().data.secret_ids));
 
         this.executionTimeout = new ExecutionTimeoutFormField(
             this.node().data.execution_timeout,
@@ -441,7 +442,7 @@ export class PythonNodePanelComponent extends BaseSidePanel<PythonNodeModel> {
                 // A stored entrypoint is kept: the backend refuses changing it for code that reads secrets.
                 entrypoint: this.node().data.entrypoint || 'main',
                 venv_id: this.form.value.venv ?? null,
-                secret_ids: this.selectedSecretIds(),
+                secret_ids: withHiddenSecretIds(this.selectedSecretIds(), this.node().data.secret_ids),
                 secret_names: this.secretNames(),
                 execution_timeout: this.executionTimeout.value,
             },

@@ -1,6 +1,7 @@
-import { NodeType, toSecretIds, toSecretNames } from '@shared/models';
+import { NodeType, toSecretNames } from '@shared/models';
 import { generateUuid } from '@shared/utils';
 
+import { toCodeSecretIds } from '../../../core/helpers/code-secret-ids.util';
 import { storageGrantsFromDto } from '../../../core/helpers/storage-grants.util';
 import { WebhookTriggerNodeModel } from '../../../core/models/node.model';
 import { GetWebhookTriggerNodeRequest } from '../../../core/models/webhook-trigger';
@@ -23,7 +24,7 @@ export function mapWebhookTriggerNodeToModel(wn: GetWebhookTriggerNodeRequest): 
                 entrypoint: wn.python_code.entrypoint,
                 global_kwargs: wn.python_code.global_kwargs,
                 execution_timeout: wn.python_code.execution_timeout,
-                secret_ids: toSecretIds(wn.python_code.secrets),
+                secret_ids: toCodeSecretIds(wn.python_code.secrets),
                 secret_names: toSecretNames(wn.python_code.secrets),
             },
             test_payload: wn.test_payload ?? {},

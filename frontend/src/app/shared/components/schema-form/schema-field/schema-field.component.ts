@@ -93,7 +93,7 @@ export class SchemaFieldComponent {
             const name = markedSecretName(current);
             if (this.secretsStorage.secrets().some((secret) => secret.name === name)) {
                 // Seen but not usable: kept as it is, never picked anew.
-                items.push({ name, value: current, icon: 'lock', disabled: true });
+                items.push({ name, value: current, tip: "You can't use this secret", icon: 'lock', disabled: true });
             } else {
                 // Until the secrets are loaded nothing is known to be missing.
                 items.push({ name: this.secretsStorage.secretsLoaded() ? `${name} (missing)` : name, value: current });

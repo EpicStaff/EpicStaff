@@ -6,7 +6,13 @@ import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angula
 import { EnterSubmitDirective } from '@shared/directives';
 import { ModelTypes } from '@shared/models';
 import { SecretsStorageService, TranscriptionConfigStorageService } from '@shared/services';
-import { extractHttpErrorMessage, isClientError, trackPickedSecrets } from '@shared/utils';
+import {
+    extractHttpErrorMessage,
+    hiddenSecretOf,
+    isClientError,
+    relaxRequiredForHiddenSecret,
+    trackPickedSecrets,
+} from '@shared/utils';
 
 import { ToastService } from '../../../../services/notifications';
 import { ValidationErrorsComponent } from '../../app-validation-errors/validation-errors.component';
@@ -15,7 +21,7 @@ import { ButtonComponent, IconButtonComponent } from '../../buttons';
 import { ErrorBannerComponent } from '../../error-banner/error-banner.component';
 import { CustomInputComponent } from '../../form-input/form-input.component';
 import { HintMessageComponent } from '../../hint-message/hint-message.component';
-import { SelectComponent, SelectItem } from '../../select/select.component';
+import { HiddenSelectValue, SelectComponent, SelectItem } from '../../select/select.component';
 import { LlmModelSelectorComponent } from '../llm-model-selector/llm-model-selector.component';
 
 @Component({
@@ -61,7 +67,7 @@ export class TranscriptionModelConfigDialogComponent {
     private readonly pickedSecretIds = signal<number[]>([]);
     secretItems = computed<SelectItem[]>(() => this.secretsStorageService.selectItems(this.pickedSecretIds()));
     /** The saved secret the user can't see, by name: the backend keeps it while the field is sent back null. */
-    readonly hiddenSecret = signal<{ name: string; kind: string } | null>(null);
+    readonly hiddenSecret = signal<HiddenSelectValue | null>(null);
 
     form!: FormGroup;
 
@@ -100,9 +106,10 @@ export class TranscriptionModelConfigDialogComponent {
             .subscribe({
                 next: (config) => {
                     this.form.patchValue(config);
-                    this.keepHiddenSecret(
-                        config.api_key_secret_id === null ? (config.reference_names?.api_key_secret_id ?? null) : null
+                    this.hiddenSecret.set(
+                        hiddenSecretOf(config.api_key_secret_id, config.reference_names?.api_key_secret_id)
                     );
+                    relaxRequiredForHiddenSecret(this.form.get('api_key_secret_id')!, this.hiddenSecret());
                     this.isLoading.set(false);
                 },
                 error: () => {
@@ -110,15 +117,6 @@ export class TranscriptionModelConfigDialogComponent {
                     this.isLoading.set(false);
                 },
             });
-    }
-
-    /** A hidden saved secret fills the required field: null keeps it. */
-    private keepHiddenSecret(name: string | null): void {
-        this.hiddenSecret.set(name ? { name, kind: 'secret' } : null);
-        if (!name) return;
-        const control = this.form.get('api_key_secret_id')!;
-        control.removeValidators(Validators.required);
-        control.updateValueAndValidity();
     }
 
     onCancel(): void {

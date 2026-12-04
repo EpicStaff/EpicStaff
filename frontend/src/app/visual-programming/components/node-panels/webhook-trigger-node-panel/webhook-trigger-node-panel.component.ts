@@ -30,6 +30,7 @@ import { PLATFORM_IS_MAC } from '../../../../core/services/platform-is-mac.token
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { CodeEditorComponent } from '../../../../user-settings-page/tools/custom-tool-editor/code-editor/code-editor.component';
 import { CODE_DIFF_HINT_EXPAND_EDITOR } from '../../../core/constants/code-diff-hints';
+import { visibleSecretIds, withHiddenSecretIds } from '../../../core/helpers/code-secret-ids.util';
 import { WebhookTriggerNodeModel } from '../../../core/models/node.model';
 import { BaseSidePanel } from '../../../core/models/node-panel.abstract';
 import { GetWebhookTriggerNodeRequest } from '../../../core/models/webhook-trigger';
@@ -313,7 +314,7 @@ export class WebhookTriggerNodePanelComponent extends BaseSidePanel<WebhookTrigg
         });
         this.pythonCode = this.node().data.python_code.code || '';
         this.initialPythonCode = this.pythonCode;
-        this.selectedSecretIds.set(this.node().data.python_code.secret_ids ?? []);
+        this.selectedSecretIds.set(visibleSecretIds(this.node().data.python_code.secret_ids));
         this.testPayload.reset(formatTestPayload(this.node().data.test_payload ?? {}));
         // The panel is reused when another webhook node is selected: a run of the previous one stops, and
         // the terminal starts hidden and empty.
@@ -338,7 +339,7 @@ export class WebhookTriggerNodePanelComponent extends BaseSidePanel<WebhookTrigg
                     name: this.node().data.python_code.name || 'Python Code',
                     code: this.pythonCode,
                     entrypoint: this.node().data.python_code.entrypoint || 'main',
-                    secret_ids: this.selectedSecretIds(),
+                    secret_ids: withHiddenSecretIds(this.selectedSecretIds(), this.node().data.python_code.secret_ids),
                     secret_names: this.secretNames(),
                     execution_timeout: this.executionTimeout.value,
                 },

@@ -66,6 +66,7 @@ import { CodeEditorComponent } from '../../../../user-settings-page/tools/custom
 import { CODE_DIFF_HINT_EXPAND_EDITOR, CODE_DIFF_HINT_EXPAND_PANEL } from '../../../core/constants/code-diff-hints';
 import { OUTPUT_SCHEMA_EXAMPLE_HINT } from '../../../core/constants/output-schema-example-hint';
 import { IfFlowEditableDirective } from '../../../core/directives/if-flow-editable.directive';
+import { visibleSecretIds, withHiddenSecretIds } from '../../../core/helpers/code-secret-ids.util';
 import { generatePortsForClassificationDecisionTableNode } from '../../../core/helpers/helpers';
 import { getClassificationTableVisualHeight, TABLE_NODE_WIDTH } from '../../../core/helpers/node-size.util';
 import { getNodeStorageGrants, storageGrantLockOf } from '../../../core/helpers/storage-grants.util';
@@ -603,8 +604,8 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
 
         this.preCode = preComp.code || '';
         this.postCode = postComp.code || '';
-        this.preSelectedSecretIds.set(preComp.secret_ids ?? []);
-        this.postSelectedSecretIds.set(postComp.secret_ids ?? []);
+        this.preSelectedSecretIds.set(visibleSecretIds(preComp.secret_ids));
+        this.postSelectedSecretIds.set(visibleSecretIds(postComp.secret_ids));
 
         const executionTimeoutLimits = this.executionTimeoutLimits.limits();
         this.preExecutionTimeout = new ExecutionTimeoutFormField(preComp.execution_timeout, executionTimeoutLimits);
@@ -702,7 +703,10 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
                 code: this.preCode,
                 input_map: preInputMap,
                 output_variable_path: this.form.value.pre_output_variable_path || undefined,
-                secret_ids: this.preSelectedSecretIds(),
+                secret_ids: withHiddenSecretIds(
+                    this.preSelectedSecretIds(),
+                    currentNode.data.table?.pre_computation?.secret_ids
+                ),
                 secret_names: this.preSecretNames(),
                 execution_timeout: this.preExecutionTimeout.value,
             },
@@ -711,7 +715,10 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
                 code: this.postCode,
                 input_map: postInputMap,
                 output_variable_path: this.form.value.post_output_variable_path || undefined,
-                secret_ids: this.postSelectedSecretIds(),
+                secret_ids: withHiddenSecretIds(
+                    this.postSelectedSecretIds(),
+                    currentNode.data.table?.post_computation?.secret_ids
+                ),
                 secret_names: this.postSecretNames(),
                 execution_timeout: this.postExecutionTimeout.value,
             },

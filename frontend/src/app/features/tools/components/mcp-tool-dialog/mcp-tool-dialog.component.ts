@@ -37,7 +37,7 @@ import { EnterSubmitDirective, HasPermissionDirective } from '@shared/directives
 import { httpUrlValidator, notWhitespaceValidator } from '@shared/form-validators';
 import { ActionCode, CreateMcpToolRequest, GetMcpToolRequest, ResourceCode } from '@shared/models';
 import { SecretsStorageService } from '@shared/services';
-import { extractHttpErrorMessage, trackPickedSecrets } from '@shared/utils';
+import { extractHttpErrorMessage, hiddenSecretOf, trackPickedSecrets } from '@shared/utils';
 import { Observable, of, timer } from 'rxjs';
 import { catchError, map, switchMap } from 'rxjs/operators';
 
@@ -82,8 +82,7 @@ export class McpToolDialogComponent implements OnInit {
     /** The saved auth secret the user can't see, by name: the backend keeps it while sent back null. */
     public readonly hiddenAuthSecret = computed(() => {
         const tool = this.data?.selectedTool;
-        const name = tool?.auth_secret_id === null ? tool.reference_names?.auth_secret_id : null;
-        return name ? { name, kind: 'secret' } : null;
+        return hiddenSecretOf(tool?.auth_secret_id, tool?.reference_names?.auth_secret_id);
     });
 
     form!: FormGroup;

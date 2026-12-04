@@ -1,4 +1,7 @@
+import { CustomPythonCode } from '@shared/models';
+
 import { DEFAULT_KEY_VALUE_MODE, MISSING_END_OUTPUT_MAP } from '../../core/constants/default-node-data';
+import { visibleSecretIds } from '../../core/helpers/code-secret-ids.util';
 import { slugifyPortName } from '../../core/helpers/helpers';
 import { isNumberedNodeType } from '../../core/helpers/node-number.util';
 import { storageGrantsToPayload } from '../../core/helpers/storage-grants.util';
@@ -18,6 +21,7 @@ import {
     ClassificationDecisionTableNodeModel,
     DecisionTableNodeModel,
     NodeModel,
+    NodePythonCode,
     ScheduleTriggerNodeModel,
 } from '../../core/models/node.model';
 import { toStoredCdtExplanations } from '../cdt-explanations';
@@ -25,6 +29,15 @@ import { isPythonCodeBlockSaved } from './cdt-python-code-block';
 import { hasPersistedWaypoints, mergeWaypointsIntoMetadata, waypointsToPersist } from './edge-waypoints.helpers';
 import { toNodeMetadata, toNoteMetadata } from './metadata';
 import { ConnectionDiff, CreatedNodeItemKeys, NodeDiff, NodeDiffByType } from './types';
+
+/**
+ * The code as saved: hidden secrets (`null`) are left out, since the backend keeps every hidden link whatever the list
+ * says and refuses a `null` where the code has none.
+ */
+function withVisibleSecretIds(pythonCode: NodePythonCode): CustomPythonCode {
+    const { secret_ids: secretIds, ...rest } = pythonCode;
+    return secretIds ? { ...rest, secret_ids: visibleSecretIds(secretIds) } : rest;
+}
 
 function resolveNodeRef(
     uuid: string | null,
@@ -209,7 +222,7 @@ function buildCdtNodePayload(
                   code: preCodeValue,
                   entrypoint: preComp?.entrypoint ?? 'main',
                   global_kwargs: preComp?.global_kwargs ?? {},
-                  secret_ids: preSecretIds,
+                  secret_ids: visibleSecretIds(preSecretIds),
                   execution_timeout: preComp?.execution_timeout,
               }
             : null,
@@ -221,7 +234,7 @@ function buildCdtNodePayload(
                   code: postCodeValue,
                   entrypoint: postComp?.entrypoint ?? 'main',
                   global_kwargs: postComp?.global_kwargs ?? {},
-                  secret_ids: postSecretIds,
+                  secret_ids: visibleSecretIds(postSecretIds),
                   execution_timeout: postComp?.execution_timeout,
               }
             : null,
@@ -387,7 +400,7 @@ export function buildBulkSavePayload(
             return {
                 node_name: n.node_name,
                 graph: graphId,
-                python_code: n.data,
+                python_code: withVisibleSecretIds(n.data),
                 input_map: n.input_map || {},
                 output_variable_path: n.output_variable_path || null,
                 test_input: n.test_input ?? {},
@@ -449,7 +462,7 @@ export function buildBulkSavePayload(
         webhook_trigger_node_list: nodeItems(nodeDiff.webhookNodes, (n) => ({
             node_name: n.node_name,
             graph: graphId,
-            python_code: n.data.python_code,
+            python_code: withVisibleSecretIds(n.data.python_code),
             input_map: n.input_map || {},
             output_variable_path: n.output_variable_path || null,
             webhook_trigger_path: '',

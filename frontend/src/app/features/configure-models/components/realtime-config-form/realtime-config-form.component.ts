@@ -28,7 +28,7 @@ import {
 } from '@shared/components';
 import { ElevenLabsRealtimeConfig, GeminiRealtimeConfig, OpenAIRealtimeConfig } from '@shared/models';
 import { SecretsStorageService } from '@shared/services';
-import { extractHttpErrorMessage, isClientError, trackPickedSecrets } from '@shared/utils';
+import { extractHttpErrorMessage, hiddenSecretOf, isClientError, trackPickedSecrets } from '@shared/utils';
 import { Observable } from 'rxjs';
 
 import { ElevenLabsRealtimeConfigStorageService } from '../../services/llms/elevenlabs-realtime-config-storage.service';
@@ -108,16 +108,16 @@ export class RealtimeConfigFormComponent implements OnInit {
     /** The edited config's saved secrets the user can't see, by name: the backend keeps each while sent back null. */
     protected readonly hiddenApiKey = computed(() => {
         const config = this.config();
-        const name = config?.api_key_secret_id === null ? config.reference_names?.api_key_secret_id : null;
-        return name ? { name, kind: 'secret' } : null;
+        return hiddenSecretOf(config?.api_key_secret_id, config?.reference_names?.api_key_secret_id);
     });
     protected readonly hiddenTranscriptionKey = computed(() => {
         const config = this.config();
-        const name =
-            config && 'transcription_api_key_secret_id' in config && config.transcription_api_key_secret_id === null
-                ? config.reference_names?.transcription_api_key_secret_id
-                : null;
-        return name ? { name, kind: 'secret' } : null;
+        return config && 'transcription_api_key_secret_id' in config
+            ? hiddenSecretOf(
+                  config.transcription_api_key_secret_id,
+                  config.reference_names?.transcription_api_key_secret_id
+              )
+            : null;
     });
 
     protected readonly providers = PROVIDERS;

@@ -44,6 +44,7 @@ import {
 } from '@shared/services';
 import {
     extractHttpErrorMessage,
+    hiddenSecretOf,
     isClientError,
     showTelegramRegistrationWarning,
     trackPickedSecrets,
@@ -133,7 +134,10 @@ export class AddEditChannelDialogComponent implements OnInit {
     private readonly pickedSecretIds = signal<number[]>([]);
     secretItems = computed<SelectItem[]>(() => this.secretsStorageService.selectItems(this.pickedSecretIds()));
     /** The saved auth token secret the user can't see, by name: the backend keeps it while sent back null. */
-    readonly hiddenAuthToken = hiddenAuthTokenOf(this.data.channel?.twilio ?? null);
+    readonly hiddenAuthToken = hiddenSecretOf(
+        this.data.channel?.twilio?.auth_token_secret_id,
+        this.data.channel?.twilio?.reference_names?.auth_token_secret_id
+    );
 
     phoneNumberItems = computed<SelectItem[]>(() => [
         { name: '— None —', value: null },
@@ -582,8 +586,3 @@ const CONTROL_LABELS: Record<string, string> = {
 const ERROR_MESSAGES: Record<string, string> = {
     required: 'This field is required.',
 };
-
-function hiddenAuthTokenOf(twilio: TwilioChannel | null): { name: string; kind: string } | null {
-    const name = twilio?.auth_token_secret_id === null ? twilio.reference_names?.auth_token_secret_id : null;
-    return name ? { name, kind: 'secret' } : null;
-}

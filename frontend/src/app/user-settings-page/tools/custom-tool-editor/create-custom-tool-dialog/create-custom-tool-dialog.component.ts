@@ -277,13 +277,12 @@ export class CreateCustomToolDialogComponent {
     );
     public readonly selectedSecretIds = signal<number[]>(toSecretIds(this.selectedTool()?.python_code?.secrets));
     private readonly selectedSecretNames = signal<string[]>(toSecretNames(this.selectedTool()?.python_code?.secrets));
-    /** Secrets the code reads that the user can't see: named only, and kept by the backend whatever is saved. */
-    private readonly hiddenSecretNames = (this.selectedTool()?.python_code?.secrets ?? [])
-        .filter((secret) => secret.id === null)
-        .map((secret) => secret.name);
     public readonly secretNames = computed(() =>
         this.canEditSecrets()
-            ? [...this.secretsStorageService.namesForIds(this.selectedSecretIds()), ...this.hiddenSecretNames]
+            ? [
+                  ...this.secretsStorageService.namesForIds(this.selectedSecretIds()),
+                  ...hiddenSecretNamesOf(this.selectedTool()),
+              ]
             : this.selectedSecretNames()
     );
 
@@ -899,4 +898,9 @@ export class CreateCustomToolDialogComponent {
 
     protected readonly ResourceCode = ResourceCode;
     protected readonly ActionCode = ActionCode;
+}
+
+/** Secrets the tool's code reads that the user can't see: named only, and kept by the backend whatever is saved. */
+function hiddenSecretNamesOf(tool: GetPythonCodeToolRequest | null): string[] {
+    return (tool?.python_code?.secrets ?? []).filter((secret) => secret.id === null).map((secret) => secret.name);
 }

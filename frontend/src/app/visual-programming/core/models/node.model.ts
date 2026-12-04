@@ -50,9 +50,12 @@ export interface StartNodeModel extends BaseNodeModel {
     type: NodeType.START;
     data: StartNodeData;
 }
+/** Python code as a node keeps it: a secret the user can't see stays in `secret_ids` as `null`, so it locks the code. */
+export type NodePythonCode = Omit<CustomPythonCode, 'secret_ids'> & { secret_ids?: (number | null)[] };
+
 export interface PythonNodeModel extends BaseNodeModel {
     type: NodeType.PYTHON;
-    data: CustomPythonCode;
+    data: NodePythonCode;
     test_input: Record<string, string | number | boolean>;
 }
 
@@ -110,7 +113,7 @@ export interface WebhookTriggerNodeModel extends BaseNodeModel {
     data: {
         /** Id of an existing webhook trigger (the panel's trigger select only ever yields an id). */
         webhook_trigger: number | null;
-        python_code: CustomPythonCode;
+        python_code: NodePythonCode;
         test_payload: Record<string, unknown>;
     };
 }

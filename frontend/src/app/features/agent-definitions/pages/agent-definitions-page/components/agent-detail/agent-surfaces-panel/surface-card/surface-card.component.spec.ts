@@ -693,7 +693,8 @@ describe('SurfaceCardComponent references the user cannot see', () => {
         ],
     };
 
-    function renderWithHidden(): {
+    /** `listsLoaded: false` is a catalog reload: the lists still on screen, their loaded flags reset. */
+    function renderWithHidden(listsLoaded = true): {
         fixture: ComponentFixture<SurfaceCardComponent>;
         sent: PartialUpdateSurfaceRequest[];
     } {
@@ -706,9 +707,9 @@ describe('SurfaceCardComponent references the user cannot see', () => {
                         pythonTools: signal([]),
                         mcpTools: signal([{ id: 3, name: 'Web search', description: '', kind: 'mcp' }]),
                         collections: signal([{ id: 1, name: 'Product docs' }]),
-                        pythonToolsLoaded: signal(true),
-                        mcpToolsLoaded: signal(true),
-                        collectionsLoaded: signal(true),
+                        pythonToolsLoaded: signal(listsLoaded),
+                        mcpToolsLoaded: signal(listsLoaded),
+                        collectionsLoaded: signal(listsLoaded),
                         storageTree: signal([]),
                         storageFileMeta: signal(new Map()),
                         loadPythonTools: () => EMPTY,
@@ -748,24 +749,40 @@ describe('SurfaceCardComponent references the user cannot see', () => {
         expect(row.querySelector('[aria-label^="Remove"]')).toBeNull();
     });
 
-    it('sends a hidden tool back unchanged, also after "Remove all tools"', () => {
-        const { fixture, sent } = renderWithHidden();
-        const host = fixture.nativeElement as HTMLElement;
-        const payroll = WITH_HIDDEN.python_tools[0];
-        const sentPayroll = {
-            id: payroll.id,
-            python_tool: 40,
-            mode: 'allow',
-            name: 'payroll',
-            description: '',
-            settings: {},
-        };
+    const SENT_PAYROLL = {
+        id: 11,
+        python_tool: 40,
+        mode: 'allow',
+        name: 'payroll',
+        description: '',
+        settings: {},
+    };
 
-        expect(fixture.componentInstance.buildCreateRequest('copy').python_tools).toEqual([sentPayroll]);
+    it('keeps a hidden tool in what a draft or inline surface saves', () => {
+        const card = renderWithHidden().fixture.componentInstance;
 
-        host.querySelector<HTMLButtonElement>('[aria-label="Remove all tools"]')!.click();
+        expect(card.buildCreateRequest('Research').python_tools).toEqual([SENT_PAYROLL]);
+    });
 
-        expect(sent).toEqual([{ python_tools: [sentPayroll], mcp_tools: [] }]);
+    it.each([
+        ['the lists are loaded', true],
+        ['the lists are being reloaded', false],
+    ])('keeps a hidden tool on "Remove all tools" while %s', (_case, listsLoaded) => {
+        const { fixture, sent } = renderWithHidden(listsLoaded);
+
+        (fixture.nativeElement as HTMLElement)
+            .querySelector<HTMLButtonElement>('[aria-label="Remove all tools"]')!
+            .click();
+
+        expect(sent).toEqual([{ python_tools: [SENT_PAYROLL], mcp_tools: [] }]);
+    });
+
+    it('keeps a hidden collection on a picker change while the lists are being reloaded', () => {
+        const { fixture, sent } = renderWithHidden(false);
+
+        fixture.componentInstance.onCollectionsChange([]);
+
+        expect(sent.at(-1)?.knowledge?.map((item) => item.collection)).toEqual([9]);
     });
 
     it('keeps a hidden collection when the picked collections change, and never offers it', () => {

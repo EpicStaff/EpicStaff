@@ -14,6 +14,9 @@
                 <app-svg-icon
                     [icon]="selectedItem()!.icon!"
                     [size]="'18px'"
+                    [attr.role]="selectedLockReason() ? 'img' : null"
+                    [attr.aria-label]="selectedLockReason()"
+                    [matTooltip]="selectedLockReason() ?? ''"
                 ></app-svg-icon>
             }
             @if (selectedItem()?.dotColor; as dotColor) {
@@ -67,6 +70,9 @@
                         <app-svg-icon
                             [icon]="selectedItem()!.icon!"
                             [size]="'18px'"
+                            [attr.role]="selectedLockReason() ? 'img' : null"
+                            [attr.aria-label]="selectedLockReason()"
+                            [matTooltip]="selectedLockReason() ?? ''"
                         ></app-svg-icon>
                     }
                     @if (selectedItem()?.dotColor; as dotColor) {

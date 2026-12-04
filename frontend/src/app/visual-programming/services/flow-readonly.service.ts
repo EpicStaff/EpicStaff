@@ -86,8 +86,8 @@ export class FlowReadOnlyService {
         );
     }
 
-    /** Whether Python code reading these secrets may not be changed or copied here (see `isSecretCodeLocked`). */
-    public isSecretCodeLocked(secretIds: readonly number[]): boolean {
+    /** Whether Python code reading these secrets may not be changed or copied here (see `isSecretCodeLocked`); a secret the user can't see (`null`) locks it. */
+    public isSecretCodeLocked(secretIds: readonly (number | null)[]): boolean {
         return isSecretCodeLocked(secretIds, (secretId) => this.secretsStorage.canUseSecret(secretId));
     }
 

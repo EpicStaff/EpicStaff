@@ -1,10 +1,4 @@
-import {
-    CustomPythonCode,
-    effectiveExecutionTimeoutSeconds,
-    ExecutionTimeoutLimits,
-    NodeType,
-    SystemOneQuestion,
-} from '@shared/models';
+import { effectiveExecutionTimeoutSeconds, ExecutionTimeoutLimits, NodeType, SystemOneQuestion } from '@shared/models';
 
 import {
     DEFAULT_INITIAL_STATE,
@@ -15,7 +9,13 @@ import {
 import { findCdtSection } from '../../core/models/cdt-section.model';
 import { ComputationConfig, PromptConfig } from '../../core/models/classification-decision-table.model';
 import { ConditionGroup } from '../../core/models/decision-table.model';
-import { AgentNodeModel, BaseNodeModel, NodeModel, NoteLinkedRegion } from '../../core/models/node.model';
+import {
+    AgentNodeModel,
+    BaseNodeModel,
+    NodeModel,
+    NodePythonCode,
+    NoteLinkedRegion,
+} from '../../core/models/node.model';
 import { ScheduleTriggerNodeData } from '../../core/models/schedule-trigger.model';
 import { StorageGrants } from '../../core/models/storage-grants.model';
 import { InlineSurface } from '../../core/models/task-node.model';
@@ -426,7 +426,7 @@ function wholePixelRegion(region: NoteLinkedRegion | null | undefined): Projecti
 }
 
 /** Secrets are compared by their resolved names; on the version side, the names a restore re-links. */
-function pythonCode(code: CustomPythonCode, context: ProjectionContext): Projection {
+function pythonCode(code: NodePythonCode, context: ProjectionContext): Projection {
     return {
         code: storedText(code.code),
         entrypoint: code.entrypoint,

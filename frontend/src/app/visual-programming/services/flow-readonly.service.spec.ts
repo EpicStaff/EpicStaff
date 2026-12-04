@@ -203,6 +203,8 @@ describe('FlowReadOnlyService', () => {
             { secretIds: [7, 8], locked: true },
             { secretIds: [8], locked: true },
             { secretIds: [], locked: false },
+            // A secret the user can't see reads as null.
+            { secretIds: [7, null], locked: true },
         ])('is locked for secret ids $secretIds when only secret 7 may be used: $locked', ({ secretIds, locked }) => {
             TestBed.configureTestingModule({
                 providers: [

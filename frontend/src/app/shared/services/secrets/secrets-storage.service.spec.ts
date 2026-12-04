@@ -63,7 +63,7 @@ describe('SecretsStorageService', () => {
             expect(storage.selectItems(null).map((item) => item.name)).toEqual(['OpenAI key']);
             expect(storage.selectItems(2)).toEqual([
                 { name: 'OpenAI key', value: 1, tip: '••••abcd' },
-                { name: 'Payroll key', value: 2, tip: '••••wxyz', icon: 'lock', disabled: true },
+                { name: 'Payroll key', value: 2, tip: "You can't use this secret", icon: 'lock', disabled: true },
             ]);
             expect(storage.usableSecrets().map((secret) => secret.name)).toEqual(['OpenAI key']);
         });

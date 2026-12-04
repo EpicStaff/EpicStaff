@@ -56,6 +56,7 @@ import {
     NodeModel,
     ScheduleTriggerNodeModel,
 } from '../core/models/node.model';
+import { PythonNode } from '../core/models/python-node.model';
 import { FLOW_EDITOR_PREVIEW } from '../core/providers/flow-editor-preview.token';
 import { ClipboardService } from '../services/clipboard.service';
 import { FlowService } from '../services/flow.service';
@@ -75,6 +76,7 @@ import { EdgeDiffStatus, FlowDiffCanvasState } from '../utils/diff';
 import { buildFlowModelFromGraphDto, createStartNode } from '../utils/load';
 import { mapGraphDtoToFlowModel } from '../utils/load/map-graph-dto-to-flow-model';
 import { mapDecisionTableNodeToModel } from '../utils/load/nodes/decision-table-node.mapper';
+import { mapPythonNodeToModel } from '../utils/load/nodes/python-node.mapper';
 import {
     buildBulkSavePayload,
     buildUuidToBackendIdMap,
@@ -1878,6 +1880,49 @@ describe('FlowGraphComponent', () => {
                 }
             }
         );
+
+        it('does not paste a node whose code also reads a secret the user cannot see', async () => {
+            usableSecretIds = new Set([7]);
+            const loaded = mapPythonNodeToModel({
+                id: 1,
+                node_name: 'python-hidden',
+                python_code: {
+                    code: 'def main(): pass',
+                    entrypoint: 'main',
+                    secrets: [
+                        { id: 7, name: 'VISIBLE_KEY' },
+                        { id: null, name: 'HIDDEN_KEY' },
+                    ],
+                },
+                metadata: {},
+            } as unknown as PythonNode);
+            const hiddenSecretNode = { ...pythonNode('python-hidden', { x: 0, y: 0 }), data: loaded.data } as NodeModel;
+            mountCanvas(FLOW_ACTIONS_WITH_USE, [hiddenSecretNode]);
+            grantPermissions({
+                [ResourceCode.Flows]: FLOW_ACTIONS_WITH_USE,
+                [ResourceCode.Secrets]: [ActionCode.Use],
+            });
+            vi.spyOn(flowElement().injector.get(FFlowComponent), 'getSelection').mockReturnValue({
+                fNodeIds: ['python-hidden'],
+                fGroupIds: [],
+                fConnectionIds: [],
+            });
+
+            pressShortcut('c');
+            pressShortcut('v');
+            await new Promise((resolve) => setTimeout(resolve, 0));
+
+            const pythonNodeIds = flowService
+                .nodes()
+                .filter((node) => node.type === NodeType.PYTHON)
+                .map((node) => node.id);
+            expect(pythonNodeIds).toEqual(['python-hidden']);
+            expect(warning).toHaveBeenCalledWith(
+                `1 node was not pasted. ${SECRET_CODE_COPY_NEEDS_USE_MESSAGE}`,
+                6000,
+                'bottom-right'
+            );
+        });
 
         describe.each([
             { canReadFiles: true, nodeAdded: true },

@@ -65,4 +65,20 @@ describe('python node save/load', () => {
 
         expect(savedPythonCode(loaded, renamed)['venv_id']).toBeNull();
     });
+
+    it('sends only the secrets the user can see: the backend keeps the hidden ones itself', () => {
+        const loaded = mapPythonNodeToModel({
+            ...dto,
+            python_code: {
+                ...dto.python_code,
+                secrets: [
+                    { id: 5, name: 'VISIBLE_KEY' },
+                    { id: null, name: 'HIDDEN_KEY' },
+                ],
+            },
+        });
+        const renamed: PythonNodeModel = { ...loaded, node_name: 'Renamed' };
+
+        expect(savedPythonCode(loaded, renamed)['secret_ids']).toEqual([5]);
+    });
 });
