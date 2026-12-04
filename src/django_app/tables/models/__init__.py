@@ -137,6 +137,7 @@ from .tag_models import (
 from .tool_filter_preset_models import ToolFilterPreset
 from .transfer_job_models import TransferJob
 from .user import User, UserTourProgress
+from .user_graph_view_settings import UserGraphViewSettings
 from .webhook_models import (
     RealtimeChannel,
     TwilioChannel,
@@ -263,6 +264,7 @@ __all__ = [
     "TransferJob",
     "TwilioChannel",
     "User",
+    "UserGraphViewSettings",
     "UserSessionMessage",
     "UserTourProgress",
     "WebhookTrigger",

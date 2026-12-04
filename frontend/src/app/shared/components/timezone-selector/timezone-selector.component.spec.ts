@@ -1,21 +1,17 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 
-import { normalizeIana, TimezoneSelectorComponent } from './timezone-selector.component';
-
-describe('normalizeIana', () => {
-    it('maps the legacy Kiev zone to Kyiv and keeps current names', () => {
-        expect(normalizeIana('Europe/Kiev')).toBe('Europe/Kyiv');
-        expect(normalizeIana('America/New_York')).toBe('America/New_York');
-    });
-});
+import { TimezoneSelectorComponent } from './timezone-selector.component';
 
 describe('TimezoneSelectorComponent search', () => {
-    function mount(value: string) {
+    function mount(value: string | null, offerBrowserZone?: boolean, offerDefaultZone?: string) {
         const fixture = TestBed.createComponent(TimezoneSelectorComponent);
+        if (offerBrowserZone !== undefined) fixture.componentRef.setInput('offerBrowserZone', offerBrowserZone);
+        if (offerDefaultZone !== undefined) fixture.componentRef.setInput('offerDefaultZone', offerDefaultZone);
         fixture.detectChanges();
         fixture.componentInstance.writeValue(value);
-        const picked: string[] = [];
-        fixture.componentInstance.registerOnChange((iana) => picked.push(iana));
+        fixture.detectChanges();
+        const picked: (string | null)[] = [];
+        fixture.componentInstance.registerOnChange((zone) => picked.push(zone));
         document.body.appendChild(fixture.nativeElement);
         return { fixture, picked };
     }
@@ -40,8 +36,17 @@ describe('TimezoneSelectorComponent search', () => {
         fixture.detectChanges();
     }
 
+    function pickFirstOption(fixture: ComponentFixture<TimezoneSelectorComponent>): string {
+        const first = document.querySelector<HTMLElement>('.tz-selector__option')!;
+        const label = first.textContent?.trim() ?? '';
+        first.click();
+        fixture.detectChanges();
+        return label;
+    }
+
     afterEach(() => {
         vi.useRealTimers();
+        vi.restoreAllMocks();
         document
             .querySelectorAll('app-timezone-selector, .cdk-overlay-container')
             .forEach((element) => element.remove());
@@ -57,5 +62,20 @@ describe('TimezoneSelectorComponent search', () => {
         typeAndPressEnter(fixture, text);
 
         expect(picked).toEqual(expected);
+    });
+
+    // An empty value means "no zone of its own": the browser's, or the user's default zone.
+    it.each([
+        ['the browser timezone', true, undefined, 'Asia/Tokyo'],
+        ['the default timezone, in place of the browser one', true, 'Europe/Kyiv', 'Europe/Kyiv'],
+    ])('offers %s first, naming the zone, and picking it writes an empty value', (_case, browser, fallback, zone) => {
+        vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({
+            timeZone: 'Asia/Tokyo',
+        } as Intl.ResolvedDateTimeFormatOptions);
+        const { fixture, picked } = mount('America/New_York', browser, fallback);
+        open(fixture);
+
+        expect(pickFirstOption(fixture)).toContain(zone);
+        expect(picked).toEqual([null]);
     });
 });
