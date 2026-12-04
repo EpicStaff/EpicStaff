@@ -3,7 +3,13 @@
 import pytest
 from rest_framework import status
 
-from rbac.models import Role, RoleFlowEntityPermission, RolePermission
+from rbac.models import (
+    OrganizationUser,
+    Role,
+    RoleFileEntityPermission,
+    RoleFlowEntityPermission,
+    RolePermission,
+)
 from rbac.models.enums import Permission
 from tables.models import Graph
 from tests.entity_permission_fixtures import *  # noqa: F401,F403
@@ -85,6 +91,25 @@ def test_role_update_records_one_line_per_change(
         'Flow "Billing bot": set to View, Delete',
         'Flow "Old bot": reset to default',
     ]
+
+
+def test_folder_reset_with_the_rules_inside_is_one_line_counting_hidden_items(
+    django_user_model, acme, sent_events, django_capture_on_commit_callbacks
+):
+    edited = make_role(acme, "Files support", files=READ)
+    saver_role = make_role(acme, "Files admin", roles=READ | UPDATE, files=READ)
+    hr, plan, hidden = store(acme, "hr/", "hr/plan.csv", "hr/pay.csv")
+    RoleFileEntityPermission.objects.create(role=saver_role, storage_file=hidden, permissions=0)
+    for item in (hr, plan, hidden):
+        RoleFileEntityPermission.objects.create(role=edited, storage_file=item, permissions=READ)
+    saver = django_user_model.objects.create_user(email="files-admin@example.com", password="StrongPass123!")
+    OrganizationUser.objects.create(user=saver, org=acme, role=saver_role)
+    reset = {"entity_kind": "file", "entity_id": hr.id, "actions": None, "include_inside": True}
+
+    patch_role(client_of(saver, acme), edited, {"entity_permission_changes": [reset]}, django_capture_on_commit_callbacks)
+
+    # Others read the record: the saver's hidden items are not "you can't see" to them.
+    assert sent_events[0].details == ['File "hr": reset to default, and 2 rules inside it (1 hidden from the saver)']
 
 
 def test_update_of_per_item_rules_alone_is_recorded_as_updated(

@@ -196,12 +196,17 @@ class StorageAccess:
 
         Read from the rules this access already holds, so no query per item. Only a
         folder tells Create: a file is created in its folder, never asked of the file.
+        An item the caller cannot view tells Create at most: a drop box, else nothing.
         """
+        mask = self._resolver.file_mask_for_path(path)
+        if not self._holds(mask, Permission.READ):
+            # Not left to the rule invariant (every other action needs View): an item
+            # shown by name only must never tell more than that it takes uploads.
+            mask &= int(Permission.CREATE)
         on_folder = path == "" or path.endswith("/")
         holdable = int(self._kind._rule_actions(on_folder=on_folder))
         return bitmask_to_actions(
-            self._resolver.file_mask_for_path(path) & holdable,
-            applicable=applicable_actions_for(self._kind.resource_type),
+            mask & holdable, applicable=applicable_actions_for(self._kind.resource_type)
         )
 
     def appearance(self, path: str) -> _Appearance:

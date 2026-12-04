@@ -696,3 +696,18 @@ def test_item_info_carries_the_callers_actions(member, backend, acme, path, expe
 
     assert response.status_code == 200, response.content
     assert response.json()["entity_actions_allowed"] == expected
+
+
+@pytest.mark.django_db
+def test_folder_shown_by_name_tells_create_at_most(member, backend, acme):
+    support, client = member(READ)
+    put(backend, acme, "inbox/earlier.csv")
+    # A rule no editor would write: actions without View. The folder still tells only Create.
+    give_rule(support, row(acme, "inbox/"), CREATE | UPDATE | DELETE)
+
+    listed = client.get(f"{STORAGE}/list/", {"path": ""})
+
+    assert listed.status_code == 200, listed.content
+    assert [(item["name"], item["upload_only"], item["entity_actions_allowed"]) for item in listed.json()["items"]] == [
+        ("inbox", True, ["create"])
+    ]

@@ -49,10 +49,16 @@ class _ChangeLines:
 
     The one wording of these lines, for the role's audit record and for the save
     dialog alike, so every line names the resource type or the item it is about.
+
+    Args:
+        to_the_saver: The lines answer whoever saves (a dry run), so items they cannot
+            view are "you can't see"; otherwise they go to the audit record, which
+            others read, and say "hidden from the saver".
     """
 
-    def __init__(self, diff: "_AccessDiff"):
+    def __init__(self, diff: "_AccessDiff", *, to_the_saver: bool):
         self._diff = diff
+        self._to_the_saver = to_the_saver
 
     def lines(self) -> list[str]:
         return [
@@ -76,12 +82,19 @@ class _ChangeLines:
             line = self._own_rule_line(change)
             taken_along = inside.pop((change.kind, change.entity_id), None)
             if taken_along:
-                line += f", and {_counted_rules(taken_along)}"
+                line += f", and {self._counted_rules(taken_along)}"
             lines.append(line)
         for changes in inside.values():
             folder = _item_line_start(changes[0].kind, changes[0].inside_folder.name)
-            lines.append(f"{folder}: {_counted_rules(changes)} reset to default")
+            lines.append(f"{folder}: {self._counted_rules(changes)} reset to default")
         return lines
+
+    def _counted_rules(self, changes: Sequence["_OwnRuleChange"]) -> str:
+        """Return "3 rules inside it (1 you can't see)": the rules removed with a folder."""
+        hidden_count = sum(change.hidden for change in changes)
+        hidden_from = "you can't see" if self._to_the_saver else "hidden from the saver"
+        hidden = f" ({hidden_count} {hidden_from})" if hidden_count else ""
+        return f"{len(changes)} {_plural('rule', len(changes))} inside it{hidden}"
 
     @staticmethod
     def _default_actions_line(change: "_DefaultActionsChange") -> str:
@@ -202,13 +215,6 @@ class _ImpactOnItems:
 def _item_line_start(kind: EntityPermissionKind, name: str) -> str:
     """Return how a line about one item starts: 'Flow "Refund bot"'."""
     return f'{_item_noun(kind.code).capitalize()} "{name}"'
-
-
-def _counted_rules(changes: Sequence["_OwnRuleChange"]) -> str:
-    """Return "3 rules inside it (1 you can't see)": the rules removed with a folder."""
-    hidden_count = sum(change.hidden for change in changes)
-    hidden = f" ({hidden_count} you can't see)" if hidden_count else ""
-    return f"{len(changes)} {_plural('rule', len(changes))} inside it{hidden}"
 
 
 def _counted_items(

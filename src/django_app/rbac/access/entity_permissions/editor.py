@@ -141,7 +141,7 @@ class RolePermissionEditor:
                 action the actor does not hold (403); see `EntityPermissionCeiling`.
         """
         with transaction.atomic():
-            summary = self._apply(role, changes, actor, with_impact=dry_run)
+            summary = self._apply(role, changes, actor, dry_run=dry_run)
             if dry_run:
                 # Rolls back this block alone: the caller's transaction stays usable.
                 transaction.set_rollback(True)
@@ -216,7 +216,7 @@ class RolePermissionEditor:
         changes: RoleAccessChanges,
         actor: EffectivePermissions,
         *,
-        with_impact: bool,
+        dry_run: bool,
     ) -> RoleAccessChangeSummary:
         targets = _AccessChangeValidator(role, actor).validate(changes)
         diff = _StoredAccess(role, actor).diff_to(changes, targets)
@@ -227,9 +227,12 @@ class RolePermissionEditor:
             before=diff.access_before,
             after=diff.access_after,
         )
-        impact = _ImpactOnItems(role, diff.kinds_with_changed_access if with_impact else (), actor)
+        # Only a dry run counts the items and answers the saver; a save's lines go to
+        # the role's audit record, which others read.
+        impact = _ImpactOnItems(role, diff.kinds_with_changed_access if dry_run else (), actor)
         _AccessDiffWriter(role).write(diff)
         self.recompute_allowed(role)
         return RoleAccessChangeSummary(
-            lines=[*_ChangeLines(diff).lines(), *impact.lines()], changed=diff.changed
+            lines=[*_ChangeLines(diff, to_the_saver=dry_run).lines(), *impact.lines()],
+            changed=diff.changed,
         )

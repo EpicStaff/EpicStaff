@@ -1,8 +1,11 @@
 """The role editor's API for per-item rules: a dry run of a save, the items of one kind, the file tree."""
 
+import uuid
+
 import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
 
@@ -642,6 +645,53 @@ def test_folder_reset_with_inside_removes_every_rule_inside_hidden_included(
     assert rule_paths(support) == ["other.csv"]
     # Only the edited role's rules go.
     assert rule_paths(limited_role) == ["hr/sub/pay.csv"]
+
+
+@pytest.mark.django_db
+def test_folder_reset_with_inside_leaves_the_rule_of_a_binned_item(admin_client, support, acme, folder_with_rules):
+    hr, *_ = folder_with_rules
+    [old] = store(acme, "hr/old.csv")
+    RoleFileEntityPermission.objects.create(role=support, storage_file=old, permissions=READ | EXPORT)
+    StorageFile.all_objects.filter(pk=old.pk).update(
+        active=False, soft_deleted_at=timezone.now(), soft_delete_batch=uuid.uuid4()
+    )
+
+    before = rows_by_name(admin_client.get(files_url(support)))
+    response = admin_client.patch(role_url(support), reset_with_inside(hr), format="json")
+
+    # A binned item is not inside the folder as stored: its rule comes back with it.
+    assert before["hr"]["own_rules_inside"] == 2
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert rule_paths(support) == ["hr/old.csv", "other.csv"]
+
+
+@pytest.mark.django_db
+def test_items_named_in_the_save_keep_their_own_change(admin_client, support, acme, folder_with_rules):
+    hr, plan, _hidden, _outside = folder_with_rules
+    sub = StorageFile.objects.get(org=acme, path="hr/sub/")
+    RoleFileEntityPermission.objects.create(role=support, storage_file=sub, permissions=READ)
+    # "hr/sub/pay.csv" lies inside both folders reset with what is inside.
+    body = {
+        "entity_permission_changes": [
+            {"entity_kind": "file", "entity_id": hr.id, "actions": None, "include_inside": True},
+            {"entity_kind": "file", "entity_id": plan.id, "actions": []},
+            {"entity_kind": "file", "entity_id": sub.id, "actions": None, "include_inside": True},
+        ]
+    }
+
+    dry_run = admin_client.patch(f"{role_url(support)}?dry_run=true", body, format="json")
+    response = admin_client.patch(role_url(support), body, format="json")
+
+    assert dry_run.status_code == status.HTTP_200_OK, dry_run.content
+    summary = dry_run.json()["summary"]
+    assert 'File "hr": reset to default, and 1 rule inside it' in summary
+    assert 'File "sub": reset to default' in summary
+    assert response.status_code == status.HTTP_200_OK, response.content
+    rules = RoleFileEntityPermission.objects.filter(role=support)
+    assert dict(rules.values_list("storage_file__path", "permissions")) == {
+        "hr/plan.csv": 0,
+        "other.csv": READ | EXPORT,
+    }
 
 
 @pytest.mark.django_db
