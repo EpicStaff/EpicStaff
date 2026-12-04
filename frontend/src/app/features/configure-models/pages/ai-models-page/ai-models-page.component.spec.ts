@@ -194,7 +194,6 @@ function providerGroup(
 const NO_DEFAULTS: GetDefaultModelsResponse = {
     id: 1,
     agent_llm_config: null,
-    agent_fcm_llm_config: null,
     flow_assistant_llm_config: null,
     cdt_llm_config: null,
     embedding_config: null,
@@ -1051,7 +1050,7 @@ describe('AiModelsPageComponent sections', () => {
                 (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>('.library-section'),
                 headingText
             )
-        ).toEqual(['LLM 2', 'Embeddings 1', 'Voice 2', 'System One 1', 'Default Models 0 of 5 roles assigned']);
+        ).toEqual(['LLM 2', 'Embeddings 1', 'Voice 2', 'System One 1', 'Default Models 0 of 4 roles assigned']);
     });
 
     it('groups every realtime provider under the one Voice section', () => {
@@ -1096,7 +1095,7 @@ describe('AiModelsPageComponent sections', () => {
             },
         });
 
-        expect(headingText(sectionElement(fixture, 'Default Models'))).toBe('Default Models 2 of 5 roles assigned');
+        expect(headingText(sectionElement(fixture, 'Default Models'))).toBe('Default Models 2 of 4 roles assigned');
     });
 
     it("opens the embedding dialog from the Embeddings section's Add", () => {
@@ -1352,13 +1351,13 @@ describe('AiModelsPageComponent card badges', () => {
         const llmModel = libraryModel(ModelTypes.LLM, SHARED_ID);
         const embeddingModel = libraryModel(ModelTypes.EMBEDDING, SHARED_ID);
         const { fixture } = render([llmModel, embeddingModel], {
-            defaults: { ...NO_DEFAULTS, agent_llm_config: SHARED_ID, agent_fcm_llm_config: SHARED_ID },
+            defaults: { ...NO_DEFAULTS, agent_llm_config: SHARED_ID, flow_assistant_llm_config: SHARED_ID },
         });
 
         const marked = badge(cardOf(fixture, llmModel), 'default')!;
 
         expect((marked.nativeElement as HTMLElement).textContent!.trim()).toBe('Default');
-        expect(marked.injector.get(MatTooltip).message).toBe('Agent LLM\nAgent Function Calling LLM');
+        expect(marked.injector.get(MatTooltip).message).toBe('Agent LLM\nFlow Assistant LLM');
         expect(badge(cardOf(fixture, embeddingModel), 'default')).toBeNull();
     });
 

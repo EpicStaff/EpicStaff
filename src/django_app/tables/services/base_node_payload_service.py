@@ -57,7 +57,6 @@ class BaseNodePayloadService:
             description=agent_definition.description,
             instructions=agent_definition.instructions,
             llm_config_id=agent_definition.llm_config_id,
-            fcm_llm_config_id=agent_definition.fcm_llm_config_id,
             max_iter=agent_definition.max_iter,
             max_rpm=agent_definition.max_rpm,
             max_execution_time=agent_definition.max_execution_time,
@@ -69,9 +68,6 @@ class BaseNodePayloadService:
             max_consecutive_failures=agent_definition.max_consecutive_failures,
             schema_max_retries=agent_definition.schema_max_retries,
             llm=self.converter_service.convert_llm_config_to_pydantic(agent_definition.llm_config),
-            fcm_llm=self.converter_service.convert_llm_config_to_pydantic(
-                agent_definition.fcm_llm_config
-            ),
             fallback_llm_config_id=agent_definition.fallback_llm_config_id,
             fallback_llm=fallback_llm,
             fallback_llm_warning=fallback_llm_warning,

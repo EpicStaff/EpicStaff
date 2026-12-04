@@ -46,7 +46,6 @@ const AGENT: AgentDefinition = {
     instruction_list: [],
     llm_config: null,
     fallback_llm_config: null,
-    fcm_llm_config: null,
     agent_definition_realtime_config_id: null,
     has_realtime_definition: false,
     default_surfaces: [],
@@ -583,7 +582,6 @@ describe('AgentDefinitionsPageComponent saving the agent', () => {
         description: '',
         llm_config: 1,
         fallback_llm_config: 2,
-        fcm_llm_config: null,
     };
 
     it('sends the fallback LLM with an update', () => {

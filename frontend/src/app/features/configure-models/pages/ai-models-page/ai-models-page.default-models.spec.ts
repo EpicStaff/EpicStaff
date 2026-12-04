@@ -88,7 +88,6 @@ const EMBEDDING_CONFIG = {
 const NO_DEFAULTS: GetDefaultModelsResponse = {
     id: 1,
     agent_llm_config: null,
-    agent_fcm_llm_config: null,
     flow_assistant_llm_config: null,
     cdt_llm_config: null,
     embedding_config: null,
@@ -99,7 +98,6 @@ const NO_DEFAULTS: GetDefaultModelsResponse = {
 const LLM_DEFAULTS: GetDefaultModelsResponse = {
     ...NO_DEFAULTS,
     agent_llm_config: LLM_ID,
-    agent_fcm_llm_config: LLM_ID,
     flow_assistant_llm_config: LLM_ID,
     cdt_llm_config: LLM_ID,
 };
@@ -264,13 +262,13 @@ describe('AiModelsPageComponent Default Models after a delete', () => {
     }
 
     function deleteSelected(names: string[]): void {
-        element.querySelector<HTMLButtonElement>('app-bulk-select-dropdown .bulk-select__main')!.click();
+        element.querySelector<HTMLButtonElement>('[data-test="ai-models-select-control"] button')!.click();
         fixture.detectChanges();
         for (const name of names) {
             libraryCard(name).click();
             fixture.detectChanges();
         }
-        element.querySelector<HTMLButtonElement>('.header-right > app-button button')!.click();
+        element.querySelector<HTMLButtonElement>('[data-test="ai-models-delete-selected-button"] button')!.click();
         fixture.detectChanges();
     }
 
@@ -304,11 +302,29 @@ describe('AiModelsPageComponent Default Models after a delete', () => {
         fixture.detectChanges();
     }
 
+    it('tells the user the defaults may be out of date when their reload after a delete fails', () => {
+        render(LLM_DEFAULTS);
+        const toast = TestBed.inject(ToastService);
+
+        deleteFromCard(LLM_CARD.customName);
+        confirmDelete([{ url: LLM_CONFIGS_URL, ids: [LLM_ID] }], (request, ids) =>
+            request.flush(bulkDeleteResponse(ids))
+        );
+        backend
+            .expectOne({ method: 'GET', url: DEFAULT_MODELS_URL })
+            .flush({ detail: 'Server error' }, { status: 500, statusText: 'Server Error' });
+        fixture.detectChanges();
+
+        expect(toast.error).toHaveBeenCalledWith(
+            'Failed to reload default models; the defaults shown may be out of date.'
+        );
+    });
+
     describe.each([
         {
             path: 'the Delete button of an LLM card',
             defaults: LLM_DEFAULTS,
-            assignedBefore: 4,
+            assignedBefore: 3,
             act: () => deleteFromCard(LLM_CARD.customName),
             deletes: [{ url: LLM_CONFIGS_URL, ids: [LLM_ID] }],
         },
@@ -322,7 +338,7 @@ describe('AiModelsPageComponent Default Models after a delete', () => {
         {
             path: 'the bulk Delete of the selected LLM and embedding cards',
             defaults: ALL_DEFAULTS,
-            assignedBefore: 5,
+            assignedBefore: 4,
             act: () => deleteSelected([LLM_CARD.customName, EMBEDDING_CARD.customName]),
             deletes: [
                 { url: LLM_CONFIGS_URL, ids: [LLM_ID] },
@@ -332,7 +348,7 @@ describe('AiModelsPageComponent Default Models after a delete', () => {
     ])('through $path', ({ defaults, assignedBefore, act, deletes }) => {
         it('reloads the defaults the server cleared and shows no role assigned', () => {
             render(defaults);
-            expect(defaultsHeading()).toBe(`Default Models ${assignedBefore} of 5 roles assigned`);
+            expect(defaultsHeading()).toBe(`Default Models ${assignedBefore} of 4 roles assigned`);
             expect(activeDefaultCards()).toHaveLength(assignedBefore);
 
             act();
@@ -340,7 +356,7 @@ describe('AiModelsPageComponent Default Models after a delete', () => {
             backend.expectOne({ method: 'GET', url: DEFAULT_MODELS_URL }).flush(NO_DEFAULTS);
             fixture.detectChanges();
 
-            expect(defaultsHeading()).toBe('Default Models 0 of 5 roles assigned');
+            expect(defaultsHeading()).toBe('Default Models 0 of 4 roles assigned');
             expect(activeDefaultCards()).toEqual([]);
             expect(clearButtons()).toBe(0);
         });
@@ -368,7 +384,7 @@ describe('AiModelsPageComponent Default Models after a delete', () => {
             confirmDelete(deletes, answer);
 
             backend.expectNone({ method: 'GET', url: DEFAULT_MODELS_URL });
-            expect(defaultsHeading()).toBe(`Default Models ${assignedBefore} of 5 roles assigned`);
+            expect(defaultsHeading()).toBe(`Default Models ${assignedBefore} of 4 roles assigned`);
         });
     });
 });

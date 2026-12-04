@@ -462,7 +462,7 @@ class TestDecimalCoercion:
 
 class TestAgentDefinitionLLMHydration:
     @pytest.mark.django_db
-    def test_agent_llm_hydrated_fcm_llm_absent(
+    def test_agent_llm_hydrated(
         self, graph, task_node, agent, llm_config
     ):
         agent.llm_config = llm_config
@@ -481,7 +481,6 @@ class TestAgentDefinitionLLMHydration:
             task_data.agent_definition.llm.config.api_key_secret_id
             == llm_config.api_key_secret_id
         )
-        assert task_data.agent_definition.fcm_llm is None
         assert task_data.agent_definition.llm_config_id == llm_config.pk
 
 
@@ -1031,7 +1030,6 @@ class TestPoolsContractCrossCheck:
             name=task_data.agent_definition.name,
             instructions=task_data.agent_definition.instructions,
             llm=task_data.agent_definition.llm,
-            fcm_llm=task_data.agent_definition.fcm_llm,
             tool_refs=[t.unique_name for t in task_data.tools],
             collection_refs=[c.unique_name for c in task_data.collections],
             s3_refs=[f.id for f in task_data.s3_files],

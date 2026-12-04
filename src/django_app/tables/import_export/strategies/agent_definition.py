@@ -148,8 +148,6 @@ class AgentDefinitionStrategy(EntityImportExportStrategy):
         llm_config_ids = set()
         if instance.llm_config_id:
             llm_config_ids.add(instance.llm_config_id)
-        if instance.fcm_llm_config_id:
-            llm_config_ids.add(instance.fcm_llm_config_id)
         if instance.fallback_llm_config_id:
             llm_config_ids.add(instance.fallback_llm_config_id)
         deps[EntityType.LLM_CONFIG] = list(llm_config_ids)
@@ -203,7 +201,6 @@ class AgentDefinitionStrategy(EntityImportExportStrategy):
         data.pop("owned_surfaces", None)
         default_surfaces = data.pop("default_surfaces", [])
         old_llm_config_id = data.pop("llm_config", None)
-        old_fcm_llm_config_id = data.pop("fcm_llm_config", None)
         old_fallback_llm_config_id = data.pop("fallback_llm_config", None)
         data.pop("id", None)
         normalize_legacy_agent_entry(data)
@@ -228,7 +225,6 @@ class AgentDefinitionStrategy(EntityImportExportStrategy):
         self._assign_llm_configs(
             agent_definition,
             old_llm_config_id,
-            old_fcm_llm_config_id,
             old_fallback_llm_config_id,
             id_mapper,
         )
@@ -264,10 +260,6 @@ class AgentDefinitionStrategy(EntityImportExportStrategy):
         )
 
         new_llm_config_id = id_mapper.get_or_none(EntityType.LLM_CONFIG, data.get("llm_config"))
-        new_fcm_llm_config_id = id_mapper.get_or_none(
-            EntityType.LLM_CONFIG, data.get("fcm_llm_config")
-        )
-
         new_fallback_llm_config_id = id_mapper.get_or_none(
             EntityType.LLM_CONFIG, data.get("fallback_llm_config")
         )
@@ -276,11 +268,6 @@ class AgentDefinitionStrategy(EntityImportExportStrategy):
             null_filters["llm_config_id__isnull"] = True
         else:
             filters["llm_config_id"] = new_llm_config_id
-
-        if new_fcm_llm_config_id is None:
-            null_filters["fcm_llm_config_id__isnull"] = True
-        else:
-            filters["fcm_llm_config_id"] = new_fcm_llm_config_id
 
         if new_fallback_llm_config_id is None:
             null_filters["fallback_llm_config_id__isnull"] = True
@@ -418,12 +405,10 @@ class AgentDefinitionStrategy(EntityImportExportStrategy):
         self,
         agent_definition: AgentDefinition,
         old_llm_config_id,
-        old_fcm_llm_config_id,
         old_fallback_llm_config_id,
         id_mapper: IDMapper,
     ):
         new_llm_config_id = id_mapper.get_or_none(EntityType.LLM_CONFIG, old_llm_config_id)
-        new_fcm_llm_config_id = id_mapper.get_or_none(EntityType.LLM_CONFIG, old_fcm_llm_config_id)
         new_fallback_llm_config_id = id_mapper.get_or_none(
             EntityType.LLM_CONFIG, old_fallback_llm_config_id
         )
@@ -435,7 +420,6 @@ class AgentDefinitionStrategy(EntityImportExportStrategy):
             new_fallback_llm_config_id = None
 
         agent_definition.llm_config = LLMConfig.objects.filter(id=new_llm_config_id).first()
-        agent_definition.fcm_llm_config = LLMConfig.objects.filter(id=new_fcm_llm_config_id).first()
         agent_definition.fallback_llm_config = LLMConfig.objects.filter(
             id=new_fallback_llm_config_id
         ).first()

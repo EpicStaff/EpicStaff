@@ -151,21 +151,6 @@ class TestAgentDefinitionStrategy:
 
         assert strategy.find_existing(data, mapper) is None
 
-    def test_find_existing_miss_on_fcm_llm_config(
-        self, agent_definition, export_service
-    ):
-        export_data = export_service.export_entities(
-            EntityType.AGENT_DEFINITION,
-            [agent_definition.id],
-            policy=UNRESTRICTED_EXPORT_POLICY,
-        ).data
-        mapper = _build_identity_mapper(export_data)
-        strategy = _get_strategy(EntityType.AGENT_DEFINITION)
-        data = deepcopy(export_data[EntityType.AGENT_DEFINITION][0])
-        data["fcm_llm_config"] = agent_definition.llm_config_id
-
-        assert strategy.find_existing(data, mapper) is None
-
     def test_fallback_llm_config_is_a_dependency(
         self, agent_definition, fallback_llm_config
     ):

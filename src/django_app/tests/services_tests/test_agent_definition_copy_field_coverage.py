@@ -28,7 +28,6 @@ AGENT_FIELDS_COPIED_FROM_SOURCE = {
     "metadata",
     "llm_config",
     "fallback_llm_config",
-    "fcm_llm_config",
     "max_iter",
     "max_rpm",
     "max_execution_time",

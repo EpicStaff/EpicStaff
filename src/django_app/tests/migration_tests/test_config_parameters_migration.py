@@ -190,7 +190,6 @@ def _seed(old_apps) -> dict:
     default_models = old_apps.get_model("ai_models", "DefaultModels").objects.create(
         org=shape.acme,
         agent_llm_config=configs["openai"],
-        agent_fcm_llm_config=configs["anthropic"],
     )
     return {
         "configs": {name: (type(config).__name__, config.pk) for name, config in configs.items()},
@@ -213,10 +212,7 @@ def _assert_links_unchanged(state_apps, seeded: dict) -> None:
     default_models = state_apps.get_model("ai_models", "DefaultModels").objects.get(
         pk=seeded["default_models"]
     )
-    assert (default_models.agent_llm_config_id, default_models.agent_fcm_llm_config_id) == (
-        seeded["configs"]["openai"][1],
-        seeded["configs"]["anthropic"][1],
-    )
+    assert default_models.agent_llm_config_id == seeded["configs"]["openai"][1]
     openai = _config(state_apps, seeded, "openai")
     assert (
         openai.extra_headers,

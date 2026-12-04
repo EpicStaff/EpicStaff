@@ -148,7 +148,6 @@ def test_default_models_read_lists_one_default_per_role(client_member):
     assert resp.status_code == 200, resp.data
     assert {
         "agent_llm_config",
-        "agent_fcm_llm_config",
         "flow_assistant_llm_config",
         "cdt_llm_config",
         "embedding_config",
@@ -156,6 +155,7 @@ def test_default_models_read_lists_one_default_per_role(client_member):
         "transcription_llm_config",
     } <= set(resp.data)
     assert not {
+        "agent_fcm_llm_config",
         "project_manager_llm_config",
         "memory_llm_config",
         "memory_embedding_config",

@@ -128,11 +128,15 @@ def _agent_llm_config(organization) -> Reach:
     return Reach(agent_node_flow(organization, _unique("Digest"), agent(organization, _unique("writer"), llm_config=config)), config)
 
 
-def _agent_fcm_llm_config(organization) -> Reach:
-    config = llm_config(organization, _unique("Weather routing"))
-    return Reach(
-        agent_node_flow(organization, _unique("Digest"), agent(organization, _unique("writer"), fcm_llm_config=config)), config
+def _agent_fallback_llm_config(organization) -> Reach:
+    config = llm_config(organization, _unique("Weather backup"))
+    writer = agent(
+        organization,
+        _unique("writer"),
+        llm_config=llm_config(organization, _unique("Primary")),
+        fallback_llm_config=config,
     )
+    return Reach(agent_node_flow(organization, _unique("Digest"), writer), config)
 
 
 def _secret_declared_by_code(organization) -> Reach:
@@ -294,7 +298,7 @@ def _subflow_using_an_owned_agent(organization) -> Reach:
 REACHES: dict[str, Callable[[object], Reach]] = {
     "agent definition": _agent_definition,
     "agent llm config": _agent_llm_config,
-    "agent fcm llm config": _agent_fcm_llm_config,
+    "agent fallback llm config": _agent_fallback_llm_config,
     "secret declared by python code": _secret_declared_by_code,
     "secret behind an llm config": _secret_behind_llm_config,
     "secret named by an llm config's header": _secret_named_by_an_llm_config_header,

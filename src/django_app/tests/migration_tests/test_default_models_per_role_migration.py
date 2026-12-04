@@ -11,11 +11,18 @@ from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 
 BEFORE = [("ai_models", "0008_llmmodelfavorite")]
+# Stops at 0009: the later removal of the agent function calling default would hide
+# whether 0009 kept it.
+AFTER = [("ai_models", "0009_default_models_per_role")]
+
+
+def _migrate_to(targets):
+    MigrationExecutor(connection).migrate(targets)
+    return MigrationExecutor(connection).loader.project_state(targets).apps
 
 
 def _migrate_before():
-    MigrationExecutor(connection).migrate(BEFORE)
-    return MigrationExecutor(connection).loader.project_state(BEFORE).apps
+    return _migrate_to(BEFORE)
 
 
 def _migrate_to_leaves():
@@ -81,7 +88,7 @@ def test_new_llm_roles_start_on_the_agent_default_and_embedding_starts_empty():
     try:
         seeded = _seed(_migrate_before())
 
-        new_apps = _migrate_to_leaves()
+        new_apps = _migrate_to(AFTER)
 
         assert _defaults(new_apps, seeded["with_agent_default"], NEW_FIELDS) == {
             "agent_llm_config": seeded["agent_llm"],

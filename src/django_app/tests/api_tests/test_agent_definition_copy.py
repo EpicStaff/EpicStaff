@@ -206,7 +206,6 @@ def test_owned_surface_content_is_cloned_independently(
 class TestAgentFields:
     def test_every_setting_is_copied(self, auth_client, default_org, llm_config, gpt_4o_llm):
         fallback = LLMConfig.objects.create(custom_name="fallback", model=gpt_4o_llm, org=default_org)
-        fcm = LLMConfig.objects.create(custom_name="fcm", model=gpt_4o_llm, org=default_org)
         group = Label.objects.create(name="Sales", org=default_org, scope=Label.Scope.AGENT)
         source = AgentDefinition.objects.create(
             org=default_org,
@@ -216,7 +215,6 @@ class TestAgentFields:
             metadata={"color": "red"},
             llm_config=llm_config,
             fallback_llm_config=fallback,
-            fcm_llm_config=fcm,
             max_iter=20,
             max_rpm=40,
             max_execution_time=900,
@@ -240,7 +238,6 @@ class TestAgentFields:
             "metadata": new_agent.metadata,
             "llm_config_id": new_agent.llm_config_id,
             "fallback_llm_config_id": new_agent.fallback_llm_config_id,
-            "fcm_llm_config_id": new_agent.fcm_llm_config_id,
             "max_iter": new_agent.max_iter,
             "max_rpm": new_agent.max_rpm,
             "max_execution_time": new_agent.max_execution_time,
@@ -258,7 +255,6 @@ class TestAgentFields:
             "metadata": {"color": "red"},
             "llm_config_id": llm_config.id,
             "fallback_llm_config_id": fallback.id,
-            "fcm_llm_config_id": fcm.id,
             "max_iter": 20,
             "max_rpm": 40,
             "max_execution_time": 900,

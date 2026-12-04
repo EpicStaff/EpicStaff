@@ -165,18 +165,12 @@ async def test_data_loader_redacts_python_code_tool_secrets():
 @pytest.mark.asyncio
 async def test_data_loader_redacts_agent_llm_secrets():
     """An agent's resolved LLM config carries a plaintext provider api_key and any
-    auth extra_headers; a blanket passthrough of `llm`/`fcm_llm` would leak both —
-    on either field, since `fcm_llm` is the same `LLMData` shape as `llm`."""
+    auth extra_headers; a blanket passthrough of `llm` would leak both."""
     api_key_marker = "SENSITIVE_OPENAI_API_KEY_11223"
     header_marker = "SENSITIVE_BEARER_TOKEN_44556"
-    fcm_api_key_marker = "SENSITIVE_FCM_API_KEY_77889"
     blob = copy.deepcopy(EXAMPLE_BLOB)
     blob["agents"][0]["llm"]["config"]["api_key"] = api_key_marker
     blob["agents"][0]["llm"]["config"]["extra_headers"] = {"Authorization": header_marker}
-    blob["agents"][0]["fcm_llm"] = {
-        "provider": "openai",
-        "config": {"model": "gpt-4o-mini", "api_key": fcm_api_key_marker},
-    }
 
     request = AgentRequest(correlation_id="test-corr-123", **blob)
     envelope = StreamEnvelope(
@@ -197,9 +191,7 @@ async def test_data_loader_redacts_agent_llm_secrets():
     request_line = log_line_starting_with(logs, "AgentRequest correlation_id=")
     assert api_key_marker not in request_line
     assert header_marker not in request_line
-    assert fcm_api_key_marker not in request_line
     assert "gpt-4o" in request_line
-    assert "gpt-4o-mini" in request_line
     assert loaded_request.agents[0].llm.config.api_key == api_key_marker
 
 

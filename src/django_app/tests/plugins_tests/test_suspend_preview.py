@@ -157,13 +157,13 @@ def test_only_default_models_pointing_at_the_plugin_s_configs_are_listed(grant, 
     own(owned, grant)
     DefaultModels.objects.create(
         org=acme,
-        agent_fcm_llm_config=owned,
+        agent_llm_config=owned,
         flow_assistant_llm_config=llm_config(acme, "Ours"),
         cdt_llm_config=owned,
     )
 
     assert superadmin_client.get(_preview_url(grant.pk)).json()["default_models"] == [
-        {"setting": "agent_fcm_llm_config", "config": {"id": owned.pk, "name": "Weather summaries"}},
+        {"setting": "agent_llm_config", "config": {"id": owned.pk, "name": "Weather summaries"}},
         {"setting": "cdt_llm_config", "config": {"id": owned.pk, "name": "Weather summaries"}},
     ]
 

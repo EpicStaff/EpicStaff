@@ -44,8 +44,8 @@ _AGENT_PASSTHROUGH_KEYS = {
     "s3_refs",
 }
 """Every ``AgentSpec`` field safe to log as-is, minus ``instructions`` (free text) and
-``llm``/``fcm_llm`` — both nested objects that need ``_redact_llm_for_logging``'s own
-allowlist, not a blanket passthrough."""
+``llm`` — a nested object that needs ``_redact_llm_for_logging``'s own allowlist, not a
+blanket passthrough."""
 
 _LLM_PASSTHROUGH_KEYS = {"provider", "config"}
 
@@ -79,12 +79,11 @@ def _redact_llm_for_logging(llm: dict | None) -> dict | None:
 
 
 def _redact_agent_for_logging(agent: dict) -> dict:
-    """Mask one ``AgentSpec`` dump: allowlisted fields pass through, ``llm``/``fcm_llm``
-    go through their own nested allowlist instead."""
-    without_llm = {key: value for key, value in agent.items() if key not in {"llm", "fcm_llm"}}
+    """Mask one ``AgentSpec`` dump: allowlisted fields pass through, ``llm`` goes through
+    its own nested allowlist instead."""
+    without_llm = {key: value for key, value in agent.items() if key != "llm"}
     masked = redact_payload(without_llm, passthrough=_AGENT_PASSTHROUGH_KEYS)
     masked["llm"] = _redact_llm_for_logging(agent["llm"])
-    masked["fcm_llm"] = _redact_llm_for_logging(agent["fcm_llm"])
     return masked
 
 

@@ -2,6 +2,7 @@ import pytest
 from django.urls import reverse
 
 from agents.models import AgentDefinition, Surface
+from ai_models.models import LLMConfig
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 EXECUTION_FIELD_BOUNDS = [
@@ -328,3 +329,35 @@ class TestAgentDefinitionInstructionList:
             "First.md",
         ]
         assert agent_definition.instructions == "two\n\none"
+
+
+@pytest.mark.django_db
+class TestRemovedFunctionCallingModel:
+    def test_create_ignores_it_and_keeps_the_primary_model(self, client, acme):
+        primary = LLMConfig.objects.create(org=acme, custom_name="primary")
+        stale_client_function_calling_config = LLMConfig.objects.create(
+            org=acme, custom_name="tool calls"
+        )
+
+        response = _create(
+            client,
+            llm_config=primary.id,
+            fcm_llm_config=stale_client_function_calling_config.id,
+        )
+
+        assert response.status_code == 201, response.json()
+        assert "fcm_llm_config" not in response.json()
+        assert AgentDefinition.objects.get(id=response.json()["id"]).llm_config_id == primary.id
+
+    def test_detail_and_list_do_not_return_it(self, client, acme):
+        agent = AgentDefinition.objects.create(org=acme, name="reader")
+
+        detail = client.get(reverse("agentdefinition-detail", args=[agent.id]))
+        listed = client.get(reverse("agentdefinition-list"))
+
+        assert detail.status_code == 200, detail.json()
+        assert listed.status_code == 200, listed.json()
+        assert "llm_config" in detail.json()
+        assert "fcm_llm_config" not in detail.json()
+        assert [row["id"] for row in listed.json()["results"]] == [agent.id]
+        assert "fcm_llm_config" not in listed.json()["results"][0]

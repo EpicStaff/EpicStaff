@@ -28,7 +28,6 @@ export interface AgentDefinition extends AuthorshipFields {
     llm_config: number | null;
     /** Used only when the primary LLM is unavailable; never equal to `llm_config`, and null while there is no primary. */
     fallback_llm_config: number | null;
-    fcm_llm_config: number | null;
     agent_definition_realtime_config_id: number | null;
     has_realtime_definition: boolean;
     default_surfaces: AgentDefaultSurface[];
@@ -54,7 +53,6 @@ export interface CreateAgentDefinitionRequest {
     description?: string;
     llm_config?: number | null;
     fallback_llm_config?: number | null;
-    fcm_llm_config?: number | null;
     default_surfaces?: AgentDefaultSurface[];
     group?: number | null;
     metadata?: AgentMetadata;

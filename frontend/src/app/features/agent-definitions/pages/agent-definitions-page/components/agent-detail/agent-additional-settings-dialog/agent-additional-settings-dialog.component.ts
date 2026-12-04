@@ -4,23 +4,14 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ButtonComponent, IconButtonComponent, SelectItem, TabButtonComponent } from '@shared/components';
 import { EnterSubmitDirective } from '@shared/directives';
-import { FullLLMConfigService, RealtimeVoice, RealtimeVoicesService } from '@shared/services';
+import { RealtimeVoice, RealtimeVoicesService } from '@shared/services';
 
 import { ElevenLabsRealtimeConfigStorageService } from '../../../../../../configure-models/services/llms/elevenlabs-realtime-config-storage.service';
 import { GeminiRealtimeConfigStorageService } from '../../../../../../configure-models/services/llms/gemini-realtime-config-storage.service';
 import { OpenAIRealtimeConfigStorageService } from '../../../../../../configure-models/services/llms/openai-realtime-config-storage.service';
-import {
-    AdvancedTabComponent,
-    ExecutionTabComponent,
-    GeneralTabComponent,
-    RealtimeProvider,
-    Tab,
-    TabId,
-    VoiceTabComponent,
-} from './tabs';
+import { AdvancedTabComponent, ExecutionTabComponent, RealtimeProvider, Tab, TabId, VoiceTabComponent } from './tabs';
 
 export interface AgentAdditionalSettingsData {
-    fcm_llm_config: number | null;
     openai_config: number | null;
     elevenlabs_config: number | null;
     gemini_config: number | null;
@@ -37,7 +28,6 @@ export interface AgentAdditionalSettingsData {
 }
 
 export interface AgentAdditionalSettingsResult {
-    fcm_llm_config: number | null;
     openai_config: number | null;
     elevenlabs_config: number | null;
     gemini_config: number | null;
@@ -60,7 +50,6 @@ export interface AgentAdditionalSettingsResult {
         IconButtonComponent,
         ButtonComponent,
         TabButtonComponent,
-        GeneralTabComponent,
         ExecutionTabComponent,
         AdvancedTabComponent,
         VoiceTabComponent,
@@ -73,7 +62,6 @@ export interface AgentAdditionalSettingsResult {
 export class AgentAdditionalSettingsDialogComponent implements OnInit {
     private readonly fb = inject(FormBuilder);
     private readonly destroyRef = inject(DestroyRef);
-    private readonly fullLlmConfigService = inject(FullLLMConfigService);
     private readonly openaiStorage = inject(OpenAIRealtimeConfigStorageService);
     private readonly elevenLabsStorage = inject(ElevenLabsRealtimeConfigStorageService);
     private readonly geminiStorage = inject(GeminiRealtimeConfigStorageService);
@@ -82,13 +70,10 @@ export class AgentAdditionalSettingsDialogComponent implements OnInit {
 
     readonly dialogRef = inject<DialogRef<AgentAdditionalSettingsResult | undefined>>(DialogRef);
 
-    readonly activeTab = signal<TabId>(TabId.GENERAL);
-    readonly loadingLLMs = signal<boolean>(true);
-    readonly combinedLLMs = this.fullLlmConfigService.fullConfigs;
+    readonly activeTab = signal<TabId>(TabId.VOICE);
     readonly voicesMap = signal<Record<string, RealtimeVoice[]>>({});
 
     readonly tabs: Tab[] = [
-        { id: TabId.GENERAL, label: 'General' },
         { id: TabId.VOICE, label: 'Voice' },
         { id: TabId.EXECUTION, label: 'Execution' },
         { id: TabId.ADVANCED, label: 'Advanced' },
@@ -110,7 +95,6 @@ export class AgentAdditionalSettingsDialogComponent implements OnInit {
     ]);
 
     readonly form: FormGroup = this.fb.group({
-        fcm_llm_config: [this.data.fcm_llm_config],
         openai_config: [this.data.openai_config],
         elevenlabs_config: [this.data.elevenlabs_config],
         gemini_config: [this.data.gemini_config],
@@ -137,14 +121,6 @@ export class AgentAdditionalSettingsDialogComponent implements OnInit {
     });
 
     ngOnInit(): void {
-        this.fullLlmConfigService
-            .getFullLLMConfigs()
-            .pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe({
-                next: () => this.loadingLLMs.set(false),
-                error: () => this.loadingLLMs.set(false),
-            });
-
         this.voicesService
             .getVoices()
             .pipe(takeUntilDestroyed(this.destroyRef))

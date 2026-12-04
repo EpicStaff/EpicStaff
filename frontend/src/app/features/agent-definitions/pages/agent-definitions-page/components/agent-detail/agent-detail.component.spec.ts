@@ -35,7 +35,6 @@ const AGENT: AgentDefinition = {
     instruction_list: [],
     llm_config: 1,
     fallback_llm_config: 2,
-    fcm_llm_config: null,
     agent_definition_realtime_config_id: null,
     has_realtime_definition: false,
     default_surfaces: [],

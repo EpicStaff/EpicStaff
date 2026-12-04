@@ -163,7 +163,6 @@ class AgentDefinitionData(BaseModel):
     description: str = ""
     instructions: str = ""
     llm_config_id: int | None = None
-    fcm_llm_config_id: int | None = None
     fallback_llm_config_id: int | None = None
     max_iter: int | None = None
     max_rpm: int | None = None
@@ -176,7 +175,6 @@ class AgentDefinitionData(BaseModel):
     max_consecutive_failures: int | None = None
     schema_max_retries: int | None = None
     llm: LLMData | None = None
-    fcm_llm: LLMData | None = None
     fallback_llm: LLMData | None = None
     fallback_llm_warning: str | None = None
     """Set when the configured fallback was dropped at session build, so the

@@ -84,7 +84,6 @@ class AgentDefinitionCopyService(BaseCopyService):
             instruction_list=agent.instruction_list,
             metadata=agent.metadata,
             llm_config_id=agent.llm_config_id,
-            fcm_llm_config_id=agent.fcm_llm_config_id,
             # A fallback needs a primary: deleting the primary config leaves the
             # fallback behind, and the copy must not inherit that broken pair.
             fallback_llm_config_id=(

@@ -18,8 +18,7 @@ class LLMConfigDeleteService(BaseDeleteService):
     """Delete service for LLMConfig entities.
 
     Three buckets over six FK columns in five models. Several paths routinely
-    reach the same parent -- an AgentDefinition naming one config as both its
-    primary and its tool-call model, a Flow reaching it through both a
+    reach the same parent -- a Flow reaching a config through both a
     decision-table node and an assistant -- and BucketCollector folds each such
     parent into one reference.
 
@@ -29,12 +28,11 @@ class LLMConfigDeleteService(BaseDeleteService):
     visibility against.
 
     Flow nodes that run an agent (`AgentNode` / `TaskNode`) need no FLOWS source
-    of their own: they reach an LLM config through `AgentDefinition.llm_config` /
-    `fcm_llm_config`, already in AGENTS.
+    of their own: they reach an LLM config through `AgentDefinition.llm_config`,
+    already in AGENTS.
     """
 
     model = LLMConfig
-    agent_fields = ("llm_config_id", "fcm_llm_config_id")
 
     def collect_usage(self, ids: list[int]) -> dict[int, UsageReport]:
         """Agents, flows and collections referencing each config."""
@@ -49,15 +47,14 @@ class LLMConfigDeleteService(BaseDeleteService):
 
         return build_reports(ids, [agents, flows, collections])
 
-    @classmethod
-    def _collect_agents(cls, bucket: BucketCollector, ids: list[int], org_id: int) -> None:
-        """`AgentDefinition`, via both of its LLM-config FKs."""
-        for field in cls.agent_fields:
-            bucket.add_rows(
-                AgentDefinition.objects.filter(org_id=org_id, **{f"{field}__in": ids}).values_list(
-                    field, "id", "name"
-                ),
-            )
+    @staticmethod
+    def _collect_agents(bucket: BucketCollector, ids: list[int], org_id: int) -> None:
+        """`AgentDefinition`, via its `llm_config`."""
+        bucket.add_rows(
+            AgentDefinition.objects.filter(org_id=org_id, llm_config_id__in=ids).values_list(
+                "llm_config_id", "id", "name"
+            ),
+        )
 
     @staticmethod
     def _collect_flows(bucket: BucketCollector, ids: list[int], org_id: int) -> None:

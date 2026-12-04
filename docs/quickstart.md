@@ -24,7 +24,7 @@ Quickstart is a one-call setup that creates all required model configs for a giv
 Quickstart works in two steps:
 
 1. **Create configs** — `POST /api/quickstart/` creates LLM, embedding, realtime, and transcription configs for the chosen provider using the provided API key.
-2. **Apply configs** — `POST /api/quickstart/apply/` sets those configs as the organization's default models: the LLM for agents, agent function calling, the Flow Assistant and the Classification Decision Table, and the embedding model.
+2. **Apply configs** — `POST /api/quickstart/apply/` sets those configs as the organization's default models: the LLM for agents, the Flow Assistant and the Classification Decision Table, and the embedding model.
 
 These are intentionally separate actions so you can review what was created before activating it.
 
@@ -50,8 +50,8 @@ The models are set in `QuickstartService.PROVIDER_CONFIGS` (`src/django_app/tabl
 
 For each run, quickstart creates the following configs in the database:
 
-- **LLMConfig** — used by agents and memory LLM
-- **EmbeddingConfig** — used by memory embedding
+- **LLMConfig** — fills the agent, Flow Assistant and Classification Decision Table defaults
+- **EmbeddingConfig** — fills the embedding default
 - **OpenAIRealtimeConfig** — voice, with whisper-1 for transcription (OpenAI only)
 - **GeminiRealtimeConfig** — voice (Gemini only)
 - **SystemOneConfig** — System One decisions (OpenAI only)
@@ -142,12 +142,11 @@ It fills these fields:
 | DefaultModels field | Set to |
 |---|---|
 | `agent_llm_config` | LLMConfig with `quickstart:latest` |
-| `agent_fcm_llm_config` | LLMConfig with `quickstart:latest` |
 | `flow_assistant_llm_config` | LLMConfig with `quickstart:latest` |
 | `cdt_llm_config` (Classification Decision Table) | LLMConfig with `quickstart:latest` |
 | `embedding_config` | EmbeddingConfig with `quickstart:latest` |
 
-`voice_llm_config` and `transcription_llm_config` are never changed by apply.
+`voice_llm_config` and `transcription_llm_config` are never changed by apply. Apply writes only the fields it changes, so a default another request saves at the same time is kept.
 
 **Request:**
 
@@ -159,7 +158,7 @@ It fills these fields:
 |---|---|---|---|
 | `overwrite` | boolean | `false` | `false`: fill only the fields above that are empty, so defaults a user already chose are kept. `true`: replace all of them. |
 
-The body may be omitted (same as `"overwrite": false`). The frontend sends `false` on the automatic first apply and `true` from the "Update default models" button. A value that is not a boolean returns `400`.
+The body may be omitted (same as `"overwrite": false`). The frontend sends `false` on the automatic first apply and `true` from the "Update default models" button. A value DRF cannot read as a boolean (for example `null`, `"maybe"`, `2`) returns `400`.
 
 **Response `200 OK`** — the updated DefaultModels object (config ids):
 
@@ -167,7 +166,6 @@ The body may be omitted (same as `"overwrite": false`). The frontend sends `fals
 {
   "id": 1,
   "agent_llm_config": 12,
-  "agent_fcm_llm_config": 12,
   "flow_assistant_llm_config": 12,
   "cdt_llm_config": 12,
   "embedding_config": 7,

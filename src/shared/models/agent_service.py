@@ -133,7 +133,6 @@ class AgentSpec(BaseModel):
     name: str
     instructions: str
     llm: LLMData
-    fcm_llm: LLMData | None = None
     fallback_llm: LLMData | None = None
     """Used when the primary ``llm`` fails with a fallback-eligible error; ``None`` means no fallback."""
     max_iter: int | None = None

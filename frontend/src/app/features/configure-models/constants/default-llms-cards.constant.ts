@@ -3,7 +3,7 @@ import { ModelTypes } from '@shared/models';
 import { DefaultLlmsCard } from '../interfaces/default-llms-card.interface';
 
 /** The default-model role cards of the AI Models page, in display order. */
-export const DEFAULT_LLMS_CARDS: DefaultLlmsCard[] = [
+export const DEFAULT_LLMS_CARDS: readonly DefaultLlmsCard[] = [
     {
         id: 'agent-llm',
         field: 'agent_llm_config',
@@ -12,16 +12,6 @@ export const DEFAULT_LLMS_CARDS: DefaultLlmsCard[] = [
             'Assigns the default LLM agent and ensures its operation; if necessary, the model can be customized for each agent individually.',
         selectLabel: 'Select LLM from Library',
         icon: 'agent-llm',
-        configType: ModelTypes.LLM,
-    },
-    {
-        id: 'agent-fcm-llm',
-        field: 'agent_fcm_llm_config',
-        title: 'Agent Function Calling LLM',
-        description:
-            'The Function Calling LLM handles precise tasks like tool usage and code execution, assigning a recommended model by default.',
-        selectLabel: 'Select LLM from Library',
-        icon: 'func-calling',
         configType: ModelTypes.LLM,
     },
     {

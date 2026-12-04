@@ -29,7 +29,6 @@ EXAMPLE_BLOB = {
                 "provider": "openai",
                 "config": {"model": "gpt-4o", "parameters": {"temperature": 0.7}},
             },
-            "fcm_llm": None,
             "max_iter": 15,
             "schema_max_retries": 2,
             "max_rpm": 60,
@@ -148,6 +147,18 @@ def test_agent_request_validates_example_blob():
     assert request.s3_files[0].path == "reports/2026/q1.pdf"
     assert request.payload == {"prompt": "Summarize Q1."}
     assert request.correlation_id == "corr-1"
+
+
+def test_agent_request_ignores_a_removed_agent_field():
+    """A request written before the agent's function calling model was removed still
+    carries `fcm_llm`; it must load, not fail validation, and the key is dropped."""
+    blob = json.loads(json.dumps(EXAMPLE_BLOB))
+    blob["agents"][0]["fcm_llm"] = {"provider": "openai", "config": {"model": "gpt-4o-mini"}}
+
+    request = AgentRequest(correlation_id="corr-1", **blob)
+
+    assert request.agents[0].llm.config.model == "gpt-4o"
+    assert "fcm_llm" not in request.agents[0].model_dump()
 
 
 # ---------------------------------------------------------------------------

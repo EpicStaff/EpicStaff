@@ -186,7 +186,6 @@ class World:
             name=self.name("agent"),
             org=self.org,
             llm_config=self.llm_config(),
-            fcm_llm_config=self.llm_config(),
             fallback_llm_config=self.llm_config(),
         )
         self.make(
@@ -561,7 +560,6 @@ def test_a_realtime_start_walks_the_agent_and_its_voice_configs(world):
     assert {
         ref(agent),
         ref(agent.llm_config),
-        ref(agent.fcm_llm_config),
         ref(agent.fallback_llm_config),
         ref(agent.fallback_llm_config.api_key_secret),
         ref(realtime),

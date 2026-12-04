@@ -426,7 +426,6 @@ def test_post_quickstart_does_not_auto_apply_to_default_models(
 
 QUICKSTART_LLM_FIELDS = (
     "agent_llm_config",
-    "agent_fcm_llm_config",
     "flow_assistant_llm_config",
     "cdt_llm_config",
 )
@@ -485,7 +484,6 @@ def test_post_apply_fills_every_quickstart_default_of_an_empty_row(
     assert response.status_code == status.HTTP_200_OK, response.content
     assert _default_ids(default_org) == {
         "agent_llm_config": llm.id,
-        "agent_fcm_llm_config": llm.id,
         "flow_assistant_llm_config": llm.id,
         "cdt_llm_config": llm.id,
         "embedding_config": embedding.id,
@@ -510,7 +508,6 @@ def test_post_apply_without_overwrite_fills_only_empty_defaults(
     assert response.status_code == status.HTTP_200_OK, response.content
     assert _default_ids(default_org) == {
         "agent_llm_config": own_llm.id,
-        "agent_fcm_llm_config": llm.id,
         "flow_assistant_llm_config": own_llm.id,
         "cdt_llm_config": llm.id,
         "embedding_config": embedding.id,
@@ -548,12 +545,46 @@ def test_post_apply_with_overwrite_replaces_quickstart_defaults_but_not_voice(
     assert response.status_code == status.HTTP_200_OK, response.content
     assert _default_ids(default_org) == {
         "agent_llm_config": llm.id,
-        "agent_fcm_llm_config": llm.id,
         "flow_assistant_llm_config": llm.id,
         "cdt_llm_config": llm.id,
         "embedding_config": embedding.id,
         "voice_llm_config": openai_realtime_model_config.id,
         "transcription_llm_config": realtime_transcription_config.id,
+    }
+
+
+@pytest.mark.django_db
+def test_post_apply_keeps_a_default_another_request_saved_meanwhile(
+    auth_client,
+    quickstart_apply_url,
+    quickstart_configs,
+    default_org,
+    monkeypatch,
+):
+    """Apply decides which defaults are empty from the row it locked, so an agent
+    default that a concurrent request saved after the row was created is kept, not
+    replaced on the strength of an earlier, empty read."""
+    llm, embedding = quickstart_configs
+    own_llm = LLMConfig.objects.create(custom_name="own llm", org=default_org)
+    load_for_org = DefaultModels.load_for_org
+
+    def load_then_save_agent_default_elsewhere(org_id):
+        default_models = load_for_org(org_id)
+        DefaultModels.objects.filter(pk=default_models.pk).update(agent_llm_config=own_llm)
+        return default_models
+
+    monkeypatch.setattr(DefaultModels, "load_for_org", load_then_save_agent_default_elsewhere)
+
+    response = auth_client.post(quickstart_apply_url, {"overwrite": False}, format="json")
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert _default_ids(default_org) == {
+        "agent_llm_config": own_llm.id,
+        "flow_assistant_llm_config": llm.id,
+        "cdt_llm_config": llm.id,
+        "embedding_config": embedding.id,
+        "voice_llm_config": None,
+        "transcription_llm_config": None,
     }
 
 
@@ -592,6 +623,7 @@ def test_post_apply_response_lists_one_default_per_role(
     assert response.data["voice_llm_config"] is None
     assert response.data["transcription_llm_config"] is None
     assert not {
+        "agent_fcm_llm_config",
         "project_manager_llm_config",
         "memory_llm_config",
         "memory_embedding_config",

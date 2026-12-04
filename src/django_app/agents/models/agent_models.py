@@ -70,14 +70,6 @@ class AgentDefinition(
         default=None,
         help_text="Optional LLM used instead of llm_config when the primary fails with a transient error. Must differ from llm_config; requires llm_config.",
     )
-    fcm_llm_config = models.ForeignKey(
-        "ai_models.LLMConfig",
-        on_delete=models.SET_NULL,
-        null=True,
-        related_name="fcm_agent_definitions",
-        default=None,
-        help_text="Optional dedicated LLM for function/tool-call routing. Falls back to llm_config when null.",
-    )
 
     # Execution config
     max_iter = models.IntegerField(

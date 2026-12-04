@@ -5,9 +5,8 @@ from rbac.models.org_scoped import OrgScopedModel
 class DefaultModels(OrgScopedModel):
     """Per-organization row that stores the default model configuration of each role.
 
-    The AI Models page shows the agent, agent function calling, Flow Assistant,
-    Classification Decision Table and embedding defaults; voice and transcription are
-    kept but not shown.
+    The AI Models page shows the agent, Flow Assistant, Classification Decision Table and
+    embedding defaults; voice and transcription are kept but not shown.
     """
 
     agent_llm_config = models.ForeignKey(
@@ -17,14 +16,6 @@ class DefaultModels(OrgScopedModel):
         blank=True,
         default=None,
         related_name="default_models_agent_llm",
-    )
-    agent_fcm_llm_config = models.ForeignKey(
-        "LLMConfig",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        default=None,
-        related_name="default_models_agent_fcm_llm",
     )
     flow_assistant_llm_config = models.ForeignKey(
         "LLMConfig",

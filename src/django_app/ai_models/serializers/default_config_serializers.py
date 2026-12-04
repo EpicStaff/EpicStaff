@@ -9,9 +9,6 @@ class DefaultModelsSerializer(serializers.ModelSerializer):
     agent_llm_config = OrgScopedPrimaryKeyRelatedField(
         queryset=LLMConfig.objects.all(), required=False, allow_null=True
     )
-    agent_fcm_llm_config = OrgScopedPrimaryKeyRelatedField(
-        queryset=LLMConfig.objects.all(), required=False, allow_null=True
-    )
     flow_assistant_llm_config = OrgScopedPrimaryKeyRelatedField(
         queryset=LLMConfig.objects.all(), required=False, allow_null=True
     )

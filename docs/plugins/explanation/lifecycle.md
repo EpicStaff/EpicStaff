@@ -76,9 +76,9 @@ will be refused, the realtime agents and voice channels that will be refused, th
 settings that point at the plugin's configurations, and the date until which the data is kept.
 
 Default-model settings are not changed by a suspension: new agents and features outside runs
-keep using them. The Agent LLM and Agent Function Calling LLM settings can be repointed in
-**Settings → Default LLMs**; the preview also lists the other default-model settings that point
-at the plugin's configurations, which that page does not show.
+keep using them. The agent, Flow Assistant, Classification Decision Table and embedding defaults
+can be repointed on the **AI Models** page; the preview also lists the voice and transcription
+defaults that point at the plugin's configurations, which that page does not show.
 
 ## What a suspension does not stop
 

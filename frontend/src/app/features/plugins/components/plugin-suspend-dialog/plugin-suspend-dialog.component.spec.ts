@@ -36,7 +36,6 @@ const BASE_HINT = 'New agents and features outside runs, such as the flow assist
 const REPOINT_HINT = 'Repoint them in Settings → AI Models.';
 const SETTINGS_ON_THE_PAGE: PluginDefaultModelSetting[] = [
     'agent_llm_config',
-    'agent_fcm_llm_config',
     'flow_assistant_llm_config',
     'cdt_llm_config',
     'embedding_config',
@@ -275,7 +274,6 @@ describe('PluginSuspendDialogComponent', () => {
 
         expect(items(DEFAULT_MODELS)).toEqual([
             'Agent LLM → Weather summaries',
-            'Agent Function Calling LLM → Weather summaries',
             'Flow Assistant LLM → Weather summaries',
             'Classification Decision Table LLM → Weather summaries',
             'Embedding Model → Weather summaries',

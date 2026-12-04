@@ -163,8 +163,8 @@ QUICKSTART_APPLY_POST = {
     "summary": "Apply quickstart configuration",
     "description": (
         "Points the organization's default models at its latest quickstart configuration: "
-        "the quickstart LLM config becomes the agent, agent function calling, Flow "
-        "Assistant and Classification Decision Table default, and the quickstart embedding "
+        "the quickstart LLM config becomes the agent, Flow Assistant and Classification "
+        "Decision Table default, and the quickstart embedding "
         "config the embedding default. Voice and transcription defaults are never changed. "
         "With `overwrite` false (the default) only empty defaults are filled; with `true` "
         "the defaults that are already set are replaced too."

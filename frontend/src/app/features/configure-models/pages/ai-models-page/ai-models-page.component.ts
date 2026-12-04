@@ -60,6 +60,7 @@ import { catchError, finalize, tap } from 'rxjs/operators';
 import { LoadingState } from '../../../../core/enums/loading-state.enum';
 import { AI_MODELS_DEFAULTS_FRAGMENT } from '../../../../core/guards/settings.guard';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
+import { ToastService } from '../../../../services/notifications';
 import { DefaultLlmsSectionComponent } from '../../components/default-llms-section/default-llms-section.component';
 import {
     LlmLibraryCardComponent,
@@ -232,6 +233,7 @@ export class AiModelsPageComponent implements OnInit {
     private readonly dialog = inject(Dialog);
     private readonly injector = inject(Injector);
     private readonly permissions = inject(PermissionsService);
+    private readonly toast = inject(ToastService);
     private readonly route = inject(ActivatedRoute);
     private readonly router = inject(Router);
     // `?configType=&configId=`, taken from the URL at init and opened after the first load
@@ -1005,7 +1007,8 @@ export class AiModelsPageComponent implements OnInit {
                 .reloadDefaultModels()
                 .pipe(takeUntilDestroyed(this.destroyRef))
                 .subscribe({
-                    error: () => {},
+                    error: () =>
+                        this.toast.error('Failed to reload default models; the defaults shown may be out of date.'),
                 });
         }
         // The server clears the LLM link of a System One config whose LLM config was deleted.

@@ -26,6 +26,7 @@ from tables.import_export.version_conversions.convertions import (
     v3_to_v4,
     v4_to_v5,
     v5_to_v6,
+    v6_to_v7,
 )
 from tables.utils.legacy_node_number import split_legacy_node_name
 
@@ -1142,6 +1143,28 @@ class TestV5ToV6:
         assert converted[EntityType.EMBEDDING_CONFIG][0]["parameters"] == {
             "task_type": "retrieval_query"
         }
+
+
+class TestV6ToV7:
+    """An agent has no function calling model from v7 on: `fcm_llm_config` is dropped."""
+
+    def test_the_function_calling_model_key_is_dropped_whatever_it_held(self):
+        data = v6_to_v7(
+            {
+                EntityType.AGENT_DEFINITION: [
+                    {"id": 1, "name": "writer", "llm_config": 70, "fcm_llm_config": 71},
+                    {"id": 2, "name": "reviewer", "llm_config": 70, "fcm_llm_config": None},
+                    # A hand-made file may leave the key out.
+                    {"id": 3, "name": "editor", "llm_config": None},
+                ]
+            }
+        )
+
+        assert data[EntityType.AGENT_DEFINITION] == [
+            {"id": 1, "name": "writer", "llm_config": 70},
+            {"id": 2, "name": "reviewer", "llm_config": 70},
+            {"id": 3, "name": "editor", "llm_config": None},
+        ]
 
 
 # ──────────────────────────────────────────

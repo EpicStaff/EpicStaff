@@ -38,7 +38,6 @@ export interface PluginPreviewTrigger {
 /** A field of the organization's default models. */
 export type PluginDefaultModelSetting =
     | 'agent_llm_config'
-    | 'agent_fcm_llm_config'
     | 'flow_assistant_llm_config'
     | 'cdt_llm_config'
     | 'embedding_config'

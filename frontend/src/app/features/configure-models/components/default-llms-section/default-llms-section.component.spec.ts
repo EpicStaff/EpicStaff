@@ -22,7 +22,6 @@ const DEFAULT_MODELS_URL = '/api/default-models/';
 const NO_DEFAULTS: GetDefaultModelsResponse = {
     id: 1,
     agent_llm_config: null,
-    agent_fcm_llm_config: null,
     flow_assistant_llm_config: null,
     cdt_llm_config: null,
     embedding_config: null,
@@ -94,10 +93,9 @@ describe('DefaultLlmsSectionComponent', () => {
         return TestBed.inject(OverlayContainer).getContainerElement();
     }
 
-    it('shows the five default roles in one ungrouped list, without the voice ones', () => {
+    it('shows the four default roles in one ungrouped list, without the voice ones', () => {
         expect(texts('.default-llms-card__title')).toEqual([
             'Agent LLM',
-            'Agent Function Calling LLM',
             'Flow Assistant LLM',
             'Classification Decision Table LLM',
             'Embedding Model',

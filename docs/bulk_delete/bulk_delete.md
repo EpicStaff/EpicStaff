@@ -223,8 +223,9 @@ check and nothing can block it.
 
 Three buckets, each merged from several sources:
 
-- `agents` — `AgentDefinition.llm_config` / `fcm_llm_config`.
-- `flows` — `ClassificationDecisionTableNode.default_llm_config`,
+- `agents` — `AgentDefinition.llm_config`.
+- `flows` — `ClassificationDecisionTableNode.default_llm_config` /
+  `fallback_llm_config`,
   `ClassificationDecisionTablePrompt.llm_config` and `FlowAssistant.llm_config`.
   The sample names the containing flow, not the node, prompt or assistant row.
 - `knowledge_sources` — `GraphRag.llm`. The sample names the containing

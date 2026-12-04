@@ -271,7 +271,6 @@ export const PLUGIN_PURGE_NODE_LABELS: Readonly<Record<PluginPurgeNodeState, str
 /** As the AI Models page's Default Models section names them; it does not show the voice ones. */
 export const PLUGIN_DEFAULT_MODEL_SETTING_LABELS: Readonly<Record<PluginDefaultModelSetting, string>> = {
     agent_llm_config: 'Agent LLM',
-    agent_fcm_llm_config: 'Agent Function Calling LLM',
     flow_assistant_llm_config: 'Flow Assistant LLM',
     cdt_llm_config: 'Classification Decision Table LLM',
     embedding_config: 'Embedding Model',
@@ -283,7 +282,6 @@ export const PLUGIN_DEFAULT_MODEL_SETTING_LABELS: Readonly<Record<PluginDefaultM
 export const PLUGIN_DEFAULT_MODEL_SETTINGS_ON_SETTINGS_PAGE: ReadonlySet<PluginDefaultModelSetting> =
     new Set<PluginDefaultModelSetting>([
         'agent_llm_config',
-        'agent_fcm_llm_config',
         'flow_assistant_llm_config',
         'cdt_llm_config',
         'embedding_config',

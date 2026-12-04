@@ -232,7 +232,6 @@ class AgentTaskService:
             name=agent_definition.name,
             instructions=instructions,
             llm=agent_definition.llm,
-            fcm_llm=agent_definition.fcm_llm,
             fallback_llm=agent_definition.fallback_llm,
             max_iter=agent_definition.max_iter,
             schema_max_retries=agent_definition.schema_max_retries,

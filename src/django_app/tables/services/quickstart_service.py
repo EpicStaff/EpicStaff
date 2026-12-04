@@ -11,7 +11,6 @@ from ai_models.models import (
 from ai_models.services.catalog_model_resolver import CatalogModelResolver
 from ai_models.services.config_validation import ConfigValidationService
 from django.db import transaction
-from django.forms.models import model_to_dict
 from loguru import logger
 from rbac.authorship import record_last_edits, resolve_author
 from src.shared.models import UserAction
@@ -42,7 +41,6 @@ class QuickstartService(metaclass=SingletonMeta):
     # defaults are deliberately left out: quickstart never changes them.
     QUICKSTART_LLM_DEFAULT_FIELDS = (
         "agent_llm_config",
-        "agent_fcm_llm_config",
         "flow_assistant_llm_config",
         "cdt_llm_config",
     )
@@ -254,8 +252,12 @@ class QuickstartService(metaclass=SingletonMeta):
         embedding config to `embedding_config`. Voice and transcription defaults are never
         touched.
 
+        Creates the organization's row if it has none, then reads it under a row lock held
+        until the write commits, so the "fill only empty defaults" check cannot act on a
+        value a concurrent update has already replaced. Writes only the fields it changed.
         Records an `updated` user action on the row when this changed it; an apply that
-        changed nothing records nothing, not even the request's fallback record.
+        changed nothing writes nothing and records nothing, not even the request's
+        fallback record.
 
         Args:
             overwrite: Replace defaults that are already set. Without it only empty
@@ -264,24 +266,31 @@ class QuickstartService(metaclass=SingletonMeta):
         llm = LLMConfig.objects.filter(custom_name=config_name, org_id=org_id).first()
         embedding = EmbeddingConfig.objects.filter(custom_name=config_name, org_id=org_id).first()
 
-        dm = DefaultModels.load_for_org(org_id)
-        defaults_before = model_to_dict(dm)
-        for field_names, config in (
-            (self.QUICKSTART_LLM_DEFAULT_FIELDS, llm),
-            (self.QUICKSTART_EMBEDDING_DEFAULT_FIELDS, embedding),
-        ):
-            if config is None:
-                continue
-            for field_name in field_names:
-                if overwrite or getattr(dm, f"{field_name}_id") is None:
-                    setattr(dm, field_name, config)
-        changed = model_to_dict(dm) != defaults_before
-        dm.save()
-        if changed:
-            record_user_action(action=UserAction.UPDATED, org_id=org_id, target=dm)
-        else:
+        # Create first, then lock: SELECT ... FOR UPDATE cannot lock a row that does not exist.
+        created_or_existing = DefaultModels.load_for_org(org_id)
+        with transaction.atomic():
+            default_models = DefaultModels.objects.select_for_update().get(
+                pk=created_or_existing.pk
+            )
+            changed_fields = []
+            for field_names, config in (
+                (self.QUICKSTART_LLM_DEFAULT_FIELDS, llm),
+                (self.QUICKSTART_EMBEDDING_DEFAULT_FIELDS, embedding),
+            ):
+                if config is None:
+                    continue
+                for field_name in field_names:
+                    current_id = getattr(default_models, f"{field_name}_id")
+                    if current_id == config.id or (current_id is not None and not overwrite):
+                        continue
+                    setattr(default_models, field_name, config)
+                    changed_fields.append(field_name)
+            if changed_fields:
+                default_models.save(update_fields=changed_fields)
+                record_user_action(action=UserAction.UPDATED, org_id=org_id, target=default_models)
+        if not changed_fields:
             mark_request_handled()
-        return dm
+        return default_models
 
     def is_synced(self, last_config: dict, *, org_id: int) -> bool:
         """Return True if every default quickstart fills points at the configs in last_config.

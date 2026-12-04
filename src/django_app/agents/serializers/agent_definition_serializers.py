@@ -125,7 +125,6 @@ class AgentDefinitionReadSerializer(LastEditFieldsSerializerMixin, serializers.M
             "instructions",
             "llm_config",
             "fallback_llm_config",
-            "fcm_llm_config",
             "max_iter",
             "max_rpm",
             "max_execution_time",
@@ -161,11 +160,6 @@ class AgentDefinitionWriteSerializer(AuthorStampingSerializerMixin, serializers.
         required=False,
         allow_null=True,
     )
-    fcm_llm_config = OrgScopedPrimaryKeyRelatedField(
-        queryset=LLMConfig.objects.all(),
-        required=False,
-        allow_null=True,
-    )
     group = OrgScopedPrimaryKeyRelatedField(
         queryset=Label.objects.filter(scope=Label.Scope.AGENT),
         required=False,
@@ -191,7 +185,6 @@ class AgentDefinitionWriteSerializer(AuthorStampingSerializerMixin, serializers.
             "instruction_list",
             "llm_config",
             "fallback_llm_config",
-            "fcm_llm_config",
             "max_iter",
             "max_rpm",
             "max_execution_time",

@@ -55,7 +55,6 @@ export interface AgentSavePayload {
     openFirstInstructionInEdit?: boolean;
     llm_config: number | null;
     fallback_llm_config: number | null;
-    fcm_llm_config: number | null;
     max_iter?: number;
     max_rpm?: number;
     max_execution_time?: number;
@@ -390,7 +389,6 @@ export class AgentDetailComponent implements OnInit {
             description: v.description ?? '',
             llm_config: v.llm_config,
             fallback_llm_config: v.fallback_llm_config,
-            fcm_llm_config: a?.fcm_llm_config ?? null,
             max_iter: a?.max_iter,
             max_rpm: a?.max_rpm,
             max_execution_time: a?.max_execution_time,
@@ -485,7 +483,6 @@ export class AgentDetailComponent implements OnInit {
 
     private openSettingsDialog(a: AgentDefinition, realtime: RealtimeAgentDefinition | null): void {
         const data: AgentAdditionalSettingsData = {
-            fcm_llm_config: a.fcm_llm_config,
             openai_config: realtime?.openai_config ?? null,
             elevenlabs_config: realtime?.elevenlabs_config ?? null,
             gemini_config: realtime?.gemini_config ?? null,
@@ -528,7 +525,6 @@ export class AgentDetailComponent implements OnInit {
             description: v.description ?? '',
             llm_config: v.llm_config,
             fallback_llm_config: v.fallback_llm_config,
-            fcm_llm_config: result.fcm_llm_config,
             max_iter: result.max_iter,
             max_rpm: result.max_rpm,
             max_execution_time: result.max_execution_time,
@@ -616,7 +612,6 @@ export class AgentDetailComponent implements OnInit {
             openFirstInstructionInEdit: true,
             llm_config: v.llm_config,
             fallback_llm_config: v.fallback_llm_config,
-            fcm_llm_config: null,
         });
     }
 

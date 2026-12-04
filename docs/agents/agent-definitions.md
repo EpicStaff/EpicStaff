@@ -56,7 +56,7 @@ Extends `AbstractDefaultFillableModel` (from [`tables/models/base_models.py`](..
 | Field | Type | Notes |
 |---|---|---|
 | `llm_config` | FK → `tables.LLMConfig`, `SET_NULL`, null, default `None` | `related_name="agent_definitions"`. Primary LLM for reasoning and tool selection. |
-| `fcm_llm_config` | FK → `tables.LLMConfig`, `SET_NULL`, null, default `None` | `related_name="fcm_agent_definitions"`. Optional dedicated LLM for function/tool-call routing. Falls back to `llm_config` when null. |
+| `fallback_llm_config` | FK → `ai_models.LLMConfig`, `SET_NULL`, null, default `None` | `related_name="fallback_agent_definitions"`. Used instead of `llm_config` when the primary fails with a transient error. Must differ from `llm_config` and requires it. |
 
 ### Execution config
 
@@ -119,13 +119,13 @@ Note the legacy sibling `RealtimeAgent` (same file) is the equivalent OneToOne w
 File: [`src/django_app/agents/serializers/agent_definition_serializers.py`](../../src/django_app/agents/serializers/agent_definition_serializers.py)
 
 - **`AgentDefinitionReadSerializer`** — all `AgentDefinition` fields, read-only (`read_only_fields = fields`), plus a computed `default_surfaces` field via `SerializerMethodField` → `AgentDefinitionSurfaceService.get_default_surfaces(obj)` (service module: [`agents/services/surface_service.py`](../../src/django_app/agents/services/surface_service.py)).
-- **`AgentDefinitionWriteSerializer`** — `ModelSerializer` over the writable fields. `llm_config` / `fcm_llm_config` are optional, nullable `PrimaryKeyRelatedField`s. `default_surfaces` is a nested list write (`AgentDefaultSurfaceWriteSerializer`: `surface` PK + `place` choice). Numeric bounds come from the model validators (see §2). `name` is trimmed, max 255, and unique per organization via `OrgScopedUniqueValidator` (duplicate → 400 on `name`); `create()`/`update()` also map a racing `IntegrityError` to the same 400, then delegate surface persistence to `AgentDefinitionSurfaceService.set_default_surfaces`. `validate()` runs `SurfaceValidator.validate_agent_default_surfaces` when `default_surfaces` is present.
+- **`AgentDefinitionWriteSerializer`** — `ModelSerializer` over the writable fields. `llm_config` / `fallback_llm_config` are optional, nullable `PrimaryKeyRelatedField`s. `default_surfaces` is a nested list write (`AgentDefaultSurfaceWriteSerializer`: `surface` PK + `place` choice). Numeric bounds come from the model validators (see §2). `name` is trimmed, max 255, and unique per organization via `OrgScopedUniqueValidator` (duplicate → 400 on `name`); `create()`/`update()` also map a racing `IntegrityError` to the same 400, then delegate surface persistence to `AgentDefinitionSurfaceService.set_default_surfaces`. `validate()` runs `SurfaceValidator.validate_agent_default_surfaces` when `default_surfaces` is present.
 - `AgentDefaultSurfaceReadSerializer` / `AgentDefaultSurfaceWriteSerializer` — the through-row shape (`surface`, `place`).
 
 ViewSet: [`AgentDefinitionViewSet`](../../src/django_app/agents/views/agent_definition_views.py) (`viewsets.ModelViewSet`)
 
-- `queryset` — `select_related("org", "llm_config", "fcm_llm_config", "realtime_agent")`, `prefetch_related("default_surfaces__surface", "owned_surfaces", *authorship_prefetches())`.
-- `filter_backends = [DjangoFilterBackend]`, `filterset_fields = ["llm_config", "fcm_llm_config"]`.
+- `queryset` — `select_related("org", "llm_config", "fallback_llm_config", "realtime_agent")`, `prefetch_related("default_surfaces__surface", "owned_surfaces", *authorship_prefetches())`.
+- `filter_backends = [DjangoFilterBackend]`, `filterset_fields = ["llm_config", "fallback_llm_config"]`.
 - Organization comes from the caller's active organization: `OrgScopedViewSetMixin` (`rbac/scoping/mixins.py`) filters the queryset to `get_active_org_id()` and stamps that org (and `created_by`) on create, so another organization's agents are not found (404).
 - `get_serializer_class()` splits read (`list`/`retrieve`) vs write (everything else).
 - `create`/`update`/`partial_update` are overridden, wrapped in `@transaction.atomic`, and each write-then-re-read: validate with the write serializer, save, then re-serialize the instance with `AgentDefinitionReadSerializer` for the response (so responses always include `default_surfaces` and other computed/read-only data).
@@ -150,8 +150,8 @@ Directory: [`src/django_app/tables/import_export/`](../../src/django_app/tables/
 
 - `EntityType.AGENT_DEFINITION = "AgentDefinition"` is distinct from the legacy `EntityType.AGENT = "Agent"` ([`enums.py`](../../src/django_app/tables/import_export/enums.py)).
 - Strategy: [`strategies/agent_definition.py`](../../src/django_app/tables/import_export/strategies/agent_definition.py) — `AgentDefinitionStrategy`:
-  - `extract_dependencies_from_instance` — deps are `llm_config` + `fcm_llm_config` (dedup'd into `LLM_CONFIG`), and the union of `owned_surfaces` ∪ `default_surface_list` (into `SURFACE`).
-  - `create_entity` — remaps FKs via `IDMapper`, stamps the importing caller's active organization via `resolve_import_organization(org_id)` (falls back to the default organization only when no `org_id` is passed or it matches no organization), and dedupes the `name` within that organization via `ensure_unique_identifier` before creating. Afterward it assigns `llm_config`/`fcm_llm_config` (`_assign_llm_configs`), reassigns owned surfaces by setting `Surface.owner_agent` (`_assign_owned_surfaces`), and rebuilds `AgentDefaultSurface` rows (`_assign_default_surfaces`).
+  - `extract_dependencies_from_instance` — deps are `llm_config` + `fallback_llm_config` (dedup'd into `LLM_CONFIG`), and the union of `owned_surfaces` ∪ `default_surface_list` (into `SURFACE`).
+  - `create_entity` — remaps FKs via `IDMapper`, stamps the importing caller's active organization via `resolve_import_organization(org_id)` (falls back to the default organization only when no `org_id` is passed or it matches no organization), and dedupes the `name` within that organization via `ensure_unique_identifier` before creating. Afterward it assigns `llm_config`/`fallback_llm_config` (`_assign_llm_configs`), reassigns owned surfaces by setting `Surface.owner_agent` (`_assign_owned_surfaces`), and rebuilds `AgentDefaultSurface` rows (`_assign_default_surfaces`). A version 6 file's `fcm_llm_config` key is dropped by the v6 → v7 export conversion ([`version_conversions/convertions/version_6_to_7.py`](../../src/django_app/tables/import_export/version_conversions/convertions/version_6_to_7.py)) before the strategy sees the entry.
 - Serializer: [`serializers/agent_definition.py`](../../src/django_app/tables/import_export/serializers/agent_definition.py) (`AgentDefinitionImportSerializer`).
 - Node handlers: [`strategies/node_handlers.py`](../../src/django_app/tables/import_export/strategies/node_handlers.py):
   - `import_task_node` / `import_agent_node` remap `agent_definition` via the `IDMapper`, reassign `surface_list` (`_assign_node_surface_list`), and rebuild the node's inline surface via `_create_inline_surface` — `InlineSurface` (owner: `task_node`) for `TaskNode`, `AgentInlineSurface` (owner: `agent_node`) for `AgentNode`, both defined in [`agents/models/surface_models.py`](../../src/django_app/agents/models/surface_models.py).
@@ -159,8 +159,8 @@ Directory: [`src/django_app/tables/import_export/`](../../src/django_app/tables/
 
 ## 9. Runtime bridge — how a definition reaches execution
 
-1. **Pydantic contract** — `AgentDefinitionData` ([`src/shared/models/graph_nodes.py`](../../src/shared/models/graph_nodes.py), line 133, `model_config = ConfigDict(from_attributes=True)`) mirrors the Django execution-config fields (`max_iter`, `max_rpm`, `max_execution_time`, `cache`, `max_retry_limit`, `default_temperature`, `max_tool_calls`, `tool_timeout`, `max_consecutive_failures`, `schema_max_retries`) plus `llm_config_id`/`fcm_llm_config_id` and resolved `llm`/`fcm_llm` (`LLMData`). `GraphData` carries `task_node_list: list[TaskNodeData]` and `agent_node_list: list[AgentNodeData]` (lines 276–277) — the crew-side halves of the cross-layer contract from §7.
-2. **`AgentTaskService._build_agent_spec`** ([`src/crew/services/agent_task_service.py`](../../src/crew/services/agent_task_service.py), line 207) builds an `AgentSpec` from the `AgentDefinitionData`: appends surface instructions to the base `instructions`, maps `llm`/`fcm_llm`/`max_iter`/`schema_max_retries`/`max_rpm`/`max_execution_time`/`cache`/`max_retry_limit`/`default_temperature`/`max_tool_calls`/`tool_timeout`/`max_consecutive_failures`, and attaches `tool_refs` / `collection_refs` / `s3_refs` (unique names / ids resolved from surfaces).
+1. **Pydantic contract** — `AgentDefinitionData` ([`src/shared/models/graph_nodes.py`](../../src/shared/models/graph_nodes.py), line 133, `model_config = ConfigDict(from_attributes=True)`) mirrors the Django execution-config fields (`max_iter`, `max_rpm`, `max_execution_time`, `cache`, `max_retry_limit`, `default_temperature`, `max_tool_calls`, `tool_timeout`, `max_consecutive_failures`, `schema_max_retries`) plus `llm_config_id`/`fallback_llm_config_id` and resolved `llm`/`fallback_llm` (`LLMData`). `GraphData` carries `task_node_list: list[TaskNodeData]` and `agent_node_list: list[AgentNodeData]` (lines 276–277) — the crew-side halves of the cross-layer contract from §7.
+2. **`AgentTaskService._build_agent_spec`** ([`src/crew/services/agent_task_service.py`](../../src/crew/services/agent_task_service.py), line 207) builds an `AgentSpec` from the `AgentDefinitionData`: appends surface instructions to the base `instructions`, maps `llm`/`fallback_llm`/`max_iter`/`schema_max_retries`/`max_rpm`/`max_execution_time`/`cache`/`max_retry_limit`/`default_temperature`/`max_tool_calls`/`tool_timeout`/`max_consecutive_failures`, and attaches `tool_refs` / `collection_refs` / `s3_refs` (unique names / ids resolved from surfaces).
 3. **Dispatch** — the built `AgentSpec` is sent to the `src/agent` microservice over Redis Streams: request published to `agent.requests`, result awaited on the run's own stream `agent.results:<correlation_id>` (`agent.result` payload; non-success `stop_reason` values raise `AgentTaskError`). `max_execution_time` (multiplied by task count, plus a fixed buffer) drives the dispatch timeout (line 137).
 
 ## 10. Migrations
@@ -172,6 +172,7 @@ New-app migrations live under [`src/django_app/agents/migrations/`](../../src/dj
 - `0003_alter_agentdefaultsurface_place.py` — widens `AgentDefaultSurface.place` and adds the `REALTIME` value to `SurfacePlace`.
 - `0010_agentdefinition_backfill_exec_fields.py` — data migration: NULL execution fields take the singleton value (or the new default), then every value is clamped into the new bounds.
 - `0011_agentdefinition_exec_fields_not_null.py` — execution fields become NOT NULL with validators; the singleton keeps only `default_temperature`.
+- `0021_remove_agentdefinition_fcm_llm_config.py` — drops the function calling model, which had no effect once agents stopped running on CrewAI.
 
 As with all model changes, run migrations via `make django-makemigrations` / `make django-migrate` from the repo root, never `manage.py` directly.
 
@@ -187,7 +188,7 @@ classDiagram
         +instructions
         +metadata
         +llm_config FK nullable
-        +fcm_llm_config FK nullable
+        +fallback_llm_config FK nullable
         +max_iter
         +max_rpm
         +max_execution_time
