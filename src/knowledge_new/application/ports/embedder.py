@@ -7,7 +7,7 @@ from domain.models import Embedding, EmbeddingConfig
 class AbstractEmbedder(abc.ABC):
     """Abstract base for turning text into an embedding vector."""
 
-    def __init__(self, api_key: str, config: EmbeddingConfig):
+    def __init__(self, api_key: str | None, config: EmbeddingConfig):
         self.api_key = api_key
         self.config = config
 

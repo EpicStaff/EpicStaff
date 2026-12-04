@@ -3,7 +3,7 @@ from domain.models import EmbeddingConfig
 from infrastructure.naive.embedders import strategies
 
 
-def build_embedder(provider: str, api_key: str, config: EmbeddingConfig) -> AbstractEmbedder:
+def build_embedder(provider: str, api_key: str | None, config: EmbeddingConfig) -> AbstractEmbedder:
     """Create the embedder for `provider`.
 
     Every provider is accepted: one litellm does not support fails inside the embedding

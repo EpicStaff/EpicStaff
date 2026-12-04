@@ -8,7 +8,7 @@ from pydantic import Field
 
 class IndexInputSchema(BaseSchema):
     document_ids: frozenset[int]
-    embedding_api_key: str
+    embedding_api_key: str | None = None
     llm_api_key: str | None = None
     embedding_extra_headers: dict[str, str] = Field(default_factory=dict)
     llm_extra_headers: dict[str, str] = Field(default_factory=dict)
@@ -35,7 +35,7 @@ class PrechunkOutputSchema(BaseSchema):
 class SearchInputSchema(BaseSchema):
     query: str
     search_config: SearchConfig
-    embedding_api_key: str
+    embedding_api_key: str | None = None
     llm_api_key: str | None = None
     embedding_extra_headers: dict[str, str] = Field(default_factory=dict)
     llm_extra_headers: dict[str, str] = Field(default_factory=dict)

@@ -146,7 +146,7 @@ export class ModelConfigDialogComponent implements OnInit {
         provider: new FormControl<string | null>(null, Validators.required),
         // Enabled once a provider is chosen.
         model_name: new FormControl<string | null>({ value: null, disabled: true }, Validators.required),
-        api_key_secret_id: new FormControl<number | null>(null, this.isLlm ? [] : [Validators.required]),
+        api_key_secret_id: new FormControl<number | null>(null),
         timeout: new FormControl<number | null>(120, [Validators.min(1), Validators.max(600)]),
         extra_headers: new FormControl<Record<string, string>>({}, { nonNullable: true }),
         pricing: new FormGroup(

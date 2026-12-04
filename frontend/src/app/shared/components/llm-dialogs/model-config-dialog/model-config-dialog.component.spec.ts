@@ -984,6 +984,20 @@ describe('ModelConfigDialogComponent', () => {
             }
         });
 
+        it('is created without an API key, for a provider that needs none', () => {
+            const rendered = render({ kind: 'embedding' }, [PROD_KEY]);
+            answer(rendered, '/api/ai-models/providers/', [OPENAI], { kind: 'embedding' });
+            typeName(rendered.fixture, 'search index');
+            choose(rendered.fixture, '.dialog__provider', 'OpenAI');
+            answer(rendered, '/api/ai-models/models/', [{ ...LARGE_MODEL, name: 'embed-large' }]);
+            choose(rendered.fixture, '.dialog__model', 'embed-large');
+            answer(rendered, '/api/ai-models/schemas/', EMBEDDING_SCHEMAS, { kind: 'embedding' });
+
+            const body = save(rendered, '/api/embedding-configs/', 'POST');
+
+            expect(body).toEqual(expect.objectContaining({ custom_name: 'search index', api_key_secret_id: null }));
+        });
+
         it('is edited with its stored settings and saved by its model id', () => {
             const rendered = render({ kind: 'embedding', configId: 5 }, [PROD_KEY]);
             answer(rendered, '/api/ai-models/providers/', [OPENAI], { kind: 'embedding' });

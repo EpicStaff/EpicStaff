@@ -36,7 +36,7 @@ class KnowledgeClient(AsyncClient):
         query: str,
         search_config: SearchConfig,
         timeout: float,
-        embedding_api_key: str,
+        embedding_api_key: str | None,
         llm_api_key: str | None,
         embedding_extra_headers: dict[str, str] | None = None,
         llm_extra_headers: dict[str, str] | None = None,

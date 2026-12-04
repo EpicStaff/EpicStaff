@@ -1,4 +1,4 @@
-"""Index and search requests name the argument each provider key is sent as; old callers do not."""
+"""Index and search request fields a caller may leave out: key arguments and the embedding key."""
 
 from unittest.mock import MagicMock
 
@@ -83,3 +83,21 @@ def test_the_request_names_the_argument_each_key_is_sent_as(
     assert response.status_code in (200, 202)
     (command,) = orchestrator.commands
     assert (command.embedding_main_secret_argument, command.llm_main_secret_argument) == expected
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [("/rags/naive/1/search/", SEARCH_BODY), ("/rags/naive/1/index/", INDEX_BODY)],
+    ids=["search", "index"],
+)
+@pytest.mark.parametrize("sent", [{}, {"embedding_api_key": None}], ids=["omitted", "null"])
+def test_a_request_without_an_embedding_key_runs_with_no_key(
+    client, orchestrator, path, body, sent
+):
+    request_body = {field: value for field, value in body.items() if field != "embedding_api_key"}
+
+    response = client.post(path, json={**request_body, **sent})
+
+    assert response.status_code in (200, 202)
+    (command,) = orchestrator.commands
+    assert command.embedding_api_key is None

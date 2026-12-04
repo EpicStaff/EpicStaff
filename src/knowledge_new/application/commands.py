@@ -39,7 +39,7 @@ class RunIndex(Command):
     rag_id: int
     document_ids: frozenset[int]
     # Provider keys stay out of repr, so logging a command never writes them in cleartext.
-    embedding_api_key: str = field(repr=False)
+    embedding_api_key: str | None = field(default=None, repr=False)
     llm_api_key: str | None = field(default=None, repr=False)
     # Resolved header and connection values can carry credentials; repr=False keeps them
     # out of logs. Connection arguments arrive under their LiteLLM names.
@@ -60,7 +60,7 @@ class RunSearch(Command):
     query: str
     search_config: SearchConfig
     # Provider keys stay out of repr, so logging a command never writes them in cleartext.
-    embedding_api_key: str = field(repr=False)
+    embedding_api_key: str | None = field(default=None, repr=False)
     llm_api_key: str | None = field(default=None, repr=False)
     # Resolved header and connection values can carry credentials; repr=False keeps them
     # out of logs. Connection arguments arrive under their LiteLLM names.

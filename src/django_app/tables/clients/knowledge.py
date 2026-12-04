@@ -51,7 +51,7 @@ class KnowledgeClient:
         strategy: RAGStrategy,
         rag_id: int,
         document_ids: frozenset[int],
-        embedding_api_key: str,
+        embedding_api_key: str | None,
         llm_api_key: str | None = None,
         embedding_extra_headers: dict[str, str] | None = None,
         llm_extra_headers: dict[str, str] | None = None,

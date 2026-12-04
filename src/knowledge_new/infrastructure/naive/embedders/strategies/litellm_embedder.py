@@ -8,7 +8,7 @@ from src.shared.litellm_model_names import litellm_call_model, litellm_routed_pr
 from src.shared.models.ai_providers import EmbedderConfigData
 
 
-def _connection_arguments(config: EmbeddingConfig, api_key: str) -> dict:
+def _connection_arguments(config: EmbeddingConfig, api_key: str | None) -> dict:
     """The key, connection arguments and headers for `config`, applied to every provider.
 
     The embedding config's own `api_base` and `extra_headers` win; the deployment-wide

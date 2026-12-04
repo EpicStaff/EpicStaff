@@ -118,6 +118,21 @@ async def test_search_embeds_the_query_and_returns_the_closest_chunks(embedding_
     ]
 
 
+async def test_search_without_an_embedding_key_sends_no_key_to_the_provider(embedding_api):
+    # Self-hosted providers (ollama, vLLM, TEI) take no key.
+    repo = FakeNaiveRagRepo(embedding_config=_EMBEDDING_CONFIG, found_chunks=[])
+    command = RunSearch(
+        rag_id=1,
+        query="find me",
+        search_config=NaiveSearchConfig(search_limit=5, similarity_threshold=0.3),
+        embedding_api_key=None,
+    )
+
+    await NaiveSearchOrchestrator(FakeUoW(repo), CRYPTOGRAPHER).execute(command)
+
+    assert "api_key" not in embedding_api.await_args.kwargs
+
+
 async def test_embedding_extra_headers_reach_the_embedding_provider(embedding_api, monkeypatch):
     monkeypatch.setattr(litellm_embedder.settings, "CUSTOM_EMBED_BASE_URL", None)
     repo = FakeNaiveRagRepo(embedding_config=_EMBEDDING_CONFIG, found_chunks=[])
