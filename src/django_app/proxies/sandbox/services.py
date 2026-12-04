@@ -27,6 +27,7 @@ from tables.models.graph_models import (
     WebhookTriggerNode,
 )
 from tables.models.python_models import PythonCodeTool
+from tables.services.machine_file_access.tool_lock import PythonToolCodeLock
 
 from proxies.models import AbstractBinding
 from proxies.sandbox.clients import SandboxCustomLibraryClient, SandboxVenvClient
@@ -494,6 +495,28 @@ class CustomLibraryService:
             client.remove(binding.resource_id)
         binding.delete()
         return name
+
+    def _assert_may_change_versions(
+        self, library: SandboxCustomLibraryBinding, lock: PythonToolCodeLock
+    ) -> None:
+        """Refuse uploading or deleting a version of `library` that code with file access may install.
+
+        A venv still to be built installs whichever version the library holds then, so
+        the change decides what code waiting in it runs (`lock`). The sandbox is asked
+        which venvs take any version only when code with rows runs in one.
+
+        Raises:
+            MachineFileAccessDeniedError: The caller of `lock` lacks a file action of
+                such code (403).
+        """
+        venvs = SandboxVenvBinding.objects.filter(org_id=library.org_id)
+        lock._assert_may_change_custom_library_versions(
+            venvs.values_list("pk", flat=True),
+            library.org_id,
+            read_venvs_taking_any_version=lambda venv_ids: VenvService()._venvs_taking_any_version(
+                self.name(library), venvs.filter(pk__in=venv_ids)
+            ),
+        )
 
     def name(self, binding: SandboxCustomLibraryBinding) -> str | None:
         """The library's name as the sandbox stores it; None when it could not be asked."""

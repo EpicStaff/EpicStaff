@@ -2,11 +2,13 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from rbac.access.entity_permissions.registry import _FILE_KIND_CODE
 from rbac.authorship import AuthorStampingSerializerMixin, LastEditFieldsSerializerMixin
 from rbac.models.enums import Permission
 from rbac.scoping.entity_permission_fields import (
     EntityPermissionRelatedField,
     _OwnerFollowingRelatedField,
+    _saved_row_and_path_to,
 )
 from rbac.scoping.fields import OrgScopedPrimaryKeyRelatedField
 from rest_framework import serializers
@@ -49,8 +51,13 @@ from tables.constants.knowledge_constants import (
     TOP_P_MIN,
 )
 from tables.models.label_models import Label
-from tables.serializers.utils.reference_names import ReferenceNamesSerializerMixin
+from tables.serializers.utils.reference_names import (
+    ReferenceNamesSerializerMixin,
+    _RequestReferences,
+    _values_at,
+)
 from tables.services.machine_file_access.ceiling import _ceiling_for_request
+from tables.services.machine_file_access.rows import _validated_rows_of
 from tables.services.machine_file_access.surface_rows import _assert_surface_rows_may_be_set
 from tables.validators.finite_number_validator import validate_finite_number
 from tables.validators.search_config_validator import validate_proportion_sum
@@ -74,6 +81,30 @@ from agents.services.surface_service import SurfaceService
 from agents.validators.surface_validator import SurfaceValidator
 
 
+class _HiddenStorageFileReadsAsNullMixin:
+    """A file access row reads its `storage_file` as null for a reader who cannot view the file.
+
+    Its path stays in `reference_names` (spec 6.4). Judged with the names of every row
+    rendered next to it (`ReferenceNamesSerializerMixin`), so a list asks once. A render
+    no person reads (no request, change detection) keeps the id.
+    """
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if (
+            data.get("storage_file") is not None
+            and self._renders_for_a_person()
+            and not _is_viewable(self._referenced_item(instance, "storage_file"))
+        ):
+            data["storage_file"] = None
+        return data
+
+
+def _is_viewable(reference) -> bool:
+    # A file that is no live item of the organization is not shown either.
+    return reference is not None and reference.viewable
+
+
 class SurfacePythonToolReadSerializer(ReferenceNamesSerializerMixin, serializers.ModelSerializer):
     reference_name_fields = {"python_tool": "python_tool"}
 
@@ -92,7 +123,9 @@ class SurfaceMcpToolReadSerializer(ReferenceNamesSerializerMixin, serializers.Mo
         read_only_fields = fields
 
 
-class SurfaceStorageItemReadSerializer(ReferenceNamesSerializerMixin, serializers.ModelSerializer):
+class SurfaceStorageItemReadSerializer(
+    _HiddenStorageFileReadsAsNullMixin, ReferenceNamesSerializerMixin, serializers.ModelSerializer
+):
     reference_name_fields = {"storage_file": "file"}
 
     class Meta:
@@ -239,27 +272,63 @@ class SurfaceStorageItemListSerializer(serializers.ListSerializer):
     Items whose `storage_file` is not a plain id are kept for normal validation to
     reject. Errors on retained items are indexed against the list after the dropped
     items are removed. Float ids and QueryDict input are not filtered.
+
+    A stored row whose file the caller cannot view is theirs to keep, not to change: the
+    read shows its `storage_file` as null (`_HiddenStorageFileReadsAsNullMixin`). It is
+    kept as stored whatever the list says: a null `storage_file` stands for such a row,
+    and an item naming its file changes nothing. A file the row does not hold yet that
+    the caller cannot view is dropped like a missing one.
     """
 
     def to_internal_value(self, data):
         if self.context.get("request") is None or not isinstance(data, list):
             return super().to_internal_value(data)
 
+        kept = self._rows_of_hidden_files()
+        if kept:
+            kept_file_ids = {row["storage_file"].pk for row in kept}
+            data = [
+                item
+                for item in data
+                if not isinstance(item, Mapping)
+                or (
+                    item.get("storage_file") is not None
+                    and _storage_file_pk(item) not in kept_file_ids
+                )
+            ]
+
         item_pks = [_storage_file_pk(item) for item in data]
         referenced_pks = {pk for pk in item_pks if pk is not None}
-        if not referenced_pks:
-            return super().to_internal_value(data)
+        if referenced_pks:
+            live_pks = set(
+                self.child.fields["storage_file"]
+                .get_queryset()
+                .filter(pk__in=referenced_pks)
+                .values_list("pk", flat=True)
+            )
+            data = [
+                item
+                for item, pk in zip(data, item_pks, strict=True)
+                if pk is None or pk in live_pks
+            ]
+        return [*super().to_internal_value(data), *kept]
 
-        live_pks = set(
-            self.child.fields["storage_file"]
-            .get_queryset()
-            .filter(pk__in=referenced_pks)
-            .values_list("pk", flat=True)
+    def _rows_of_hidden_files(self) -> list[dict]:
+        """The stored rows of this list whose file the caller cannot view, as validated rows."""
+        saved_row, path = _saved_row_and_path_to(self)
+        if saved_row is None:
+            return []
+        stored_items = _values_at(saved_row, path)
+        if not stored_items:
+            return []
+        references = _RequestReferences.of(self.context["request"])
+        file_ids = {item.storage_file_id for item in stored_items}
+        references.load(_FILE_KIND_CODE, file_ids)
+        return _validated_rows_of(
+            item
+            for item in stored_items
+            if not _is_viewable(references.get(_FILE_KIND_CODE, item.storage_file_id))
         )
-        retained_items = [
-            item for item, pk in zip(data, item_pks, strict=True) if pk is None or pk in live_pks
-        ]
-        return super().to_internal_value(retained_items)
 
 
 class SurfaceStorageItemWriteSerializer(serializers.Serializer):

@@ -98,6 +98,7 @@ from tables.services.machine_file_access.compiler import (
     MachineFileAccessCompiler,
     register_storage_access,
 )
+from tables.services.machine_file_access.rows import _rows_of_items
 from tables.services.rag_assignment_service import SearchConfigService
 from tables.services.rag_registry import resolve_rag_in_collection
 from tables.services.realtime_surface_service import RealtimeSurfaceService
@@ -1230,20 +1231,8 @@ _compiler = MachineFileAccessCompiler()
 
 
 def _list_rows(access_list: NodeStorageAccessList | None) -> list[FileAccessRow]:
-    """The rows of a node's file access list; none without a list."""
-    if access_list is None:
-        return []
-    return [
-        (
-            item.storage_file.path,
-            item.storage_file.item_type,
-            item.can_list,
-            item.can_view,
-            item.can_edit,
-            item.can_delete,
-        )
-        for item in access_list.storage_items.all()
-    ]
+    """The rows of a node's file access list, read through `.all()` so a prefetch answers; none without a list."""
+    return [] if access_list is None else _rows_of_items(access_list.storage_items.all())
 
 
 def _view_rows(rows: list[FileAccessRow]) -> list[FileAccessRow]:

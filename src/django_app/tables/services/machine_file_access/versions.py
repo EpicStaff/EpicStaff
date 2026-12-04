@@ -3,8 +3,10 @@
 A snapshot node of a machine keeps each of its lists under the node's field name
 (`storage_access_list`, or `pre_storage_access_list` and `post_storage_access_list`); a
 task or agent node keeps its own surface's rows under `inline_surface.storage_items`.
-Each row is `{storage_file_id, can_list, can_view, can_edit, can_delete}`. They are added
-after the export serializers ran (`_add_to_snapshot`), so an export never holds them.
+Each row is `{storage_file, can_list, can_view, can_edit, can_delete}`, the key a node's
+row has on the wire; versions saved before hold `storage_file_id` instead, and every read
+here takes either (`_file_id_of`), so they need no migration. They are added after the
+export serializers ran (`_add_to_snapshot`), so an export never holds them.
 """
 
 from collections.abc import Iterator
@@ -18,7 +20,11 @@ from tables.import_export.id_mapper import IDMapper
 from tables.import_export.strategies.nodes.node_maps import NODE_RELATIONS
 from tables.models import Graph, StorageFile
 from tables.models.node_storage_access_models import NodeStorageAccessItem, NodeStorageAccessList
-from tables.services.machine_file_access.ceiling import DroppedFileAccess, MachineFileAccessCeiling
+from tables.services.machine_file_access.ceiling import (
+    DroppedFileAccess,
+    MachineFileAccessCeiling,
+    _resolver_for_user,
+)
 from tables.services.machine_file_access.compiler import FileAccessRow
 from tables.services.machine_file_access.copying import _FileAccessCopy
 from tables.services.machine_file_access.node_lists import (
@@ -33,10 +39,13 @@ from tables.services.machine_file_access.rows import (
     _INLINE_SURFACE_ROWS,
     _ROW_COLUMNS,
     _rows_in,
+    _show_only_viewable_files,
     _surface_rows,
 )
 
-_FILE_KEY = "storage_file_id"
+_FILE_KEY = "storage_file"
+# The key of a row in a version saved before rows used the wire key.
+_EARLIER_FILE_KEY = "storage_file_id"
 _INLINE_SURFACE_KEY = "inline_surface"
 _INLINE_ROWS_KEY = "storage_items"
 _LIST_KEYS = tuple(
@@ -64,7 +73,7 @@ def _add_to_snapshot(graph: Model, snapshot_nodes: list[dict]) -> None:
     for list_id, *row in (
         NodeStorageAccessItem.objects.filter(_in_node_lists_of(graph))
         .order_by("storage_file_id")
-        .values_list("access_list_id", _FILE_KEY, *_FLAG_NAMES)
+        .values_list("access_list_id", "storage_file_id", *_FLAG_NAMES)
     ):
         rows_by_list.setdefault(list_id, []).append(_snapshot_row(row))
     for node_id, list_ids in list_ids_by_node.items():
@@ -78,7 +87,7 @@ def _add_to_snapshot(graph: Model, snapshot_nodes: list[dict]) -> None:
         for node_id, *row in (
             item_model.objects.filter(**{f"{node_path}__graph": graph})
             .order_by("storage_file_id")
-            .values_list(node_path, _FILE_KEY, *_FLAG_NAMES)
+            .values_list(node_path, "storage_file_id", *_FLAG_NAMES)
         ):
             inline_surface = (nodes_by_id.get(node_id) or {}).get(_INLINE_SURFACE_KEY)
             if inline_surface is not None:
@@ -93,7 +102,7 @@ def _drop_rows_of_missing_files(snapshot_nodes: list[dict], org_id: int) -> list
     at most.
     """
     held = list(_rows_held_by(snapshot_nodes))
-    file_ids = {row.get(_FILE_KEY) for _, _, rows in held for row in rows}
+    file_ids = {_file_id_of(row) for _, _, rows in held for row in rows}
     existing = set(
         StorageFile.objects.filter(org_id=org_id, pk__in=file_ids).values_list("pk", flat=True)
     )
@@ -114,16 +123,16 @@ def _drop_rows_of_missing_files(snapshot_nodes: list[dict], org_id: int) -> list
                 if value == StorageAccess.ALLOW
             )
             # A row allowing nothing loses nothing: its file is gone.
-            if row.get(_FILE_KEY) in missing and allowed:
+            if _file_id_of(row) in missing and allowed:
                 dropped.append(
                     DroppedFileAccess(
-                        path=binned_paths.get(row.get(_FILE_KEY), ""),
+                        path=binned_paths.get(_file_id_of(row), ""),
                         flags=allowed,
                         source=node.get("node_name") or node.get("node_type") or "",
                         file_gone=True,
                     )
                 )
-        rows[:] = [row for row in rows if row.get(_FILE_KEY) in existing]
+        rows[:] = [row for row in rows if _file_id_of(row) in existing]
     return dropped
 
 
@@ -155,7 +164,7 @@ class _VersionFileAccess:
     def of(cls, snapshot_nodes: list[dict], org_id: int) -> "_VersionFileAccess":
         """Read the filtered snapshot's file access; a row of a file not in `org_id` is left out. One query."""
         held = list(_rows_held_by(snapshot_nodes))
-        file_ids = {row.get(_FILE_KEY) for _, _, rows in held for row in rows}
+        file_ids = {_file_id_of(row) for _, _, rows in held for row in rows}
         files = {
             pk: (path, item_type)
             for pk, path, item_type in StorageFile.objects.filter(
@@ -173,9 +182,9 @@ class _VersionFileAccess:
             )
         for node, key, rows in held:
             version_rows = [
-                (row[_FILE_KEY], (*files[row[_FILE_KEY]], *_flags_of(row)))
+                (_file_id_of(row), (*files[_file_id_of(row)], *_flags_of(row)))
                 for row in rows
-                if row.get(_FILE_KEY) in files
+                if _file_id_of(row) in files
             ]
             if key == _INLINE_SURFACE_KEY:
                 nodes[node.get("id")].inline_rows = version_rows
@@ -391,6 +400,24 @@ def _restore_changes_code(current: Model, snapshot: dict, slot: _MachineSlot) ->
 def _snapshot_row(row: tuple) -> dict:
     file_id, *flags = row
     return {_FILE_KEY: file_id, **dict(zip(_FLAG_NAMES, flags, strict=True))}
+
+
+def _file_id_of(row: dict) -> int | None:
+    """The file a version row names, under its key now or the one earlier versions used."""
+    return row[_FILE_KEY] if _FILE_KEY in row else row.get(_EARLIER_FILE_KEY)
+
+
+def _show_only_viewable_files_of(snapshot_nodes: list[dict], user, org_id: int) -> None:
+    """Make each row of the snapshot nodes name its file under `storage_file`, null when `user` cannot view it.
+
+    In place, for a version preview; without a user every file reads as null. One query
+    for every row.
+    """
+    rows = [row for _, _, held_rows in _rows_held_by(snapshot_nodes) for row in held_rows]
+    for row in rows:
+        row[_FILE_KEY] = _file_id_of(row)
+        row.pop(_EARLIER_FILE_KEY, None)
+    _show_only_viewable_files(rows, _resolver_for_user(user, org_id))
 
 
 def _flags_of(row: dict) -> tuple[str, ...]:

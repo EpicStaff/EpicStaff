@@ -3,13 +3,19 @@
 from collections.abc import Iterable, Mapping
 
 from agents.models.surface_models import (
+    AgentInlineSurfacePythonTool,
     AgentInlineSurfaceStorageItem,
+    InlineSurfacePythonTool,
     InlineSurfaceStorageItem,
     StorageAccess,
+    SurfacePythonTool,
     SurfaceStorageItem,
+    ToolMode,
 )
 from django.db.models import Model, QuerySet
 from rbac.access.entity_permissions.kinds import FILE_ACCESS_FLAGS
+from rbac.access.entity_permissions.registry import _FILE_KIND_CODE, kind_for
+from tables.models import StorageFile
 from tables.models.graph_models import AgentNode, TaskNode
 from tables.services.machine_file_access.compiler import FileAccessRow, MachineFileAccessCompiler
 
@@ -26,9 +32,50 @@ _INLINE_SURFACE_ROWS: dict[type[Model], tuple[type[Model], str]] = {
 }
 
 
+# The python tool connections of a task or agent node's own surface; the path from one to
+# its node is the one its storage items take (`_INLINE_SURFACE_ROWS`).
+_INLINE_TOOL_CONNECTIONS: dict[type[Model], type[Model]] = {
+    TaskNode: InlineSurfacePythonTool,
+    AgentNode: AgentInlineSurfacePythonTool,
+}
+
+# A connection that hands a tool's code the rows of its machine: allowed, to a tool using storage.
+_RUNS_WITH_FILES = {"mode": ToolMode.ALLOW, "python_tool__use_storage": True}
+
+
 def _rows_of(items: QuerySet) -> list[FileAccessRow]:
     """The rows of stored file access items, in one query."""
     return list(items.values_list(*_ROW_COLUMNS))
+
+
+def _rows_of_items(items: Iterable[Model]) -> list[FileAccessRow]:
+    """The rows of stored file access items with their `storage_file` loaded, in their order."""
+    return [
+        (
+            item.storage_file.path,
+            item.storage_file.item_type,
+            *(getattr(item, name) for name in _FLAG_NAMES),
+        )
+        for item in items
+    ]
+
+
+def _rows_naming_files(
+    entries: Iterable[Mapping], files_by_id: Mapping[int, Model]
+) -> list[FileAccessRow]:
+    """The rows of entries naming their file by id (a combined surface's), of the files in `files_by_id`.
+
+    An entry of a file `files_by_id` does not hold (another organization's) grants nothing.
+    """
+    return [
+        (
+            files_by_id[entry["storage_file"]].path,
+            files_by_id[entry["storage_file"]].item_type,
+            *(entry.get(name, StorageAccess.UNSET) for name in _FLAG_NAMES),
+        )
+        for entry in entries
+        if entry["storage_file"] in files_by_id
+    ]
 
 
 def _rows_of_data(items: Iterable[Mapping]) -> list[FileAccessRow]:
@@ -41,6 +88,46 @@ def _rows_of_data(items: Iterable[Mapping]) -> list[FileAccessRow]:
         )
         for item in items
     ]
+
+
+def _validated_rows_of(items: Iterable[Model]) -> list[dict]:
+    """Stored file access items as a save's validated rows, to write them back unchanged.
+
+    For a row the caller cannot view, which a save keeps as stored whatever it sends
+    (`SurfaceStorageItemListSerializer`). Their files are read in one query; no items,
+    no query.
+    """
+    items = list(items)
+    if not items:
+        return []
+    files = StorageFile._base_manager.in_bulk({item.storage_file_id for item in items})
+    return [
+        {
+            "storage_file": files[item.storage_file_id],
+            **{name: getattr(item, name) for name in _FLAG_NAMES},
+        }
+        for item in items
+        if item.storage_file_id in files
+    ]
+
+
+def _show_only_viewable_files(rows: Iterable[dict], resolver) -> None:
+    """Set `storage_file` to None, in place, on each row whose file the reader cannot view.
+
+    For rows a response builds itself; serialized rows do it per row
+    (`_HiddenStorageFileReadsAsNullMixin`). The path a row may carry stays (spec 6.4).
+    One query; no rows, no query.
+
+    Args:
+        resolver: The reader's `EntityPermissionResolver`.
+    """
+    rows = list(rows)
+    viewable = resolver._viewable_ids(
+        kind_for(_FILE_KIND_CODE), [row["storage_file"] for row in rows]
+    )
+    for row in rows:
+        if row["storage_file"] not in viewable:
+            row["storage_file"] = None
 
 
 def _assert_fits(rows: list[FileAccessRow]) -> None:
@@ -71,6 +158,45 @@ def _surface_rows(
     ):
         rows.setdefault(surface_id, []).append(tuple(row))
     return rows
+
+
+def _storage_tools_by_surface(surface_ids: Iterable[int]) -> dict[int, set[int]]:
+    """The tools using storage each of these live surfaces allows, by surface id, in one query; no ids, no query."""
+    surface_ids = set(surface_ids)
+    if not surface_ids:
+        return {}
+    tools: dict[int, set[int]] = {}
+    for surface_id, tool_id in SurfacePythonTool.objects.filter(
+        surface_id__in=surface_ids, **_RUNS_WITH_FILES
+    ).values_list("surface_id", "python_tool_id"):
+        tools.setdefault(surface_id, set()).add(tool_id)
+    return tools
+
+
+def _storage_tools_by_node(model: type[Model], node_ids: Iterable[int]) -> dict[int, set[int]]:
+    """The tools using storage the own surface of each of these task or agent nodes allows, by node id, in one query."""
+    _, node_path = _INLINE_SURFACE_ROWS[model]
+    tools: dict[int, set[int]] = {}
+    for node_id, tool_id in (
+        _INLINE_TOOL_CONNECTIONS[model]
+        .objects.filter(**{f"{node_path}__in": set(node_ids)}, **_RUNS_WITH_FILES)
+        .values_list(node_path, "python_tool_id")
+    ):
+        tools.setdefault(node_id, set()).add(tool_id)
+    return tools
+
+
+def _storage_tools_of_data(python_tools: Iterable[Mapping]) -> set[int]:
+    """The tools using storage that validated python tool connections allow."""
+    return {
+        item["python_tool"].pk
+        for item in python_tools
+        if item["mode"] == ToolMode.ALLOW and item["python_tool"].use_storage
+    }
+
+
+def _tools_in(tools_by_key: Mapping, keys: Iterable) -> set[int]:
+    return set().union(*(tools_by_key.get(key, ()) for key in keys))
 
 
 def _rows_in(

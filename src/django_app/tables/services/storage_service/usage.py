@@ -127,6 +127,11 @@ def _flows_using(org_id: int, storage_files: QuerySet) -> QuerySet:
 
     A node reaches a file when a live row of one of its machines names it: its own file
     access list, or for a task or agent node its inline surface or a surface it lists.
+    Any row counts, a row that only denies included: deleting the file deletes that row,
+    which can widen what the machine reaches through a folder row above it. So "used
+    in flows" on the Files page (the file's info) and the delete warning name such a
+    flow, while the flow's file summary (`_flow_storage_access_summary`) lists only
+    actions a node can take.
     """
     return Graph.objects.filter(org_id=org_id).filter(
         reduce(

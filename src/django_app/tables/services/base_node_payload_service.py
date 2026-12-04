@@ -34,6 +34,7 @@ from tables.services.machine_file_access.compiler import (
     MachineFileAccessCompiler,
     register_storage_access,
 )
+from tables.services.machine_file_access.rows import _rows_naming_files
 from tables.services.rag_lookup_service import RagLookupService
 
 
@@ -114,16 +115,10 @@ class BaseNodePayloadService:
             pk__in=[entry.storage_file for entry in combined_surface.storage_items], org_id=org_id
         ).in_bulk()
         storage_access = MachineFileAccessCompiler().compile(
-            (
-                storage_files_by_id[entry.storage_file].path,
-                storage_files_by_id[entry.storage_file].item_type,
-                entry.can_list,
-                entry.can_view,
-                entry.can_edit,
-                entry.can_delete,
+            _rows_naming_files(
+                (entry.model_dump() for entry in combined_surface.storage_items),
+                storage_files_by_id,
             )
-            for entry in combined_surface.storage_items
-            if entry.storage_file in storage_files_by_id
         )
         tools = self._build_tool_pool(
             combined_surface, graph_id, session_id, storage_access, org_id=org_id

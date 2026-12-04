@@ -145,6 +145,27 @@ class MachineFileAccessCeiling:
         """
         self.assert_may_set(before=(), after=rows)
 
+    def _assert_may_change(
+        self,
+        *,
+        before: Iterable[FileAccessRow],
+        after: Iterable[FileAccessRow],
+        code_runs_anew: bool,
+    ) -> None:
+        """`assert_may_set`, or `assert_holds_all` when code newly runs with the machine's rows.
+
+        Code runs anew with them when it changes under them, and when a tool using
+        storage is newly allowed on the machine: either may read every row, so every
+        allowed flag needs the saver's action (spec 8.2).
+
+        Raises:
+            MachineFileAccessDeniedError: As `assert_may_set`.
+        """
+        if code_runs_anew:
+            self.assert_holds_all(after)
+        else:
+            self.assert_may_set(before=before, after=after)
+
     def held_subset(
         self, rows: Iterable[FileAccessRow], *, source: str = ""
     ) -> tuple[list[FileAccessRow], list[DroppedFileAccess]]:
@@ -164,24 +185,36 @@ class MachineFileAccessCeiling:
         return kept, dropped
 
     def _held_subsets(
-        self, groups: Sequence[tuple[str, list[FileAccessRow]]]
+        self,
+        groups: Sequence[tuple[str, list[FileAccessRow]]],
+        *,
+        judged: dict[tuple[str, str], bool] | None = None,
     ) -> tuple[list[list[FileAccessRow]], list[DroppedFileAccess]]:
         """`held_subset` for several machines at once, each a (source, rows) pair, in one set of queries.
 
         Whether a flag is held on a path depends on that flag alone, so judging every
         group's rows together lowers each group as judging it alone would.
 
+        Args:
+            judged: Whether the saver holds each (path, flag name) judged before, filled
+                in with what this call judges: a caller lowering rows in several calls
+                (a copy, node by node) runs the ceiling's queries only for what is new.
+
         Returns:
             Each group's rows, lowered, in group order, and every report.
         """
-        every_row = [row for _, rows in groups for row in rows]
-        shortfalls = self._shortfalls(_granted_by_path(every_row))
+        judged = {} if judged is None else judged
+        self._judge(_granted_by_path(row for _, rows in groups for row in rows), judged)
         kept_by_group: list[list[FileAccessRow]] = []
         dropped: list[DroppedFileAccess] = []
         for source, rows in groups:
             kept: list[FileAccessRow] = []
             for path, item_type, *values in rows:
-                not_held = shortfalls[path].flags if path in shortfalls else frozenset()
+                not_held = {
+                    flag.field_name
+                    for flag in FILE_ACCESS_FLAGS
+                    if not judged.get((path, flag.field_name), True)
+                }
                 lowered = [
                     StorageAccess.UNSET
                     if flag.field_name in not_held and value == StorageAccess.ALLOW
@@ -198,6 +231,20 @@ class MachineFileAccessCeiling:
                 kept.append((path, item_type, *lowered))
             kept_by_group.append(kept)
         return kept_by_group, dropped
+
+    def _judge(
+        self, granted_by_path: Mapping[str, _Granted], judged: dict[tuple[str, str], bool]
+    ) -> None:
+        """Record in `judged` whether the saver holds each allowed flag not judged yet, by (path, flag name)."""
+        unjudged = {}
+        for path, granted in granted_by_path.items():
+            flags = frozenset(name for name in granted.flags if (path, name) not in judged)
+            if flags:
+                unjudged[path] = _Granted(granted.item_type, flags)
+        shortfalls = self._shortfalls(unjudged)
+        for path, granted in unjudged.items():
+            not_held = shortfalls[path].flags if path in shortfalls else frozenset()
+            judged.update(((path, name), name not in not_held) for name in granted.flags)
 
     def _keys_refused[Key: Hashable](
         self, rows_by_key: Mapping[Key, Iterable[FileAccessRow]]
@@ -478,14 +525,23 @@ def _ceiling_for_request(request) -> MachineFileAccessCeiling:
 
 def _ceiling_for_user(user, org_id: int) -> MachineFileAccessCeiling:
     """The ceiling of `user` in `org_id`; no user, or one outside the organization, holds nothing."""
-    if user is None:
-        return _ceiling_holding_nothing(org_id)
-    try:
-        return MachineFileAccessCeiling(EntityPermissionResolver.for_user(user, org_id))
-    except OrgMembershipRequiredError:
-        return _ceiling_holding_nothing(org_id)
+    return MachineFileAccessCeiling(_resolver_for_user(user, org_id))
 
 
 def _ceiling_holding_nothing(org_id: int | None) -> MachineFileAccessCeiling:
+    return MachineFileAccessCeiling(_resolver_holding_nothing(org_id))
+
+
+def _resolver_for_user(user, org_id: int) -> EntityPermissionResolver:
+    """The actions of `user` in `org_id`; no user, or one outside the organization, holds nothing."""
+    if user is None:
+        return _resolver_holding_nothing(org_id)
+    try:
+        return EntityPermissionResolver.for_user(user, org_id)
+    except OrgMembershipRequiredError:
+        return _resolver_holding_nothing(org_id)
+
+
+def _resolver_holding_nothing(org_id: int | None) -> EntityPermissionResolver:
     nobody = EffectivePermissions(is_superadmin=False, role=None, by_resource={})
-    return MachineFileAccessCeiling(EntityPermissionResolver(nobody, org_id))
+    return EntityPermissionResolver(nobody, org_id)

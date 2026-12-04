@@ -7,7 +7,7 @@ from django.db.models import Prefetch
 from rbac.authorship import LAST_EDIT_TRACKER_CONTEXT_KEY, LastEditTracker
 from tables.exceptions import BulkSaveValidationError, GraphSaveVersionConflictError
 from tables.models import Graph, Secret
-from tables.models.base_models import BaseGlobalNode
+from tables.models.base_models import BaseGlobalNode, _storage_access_list_prefetches
 from tables.models.graph_models import Edge
 from tables.serializers.graph_bulk_save_serializers import EdgeBulkSerializer
 from tables.services.graph_bulk_save_service.data_types import (
@@ -140,10 +140,16 @@ class GraphBulkSaveService:
                 incoming = validated_input.get(config.list_key, [])
                 if not incoming:
                     continue
+                # The content hash of each stored node, read by the last-edit tracker before
+                # its write, names its graph and the rows of its file access lists: loaded
+                # here for every node at once.
                 db_map = {
                     obj.id: obj
-                    for obj in config.model_class.objects.filter(graph=graph).prefetch_related(
-                        *_stored_secret_prefetches(config.model_class)
+                    for obj in config.model_class.objects.filter(graph=graph)
+                    .select_related("graph")
+                    .prefetch_related(
+                        *_stored_secret_prefetches(config.model_class),
+                        *_storage_access_list_prefetches(config.model_class),
                     )
                 }
                 result = self._validate_node_list(graph, incoming, config, db_map, payload_temp_ids)

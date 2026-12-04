@@ -4,6 +4,7 @@ from agents.models.surface_models import StorageAccess
 from agents.serializers.surface_serializers import (
     SurfaceStorageItemListSerializer,
     SurfaceStorageItemWriteSerializer,
+    _HiddenStorageFileReadsAsNullMixin,
 )
 from django.db import transaction
 from rest_framework import serializers
@@ -14,7 +15,11 @@ from tables.services.machine_file_access.node_lists import (
     _take_node_lists,
     _write_node_lists,
 )
-from tables.services.machine_file_access.stored_rows import _StoredNodeRows
+from tables.services.machine_file_access.rows import _FLAG_NAMES
+from tables.services.machine_file_access.stored_rows import (
+    _STORED_NODE_ROWS_CONTEXT_KEY,
+    _StoredNodeRows,
+)
 
 
 class _StorageAccessRowsSerializer(SurfaceStorageItemListSerializer):
@@ -26,18 +31,24 @@ class _StorageAccessRowsSerializer(SurfaceStorageItemListSerializer):
 
 
 class _StorageAccessItemSerializer(
-    ReferenceNamesSerializerMixin, SurfaceStorageItemWriteSerializer
+    _HiddenStorageFileReadsAsNullMixin,
+    ReferenceNamesSerializerMixin,
+    SurfaceStorageItemWriteSerializer,
 ):
     """One row: a file or folder and what the machine may do with it.
 
-    A file the caller cannot view keeps its integer id and shows its name in
-    `reference_names`; starting to reference a file needs View on it.
+    A file the caller cannot view reads as null and shows its name in `reference_names`;
+    starting to reference a file needs View on it.
     """
 
     reference_name_fields = {"storage_file": "file"}
 
     class Meta:
         list_serializer_class = _StorageAccessRowsSerializer
+
+
+# The one flag a File Extractor or Audio node may set.
+_VIEW_FLAG = "can_view"
 
 
 class _ViewOnlyStorageAccessItemSerializer(_StorageAccessItemSerializer):
@@ -49,8 +60,8 @@ class _ViewOnlyStorageAccessItemSerializer(_StorageAccessItemSerializer):
     def validate(self, attrs):
         set_flags = sorted(
             name
-            for name in ("can_list", "can_edit", "can_delete")
-            if attrs.get(name, StorageAccess.UNSET) != StorageAccess.UNSET
+            for name in _FLAG_NAMES
+            if name != _VIEW_FLAG and attrs.get(name, StorageAccess.UNSET) != StorageAccess.UNSET
         )
         if set_flags:
             raise serializers.ValidationError(
@@ -77,18 +88,24 @@ class _StorageAccessListsSerializerMixin:
     """
 
     def create(self, validated_data):
-        with transaction.atomic():
+        with self._node_transaction():
             incoming = self._take_storage_access_lists(None, validated_data)
             node = super().create(validated_data)
             self._write_storage_access_lists(node, incoming)
         return node
 
     def update(self, instance, validated_data):
-        with transaction.atomic():
+        with self._node_transaction():
             incoming = self._take_storage_access_lists(instance, validated_data)
             node = super().update(instance, validated_data)
             self._write_storage_access_lists(node, incoming)
         return node
+
+    def _node_transaction(self):
+        # A save sharing its stored rows across nodes (the flow bulk save) writes them all
+        # in one transaction that fails whole: a savepoint per node would cost two queries
+        # and undo nothing the failure does not.
+        return transaction.atomic(savepoint=_STORED_NODE_ROWS_CONTEXT_KEY not in self.context)
 
     def _take_storage_access_lists(self, instance, validated_data: dict) -> dict:
         ceiling = _ceiling_for_request(self.context.get("request"))

@@ -3,6 +3,7 @@ from __future__ import annotations
 from django.db import transaction
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rbac.access.action_map import DEFAULT_ACTION_MAP
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.access.gates import HasOrgPermission
 from rbac.authorship import OMIT_AUTHORSHIP_CONTEXT_KEY, authorship_prefetches
 from rbac.models.enums import Permission, ResourceType
@@ -13,6 +14,7 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from tables.services.machine_file_access.ceiling import _ceiling_for_request
+from tables.services.machine_file_access.rows import _show_only_viewable_files
 from tables.services.machine_file_access.surface_rows import _assert_surfaces_may_be_binned
 from tables.services.recycle_bin.sources import RecycleBinSource
 from tables.services.secrets.secret_use_checks import check_surface_write
@@ -166,6 +168,9 @@ class SurfaceViewSet(
         ).data
 
         combined = SurfaceCombineService.combine(surface_dicts)
+        _show_only_viewable_files(
+            combined["storage_items"], EntityPermissionResolver.for_request(request)
+        )
         return Response(combined, status=status.HTTP_200_OK)
 
     @extend_schema(

@@ -26,6 +26,7 @@ from rbac.models.enums import Permission, ResourceType
 from tables.models import Graph, PythonCode
 from tables.models.graph_models import AgentNode, PythonNode, TaskNode
 from tables.models.node_storage_access_models import NodeStorageAccessItem, NodeStorageAccessList
+from tables.services.copy_services.graph_copy_service import GraphCopyService
 from tables.services.machine_file_access.ceiling import _ceiling_for_user
 from tests.entity_permission_fixtures import client_of, make_role, store
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
@@ -37,18 +38,27 @@ _PACKAGE = str(Path("tables", "services", "machine_file_access"))
 
 
 @contextmanager
-def _machine_file_access_reads():
-    """Record each statement the machine file access package runs, with the rows it returned."""
-    statements: list[tuple[str, int]] = []
+def _machine_file_access_reads(module: str = ""):
+    """Record each statement the machine file access package (or one module of it) runs.
+
+    Each as (sql, rows it returned, the command the database ran: SELECT, INSERT, ...).
+    """
+    location = str(Path(_PACKAGE, module))
+    statements: list[tuple[str, int, str]] = []
 
     def record(execute, sql, params, many, context):
         result = execute(sql, params, many, context)
-        if any(_PACKAGE in frame.filename for frame in inspect.stack(context=0)):
-            statements.append((sql, context["cursor"].rowcount))
+        if any(location in frame.filename for frame in inspect.stack(context=0)):
+            command = (context["cursor"].statusmessage or "").split(" ")[0]
+            statements.append((sql, context["cursor"].rowcount, command))
         return result
 
     with connection.execute_wrapper(record):
         yield statements
+
+
+def _reads(statements):
+    return [sql for sql, _, command in statements if command == "SELECT"]
 
 
 @pytest.fixture
@@ -86,7 +96,7 @@ def test_a_folder_row_costs_the_same_for_ten_or_a_thousand_items_the_saver_holds
         ceiling = _ceiling_for_user(files_editor, acme.id)
         with _machine_file_access_reads() as statements:
             ceiling.assert_holds_all([(folder.path, "folder", ALLOW, ALLOW, ALLOW, ALLOW)])
-        cost[count] = (len(statements), sum(rows for _, rows in statements))
+        cost[count] = (len(statements), sum(rows for _, rows, _ in statements))
 
     assert cost[10] == cost[1000]
     assert cost[1000][1] == 0
@@ -177,6 +187,26 @@ def test_a_flow_save_reads_stored_file_access_rows_once_however_many_nodes(acme,
     one = _reads_of_a_save(client, acme, 1)
     ten = _reads_of_a_save(client, acme, 10)
 
-    reads_of_one = [sql for sql, _ in one if sql.startswith("SELECT")]
-    reads_of_ten = [sql for sql, _ in ten if sql.startswith("SELECT")]
-    assert len(reads_of_ten) == len(reads_of_one), reads_of_ten
+    assert _reads(one)
+    assert len(_reads(ten)) == len(_reads(one)), _reads(ten)
+
+
+def _ceiling_reads_of_a_copy(user, acme, count):
+    flow = Graph.objects.create(name=f"copied-{count}", org=acme)
+    reports = store(acme, *(f"copied-{count}/{index}.csv" for index in range(count)))
+    surface = Surface.objects.create(org=acme, name=f"Copied {count}")
+    for index, report in enumerate(reports):
+        _python_node(flow, report, index)
+        _task_node(flow, surface, report, index)
+    with _machine_file_access_reads("ceiling.py") as statements:
+        GraphCopyService().copy(flow, user=user)
+    return statements
+
+
+@pytest.mark.django_db
+def test_a_flow_copy_judges_every_nodes_rows_in_one_ceiling_pass(acme, files_editor):
+    one = _ceiling_reads_of_a_copy(files_editor, acme, 1)
+    ten = _ceiling_reads_of_a_copy(files_editor, acme, 10)
+
+    assert _reads(one)
+    assert len(_reads(ten)) == len(_reads(one)), _reads(ten)

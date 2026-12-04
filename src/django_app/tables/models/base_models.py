@@ -13,6 +13,7 @@ from django.db import connection, models, router, transaction
 from django.db.models import Func, Value
 from django.db.models.deletion import Collector
 from django.utils import timezone
+from rbac.access.entity_permissions.kinds import FILE_ACCESS_FLAGS
 from rbac.models.author import AuthorModel
 from rbac.models.last_edit import LastEditTrackedModel
 
@@ -527,19 +528,41 @@ def _storage_access_list_fields(model: type[models.Model]) -> list[str]:
     ]
 
 
+def _storage_access_list_prefetches(model: type[models.Model]) -> list[str]:
+    """The prefetches that load every row of the model's file access lists with its file."""
+    return [
+        f"{field_name}__storage_items__storage_file"
+        for field_name in _storage_access_list_fields(model)
+    ]
+
+
 def _storage_access_rows_for_hash(instance: models.Model) -> dict[str, list]:
     """The rows of each file access list `instance` owns, by field, as its content hash reads them.
 
     A list is hashed by its rows (path and flags), not by its id: replacing a list with
-    an equal one keeps the hash, editing a row changes it. Read through `.all()`, so a
-    prefetch of `<field>__storage_items__storage_file` answers it.
+    an equal one keeps the hash, editing a row changes it. A prefetch of
+    `_storage_access_list_prefetches` answers it; otherwise each list costs one query,
+    never one per row.
     """
+    item_model = apps.get_model("tables", "NodeStorageAccessItem")
     rows_by_field = {}
     for field_name in _storage_access_list_fields(type(instance)):
-        access_list = getattr(instance, field_name)
-        items = [] if access_list is None else access_list.storage_items.all()
+        list_id = getattr(instance, f"{field_name}_id")
+        field = instance._meta.get_field(field_name)
+        access_list = getattr(instance, field_name) if field.is_cached(instance) else None
+        if list_id is None:
+            items = []
+        elif "storage_items" in getattr(access_list, "_prefetched_objects_cache", {}):
+            items = access_list.storage_items.all()
+        else:
+            items = item_model._default_manager.filter(access_list_id=list_id).select_related(
+                "storage_file"
+            )
         rows_by_field[field_name] = sorted(
-            [item.storage_file.path, item.can_list, item.can_view, item.can_edit, item.can_delete]
+            [
+                item.storage_file.path,
+                *(getattr(item, flag.field_name) for flag in FILE_ACCESS_FLAGS),
+            ]
             for item in items
         )
     return rows_by_field
@@ -597,10 +620,7 @@ class ContentHashMixin(models.Model):
                 # The stored hash reads the rows of the node's file access lists: loaded
                 # together, not one query per row.
                 current = self.__class__.objects.prefetch_related(
-                    *(
-                        f"{field_name}__storage_items__storage_file"
-                        for field_name in _storage_access_list_fields(self.__class__)
-                    )
+                    *_storage_access_list_prefetches(self.__class__)
                 ).get(pk=self.pk)
                 if current.content_hash != expected_hash:
                     from tables.exceptions import ContentHashConflictError

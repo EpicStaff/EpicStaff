@@ -9,10 +9,17 @@ from tables.services.machine_file_access.ceiling import (
     DroppedFileAccess,
     MachineFileAccessCeiling,
     _ceiling_for_user,
+    _granted_by_path,
 )
 from tables.services.machine_file_access.compiler import FileAccessRow
 from tables.services.machine_file_access.errors import _AttachedSurfacesCopyDeniedError
-from tables.services.machine_file_access.rows import _FLAG_NAMES
+from tables.services.machine_file_access.node_lists import _in_node_lists_of
+from tables.services.machine_file_access.rows import (
+    _FLAG_NAMES,
+    _INLINE_SURFACE_ROWS,
+    _ROW_COLUMNS,
+    _rows_of_items,
+)
 from tables.services.machine_file_access.surface_rows import (
     _refusal_of_attaching,
     _surfaces_refused_anew,
@@ -36,6 +43,8 @@ class _FileAccessCopy:
         self.dropped: list[DroppedFileAccess] = []
         self._refused_surface_ids: set[int] = set()
         self._judged_surface_ids: set[int] = set()
+        # Whether the copier holds each (path, flag name) judged so far in this copy.
+        self._judged_flags: dict[tuple[str, str], bool] = {}
 
     @classmethod
     def for_user(cls, user, org_id: int) -> "_FileAccessCopy":
@@ -55,16 +64,9 @@ class _FileAccessCopy:
         `items` have their `storage_file` loaded. A flag the copier does not hold is
         left unset and recorded in `dropped`; every row is copied.
         """
+        items = list(items)
         return self.held_rows(
-            (
-                item.storage_file_id,
-                (
-                    item.storage_file.path,
-                    item.storage_file.item_type,
-                    *(getattr(item, name) for name in _FLAG_NAMES),
-                ),
-            )
-            for item in items
+            zip((item.storage_file_id for item in items), _rows_of_items(items), strict=True)
         )
 
     def held_rows(
@@ -81,13 +83,35 @@ class _FileAccessCopy:
     ) -> list[list[tuple[int, FileAccessRow]]]:
         """`held_rows` for several machines, each a (source, rows) pair, in one set of the ceiling's queries."""
         kept_by_group, dropped = self._ceiling._held_subsets(
-            [(source, [row for _, row in rows]) for source, rows in groups]
+            [(source, [row for _, row in rows]) for source, rows in groups],
+            judged=self._judged_flags,
         )
         self.dropped.extend(dropped)
         return [
             [(file_id, kept_row) for (file_id, _), kept_row in zip(rows, kept, strict=True)]
             for (_, rows), kept in zip(groups, kept_by_group, strict=True)
         ]
+
+    def judge_rows_of_graph(self, graph: Model, org_id: int) -> None:
+        """Judge, in one set of the ceiling's queries, every row the copy of `graph` may carry over.
+
+        The rows of its live nodes' lists and of their own surfaces, of files in `org_id`:
+        lowering them node by node afterwards runs no ceiling query. One query per kind
+        of row.
+        """
+        in_org = {"storage_file__org_id": org_id}
+        rows = list(
+            NodeStorageAccessItem.objects.filter(_in_node_lists_of(graph), **in_org).values_list(
+                *_ROW_COLUMNS
+            )
+        )
+        for item_model, node_path in _INLINE_SURFACE_ROWS.values():
+            rows.extend(
+                item_model.objects.filter(**{f"{node_path}__graph": graph}, **in_org).values_list(
+                    *_ROW_COLUMNS
+                )
+            )
+        self._ceiling._judge(_granted_by_path(rows), self._judged_flags)
 
     def node_list(
         self, source: NodeStorageAccessList | None, org_id: int

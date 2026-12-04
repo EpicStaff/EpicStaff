@@ -106,19 +106,32 @@ def test_flow_version_create_records_created_under_its_flow(
     assert event.org_id == acme.id
 
 
-def test_flow_version_of_another_orgs_flow_is_404_and_records_nothing(
+def test_flow_version_of_another_orgs_flow_answers_as_a_missing_one_and_records_nothing(
     admin_client, beta, sent_events, django_capture_on_commit_callbacks
 ):
+    # A flow the caller cannot reach fails at the field like a missing id (hidden equals
+    # missing): the same status and body, only the id differs.
     other_org_flow = Graph.objects.create(name="Beta flow", org=beta)
+    missing_id = Graph.all_objects.order_by("-pk").values_list("pk", flat=True).first() + 1000
 
-    _post(
-        admin_client,
-        reverse("graph-versions-list"),
-        {"graph_id": other_org_flow.id, "name": "Stolen"},
-        django_capture_on_commit_callbacks,
-        status.HTTP_404_NOT_FOUND,
+    bodies = {
+        graph_id: _post(
+            admin_client,
+            reverse("graph-versions-list"),
+            {"graph_id": graph_id, "name": "Stolen"},
+            django_capture_on_commit_callbacks,
+            status.HTTP_400_BAD_REQUEST,
+        ).json()
+        for graph_id in (other_org_flow.id, missing_id)
+    }
+
+    foreign_body = bodies[other_org_flow.id]
+    assert foreign_body["message"] == bodies[missing_id]["message"].replace(
+        str(missing_id), str(other_org_flow.id)
     )
-
+    assert {key: value for key, value in foreign_body.items() if key != "message"} == {
+        key: value for key, value in bodies[missing_id].items() if key != "message"
+    }
     assert not GraphVersion.objects.filter(graph=other_org_flow).exists()
     assert sent_events == []
 

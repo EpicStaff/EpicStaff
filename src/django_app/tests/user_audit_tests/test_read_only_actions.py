@@ -212,6 +212,7 @@ HOOK_RECORDED_ROUTES = frozenset(
         "POST api/admin/roles/",
         "DELETE api/admin/roles/<pk>/",
         "PATCH api/admin/roles/<pk>/",
+        "POST api/admin/roles/<pk>/duplicate/",
         "POST api/admin/users/",
         "DELETE api/admin/users/<pk>/",
         "POST api/admin/users/<pk>/deactivate/",

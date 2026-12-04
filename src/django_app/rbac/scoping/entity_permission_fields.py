@@ -114,6 +114,12 @@ def _referenced_now_by(field) -> frozenset:
     Read from the root serializer's instance through the sources of the fields on the
     way, so a nested serializer needs no hook.
     """
+    instance, hops = _saved_row_and_path_to(field)
+    return frozenset() if instance is None else _persisted_ids(instance, hops)
+
+
+def _saved_row_and_path_to(field) -> tuple[Model | None, list[str]]:
+    """Return the row the root serializer saves, and the sources from it to `field`; None when it creates one."""
     # Climb to the serializer holding the saved row, collecting the source of every
     # field on the way. A child of a list holds no source of its own: it stands for
     # each row of the list.
@@ -124,9 +130,7 @@ def _referenced_now_by(field) -> frozenset:
             hops[:0] = node.source_attrs
         node = node.parent
     instance = getattr(node, "instance", None)
-    if not isinstance(instance, Model):
-        return frozenset()
-    return _persisted_ids(instance, hops)
+    return (instance if isinstance(instance, Model) else None), hops
 
 
 # NOTE: private until its public name is approved; the surface references of nodes, of

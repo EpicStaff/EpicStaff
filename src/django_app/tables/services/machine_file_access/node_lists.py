@@ -127,10 +127,11 @@ def _take_node_lists(
             _assert_fits(after)
         after_by_slot[slot] = (stored, after)
     for slot, (stored, after) in after_by_slot.items():
-        if node is not None and _steering_changed(node, validated_data, slot):
-            ceiling.assert_holds_all(after)
-        else:
-            ceiling.assert_may_set(before=stored, after=after)
+        ceiling._assert_may_change(
+            before=stored,
+            after=after,
+            code_runs_anew=node is not None and _steering_changed(node, validated_data, slot),
+        )
     return incoming
 
 

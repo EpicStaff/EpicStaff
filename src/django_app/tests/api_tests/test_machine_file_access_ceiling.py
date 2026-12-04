@@ -412,7 +412,8 @@ def test_a_hidden_file_row_keeps_saving_and_shows_its_name(
     )
 
     assert response.status_code == status.HTTP_200_OK, response.content
-    assert response.data["storage_access_list"][0]["storage_file"] == report.pk
+    # A file the caller cannot view reads as null, its path named.
+    assert response.data["storage_access_list"][0]["storage_file"] is None
     assert response.data["storage_access_list"][0]["reference_names"] == {
         "storage_file": "report.csv"
     }

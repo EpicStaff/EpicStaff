@@ -305,7 +305,8 @@ class SandboxWheelViewSet(OrgScopedServiceViewSetMixin, GenericViewSet):
 
     An upload or a delete is recorded as an update of the library (`_record_library_change`).
     Either one decides what a venv still to be built installs, so both are locked by the
-    file access of the code running in such a venv (`_assert_may_change_versions`).
+    file access of the code running in such a venv
+    (`CustomLibraryService._assert_may_change_versions`).
     """
 
     service_class = CustomLibraryService
@@ -335,7 +336,9 @@ class SandboxWheelViewSet(OrgScopedServiceViewSetMixin, GenericViewSet):
         if file is None:
             raise ValidationError({"file": "No file was uploaded."})
         service = self.service_class()
-        _assert_may_change_versions(request, binding, service)
+        service._assert_may_change_versions(
+            binding, PythonToolCodeLock(_ceiling_for_request(request))
+        )
         wheel = service.upload_wheel(binding, file)
         _record_library_change(service, binding)
         return Response(wheel, status=status.HTTP_201_CREATED)
@@ -343,7 +346,9 @@ class SandboxWheelViewSet(OrgScopedServiceViewSetMixin, GenericViewSet):
     def destroy(self, request: Request, library_pk: str, pk: str) -> Response:
         binding = self._get_library_or_404(library_pk)
         service = self.service_class()
-        _assert_may_change_versions(request, binding, service)
+        service._assert_may_change_versions(
+            binding, PythonToolCodeLock(_ceiling_for_request(request))
+        )
         service.remove_wheel(binding, pk)
         _record_library_change(service, binding)
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -360,19 +365,6 @@ class SandboxWheelViewSet(OrgScopedServiceViewSetMixin, GenericViewSet):
 
     def _get_library_or_404(self, library_pk: str) -> SandboxCustomLibraryBinding:
         return self.get_in_active_org_or_404(SandboxCustomLibraryBinding, library_pk)
-
-
-def _assert_may_change_versions(
-    request: Request, library: SandboxCustomLibraryBinding, service: CustomLibraryService
-) -> None:
-    venvs = SandboxVenvBinding.objects.filter(org_id=library.org_id)
-    PythonToolCodeLock(_ceiling_for_request(request))._assert_may_change_custom_library_versions(
-        venvs.values_list("pk", flat=True),
-        library.org_id,
-        read_venvs_taking_any_version=lambda venv_ids: VenvService()._venvs_taking_any_version(
-            service.name(library), venvs.filter(pk__in=venv_ids)
-        ),
-    )
 
 
 def _record_binding_action(

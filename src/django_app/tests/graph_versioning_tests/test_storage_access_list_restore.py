@@ -174,18 +174,36 @@ def test_restore_brings_node_file_lists_back(flow, editor, report, notes):
     assert _inline_rows(TaskNode.objects.get(graph=flow)) == [
         ("notes.txt", ALLOW, UNSET, DENY, UNSET)
     ]
-    # The stored form: the key repeats the node's field, each row names its file by id.
+    # The stored form: the key repeats the node's field, each row names its file by id
+    # under the key a node's row has on the wire.
     (snapshot_python_node,) = [
         node for node in version.snapshot["nodes"] if node["node_type"] == "PythonNode"
     ]
     assert snapshot_python_node["storage_access_list"] == [
         {
-            "storage_file_id": report.pk,
+            "storage_file": report.pk,
             "can_list": UNSET,
             "can_view": ALLOW,
             "can_edit": ALLOW,
             "can_delete": UNSET,
         }
+    ]
+
+
+@pytest.mark.django_db
+def test_a_version_saved_with_the_earlier_row_key_restores_its_rows(flow, editor, report):
+    _python_node(flow, (report, {"can_view": ALLOW}))
+    version = _save(flow)
+    for node in version.snapshot["nodes"]:
+        for row in node.get("storage_access_list") or []:
+            row["storage_file_id"] = row.pop("storage_file")
+    version.save(update_fields=["snapshot"])
+    NodeStorageAccessItem.objects.all().delete()
+
+    _restore(version, editor)
+
+    assert _rows(PythonNode.objects.get(graph=flow).storage_access_list) == [
+        ("report.csv", UNSET, ALLOW, UNSET, UNSET)
     ]
 
 

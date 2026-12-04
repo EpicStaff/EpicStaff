@@ -58,10 +58,7 @@ class RecycleBinBulkService:
             try:
                 if _assert_may_restore is not None:
                     _assert_may_restore([root])
-                trigger_node_access.assert_user_may_restore(user, org_id, root)
-                secret_code_access.assert_user_may_restore(user, org_id, root)
-                if resource._assert_may_restore_file_access is not None:
-                    resource._assert_may_restore_file_access(user, org_id, root)
+                _assert_user_may_restore(resource, user, org_id, root)
                 result.restored.append(RestoreService.restore(root))
             except Exception as error:  # one item mustn't stop the rest; reported per item
                 result.failed.append(cls._failure(resource, root, error))
@@ -128,3 +125,15 @@ class RecycleBinBulkService:
         return BulkFailure(
             id=pk or root.pk, name=getattr(root, resource.name_field), message=message
         )
+
+
+def _assert_user_may_restore(resource: BinResource, user, org_id: int, root) -> None:
+    """Ask what restoring `root` brings back of the caller: its trigger nodes, its secret code, its file access.
+
+    The one chain a single and a bulk restore both run, after the viewset's own check of
+    the item. A system restore (`RestoreService.restore` alone) asks none of it.
+    """
+    trigger_node_access.assert_user_may_restore(user, org_id, root)
+    secret_code_access.assert_user_may_restore(user, org_id, root)
+    if resource._assert_may_restore_file_access is not None:
+        resource._assert_may_restore_file_access(user, org_id, root)

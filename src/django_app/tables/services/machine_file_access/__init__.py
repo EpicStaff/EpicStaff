@@ -18,6 +18,13 @@ else:
   flow from it brings back.
 - `tool_lock`: what changing a python tool's code or a venv's libraries requires: every
   file action of the machines that code runs with (`PythonToolCodeLock`).
-- `rows`: reading rows, stored or about to be saved, for all of the above.
+- `rows`: reading rows, stored or about to be saved, and the storage tools surfaces
+  allow, for all of the above.
 - `errors`: the errors of this package.
+
+Who is checked when no person acts: an import without entity permissions and a system
+restore (a recycle-bin `RestoreService.restore` or a version restore called without a
+user) are trusted system paths and hold everything. Every other path without a user (a
+copy, a flow made from a version, a node serializer without a request) holds nothing:
+it keeps no allowed flag and attaches no surface that grants one (fail closed).
 """

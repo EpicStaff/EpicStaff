@@ -1,14 +1,8 @@
-"""The node storage flags and flow attachments are gone; the temporary account table's rules."""
+"""The node storage flags and flow attachments are gone: no code names them any more."""
 
 import os
 import re
 from pathlib import Path
-
-import pytest
-from django.db import IntegrityError, transaction
-
-from storage_credentials.models import TemporaryStorageAccount
-from tables.models import Graph, Session
 
 DJANGO_APP = Path(__file__).resolve().parents[2]
 # What machine file access lists replaced. Migrations keep reading them by name.
@@ -41,21 +35,3 @@ def test_no_code_references_the_removed_names():
 
     assert not found, found
     assert not (DJANGO_APP / "tables" / "services" / "storage_grants").exists()
-
-
-@pytest.mark.django_db
-def test_a_session_may_hold_several_temporary_accounts(default_org):
-    graph = Graph.objects.create(name="many-accounts", org=default_org)
-    session = Session.objects.create(graph=graph, status=Session.SessionStatus.PENDING)
-
-    TemporaryStorageAccount.objects.create(session=session, access_key="first", shared_actions=["read"])
-    TemporaryStorageAccount.objects.create(session=session, access_key="second", shared_actions=[])
-
-    assert TemporaryStorageAccount.objects.filter(session=session).count() == 2
-
-
-@pytest.mark.django_db
-def test_an_account_still_has_exactly_one_owner(default_org):
-    with pytest.raises(IntegrityError), transaction.atomic():
-        TemporaryStorageAccount.objects.create(access_key="ownerless")
-

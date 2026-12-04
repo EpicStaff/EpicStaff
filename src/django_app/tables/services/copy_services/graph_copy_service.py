@@ -48,6 +48,7 @@ class GraphCopyService(BaseCopyService):
         # file access copy, which also collects what the copier's ceiling drops.
         actor = SecretActor.for_user(user, target_org_id)
         file_access = _FileAccessCopy.for_user(user, target_org_id)
+        file_access.judge_rows_of_graph(graph, target_org_id)
 
         new_graph = Graph.objects.create(
             name=next_copy_name(Graph, org_id=target_org_id, base_name=base_name),

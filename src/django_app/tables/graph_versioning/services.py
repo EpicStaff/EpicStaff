@@ -27,6 +27,7 @@ from tables.services.machine_file_access.ceiling import (
 from tables.services.machine_file_access.copying import _FileAccessCopy
 from tables.services.machine_file_access.versions import (
     _drop_rows_of_missing_files,
+    _show_only_viewable_files_of,
     _VersionFileAccess,
 )
 from tables.services.secrets.python_code_sites import GRAPH_PYTHON_CODE_SITES
@@ -416,6 +417,7 @@ class GraphVersioningService:
         }
         if "metadata" in snapshot:
             snapshot = {**snapshot, "metadata": _scrub_plaintext_secrets(snapshot["metadata"])}
+        _show_only_viewable_files_of(snapshot["nodes"], user, version.graph.org_id)
         recorded_authorship = snapshot.pop("node_authorship", None)
         recorded_last_edits = snapshot.pop("node_last_edit", None)
         return {

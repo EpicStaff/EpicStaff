@@ -1,4 +1,4 @@
-"""The stored file access rows of the nodes one save checks, read together."""
+"""The stored file access rows of the nodes one save checks, and the storage tools they allow, read together."""
 
 from collections.abc import Callable, Hashable, Iterable, Mapping
 from functools import partial
@@ -11,6 +11,8 @@ from tables.services.machine_file_access.node_lists import _MACHINE_SLOTS
 from tables.services.machine_file_access.rows import (
     _INLINE_SURFACE_ROWS,
     _ROW_COLUMNS,
+    _storage_tools_by_node,
+    _storage_tools_by_surface,
     _surface_rows,
 )
 
@@ -59,10 +61,11 @@ class _StoredNodeRows:
 
     A save checking several nodes (the flow bulk save) names each one first (`expect`);
     the first check then reads the stored rows of all of them: every node list in one
-    query, each task or agent node model's attached surfaces and own surface rows in
-    one query each, and the rows of every surface those nodes list or are saved with in
-    one more. A save writes only the rows of the node it saves, and never a surface's
-    own rows, so each node's check reads what it would have read alone. A node checked
+    query, each task or agent node model's attached surfaces, own surface rows and own
+    surface storage tools in one query each, and the rows and the storage tools of every
+    surface those nodes list or are saved with in one more each. A save writes only the
+    rows of the node it saves, and never a surface's own rows or tools, so each node's
+    check reads what it would have read alone. A node checked
     twice in one save reads its rows afresh the second time: its first save may have
     changed them.
     """
@@ -88,7 +91,15 @@ class _StoredNodeRows:
             )
             for model in _INLINE_SURFACE_ROWS
         }
-        self._rows_by_surface: tuple[set[int], dict[int, list[FileAccessRow]]] | None = None
+        self._inline_tools = {
+            model: _ReadOnce(
+                partial(self._surface_nodes.get, model, set()),
+                partial(_storage_tools_by_node, model),
+                set,
+            )
+            for model in _INLINE_SURFACE_ROWS
+        }
+        self._by_surface: dict[Callable, tuple[set[int], dict]] = {}
 
     @classmethod
     def for_save(
@@ -130,9 +141,23 @@ class _StoredNodeRows:
         """Return the stored rows of a task or agent node's own surface."""
         return self._inline_rows[model].take(node.pk)
 
+    def inline_storage_tools(self, model: type[Model], node: Model) -> set[int]:
+        """Return the tools using storage a task or agent node's own surface allows."""
+        return self._inline_tools[model].take(node.pk)
+
     def rows_by_surface(self, surface_ids: Iterable[int]) -> dict[int, list[FileAccessRow]]:
         """Return the rows of each of the surfaces, by surface id, as `_surface_rows` does."""
-        if self._rows_by_surface is None:
+        return self._of_surfaces(_surface_rows, surface_ids)
+
+    def storage_tools_by_surface(self, surface_ids: Iterable[int]) -> dict[int, set[int]]:
+        """Return the tools using storage each of the surfaces allows, as `_storage_tools_by_surface` does."""
+        return self._of_surfaces(_storage_tools_by_surface, surface_ids)
+
+    def _of_surfaces[Value](
+        self, read: Callable[[set[int]], dict[int, Value]], surface_ids: Iterable[int]
+    ) -> dict[int, Value]:
+        """What `read` gives each surface: read once for every surface the save names, then per miss."""
+        if read not in self._by_surface:
             covered = self._incoming_surface_ids.union(
                 *(
                     ids
@@ -140,11 +165,11 @@ class _StoredNodeRows:
                     for ids in reader.batch()[1].values()
                 )
             )
-            self._rows_by_surface = (covered, _surface_rows(covered))
-        covered, rows = self._rows_by_surface
+            self._by_surface[read] = (covered, read(covered))
+        covered, values = self._by_surface[read]
         wanted = set(surface_ids)
-        found = {surface_id: rows[surface_id] for surface_id in wanted & rows.keys()}
-        return found | _surface_rows(wanted - covered)
+        found = {surface_id: values[surface_id] for surface_id in wanted & values.keys()}
+        return found | read(wanted - covered)
 
     def _expected_list_ids(self) -> set[int]:
         return {

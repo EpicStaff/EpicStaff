@@ -24,15 +24,16 @@ from tables.serializers.recycle_bin_serializers import (
 )
 from tables.services.recycle_bin.bin_contents_service import BinContentsService
 from tables.services.recycle_bin.bin_service import DEFAULT_ENTRY_ORDERING, RecycleBinService
-from tables.services.recycle_bin.bulk_service import RecycleBinBulkService
+from tables.services.recycle_bin.bulk_service import (
+    RecycleBinBulkService,
+    _assert_user_may_restore,
+)
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tables.services.recycle_bin.presentation import BinPresentation, bin_presentations
 from tables.services.recycle_bin.purge_service import PurgeService
 from tables.services.recycle_bin.registry import BinResource, bin_resources
 from tables.services.recycle_bin.restore_service import RestoreService
 from tables.services.recycle_bin.sources import RecycleBinSource
-from tables.services.secrets.secret_code_inspector import secret_code_access
-from tables.services.trigger_nodes import trigger_node_access
 from tables.swagger_schemas.recycle_bin_schemas import (
     RECYCLE_BIN_CONTENTS_GET,
     RECYCLE_BIN_LIST_GET,
@@ -174,11 +175,7 @@ class RecycleBinActionsMixin:
     def restore(self, request, pk=None):
         root = self._get_binned_or_404(pk)
         self._assert_may_restore([root])
-        trigger_node_access.assert_user_may_restore(request.user, self.get_active_org_id(), root)
-        secret_code_access.assert_user_may_restore(request.user, self.get_active_org_id(), root)
-        file_access_check = self._bin_resource()._assert_may_restore_file_access
-        if file_access_check is not None:
-            file_access_check(request.user, self.get_active_org_id(), root)
+        _assert_user_may_restore(self._bin_resource(), request.user, self.get_active_org_id(), root)
         result = RestoreService.restore(root)
         resource = self._bin_resource()
         restored = result.object

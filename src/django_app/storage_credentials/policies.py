@@ -179,7 +179,7 @@ def build_temporary_policy(
     bucket_arn = f"arn:aws:s3:::{bucket}"
     trash_folders = [f"{normalized_prefix}/{TRASH_DIRECTORY}"]
     listable = _listed(allowed_on)
-    # ponytail: a Deny on a folder's own prefixes stops listing it directly, but a
+    # NOTE: a Deny on a folder's own prefixes stops listing it directly, but a
     # recursive listing (no delimiter) of an allowed folder above it still returns the
     # names, never the content, of what lies in it: an S3 policy cannot filter listing
     # results by key. Hiding the names needs a listing proxy in front of storage.

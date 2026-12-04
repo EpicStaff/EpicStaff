@@ -13,37 +13,27 @@ versions of a custom library it allows, so those versions are locked by the same
 from collections.abc import Callable, Hashable, Iterable
 
 from agents.models.agent_models import AgentDefaultSurface, AgentDefinition
-from agents.models.surface_models import (
-    AgentInlineSurfacePythonTool,
-    InlineSurfacePythonTool,
-    Surface,
-    SurfacePythonTool,
-    ToolMode,
-)
-from django.db.models import Model, Q
+from agents.models.surface_models import Surface, SurfacePythonTool, ToolMode
+from django.db.models import Model, Q, QuerySet
 from tables.models import PythonCodeTool
-from tables.models.graph_models import AgentNode, TaskNode
 from tables.models.node_storage_access_models import NodeStorageAccessItem
 from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling
 from tables.services.machine_file_access.compiler import FileAccessRow
 from tables.services.machine_file_access.default_surfaces import _reaching
-from tables.services.machine_file_access.errors import _RunsWithFileAccessDeniedError
+from tables.services.machine_file_access.errors import (
+    MachineFileAccessDeniedError,
+    _RunsWithFileAccessDeniedError,
+)
 from tables.services.machine_file_access.node_lists import _MACHINE_SLOTS, _python_code_changed
 from tables.services.machine_file_access.rows import (
     _INLINE_SURFACE_ROWS,
+    _INLINE_TOOL_CONNECTIONS,
     _ROW_COLUMNS,
     _rows_in,
     _surface_rows,
 )
 from tables.services.secrets.python_code_sites import GRAPH_PYTHON_CODE_SITES
 from tables.services.secrets.secret_use_checks import installed_libraries
-
-# The python tool connections of a task or agent node's own surface; the path from one to
-# its node is the one its storage items take (`_INLINE_SURFACE_ROWS`).
-_INLINE_TOOL_CONNECTIONS: dict[type[Model], type[Model]] = {
-    TaskNode: InlineSurfacePythonTool,
-    AgentNode: AgentInlineSurfacePythonTool,
-}
 
 _VENV_LIBRARIES_LOCKED = (
     "Code that runs in this virtual environment has file access you don't have. "
@@ -94,7 +84,7 @@ class PythonToolCodeLock:
         surfaces_by_machine: dict[Hashable, set[int]] = {}
         own_rows_by_machine: dict[Hashable, list[FileAccessRow]] = {}
         for model, connection_model in _INLINE_TOOL_CONNECTIONS.items():
-            item_model, node_path = _INLINE_SURFACE_ROWS[model]
+            _, node_path = _INLINE_SURFACE_ROWS[model]
             nodes = model.all_objects.filter(graph__org_id=org_id)
             inline_nodes_by_tool = _grouped(
                 connection_model.all_objects.filter(
@@ -105,20 +95,10 @@ class PythonToolCodeLock:
                 Q(surface_list__in=catalog_surface_ids)
                 | Q(pk__in=set().union(*inline_nodes_by_tool.values()))
             )
-            surfaces_by_node = _grouped(
-                model.all_objects.filter(pk__in=reached_nodes.values("pk")).values_list(
-                    "pk", "surface_list"
-                )
-            )
-            own_rows_by_node = _rows_by_key(
-                item_model.all_objects.filter(**{f"{node_path}__in": surfaces_by_node}).values_list(
-                    node_path, *_ROW_COLUMNS
-                )
-            )
-            for node_id, surface_ids in surfaces_by_node.items():
-                machine = (model, node_id)
+            for machine, (surface_ids, own_rows) in _node_machines(model, reached_nodes).items():
+                _, node_id = machine
                 surfaces_by_machine[machine] = surface_ids
-                own_rows_by_machine[machine] = own_rows_by_node.get(node_id, [])
+                own_rows_by_machine[machine] = own_rows
                 for tool_id in tool_ids:
                     if surface_ids & catalog_surfaces_by_tool.get(
                         tool_id, set()
@@ -215,8 +195,7 @@ class PythonToolCodeLock:
         """
         if not _save_changes_what_tool_runs(tool, validated_data):
             return
-        rows = self.rows_reached_by_tool([tool.pk], tool.org_id).get(tool.pk, [])
-        refusal = self._ceiling.refusal(before=(), after=rows)
+        refusal = self._refusal_of_changing(tool)
         if refusal is not None:
             raise _RunsWithFileAccessDeniedError(refusal=refusal, message=_tool_locked(tool))
 
@@ -228,8 +207,12 @@ class PythonToolCodeLock:
         """
         if not tool.use_storage:
             return None
+        return None if self._refusal_of_changing(tool) is None else _tool_locked(tool)
+
+    def _refusal_of_changing(self, tool: PythonCodeTool) -> MachineFileAccessDeniedError | None:
+        """The ceiling's refusal of every row the tool runs with, or None when the saver holds them all."""
         rows = self.rows_reached_by_tool([tool.pk], tool.org_id).get(tool.pk, [])
-        return _tool_locked(tool) if self._ceiling._keys_refused({tool.pk: rows}) else None
+        return self._ceiling.refusal(before=(), after=rows)
 
     def _libs_lock_reasons(self, binding_ids: Iterable[int], org_id: int) -> dict[int, str]:
         """Why the saver may not change each venv's libraries, by binding id; a free venv has no entry.
@@ -297,6 +280,58 @@ class PythonToolCodeLock:
             raise _RunsWithFileAccessDeniedError(
                 refusal=refusal, message=_CUSTOM_LIBRARY_VERSIONS_LOCKED
             )
+
+
+def _rows_of_machines_using_surface(
+    surface: Model, rows: list[FileAccessRow]
+) -> list[list[FileAccessRow]]:
+    """The rows each machine using `surface` runs with once the surface holds `rows`.
+
+    A machine uses it as a tool does (`PythonToolCodeLock.rows_reached_by_tool`): a task
+    or agent node listing it, binned ones included, with all its surfaces' rows and its
+    own; an agent whose realtime chat it reaches, with the rows of every surface reaching
+    it. A fixed number of queries, whatever the number of machines.
+    """
+    machines: dict[Hashable, tuple[set[int], list[FileAccessRow]]] = {}
+    for model in _INLINE_TOOL_CONNECTIONS:
+        machines |= _node_machines(
+            model, model.all_objects.filter(graph__org_id=surface.org_id, surface_list=surface)
+        )
+    for agent_id, surface_ids in _realtime_surfaces_of_agents_using(
+        {surface.pk}, surface.org_id
+    ).items():
+        machines[(AgentDefinition, agent_id)] = (surface_ids, [])
+    rows_by_surface = _surface_rows(
+        set().union(*(surface_ids for surface_ids, _ in machines.values())), include_binned=True
+    )
+    rows_by_surface[surface.pk] = rows
+    return [
+        [*_rows_in(rows_by_surface, surface_ids), *own_rows]
+        for surface_ids, own_rows in machines.values()
+    ]
+
+
+def _node_machines(
+    model: type[Model], nodes: QuerySet
+) -> dict[Hashable, tuple[set[int], list[FileAccessRow]]]:
+    """Each of these task or agent nodes as a machine: the surfaces it lists and its own surface's rows.
+
+    Keyed by (model, node id); binned surfaces and rows are counted, as a restore brings
+    them back. Two queries.
+    """
+    item_model, node_path = _INLINE_SURFACE_ROWS[model]
+    surfaces_by_node = _grouped(
+        model.all_objects.filter(pk__in=nodes.values("pk")).values_list("pk", "surface_list")
+    )
+    own_rows_by_node = _rows_by_key(
+        item_model.all_objects.filter(**{f"{node_path}__in": surfaces_by_node}).values_list(
+            node_path, *_ROW_COLUMNS
+        )
+    )
+    return {
+        (model, node_id): (surface_ids, own_rows_by_node.get(node_id, []))
+        for node_id, surface_ids in surfaces_by_node.items()
+    }
 
 
 def _save_changes_what_tool_runs(tool: PythonCodeTool, validated_data: dict) -> bool:

@@ -289,6 +289,7 @@ from tables.services.import_export_service import (
 )
 from tables.services.key_value_table_service import KeyValueTableService
 from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling
+from tables.services.machine_file_access.rows import _show_only_viewable_files
 from tables.services.machine_file_access.tool_lock import PythonToolCodeLock
 from tables.services.recycle_bin.sources import RecycleBinSource
 from tables.services.redis_service import RedisService
@@ -1061,12 +1062,7 @@ class GraphViewSet(
     @action(detail=True, methods=["get"], url_path="storage-access-summary")
     def storage_access_summary(self, request, pk=None):
         summary = _flow_storage_access_summary(self.get_object())
-        viewable_file_ids = self.get_entity_permission_resolver()._viewable_ids(
-            kind_for("file"), [entry["storage_file"] for entry in summary]
-        )
-        for entry in summary:
-            if entry["storage_file"] not in viewable_file_ids:
-                entry["storage_file"] = None
+        _show_only_viewable_files(summary, self.get_entity_permission_resolver())
         return Response(summary)
 
     @extend_schema(**GRAPH_DELETE_BY_UUID_DELETE)

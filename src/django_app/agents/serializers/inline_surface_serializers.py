@@ -31,6 +31,7 @@ from agents.serializers.surface_serializers import (
     SurfaceMcpToolWriteSerializer,
     SurfacePythonToolWriteSerializer,
     SurfaceStorageItemWriteSerializer,
+    _HiddenStorageFileReadsAsNullMixin,
 )
 from agents.validators.surface_validator import SurfaceValidator
 
@@ -58,7 +59,7 @@ class InlineSurfaceMcpToolReadSerializer(
 
 
 class InlineSurfaceStorageItemReadSerializer(
-    ReferenceNamesSerializerMixin, serializers.ModelSerializer
+    _HiddenStorageFileReadsAsNullMixin, ReferenceNamesSerializerMixin, serializers.ModelSerializer
 ):
     reference_name_fields = {"storage_file": "file"}
 
@@ -233,7 +234,7 @@ class AgentInlineSurfaceMcpToolReadSerializer(
 
 
 class AgentInlineSurfaceStorageItemReadSerializer(
-    ReferenceNamesSerializerMixin, serializers.ModelSerializer
+    _HiddenStorageFileReadsAsNullMixin, ReferenceNamesSerializerMixin, serializers.ModelSerializer
 ):
     reference_name_fields = {"storage_file": "file"}
 

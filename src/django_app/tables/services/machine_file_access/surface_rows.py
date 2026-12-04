@@ -21,9 +21,13 @@ from tables.services.machine_file_access.rows import (
     _rows_in,
     _rows_of,
     _rows_of_data,
+    _storage_tools_by_surface,
+    _storage_tools_of_data,
     _surface_rows,
+    _tools_in,
 )
 from tables.services.machine_file_access.stored_rows import _StoredNodeRows
+from tables.services.machine_file_access.tool_lock import _rows_of_machines_using_surface
 
 
 def _assert_node_surfaces_may_be_set(
@@ -39,9 +43,12 @@ def _assert_node_surfaces_may_be_set(
     compared as one set before and after the save: only what becomes reachable needs the
     saver's actions (`_newly_granted`: a new allow, or a deny taken away from under an
     allow), so attaching a surface with rows the saver does not hold is refused and an
-    unchanged node always saves. The node's own surface, when the save carries
-    it, must fit one credential. Runs before anything is written; the stored rows
-    come from `stored_rows`.
+    unchanged node always saves. A tool using storage that the save newly allows on the
+    node, through its own surface or a surface it attaches, runs with every row the node
+    has: that needs every action they allow (`assert_holds_all`), as changing code under
+    the rows does. The node's own surface, when the save carries it, must fit one
+    credential. Runs before anything is written; the stored rows and tools come from
+    `stored_rows`.
 
     Raises:
         MachineFileAccessTooLargeError: The node's own surface does not fit one credential.
@@ -51,20 +58,26 @@ def _assert_node_surfaces_may_be_set(
         return
     stored_surface_ids = set() if node is None else stored_rows.surface_ids(model, node)
     stored_inline_rows = [] if node is None else stored_rows.inline_rows(model, node)
+    stored_inline_tools = set() if node is None else stored_rows.inline_storage_tools(model, node)
     surface_ids = (
         {surface.pk for surface in validated_data["surface_list"]}
         if "surface_list" in validated_data
         else stored_surface_ids
     )
-    inline_rows = stored_inline_rows
+    inline_rows, inline_tools = stored_inline_rows, stored_inline_tools
     if "inline_surface" in validated_data:
-        inline_data = validated_data["inline_surface"]
-        inline_rows = _rows_of_data(inline_data.get("storage_items", []) if inline_data else [])
+        inline_data = validated_data["inline_surface"] or {}
+        inline_rows = _rows_of_data(inline_data.get("storage_items", []))
+        inline_tools = _storage_tools_of_data(inline_data.get("python_tools", []))
         _assert_fits(inline_rows)
     surface_rows = stored_rows.rows_by_surface(stored_surface_ids | surface_ids)
-    ceiling.assert_may_set(
+    surface_tools = stored_rows.storage_tools_by_surface(stored_surface_ids | surface_ids)
+    tools_before = stored_inline_tools | _tools_in(surface_tools, stored_surface_ids)
+    tools_after = inline_tools | _tools_in(surface_tools, surface_ids)
+    ceiling._assert_may_change(
         before=[*_rows_in(surface_rows, stored_surface_ids), *stored_inline_rows],
         after=[*_rows_in(surface_rows, surface_ids), *inline_rows],
+        code_runs_anew=bool(tools_after - tools_before),
     )
 
 
@@ -76,7 +89,10 @@ def _assert_surface_rows_may_be_set(
     Its own rows, when the save carries them, must fit one credential and need the
     saver's actions for what they newly make reachable. The surface is one list among
     others its agents combine, so a deny it gives up needs the action it denied, even
-    when the allow it held back comes from another surface. Handing a stored surface to
+    when the allow it held back comes from another surface. A tool using storage that
+    the save newly allows on a stored surface runs with every row of each machine using
+    it (`_rows_of_machines_using_surface`): that needs every action they allow, as
+    changing code under the rows does. One refusal for all of it. Handing a stored surface to
     another owner agent, or to none, takes its rows, denies included, from the old
     owner's realtime chat (`_assert_old_owner_may_lose`) and gives the new owner's chat
     its rows as saved (`_assert_new_owner_may_get`). Runs before anything is written.
@@ -87,12 +103,22 @@ def _assert_surface_rows_may_be_set(
     """
     stored = [] if surface is None else _rows_of(SurfaceStorageItem.objects.filter(surface=surface))
     rows = stored
+    changes = []
     if "storage_items" in validated_data:
         rows = _rows_of_data(validated_data["storage_items"])
         _assert_fits(rows)
-        refusal = ceiling._refusal_of_each([(stored, rows)], meets_unseen_allows=True)
-        if refusal is not None:
-            raise refusal
+        changes.append((stored, rows))
+    # A new surface reaches no machine yet: attaching it is checked where it is attached.
+    if surface is not None and "python_tools" in validated_data:
+        stored_tools = _storage_tools_by_surface([surface.pk]).get(surface.pk, set())
+        if _storage_tools_of_data(validated_data["python_tools"]) - stored_tools:
+            changes.extend(
+                ((), machine_rows)
+                for machine_rows in _rows_of_machines_using_surface(surface, rows)
+            )
+    refusal = ceiling._refusal_of_each(changes, meets_unseen_allows=True)
+    if refusal is not None:
+        raise refusal
     # A new surface needs no owner check: every row of it was checked as added above.
     if surface is None or "owner_agent" not in validated_data:
         return
@@ -102,7 +128,12 @@ def _assert_surface_rows_may_be_set(
     if surface.owner_agent_id is not None:
         _assert_old_owner_may_lose(ceiling, surface.owner_agent, surface.pk)
     if new_owner is not None:
-        _assert_new_owner_may_get(ceiling, new_owner, surface.pk, rows)
+        tools = (
+            _storage_tools_of_data(validated_data["python_tools"])
+            if "python_tools" in validated_data
+            else _storage_tools_by_surface([surface.pk]).get(surface.pk, set())
+        )
+        _assert_new_owner_may_get(ceiling, new_owner, surface.pk, rows, tools)
 
 
 def _assert_surfaces_may_be_binned(
@@ -159,19 +190,17 @@ def _surfaces_refused_anew(
     """The surfaces among `surface_ids` whose rows the saver may not attach anywhere anew.
 
     Attaching a surface anew counts as adding every row it has. One query for the rows,
-    then the ceiling's queries for each surface that grants something.
+    then the ceiling's queries once for every surface (`_keys_refused`).
     """
-    rows_by_surface = _surface_rows(surface_ids)
-    return {
-        surface_id
-        for surface_id, rows in rows_by_surface.items()
-        if ceiling.refusal(before=(), after=rows) is not None
-    }
+    return ceiling._keys_refused(_surface_rows(surface_ids))
 
 
 def _refusal_of_attaching(
     ceiling: MachineFileAccessCeiling, surface_ids: Iterable[int]
 ) -> MachineFileAccessDeniedError | None:
-    """The ceiling's refusal of the surfaces' rows judged together: a file reached twice counts once."""
+    """The ceiling's refusal of the surfaces' rows judged together: a file reached twice counts once.
+
+    The wording of what `_surfaces_refused_anew` found, judged by the same ceiling.
+    """
     rows_by_surface = _surface_rows(surface_ids)
     return ceiling.refusal(before=(), after=_rows_in(rows_by_surface, rows_by_surface))

@@ -1,15 +1,11 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from agents.models.agent_models import (
-    AgentDefaultSurface,
-    AgentDefinition,
-    SurfacePlace,
-)
+from agents.models.agent_models import AgentDefaultSurface, AgentDefinition
 from agents.serializers.surface_serializers import SurfaceReadSerializer
+from agents.services.realtime_surface_reach import _surfaces_reaching_realtime
 from agents.services.surface_combine_service import SurfaceCombineService
 from ai_models.services.config_parameters import (
     embedding_config_parameters,
@@ -41,6 +37,7 @@ from tables.services.machine_file_access.compiler import (
     CompiledFileAccess,
     MachineFileAccessCompiler,
 )
+from tables.services.machine_file_access.rows import _rows_naming_files
 from tables.services.rag_lookup_service import RagLookupService
 
 if TYPE_CHECKING:
@@ -80,31 +77,6 @@ class RealtimeKnowledgeResolution:
     rag_llm_connection: dict[str, str] | None = None
     rag_embedder_parameters: dict[str, Any] | None = None
     rag_llm_parameters: dict[str, Any] | None = None
-
-
-def _surfaces_reaching_realtime(
-    default_rows: Iterable[tuple[int, str]], owned_surface_ids: Iterable[int]
-) -> list[int]:
-    """The surfaces a realtime chat with an agent gets, by id: the one rule of which do.
-
-    Its default surfaces placed for all or realtime, then the surfaces it owns that have
-    no default-surface row. Any row for a surface, whatever its place, opts an owned
-    surface out of that implicit "all", even one scoping it to chat or flow.
-
-    Args:
-        default_rows: The agent's default-surface rows as (surface id, place).
-        owned_surface_ids: The surfaces the agent owns, in the order they are combined.
-    """
-    default_rows = list(default_rows)
-    explicit_surface_ids = {surface_id for surface_id, _ in default_rows}
-    return [
-        *(
-            surface_id
-            for surface_id, place in default_rows
-            if place in (SurfacePlace.ALL, SurfacePlace.REALTIME)
-        ),
-        *(surface_id for surface_id in owned_surface_ids if surface_id not in explicit_surface_ids),
-    ]
 
 
 GRAPH_SEARCH_CONFIG_FIELDS: tuple[tuple[str, type], ...] = (
@@ -224,16 +196,7 @@ class RealtimeSurfaceService:
             pk__in=[entry["storage_file"] for entry in storage_item_entries], org_id=org_id
         ).in_bulk()
         return MachineFileAccessCompiler().compile(
-            (
-                files_by_id[entry["storage_file"]].path,
-                files_by_id[entry["storage_file"]].item_type,
-                entry["can_list"],
-                entry["can_view"],
-                entry["can_edit"],
-                entry["can_delete"],
-            )
-            for entry in storage_item_entries
-            if entry["storage_file"] in files_by_id
+            _rows_naming_files(storage_item_entries, files_by_id)
         )
 
     def _warn_on_mcp_tools(self, mcp_tool_entries: list[dict]) -> None:

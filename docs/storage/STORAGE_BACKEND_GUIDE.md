@@ -398,11 +398,13 @@ through the same `_mint_and_persist()`:
 
 Minting itself (`_mint_and_persist()`):
 
-- Builds an IAM policy scoped to `org_<id>/<allowed_paths>` — the allowed
-  paths are first validated and org-prefixed by `CredentialScopeValidator`
-  (`scope_validator.py`), which fails closed on an empty, malformed, or
-  org-escaping path list. This is what stops a session from ever being handed
-  a credential wider than the union of its own nodes' declared paths.
+- Builds an IAM policy (`build_temporary_policy`, `policies.py`) from the
+  run's compiled machine file access lists (`MachineFileAccessCompiler`): each
+  entry gets exactly the actions its rows allow, a denied action becomes an
+  explicit Deny, and the run's own folders get every action. Every path is
+  placed under `org_<id>/` there, and one that does not resolve to a key under
+  it, or lies in the org's recycle bin, is refused. This is what stops a run
+  from ever being handed a credential wider than its machines' lists.
   `build_temporary_policy` also refuses any path containing `*`, `?` or `${`:
   IAM reads them as wildcards or a policy variable, so a folder named `*`
   would grant the whole org prefix. A bare `$` is allowed.
