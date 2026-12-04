@@ -144,7 +144,7 @@ describe('isTreeNodeMenuItemAllowed', () => {
     const readerNode: BranchTreeNode = { kind: 'agent', agentId: READER, label: 'Invoice Reader', children: [] };
     const allowedLabels = (surfaces: Surface[], granted: string[]): string[] =>
         treeNodeMenuItems(readerNode)
-            .filter((item) => isTreeNodeMenuItemAllowed(readerNode, item, surfaces, userWith(...granted)))
+            .filter((item) => isTreeNodeMenuItemAllowed(readerNode, item, surfaces, userWith(...granted), []))
             .map((item) => item.label);
 
     it('drops Duplicate from the menu of an agent owning a surface when the user cannot create surfaces', () => {
@@ -156,5 +156,40 @@ describe('isTreeNodeMenuItemAllowed', () => {
             'Duplicate',
             'View details',
         ]);
+    });
+
+    it.each([
+        { case: 'without Edit or Delete hides Delete', actions: [ActionCode.Read, ActionCode.Export], delete: false },
+        { case: 'with Delete shows Delete', actions: [ActionCode.Read, ActionCode.Delete], delete: true },
+    ])('judges an agent row on that agent: an agent $case, whatever the role grants', ({ actions, delete: shown }) => {
+        const everything = { can: (): boolean => true };
+        const agents = [{ id: READER, entity_actions_allowed: actions }];
+
+        const labels = treeNodeMenuItems(readerNode)
+            .filter((item) => isTreeNodeMenuItemAllowed(readerNode, item, [], everything, agents))
+            .map((item) => item.label);
+
+        expect(labels.includes('Delete')).toBe(shown);
+    });
+
+    it('offers "Detach from agent" only when the owner agent allows Edit', () => {
+        const surfaceNode: BranchTreeNode = {
+            kind: 'surface',
+            surfaceId: 20,
+            ownerAgentId: READER,
+            label: 'Inbox',
+        };
+        const everything = { can: (): boolean => true };
+        const detachOffered = (actions: ActionCode[]): boolean =>
+            treeNodeMenuItems(surfaceNode)
+                .filter((item) =>
+                    isTreeNodeMenuItemAllowed(surfaceNode, item, [], everything, [
+                        { id: READER, entity_actions_allowed: actions },
+                    ])
+                )
+                .some((item) => item.label === 'Detach from agent');
+
+        expect(detachOffered([ActionCode.Read])).toBe(false);
+        expect(detachOffered([ActionCode.Read, ActionCode.Update])).toBe(true);
     });
 });

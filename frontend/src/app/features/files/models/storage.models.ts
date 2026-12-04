@@ -177,13 +177,6 @@ export interface SessionOutputFile {
     size?: number;
 }
 
-export interface GraphFileRecord {
-    id: number;
-    graph_id: number;
-    path: string;
-    added_at: string;
-}
-
 export type StorageAction = 'read' | 'write' | 'read_write';
 
 export interface ProjectStorageConfig {

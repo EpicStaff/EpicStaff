@@ -899,7 +899,6 @@ describe('flow toolbar keys', () => {
         ['flow.chat', 'Alt+KeyC'],
         ['flow.curl', 'Alt+KeyK'],
         ['flow.auto-arrange', 'Alt+KeyL'],
-        ['flow.add-files', 'Alt+KeyU'],
         ['flow.export-import', 'Alt+KeyX'],
         ['flow.extract-subflow', 'Alt+KeyG'],
         ['flow.settings', 'Alt+Comma'],

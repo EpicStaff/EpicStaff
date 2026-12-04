@@ -24,7 +24,7 @@ import {
     PaginationControlsComponent,
     SearchComponent,
 } from '@shared/components';
-import { HasPermissionDirective } from '@shared/directives';
+import { HasEntityActionDirective, HasPermissionDirective } from '@shared/directives';
 import { ActionCode, DateRangeFilter, GraphSessionStatus, isTerminalSessionStatus, ResourceCode } from '@shared/models';
 import {
     catchError,
@@ -69,6 +69,7 @@ import { FlowSessionsTableComponent } from './flow-sessions-table.component';
         ActionDropdownButtonComponent,
         InputNumberComponent,
         HasPermissionDirective,
+        HasEntityActionDirective,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })

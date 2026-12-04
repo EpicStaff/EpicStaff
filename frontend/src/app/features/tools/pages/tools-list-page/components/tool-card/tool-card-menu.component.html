@@ -20,7 +20,7 @@
         <span class="label">Duplicate</span>
     </button>
     <button
-        *appHasPermission="[ResourceCode.Tools, ActionCode.Update]"
+        *appHasEntityAction="[tool(), ActionCode.Update, ResourceCode.Tools]"
         type="button"
         class="menu-item"
         role="menuitem"
@@ -30,7 +30,7 @@
         <span class="label">Manage labels</span>
     </button>
     <button
-        *appHasPermission="[ResourceCode.Tools, ActionCode.Export]"
+        *appHasEntityAction="[tool(), ActionCode.Export, ResourceCode.Tools]"
         type="button"
         class="menu-item"
         role="menuitem"
@@ -57,7 +57,7 @@
             <span class="label">View details</span>
         </button>
         <button
-            *appHasPermission="[ResourceCode.Tools, ActionCode.Delete]"
+            *appHasEntityAction="[tool(), ActionCode.Delete, ResourceCode.Tools]"
             type="button"
             class="menu-item"
             role="menuitem"

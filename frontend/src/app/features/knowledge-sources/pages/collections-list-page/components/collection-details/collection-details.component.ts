@@ -22,7 +22,7 @@ import {
     SelectItem,
     SpinnerComponent,
 } from '@shared/components';
-import { HasPermissionDirective } from '@shared/directives';
+import { HasEntityActionDirective, HasPermissionDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
 import { movedToRecycleBinMessage } from '@shared/utils';
 import { filter, switchMap, throwError } from 'rxjs';
@@ -65,6 +65,7 @@ const ALL_FILE_TYPES_ITEM: SelectItem<string | null> = { name: 'All types', valu
         AppSvgIconComponent,
         MatTooltipModule,
         HasPermissionDirective,
+        HasEntityActionDirective,
         CollectionDropTargetDirective,
         NewCollectionDropZoneComponent,
     ],

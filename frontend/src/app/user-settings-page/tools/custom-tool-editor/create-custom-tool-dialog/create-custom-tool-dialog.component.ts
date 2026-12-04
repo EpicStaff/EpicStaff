@@ -56,6 +56,7 @@ import {
     isSecretCodeLocked,
     SECRET_CODE_COPY_NEEDS_USE_MESSAGE,
     SECRET_CODE_NEEDS_USE_MESSAGE,
+    showCopyWarnings,
 } from '@shared/utils';
 import type { editor as MonacoEditor } from 'monaco-editor';
 import { EMPTY, Observable, of, timer } from 'rxjs';
@@ -638,6 +639,7 @@ export class CreateCustomToolDialogComponent {
                 tap((created) => {
                     this.toolsEvents.emitCustomToolCreated(created);
                     this.toast.success(`Tool copied as "${created.name}"`);
+                    showCopyWarnings(this.toast, created.warnings);
                 }),
                 catchError((err: HttpErrorResponse) => {
                     console.error('Error copying tool:', err);
@@ -711,7 +713,9 @@ export class CreateCustomToolDialogComponent {
 
         const request$ =
             action === 'fork' && editingTool
-                ? this.customToolsService.copyPythonCodeTool(editingTool.id)
+                ? this.customToolsService
+                      .copyPythonCodeTool(editingTool.id)
+                      .pipe(tap((copy) => showCopyWarnings(this.toast, copy.warnings)))
                 : editingTool
                   ? this.customToolsService.updatePythonCodeToolV2(editingTool.id, payload, {
                         confirmBrokenConnections,

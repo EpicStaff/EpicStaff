@@ -148,8 +148,9 @@ export class TreeNodeComponent implements OnInit {
     private readonly hoverMenuItems = computed(() => {
         const node = this.node();
         const surfaces = this.store.surfaces();
+        const agents = this.store.agents();
         return treeNodeMenuItems(node).filter((item) =>
-            isTreeNodeMenuItemAllowed(node, item, surfaces, this.permissionService)
+            isTreeNodeMenuItemAllowed(node, item, surfaces, this.permissionService, agents)
         );
     });
 

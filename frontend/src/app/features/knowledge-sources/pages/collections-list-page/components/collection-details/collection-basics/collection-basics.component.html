@@ -39,7 +39,7 @@
                     View details
                 </button>
                 <button
-                    *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Delete]"
+                    *appHasEntityAction="[collection(), ActionCode.Delete, ResourceCode.KnowledgeSources]"
                     cdkMenuItem
                     type="button"
                     class="basics-menu__item"

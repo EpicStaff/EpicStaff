@@ -37,12 +37,12 @@
                 (itemClick)="onActionClick($event, 'viewSessions')"
             ></app-flow-menu-item>
             <app-flow-menu-item
-                *appHasPermission="[ResourceCode.Flows, ActionCode.Use]"
+                *appHasEntityAction="[flow(), ActionCode.Use, ResourceCode.Flows]"
                 label="Run"
                 (itemClick)="onActionClick($event, 'run')"
             ></app-flow-menu-item>
             <app-flow-menu-item
-                *appHasPermission="[ResourceCode.Flows, ActionCode.Update]"
+                *appHasEntityAction="[flow(), ActionCode.Update, ResourceCode.Flows]"
                 label="Edit"
                 (itemClick)="onActionClick($event, 'rename')"
             ></app-flow-menu-item>
@@ -52,7 +52,7 @@
                 (itemClick)="onActionClick($event, 'copy')"
             ></app-flow-menu-item>
             <app-flow-menu-item
-                *appHasPermission="[ResourceCode.Flows, ActionCode.Export]"
+                *appHasEntityAction="[flow(), ActionCode.Export, ResourceCode.Flows]"
                 label="Export"
                 (itemClick)="onActionClick($event, 'export')"
             ></app-flow-menu-item>
@@ -62,7 +62,7 @@
                 (itemClick)="onActionClick($event, 'viewDetails')"
             ></app-flow-menu-item>
             <app-flow-menu-item
-                *appHasPermission="[ResourceCode.Flows, ActionCode.Delete]"
+                *appHasEntityAction="[flow(), ActionCode.Delete, ResourceCode.Flows]"
                 label="Delete"
                 [isDelete]="true"
                 (itemClick)="onActionClick($event, 'delete')"

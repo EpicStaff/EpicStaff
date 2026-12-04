@@ -1,3 +1,5 @@
+import type { EntityKind } from './roles.model';
+
 export enum ActionCode {
     Create = 'create',
     Read = 'read',
@@ -89,7 +91,7 @@ export interface MyOrgPermissionsResponse {
 
 /** An item named in a 403 refusal. `id` is null for an item the caller cannot open. */
 export interface DeniedEntity {
-    entity_type: string;
+    entity_type: EntityKind;
     id: number | null;
     name: string;
     action: ActionCode;

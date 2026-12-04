@@ -155,38 +155,53 @@
                 </button>
             }
 
-            @if (!renamingItem() || renamingItem()?.path !== node.path) {
+            @if (node.limited) {
+                <span
+                    class="storage-tree__lock"
+                    role="img"
+                    aria-label="Shown by name only"
+                    matTooltip="Shown by name only: you can open items inside it, not the folder"
+                >
+                    <app-svg-icon
+                        icon="lock"
+                        size="12px"
+                    ></app-svg-icon>
+                </span>
+            } @else if (!renamingItem() || renamingItem()?.path !== node.path) {
                 <div
                     class="storage-tree__hover-actions"
                     [class.storage-tree__hover-actions--visible]="hoveredItem() === node"
                 >
-                    <button
-                        *appHasPermission="[ResourceCode.Files, ActionCode.Create]"
-                        type="button"
-                        class="storage-tree__hover-btn storage-tree__hover-btn--plus"
-                        aria-label="Create folder"
-                        matTooltip="Create folder"
-                        (click)="onAddFolderClickForNode($event, node)"
-                    >
-                        <app-svg-icon
-                            icon="plus"
-                            size="1rem"
-                        ></app-svg-icon>
-                    </button>
-                    <button
-                        type="button"
-                        class="storage-tree__hover-btn"
-                        aria-label="More options"
-                        aria-haspopup="menu"
-                        [attr.aria-expanded]="contextMenuOpen() && contextMenuItem() === node"
-                        matTooltip="More options"
-                        (click)="onKebabClick($event, node)"
-                    >
-                        <app-svg-icon
-                            icon="dots-vertical"
-                            size="1rem"
-                        ></app-svg-icon>
-                    </button>
+                    @if (canCreateIn(folderOfNewItemsAt(node))) {
+                        <button
+                            type="button"
+                            class="storage-tree__hover-btn storage-tree__hover-btn--plus"
+                            aria-label="Create folder"
+                            matTooltip="Create folder"
+                            (click)="onAddFolderClickForNode($event, node)"
+                        >
+                            <app-svg-icon
+                                icon="plus"
+                                size="1rem"
+                            ></app-svg-icon>
+                        </button>
+                    }
+                    @if (!node.upload_only) {
+                        <button
+                            type="button"
+                            class="storage-tree__hover-btn"
+                            aria-label="More options"
+                            aria-haspopup="menu"
+                            [attr.aria-expanded]="contextMenuOpen() && contextMenuItem() === node"
+                            matTooltip="More options"
+                            (click)="onKebabClick($event, node)"
+                        >
+                            <app-svg-icon
+                                icon="dots-vertical"
+                                size="1rem"
+                            ></app-svg-icon>
+                        </button>
+                    }
                 </div>
             }
         </div>
@@ -270,8 +285,8 @@
             type="button"
             role="menuitem"
             class="storage-tree__context-menu-item"
-            [class.storage-tree__context-menu-item--disabled]="selectedPaths().size === 0"
-            [disabled]="selectedPaths().size === 0"
+            [class.storage-tree__context-menu-item--disabled]="!selectionAllows(ActionCode.Export)"
+            [disabled]="!selectionAllows(ActionCode.Export)"
             (click)="onMoreMenuAction('download-selected')"
         >
             Download selected
@@ -291,8 +306,8 @@
             type="button"
             role="menuitem"
             class="storage-tree__context-menu-item"
-            [class.storage-tree__context-menu-item--disabled]="selectedPaths().size === 0"
-            [disabled]="selectedPaths().size === 0"
+            [class.storage-tree__context-menu-item--disabled]="!selectionAllows(ActionCode.Delete)"
+            [disabled]="!selectionAllows(ActionCode.Delete)"
             (click)="onMoreMenuAction('delete-selected')"
         >
             Delete Selected
@@ -301,7 +316,7 @@
 }
 
 <!-- Context Menu Overlay -->
-@if (contextMenuOpen()) {
+@if (contextMenuOpen() && contextMenuItem(); as menuItem) {
     <div
         class="storage-tree__overlay"
         (click)="closeContextMenu()"
@@ -316,9 +331,9 @@
         [style.top.px]="contextMenuPosition().y"
         (keydown.escape)="closeMenuOnEscape($event)"
     >
-        @if (canGroupSelected()) {
+        @if (canGroupSelected() && selectionAllows(ActionCode.Update)) {
             <button
-                *appHasPermission="[ResourceCode.Files, [ActionCode.Create, ActionCode.Update]]"
+                *appHasPermission="[ResourceCode.Files, ActionCode.Create]"
                 type="button"
                 role="menuitem"
                 class="storage-tree__context-menu-item"
@@ -328,17 +343,6 @@
             </button>
             <div class="storage-tree__context-menu-divider"></div>
         }
-        <ng-container *appHasPermission="[ResourceCode.Flows, ActionCode.Read]">
-            <button
-                *appHasPermission="[ResourceCode.Flows, ActionCode.Update]"
-                type="button"
-                role="menuitem"
-                class="storage-tree__context-menu-item"
-                (click)="onContextMenuAction('add-to-flow')"
-            >
-                Add to flow
-            </button>
-        </ng-container>
         @if (canAddToCollection()) {
             <button
                 type="button"
@@ -350,7 +354,7 @@
             </button>
         }
         <button
-            *appHasPermission="[ResourceCode.Files, ActionCode.Export]"
+            *appHasEntityAction="[menuItem, ActionCode.Export, ResourceCode.Files]"
             type="button"
             role="menuitem"
             class="storage-tree__context-menu-item"
@@ -359,7 +363,7 @@
             Download
         </button>
         <button
-            *appHasPermission="[ResourceCode.Files, ActionCode.Update]"
+            *appHasPermission="[ResourceCode.Files, ActionCode.Create]"
             type="button"
             role="menuitem"
             class="storage-tree__context-menu-item"
@@ -367,17 +371,18 @@
         >
             Copy to...
         </button>
+        @if (canCreateIn(parentFolderPathOf(menuItem))) {
+            <button
+                type="button"
+                role="menuitem"
+                class="storage-tree__context-menu-item"
+                (click)="onContextMenuAction('duplicate-here')"
+            >
+                Duplicate here
+            </button>
+        }
         <button
-            *appHasPermission="[ResourceCode.Files, ActionCode.Update]"
-            type="button"
-            role="menuitem"
-            class="storage-tree__context-menu-item"
-            (click)="onContextMenuAction('duplicate-here')"
-        >
-            Duplicate here
-        </button>
-        <button
-            *appHasPermission="[ResourceCode.Files, ActionCode.Update]"
+            *appHasEntityAction="[menuItem, ActionCode.Update, ResourceCode.Files]"
             type="button"
             role="menuitem"
             class="storage-tree__context-menu-item"
@@ -393,15 +398,16 @@
         >
             View details
         </button>
-        <div class="storage-tree__context-menu-divider"></div>
-        <button
-            *appHasPermission="[ResourceCode.Files, ActionCode.Delete]"
-            type="button"
-            role="menuitem"
-            class="storage-tree__context-menu-item"
-            (click)="onContextMenuAction('delete')"
-        >
-            Delete
-        </button>
+        @if (menuSelectionAllows(menuItem, ActionCode.Delete)) {
+            <div class="storage-tree__context-menu-divider"></div>
+            <button
+                type="button"
+                role="menuitem"
+                class="storage-tree__context-menu-item"
+                (click)="onContextMenuAction('delete')"
+            >
+                Delete
+            </button>
+        }
     </div>
 }

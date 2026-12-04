@@ -22,7 +22,7 @@ import {
     StopButtonComponent,
 } from '@shared/components';
 import { DATE_FORMAT, TIME_FORMAT_24H } from '@shared/constants';
-import { HasPermissionDirective } from '@shared/directives';
+import { HasEntityActionDirective, HasPermissionDirective } from '@shared/directives';
 import { ActionCode, DateRangeFilter, GraphSessionStatus, isTerminalSessionStatus, ResourceCode } from '@shared/models';
 import { GraphMessagesComponent } from 'src/app/pages/running-graph/components/graph-messages/graph-messages.component';
 
@@ -63,6 +63,7 @@ import { TriggerFilterDropdownComponent } from './trigger-filter-dropdown.compon
         FlowNameFilterDropdownComponent,
         DurationFilterDropdownComponent,
         HasPermissionDirective,
+        HasEntityActionDirective,
         MatTooltipModule,
         DatePickerDropdownComponent,
         TriggerFilterDropdownComponent,
@@ -276,7 +277,10 @@ import { TriggerFilterDropdownComponent } from './trigger-filter-dropdown.compon
                                                 (triggered)="stopSession.emit(session.id)"
                                             />
                                         }
-                                        <ng-container *appHasPermission="[ResourceCode.Flows, ActionCode.Delete]">
+                                        <!-- Deleting a session edits its flow; rows of many flows ask the role. -->
+                                        <ng-container
+                                            *appHasEntityAction="[flow ?? {}, ActionCode.Update, ResourceCode.Flows]"
+                                        >
                                             @if (!canStop(session.status)) {
                                                 <app-icon-button
                                                     icon="x"

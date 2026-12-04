@@ -33,6 +33,7 @@ import {
 } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
 import { LABELS_STORE, SidebarWidthOptions, SidebarWidthService } from '@shared/services';
+import { canOnEntity } from '@shared/utils';
 import { filter } from 'rxjs/operators';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
@@ -137,7 +138,7 @@ export class ToolsListPageComponent implements OnDestroy, OnInit {
 
     // "Add Label" is rendered by the bulk-actions-menu itself (label-dropdown trigger),
     // not as a plain action here.
-    private readonly selectionActions: ToolsBulkAction[] = [
+    private readonly selectionActions = computed<ToolsBulkAction[]>(() => [
         {
             label: 'Select all',
             kind: 'select-all',
@@ -153,23 +154,25 @@ export class ToolsListPageComponent implements OnDestroy, OnInit {
             kind: 'duplicate',
             isPermitted: this.permissionService.can(ResourceCode.Tools, ActionCode.Create),
         },
+        // Offered when the user may do it on every selected tool.
         {
             label: 'Export selected',
             kind: 'export-selected',
-            isPermitted: this.permissionService.can(ResourceCode.Tools, ActionCode.Export),
+            isPermitted: this.selectionAllows(ActionCode.Export),
         },
         {
             label: 'Delete All Selected',
             kind: 'delete-selected',
-            isPermitted: this.permissionService.can(ResourceCode.Tools, ActionCode.Delete),
+            isPermitted: this.selectionAllows(ActionCode.Delete),
         },
-    ];
+    ]);
 
     public readonly hasSelection = this.viewState.hasSelection;
-    public readonly canUpdateTools = this.permissionService.can(ResourceCode.Tools, ActionCode.Update);
+    /** Labels are part of each tool: managing them needs Edit on every selected tool. */
+    public readonly canUpdateSelectedTools = computed(() => this.selectionAllows(ActionCode.Update));
 
     public readonly bulkActions = computed<ToolsBulkAction[]>(() =>
-        this.hasSelection() ? this.selectionActions : this.noSelectionActions
+        this.hasSelection() ? this.selectionActions() : this.noSelectionActions
     );
 
     /**
@@ -474,6 +477,15 @@ export class ToolsListPageComponent implements OnDestroy, OnInit {
 
     public toggleSelectAllTools(): void {
         this.viewState.toggleSelectAllVisible();
+    }
+
+    /** Whether the user may do `action` on every selected tool; false with nothing selected. */
+    protected selectionAllows(action: ActionCode): boolean {
+        const selected = this.viewState.selectedToolsMeta();
+        return (
+            selected.length > 0 &&
+            selected.every((tool) => canOnEntity(tool, action, this.permissionService, ResourceCode.Tools))
+        );
     }
 
     protected readonly ResourceCode = ResourceCode;

@@ -57,7 +57,6 @@ import { FlowActionPanelComponent } from '../components/flow-action-panel/flow-a
 import { FlowBaseNodeComponent } from '../components/flow-base-node/flow-base-node.component';
 import { FlowNodeVariablesOverlayComponent } from '../components/flow-base-node/flow-node-variables-overlay.component';
 import { FlowExportImportButtonComponent } from '../components/flow-export-import-button/flow-export-import-button.component';
-import { FlowFilesButtonComponent } from '../components/flow-files-button/flow-files-button.component';
 import { FlowGraphContextMenuComponent } from '../components/flow-graph-context-menu/flow-graph-context-menu.component';
 import { FlowSettingsPanelComponent } from '../components/flow-settings-panel/flow-settings-panel.component';
 import { FlowShortcutsButtonComponent } from '../components/flow-shortcuts-button/flow-shortcuts-button.component';
@@ -67,7 +66,6 @@ import { NodesSearchComponent } from '../components/nodes-search/nodes-search.co
 import { NoteEditDialogComponent, NoteEditDialogData } from '../components/note-edit-dialog/note-edit-dialog.component';
 import { NoteRegionHighlightComponent } from '../components/note-region-highlight/note-region-highlight.component';
 import { UnusedNodesBarComponent } from '../components/unused-nodes-bar/unused-nodes-bar.component';
-import { FLOW_ACTION_PERMISSIONS } from '../core/constants/flow-action-permissions';
 import { HideOverflowingChildrenDirective } from '../core/directives/hide-overflowing-children.directive';
 import { MouseTrackerDirective } from '../core/directives/mouse-tracker.directive';
 import { WaypointTooltipDirective } from '../core/directives/waypoint-tooltip.directive';
@@ -193,7 +191,6 @@ const IMPORT_GAP_PX = 200;
         WaypointTooltipDirective,
         HideOverflowingChildrenDirective,
         FlowExportImportButtonComponent,
-        FlowFilesButtonComponent,
         MatTooltipModule,
         NoteRegionHighlightComponent,
     ],
@@ -246,7 +243,6 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
     private readonly shortcutsAnchor = viewChild.required<ElementRef<HTMLElement>>('shortcutsAnchor');
     private readonly flowHost = viewChild.required('flowHost', { read: ElementRef<HTMLElement> });
     private readonly settingsButton = viewChild<ElementRef<HTMLButtonElement>>('settingsButton');
-    private readonly filesButton = viewChild(FlowFilesButtonComponent);
     private readonly exportImportButton = viewChild(FlowExportImportButtonComponent);
 
     public closeNodesSearch(): void {
@@ -290,8 +286,6 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
     /** Gates canvas panning — blocked during note area draw so raw pointer events drive the rectangle. */
     readonly canvasMoveTrigger = (event: MouseEvent | TouchEvent | WheelEvent): boolean =>
         !this.noteInteraction.isDrawActive() && this.selectionManager.canvasMoveTrigger(event);
-
-    protected readonly canReadFiles = computed(() => this.permissions.meets(FLOW_ACTION_PERMISSIONS.files));
 
     protected readonly isAutoArrangeDisabled = computed(
         () =>
@@ -526,7 +520,6 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
         // The node menu's backdrop takes any click on the toolbar while it is open.
         const options = { destroyRef: this.destroyRef, when: () => !this.showContextMenu() };
         this.keymap.register('flow.auto-arrange', () => this.onAutoArrangeShortcut(), options);
-        this.keymap.register('flow.add-files', () => this.onAddFilesShortcut(), options);
         this.keymap.register('flow.export-import', () => this.onExportImportShortcut(), options);
         this.keymap.register('flow.extract-subflow', () => this.onExtractToSubflowShortcut(), options);
         this.keymap.register('flow.settings', () => this.openSettings(), options);
@@ -541,15 +534,6 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
         if (!this.isAutoArrangeDisabled()) {
             this.onAutoArrange();
         }
-    }
-
-    // Without Files:Read or a flow id there is no files button, but the flow is not read-only: nothing to say.
-    private onAddFilesShortcut(): void {
-        if (this.isPreview) {
-            this.flowReadOnly.notifyBlocked();
-            return;
-        }
-        this.filesButton()?.openDialog();
     }
 
     // The menu is not there in a version preview, and empty without Flows:Export and Flows:Update.

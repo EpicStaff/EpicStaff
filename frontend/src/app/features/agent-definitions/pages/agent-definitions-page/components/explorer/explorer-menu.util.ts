@@ -1,6 +1,8 @@
 import { ActionCode, LabelDto, ResourceCode } from '@shared/models';
+import { canOnEntity } from '@shared/utils';
 
 import { PermissionsService } from '../../../../../../services/auth/permissions.service';
+import { AgentDefinition } from '../../../../models/agent-definition.model';
 import { Surface } from '../../../../models/surface.model';
 import { BranchTreeNode } from '../../../../models/tree-node.model';
 import { ExplorerMenuItem, ExplorerMenuSubject } from './explorer-context-menu/explorer-menu.model';
@@ -171,15 +173,29 @@ export function canDuplicateAgent(
     return !ownsSurface || permissions.can(ResourceCode.Surfaces, ActionCode.Create);
 }
 
-/** Whether the user may pick this item of the node's menu; Duplicate on an agent also needs `canDuplicateAgent`. */
+/**
+ * Whether the user may pick this item of the node's menu. An action on an agent (Duplicate aside, which creates and
+ * also needs `canDuplicateAgent`) is judged on that agent's own actions; detaching a surface edits its owner agent.
+ */
 export function isTreeNodeMenuItemAllowed(
     node: BranchTreeNode,
     item: ExplorerMenuItem,
     surfaces: readonly Surface[],
-    permissions: Pick<PermissionsService, 'can'>
+    permissions: Pick<PermissionsService, 'can'>,
+    agents: readonly Pick<AgentDefinition, 'id' | 'entity_actions_allowed'>[]
 ): boolean {
     if (node.kind === 'agent' && item.id === 'duplicate') return canDuplicateAgent(node.agentId, surfaces, permissions);
-    return permissions.can(item.resource, item.action);
+    const agentId = agentActedOn(node, item);
+    if (agentId === undefined) return permissions.can(item.resource, item.action);
+    const agent = agents.find((candidate) => candidate.id === agentId) ?? {};
+    return canOnEntity(agent, item.action, permissions, item.resource);
+}
+
+/** The agent a menu item acts on: the agent row's own, or a surface's owner when detaching it. */
+function agentActedOn(node: BranchTreeNode, item: ExplorerMenuItem): number | undefined {
+    if (node.kind === 'agent') return node.agentId;
+    if (node.kind === 'surface' && item.id === 'detach') return node.ownerAgentId;
+    return undefined;
 }
 
 export function treeNodeMenuItems(node: BranchTreeNode): ExplorerMenuItem[] {

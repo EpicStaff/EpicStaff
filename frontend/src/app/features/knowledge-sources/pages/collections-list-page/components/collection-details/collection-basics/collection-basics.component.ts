@@ -18,9 +18,10 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { AppSvgIconComponent, ValidationErrorsComponent } from '@shared/components';
-import { HasPermissionDirective } from '@shared/directives';
+import { HasEntityActionDirective } from '@shared/directives';
 import { notWhitespaceValidator } from '@shared/form-validators';
 import { ActionCode, ResourceCode } from '@shared/models';
+import { canOnEntity } from '@shared/utils';
 import { filter } from 'rxjs';
 
 import { PermissionsService } from '../../../../../../../services/auth/permissions.service';
@@ -41,7 +42,7 @@ const GUIDANCE_MAX_HEIGHT_PX = 400;
 /**
  * The "Basics" of the selected collection: the name, saved as the user types; the guidance for agents, saved
  * when the field loses focus (a toast per typing pause would be noisy for long text); and the ⋮ menu with
- * "View details" and "Delete". Both fields are read-only without KnowledgeSources Update. Saving is
+ * "View details" and "Delete". Both fields are read-only without Edit on the collection. Saving is
  * {@link CollectionFieldSaveService}'s, so it outlives this component.
  */
 @Component({
@@ -54,7 +55,7 @@ const GUIDANCE_MAX_HEIGHT_PX = 400;
         CdkMenuItem,
         AppSvgIconComponent,
         ValidationErrorsComponent,
-        HasPermissionDirective,
+        HasEntityActionDirective,
     ],
     templateUrl: './collection-basics.component.html',
     styleUrls: ['./collection-basics.component.scss'],
@@ -74,7 +75,7 @@ export class CollectionBasicsComponent {
 
     // Without Update permission the template shows read-only text instead of the fields, so they never change.
     protected readonly canEdit = computed(() =>
-        this.permissionsService.can(ResourceCode.KnowledgeSources, ActionCode.Update)
+        canOnEntity(this.collection(), ActionCode.Update, this.permissionsService, ResourceCode.KnowledgeSources)
     );
 
     protected readonly nameControl = new FormControl('', {

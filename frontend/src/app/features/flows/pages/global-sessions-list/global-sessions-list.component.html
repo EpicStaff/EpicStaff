@@ -23,8 +23,9 @@
         <div class="left-panel">
             <div class="filter-controls">
                 <div class="right-actions">
+                    <!-- Deleting a session edits its flow. -->
                     <button
-                        *appHasPermission="[ResourceCode.Flows, ActionCode.Delete]"
+                        *appHasPermission="[ResourceCode.Flows, ActionCode.Update]"
                         type="button"
                         class="delete-btn"
                         [class.invisible]="selectedIds().size === 0"

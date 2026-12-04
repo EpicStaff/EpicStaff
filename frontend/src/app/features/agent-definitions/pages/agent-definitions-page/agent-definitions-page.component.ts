@@ -31,7 +31,7 @@ import {
 } from '@shared/components';
 import { HasPermissionDirective, HideInlineSubtitleOnOverflowDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
-import { escapeHtml, takeQueryParams } from '@shared/utils';
+import { canOnEntity, escapeHtml, takeQueryParams } from '@shared/utils';
 import { defer, Observable, of, Subject } from 'rxjs';
 import { defaultIfEmpty, finalize, map, switchMap, take, takeUntil, tap } from 'rxjs/operators';
 
@@ -128,9 +128,11 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
     protected readonly ActionCode = ActionCode;
     protected readonly tourAnchors = CREATE_AGENT_TOUR_ANCHORS;
 
-    /** Read-only mode when the active org can't mutate agents/surfaces. */
+    /** Read-only mode when the user may not edit the selected agent (or, with none selected, mutate agents at all). */
     protected readonly agentsReadOnly = computed<boolean>(() => {
         this.permissions.active();
+        const agent = this.store.selectedAgent();
+        if (agent) return !canOnEntity(agent, ActionCode.Update, this.permissions, ResourceCode.Agents);
         return !this.permissions.canAny(ResourceCode.Agents, [ActionCode.Create, ActionCode.Update, ActionCode.Delete]);
     });
 
@@ -152,7 +154,8 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
     /** Can the selected item (agent or surface) be deleted in the active org? */
     protected readonly canDeleteSelected = computed<boolean>(() => {
         this.permissions.active();
-        if (this.store.selectedAgent()) return this.permissions.can(ResourceCode.Agents, ActionCode.Delete);
+        const agent = this.store.selectedAgent();
+        if (agent) return canOnEntity(agent, ActionCode.Delete, this.permissions, ResourceCode.Agents);
         if (this.store.selectedSurface()) return this.permissions.can(ResourceCode.Surfaces, ActionCode.Delete);
         return false;
     });

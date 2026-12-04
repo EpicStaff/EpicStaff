@@ -9,6 +9,7 @@ import {
     HostListener,
     inject,
     Input,
+    input,
     OnDestroy,
     Output,
     output,
@@ -17,9 +18,10 @@ import {
 } from '@angular/core';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { AppSvgIconComponent } from '@shared/components';
-import { HasPermissionDirective } from '@shared/directives';
+import { HasEntityActionDirective, HasPermissionDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
 
+import { GetGraphLightRequest } from '../../../models/graph.model';
 import { FlowMenuItemComponent } from './flow-menu-item/flow-menu-item.component';
 
 /** What each ⋮ menu item stands for; the template passes these literals, so a typo fails the build. */
@@ -39,6 +41,7 @@ export interface FlowMenuSelection {
         FlowMenuItemComponent,
         AppSvgIconComponent,
         HasPermissionDirective,
+        HasEntityActionDirective,
         MatTooltipModule,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
@@ -46,6 +49,8 @@ export interface FlowMenuSelection {
     styleUrls: ['./flow-menu.component.scss'],
 })
 export class FlowMenuComponent implements OnDestroy {
+    /** The flow the menu acts on; a subflow row passes one without its own actions (the role decides). */
+    public readonly flow = input.required<Pick<GetGraphLightRequest, 'entity_actions_allowed'>>();
     @Input() public isOpen = false;
     @Output() public menuToggle = new EventEmitter<boolean>();
     public readonly actionSelected = output<FlowMenuSelection>();

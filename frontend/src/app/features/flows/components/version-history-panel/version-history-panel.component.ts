@@ -28,7 +28,7 @@ import {
     IconButtonComponent,
     SpinnerComponent,
 } from '@shared/components';
-import { HasPermissionDirective, TooltipOnOverflowDirective } from '@shared/directives';
+import { HasEntityActionDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import {
     ActionCode,
     BulkDeleteGroup,
@@ -66,7 +66,7 @@ const RENAME_DOUBLE_CLICK_WINDOW_MS = 250;
         ButtonComponent,
         BulkSelectDropdownComponent,
         CheckboxComponent,
-        HasPermissionDirective,
+        HasEntityActionDirective,
         TooltipOnOverflowDirective,
     ],
     templateUrl: './version-history-panel.component.html',
@@ -115,6 +115,9 @@ export class VersionHistoryPanelComponent implements OnInit {
     public readonly previewedVersionId = input<number | null>(null);
     /** Selected card (owned by the parent, set only once it accepts a preview); the footer "Restore this version" acts on it. */
     public readonly selectedVersionId = input<number | null>(null);
+    /** The open flow's own actions (`entity_actions_allowed`); without them the role decides. */
+    public readonly entityActionsAllowed = input<ActionCode[] | undefined>(undefined);
+    protected readonly flowActions = computed(() => ({ entity_actions_allowed: this.entityActionsAllowed() }));
 
     public closed = output<void>();
     public restoreRequested = output<GraphVersionDto>();

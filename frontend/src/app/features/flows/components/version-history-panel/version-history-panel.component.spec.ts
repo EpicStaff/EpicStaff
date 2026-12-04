@@ -4,7 +4,7 @@ import { MatTooltip } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
 import { Router } from '@angular/router';
 import { ConfirmationDialogService } from '@shared/components';
-import { ActionCode, BulkDeleteGroup, BulkDeleteResponse, ResourceCode } from '@shared/models';
+import { ActionCode, BulkDeleteGroup, BulkDeleteResponse } from '@shared/models';
 import { BulkDeleteService } from '@shared/services';
 import { map, of, Subject, throwError } from 'rxjs';
 
@@ -53,11 +53,7 @@ describe('VersionHistoryPanelComponent', () => {
     let confirmationDialog: { confirm: ReturnType<typeof vi.fn> };
     let previewed: GraphVersionDto[];
     let deleted: GraphVersionDto[];
-    /** Read when a panel is created; every other action is always granted. */
-    let isDeleteGranted: boolean;
-
     beforeEach(() => {
-        isDeleteGranted = true;
         // The card's overflow tooltips observe their size; jsdom has no ResizeObserver.
         vi.stubGlobal(
             'ResizeObserver',
@@ -98,10 +94,8 @@ describe('VersionHistoryPanelComponent', () => {
                 {
                     provide: PermissionsService,
                     useValue: {
-                        can: (_resource: ResourceCode, action: ActionCode) =>
-                            action !== ActionCode.Delete || isDeleteGranted,
-                        canAny: (_resource: ResourceCode, actions: ActionCode[]) =>
-                            actions.some((action) => action !== ActionCode.Delete || isDeleteGranted),
+                        can: () => true,
+                        canAny: () => true,
                     } as unknown as PermissionsService,
                 },
                 { provide: ToastService, useValue: toast as unknown as ToastService },
@@ -462,11 +456,12 @@ describe('VersionHistoryPanelComponent', () => {
             expect(fixture.nativeElement.querySelector('.restore-version-btn')).not.toBeNull();
         });
 
-        it('offers neither the select dropdown nor any Delete without the delete permission', () => {
-            isDeleteGranted = false;
+        // Deleting a version edits the flow: Edit on this flow decides, not Delete.
+        it('offers neither the select dropdown nor any Delete without Edit on this flow', () => {
             fixture = TestBed.createComponent(VersionHistoryPanelComponent);
             component = fixture.componentInstance;
             fixture.componentRef.setInput('graphId', 7);
+            fixture.componentRef.setInput('entityActionsAllowed', [ActionCode.Read, ActionCode.Delete]);
             fixture.detectChanges();
 
             expect(fixture.nativeElement.querySelector('app-bulk-select-dropdown')).toBeNull();

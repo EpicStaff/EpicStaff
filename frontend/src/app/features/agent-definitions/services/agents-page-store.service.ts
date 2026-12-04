@@ -3,7 +3,7 @@ import { computed, DestroyRef, inject, Injectable, ResourceRef, signal } from '@
 import { rxResource, takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActionCode, LabelDto, ResourceCode } from '@shared/models';
 import { ExportOptionsDialogService } from '@shared/services';
-import { computeUniqueCopyName, computeUniqueName, movedToRecycleBinMessage } from '@shared/utils';
+import { computeUniqueCopyName, computeUniqueName, movedToRecycleBinMessage, showCopyWarnings } from '@shared/utils';
 import { forkJoin, Observable, of, Subject } from 'rxjs';
 import { catchError, debounceTime, groupBy, map, mergeMap, shareReplay, switchMap, tap } from 'rxjs/operators';
 
@@ -1290,6 +1290,7 @@ export class AgentsPageStore {
                     this.selectAgent(created.id);
                     this.saving.set(false);
                     this.toast.success('Agent duplicated');
+                    showCopyWarnings(this.toast, created.warnings);
                 },
                 error: (err) => {
                     this.saving.set(false);

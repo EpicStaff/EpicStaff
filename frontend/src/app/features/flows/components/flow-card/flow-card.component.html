@@ -66,6 +66,7 @@
                         </app-button>
                     }
                     <app-flow-menu
+                        [flow]="flow()"
                         [isOpen]="isMenuOpen"
                         (menuToggle)="onMenuToggle($event)"
                         (actionSelected)="onActionSelected($event)"
@@ -130,7 +131,9 @@
                                 {{ subflow.description || 'No description provided.' }}
                             </div>
                         </div>
+                        <!-- A subflow row carries no actions of its own: the role decides. -->
                         <app-flow-menu
+                            [flow]="{}"
                             [isOpen]="isSubflowMenuOpen(subflow.id)"
                             (menuToggle)="onSubflowMenuToggle(subflow.id, $event)"
                             (actionSelected)="onSubflowActionSelected($event, subflow)"

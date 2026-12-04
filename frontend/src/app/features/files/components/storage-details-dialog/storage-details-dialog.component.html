@@ -76,21 +76,6 @@
                     @for (flow of usedInFlows; track flow.id) {
                         <span class="storage-details-dialog__chip">
                             {{ flow.name }}
-                            <button
-                                *appHasPermission="[ResourceCode.Flows, ActionCode.Update]"
-                                #removeButton
-                                class="storage-details-dialog__chip-remove"
-                                type="button"
-                                [attr.aria-label]="'Remove from flow ' + flow.name"
-                                matTooltip="Remove from flow"
-                                (click)="onRemoveFromFlow(flow)"
-                            >
-                                <app-svg-icon
-                                    icon="x"
-                                    size="20px"
-                                    class="storage-details-dialog__chip-x"
-                                ></app-svg-icon>
-                            </button>
                         </span>
                     }
                 </div>

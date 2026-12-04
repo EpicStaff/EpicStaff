@@ -95,7 +95,6 @@ export const EDITOR_ACTIONS = [
     flowAction('flow.chat', 'Open / close chat', 'Alt+KeyC'),
     flowAction('flow.curl', 'Get cURL', 'Alt+KeyK', FLOW_ACTION_PERMISSIONS.useFlow),
     flowAction('flow.auto-arrange', 'Auto arrange', 'Alt+KeyL'),
-    flowAction('flow.add-files', 'Add files', 'Alt+KeyU', FLOW_ACTION_PERMISSIONS.files),
     flowAction('flow.export-import', 'Export / Import menu', 'Alt+KeyX', FLOW_ACTION_PERMISSIONS.exportImport),
     flowAction('flow.extract-subflow', 'Extract to Subflow', 'Alt+KeyG'),
     flowAction('flow.settings', 'Flow settings', 'Alt+Comma'),

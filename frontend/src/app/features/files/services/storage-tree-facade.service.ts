@@ -16,11 +16,6 @@ import {
 import { extractStorageFileIds } from '../../knowledge-sources/helpers/storage-import.util';
 import { ImportFromStorageResponse } from '../../knowledge-sources/models/document.model';
 import {
-    AddToFlowDialogComponent,
-    AddToFlowDialogData,
-    AddToFlowDialogResult,
-} from '../components/add-to-flow-dialog/add-to-flow-dialog.component';
-import {
     CopyToDialogComponent,
     CopyToDialogData,
     CopyToDialogResult,
@@ -444,9 +439,6 @@ export class StorageTreeFacade {
             case 'view-details':
                 this.handleViewDetails(event.item);
                 break;
-            case 'add-to-flow':
-                this.handleAddToFlow(event.item);
-                break;
             case 'move':
                 this.handleMove(event);
                 break;
@@ -500,30 +492,6 @@ export class StorageTreeFacade {
                 // uploadMany reports failures in its result; only the overwrite check errors.
                 error: () => this.toastService.error('Failed to check existing files'),
             });
-    }
-
-    private handleAddToFlow(item: StorageItem): void {
-        const dialogRef = this.dialog.open<AddToFlowDialogResult, AddToFlowDialogData>(AddToFlowDialogComponent, {
-            data: { item },
-        });
-        dialogRef.closed.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((result) => {
-            if (!result) return;
-            const path = item.type === 'folder' && !item.path.endsWith('/') ? `${item.path}/` : item.path;
-            const requests = [];
-            if (result.addGraphIds.length) {
-                requests.push(this.storageApiService.addToGraph([path], result.addGraphIds));
-            }
-            if (result.removeGraphIds.length) {
-                requests.push(this.storageApiService.removeFromGraph([path], result.removeGraphIds));
-            }
-            if (!requests.length) return;
-            forkJoin(requests)
-                .pipe(takeUntilDestroyed(this.destroyRef))
-                .subscribe({
-                    next: () => this.toastService.success(`"${item.name}" flow assignments updated`),
-                    error: () => this.toastService.error(`Failed to update flow assignments for "${item.name}"`),
-                });
-        });
     }
 
     private handleCopy(item: StorageItem): void {

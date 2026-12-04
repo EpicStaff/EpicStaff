@@ -88,7 +88,7 @@
                     <ng-container *appHasPermission="[ResourceCode.Flows, ActionCode.Export]">
                         <app-button
                             type="primary"
-                            [disabled]="selectedFlowIds().length === 0"
+                            [disabled]="!canExportSelection()"
                             (click)="exportSelectedFlows()"
                         >
                             {{ exportSelectedLabel() }}
@@ -124,7 +124,7 @@
                         type="danger"
                         leftIcon="trash"
                         iconSize="14px"
-                        [disabled]="selectedFlowIds().length === 0 || isDeleting()"
+                        [disabled]="!canDeleteSelection() || isDeleting()"
                         (click)="deleteSelectedFlows()"
                     >
                         Delete

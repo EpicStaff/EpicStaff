@@ -1,12 +1,9 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { ConfirmationDialogService } from '@shared/components';
+import { TestBed } from '@angular/core/testing';
 import { ActionCode, ResourceCode, UserSummary } from '@shared/models';
-import { of } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { StorageGraph, StorageItemInfo } from '../../models/storage.models';
-import { StorageApiService } from '../../services/storage-api.service';
 import { StorageDetailsDialogComponent } from './storage-details-dialog.component';
 
 const IVAN: UserSummary = { id: 1, display_name: 'Ivan Bohun', avatar_url: null };
@@ -66,8 +63,6 @@ function mount(
             { provide: PermissionsService, useValue: { can } },
             { provide: DIALOG_DATA, useValue: { ...data, usedIn } },
             { provide: DialogRef, useValue: { close: vi.fn() } },
-            { provide: StorageApiService, useValue: {} },
-            { provide: ConfirmationDialogService, useValue: {} },
         ],
     });
     const fixture = TestBed.createComponent(StorageDetailsDialogComponent);
@@ -124,91 +119,5 @@ describe('StorageDetailsDialogComponent used in flows', () => {
             !(resource === ResourceCode.Flows && action === ActionCode.Read);
 
         expect(render(AUTHORED_FILE, canAllButReadFlows).sections).toEqual(['authorship', 'DATA', 'STORAGE PATH']);
-    });
-
-    // Removing a file from a flow edits the flow, so the server asks for UPDATE on flows, not DELETE on files.
-    it.each([
-        {
-            granted: 'read and update flows',
-            grants: [`${ResourceCode.Flows}:${ActionCode.Read}`, `${ResourceCode.Flows}:${ActionCode.Update}`],
-            expectedButtons: 2,
-        },
-        {
-            granted: 'read flows and delete files',
-            grants: [`${ResourceCode.Flows}:${ActionCode.Read}`, `${ResourceCode.Files}:${ActionCode.Delete}`],
-            expectedButtons: 0,
-        },
-    ])(
-        'offers to remove the item from each flow only to a user who can update flows ($granted)',
-        ({ grants, expectedButtons }) => {
-            const can = (resource: ResourceCode, action: ActionCode): boolean =>
-                grants.includes(`${resource}:${action}`);
-            const usedIn: StorageGraph[] = [
-                { id: 1, name: 'Sales' },
-                { id: 2, name: 'Support' },
-            ];
-
-            const host = mount(AUTHORED_FILE, can, usedIn);
-
-            expect(host.querySelectorAll('.storage-details-dialog__chip-remove').length).toBe(expectedButtons);
-        }
-    );
-});
-
-describe('StorageDetailsDialogComponent focus after removing the item from a flow', () => {
-    const USED_IN: StorageGraph[] = [
-        { id: 1, name: 'Sales' },
-        { id: 2, name: 'Support' },
-    ];
-
-    function mountRemovable(usedIn: StorageGraph[]): {
-        fixture: ComponentFixture<StorageDetailsDialogComponent>;
-        host: HTMLElement;
-    } {
-        TestBed.configureTestingModule({
-            providers: [
-                { provide: PermissionsService, useValue: { can: ALL_PERMISSIONS } },
-                { provide: DIALOG_DATA, useValue: { ...AUTHORED_FILE, usedIn } },
-                { provide: DialogRef, useValue: { close: vi.fn() } },
-                { provide: StorageApiService, useValue: { removeFromGraph: () => of(undefined) } },
-                { provide: ConfirmationDialogService, useValue: { confirm: () => of(true) } },
-            ],
-        });
-        const fixture = TestBed.createComponent(StorageDetailsDialogComponent);
-        fixture.detectChanges();
-        return { fixture, host: fixture.nativeElement as HTMLElement };
-    }
-
-    function removeButtons(host: HTMLElement): HTMLButtonElement[] {
-        return Array.from(host.querySelectorAll<HTMLButtonElement>('.storage-details-dialog__chip-remove'));
-    }
-
-    async function removeWithKeyboardFocus(
-        fixture: ComponentFixture<StorageDetailsDialogComponent>,
-        button: HTMLButtonElement
-    ): Promise<void> {
-        button.focus();
-        button.click();
-        fixture.detectChanges();
-        await fixture.whenStable();
-    }
-
-    it('moves the focus to the Remove button now in the place of the removed one', async () => {
-        const { fixture, host } = mountRemovable(USED_IN);
-
-        await removeWithKeyboardFocus(fixture, removeButtons(host)[0]);
-
-        expect(removeButtons(host)).toHaveLength(1);
-        expect(document.activeElement).toBe(removeButtons(host)[0]);
-        expect(document.activeElement?.getAttribute('aria-label')).toBe('Remove from flow Support');
-    });
-
-    it('moves the focus to Close once no flow is left', async () => {
-        const { fixture, host } = mountRemovable([USED_IN[0]]);
-
-        await removeWithKeyboardFocus(fixture, removeButtons(host)[0]);
-
-        expect(removeButtons(host)).toHaveLength(0);
-        expect(document.activeElement?.getAttribute('aria-label')).toBe('Close dialog');
     });
 });

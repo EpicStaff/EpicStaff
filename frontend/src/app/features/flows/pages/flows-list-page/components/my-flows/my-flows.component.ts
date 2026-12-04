@@ -23,7 +23,7 @@ import {
 } from '@shared/components';
 import { DragScrollDirective } from '@shared/directives';
 import { BulkDeleteService, LABELS_STORE } from '@shared/services';
-import { extractHttpErrorMessage } from '@shared/utils';
+import { extractHttpErrorMessage, showCopyWarnings } from '@shared/utils';
 import { filter, switchMap } from 'rxjs/operators';
 
 import { ToastService } from '../../../../../../services/notifications';
@@ -299,6 +299,7 @@ export class MyFlowsComponent implements AfterViewChecked {
                 this.flowCopyImport.copyFlow(flow.id, newName.trim()).subscribe({
                     next: (graph) => {
                         this.toastService.success(`Flow copied and saved as "${graph.name}"`);
+                        showCopyWarnings(this.toastService, graph.warnings);
                         this.flowsService.getFlows(true, this.labelsStorage.activeLabelFilter()).subscribe();
                     },
                     error: (err) => {

@@ -4,7 +4,7 @@
 // which reads that property, so without this import the whole spec program fails to type-check.
 import './validation-errors.interceptor';
 
-import { HttpClient, HttpErrorResponse, provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpClient, HttpContext, HttpErrorResponse, provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { Router } from '@angular/router';
@@ -26,6 +26,7 @@ import { ConfigService } from '../../services/config';
 import { ToastMessage, ToastService } from '../../services/notifications';
 import { activeOrgInterceptor } from './active-org.interceptor';
 import { forbiddenInterceptor } from './forbidden.interceptor';
+import { SKIP_FORBIDDEN_RELOAD } from './skip-forbidden-reload.context';
 
 const CURRENT_PAGE = '/agents';
 
@@ -86,7 +87,6 @@ describe('forbiddenInterceptor', () => {
 
     it.each([
         'built_in_model_immutable',
-        'storage_grant_denied',
         'in_use_restricted',
         'key_value_mode_denied',
         'flow_with_trigger_nodes_requires_use_permission',
@@ -104,9 +104,56 @@ describe('forbiddenInterceptor', () => {
         expect(await navigations()).toEqual([]);
     });
 
+    it.each([
+        {
+            code: 'entity_permission_denied',
+            body: {
+                message: `You can't edit the flow "Billing": your role does not have Edit on it.`,
+                denied_entities: [{ entity_type: 'flow', id: 4, name: 'Billing', action: 'update' }],
+                hidden_denied_count: 0,
+            },
+            toast: `You can't edit the flow "Billing": your role does not have Edit on it.`,
+        },
+        {
+            code: 'trigger_nodes_require_use_permission',
+            body: {
+                message: 'Creating trigger nodes requires Run on their flows.',
+                denied_entities: [
+                    { entity_type: 'flow', id: 4, name: 'Billing', action: 'use' },
+                    { entity_type: 'flow', id: null, name: 'Payroll', action: 'use' },
+                ],
+                hidden_denied_count: 2,
+            },
+            toast: `Creating trigger nodes requires Run on their flows. flow "Billing", flow "Payroll" … and 2 you can't see.`,
+        },
+    ])(
+        'shows a $code 403 with the refused items, keeps the session and fails the caller',
+        async ({ code, body, toast }) => {
+            const errors = send('/api/flows/1/');
+
+            refuse('/api/flows/1/', { status_code: 403, code, ...body });
+
+            expect(errors.map((error) => error.error.code)).toEqual([code]);
+            expect(await shownToasts()).toEqual([{ type: 'error', message: toast }]);
+            http.expectNone(PROFILE_URL);
+            expect(await navigations()).toEqual([]);
+        }
+    );
+
+    it('leaves an entity_permission_denied 403 to a caller that shows it inline', async () => {
+        const errors: HttpErrorResponse[] = [];
+        TestBed.inject(HttpClient)
+            .get('/api/flows/1/', { context: new HttpContext().set(SKIP_FORBIDDEN_RELOAD, true) })
+            .subscribe({ error: (error: HttpErrorResponse) => errors.push(error) });
+
+        refuse('/api/flows/1/', forbidden('entity_permission_denied', `You can't edit the flow "Billing".`));
+
+        expect(errors.map((error) => error.error.code)).toEqual(['entity_permission_denied']);
+        expect(await shownToasts()).toEqual([]);
+        http.expectNone(PROFILE_URL);
+    });
+
     it.each<[string, string, string | undefined]>([
-        // Flows Use may just have been revoked.
-        ['a trigger_nodes_require_use_permission', 'trigger_nodes_require_use_permission', 'Needs Flows Use.'],
         ['a stale-permissions', 'permission_denied', 'You do not have access to this resource.'],
         ['a message-less', 'permission_denied', undefined],
     ])(

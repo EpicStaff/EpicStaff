@@ -10,11 +10,15 @@ interface Rendered {
     emitted: FlowMenuSelection[];
 }
 
-function render(can: (resource: ResourceCode, action: ActionCode) => boolean): Rendered {
+function render(
+    can: (resource: ResourceCode, action: ActionCode) => boolean,
+    flow: { entity_actions_allowed?: ActionCode[] } = {}
+): Rendered {
     TestBed.configureTestingModule({
         providers: [{ provide: PermissionsService, useValue: { can } }],
     });
     const fixture = TestBed.createComponent(FlowMenuComponent);
+    fixture.componentRef.setInput('flow', flow);
     const emitted: FlowMenuSelection[] = [];
     fixture.componentInstance.actionSelected.subscribe((selection) => emitted.push(selection));
     fixture.detectChanges();
@@ -112,5 +116,25 @@ describe('FlowMenuComponent "Run" item', () => {
             'View details',
             'Delete',
         ]);
+    });
+});
+
+describe('FlowMenuComponent items by the actions on this flow', () => {
+    it.each([
+        {
+            case: 'without Edit hides Edit',
+            actions: [ActionCode.Read, ActionCode.Use, ActionCode.Export, ActionCode.Delete],
+            items: ['View sessions', 'Run', 'Copy', 'Export', 'View details', 'Delete'],
+        },
+        {
+            case: 'with only Edit shows Edit and no other item of its own',
+            actions: [ActionCode.Read, ActionCode.Update],
+            items: ['View sessions', 'Edit', 'Copy', 'View details'],
+        },
+    ])('a flow $case, though the role grants every action on flows', ({ actions, items }) => {
+        const rendered = render(() => true, { entity_actions_allowed: actions });
+        openMenu(rendered);
+
+        expect(itemLabels(rendered.host)).toEqual(items);
     });
 });

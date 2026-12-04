@@ -1,6 +1,12 @@
 import { HttpClient, HttpHeaders, HttpParams } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
-import { ActionCode, BulkDeleteOptions, BulkDeleteResponse, ResourceCode } from '@shared/models';
+import {
+    ActionCode,
+    BulkDeleteOptions,
+    BulkDeleteResponse,
+    FileAccessDroppedWarning,
+    ResourceCode,
+} from '@shared/models';
 import { bulkDeleteParams } from '@shared/utils';
 import { forkJoin, Observable, of } from 'rxjs';
 import { map, switchMap } from 'rxjs/operators';
@@ -106,8 +112,9 @@ export class FlowsApiService {
         );
     }
 
-    copyGraph(id: number, name: string): Observable<GraphDto> {
-        return this.http.post<GraphDto>(
+    /** The copy, with the file access it did not keep (`warnings`). */
+    copyGraph(id: number, name: string): Observable<GraphDto & { warnings?: FileAccessDroppedWarning[] }> {
+        return this.http.post<GraphDto & { warnings?: FileAccessDroppedWarning[] }>(
             `${this.apiUrl}${id}/copy/`,
             { name },
             {

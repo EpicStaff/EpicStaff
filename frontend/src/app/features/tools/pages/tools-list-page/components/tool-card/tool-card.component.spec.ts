@@ -3,7 +3,7 @@ import { getDebugNode, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MatTooltip } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
-import { LabelDto } from '@shared/models';
+import { ActionCode, LabelDto } from '@shared/models';
 import { LABELS_STORE } from '@shared/services';
 import { of } from 'rxjs';
 
@@ -120,6 +120,27 @@ describe('ToolCardComponent "View details" menu item', () => {
 
         expect(menuItems(overlay).length).toBeGreaterThan(0);
         expect(viewDetailsItem(overlay)).toBeUndefined();
+    });
+});
+
+describe('ToolCardComponent menu by the actions on this tool', () => {
+    // "Manage labels" edits the tool, so Edit on it decides.
+    it.each([
+        {
+            case: 'without Edit hides Manage labels',
+            actions: [ActionCode.Read, ActionCode.Export, ActionCode.Delete],
+            menu: ['Duplicate', 'Export', 'Show used places', 'View details', 'Delete'],
+        },
+        {
+            case: 'with only Edit shows Manage labels',
+            actions: [ActionCode.Read, ActionCode.Update],
+            menu: ['Duplicate', 'Manage labels', 'Show used places', 'View details'],
+        },
+    ])('a tool $case, though the role grants every action on tools', ({ actions, menu }) => {
+        const { fixture, overlay } = render({ ...CUSTOM_TOOL, entity_actions_allowed: actions });
+        openMenu(fixture);
+
+        expect(menuLabels(overlay)).toEqual(menu);
     });
 });
 

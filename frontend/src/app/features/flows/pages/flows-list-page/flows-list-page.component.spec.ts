@@ -123,7 +123,8 @@ function renderPage(selectedFlowIds: number[] = []): void {
                     isDeleting: signal(false),
                     isAllFlowsSelected: () => false,
                     filter: signal(EMPTY_FLOWS_FILTER),
-                    flows: signal([]),
+                    // The selected flows are loaded, as they always are when they can be selected.
+                    flows: signal(selectedFlowIds.map((id) => ({ id, name: `Flow ${id}` }))),
                     getFlows: () => EMPTY,
                     setFilter: vi.fn(),
                     resetFilter: vi.fn(),

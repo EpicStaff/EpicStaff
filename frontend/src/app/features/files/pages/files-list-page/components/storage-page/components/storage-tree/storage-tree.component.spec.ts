@@ -1,6 +1,6 @@
 import { NgZone } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { ActionCode, ResourceCode } from '@shared/models';
+import { ActionCode } from '@shared/models';
 
 import { PermissionsService } from '../../../../../../../../services/auth/permissions.service';
 import { StorageItem } from '../../../../../../models/storage.models';
@@ -340,7 +340,9 @@ describe('StorageTreeComponent drag and drop', () => {
     });
 });
 
-describe('StorageTreeComponent "Add to flow" permission', () => {
+describe('StorageTreeComponent actions by the actions on each item', () => {
+    let fixture: ComponentFixture<StorageTreeComponent>;
+
     beforeEach(() => {
         // jsdom has no ResizeObserver; TooltipOnOverflowDirective needs one once rows render.
         vi.stubGlobal(
@@ -351,43 +353,84 @@ describe('StorageTreeComponent "Add to flow" permission', () => {
                 disconnect(): void {}
             }
         );
+        // The role grants every Files action: only the items' own actions differ.
+        TestBed.configureTestingModule({
+            imports: [StorageTreeComponent],
+            providers: [{ provide: PermissionsService, useValue: { can: () => true, canAny: () => true } }],
+        });
+        fixture = TestBed.createComponent(StorageTreeComponent);
     });
 
     afterEach(() => vi.unstubAllGlobals());
 
-    // Linking a file to a flow edits the flow, so the server asks for UPDATE on flows, not CREATE on files;
-    // the dialog also lists the flows, which needs READ on them.
+    function host(): HTMLElement {
+        return fixture.nativeElement as HTMLElement;
+    }
+
+    function menuLabels(): string[] {
+        return Array.from(host().querySelectorAll('.storage-tree__context-menu-item')).map(
+            (button) => button.textContent?.trim() ?? ''
+        );
+    }
+
+    function rowControls(path: string): string[] {
+        const row = host().querySelector<HTMLElement>(`.storage-tree__item[data-path="${path}"]`)!;
+        return Array.from(row.querySelectorAll('.storage-tree__hover-btn, .storage-tree__lock')).map(
+            (control) => control.getAttribute('aria-label') ?? ''
+        );
+    }
+
     it.each([
-        {
-            granted: 'read and update flows',
-            grants: [`${ResourceCode.Flows}:${ActionCode.Read}`, `${ResourceCode.Flows}:${ActionCode.Update}`],
-            offered: true,
-        },
-        {
-            granted: 'read flows and create files',
-            grants: [`${ResourceCode.Flows}:${ActionCode.Read}`, `${ResourceCode.Files}:${ActionCode.Create}`],
-            offered: false,
-        },
-        {
-            granted: 'update flows without reading them',
-            grants: [`${ResourceCode.Flows}:${ActionCode.Update}`],
-            offered: false,
-        },
-    ])('offers "Add to flow" only to a user who can read and update flows ($granted)', ({ grants, offered }) => {
-        const can = (resource: ResourceCode, action: ActionCode): boolean => grants.includes(`${resource}:${action}`);
-        TestBed.configureTestingModule({
-            imports: [StorageTreeComponent],
-            providers: [{ provide: PermissionsService, useValue: { can, canAny: () => false } }],
-        });
-        const fixture = TestBed.createComponent(StorageTreeComponent);
-        fixture.componentRef.setInput('items', buildTree().tree);
+        { case: 'without Edit hides Rename', actions: [ActionCode.Read, ActionCode.Delete], rename: false },
+        { case: 'with Edit shows Rename', actions: [ActionCode.Read, ActionCode.Update], rename: true },
+    ])('a file $case', ({ actions, rename }) => {
+        const { tree, nodes } = buildTree();
+        nodes['notes'].entity_actions_allowed = actions;
+        fixture.componentRef.setInput('items', tree);
 
         rightClickRow(fixture, 'notes.txt');
-        const labels = Array.from(
-            (fixture.nativeElement as HTMLElement).querySelectorAll('.storage-tree__context-menu-item')
-        ).map((button) => button.textContent?.trim() ?? '');
 
-        expect(labels.includes('Add to flow')).toBe(offered);
+        expect(menuLabels().includes('Rename')).toBe(rename);
+    });
+
+    it('disables the bulk delete while one selected item lacks Delete', () => {
+        const { tree, nodes } = buildTree();
+        nodes['q1'].entity_actions_allowed = [ActionCode.Read, ActionCode.Delete];
+        nodes['q2'].entity_actions_allowed = [ActionCode.Read];
+        fixture.componentRef.setInput('items', tree);
+        fixture.detectChanges();
+        const component = fixture.componentInstance;
+        component.onItemClick(click(), nodes['q1']);
+        component.onItemClick(click({ ctrlKey: true }), nodes['q2']);
+
+        const deleteSelected = (): HTMLButtonElement => {
+            host().querySelector<HTMLButtonElement>('.storage-tree__toolbar-btn[aria-label="More options"]')!.click();
+            fixture.detectChanges();
+            const button = Array.from(
+                host().querySelectorAll<HTMLButtonElement>('.storage-tree__context-menu-item')
+            ).find((item) => item.textContent?.trim() === 'Delete Selected')!;
+            component.closeMoreMenu();
+            return button;
+        };
+
+        expect(deleteSelected().disabled).toBe(true);
+        nodes['q2'].entity_actions_allowed = [ActionCode.Read, ActionCode.Delete];
+        expect(deleteSelected().disabled).toBe(false);
+    });
+
+    it('shows a lock and no actions on a folder seen by name only, and only "Create folder" on a drop box', () => {
+        const { tree, nodes } = buildTree();
+        nodes['archive'].limited = true;
+        nodes['archive'].entity_actions_allowed = [];
+        nodes['reports'].upload_only = true;
+        nodes['reports'].entity_actions_allowed = [ActionCode.Create];
+        fixture.componentRef.setInput('items', tree);
+        fixture.detectChanges();
+
+        expect(rowControls('archive')).toEqual(['Shown by name only']);
+        expect(rowControls('reports')).toEqual(['Create folder']);
+        rightClickRow(fixture, 'reports');
+        expect(menuLabels()).toEqual([]);
     });
 });
 

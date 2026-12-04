@@ -332,6 +332,15 @@ $name-available-width: max($name-min-width, calc(100cqi - #{$row-indent} - #{$ro
         flex-shrink: 0;
     }
 
+    &__lock {
+        display: inline-flex;
+        align-items: center;
+        margin-left: auto;
+        padding: 0 0.5rem;
+        flex-shrink: 0;
+        color: var(--color-text-secondary);
+    }
+
     &__hover-actions {
         display: flex;
         align-items: center;

@@ -5,7 +5,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, withComponentInputBinding } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { ConfirmationDialogService } from '@shared/components';
-import { Secret } from '@shared/models';
+import { ActionCode, Secret } from '@shared/models';
 import { of } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
@@ -146,6 +146,26 @@ describe('SecretsSectionComponent ?search=', () => {
 
     it('lists every secret without it', async () => {
         expect(await namesShownAt('/settings/secrets')).toHaveLength(3);
+    });
+});
+
+describe('SecretsSectionComponent delete by the actions on each secret', () => {
+    it('offers Delete only on a secret that allows it, and disables the bulk delete while one selected secret lacks it', () => {
+        const { fixture, http } = render();
+        fixture.detectChanges();
+        answerListLoad(http, [
+            { ...OPENAI, entity_actions_allowed: [ActionCode.Read, ActionCode.Delete] },
+            { ...ANTHROPIC, entity_actions_allowed: [ActionCode.Read] },
+        ]);
+        fixture.detectChanges();
+        const rowDeletes = Array.from(host(fixture).querySelectorAll('.table-row')).map(
+            (row) => row.querySelector('app-delete-button') !== null
+        );
+
+        selectAllRows(fixture);
+
+        expect(rowDeletes).toEqual([true, false]);
+        expect(bulkDeleteButton(fixture)?.disabled).toBe(true);
     });
 });
 

@@ -11,11 +11,9 @@ import { ActionCode, NodeType, ResourceCode } from '@shared/models';
 import { of } from 'rxjs';
 
 import { PLATFORM_IS_MAC } from '../../core/services/platform-is-mac.token';
-import { SelectStorageFilesDialogComponent } from '../../features/files/components/select-storage-files-dialog/select-storage-files-dialog.component';
 import { ToastService } from '../../services/notifications';
 import { DomainDialogComponent } from '../components/domain-dialog/domain-dialog.component';
 import { FlowExportImportButtonComponent } from '../components/flow-export-import-button/flow-export-import-button.component';
-import { FlowFilesButtonComponent } from '../components/flow-files-button/flow-files-button.component';
 import { FlowSettingsPanelComponent } from '../components/flow-settings-panel/flow-settings-panel.component';
 import { FlowShortcutsButtonComponent } from '../components/flow-shortcuts-button/flow-shortcuts-button.component';
 import { generatePortsForNode } from '../core/helpers/helpers';
@@ -30,7 +28,7 @@ import { FlowGraphComponent } from './flow-graph.component';
 
 /**
  * The canvas toolbar keys, pressed the way a user presses them (a keydown that reaches the window), against the
- * real toolbar template, the real Foblex canvas and the real export/import and files buttons. Dialogs are a stub:
+ * real toolbar template, the real Foblex canvas and the real export/import button. Dialogs are a stub:
  * what a key opens is read from what was asked of the dialog service.
  */
 
@@ -39,7 +37,6 @@ const PREVIEW_MESSAGE = 'Preview mode is read-only. Exit preview to edit the flo
 const FLOW_ID = 3;
 
 const AUTO_ARRANGE = { code: 'KeyL', key: 'l', altKey: true };
-const ADD_FILES = { code: 'KeyU', key: 'u', altKey: true };
 const EXPORT_IMPORT = { code: 'KeyX', key: 'x', altKey: true };
 const EXTRACT_SUBFLOW = { code: 'KeyG', key: 'g', altKey: true };
 const SETTINGS = { code: 'Comma', key: ',', altKey: true };
@@ -63,7 +60,6 @@ function pythonNode(id: string, position: { x: number; y: number }): NodeModel {
 interface MountOptions {
     readonly isPreview?: boolean;
     readonly flowActions?: ActionCode[];
-    readonly fileActions?: ActionCode[];
 }
 
 describe('FlowGraphComponent canvas toolbar keys', () => {
@@ -111,7 +107,6 @@ describe('FlowGraphComponent canvas toolbar keys', () => {
                     MatTooltipModule,
                     HasPermissionDirective,
                     FlowExportImportButtonComponent,
-                    FlowFilesButtonComponent,
                     FlowShortcutsButtonComponent,
                 ],
                 schemas: [NO_ERRORS_SCHEMA],
@@ -119,7 +114,6 @@ describe('FlowGraphComponent canvas toolbar keys', () => {
         });
         grantPermissions({
             [ResourceCode.Flows]: options.flowActions ?? [...FLOW_ACTIONS_WITH_USE, ActionCode.Export],
-            [ResourceCode.Files]: options.fileActions ?? [ActionCode.Read],
         });
         info = vi.spyOn(TestBed.inject(ToastService), 'info').mockImplementation(() => undefined);
         flowService = TestBed.inject(FlowService);
@@ -193,7 +187,6 @@ describe('FlowGraphComponent canvas toolbar keys', () => {
         it.each([
             ['Alt+M', DOMAIN, '.domain-button', DomainDialogComponent],
             ['Alt+,', SETTINGS, '.settings-icon-btn', FlowSettingsPanelComponent],
-            ['Alt+U', ADD_FILES, '.flow-files-btn', SelectStorageFilesDialogComponent],
         ])('%s opens the same window as its button', (_key, key, buttonSelector, dialogComponent) => {
             mount();
 
@@ -201,14 +194,6 @@ describe('FlowGraphComponent canvas toolbar keys', () => {
             host().querySelector<HTMLButtonElement>(buttonSelector)!.click();
 
             expect(openedDialogs()).toEqual([dialogComponent, dialogComponent]);
-        });
-
-        it('Alt+U opens the files of this flow', () => {
-            mount();
-
-            press(ADD_FILES);
-
-            expect(dialog.open.mock.calls[0][1].data).toEqual({ flowId: FLOW_ID, flowName: 'Support flow' });
         });
 
         it('Alt+L arranges the flow like the Auto arrange button', () => {
@@ -352,7 +337,6 @@ describe('FlowGraphComponent canvas toolbar keys', () => {
 
         it.each([
             ['Alt+L', AUTO_ARRANGE],
-            ['Alt+U', ADD_FILES],
             ['Alt+X', EXPORT_IMPORT],
             ['Alt+,', SETTINGS],
             ['Alt+M', DOMAIN],
@@ -394,18 +378,8 @@ describe('FlowGraphComponent canvas toolbar keys', () => {
             expect(exportMenuItems().map((item) => item.textContent?.trim())).toEqual(['Export all as JSON']);
         });
 
-        it('a user without access to files gets no files window on Alt+U', () => {
-            mount({ fileActions: [] });
-
-            press(ADD_FILES);
-
-            expect(host().querySelector('.flow-files-btn')).toBeNull();
-            expect(openedDialogs()).toEqual([]);
-        });
-
         it.each([
             ['Alt+L', AUTO_ARRANGE],
-            ['Alt+U', ADD_FILES],
             ['Alt+X', EXPORT_IMPORT],
             ['Alt+G', EXTRACT_SUBFLOW],
         ])('in a version preview %s does nothing and says the preview is read-only', (_key, key) => {
@@ -450,7 +424,7 @@ describe('FlowGraphComponent canvas toolbar keys', () => {
             dialog.openDialogs.push({});
             vi.useFakeTimers();
 
-            for (const key of [AUTO_ARRANGE, ADD_FILES, EXPORT_IMPORT, EXTRACT_SUBFLOW, SETTINGS, DOMAIN]) {
+            for (const key of [AUTO_ARRANGE, EXPORT_IMPORT, EXTRACT_SUBFLOW, SETTINGS, DOMAIN]) {
                 press(key);
             }
             vi.advanceTimersByTime(1000);
@@ -597,7 +571,6 @@ describe('FlowGraphComponent canvas toolbar keys', () => {
                     'Keyboard shortcuts (Ctrl + /)',
                     'Extract to Subflow (Alt + G)',
                     'Export / Import nodes (Alt + X)',
-                    'Add files to flow (Alt + U)',
                     'Auto arrange (Alt + L)',
                     'Flow settings (Alt + ,)',
                 ])

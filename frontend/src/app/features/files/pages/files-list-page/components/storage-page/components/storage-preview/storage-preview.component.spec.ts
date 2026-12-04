@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { ActionCode, ResourceCode } from '@shared/models';
+import { ActionCode } from '@shared/models';
 
 import { PermissionsService } from '../../../../../../../../services/auth/permissions.service';
 import { StorageItem } from '../../../../../../models/storage.models';
@@ -9,54 +9,48 @@ import { StoragePreviewComponent } from './storage-preview.component';
 // A folder is never downloaded for preview, so the storage API is never called.
 const FOLDER: StorageItem = { id: 10, name: 'reports', path: 'reports/', type: 'folder' };
 
-describe('StoragePreviewComponent "Add to flow" permission', () => {
-    beforeEach(() => {
-        // jsdom has no ResizeObserver; the button's CollapseOnOverflowDirective needs one once it renders.
-        vi.stubGlobal(
-            'ResizeObserver',
-            class {
-                observe(): void {}
-                unobserve(): void {}
-                disconnect(): void {}
-            }
-        );
-    });
-
-    afterEach(() => vi.unstubAllGlobals());
-
-    // Linking a file to a flow edits the flow, so the server asks for UPDATE on flows, not CREATE on files;
-    // the dialog also lists the flows, which needs READ on them.
-    it.each([
-        {
-            granted: 'read and update flows',
-            grants: [`${ResourceCode.Flows}:${ActionCode.Read}`, `${ResourceCode.Flows}:${ActionCode.Update}`],
-            offered: true,
-        },
-        {
-            granted: 'read flows and create files',
-            grants: [`${ResourceCode.Flows}:${ActionCode.Read}`, `${ResourceCode.Files}:${ActionCode.Create}`],
-            offered: false,
-        },
-        {
-            granted: 'update flows without reading them',
-            grants: [`${ResourceCode.Flows}:${ActionCode.Update}`],
-            offered: false,
-        },
-    ])('offers "Add to flow" only to a user who can read and update flows ($granted)', ({ grants, offered }) => {
-        const can = (resource: ResourceCode, action: ActionCode): boolean => grants.includes(`${resource}:${action}`);
+describe('StoragePreviewComponent actions on the shown item', () => {
+    /** Shows the item, opens ⋮ and returns the menu entries, or null when there is no ⋮. Files are granted at type level. */
+    function menuOf(item: StorageItem): string[] | null {
         TestBed.configureTestingModule({
             imports: [StoragePreviewComponent],
             providers: [
-                { provide: PermissionsService, useValue: { can, canAny: () => false } },
+                { provide: PermissionsService, useValue: { can: () => true, canAny: () => true } },
                 { provide: StorageApiService, useValue: {} },
             ],
         });
         const fixture = TestBed.createComponent(StoragePreviewComponent);
-        fixture.componentRef.setInput('item', FOLDER);
+        fixture.componentRef.setInput('item', item);
         fixture.detectChanges();
+        const host = fixture.nativeElement as HTMLElement;
+        const kebab = host.querySelector<HTMLButtonElement>('.storage-preview__kebab');
+        if (!kebab) return null;
+        kebab.click();
+        fixture.detectChanges();
+        return Array.from(host.querySelectorAll('.storage-preview__context-menu-item')).map(
+            (entry) => entry.textContent?.trim() ?? ''
+        );
+    }
 
-        const button = (fixture.nativeElement as HTMLElement).querySelector('.storage-preview__add-to-flow');
+    it.each([
+        {
+            case: 'without Edit hides Rename',
+            actions: [ActionCode.Read, ActionCode.Export, ActionCode.Delete],
+            menu: ['Download', 'Copy to...', 'View details', 'Delete'],
+        },
+        {
+            case: 'with Edit shows Rename',
+            actions: [ActionCode.Read, ActionCode.Update],
+            menu: ['Copy to...', 'Rename', 'View details'],
+        },
+    ])('an item $case, whatever the role grants for every file', ({ actions, menu }) => {
+        expect(menuOf({ ...FOLDER, entity_actions_allowed: actions })).toEqual(menu);
+    });
 
-        expect(button !== null).toBe(offered);
+    it.each([
+        { case: 'passed through', folder: { ...FOLDER, limited: true, entity_actions_allowed: [] } },
+        { case: 'a drop box', folder: { ...FOLDER, upload_only: true, entity_actions_allowed: [ActionCode.Create] } },
+    ])('offers no menu on a folder seen by name only ($case)', ({ folder }) => {
+        expect(menuOf(folder)).toBeNull();
     });
 });

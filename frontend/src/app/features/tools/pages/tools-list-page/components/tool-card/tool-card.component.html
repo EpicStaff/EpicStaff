@@ -125,6 +125,7 @@
                     (detach)="closeMenu()"
                 >
                     <app-tool-card-menu
+                        [tool]="tool()"
                         [toolLabelIds]="tool().labelIds"
                         [isBuiltIn]="!!tool().builtIn"
                         [copyBlockedReason]="tool().copyBlockedReason"

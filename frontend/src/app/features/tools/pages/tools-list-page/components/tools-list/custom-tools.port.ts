@@ -1,7 +1,13 @@
 import { Dialog, DialogRef } from '@angular/cdk/dialog';
 import { DestroyRef, inject, Injectable } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ActionCode, GetPythonCodeToolRequest, ResourceCode, toSecretIds } from '@shared/models';
+import {
+    ActionCode,
+    FileAccessDroppedWarning,
+    GetPythonCodeToolRequest,
+    ResourceCode,
+    toSecretIds,
+} from '@shared/models';
 import { isSecretCodeLocked, SECRET_CODE_COPY_NEEDS_USE_MESSAGE } from '@shared/utils';
 import { Observable } from 'rxjs';
 
@@ -66,7 +72,7 @@ export class CustomToolsPort implements ToolsListPort<GetPythonCodeToolRequest> 
     public getAll(): Observable<GetPythonCodeToolRequest[]> {
         return this.service.getPythonCodeTools();
     }
-    public copy(id: number): Observable<GetPythonCodeToolRequest> {
+    public copy(id: number): Observable<GetPythonCodeToolRequest & { warnings?: FileAccessDroppedWarning[] }> {
         return this.service.copyPythonCodeTool(id);
     }
     public startExport(ids: number[]): Observable<StartedTransferJob> {

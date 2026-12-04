@@ -45,6 +45,7 @@ import {
 } from '@shared/services';
 import {
     buildPreviewImportResult,
+    canOnEntity,
     enrichImportResult,
     escapeHtml,
     exportEnvelopeFile,
@@ -82,6 +83,7 @@ import {
     IMPORT_WITHOUT_SUMMARY_MESSAGE,
     TransferJobsService,
 } from '../../../../core/services/transfer-jobs.service';
+import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
 import { RecycleBinSettingsService } from '../../../../services/recycle-bin';
 import { isUsableCondition } from '../../../audit/models/audit-filter.models';
@@ -157,6 +159,7 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
     private importedEntityStorages = inject(ImportedEntityStoragesService);
     private bulkDeleteService = inject(BulkDeleteService);
     private recycleBinSettings = inject(RecycleBinSettingsService);
+    private permissions = inject(PermissionsService);
 
     public importOptionsOpen = signal(false);
     /**
@@ -173,6 +176,9 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
         () => `Export ${pluralize(this.selectedFlowIds().length, 'flow', 'flows')}`
     );
     public isDeleting = this.flowStorageService.isDeleting;
+    /** A bulk action is offered when the user may do it on every selected flow. */
+    protected readonly canExportSelection = computed(() => this.selectionAllows(ActionCode.Export));
+    protected readonly canDeleteSelection = computed(() => this.selectionAllows(ActionCode.Delete));
 
     public readonly filterState = this.flowStorageService.filter;
 
@@ -657,6 +663,15 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
 
     public navigateToSessions() {
         this.router.navigate(['/sessions']);
+    }
+
+    private selectionAllows(action: ActionCode): boolean {
+        const selectedIds = new Set(this.selectedFlowIds());
+        const selected = this.flowStorageService.flows().filter((flow) => selectedIds.has(flow.id));
+        return (
+            selected.length > 0 &&
+            selected.every((flow) => canOnEntity(flow, action, this.permissions, ResourceCode.Flows))
+        );
     }
 
     protected readonly ResourceCode = ResourceCode;

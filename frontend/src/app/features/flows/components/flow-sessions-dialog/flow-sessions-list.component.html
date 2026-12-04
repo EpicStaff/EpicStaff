@@ -28,6 +28,7 @@
 
             <div class="action-buttons">
                 <button
+                    *appHasEntityAction="[flow, ActionCode.Update, ResourceCode.Flows]"
                     type="button"
                     class="delete-btn"
                     [class.delete-btn--hidden]="selectedIds().size === 0"

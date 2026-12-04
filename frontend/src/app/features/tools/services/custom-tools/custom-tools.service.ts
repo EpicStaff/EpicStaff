@@ -4,6 +4,7 @@ import {
     ActionCode,
     CreatePythonCodeToolPayload,
     CreatePythonCodeToolRequest,
+    FileAccessDroppedWarning,
     GetPythonCodeToolRequest,
     PatchPythonCodeToolRequest,
     ResourceCode,
@@ -80,8 +81,11 @@ export class CustomToolsService {
         });
     }
 
-    copyPythonCodeTool(toolId: number): Observable<GetPythonCodeToolRequest> {
-        return this.http.post<GetPythonCodeToolRequest>(
+    /** The copy, with the file access it did not keep (`warnings`). */
+    copyPythonCodeTool(
+        toolId: number
+    ): Observable<GetPythonCodeToolRequest & { warnings?: FileAccessDroppedWarning[] }> {
+        return this.http.post<GetPythonCodeToolRequest & { warnings?: FileAccessDroppedWarning[] }>(
             `${this.baseUrl}${toolId}/copy/`,
             {},
             {

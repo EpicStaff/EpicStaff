@@ -19,7 +19,7 @@ import {
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { AppSvgIconComponent, BlobPreviewComponent, ButtonComponent, canPreviewFilePart } from '@shared/components';
-import { HasPermissionDirective } from '@shared/directives';
+import { HasEntityActionDirective, HasPermissionDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
 import { isFocusLost } from '@shared/utils';
 import { catchError, EMPTY, Observable, switchMap, tap } from 'rxjs';
@@ -50,6 +50,7 @@ function resolvePreviewMode(item: StorageItem | null): PreviewMode {
         ButtonComponent,
         MatTooltipModule,
         HasPermissionDirective,
+        HasEntityActionDirective,
     ],
     templateUrl: './storage-preview.component.html',
     styleUrls: ['./storage-preview.component.scss'],
@@ -81,6 +82,8 @@ export class StoragePreviewComponent {
     kebabMenuOpen = signal<boolean>(false);
     kebabMenuPosition = signal<{ right: number; top: number }>({ right: 0, top: 0 });
     readonly previewMode = computed(() => resolvePreviewMode(this.item()));
+    /** A folder the user sees by name only (passed through, or a drop box) offers no actions here. */
+    protected readonly isSeenByNameOnly = computed(() => !!this.item()?.limited || !!this.item()?.upload_only);
 
     constructor() {
         // switchMap drops the previous download, so a late answer can't land under the new file.

@@ -1,6 +1,6 @@
 import { HttpClient, HttpHeaders, HttpParams } from '@angular/common/http';
 import { inject, Injectable, signal } from '@angular/core';
-import { ActionCode, ResourceCode } from '@shared/models';
+import { ActionCode, FileAccessDroppedWarning, ResourceCode } from '@shared/models';
 import { map, Observable, tap } from 'rxjs';
 
 import { withPermission } from '../../../core/http/permission-context';
@@ -76,8 +76,15 @@ export class AgentDefinitionsApiService {
         return this.http.post<Record<string, unknown>>(`${this.baseUrl}import/`, form);
     }
 
-    /** The server clones the agent with its owned surfaces and names the copy ("X #2", "X #3", ...). */
-    copy(id: number): Observable<AgentDefinition> {
-        return this.http.post<AgentDefinition>(`${this.baseUrl}${id}/copy/`, {}, { headers: this.httpHeaders });
+    /**
+     * The server clones the agent with its owned surfaces and names the copy ("X #2", "X #3", ...); `warnings` names
+     * the file access the copy did not keep.
+     */
+    copy(id: number): Observable<AgentDefinition & { warnings?: FileAccessDroppedWarning[] }> {
+        return this.http.post<AgentDefinition & { warnings?: FileAccessDroppedWarning[] }>(
+            `${this.baseUrl}${id}/copy/`,
+            {},
+            { headers: this.httpHeaders }
+        );
     }
 }

@@ -19,9 +19,9 @@ import {
 } from '@angular/core';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { AppSvgIconComponent } from '@shared/components';
-import { HasPermissionDirective, TooltipOnOverflowDirective } from '@shared/directives';
+import { HasEntityActionDirective, HasPermissionDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
-import { isFocusLost } from '@shared/utils';
+import { canOnEntity, isFocusLost } from '@shared/utils';
 
 import { PermissionsService } from '../../../../../../../../services/auth/permissions.service';
 import { canImportStorageToKnowledge } from '../../../../../../../knowledge-sources/helpers/storage-import.util';
@@ -37,6 +37,7 @@ import { getFileExtension } from '../../../../../../utils/storage-file.utils';
         AppSvgIconComponent,
         MatTooltipModule,
         HasPermissionDirective,
+        HasEntityActionDirective,
         TooltipOnOverflowDirective,
     ],
     templateUrl: './storage-tree.component.html',
@@ -128,6 +129,11 @@ export class StorageTreeComponent {
     /** Everything the tree has loaded, ignoring any filter applied to `items`. */
     private readonly allLoadedItems = computed(() => this.loadedItems() ?? this.items());
 
+    /** Every loaded item by its path without the trailing slash, for the folder a new item would land in. */
+    private readonly loadedNodesByPath = computed(
+        () => new Map(this.collectLoadedNodes(this.allLoadedItems()).map((node) => [trimSlash(node.path), node]))
+    );
+
     private readonly pruneSelectionToLoadedItems = effect(() => {
         const loadedPaths = new Set(this.collectLoadedNodes(this.allLoadedItems()).map((node) => node.path));
         untracked(() => {
@@ -179,6 +185,8 @@ export class StorageTreeComponent {
     onContextMenu(event: MouseEvent, item: StorageItem): void {
         event.preventDefault();
         event.stopPropagation();
+        // A folder seen by name only has no menu: nothing in it applies (a drop box keeps its Create folder button).
+        if (item.limited || item.upload_only) return;
         if (!this.isItemSelected(item)) {
             this.setSelectedPaths(new Set([item.path]));
             this.selectedItem.set(item);
@@ -369,6 +377,38 @@ export class StorageTreeComponent {
         event.preventDefault();
         event.stopPropagation();
         this.onRenameConfirm();
+    }
+
+    /**
+     * Whether the user may do `action` on every selected item (a bulk action needs each one); false with nothing
+     * selected.
+     */
+    selectionAllows(action: ActionCode): boolean {
+        const selected = this.getSelectedItems();
+        return selected.length > 0 && selected.every((item) => this.canOnItem(item, action));
+    }
+
+    /** Like `selectionAllows`, for a menu opened on `menuItem`: it acts on the selection when that holds several items. */
+    menuSelectionAllows(menuItem: StorageItem, action: ActionCode): boolean {
+        return this.getSelectedItems().length > 1 ? this.selectionAllows(action) : this.canOnItem(menuItem, action);
+    }
+
+    /** Whether the user may create items in the folder at `folderPath` ('' is the root, judged by the role). */
+    canCreateIn(folderPath: string): boolean {
+        const folder = folderPath ? this.loadedNodesByPath().get(folderPath) : undefined;
+        return folder
+            ? this.canOnItem(folder, ActionCode.Create)
+            : this.permissionsService.can(ResourceCode.Files, ActionCode.Create);
+    }
+
+    /** The folder "Create folder" on this row creates in: the folder itself, or the file's folder. */
+    folderOfNewItemsAt(node: StorageItem): string {
+        return node.type === 'folder' ? trimSlash(node.path) : this.parentFolderPathOf(node);
+    }
+
+    /** The folder holding the item ('' for the root). */
+    parentFolderPathOf(item: StorageItem): string {
+        return this.getParentPath(trimSlash(item.path));
     }
 
     canGroupSelected(): boolean {
@@ -821,6 +861,10 @@ export class StorageTreeComponent {
         target?.focus();
     }
 
+    private canOnItem(item: StorageItem, action: ActionCode): boolean {
+        return canOnEntity(item, action, this.permissionsService, ResourceCode.Files);
+    }
+
     private collectLoadedNodes(nodes: StorageItem[]): StorageItem[] {
         const flat: StorageItem[] = [];
         for (const node of nodes) {
@@ -834,6 +878,10 @@ export class StorageTreeComponent {
 
     protected readonly ResourceCode = ResourceCode;
     protected readonly ActionCode = ActionCode;
+}
+
+function trimSlash(path: string): string {
+    return path.replace(/\/+$/, '');
 }
 
 function elementsByPath<T extends HTMLElement>(refs: readonly ElementRef<T>[]): Map<string, T> {

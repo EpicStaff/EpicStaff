@@ -197,9 +197,13 @@ export class ExplorerComponent {
 
     /** Opens the menu with the group items for its subject ahead of the subject's own items. */
     onTreeMenuOpen(event: ExplorerTreeMenuOpenEvent): void {
-        const items = [...groupMenuItems(event.node, this.store.groups()), ...event.items].filter((item) =>
-            this.permissions.can(item.resource, item.action)
-        );
+        // A row's own items come judged on its item (`isTreeNodeMenuItemAllowed`); the group items by the role.
+        const items = [
+            ...groupMenuItems(event.node, this.store.groups()).filter((item) =>
+                this.permissions.can(item.resource, item.action)
+            ),
+            ...event.items,
+        ];
         if (items.length === 0) return;
         this.menuTarget = { node: event.node, trigger: event.trigger };
         this.menuItems.set(items);
@@ -210,7 +214,7 @@ export class ExplorerComponent {
     onAgentsSectionMenu(event: MouseEvent): void {
         this.onTreeMenuOpen({
             node: { kind: 'section-header', section: 'agents' },
-            items: agentsSectionMenuItems(),
+            items: agentsSectionMenuItems().filter((item) => this.permissions.can(item.resource, item.action)),
             position: menuPositionFromClick(event),
             trigger: event.currentTarget as HTMLElement,
         });

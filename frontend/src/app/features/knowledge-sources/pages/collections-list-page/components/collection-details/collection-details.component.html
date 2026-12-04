@@ -91,7 +91,11 @@
                                     (changed)="onFileTypeChange($event)"
                                 />
                                 <button
-                                    *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Export]"
+                                    *appHasEntityAction="[
+                                        fullCollection() ?? {},
+                                        ActionCode.Export,
+                                        ResourceCode.KnowledgeSources,
+                                    ]"
                                     type="button"
                                     class="details__action details__action--medium"
                                     aria-label="Download all files"

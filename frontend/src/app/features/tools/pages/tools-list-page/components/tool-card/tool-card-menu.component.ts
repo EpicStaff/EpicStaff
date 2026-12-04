@@ -3,19 +3,21 @@ import { ConnectedPosition } from '@angular/cdk/overlay';
 import { ChangeDetectionStrategy, Component, effect, input, output, viewChild } from '@angular/core';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { LabelDropdownComponent } from '@shared/components';
-import { HasPermissionDirective } from '@shared/directives';
+import { HasEntityActionDirective, HasPermissionDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
 
-import { ToolCardMenuAction } from './tool-card.model';
+import { ToolCardMenuAction, ToolCardVM } from './tool-card.model';
 
 @Component({
     selector: 'app-tool-card-menu',
-    imports: [CdkTrapFocus, LabelDropdownComponent, HasPermissionDirective, MatTooltipModule],
+    imports: [CdkTrapFocus, LabelDropdownComponent, HasPermissionDirective, HasEntityActionDirective, MatTooltipModule],
     templateUrl: './tool-card-menu.component.html',
     styleUrls: ['./tool-card-menu.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ToolCardMenuComponent {
+    /** The tool the menu acts on: its own actions decide Manage labels, Export and Delete. */
+    public readonly tool = input<Pick<ToolCardVM, 'entity_actions_allowed'>>({});
     /** Labels currently assigned to the tool this menu belongs to. */
     public readonly toolLabelIds = input<number[]>([]);
     public readonly isBuiltIn = input<boolean>(false);

@@ -7,7 +7,6 @@ import { map } from 'rxjs/operators';
 import { withPermission } from '../../../core/http/permission-context';
 import { ConfigService } from '../../../services/config';
 import {
-    GraphFileRecord,
     SessionOutputFile,
     StorageCopyResponse,
     StorageFileRecord,
@@ -150,26 +149,6 @@ export class StorageApiService {
         return this.http.post<StorageCopyResponse>(`${this.apiUrl}copy/`, {
             from_path: from,
             to_path: this.normalizeCopyTargetPath(to),
-        });
-    }
-
-    addToGraph(paths: string[], graphIds: number[]): Observable<void> {
-        return this.http.post<void>(`${this.apiUrl}add-to-graph/`, {
-            paths,
-            graph_ids: graphIds,
-        });
-    }
-
-    removeFromGraph(paths: string[], graphIds: number[]): Observable<void> {
-        return this.http.delete<void>(`${this.apiUrl}remove-from-graph/`, {
-            body: { paths, graph_ids: graphIds },
-        });
-    }
-
-    getGraphFiles(graphId: number): Observable<GraphFileRecord[]> {
-        return this.http.get<GraphFileRecord[]>(`${this.apiUrl}graph-files/`, {
-            params: { graph_id: graphId.toString() },
-            context: withPermission<GraphFileRecord[]>(ResourceCode.Files, ActionCode.Read, []),
         });
     }
 
