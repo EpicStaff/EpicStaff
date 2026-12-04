@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from django.db.models import Q
 from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.authorship import OMIT_AUTHORSHIP_CONTEXT_KEY
 from rbac.scoping.entity_permission_mixins import _unowned_or_of_viewable_owner
+from tables.services.machine_file_access.rows import _show_only_viewable_files
 
 from agents.models.surface_models import AgentInlineSurface, InlineSurface
 from agents.serializers.inline_surface_serializers import (
@@ -24,13 +26,22 @@ class NodeSurfaceService:
 
     @staticmethod
     def _combined_surface_shown_to(node, resolver: EntityPermissionResolver) -> dict:
-        """The node's combined surface without the surfaces of agents the principal cannot view."""
-        shown = node.surface_list.filter(
-            _unowned_or_of_viewable_owner(resolver, "agent", "owner_agent")
-        )
-        return SurfaceCombineService.combine(
+        """The node's combined surface as the principal may see it.
+
+        Without the surfaces of agents the principal cannot view; a file the principal
+        cannot view reads as a null `storage_file`.
+        """
+        shown = node.surface_list.filter(NodeSurfaceService._shown_surfaces(resolver))
+        combined = SurfaceCombineService.combine(
             NodeSurfaceService._surface_dicts(node, surfaces=shown)
         )
+        _show_only_viewable_files(combined["storage_items"], resolver)
+        return combined
+
+    @staticmethod
+    def _shown_surfaces(resolver: EntityPermissionResolver) -> Q:
+        """The filter for the shared surfaces whose content the principal may see: of no agent, or of one they can view."""
+        return _unowned_or_of_viewable_owner(resolver, "agent", "owner_agent")
 
     @staticmethod
     def check_python_tool_names(node, *, _resolver: EntityPermissionResolver) -> None:

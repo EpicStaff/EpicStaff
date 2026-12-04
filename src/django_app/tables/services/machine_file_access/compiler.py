@@ -84,6 +84,17 @@ def _entry_path(path: str, item_type: str) -> str:
     return path if item_type != _FOLDER or path.endswith("/") else f"{path}/"
 
 
+def _is_normalized_path(path: str) -> bool:
+    """Whether a stored path names exactly the key a storage credential would grant for it.
+
+    It must be written as normalization writes it: no `..`, `.` or empty segment (`//`, a
+    leading "/"), no surrounding blanks; a folder's one final "/" is allowed. The ceiling
+    judges a path as written, so a path normalization would change is never granted.
+    """
+    segments = path.removesuffix("/").split("/")
+    return path == path.strip() and all(segment not in ("", ".", "..") for segment in segments)
+
+
 def _entry(path: str, flag_values: Sequence[str]) -> StorageAccessEntry:
     def actions_set_to(value: str) -> frozenset:
         return frozenset(

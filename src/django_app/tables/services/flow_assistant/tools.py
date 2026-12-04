@@ -25,7 +25,6 @@ from django.db.models import Count, F
 from django.utils.dateparse import parse_datetime
 from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver, _shown_reference
-from src.shared.models import CombinedSurfaceData
 from src.shared.models.system_one import SYSTEM_ONE_PROMPT_KIND
 from tables.models.base_models import BaseGlobalNode
 from tables.models.graph_models import (
@@ -1008,15 +1007,17 @@ def _resolve_surfaces_tools_and_knowledge(
     The surfaces of an agent the owner cannot view are left out, as the node's
     combine endpoint leaves them out.
     """
-    combined_surface = CombinedSurfaceData(
-        **NodeSurfaceService._combined_surface_shown_to(node, resolver)
-    )
+    # Read as the caller sees it: a file they cannot view has a null id, which the run's
+    # payload model (`CombinedSurfaceData`) does not take; no file is read here.
+    combined_surface = NodeSurfaceService._combined_surface_shown_to(node, resolver)
 
     allowed_python_tool_ids = [
-        entry.python_tool for entry in combined_surface.python_tools if entry.mode == "allow"
+        entry["python_tool"]
+        for entry in combined_surface["python_tools"]
+        if entry["mode"] == "allow"
     ]
     allowed_mcp_tool_ids = [
-        entry.mcp_tool for entry in combined_surface.mcp_tools if entry.mode == "allow"
+        entry["mcp_tool"] for entry in combined_surface["mcp_tools"] if entry["mode"] == "allow"
     ]
 
     tools: list[dict] = [
@@ -1033,7 +1034,7 @@ def _resolve_surfaces_tools_and_knowledge(
     )
 
     knowledge_sources = _resolve_knowledge_metadata(
-        [entry.collection for entry in combined_surface.knowledge], resolver
+        [entry["collection"] for entry in combined_surface["knowledge"]], resolver
     )
 
     return tools, knowledge_sources

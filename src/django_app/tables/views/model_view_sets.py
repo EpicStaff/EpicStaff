@@ -2,6 +2,7 @@ import math
 import uuid
 from dataclasses import asdict
 
+from agents.models.surface_models import Surface
 from agents.serializers.surface_serializers import SurfaceReadSerializer
 from agents.services.node_surface_service import NodeSurfaceService
 from agents.services.tool_connection_impact_service import ToolConnectionImpactService
@@ -246,6 +247,9 @@ from tables.serializers.model_serializers.key_value_serializers import (
     KeyValueTableSerializer,
 )
 from tables.serializers.model_serializers.llm_serializers import SystemOneConfigSerializer
+from tables.serializers.model_serializers.node_serializers.basic_node_serializers import (
+    _reads_surfaces,
+)
 from tables.serializers.model_serializers.python_serializers import (
     _CODE_EDIT_LOCK_CONTEXT_KEY,
 )
@@ -1061,8 +1065,16 @@ class GraphViewSet(
     )
     @action(detail=True, methods=["get"], url_path="storage-access-summary")
     def storage_access_summary(self, request, pk=None):
-        summary = _flow_storage_access_summary(self.get_object())
-        _show_only_viewable_files(summary, self.get_entity_permission_resolver())
+        resolver = self.get_entity_permission_resolver()
+        summary = _flow_storage_access_summary(
+            self.get_object(),
+            shown_surfaces=(
+                Surface.objects.filter(NodeSurfaceService._shown_surfaces(resolver))
+                if _reads_surfaces(request)
+                else None
+            ),
+        )
+        _show_only_viewable_files(summary, resolver)
         return Response(summary)
 
     @extend_schema(**GRAPH_DELETE_BY_UUID_DELETE)

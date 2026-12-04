@@ -3,14 +3,18 @@
 Setting an agent's default surfaces, or handing a surface to a new owner agent, counts
 as adding the rows that then reach the chat (spec 8.2), and as adding every row of the
 chat when it newly allows a tool using storage there; taking a surface from its owner
-counts as taking its denies away. Which surfaces reach it is the realtime service's rule
+counts as taking its denies away. A surface that newly reaches the chat is also judged
+on its own: its rows need the saver's actions even where another surface of the chat
+already allows them. Which surfaces reach it is the realtime service's rule
 (`_surfaces_reaching_realtime`); before and after are both read through it, so a change
 of place is judged as the chat sees it. A recycle-bin restore of a surface or an agent is
 judged here too: what it gives back to realtime chats and to the live task and agent
 nodes that still list a restored surface.
 """
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
+from dataclasses import dataclass
 
 from agents.models.agent_models import AgentDefaultSurface, AgentDefinition
 from agents.models.surface_models import Surface
@@ -19,12 +23,15 @@ from django.db.models import Model, Q
 from tables.services.machine_file_access.ceiling import (
     MachineFileAccessCeiling,
     _ceiling_for_user,
+    _judged_change,
 )
 from tables.services.machine_file_access.compiler import FileAccessRow
 from tables.services.machine_file_access.rows import (
     _INLINE_SURFACE_ROWS,
     _ROW_COLUMNS,
+    _attached_anew,
     _rows_in,
+    _storage_tools_by_node,
     _storage_tools_by_surface,
     _surface_rows,
     _tools_in,
@@ -58,19 +65,23 @@ def _assert_agent_default_surfaces_may_be_set(
         before=_rows_in(rows_by_surface, before_ids),
         after=_rows_in(rows_by_surface, after_ids),
         code_runs_anew=bool(_tools_in(tools, after_ids) - _tools_in(tools, before_ids)),
+        lists=_attached_anew(rows_by_surface, before_ids, after_ids),
     )
 
 
 def _assert_new_owner_may_get(
     ceiling: MachineFileAccessCeiling,
     owner: Model,
-    surface_id: int,
+    surface_id: int | None,
     rows: list[FileAccessRow],
     storage_tools: set[int],
 ) -> None:
-    """Check handing a stored surface to `owner`: its rows and tools, as saved, may now reach the owner's chat.
+    """Check giving a surface to `owner`: its rows and tools, as saved, may now reach the owner's chat.
+
+    A new surface has no default-surface row, so owning it reaches the chat at once.
 
     Args:
+        surface_id: The surface, or None when the save creates it.
         storage_tools: The tools using storage the surface allows once saved.
 
     Raises:
@@ -79,15 +90,18 @@ def _assert_new_owner_may_get(
     default_rows, owned_ids = _realtime_inputs(owner)
     before_ids = _reaching(default_rows, owned_ids)
     after_ids = _reaching(default_rows, [*owned_ids, surface_id])
-    stored_rows = _surface_rows({*before_ids, *after_ids})
-    tools = _storage_tools_by_surface({*before_ids, *after_ids})
+    stored_ids = {*before_ids, *after_ids} - {None}
+    stored_rows = _surface_rows(stored_ids)
+    rows_after = {**stored_rows, surface_id: rows}
+    tools = _storage_tools_by_surface(stored_ids)
     ceiling._assert_may_change(
         before=_rows_in(stored_rows, before_ids),
-        after=_rows_in({**stored_rows, surface_id: rows}, after_ids),
+        after=_rows_in(rows_after, after_ids),
         code_runs_anew=bool(
             _tools_in({**tools, surface_id: storage_tools}, after_ids)
             - _tools_in(tools, before_ids)
         ),
+        lists=_attached_anew(rows_after, before_ids, after_ids),
     )
 
 
@@ -120,11 +134,17 @@ def _assert_restore_may_give_back_file_access(user, org_id: int, root: Model) ->
     The restore brings back every surface, agent and default-surface row binned in the
     root's batch. Each agent that is live or comes back, and whose chat a surface of the
     batch reaches or which comes back itself, is judged as one machine: the rows reaching
-    its chat now against those reaching it after the restore (`_newly_granted`). So is
-    each live task or agent node that lists a surface of the batch: binning a surface
-    keeps the links of nodes already in the bin, and restoring their flow brings such a
-    node back still listing the binned surface. The bin resource's hook (`BinResource`);
-    all or nothing.
+    its chat now against those reaching it after the restore, as a save of its default
+    surfaces is (`_judged_change`: a tool using storage the restore newly allows there
+    makes every row after new; each surface the chat gets back is judged on its own as
+    well). So is each live task or agent node that lists a surface of the batch: binning
+    a surface keeps the links of nodes already in the bin, and restoring their flow
+    brings such a node back still listing the binned surface. The bin resource's hook
+    (`BinResource`); all or nothing.
+
+    Restoring a python tool needs no such check: binning it deletes its connections to
+    surfaces for good (`BaseSurfacePythonTool.soft_delete_reference_fields`), so its
+    restore allows it nowhere.
 
     Raises:
         MachineFileAccessDeniedError: The restorer lacks an action the restore gives back.
@@ -141,34 +161,85 @@ def _assert_restore_may_give_back_file_access(user, org_id: int, root: Model) ->
         AgentDefinition.all_objects.filter(soft_delete_batch=batch).values_list("pk", flat=True)
     )
     agents = AgentDefinition.all_objects.filter(in_batch_or_live, pk__in=agent_ids)
-    restored_rows = _surface_rows(surface_owners, include_binned=True)
+    restored = _SurfaceContent.of(surface_owners, include_binned=True)
     refusal = _ceiling_for_user(user, org_id)._refusal_of_each(
         [
             *(
-                _realtime_change_of_restore(agent, in_batch_or_live, restored_rows)
+                change
                 for agent in agents
+                for change in _realtime_changes_of_restore(agent, in_batch_or_live, restored)
             ),
-            *_node_changes_of_restore(surface_owners, restored_rows),
+            *_node_changes_of_restore(surface_owners, restored),
         ]
     )
     if refusal is not None:
         raise refusal
 
 
+@dataclass(frozen=True)
+class _SurfaceContent:
+    """What surfaces give a machine, by surface id: their rows and the tools using storage they allow."""
+
+    rows: Mapping[int, list[FileAccessRow]]
+    storage_tools: Mapping[int, set[int]]
+
+    @classmethod
+    def of(cls, surface_ids: Iterable[int], *, include_binned: bool = False) -> "_SurfaceContent":
+        """Read in two queries; with `include_binned`, surfaces in the recycle bin give theirs too."""
+        surface_ids = set(surface_ids)
+        return cls(
+            rows=_surface_rows(surface_ids, include_binned=include_binned),
+            storage_tools=_storage_tools_by_surface(surface_ids, include_binned=include_binned),
+        )
+
+
+def _restore_changes(
+    *,
+    surface_ids_before: Iterable[int],
+    surface_ids_after: Iterable[int],
+    live: _SurfaceContent,
+    restored: _SurfaceContent,
+    own_rows: Sequence[FileAccessRow] = (),
+    own_storage_tools: AbstractSet[int] = frozenset(),
+) -> list[tuple[Sequence[FileAccessRow], Sequence[FileAccessRow]]]:
+    """One machine's changes a restore makes, judged as a save giving it the restored surfaces.
+
+    Its rows now are its own and those `live` surfaces among `surface_ids_before` give;
+    after, those of `surface_ids_after`, the restored surfaces giving theirs. A tool
+    using storage newly allowed makes every row after new (`_judged_change`), and each
+    surface the machine gets back is judged on its own too. No query.
+    """
+    surface_ids_before, surface_ids_after = list(surface_ids_before), list(surface_ids_after)
+    rows_after = {**live.rows, **restored.rows}
+    tools_after = {**live.storage_tools, **restored.storage_tools}
+    return [
+        _judged_change(
+            [*_rows_in(live.rows, surface_ids_before), *own_rows],
+            [*_rows_in(rows_after, surface_ids_after), *own_rows],
+            code_runs_anew=bool(
+                (own_storage_tools | _tools_in(tools_after, surface_ids_after))
+                - (own_storage_tools | _tools_in(live.storage_tools, surface_ids_before))
+            ),
+        ),
+        *_attached_anew(rows_after, surface_ids_before, surface_ids_after),
+    ]
+
+
 def _node_changes_of_restore(
-    surface_ids: Iterable[int], restored_rows: Mapping[int, list[FileAccessRow]]
-) -> list[tuple[list[FileAccessRow], list[FileAccessRow]]]:
-    """Each live task or agent node listing one of these binned surfaces: its rows now and after.
+    surface_ids: Iterable[int], restored: _SurfaceContent
+) -> list[tuple[Sequence[FileAccessRow], Sequence[FileAccessRow]]]:
+    """The changes of each live task or agent node listing one of these binned surfaces.
 
     A node's rows are those of the surfaces in its `surface_list` and of its own surface.
-    Now, a binned surface gives nothing; after, the restored surfaces give `restored_rows`.
-    Two queries per node model, one for the live surfaces' rows.
+    Now, a binned surface gives nothing; after, the restored surfaces give theirs. Three
+    queries per node model, two for the live surfaces the nodes list.
     """
     surface_ids = set(surface_ids)
     if not surface_ids:
         return []
     surface_ids_by_node: dict[tuple[type[Model], int], set[int]] = {}
     inline_rows_by_node: dict[tuple[type[Model], int], list[FileAccessRow]] = {}
+    inline_tools_by_node: dict[tuple[type[Model], int], set[int]] = {}
     for model, (item_model, node_path) in _INLINE_SURFACE_ROWS.items():
         listing = model.objects.filter(surface_list__in=surface_ids).values("pk")
         for node_id, surface_id in model.objects.filter(pk__in=listing).values_list(
@@ -179,21 +250,28 @@ def _node_changes_of_restore(
             node_path, *_ROW_COLUMNS
         ):
             inline_rows_by_node.setdefault((model, node_id), []).append(tuple(row))
-    live_rows = _surface_rows({pk for ids in surface_ids_by_node.values() for pk in ids})
-    rows_after = {**live_rows, **restored_rows}
+        node_ids = [node_id for node_model, node_id in surface_ids_by_node if node_model is model]
+        for node_id, tools in _storage_tools_by_node(model, node_ids).items():
+            inline_tools_by_node[(model, node_id)] = tools
+    live = _SurfaceContent.of({pk for ids in surface_ids_by_node.values() for pk in ids})
     return [
-        (
-            [*_rows_in(live_rows, listed), *inline_rows_by_node.get(node, ())],
-            [*_rows_in(rows_after, listed), *inline_rows_by_node.get(node, ())],
-        )
+        change
         for node, listed in surface_ids_by_node.items()
+        for change in _restore_changes(
+            surface_ids_before=listed - surface_ids,
+            surface_ids_after=listed,
+            live=live,
+            restored=restored,
+            own_rows=inline_rows_by_node.get(node, []),
+            own_storage_tools=inline_tools_by_node.get(node, set()),
+        )
     ]
 
 
-def _realtime_change_of_restore(
-    agent: Model, in_batch_or_live: Q, restored_rows: Mapping[int, list[FileAccessRow]]
-) -> tuple[list[FileAccessRow], list[FileAccessRow]]:
-    """The rows reaching `agent`'s chat now and after the restore, as (before, after)."""
+def _realtime_changes_of_restore(
+    agent: Model, in_batch_or_live: Q, restored: _SurfaceContent
+) -> list[tuple[Sequence[FileAccessRow], Sequence[FileAccessRow]]]:
+    """The changes the restore makes to `agent`'s chat. Four queries."""
     default_rows = list(
         AgentDefaultSurface.all_objects.filter(
             in_batch_or_live, agent_definition=agent
@@ -210,10 +288,11 @@ def _realtime_change_of_restore(
         [(surface_id, place) for surface_id, place, _ in default_rows],
         [surface_id for surface_id, _ in owned],
     )
-    live_rows = _surface_rows({*before_ids, *after_ids})
-    return (
-        _rows_in(live_rows, before_ids),
-        _rows_in({**live_rows, **restored_rows}, after_ids),
+    return _restore_changes(
+        surface_ids_before=before_ids,
+        surface_ids_after=after_ids,
+        live=_SurfaceContent.of({*before_ids, *after_ids}),
+        restored=restored,
     )
 
 

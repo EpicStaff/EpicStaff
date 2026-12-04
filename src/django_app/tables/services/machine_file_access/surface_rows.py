@@ -18,6 +18,7 @@ from tables.services.machine_file_access.errors import MachineFileAccessDeniedEr
 from tables.services.machine_file_access.rows import (
     _INLINE_SURFACE_ROWS,
     _assert_fits,
+    _attached_anew,
     _rows_in,
     _rows_of,
     _rows_of_data,
@@ -43,7 +44,10 @@ def _assert_node_surfaces_may_be_set(
     compared as one set before and after the save: only what becomes reachable needs the
     saver's actions (`_newly_granted`: a new allow, or a deny taken away from under an
     allow), so attaching a surface with rows the saver does not hold is refused and an
-    unchanged node always saves. A tool using storage that the save newly allows on the
+    unchanged node always saves. The own surface's rows as saved, and the rows of a
+    surface the save attaches, are also judged on their own: a row there needs the
+    saver's actions even when another surface of the node already allows them, as it
+    outlives that surface. A tool using storage that the save newly allows on the
     node, through its own surface or a surface it attaches, runs with every row the node
     has: that needs every action they allow (`assert_holds_all`), as changing code under
     the rows does. The node's own surface, when the save carries it, must fit one
@@ -78,6 +82,10 @@ def _assert_node_surfaces_may_be_set(
         before=[*_rows_in(surface_rows, stored_surface_ids), *stored_inline_rows],
         after=[*_rows_in(surface_rows, surface_ids), *inline_rows],
         code_runs_anew=bool(tools_after - tools_before),
+        lists=[
+            (stored_inline_rows, inline_rows),
+            *_attached_anew(surface_rows, stored_surface_ids, surface_ids),
+        ],
     )
 
 
@@ -94,8 +102,9 @@ def _assert_surface_rows_may_be_set(
     it (`_rows_of_machines_using_surface`): that needs every action they allow, as
     changing code under the rows does. One refusal for all of it. Handing a stored surface to
     another owner agent, or to none, takes its rows, denies included, from the old
-    owner's realtime chat (`_assert_old_owner_may_lose`) and gives the new owner's chat
-    its rows as saved (`_assert_new_owner_may_get`). Runs before anything is written.
+    owner's realtime chat (`_assert_old_owner_may_lose`); giving a surface an owner agent,
+    a new surface included, gives the owner's chat its rows and tools as saved
+    (`_assert_new_owner_may_get`). Runs before anything is written.
 
     Raises:
         MachineFileAccessTooLargeError: The rows do not fit one credential.
@@ -108,10 +117,12 @@ def _assert_surface_rows_may_be_set(
         rows = _rows_of_data(validated_data["storage_items"])
         _assert_fits(rows)
         changes.append((stored, rows))
-    # A new surface reaches no machine yet: attaching it is checked where it is attached.
-    if surface is not None and "python_tools" in validated_data:
-        stored_tools = _storage_tools_by_surface([surface.pk]).get(surface.pk, set())
-        if _storage_tools_of_data(validated_data["python_tools"]) - stored_tools:
+    tools = None
+    if "python_tools" in validated_data:
+        tools = _storage_tools_of_data(validated_data["python_tools"])
+        # The machines a stored surface reaches; a new one reaches only its owner's chat,
+        # judged with the owner below.
+        if surface is not None and tools - _stored_storage_tools(surface):
             changes.extend(
                 ((), machine_rows)
                 for machine_rows in _rows_of_machines_using_surface(surface, rows)
@@ -119,21 +130,29 @@ def _assert_surface_rows_may_be_set(
     refusal = ceiling._refusal_of_each(changes, meets_unseen_allows=True)
     if refusal is not None:
         raise refusal
-    # A new surface needs no owner check: every row of it was checked as added above.
-    if surface is None or "owner_agent" not in validated_data:
+    if "owner_agent" not in validated_data:
         return
     new_owner = validated_data["owner_agent"]
-    if (None if new_owner is None else new_owner.pk) == surface.owner_agent_id:
+    old_owner_id = None if surface is None else surface.owner_agent_id
+    if (None if new_owner is None else new_owner.pk) == old_owner_id:
         return
-    if surface.owner_agent_id is not None:
+    if old_owner_id is not None:
         _assert_old_owner_may_lose(ceiling, surface.owner_agent, surface.pk)
     if new_owner is not None:
-        tools = (
-            _storage_tools_of_data(validated_data["python_tools"])
-            if "python_tools" in validated_data
-            else _storage_tools_by_surface([surface.pk]).get(surface.pk, set())
+        _assert_new_owner_may_get(
+            ceiling,
+            new_owner,
+            None if surface is None else surface.pk,
+            rows,
+            _stored_storage_tools(surface) if tools is None else tools,
         )
-        _assert_new_owner_may_get(ceiling, new_owner, surface.pk, rows, tools)
+
+
+def _stored_storage_tools(surface: Model | None) -> set[int]:
+    """The tools using storage a surface allows as stored; none for a surface not stored yet."""
+    if surface is None:
+        return set()
+    return _storage_tools_by_surface([surface.pk]).get(surface.pk, set())
 
 
 def _assert_surfaces_may_be_binned(

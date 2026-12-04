@@ -42,6 +42,7 @@ from tables.services.machine_file_access.rows import (
     _INLINE_TOOL_CONNECTIONS,
     _ROW_COLUMNS,
     _RUNS_WITH_FILES,
+    _attached_anew,
     _rows_in,
     _show_only_viewable_files,
     _storage_tools_by_surface,
@@ -251,7 +252,8 @@ class _VersionFileAccess:
 
         A tool using storage the restore newly allows on the node, through its own
         surface or a surface it attaches, makes every row after new, as a save of the
-        node does (`_judged_change`). Constant queries.
+        node does (`_judged_change`); its own surface's rows and each surface it newly
+        attaches are judged on their own too. Constant queries.
         """
         current_surface_ids: dict[tuple[type[Model], str], set[int]] = {}
         current_inline_rows: dict[tuple[type[Model], str], list[FileAccessRow]] = {}
@@ -286,22 +288,23 @@ class _VersionFileAccess:
         )
         for node in self._nodes.values():
             key = (node.model, node.uuid)
-            before = [
-                *_rows_in(rows_by_surface, current_surface_ids.get(key, ())),
-                *current_inline_rows.get(key, ()),
-            ]
-            after = [
-                *_rows_in(rows_by_surface, node.surface_ids),
-                *(row for _, row in node.inline_rows),
-            ]
+            inline_before = current_inline_rows.get(key, [])
+            inline_after = [row for _, row in node.inline_rows]
+            surface_ids_before = current_surface_ids.get(key, set())
+            before = [*_rows_in(rows_by_surface, surface_ids_before), *inline_before]
+            after = [*_rows_in(rows_by_surface, node.surface_ids), *inline_after]
             tools_before = current_inline_tools.get(key, set()) | _tools_in(
-                tools_by_surface, current_surface_ids.get(key, ())
+                tools_by_surface, surface_ids_before
             )
             tools_after = (node.inline_tool_ids & restored_storage_tools) | _tools_in(
                 tools_by_surface, node.surface_ids
             )
             if before or after:
                 yield _judged_change(before, after, code_runs_anew=bool(tools_after - tools_before))
+                # Each list the restore writes or attaches, judged on its own too, as a save
+                # of the node judges it (`MachineFileAccessCeiling._assert_may_change`).
+                yield inline_before, inline_after
+                yield from _attached_anew(rows_by_surface, surface_ids_before, node.surface_ids)
 
     def keep_held(self, file_access: _FileAccessCopy) -> None:
         """Lower every row to what the creator of a new flow may hand out, as a copy does.

@@ -12,6 +12,7 @@ from rbac.scoping.entity_permission_fields import (
 )
 from rbac.scoping.fields import OrgScopedPrimaryKeyRelatedField
 from rest_framework import serializers
+from rest_framework.fields import empty
 from tables.constants.knowledge_constants import (
     COMMUNITY_LEVEL_MAX,
     COMMUNITY_LEVEL_MIN,
@@ -57,6 +58,7 @@ from tables.serializers.utils.reference_names import (
     _values_at,
 )
 from tables.services.machine_file_access.ceiling import _ceiling_for_request
+from tables.services.machine_file_access.compiler import _is_normalized_path
 from tables.services.machine_file_access.rows import _validated_rows_of
 from tables.services.machine_file_access.surface_rows import _assert_surface_rows_may_be_set
 from tables.validators.finite_number_validator import validate_finite_number
@@ -278,7 +280,16 @@ class SurfaceStorageItemListSerializer(serializers.ListSerializer):
     kept as stored whatever the list says: a null `storage_file` stands for such a row,
     and an item naming its file changes nothing. A file the row does not hold yet that
     the caller cannot view is dropped like a missing one.
+
+    Left out where it has a default (an empty list), the list is read as sent empty, so
+    the rows the caller cannot view are kept there too; without a default, leaving it
+    out leaves the stored rows alone.
     """
+
+    def validate_empty_values(self, data):
+        if data is empty and self.default is not empty:
+            return False, []
+        return super().validate_empty_values(data)
 
     def to_internal_value(self, data):
         if self.context.get("request") is None or not isinstance(data, list):
@@ -338,6 +349,19 @@ class SurfaceStorageItemWriteSerializer(serializers.Serializer):
     # View on the file; what an agent may then do with it is the surface's own setting.
     storage_file = EntityPermissionRelatedField(kind="file")
     can_list = serializers.ChoiceField(choices=StorageAccess.choices, default=StorageAccess.UNSET)
+
+    def validate_storage_file(self, storage_file):
+        # A path a credential would normalize to another one (indexed before keys were
+        # checked) is never granted: refused like a file that does not exist.
+        if not _is_normalized_path(storage_file.path):
+            raise serializers.ValidationError(
+                self.fields["storage_file"]
+                .error_messages["does_not_exist"]
+                .format(pk_value=storage_file.pk),
+                code="does_not_exist",
+            )
+        return storage_file
+
     can_view = serializers.ChoiceField(choices=StorageAccess.choices, default=StorageAccess.UNSET)
     can_edit = serializers.ChoiceField(choices=StorageAccess.choices, default=StorageAccess.UNSET)
     can_delete = serializers.ChoiceField(choices=StorageAccess.choices, default=StorageAccess.UNSET)

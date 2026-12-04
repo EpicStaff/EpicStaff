@@ -13,7 +13,7 @@ from typing import Any
 
 from django.conf import settings
 from src.shared.models.storage_scope import StorageAction
-from tables.services.machine_file_access.compiler import CompiledFileAccess
+from tables.services.machine_file_access.compiler import CompiledFileAccess, _is_normalized_path
 from tables.services.machine_file_access.errors import MachineFileAccessTooLargeError
 
 from storage_credentials.exceptions import CredentialScopeValidationError
@@ -156,7 +156,8 @@ def build_temporary_policy(
 
     Raises:
         CredentialScopeValidationError: nothing is left to allow, or a path escapes the
-            org prefix, names the recycle bin, or holds an IAM wildcard or
+            org prefix, is not written as normalization would write it (`..`, `.`, `//`),
+            names the recycle bin, or holds an IAM wildcard or
             policy variable (`*`, `?`, `${`).
         MachineFileAccessTooLargeError: the policy exceeds the backend's size limit.
     """
@@ -227,13 +228,16 @@ def build_temporary_policy(
 def _resource_in_org(org_prefix: str, path: str) -> str:
     """The resource of an org-relative `path`; refuses one that leaves the org or reaches its recycle bin.
 
-    Fails closed: whatever the normalization makes of the path, the result must still lie
-    under `org_prefix`, so `..` and an empty path (the org root) are refused.
+    Fails closed: the path must be one normalization leaves as it is
+    (`_is_normalized_path`), because the ceiling judged the path as written and the
+    resource must name exactly that; it must lie under `org_prefix`, so an empty path
+    (the org root) is refused.
     """
-    resource = _normalize_path(f"{org_prefix}/{path.strip().lstrip('/')}")
+    resource = _normalize_path(f"{org_prefix}/{path}")
     key = resource.removesuffix("/*")
     if (
-        not key.startswith(f"{org_prefix}/")
+        not _is_normalized_path(path)
+        or not key.startswith(f"{org_prefix}/")
         or key.removeprefix(f"{org_prefix}/").split("/", 1)[0] == TRASH_DIRECTORY
     ):
         raise CredentialScopeValidationError(f"This file path isn't allowed: '{path}'.")

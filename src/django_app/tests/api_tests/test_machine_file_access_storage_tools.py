@@ -29,6 +29,8 @@ from tables.import_export.registry import entity_registry
 from tables.import_export.services.export_service import ExportService
 from tables.models.graph_models import StartNode, TaskNode
 from tables.services.machine_file_access.errors import MachineFileAccessDeniedError
+from tables.services.recycle_bin.deleting import move_to_recycle_bin
+from tables.services.recycle_bin.restore_service import RestoreService
 from tests.entity_permission_fixtures import client_of, give_rule, make_python_tool, make_role, store
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
@@ -214,6 +216,72 @@ def test_handing_a_surface_with_a_storage_tool_to_an_agent_needs_its_chats_file_
     assert response.json()["hidden_denied_count"] == 1
     office_tools.refresh_from_db()
     assert office_tools.owner_agent_id is None
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("creator, refused", [("builder", True), ("keeper", False)])
+def test_creating_a_surface_with_a_storage_tool_for_an_agent_needs_its_chats_file_actions(
+    creator, refused, request, acme, hr_folder, csv_parser
+):
+    agent = AgentDefinition.objects.create(org=acme, name="HR voice")
+    hr_drive = Surface.objects.create(org=acme, name="HR drive", owner_agent=agent)
+    SurfaceStorageItem.objects.create(surface=hr_drive, storage_file=hr_folder, can_view=ALLOW)
+
+    # Owned and without a default-surface row, the new surface reaches the agent's realtime
+    # chat at once, where the parser would run with the chat's "hr/" row.
+    response = client_of(request.getfixturevalue(creator), acme).post(
+        reverse("surface-list"),
+        {
+            "name": "Office tools",
+            "owner_agent": agent.pk,
+            "python_tools": [{"python_tool": csv_parser.pk, "mode": ALLOW}],
+        },
+        format="json",
+    )
+
+    created = Surface.objects.filter(name="Office tools")
+    if refused:
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+        assert response.json()["hidden_denied_count"] == 1
+        assert not created.exists()
+    else:
+        assert response.status_code == status.HTTP_201_CREATED, response.content
+        assert created.exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("restorer, refused", [("builder", True), ("keeper", False)])
+def test_restoring_a_surface_that_brings_a_storage_tool_back_to_a_node_needs_its_file_actions(
+    restorer, refused, request, acme, hr_folder, csv_parser
+):
+    flow = Graph.objects.create(name="Office flow", org=acme)
+    node = TaskNode.objects.create(graph=flow, node_name="Office assistant")
+    office_tools = Surface.objects.create(org=acme, name="Office tools")
+    SurfacePythonTool.objects.create(surface=office_tools, python_tool=csv_parser, mode=ALLOW)
+    node.surface_list.set([office_tools])
+    # Binned with its flow, the node keeps its link to the surface binned after it, and
+    # its flow brings it back still listing that surface.
+    move_to_recycle_bin(flow, None)
+    move_to_recycle_bin(office_tools, None)
+    RestoreService.restore(Graph.all_objects.get(pk=flow.pk))
+    # Since then a holder of "hr/" gave the node View on it.
+    InlineSurfaceStorageItem.objects.create(
+        inline_surface=InlineSurface.objects.create(task_node=node),
+        storage_file=hr_folder,
+        can_view=ALLOW,
+    )
+
+    response = client_of(request.getfixturevalue(restorer), acme).post(
+        reverse("surface-restore", args=[office_tools.pk])
+    )
+
+    if refused:
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+        assert response.json()["hidden_denied_count"] == 1
+        assert not Surface.objects.filter(pk=office_tools.pk).exists()
+    else:
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert Surface.objects.filter(pk=office_tools.pk).exists()
 
 
 @pytest.mark.django_db

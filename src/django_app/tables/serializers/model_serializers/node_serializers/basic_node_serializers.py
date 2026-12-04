@@ -351,6 +351,13 @@ _INLINE_SURFACE_REFERENCE_PATHS = {
 }
 
 
+def _reads_surfaces(request) -> bool:
+    """Whether the caller of `request` may see the surfaces of a node: surfaces READ; no request, no."""
+    if request is None:
+        return False
+    return resolve_request_permissions(request).can(ResourceType.SURFACES, Permission.READ)
+
+
 class SurfaceReadGateMixin:
     """Hides a node's `surface_list` / `inline_surface` from callers without surfaces
     READ, and ignores both fields in their writes.
@@ -362,10 +369,7 @@ class SurfaceReadGateMixin:
     """
 
     def _can_read_surfaces(self) -> bool:
-        request = self.context.get("request")
-        if request is None:
-            return False
-        return resolve_request_permissions(request).can(ResourceType.SURFACES, Permission.READ)
+        return _reads_surfaces(self.context.get("request"))
 
     def to_internal_value(self, data):
         # A non-mapping body is left for super() to reject with its usual error.

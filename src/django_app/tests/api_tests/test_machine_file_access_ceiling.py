@@ -22,7 +22,7 @@ from rbac.models.enums import Permission, ResourceType
 from tables.import_export.enums import EntityType
 from tables.import_export.registry import entity_registry
 from tables.import_export.services.export_service import ExportService
-from tables.models import Graph, PythonCode
+from tables.models import Graph, PythonCode, StorageFile
 from tables.models.graph_models import FileExtractorNode, PythonNode, TaskNode
 from tables.models.node_storage_access_models import NodeStorageAccessItem, NodeStorageAccessList
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
@@ -269,6 +269,28 @@ def test_a_folder_row_of_two_actions_is_refused_when_an_item_inside_lacks_only_o
         {"entity_type": "file", "id": folder.pk, "name": "ledger", "action": "update"},
     ]
     assert body["hidden_denied_count"] == 0
+    assert not PythonNode.objects.filter(graph=flow).exists()
+
+
+@pytest.mark.django_db
+def test_giving_edit_on_a_folder_needs_create_on_the_folders_inside_it(
+    django_user_model, acme, flow
+):
+    # Edit on a folder lets the node put new files anywhere under it, "contracts/archive/"
+    # included, where the saver may edit but not create.
+    folder, archive = store(acme, "contracts/", "contracts/archive/")
+    role = _role(acme, "Contracts editor", READ)
+    give_rule(role, folder, READ | CREATE | UPDATE)
+    give_rule(role, archive, READ | UPDATE)
+    client = client_of(_member(django_user_model, acme, role, "contracts@example.com"), acme)
+
+    response = _create_python_node(client, flow, _row(folder, can_edit=ALLOW))
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    assert response.json()["denied_entities"] == [
+        {"entity_type": "file", "id": archive.pk, "name": "archive", "action": "create"},
+        {"entity_type": "file", "id": folder.pk, "name": "contracts", "action": "create"},
+    ]
     assert not PythonNode.objects.filter(graph=flow).exists()
 
 
@@ -547,6 +569,69 @@ def test_removing_a_deny_row_under_a_shared_allow_needs_the_action_it_frees(
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
     assert InlineSurfaceStorageItem.objects.filter(storage_file=final, can_edit=DENY).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("given_through", ["own surface", "attached surface"])
+def test_a_row_another_surface_of_the_node_already_covers_still_needs_its_action(
+    acme, viewer_client, flow, given_through
+):
+    # Judged with the node's other rows only, it would pass under "Reports editing" and
+    # keep giving edit on "reports/final.csv" once that surface's allow is taken away.
+    reports, final = store(acme, "reports/", "reports/final.csv")
+    shared = Surface.objects.create(org=acme, name="Reports editing")
+    SurfaceStorageItem.objects.create(surface=shared, storage_file=reports, can_edit=ALLOW)
+    node = TaskNode.objects.create(graph=flow, node_name="summarize")
+    node.surface_list.set([shared])
+    if given_through == "own surface":
+        change = {"inline_surface": {"storage_items": [_row(final, can_edit=ALLOW)]}}
+    else:
+        final_editing = Surface.objects.create(org=acme, name="Final editing")
+        SurfaceStorageItem.objects.create(
+            surface=final_editing, storage_file=final, can_edit=ALLOW
+        )
+        change = {"surface_list": [shared.pk, final_editing.pk]}
+
+    response = viewer_client.patch(f"/api/tasknodes/{node.pk}/", change, format="json")
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    assert response.json()["denied_entities"] == [
+        {"entity_type": "file", "id": final.pk, "name": "final.csv", "action": "update"}
+    ]
+    assert list(node.surface_list.all()) == [shared]
+    assert not InlineSurfaceStorageItem.objects.filter(storage_file=final).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("list_of", ["surface", "python node"])
+def test_a_row_on_a_path_that_normalizes_to_another_one_is_refused_at_save(
+    admin_client, acme, flow, list_of
+):
+    # Indexed before keys were checked: a credential would resolve it to "hr/", which no
+    # ceiling judged.
+    odd = StorageFile.objects.create(
+        org=acme, path="mine/../hr/", name="hr", item_type="folder", parent_path="mine/../"
+    )
+
+    if list_of == "surface":
+        surface = Surface.objects.create(org=acme, name="Mine")
+        response = admin_client.patch(
+            reverse("surface-detail", args=[surface.pk]),
+            {"storage_items": [_row(odd, can_view=ALLOW)]},
+            format="json",
+        )
+        list_field = "storage_items"
+        stored = SurfaceStorageItem.objects.filter(storage_file=odd)
+    else:
+        response = _create_python_node(admin_client, flow, _row(odd, can_view=ALLOW))
+        list_field = "storage_access_list"
+        stored = NodeStorageAccessItem.objects.filter(storage_file=odd)
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert response.json()["message"] == (
+        f'{list_field}: storage_file: Invalid pk "{odd.pk}" - object does not exist.'
+    )
+    assert not stored.exists()
 
 
 @pytest.fixture

@@ -107,6 +107,12 @@ def test_temporary_policy_scopes_resources_to_allowed_folders():
         (("../etc",), ()),
         ((), ("../etc",)),
         (("reports/../../org_2/secret",), ()),
+        # The ceiling judged the path as stored: a credential for what it normalizes to
+        # would grant a path nobody judged.
+        (("mine/../hr/",), ()),
+        (("mine//hr.csv",), ()),
+        (("./hr.csv",), ()),
+        ((), ("sessions/1/../../hr/",)),
         (("",), ()),
         ((".recycle-bin/batch/report.pdf",), ()),
         ((), (".recycle-bin/",)),
@@ -116,6 +122,10 @@ def test_temporary_policy_scopes_resources_to_allowed_folders():
         "traversal-in-shared",
         "traversal-in-own",
         "nested-traversal-into-another-org",
+        "traversal-staying-in-the-org",
+        "double-slash",
+        "dot-segment",
+        "traversal-in-own-staying-in-the-org",
         "the-org-root",
         "recycle-bin-in-shared",
         "recycle-bin-in-own",

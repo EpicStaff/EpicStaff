@@ -32,12 +32,18 @@ class _MachineRows:
         machine: The machine the rows belong to; rows of one machine are combined.
         rows: The lookup from the node to its storage rows.
         soft_deleted: Lookups from the node to rows that must be live (`active`).
+        of_surfaces: The rows are surface content, which a reader without surfaces
+            READ does not see.
+        of_shared_surfaces: The rows are those of shared surfaces, which an owner
+            agent the reader cannot view hides.
     """
 
     model: type[Model]
     machine: str
     rows: str
     soft_deleted: tuple[str, ...] = ()
+    of_surfaces: bool = False
+    of_shared_surfaces: bool = False
 
     def live_nodes(self, **row_filters) -> QuerySet:
         """The live nodes with a live row matching `row_filters`, read through one join."""
@@ -56,6 +62,8 @@ def _surface_rows_of(model: type[Model]) -> tuple[_MachineRows, ...]:
             "surfaces",
             f"{surfaces}__storage_items",
             (surfaces, f"{surfaces}__storage_items"),
+            of_surfaces=True,
+            of_shared_surfaces=surfaces == "surface_list",
         )
         for surfaces in ("inline_surface", "surface_list")
     )
@@ -178,7 +186,7 @@ _FLAG_COLUMNS = tuple(flag.field_name for flag in FILE_ACCESS_FLAGS)
 _FILE_COLUMNS = ("storage_file_id", "storage_file__path", "storage_file__item_type")
 
 
-def _flow_storage_access_summary(graph: Graph) -> list[dict]:
+def _flow_storage_access_summary(graph: Graph, *, shown_surfaces: QuerySet | None) -> list[dict]:
     """Every file and folder the live nodes of `graph` may act on, with each node and its actions.
 
     One query per machine family (`_NODE_MACHINE_ROWS`): each code node slot, File
@@ -189,17 +197,35 @@ def _flow_storage_access_summary(graph: Graph) -> list[dict]:
     machines are joined. A node left with no action on a file is not listed, nor a
     file no node acts on. Files come ordered by path, nodes by type, name and id.
 
+    Surface rows the reader may not see in a node's own reads are not shown, as those
+    reads do not show them: none without surfaces READ (`SurfaceReadGateMixin`), nor
+    those of a surface whose owner agent the reader cannot view
+    (`NodeSurfaceService._combined_surface_shown_to`). They still count for the actions
+    shown on the other rows' paths: a hidden deny takes an action away, so the summary
+    never shows one the node does not have. One more query for which listed surfaces
+    the reader may see.
+
+    Args:
+        shown_surfaces: The shared surfaces the reader may see; None when the reader
+            may see no surface content.
+
     Returns:
         `[{"storage_file", "path", "item_type", "nodes": [{"node_type", "node_id",
         "node_name", "actions"}]}]`; `actions` uses the flag names (`list`, `view`,
         `edit`, `delete`).
     """
-    # (node type, node id, machine) -> the machine's rows, as `FileAccessRow`s with their file id.
+    # (node type, node id, machine) -> the machine's rows, as `FileAccessRow`s with their
+    # file id and the listed surface they come from (None for any other row).
     machine_rows: defaultdict = defaultdict(list)
     node_names: dict[tuple[str, int], str] = {}
     files: dict[int, tuple[str, str]] = {}
     for rows in _NODE_MACHINE_ROWS:
+        # Rows of one surface machine never reach another machine: without surfaces
+        # READ none of them is shown, so none is read.
+        if rows.of_surfaces and shown_surfaces is None:
+            continue
         node_type = rows.model.__name__
+        surface_column = [f"{rows.rows}__surface"] if rows.of_shared_surfaces else []
         found = (
             rows.live_nodes()
             .filter(graph=graph)
@@ -207,21 +233,39 @@ def _flow_storage_access_summary(graph: Graph) -> list[dict]:
                 "pk",
                 "node_name",
                 *(f"{rows.rows}__{column}" for column in (*_FILE_COLUMNS, *_FLAG_COLUMNS)),
+                *surface_column,
             )
         )
         for node_id, node_name, file_id, path, item_type, *values in found:
             if file_id is None:
                 continue
+            surface_id = values.pop() if surface_column else None
             node_names[(node_type, node_id)] = node_name
             files[file_id] = (path, item_type)
             machine_rows[(node_type, node_id, rows.machine)].append(
-                (file_id, (path, item_type, *values))
+                (file_id, (path, item_type, *values), surface_id)
             )
+    listed_surface_ids = {
+        surface_id
+        for rows in machine_rows.values()
+        for *_, surface_id in rows
+        if surface_id is not None
+    }
+    shown_surface_ids = (
+        set(shown_surfaces.filter(pk__in=listed_surface_ids).values_list("pk", flat=True))
+        if listed_surface_ids
+        else set()
+    )
 
     actions: defaultdict = defaultdict(lambda: defaultdict(set))
+    shown_file_ids: set[int] = set()
     for (node_type, node_id, _machine), rows in machine_rows.items():
-        for file_id, flags in _reachable_flags(rows).items():
-            actions[file_id][(node_type, node_id)] |= flags
+        reachable = _reachable_flags([(file_id, row) for file_id, row, _ in rows])
+        for file_id, _, surface_id in rows:
+            if surface_id is None or surface_id in shown_surface_ids:
+                shown_file_ids.add(file_id)
+                actions[file_id][(node_type, node_id)] |= reachable[file_id]
+    files = {file_id: file for file_id, file in files.items() if file_id in shown_file_ids}
 
     action_order = [flag.action_name for flag in FILE_ACCESS_FLAGS]
     summary = []

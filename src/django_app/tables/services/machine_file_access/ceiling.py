@@ -76,7 +76,8 @@ class MachineFileAccessCeiling:
 
     List and view need View on the file or folder; edit needs Edit, and Create on a
     folder; delete needs Delete. A flag on a folder also needs its action on everything
-    inside it, hidden items counted. Deny and unset need nothing.
+    inside it, hidden items counted, and on each folder inside what it needs on the
+    folder itself. Deny and unset need nothing.
 
     A row is a `FileAccessRow`. Rows of one path are read together: a flag counts as
     given when any of them allows it, whatever another one denies, so rows combined from
@@ -148,17 +149,29 @@ class MachineFileAccessCeiling:
     def _assert_may_change(
         self,
         *,
-        before: Iterable[FileAccessRow],
-        after: Iterable[FileAccessRow],
+        before: Sequence[FileAccessRow],
+        after: Sequence[FileAccessRow],
         code_runs_anew: bool,
+        lists: Iterable[tuple[Sequence[FileAccessRow], Sequence[FileAccessRow]]] = (),
     ) -> None:
-        """`assert_may_set` of the change as `_judged_change` judges it.
+        """`assert_may_set` of a machine's change as `_judged_change` judges it, and of each list it changes.
+
+        Args:
+            before: Every row the machine combines now.
+            after: Every row it combines after the change.
+            lists: Each list of the machine the change saves or newly attaches, as (its
+                rows before, its rows after). Each is also judged on its own: a row new or
+                wider in it needs the saver's actions even where another list of the
+                machine already allows them, since the row outlives that other list.
 
         Raises:
             MachineFileAccessDeniedError: As `assert_may_set`.
         """
-        before, after = _judged_change(before, after, code_runs_anew=code_runs_anew)
-        self.assert_may_set(before=before, after=after)
+        refusal = self._refusal_of_each(
+            [_judged_change(before, after, code_runs_anew=code_runs_anew), *lists]
+        )
+        if refusal is not None:
+            raise refusal
 
     def held_subset(
         self, rows: Iterable[FileAccessRow], *, source: str = ""
@@ -285,7 +298,7 @@ class MachineFileAccessCeiling:
             for flag in FILE_ACCESS_FLAGS:
                 if flag.field_name not in granted.flags:
                     continue
-                needed = int(flag.permission) | (int(flag.permission_on_folder) if is_folder else 0)
+                needed = _needed_on_a_folder(flag) if is_folder else int(flag.permission)
                 if needed & ~masks[path]:
                     not_held.add(flag.field_name)
                     missing |= needed & ~masks[path]
@@ -293,24 +306,25 @@ class MachineFileAccessCeiling:
                     held_on_folders.setdefault(path, []).append(flag)
             not_held_by_path[path], missing_by_path[path] = not_held, missing
 
+        # A file inside needs each flag's action; a folder inside its folder action too, as
+        # the folder itself does: edit lets the machine create files in every folder inside.
         needed_inside_by_folder = {
-            path: reduce(or_, (int(flag.permission) for flag in held))
+            path: (
+                reduce(or_, (int(flag.permission) for flag in held)),
+                reduce(or_, (_needed_on_a_folder(flag) for flag in held)),
+            )
             for path, held in held_on_folders.items()
         }
         shortfalls = {}
         items_inside = self._resolver._items_lacking_inside(needed_inside_by_folder)
         for path in granted_by_path:
             held = held_on_folders.get(path, [])
-            needed_inside = needed_inside_by_folder.get(path, 0)
-            lacking_inside = tuple(
-                (item, needed_inside & ~getattr(item, _MASK_ANNOTATION))
-                for item in items_inside.get(path, ())
-            )
+            lacking_inside = tuple(items_inside.get(path, ()))
             missing_inside = 0
             for _, lacking in lacking_inside:
                 missing_inside |= lacking
             not_held = not_held_by_path[path] | {
-                flag.field_name for flag in held if int(flag.permission) & missing_inside
+                flag.field_name for flag in held if _needed_on_a_folder(flag) & missing_inside
             }
             if not_held:
                 shortfalls[path] = _Shortfall(
@@ -371,6 +385,11 @@ class MachineFileAccessCeiling:
             denied_inside=denied_inside,
             hidden_denied_count=len(hidden_paths),
         )
+
+
+def _needed_on_a_folder(flag: _FileAccessFlag) -> int:
+    """The actions a flag needs on a folder, as a bit mask: its action, and its folder action."""
+    return int(flag.permission) | int(flag.permission_on_folder)
 
 
 def _judged_change(

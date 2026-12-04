@@ -94,13 +94,18 @@ def _validated_rows_of(items: Iterable[Model]) -> list[dict]:
     """Stored file access items as a save's validated rows, to write them back unchanged.
 
     For a row the caller cannot view, which a save keeps as stored whatever it sends
-    (`SurfaceStorageItemListSerializer`). Their files are read in one query; no items,
-    no query.
+    (`SurfaceStorageItemListSerializer`). A file the item has loaded (a prefetch) is
+    used as it is; the others are read in one query, none when all are loaded.
     """
     items = list(items)
-    if not items:
-        return []
-    files = StorageFile._base_manager.in_bulk({item.storage_file_id for item in items})
+    files = {
+        item.storage_file_id: item.storage_file
+        for item in items
+        if type(item).storage_file.is_cached(item) and item.storage_file is not None
+    }
+    unloaded = {item.storage_file_id for item in items} - files.keys()
+    if unloaded:
+        files.update(StorageFile._base_manager.in_bulk(unloaded))
     return [
         {
             "storage_file": files[item.storage_file_id],
@@ -160,13 +165,21 @@ def _surface_rows(
     return rows
 
 
-def _storage_tools_by_surface(surface_ids: Iterable[int]) -> dict[int, set[int]]:
-    """The tools using storage each of these live surfaces allows, by surface id, in one query; no ids, no query."""
+def _storage_tools_by_surface(
+    surface_ids: Iterable[int], *, include_binned: bool = False
+) -> dict[int, set[int]]:
+    """The tools using storage each of these live surfaces allows, by surface id, in one query; no ids, no query.
+
+    Args:
+        include_binned: Also the connections of surfaces in the recycle bin, which a
+            restore brings back with them.
+    """
     surface_ids = set(surface_ids)
     if not surface_ids:
         return {}
+    manager = SurfacePythonTool.all_objects if include_binned else SurfacePythonTool.objects
     tools: dict[int, set[int]] = {}
-    for surface_id, tool_id in SurfacePythonTool.objects.filter(
+    for surface_id, tool_id in manager.filter(
         surface_id__in=surface_ids, **_RUNS_WITH_FILES
     ).values_list("surface_id", "python_tool_id"):
         tools.setdefault(surface_id, set()).add(tool_id)
@@ -197,6 +210,18 @@ def _storage_tools_of_data(python_tools: Iterable[Mapping]) -> set[int]:
 
 def _tools_in(tools_by_key: Mapping, keys: Iterable) -> set[int]:
     return set().union(*(tools_by_key.get(key, ()) for key in keys))
+
+
+def _attached_anew(
+    rows_by_surface: Mapping, before_ids: Iterable, after_ids: Iterable
+) -> list[tuple[list[FileAccessRow], list[FileAccessRow]]]:
+    """Each surface a machine combines after a change and not before, as a list change: every row of it is new."""
+    before_ids = set(before_ids)
+    return [
+        ([], list(rows_by_surface.get(surface_id, ())))
+        for surface_id in after_ids
+        if surface_id not in before_ids
+    ]
 
 
 def _rows_in(

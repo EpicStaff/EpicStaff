@@ -9,6 +9,8 @@ HTTP with the real services.
 
 import pytest
 from agents.models.surface_models import (
+    AgentInlineSurface,
+    AgentInlineSurfaceStorageItem,
     InlineSurface,
     InlineSurfaceStorageItem,
     Surface,
@@ -21,7 +23,7 @@ from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
 from tables.graph_versioning.services import GraphVersioningService
 from tables.models import Graph, PythonCode
-from tables.models.graph_models import PythonNode, StartNode, TaskNode
+from tables.models.graph_models import AgentNode, PythonNode, StartNode, TaskNode
 from tables.models.node_storage_access_models import NodeStorageAccessItem, NodeStorageAccessList
 from tests.entity_permission_fixtures import client_of, give_rule, make_role, store
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
@@ -156,6 +158,37 @@ def test_combining_surfaces_shows_a_hidden_file_as_null(builder_client, acme, fi
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("route", ["tasknodes", "agentnodes"])
+def test_a_nodes_combined_surface_shows_a_hidden_file_as_null(
+    route, builder_client, acme, flow, files
+):
+    payroll, report, _ = files
+    shared = Surface.objects.create(org=acme, name="Payroll drive")
+    SurfaceStorageItem.objects.create(surface=shared, storage_file=payroll, can_view=ALLOW)
+    if route == "tasknodes":
+        node = TaskNode.objects.create(graph=flow, node_name="summarize")
+        InlineSurfaceStorageItem.objects.create(
+            inline_surface=InlineSurface.objects.create(task_node=node),
+            storage_file=report,
+            can_view=ALLOW,
+        )
+    else:
+        node = AgentNode.objects.create(graph=flow, node_name="summarize")
+        AgentInlineSurfaceStorageItem.objects.create(
+            agent_inline_surface=AgentInlineSurface.objects.create(agent_node=node),
+            storage_file=report,
+            can_view=ALLOW,
+        )
+    node.surface_list.set([shared])
+
+    response = builder_client.get(f"/api/{route}/{node.pk}/combine/")
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    shown_files = [row["storage_file"] for row in response.data["storage_items"]]
+    assert sorted(shown_files, key=lambda file_id: file_id or 0) == [None, report.pk]
+
+
+@pytest.mark.django_db
 def test_a_version_preview_shows_a_hidden_file_as_null(builder_client, flow, code_node, files):
     _, report, _ = files
     version = GraphVersioningService().save_version(graph=flow, name="with files")
@@ -207,6 +240,36 @@ def test_leaving_a_hidden_row_out_keeps_it(builder_client, code_node, files):
     assert response.status_code == status.HTTP_200_OK, response.content
     code_node.refresh_from_db()
     assert [path for path, *_ in _stored_rows(code_node)] == ["payroll.csv", "report.csv"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("route", ["tasknodes", "agentnodes"])
+def test_an_own_surface_saved_without_its_rows_keeps_the_hidden_ones(
+    route, builder_client, flow, files
+):
+    payroll, report, _ = files
+    if route == "tasknodes":
+        node = TaskNode.objects.create(graph=flow, node_name="summarize")
+        own_surface = {"inline_surface": InlineSurface.objects.create(task_node=node)}
+        item_model = InlineSurfaceStorageItem
+    else:
+        node = AgentNode.objects.create(graph=flow, node_name="summarize")
+        own_surface = {"agent_inline_surface": AgentInlineSurface.objects.create(agent_node=node)}
+        item_model = AgentInlineSurfaceStorageItem
+    for storage_file in (payroll, report):
+        item_model.objects.create(**own_surface, storage_file=storage_file, can_view=ALLOW)
+
+    # Only someone who may view a row's file removes it.
+    response = builder_client.patch(
+        f"/api/{route}/{node.pk}/",
+        {"inline_surface": {"instructions": "Summarize the report."}},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert item_model.objects.filter(
+        **own_surface, storage_file=payroll, can_view=ALLOW
+    ).exists()
 
 
 @pytest.mark.django_db

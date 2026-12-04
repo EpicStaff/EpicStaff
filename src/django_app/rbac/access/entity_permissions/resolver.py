@@ -14,7 +14,7 @@ from rest_framework.exceptions import APIException
 from rbac.access.bitmask import bitmask_to_actions
 from rbac.access.catalog import applicable_actions_for
 from rbac.access.effective import EffectivePermissions
-from rbac.access.entity_permissions._file_rules import _RoleFileRules, _StoredPath
+from rbac.access.entity_permissions._file_rules import _FOLDER, _RoleFileRules, _StoredPath
 from rbac.access.entity_permissions.errors import EntityPermissionDeniedError, _denied_entities
 from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION, EntityPermissionKind
 from rbac.access.entity_permissions.registry import _FILE_KIND_CODE, kind_for
@@ -297,29 +297,40 @@ class EntityPermissionResolver:
         """
         return self._holds(mask, Permission.CREATE) and not self._holds(mask, Permission.READ)
 
-    def _items_lacking_inside(self, needed_by_folder: Mapping[str, int]) -> dict[str, list[Model]]:
-        """Return the stored items inside each folder that lack an action it needs, in one query.
+    def _items_lacking_inside(
+        self, needed_by_folder: Mapping[str, tuple[int, int]]
+    ) -> dict[str, list[tuple[Model, int]]]:
+        """Return the stored items inside each folder that lack an action they need, in one query.
 
-        Each folder maps to the actions every item inside it must hold. The database
-        leaves out the items holding them, so a large folder whose items all hold them
-        reads no row. Each item carries `entity_permissions_mask`, its name and the
-        kind's rule fields, so a refusal can name it. Hidden items included; a folder is
-        not inside itself, and an item inside two of the folders is listed under each
-        one it lacks an action of. No folders, no query.
+        Each folder maps to (the actions every file inside it must hold, the actions every
+        folder inside it must hold). The database leaves out the items holding them, so a
+        large folder whose items all hold them reads no row. Each item comes with the
+        actions it lacks, as a bit mask, and carries `entity_permissions_mask`, its name
+        and the kind's rule fields, so a refusal can name it. Hidden items included; a
+        folder is not inside itself, and an item inside two of the folders is listed
+        under each one it lacks an action of. No folders, no query.
 
         Raises:
             ValueError: A folder path starts with "/".
         """
         folders = {
-            path: (_StoredPath.of_folder(path), Permission(needed))
-            for path, needed in needed_by_folder.items()
+            path: (_StoredPath.of_folder(path), Permission(by_files), Permission(by_folders))
+            for path, (by_files, by_folders) in needed_by_folder.items()
         }
         if not folders:
             return {}
         kind = self._file_kind
+        is_folder = Q(item_type=_FOLDER)
         lacking = reduce(
             or_,
-            (folder.holds_q() & ~Q(self._holding(needed)) for folder, needed in folders.values()),
+            (
+                folder.holds_q()
+                & (
+                    (~is_folder & ~Q(self._holding(by_files)))
+                    | (is_folder & ~Q(self._holding(by_folders)))
+                )
+                for folder, by_files, by_folders in folders.values()
+            ),
         )
         rows = (
             self._rows_in_scope(kind)
@@ -333,13 +344,13 @@ class EntityPermissionResolver:
             .filter(lacking)
             .only("pk", kind.name_field, *kind._rule_item_fields)
         )
-        inside: dict[str, list[Model]] = {path: [] for path in folders}
+        inside: dict[str, list[tuple[Model, int]]] = {path: [] for path in folders}
         for row in rows:
-            for path, (folder, needed) in folders.items():
-                if folder.holds(row.path) and not self._holds(
-                    getattr(row, _MASK_ANNOTATION), needed
-                ):
-                    inside[path].append(row)
+            for path, (folder, by_files, by_folders) in folders.items():
+                needed = by_folders if kind._is_folder(row) else by_files
+                lacking_actions = int(needed) & ~getattr(row, _MASK_ANNOTATION)
+                if folder.holds(row.path) and lacking_actions:
+                    inside[path].append((row, lacking_actions))
         return inside
 
     @cached_property

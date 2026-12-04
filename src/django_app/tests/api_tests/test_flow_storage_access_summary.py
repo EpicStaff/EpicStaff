@@ -13,6 +13,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from agents.models import (
+    AgentDefinition,
     AgentInlineSurface,
     AgentInlineSurfaceStorageItem,
     InlineSurface,
@@ -70,19 +71,27 @@ def files(acme):
     return SimpleNamespace(report=report, data=data, payroll=payroll, notes=notes)
 
 
-@pytest.fixture
-def reader_client(django_user_model, acme, files):
+def _reader(django_user_model, acme, files, *, email, resource_types):
     role = make_role(
-        acme,
-        "Reader",
-        **{ResourceType.FLOWS.value: int(Permission.READ), ResourceType.FILES.value: int(Permission.READ)},
+        acme, f"Reader {email}", **{resource_type.value: int(Permission.READ) for resource_type in resource_types}
     )
     give_rule(role, files.payroll, 0)
-    user = django_user_model.objects.create_user(email="reader@example.com", password="StrongPass123!")
+    user = django_user_model.objects.create_user(email=email, password="StrongPass123!")
     OrganizationUser.objects.create(user=user, org=acme, role=role)
     client = client_of(user, acme)
     client.role = role
     return client
+
+
+@pytest.fixture
+def reader_client(django_user_model, acme, files):
+    return _reader(
+        django_user_model,
+        acme,
+        files,
+        email="reader@example.com",
+        resource_types=(ResourceType.FLOWS, ResourceType.FILES, ResourceType.SURFACES, ResourceType.AGENTS),
+    )
 
 
 def test_summary_lists_every_file_with_its_nodes_and_actions(reader_client, acme, files):
@@ -241,3 +250,91 @@ def test_a_file_deny_under_a_folder_allow_leaves_only_the_folder(reader_client, 
             "nodes": [{**node, "actions": ["edit"]}],
         },
     ]
+
+
+
+@pytest.mark.parametrize(
+    ("resource_types", "shown"),
+    [
+        pytest.param(
+            (ResourceType.FLOWS, ResourceType.FILES, ResourceType.AGENTS),
+            [("report.csv", "parse", ["view"])],
+            id="without-surfaces-read",
+        ),
+        pytest.param(
+            (ResourceType.FLOWS, ResourceType.FILES, ResourceType.SURFACES),
+            [
+                ("data/", "Accountant", ["list"]),
+                ("report.csv", "Accountant", ["edit"]),
+                ("report.csv", "parse", ["view"]),
+            ],
+            id="not-viewing-the-owner-agent",
+        ),
+    ],
+)
+def test_surface_rows_the_reader_may_not_see_are_left_out(
+    django_user_model, acme, files, resource_types, shown
+):
+    flow = Graph.objects.create(name="Reports", org=acme)
+    _python_node(flow, "parse", {files.report: {"can_view": "allow"}})
+    accountant = AgentNode.objects.create(graph=flow, node_name="Accountant")
+    clerk = AgentDefinition.objects.create(org=acme, name="Clerk")
+    owned = Surface.objects.create(org=acme, name="Clerk files", owner_agent=clerk)
+    SurfaceStorageItem.objects.create(surface=owned, storage_file=files.notes, can_view="allow")
+    shared = Surface.objects.create(org=acme, name="Shared files")
+    SurfaceStorageItem.objects.create(surface=shared, storage_file=files.data, can_list="allow")
+    accountant.surface_list.set([owned, shared])
+    AgentInlineSurfaceStorageItem.objects.create(
+        agent_inline_surface=AgentInlineSurface.objects.create(agent_node=accountant),
+        storage_file=files.report,
+        can_edit="allow",
+    )
+    client = _reader(
+        django_user_model, acme, files, email="limited@example.com", resource_types=resource_types
+    )
+
+    response = client.get(_url(flow.id))
+
+    assert response.status_code == 200, response.content
+    assert [
+        (entry["path"], node["node_name"], node["actions"])
+        for entry in response.json()
+        for node in entry["nodes"]
+    ] == shown
+
+
+def test_a_hidden_surfaces_deny_still_takes_an_action_from_what_is_shown(
+    django_user_model, acme, files
+):
+    # The reader cannot view the agent "Clerk": its surface's row is not shown, yet its deny
+    # still holds, so the summary never shows edit on "data/q1.csv".
+    (q1,) = store(acme, "data/q1.csv")
+    flow = Graph.objects.create(name="Reports", org=acme)
+    accountant = AgentNode.objects.create(graph=flow, node_name="Accountant")
+    shared = Surface.objects.create(org=acme, name="Shared files")
+    SurfaceStorageItem.objects.create(surface=shared, storage_file=files.data, can_edit="allow")
+    clerk = AgentDefinition.objects.create(org=acme, name="Clerk")
+    locked = Surface.objects.create(org=acme, name="Clerk lock", owner_agent=clerk)
+    SurfaceStorageItem.objects.create(surface=locked, storage_file=q1, can_edit="deny")
+    accountant.surface_list.set([shared, locked])
+    AgentInlineSurfaceStorageItem.objects.create(
+        agent_inline_surface=AgentInlineSurface.objects.create(agent_node=accountant),
+        storage_file=q1,
+        can_view="allow",
+    )
+    client = _reader(
+        django_user_model,
+        acme,
+        files,
+        email="no-clerk@example.com",
+        resource_types=(ResourceType.FLOWS, ResourceType.FILES, ResourceType.SURFACES),
+    )
+
+    response = client.get(_url(flow.id))
+
+    assert response.status_code == 200, response.content
+    assert [
+        (entry["path"], node["node_name"], node["actions"])
+        for entry in response.json()
+        for node in entry["nodes"]
+    ] == [("data/", "Accountant", ["edit"]), ("data/q1.csv", "Accountant", ["view"])]
