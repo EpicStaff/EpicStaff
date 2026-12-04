@@ -14,7 +14,7 @@ import {
 import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { MatTooltip } from '@angular/material/tooltip';
 import { AppSvgIconComponent, ButtonComponent, CheckboxComponent, SearchComponent } from '@shared/components';
-import { ActionCode, EntityKind, EntityPermissionChange, RoleEntityPermissionRow } from '@shared/models';
+import { ActionCode, CatalogAction, EntityKind, EntityPermissionChange, RoleEntityPermissionRow } from '@shared/models';
 import { debounceTime, distinctUntilChanged, map, Subscription } from 'rxjs';
 
 import { RoleEntityPermissionsApiService } from '../../services/admin/role-entity-permissions-api.service';
@@ -27,6 +27,8 @@ interface EntityGroup {
     rows: RoleEntityPermissionRow[];
     /** The page to load next; null once the last page is in. */
     nextPage: number | null;
+    /** How many items the search finds in all; null until the first page is in. */
+    total: number | null;
     loading: boolean;
     failed: boolean;
 }
@@ -44,17 +46,6 @@ const PAGE_SIZE = 50;
 const SEARCH_DEBOUNCE_MS = 300;
 /** Start loading the next page a little before its sentinel scrolls into view. */
 const SENTINEL_MARGIN = '200px';
-
-/** The catalog labels of the actions (`rbac/access/catalog.py`). */
-const ACTION_LABELS: Record<ActionCode, string> = {
-    [ActionCode.Read]: 'View',
-    [ActionCode.Create]: 'Create',
-    [ActionCode.Update]: 'Edit',
-    [ActionCode.Delete]: 'Delete',
-    [ActionCode.Export]: 'Export',
-    [ActionCode.Use]: 'Use',
-    [ActionCode.List]: 'List',
-};
 
 /** Group headings, shown when one type lists several kinds (tools: Python and MCP). */
 const GROUP_LABELS: Partial<Record<FlatEntityKind, string>> = {
@@ -79,8 +70,8 @@ export class RoleEntityPermissionsListComponent {
     readonly roleId = input.required<number | null>();
     /** The kinds of the type; tools pass `['python_tool', 'mcp_tool']` and get two groups. */
     readonly entityKinds = input.required<FlatEntityKind[]>();
-    /** The action columns: the actions the type supports on a single item. */
-    readonly actions = input.required<ActionCode[]>();
+    /** The action columns, from the catalog: the actions the type supports on a single item. */
+    readonly actions = input.required<CatalogAction[]>();
     /** The role's Default Actions of the type as edited in the dialog: what an item without an own rule follows. */
     readonly defaultActions = input.required<ReadonlySet<ActionCode>>();
     /** The unsaved changes of the role; an item listed here shows the change instead of the saved rule. */
@@ -104,6 +95,10 @@ export class RoleEntityPermissionsListComponent {
         ),
         { initialValue: '' }
     );
+    /** The kinds by value, so a caller passing a new array with the same kinds does not reload the list. */
+    private readonly stableEntityKinds = computed(() => this.entityKinds(), {
+        equal: (previous, current) => previous.join(',') === current.join(','),
+    });
     private readonly pendingByItem = computed(
         () => new Map(this.pendingChanges().map((change) => [itemKey(change.entity_kind, change.entity_id), change]))
     );
@@ -114,13 +109,21 @@ export class RoleEntityPermissionsListComponent {
             rows: group.rows.map((row) => this.toRowView(group.kind, row)),
         }))
     );
+    /** "Loaded N of M" while a group still has pages to load: "Reset all" reaches the loaded items only. */
+    protected readonly loadedCaveat = computed(() => {
+        const groups = this.groups();
+        if (!groups.some((group) => group.nextPage !== null && group.total !== null)) return null;
+        const loaded = groups.reduce((sum, group) => sum + group.rows.length, 0);
+        const total = groups.reduce((sum, group) => sum + (group.total ?? 0), 0);
+        return `Loaded ${loaded} of ${total} items. "Reset all to default" resets the loaded ones only.`;
+    });
     protected readonly hasResettableRows = computed(() =>
         this.groupViews().some((group) => group.rows.some((view) => view.isOwn && !view.isReadOnly))
     );
 
     private readonly reloadOnQueryChange = effect(() => {
         const roleId = this.roleId();
-        const kinds = this.entityKinds();
+        const kinds = this.stableEntityKinds();
         const orgId = this.orgId();
         const search = this.appliedSearch();
         untracked(() => this.reload(roleId, kinds, orgId, search));
@@ -152,10 +155,6 @@ export class RoleEntityPermissionsListComponent {
         inject(DestroyRef).onDestroy(() => this.pageLoads.unsubscribe());
     }
 
-    protected actionLabel(action: ActionCode): string {
-        return ACTION_LABELS[action] ?? action;
-    }
-
     protected isCellDisabled(view: EntityRowView, action: ActionCode): boolean {
         if (this.readonly() || view.isReadOnly) return true;
         // Taking an action away is always allowed; giving one needs the admin to hold it on the item.
@@ -163,9 +162,9 @@ export class RoleEntityPermissionsListComponent {
     }
 
     /** Why a cell is greyed: only for an action the admin could give on other items but does not hold on this one. */
-    protected cellTooltip(view: EntityRowView, action: ActionCode): string {
-        if (this.readonly() || view.isReadOnly || !this.isCellDisabled(view, action)) return '';
-        return `You don't have ${this.actionLabel(action)} on this item, so you can't give it`;
+    protected cellTooltip(view: EntityRowView, action: CatalogAction): string {
+        if (this.readonly() || view.isReadOnly || !this.isCellDisabled(view, action.code)) return '';
+        return `You don't have ${action.label} on this item, so you can't give it`;
     }
 
     /** Strict View: ticking any action ticks View too; unticking View leaves the item with no actions. */
@@ -181,7 +180,9 @@ export class RoleEntityPermissionsListComponent {
         this.ruleChange.emit({
             entityKind: kind,
             entityId: view.row.entity_id,
-            actions: this.actions().filter((column) => next.has(column)),
+            actions: this.actions()
+                .map((column) => column.code)
+                .filter((code) => next.has(code)),
         });
     }
 
@@ -220,7 +221,9 @@ export class RoleEntityPermissionsListComponent {
         this.pageLoads = new Subscription();
         this.query = roleId === null ? null : { roleId, orgId, search };
         this.groups.set(
-            roleId === null ? [] : kinds.map((kind) => ({ kind, rows: [], nextPage: 1, loading: false, failed: false }))
+            roleId === null
+                ? []
+                : kinds.map((kind) => ({ kind, rows: [], nextPage: 1, total: null, loading: false, failed: false }))
         );
         kinds.forEach((kind) => this.loadNextPage(kind));
     }
@@ -251,6 +254,7 @@ export class RoleEntityPermissionsListComponent {
                                           ...group,
                                           rows: [...group.rows, ...response.results],
                                           nextPage: response.next ? page + 1 : null,
+                                          total: response.count,
                                           loading: false,
                                       }
                                     : group

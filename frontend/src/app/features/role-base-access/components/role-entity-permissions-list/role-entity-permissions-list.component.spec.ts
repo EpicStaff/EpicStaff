@@ -3,15 +3,19 @@ import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@a
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MatTooltip } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
-import { ActionCode, EntityKind, EntityPermissionChange, RoleEntityPermissionRow } from '@shared/models';
+import { ActionCode, CatalogAction, EntityKind, EntityPermissionChange, RoleEntityPermissionRow } from '@shared/models';
 
 import { ConfigService } from '../../../../services/config';
 import { RoleEntityPermissionsListComponent } from './role-entity-permissions-list.component';
 
 const LIST_URL = 'http://api/admin/roles/7/entity-permissions/';
 const SEARCH_DEBOUNCE_MS = 300;
-const COLUMNS = [ActionCode.Read, ActionCode.Update, ActionCode.Delete];
-const ALL_EDITABLE = [...COLUMNS];
+const COLUMNS: CatalogAction[] = [
+    { code: ActionCode.Read, label: 'View', bit: 1 },
+    { code: ActionCode.Update, label: 'Edit', bit: 4 },
+    { code: ActionCode.Delete, label: 'Delete', bit: 8 },
+];
+const ALL_EDITABLE = COLUMNS.map((column) => column.code);
 
 type RuleChange = { entityKind: EntityKind; entityId: number; actions: ActionCode[] | null };
 
@@ -32,8 +36,8 @@ function row(overrides: Partial<RoleEntityPermissionRow> & { entity_id: number }
     };
 }
 
-function page(results: RoleEntityPermissionRow[], next: string | null = null) {
-    return { count: results.length, next, previous: null, results };
+function page(results: RoleEntityPermissionRow[], next: string | null = null, count = results.length) {
+    return { count, next, previous: null, results };
 }
 
 describe('RoleEntityPermissionsListComponent', () => {
@@ -207,6 +211,38 @@ describe('RoleEntityPermissionsListComponent', () => {
         expect(cell?.injector.get(MatTooltip).message).toBe("You don't have Edit on this item, so you can't give it");
     });
 
+    it('lets the admin take away an action they do not hold, and greys it once it is off', () => {
+        load([
+            row({
+                entity_id: 1,
+                name: 'Billing',
+                actions: [ActionCode.Read, ActionCode.Delete],
+                source: 'own',
+                editable_actions: [ActionCode.Read],
+            }),
+        ]);
+
+        const deleteBox = box('Billing', 'Delete');
+        expect(deleteBox.disabled).toBe(false);
+        deleteBox.click();
+        expect(emitted).toEqual([{ entityKind: 'flow', entityId: 1, actions: ['read'] }]);
+
+        fixture.componentRef.setInput('pendingChanges', [{ entity_kind: 'flow', entity_id: 1, actions: ['read'] }]);
+        fixture.detectChanges();
+        expect(box('Billing', 'Delete').checked).toBe(false);
+        expect(box('Billing', 'Delete').disabled).toBe(true);
+    });
+
+    it('does not reload when the caller passes the same kinds in a new array', () => {
+        load([row({ entity_id: 1, name: 'Billing' })]);
+
+        fixture.componentRef.setInput('entityKinds', ['flow']);
+        fixture.detectChanges();
+
+        http.expectNone(() => true);
+        expect(fixture.nativeElement.textContent).toContain('Billing');
+    });
+
     it('searches through the API after the debounce, from the first page', () => {
         vi.useFakeTimers();
         load([row({ entity_id: 1, name: 'Billing' })]);
@@ -241,8 +277,9 @@ describe('RoleEntityPermissionsListComponent', () => {
             }
         );
         render({});
-        expectListCall('flow').flush(page([row({ entity_id: 1, name: 'Billing' })], `${LIST_URL}?page=2`));
+        expectListCall('flow').flush(page([row({ entity_id: 1, name: 'Billing' })], `${LIST_URL}?page=2`, 2));
         fixture.detectChanges();
+        expect(fixture.nativeElement.textContent).toContain('Loaded 1 of 2 items');
 
         const sentinel = fixture.nativeElement.querySelector('.page-sentinel') as HTMLElement;
         onIntersect([{ isIntersecting: true, target: sentinel } as unknown as IntersectionObserverEntry], {} as never);
@@ -254,6 +291,7 @@ describe('RoleEntityPermissionsListComponent', () => {
         expect(fixture.nativeElement.textContent).toContain('Billing');
         expect(fixture.nativeElement.textContent).toContain('Payroll');
         expect(fixture.nativeElement.querySelector('.page-sentinel')).toBeNull();
+        expect(fixture.nativeElement.textContent).not.toContain('Loaded');
     });
 
     it('shows the save hint and calls nothing while the role is being created', () => {

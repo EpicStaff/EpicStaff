@@ -14,13 +14,15 @@
                 type="ghost"
                 mod="small"
                 leftIcon="refresh"
-                tooltip="Resets only the items loaded in this list"
                 [disabled]="!hasResettableRows()"
                 (click)="resetAll()"
                 >Reset all to default</app-button
             >
         }
     </div>
+    @if (loadedCaveat(); as caveat) {
+        <p class="status">{{ caveat }}</p>
+    }
 
     @for (group of groupViews(); track group.kind) {
         <section
@@ -40,11 +42,11 @@
                     role="row"
                 >
                     <span role="columnheader">Item</span>
-                    @for (action of actions(); track action) {
+                    @for (action of actions(); track action.code) {
                         <span
                             class="action-cell"
                             role="columnheader"
-                            >{{ actionLabel(action) }}</span
+                            >{{ action.label }}</span
                         >
                     }
                     <span
@@ -70,7 +72,7 @@
                                 }
                             }
                         </span>
-                        @for (action of actions(); track action) {
+                        @for (action of actions(); track action.code) {
                             <span
                                 class="action-cell"
                                 role="cell"
@@ -78,10 +80,10 @@
                             >
                                 <app-checkbox
                                     color="secondary"
-                                    [ariaLabel]="view.row.name + ': ' + actionLabel(action)"
-                                    [checked]="view.actions.has(action)"
-                                    [disabled]="isCellDisabled(view, action)"
-                                    (changed)="onCellToggle(group.kind, view, action, $event)"
+                                    [ariaLabel]="view.row.name + ': ' + action.label"
+                                    [checked]="view.actions.has(action.code)"
+                                    [disabled]="isCellDisabled(view, action.code)"
+                                    (changed)="onCellToggle(group.kind, view, action.code, $event)"
                                 />
                             </span>
                         }
@@ -105,10 +107,6 @@
                             }
                         </span>
                     </div>
-                } @empty {
-                    @if (!group.loading && !group.failed) {
-                        <p class="status">No items</p>
-                    }
                 }
             </div>
             @if (group.loading) {
@@ -132,6 +130,8 @@
                         Retry
                     </button>
                 </p>
+            } @else if (group.rows.length === 0) {
+                <p class="status">No items</p>
             } @else if (group.nextPage !== null) {
                 <div
                     #pageSentinel
