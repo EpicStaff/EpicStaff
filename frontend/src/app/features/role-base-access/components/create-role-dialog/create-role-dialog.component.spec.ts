@@ -516,10 +516,11 @@ const RULES_CATALOG: CatalogResponse = {
         { code: ActionCode.Read, label: 'View', bit: 1 },
         { code: ActionCode.Update, label: 'Edit', bit: 4 },
         { code: ActionCode.Export, label: 'Export', bit: 16 },
+        { code: ActionCode.Create, label: 'Create', bit: 2 },
     ],
     resource_types: [
         catalogType(ResourceCode.Flows, 'Flows', [ActionCode.Read, ActionCode.Update, ActionCode.Export]),
-        catalogType(ResourceCode.Files, 'Files', [ActionCode.Read, ActionCode.Update]),
+        catalogType(ResourceCode.Files, 'Files', [ActionCode.Read, ActionCode.Update, ActionCode.Create]),
     ],
 };
 
@@ -683,7 +684,10 @@ describe('CreateRoleDialogComponent rules on single items', () => {
     });
 
     const EVERY_FLOW_ACTION = { entity_kind: 'flow', actions: [ActionCode.Read, ActionCode.Update, ActionCode.Export] };
-    const EVERY_FILE_ACTION = { entity_kind: 'file', actions: [ActionCode.Read, ActionCode.Update] };
+    const EVERY_FILE_ACTION = {
+        entity_kind: 'file',
+        actions: [ActionCode.Read, ActionCode.Update, ActionCode.Create],
+    };
 
     it.each([
         { unticked: 'the Edit cell', box: 1, removed: [{ entity_kind: 'flow', actions: [ActionCode.Update] }] },
@@ -739,6 +743,29 @@ describe('CreateRoleDialogComponent rules on single items', () => {
             description: null,
             permissions: [{ resource_type: ResourceCode.Flows, actions: [ActionCode.Read, ActionCode.Update] }],
         });
+    });
+
+    it('unticking View on files keeps Create, which a folder holds without View (a drop box)', () => {
+        const filesDefaults = [ActionCode.Read, ActionCode.Update, ActionCode.Create];
+        render({
+            role: role({
+                permissions: [
+                    { resource_type: ResourceCode.Flows, actions: [ActionCode.Read] },
+                    { resource_type: ResourceCode.Files, actions: filesDefaults },
+                ],
+            }),
+        });
+        answerItemLoad();
+
+        cellBox(ResourceCode.Files, 0).click();
+        settle();
+        clickPrimary();
+
+        const body = expectDryRun().request.body;
+        expect(body.remove_actions_everywhere).toEqual([
+            { entity_kind: 'file', actions: [ActionCode.Read, ActionCode.Update] },
+        ]);
+        expect(body.permissions).toContainEqual({ resource_type: ResourceCode.Files, actions: [ActionCode.Create] });
     });
 
     describe('saving', () => {

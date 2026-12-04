@@ -24,6 +24,10 @@ import { ToastService } from '../../../../services/notifications';
 import { OrganizationsStorageService } from '../../services/admin/organizations-storage.service';
 import { RolesService } from '../../services/admin/roles.service';
 
+const COPY_SUFFIX = ' (Copy)';
+/** The longest role name (the form's `maxLength`). */
+const NAME_MAX_LENGTH = 50;
+
 export interface CopyRoleDialogData {
     source: GetRoleResponse;
 }
@@ -58,9 +62,9 @@ export class CopyRoleDialogComponent {
 
     readonly form = new FormGroup({
         // Every Duplicate (roles list, role view, editor) opens here, so this is the one place the name is proposed.
-        name: new FormControl(`${roleDisplayName(this.source.name)} (Copy)`, {
+        name: new FormControl(copyName(roleDisplayName(this.source.name)), {
             nonNullable: true,
-            validators: [Validators.required, Validators.minLength(3), Validators.maxLength(50)],
+            validators: [Validators.required, Validators.minLength(3), Validators.maxLength(NAME_MAX_LENGTH)],
         }),
     });
 
@@ -172,4 +176,11 @@ export class CopyRoleDialogComponent {
     onCancel(): void {
         this.dialogRef.close();
     }
+}
+
+/** `<name> (Copy)`, the name shortened with an ellipsis so the whole stays within the role name limit. */
+function copyName(name: string): string {
+    const room = NAME_MAX_LENGTH - COPY_SUFFIX.length;
+    const base = name.length > room ? `${name.slice(0, room - 1)}…` : name;
+    return `${base}${COPY_SUFFIX}`;
 }

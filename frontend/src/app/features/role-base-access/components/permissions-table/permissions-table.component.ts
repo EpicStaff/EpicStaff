@@ -622,11 +622,13 @@ export class PermissionsTableComponent {
         return this.catalogCodes().has(row.code) && row.actions.includes(ActionCode.Read);
     }
 
-    /** Unticks, everywhere, every action of a catalog row that is on, except View. */
+    /** Unticks, everywhere, every action of a catalog row that is on, except View, and except Create on files: a
+     *  folder may hold Create without View (a drop box). */
     private untickActionsBesideView(row: PermissionMatrixRow): void {
         if (!this.followsStrictView(row)) return;
         for (const action of row.actions) {
             if (action === ActionCode.Read || !this.isCellOn(row.code, action)) continue;
+            if (row.code === ResourceCode.Files && action === ActionCode.Create) continue;
             this.permissionToggle.emit({ resourceType: row.code, action, select: false });
         }
     }

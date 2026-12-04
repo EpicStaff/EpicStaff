@@ -44,7 +44,7 @@ describe('CopyRoleDialogComponent', () => {
     let toast: { success: Mock; error: Mock };
 
     /** The only organization the admin may create roles in is preselected as the target. */
-    function render(creatableOrgs: { id: number; name: string }[]): void {
+    function render(creatableOrgs: { id: number; name: string }[], source: GetRoleResponse = SOURCE): void {
         TestBed.configureTestingModule({
             imports: [CopyRoleDialogComponent],
             providers: [
@@ -52,7 +52,7 @@ describe('CopyRoleDialogComponent', () => {
                 provideHttpClientTesting(),
                 { provide: ConfigService, useValue: { apiUrl: 'http://api/' } },
                 { provide: DialogRef, useValue: dialogRef },
-                { provide: DIALOG_DATA, useValue: { source: SOURCE } },
+                { provide: DIALOG_DATA, useValue: { source } },
                 {
                     provide: PermissionsService,
                     useValue: { active: signal(null), isSuperadmin: false, orgsWith: () => creatableOrgs },
@@ -83,6 +83,16 @@ describe('CopyRoleDialogComponent', () => {
     afterEach(() => {
         http.verify();
         vi.unstubAllGlobals();
+    });
+
+    it.each([
+        { name: 'Forecasters', proposed: 'Forecasters (Copy)' },
+        // The longest name a role may have: shortened so the proposal stays within the 50-character limit.
+        { name: 'F'.repeat(50), proposed: `${'F'.repeat(42)}… (Copy)` },
+    ])('proposes "$proposed" as the name of the copy of "$name"', ({ name, proposed }) => {
+        render([ORG_A], { ...SOURCE, name });
+
+        expect(element.querySelector<HTMLInputElement>('input[aria-label="Name"]')!.value).toBe(proposed);
     });
 
     it.each([

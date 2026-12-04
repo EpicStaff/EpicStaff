@@ -145,7 +145,7 @@ export function entityActionStates(
         if (held.length === 0) continue;
         for (const action of resourceType.entity_actions) {
             const holding = held.filter((actions) => actions.has(action)).length;
-            const differsInside = insideDiffers && !kinds.every((kind) => isRemoved(removed.get(kind), action));
+            const differsInside = insideDiffers && !kinds.every((kind) => isRemoved(kind, removed.get(kind), action));
             const state: ResourceActionState =
                 differsInside || (holding > 0 && holding < held.length)
                     ? 'some'
@@ -254,9 +254,12 @@ function narrowed(actions: readonly ActionCode[], removed: readonly ActionCode[]
     return kept.includes(ActionCode.Create) ? [ActionCode.Create] : [];
 }
 
-/** Whether taking `removed` off every rule leaves none holding `action` (taking View takes every action). */
-function isRemoved(removed: ReadonlySet<ActionCode> | undefined, action: ActionCode): boolean {
-    return !!removed && (removed.has(action) || removed.has(ActionCode.Read));
+/** Whether taking `removed` off every rule leaves none holding `action`: taking View takes every action, but a
+ *  folder keeps Create. */
+function isRemoved(kind: EntityKind, removed: ReadonlySet<ActionCode> | undefined, action: ActionCode): boolean {
+    if (!removed) return false;
+    if (removed.has(action)) return true;
+    return removed.has(ActionCode.Read) && !(kind === 'file' && action === ActionCode.Create);
 }
 
 function heldActions(
