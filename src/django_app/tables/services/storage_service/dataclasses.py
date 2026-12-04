@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
@@ -26,6 +26,8 @@ class FileListItem:
     limited: bool = False
     # A folder the caller may upload into and sees nothing inside of.
     upload_only: bool = False
+    # The codes of the caller's actions on the item (`StorageAccess._actions_allowed_at`).
+    entity_actions_allowed: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -114,6 +116,7 @@ class TreeNode:
     # As in FileListItem.
     limited: bool = False
     upload_only: bool = False
+    entity_actions_allowed: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
@@ -129,6 +132,7 @@ class TreeNode:
             "last_edited_at": self.last_edited_at,
             "limited": self.limited,
             "upload_only": self.upload_only,
+            "entity_actions_allowed": self.entity_actions_allowed,
             "children": (
                 [child.to_dict() for child in self.children] if self.children is not None else None
             ),

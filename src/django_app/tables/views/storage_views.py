@@ -248,7 +248,10 @@ class StorageAPIView(OrgScopedResolverMixin, RoleAccessActionMixin, ViewSet):
         except FileNotFoundError as e:
             raise not_found from e
 
-        response = data.to_dict()
+        response = {
+            **data.to_dict(),
+            "entity_actions_allowed": self._access._actions_allowed_at(item.path),
+        }
         _replace_user_ids_with_summaries([response], request)
 
         # Names of the flows using it are always shown; the id only of a flow the caller may view.
@@ -587,7 +590,13 @@ class StorageAPIView(OrgScopedResolverMixin, RoleAccessActionMixin, ViewSet):
         qs = self._access._viewable_stored(
             StorageFile.objects.filter(org_id=org_id, id__in=params.validated_data["ids"])
         ).prefetch_related(*authorship_prefetches())
-        return Response(StorageFileSerializer(qs, many=True, context={"request": request}).data)
+        files = StorageFileSerializer(qs, many=True, context={"request": request}).data
+        return Response(
+            [
+                {**file, "entity_actions_allowed": self._access._actions_allowed_at(file["path"])}
+                for file in files
+            ]
+        )
 
     @extend_schema(**STORAGE_SEARCH_SWAGGER)
     @action(detail=False, methods=["get"], url_path="search")

@@ -155,6 +155,7 @@ ROLE_FILE_ENTITY_PERMISSIONS_GET = {
                         "source": "own",
                         "inherited_from": None,
                         "items_inside_differ": True,
+                        "own_rules_inside": 3,
                         "editable_actions": ["create", "read", "update"],
                     },
                     {
@@ -166,6 +167,7 @@ ROLE_FILE_ENTITY_PERMISSIONS_GET = {
                         "source": "inherited",
                         "inherited_from": "finance/",
                         "items_inside_differ": False,
+                        "own_rules_inside": 0,
                         "editable_actions": ["read", "update"],
                     },
                 ]

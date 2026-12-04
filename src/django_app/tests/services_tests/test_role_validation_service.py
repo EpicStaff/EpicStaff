@@ -155,7 +155,7 @@ def test_checkbox_and_rule_changes_are_cleaned(validator):
             "entity_permission_changes": [
                 {"entity_kind": "flow", "entity_id": 7, "actions": ["read", "update"]},
                 {"entity_kind": "secret", "entity_id": 8, "actions": []},
-                {"entity_kind": "file", "entity_id": 9, "actions": None},
+                {"entity_kind": "file", "entity_id": 9, "actions": None, "include_inside": True},
             ],
         }
     )
@@ -167,9 +167,9 @@ def test_checkbox_and_rule_changes_are_cleaned(validator):
         ],
         "auto_grant_new_entities": {"flows": False, "agents": True},
         "entity_permission_changes": [
-            {"entity_kind": "flow", "entity_id": 7, "bitmask": 6},
-            {"entity_kind": "secret", "entity_id": 8, "bitmask": 0},
-            {"entity_kind": "file", "entity_id": 9, "bitmask": None},
+            {"entity_kind": "flow", "entity_id": 7, "bitmask": 6, "include_inside": False},
+            {"entity_kind": "secret", "entity_id": 8, "bitmask": 0, "include_inside": False},
+            {"entity_kind": "file", "entity_id": 9, "bitmask": None, "include_inside": True},
         ],
     }
 

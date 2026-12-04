@@ -777,6 +777,7 @@ class RoleManagementService(CrossOrgResourceService):
                     kind=kind_for(change["entity_kind"]),
                     entity_id=change["entity_id"],
                     mask=change["bitmask"],
+                    include_inside=change.get("include_inside", False),
                 )
                 for change in entity_permission_changes or ()
             ],

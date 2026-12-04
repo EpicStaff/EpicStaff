@@ -228,9 +228,10 @@ class RoleValidationService(BaseRBACValidator):
     ) -> tuple[list[dict], list[FieldError]]:
         """Return the cleaned changes of own rules on items, and the errors.
 
-        Each change is cleaned to `{entity_kind, entity_id, bitmask}`; a `bitmask` of
-        None removes the rule. Whether the item exists and may hold the actions is not
-        decided here.
+        Each change is cleaned to `{entity_kind, entity_id, bitmask, include_inside}`; a
+        `bitmask` of None removes the rule, and `include_inside` (a removal only) the
+        rules inside a folder with it. Whether the item exists, is a folder and may hold
+        the actions is not decided here.
         """
         if value is None:
             return [], []
@@ -248,6 +249,7 @@ class RoleValidationService(BaseRBACValidator):
                 *self._entity_kind_errors(field, entry.get("entity_kind")),
                 *self._entity_id_errors(field, entry.get("entity_id")),
                 *self._rule_actions_errors(field, entry),
+                *self._include_inside_errors(field, entry),
             ]
             errors.extend(entry_errors)
             if not entry_errors:
@@ -257,6 +259,7 @@ class RoleValidationService(BaseRBACValidator):
                         "entity_kind": entry["entity_kind"],
                         "entity_id": entry["entity_id"],
                         "bitmask": None if actions is None else actions_to_bitmask(actions),
+                        "include_inside": entry.get("include_inside", False),
                     }
                 )
         return cleaned, errors
@@ -274,6 +277,16 @@ class RoleValidationService(BaseRBACValidator):
         if isinstance(entity_id, int) and not isinstance(entity_id, bool):
             return []
         return [FieldError(f"{field}.entity_id", entity_id, "Must be an integer.")]
+
+    @staticmethod
+    def _include_inside_errors(field: str, entry: dict) -> list[FieldError]:
+        include_inside = entry.get("include_inside", False)
+        if not isinstance(include_inside, bool):
+            return [FieldError(f"{field}.include_inside", include_inside, "Must be true or false.")]
+        if include_inside and entry.get("actions") is not None:
+            reason = "Only a reset (actions null) can take the rules inside along."
+            return [FieldError(f"{field}.include_inside", include_inside, reason)]
+        return []
 
     @staticmethod
     def _rule_actions_errors(field: str, entry: dict) -> list[FieldError]:

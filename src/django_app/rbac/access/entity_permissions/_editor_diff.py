@@ -1,15 +1,17 @@
 """What one save changes in a role's stored access, and the writing of it."""
 
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
-from django.db.models import Model
+from django.db.models import Exists, Model, OuterRef
 
+from rbac.access.effective import EffectivePermissions
 from rbac.access.entity_permissions.ceiling import RoleAccessSnapshot
 from rbac.access.entity_permissions.kinds import EntityPermissionKind
 from rbac.access.entity_permissions.registry import kinds_of
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models import Role, RolePermission
 
 if TYPE_CHECKING:
@@ -34,15 +36,31 @@ class _AutoGrantChange:
     enabled: bool
 
 
+class _ResetFolder(NamedTuple):
+    """A folder whose removed rule takes the rules inside it along (`include_inside`)."""
+
+    entity_id: int
+    name: str
+
+
 @dataclass(frozen=True)
 class _OwnRuleChange:
-    """One own rule that is added, changed or removed; None stands for "no rule"."""
+    """One own rule that is added, changed or removed; None stands for "no rule".
+
+    Attributes:
+        name: The item's name; empty for a rule removed with its folder.
+        inside_folder: The folder whose removal takes this rule along; None for a rule
+            the save names. Such a rule is told in its folder's line, never on its own.
+        hidden: The saver cannot view the item: it is counted, never named.
+    """
 
     kind: EntityPermissionKind
     entity_id: int
     name: str
     before: int | None
     after: int | None
+    inside_folder: _ResetFolder | None = None
+    hidden: bool = False
 
 
 @dataclass(frozen=True)
@@ -106,10 +124,17 @@ class _AccessDiff:
 
 
 class _StoredAccess:
-    """Reads the access a role has stored and compares a save's changes with it."""
+    """Reads the access a role has stored and compares a save's changes with it.
 
-    def __init__(self, role: Role):
+    Args:
+        saver: The permissions, in the role's organization, of whoever saves: the rules
+            a folder's removal takes along are told apart by whether the saver can view
+            their items.
+    """
+
+    def __init__(self, role: Role, saver: EffectivePermissions):
         self._role = role
+        self._saver = EntityPermissionResolver(saver, role.org_id)
 
     def diff_to(
         self, changes: "RoleAccessChanges", targets: Mapping[tuple[str, int], Model]
@@ -180,6 +205,54 @@ class _StoredAccess:
                     before=before,
                     after=rule.mask,
                 )
+        yield from self._rules_removed_inside(rules, targets)
+
+    def _rules_removed_inside(
+        self, rules: Sequence["EntityRuleChange"], targets: Mapping[tuple[str, int], Model]
+    ) -> Iterator[_OwnRuleChange]:
+        """The removals of the role's rules inside each folder whose removal takes them along.
+
+        One query per such folder. An item the save names itself keeps that change; an
+        item inside two such folders is removed once, with the first of them.
+        """
+        named = {(rule.kind, rule.entity_id) for rule in rules}
+        for rule in rules:
+            if not rule.include_inside:
+                continue
+            folder = targets[rule.kind.code, rule.entity_id]
+            reset_folder = _ResetFolder(folder.pk, getattr(folder, rule.kind.name_field))
+            for entity_id, before, viewable in self._rules_inside(rule.kind, folder):
+                if (rule.kind, entity_id) in named:
+                    continue
+                named.add((rule.kind, entity_id))
+                yield _OwnRuleChange(
+                    kind=rule.kind,
+                    entity_id=entity_id,
+                    name="",
+                    before=before,
+                    after=None,
+                    inside_folder=reset_folder,
+                    hidden=not viewable,
+                )
+
+    def _rules_inside(
+        self, kind: EntityPermissionKind, folder: Model
+    ) -> list[tuple[int, int, bool]]:
+        """The role's rules on the stored items inside `folder`: the item's id, the rule's
+        mask, and whether the saver can view the item."""
+        item_id = f"{kind.link_field}_id"
+        inside = kind.model._default_manager.filter(
+            kind.org_scope_q(self._role.org_id), kind._inside_q(folder)
+        )
+        viewable = self._saver.accessible(kind).filter(pk=OuterRef(item_id))
+        return list(
+            kind.rule_model.objects.filter(
+                role=self._role, **{f"{item_id}__in": inside.values("pk")}
+            )
+            .annotate(saver_can_view=Exists(viewable))
+            .order_by(item_id)
+            .values_list(item_id, "permissions", "saver_can_view")
+        )
 
     def _rule_masks(
         self, rules: Sequence["EntityRuleChange"]

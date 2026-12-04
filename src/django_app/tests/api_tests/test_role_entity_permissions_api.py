@@ -357,6 +357,7 @@ def test_file_tree_reports_inherited_from(admin_client, support, acme):
             "source": "own",
             "inherited_from": None,
             "items_inside_differ": False,
+            "own_rules_inside": 0,
             "editable_actions": ["create", "read", "update", "delete", "export"],
         }
     ]
@@ -371,6 +372,7 @@ def test_file_tree_reports_inherited_from(admin_client, support, acme):
             "source": "inherited",
             "inherited_from": "finance/",
             "items_inside_differ": False,
+            "own_rules_inside": 0,
             "editable_actions": ["read", "update", "delete", "export"],
         }
     ]
@@ -597,3 +599,100 @@ def test_file_tree_query_count_does_not_grow_with_the_folder(
     for_forty = queries_to_list()
 
     assert for_forty == for_two
+
+
+# ---- resetting a folder with the rules inside it ----
+
+
+def reset_with_inside(item):
+    return {
+        "entity_permission_changes": [
+            {"entity_kind": "file", "entity_id": item.id, "actions": None, "include_inside": True}
+        ]
+    }
+
+
+@pytest.fixture
+def folder_with_rules(acme, limited_role, support):
+    """A folder "hr" with rules of Support on it and on two items inside, one of them hidden
+    from the limited admin; a rule of Support outside it."""
+    hr, plan, _sub, hidden, outside = store(acme, "hr/", "hr/plan.csv", "hr/sub/", "hr/sub/pay.csv", "other.csv")
+    RoleFileEntityPermission.objects.create(role=limited_role, storage_file=hidden, permissions=0)
+    for item, mask in ((hr, READ), (plan, READ | EXPORT), (hidden, READ), (outside, READ | EXPORT)):
+        RoleFileEntityPermission.objects.create(role=support, storage_file=item, permissions=mask)
+    return hr, plan, hidden, outside
+
+
+def rule_paths(role):
+    return sorted(RoleFileEntityPermission.objects.filter(role=role).values_list("storage_file__path", flat=True))
+
+
+@pytest.mark.django_db
+def test_folder_reset_with_inside_removes_every_rule_inside_hidden_included(
+    limited_admin_client, limited_role, support, folder_with_rules
+):
+    hr, *_ = folder_with_rules
+
+    before = rows_by_name(limited_admin_client.get(files_url(support)))
+    response = limited_admin_client.patch(role_url(support), reset_with_inside(hr), format="json")
+
+    assert before["hr"]["own_rules_inside"] == 2
+    assert before["other.csv"]["own_rules_inside"] == 0
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert rule_paths(support) == ["other.csv"]
+    # Only the edited role's rules go.
+    assert rule_paths(limited_role) == ["hr/sub/pay.csv"]
+
+
+@pytest.mark.django_db
+def test_dry_run_of_a_folder_reset_counts_the_rules_inside(limited_admin_client, support, folder_with_rules):
+    hr, *_ = folder_with_rules
+
+    response = limited_admin_client.patch(f"{role_url(support)}?dry_run=true", reset_with_inside(hr), format="json")
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json() == {
+        "changed": True,
+        "summary": [
+            "File \"hr\": reset to default, and 2 rules inside it (1 you can't see)",
+            "Export will be removed from 1 file.",
+        ],
+    }
+    assert rule_paths(support) == ["hr/", "hr/plan.csv", "hr/sub/pay.csv", "other.csv"]
+
+
+@pytest.mark.django_db
+def test_folder_reset_that_would_give_the_role_more_than_the_admin_holds_is_refused(
+    limited_admin_client, support, folder_with_rules
+):
+    hr, _plan, hidden, _outside = folder_with_rules
+    # Support sees nothing of the hidden file: resetting gives it View there, which the admin lacks.
+    RoleFileEntityPermission.objects.filter(role=support, storage_file=hidden).update(permissions=0)
+
+    response = limited_admin_client.patch(role_url(support), reset_with_inside(hr), format="json")
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    assert response.json()["code"] == "permission_escalation_denied"
+    assert response.json()["denied_entities"] == []
+    assert response.json()["hidden_denied_count"] == 1
+    assert rule_paths(support) == ["hr/", "hr/plan.csv", "hr/sub/pay.csv", "other.csv"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("target", "actions", "field"),
+    [
+        ("hr/plan.csv", None, "entity_permission_changes"),
+        ("hr/", ["read"], "entity_permission_changes[0].include_inside"),
+    ],
+    ids=["on-a-file", "with-actions"],
+)
+def test_include_inside_needs_a_folder_reset(admin_client, support, acme, folder_with_rules, target, actions, field):
+    item = StorageFile.objects.get(org=acme, path=target)
+    change = {"entity_kind": "file", "entity_id": item.id, "actions": actions, "include_inside": True}
+
+    response = admin_client.patch(role_url(support), {"entity_permission_changes": [change]}, format="json")
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert [error["field"] for error in response.json()["errors"]] == [field]
+    assert rule_paths(support) == ["hr/", "hr/plan.csv", "hr/sub/pay.csv", "other.csv"]

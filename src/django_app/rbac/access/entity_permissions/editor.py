@@ -32,11 +32,15 @@ class EntityRuleChange:
         mask: The actions the rule holds from now on; 0 is a rule with no actions,
             which hides the item. None removes the rule: the item follows the role's
             Default Actions again (a file or folder: the nearest folder rule first).
+        include_inside: With a removal (`mask` None) on a folder, also remove every own
+            rule of the role on the stored items inside it, those the saver cannot view
+            included. An item the save names itself keeps its own change.
     """
 
     kind: EntityPermissionKind
     entity_id: int
     mask: int | None
+    include_inside: bool = False
 
 
 @dataclass(frozen=True)
@@ -215,7 +219,7 @@ class RolePermissionEditor:
         with_impact: bool,
     ) -> RoleAccessChangeSummary:
         targets = _AccessChangeValidator(role, actor).validate(changes)
-        diff = _StoredAccess(role).diff_to(changes, targets)
+        diff = _StoredAccess(role, actor).diff_to(changes, targets)
         self._ceiling.assert_save_within(
             actor=actor,
             org_id=role.org_id,

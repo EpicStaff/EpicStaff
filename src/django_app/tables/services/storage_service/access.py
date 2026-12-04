@@ -5,6 +5,8 @@ from typing import NamedTuple
 
 from django.db.models import Exists, F, OuterRef, QuerySet
 from django.db.models.lookups import Exact
+from rbac.access.bitmask import bitmask_to_actions
+from rbac.access.catalog import applicable_actions_for
 from rbac.access.entity_permissions.errors import (
     DeniedEntity,
     EntityPermissionDeniedError,
@@ -186,6 +188,21 @@ class StorageAccess:
     def holds(self, path: str, action: Permission) -> bool:
         """Return whether the caller holds `action` at `path`, written as storage holds it."""
         return self._holds(self._resolver.file_mask_for_path(path), action)
+
+    # NOTE: private until its public name is approved; every storage response asks it.
+    def _actions_allowed_at(self, path: str) -> list[str]:
+        """Return the codes of the caller's actions at `path`, written as storage holds it,
+        in catalog order: what `entity_actions_allowed` tells on the item there.
+
+        Read from the rules this access already holds, so no query per item. Only a
+        folder tells Create: a file is created in its folder, never asked of the file.
+        """
+        on_folder = path == "" or path.endswith("/")
+        holdable = int(self._kind._rule_actions(on_folder=on_folder))
+        return bitmask_to_actions(
+            self._resolver.file_mask_for_path(path) & holdable,
+            applicable=applicable_actions_for(self._kind.resource_type),
+        )
 
     def appearance(self, path: str) -> _Appearance:
         """Return how the item at `path`, written as storage holds it, shows in a listing."""

@@ -156,6 +156,11 @@ class EntityPermissionKind(ABC):
         """
         return []
 
+    def _inside_q(self, item: Model) -> Q:
+        """Return the filter, on `model`, for the stored items that lie inside `item`, the
+        item itself left out: none for a flat kind, whose items hold nothing."""
+        return Q(pk__in=[])
+
     def _rules_deciding_for(self, item: Model) -> Q:
         """Return the filter, on `rule_model`, for the rules of any role that may decide its
         actions on `item`, a stored item: a flat kind's item is decided by its own rule alone."""
@@ -267,6 +272,11 @@ class StorageEntityPermissionKind(EntityPermissionKind):
     @property
     def _actions_a_rule_may_hold(self) -> Permission:
         return self._rule_actions(on_folder=True)
+
+    def _inside_q(self, item: Model) -> Q:
+        if not self._is_folder(item):
+            return super()._inside_q(item)
+        return _StoredPath.of_folder(item.path).holds_q()
 
     def _rule_point_rows(self) -> QuerySet:
         # A binned point is judged within its batch (see `_RoleFileRules`).

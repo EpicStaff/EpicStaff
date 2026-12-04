@@ -51,12 +51,15 @@ class _RoleFileRow(_RoleItemRow):
     Attributes:
         inherited_from: The path of the folder whose rule gives `actions`, if one does.
         items_inside_differ: A folder holds something the role has other actions on.
+        own_rules_inside: How many own rules the role has on the items inside a folder,
+            those the caller cannot view included; 0 for a file.
     """
 
     path: str
     item_type: str
     inherited_from: str | None
     items_inside_differ: bool
+    own_rules_inside: int
 
 
 class _RoleAccessRows:
@@ -180,6 +183,9 @@ class _RoleAccessRows:
                 item.path,
                 default_mask=default_mask,
                 counted_paths=viewable_rule_paths,
+            ),
+            own_rules_inside=(
+                len(role_rules.rule_paths_inside(self._org_id, item.path)) if is_folder else 0
             ),
             editable_actions=self._editable(kind, item),
         )

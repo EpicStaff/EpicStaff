@@ -162,7 +162,9 @@ def _marks(appearance: _Appearance) -> dict:
     return {"limited": appearance.limited, "upload_only": appearance.upload_only}
 
 
-def _folder_seen_by_name(name: str, appearance: _Appearance) -> FileListItem:
+def _folder_seen_by_name(
+    name: str, appearance: _Appearance, entity_actions_allowed: list[str]
+) -> FileListItem:
     """A folder the caller cannot view: its name and how it shows, none of its details.
 
     One the caller passes through leads to something they can view; a drop box shows them
@@ -177,6 +179,7 @@ def _folder_seen_by_name(name: str, appearance: _Appearance) -> FileListItem:
         is_empty=not appearance.limited,
         limited=appearance.limited,
         upload_only=appearance.upload_only,
+        entity_actions_allowed=entity_actions_allowed,
     )
 
 
@@ -304,8 +307,9 @@ class StorageManager:
 
         items = []
         for row, appearance in listed:
+            entity_actions_allowed = access._actions_allowed_at(row.path)
             if not appearance.viewable:
-                items.append(_folder_seen_by_name(row.name, appearance))
+                items.append(_folder_seen_by_name(row.name, appearance, entity_actions_allowed))
             elif row.item_type == "folder":
                 items.append(
                     FileListItem(
@@ -315,6 +319,7 @@ class StorageManager:
                         size=row.size or 0,
                         modified=row.s3_modified.isoformat() if row.s3_modified else None,
                         is_empty=row.path not in non_empty,
+                        entity_actions_allowed=entity_actions_allowed,
                         **_authorship_of(row),
                     )
                 )
@@ -327,6 +332,7 @@ class StorageManager:
                         size=row.size or 0,
                         modified=row.s3_modified.isoformat() if row.s3_modified else None,
                         is_empty=False,
+                        entity_actions_allowed=entity_actions_allowed,
                         **_authorship_of(row),
                     )
                 )
@@ -882,6 +888,7 @@ class StorageManager:
             "modified": None,
             **_NO_AUTHORSHIP,
             **_marks(access.appearance(norm) if norm else _SEEN_IN_FULL),
+            "entity_actions_allowed": access._actions_allowed_at(norm),
             "children_map": {},
         }
         nodes_by_path: dict[str, dict] = {norm: root_dict}
@@ -929,6 +936,7 @@ class StorageManager:
                         "modified": None,
                         **_NO_AUTHORSHIP,
                         **_marks(access.appearance(cur_path)),
+                        "entity_actions_allowed": access._actions_allowed_at(cur_path),
                         "children_map": {},
                     }
                     nodes_by_path[cur_path] = node
@@ -962,6 +970,7 @@ class StorageManager:
                     "modified": None,
                     **_NO_AUTHORSHIP,
                     **_marks(leaf_appearance),
+                    "entity_actions_allowed": access._actions_allowed_at(leaf_path),
                     "children_map": {},
                 }
             elif is_folder:
@@ -974,6 +983,7 @@ class StorageManager:
                     "modified": row.s3_modified.isoformat() if row.s3_modified else None,
                     **_authorship_of(row),
                     **_marks(_SEEN_IN_FULL),
+                    "entity_actions_allowed": access._actions_allowed_at(leaf_path),
                     "children_map": {},
                 }
             else:
@@ -986,6 +996,7 @@ class StorageManager:
                     "modified": row.s3_modified.isoformat() if row.s3_modified else None,
                     **_authorship_of(row),
                     **_marks(_SEEN_IN_FULL),
+                    "entity_actions_allowed": access._actions_allowed_at(leaf_path),
                     "children_map": None,
                 }
 
@@ -1016,6 +1027,7 @@ class StorageManager:
                 last_edited_at=node_dict["last_edited_at"],
                 limited=node_dict["limited"],
                 upload_only=node_dict["upload_only"],
+                entity_actions_allowed=node_dict["entity_actions_allowed"],
             )
 
         return build(root_dict), truncated
@@ -1030,7 +1042,8 @@ class StorageManager:
         *,
         access: StorageAccess,
     ) -> tuple[list[dict], int]:
-        """Substring search on filename within an org, with each result's author and last edit.
+        """Substring search on filename within an org, with each result's author, last edit and
+        the caller's actions on it.
 
         Only files `access` can view are found and counted. The count stops past
         `_SEARCH_COUNT_CAP`: a total above it means "more than the cap"."""
@@ -1064,6 +1077,7 @@ class StorageManager:
                 "created_at": represent_authorship_time(row["created_at"]),
                 "last_edited_by": row["last_editor_id"],
                 "last_edited_at": represent_authorship_time(row["last_edit_time"]),
+                "entity_actions_allowed": access._actions_allowed_at(row["path"]),
             }
             for row in rows
         ]

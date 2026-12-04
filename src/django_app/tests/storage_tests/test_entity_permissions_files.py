@@ -118,6 +118,7 @@ def test_list_shows_pass_through_folder_as_limited(member, backend, acme):
             "last_edited_at": None,
             "limited": True,
             "upload_only": False,
+            "entity_actions_allowed": [],
         }
     ]
     assert [(item["name"], item["limited"]) for item in vault.json()["items"]] == [("deep", True)]
@@ -641,3 +642,57 @@ def test_list_of_a_folder_with_500_files_uses_a_constant_number_of_queries(
         response = client.get(f"{STORAGE}/list/", {"path": "big"})
 
     assert len(response.json()["items"]) == 499
+
+
+# ---- the caller's actions on each item ----
+
+
+def _actions_by_name(items):
+    return {item["name"]: item["entity_actions_allowed"] for item in items}
+
+
+@pytest.mark.django_db
+def test_listed_items_carry_the_callers_actions(member, backend, acme):
+    support, client = member(READ)
+    notes, plan, _ = put(backend, acme, "notes.csv", "hr/plan.csv", "inbox/earlier.csv")
+    hr = row(acme, "hr/")
+    give_rule(support, hr, READ | UPDATE | CREATE)
+    give_rule(support, row(acme, "inbox/"), CREATE)
+    expected = {
+        # Create is held by folders only: the file inside "hr" takes the rest of its rule.
+        "hr": ["create", "read", "update"],
+        "inbox": ["create"],
+        "notes.csv": ["read"],
+    }
+
+    listed = client.get(f"{STORAGE}/list/", {"path": ""})
+    tree = client.get(f"{STORAGE}/tree/", {"path": ""})
+    found = client.get(f"{STORAGE}/search/", {"q": "plan"})
+    by_ids = client.get(f"{STORAGE}/files/", {"ids": f"{hr.id},{notes.id}"})
+
+    assert listed.status_code == tree.status_code == found.status_code == by_ids.status_code == 200
+    assert _actions_by_name(listed.json()["items"]) == expected
+    assert tree.json()["tree"]["entity_actions_allowed"] == ["read"]
+    assert _actions_by_name(tree.json()["tree"]["children"]) == expected
+    hr_in_tree = next(child for child in tree.json()["tree"]["children"] if child["name"] == "hr")
+    assert _actions_by_name(hr_in_tree["children"]) == {"plan.csv": ["read", "update"]}
+    assert [(item["id"], item["entity_actions_allowed"]) for item in found.json()["results"]] == [
+        (plan.id, ["read", "update"])
+    ]
+    assert _actions_by_name(by_ids.json()) == {"hr": ["create", "read", "update"], "notes.csv": ["read"]}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [("notes.csv", ["read"]), ("hr/", ["create", "read", "update"]), ("hr", ["create", "read", "update"])],
+)
+def test_item_info_carries_the_callers_actions(member, backend, acme, path, expected):
+    support, client = member(READ)
+    put(backend, acme, "notes.csv", "hr/plan.csv")
+    give_rule(support, row(acme, "hr/"), READ | UPDATE | CREATE)
+
+    response = client.get(f"{STORAGE}/info/", {"path": path})
+
+    assert response.status_code == 200, response.content
+    assert response.json()["entity_actions_allowed"] == expected

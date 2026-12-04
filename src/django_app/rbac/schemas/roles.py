@@ -224,7 +224,9 @@ ROLES_UPDATE_PATCH = {
         "Partial update. If `permissions` is sent it fully replaces the "
         "role's Default Actions; every action needs `read` next to it. "
         "`entity_permission_changes` sets or removes the role's own rules on "
-        "single items and touches only the items it lists. An item that is "
+        "single items and touches only the items it lists; a folder's removal "
+        "with `include_inside` also removes the role's rules on every item "
+        "inside it, those the caller cannot view included. An item that is "
         "missing, in the recycle bin, in another organization or hidden from "
         "the caller is refused as 'Not found.' (400). Built-in roles are "
         "immutable; the ceiling rule applies to added bits. Changes take "
@@ -284,6 +286,20 @@ ROLES_UPDATE_PATCH = {
                 "entity_permission_changes": [
                     {"entity_kind": "flow", "entity_id": 12, "actions": ["read", "update"]},
                     {"entity_kind": "flow", "entity_id": 15, "actions": None},
+                ],
+            },
+            request_only=True,
+        ),
+        OpenApiExample(
+            "Reset a folder and every rule inside it",
+            value={
+                "entity_permission_changes": [
+                    {
+                        "entity_kind": "file",
+                        "entity_id": 31,
+                        "actions": None,
+                        "include_inside": True,
+                    },
                 ],
             },
             request_only=True,

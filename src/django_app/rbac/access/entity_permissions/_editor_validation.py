@@ -29,6 +29,7 @@ _SHARED_ITEM = "A built-in item is shared by every organization and cannot have 
 _LISTED_TWICE = "Listed more than once; list each item at most once."
 _BUILT_IN_ROLE = "A built-in role cannot have this."
 _NO_AUTO_GRANT = "This resource type has no such setting."
+_NOTHING_INSIDE = "Only a folder has rules inside it to reset."
 
 
 class _RuleTargets:
@@ -154,6 +155,8 @@ class _AccessChangeValidator(BaseRBACValidator):
         # An item the organization does not own is one shared by all of them.
         if item.org_id != self._role.org_id:
             return _SHARED_ITEM
+        if rule.include_inside and not rule.kind._is_folder(item):
+            return _NOTHING_INSIDE
         if rule.mask is None:
             return None
         kind = rule.kind

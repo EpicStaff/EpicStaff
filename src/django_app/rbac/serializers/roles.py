@@ -32,6 +32,15 @@ class _EntityPermissionChangeInputSerializer(serializers.Serializer):
             "Actions again."
         ),
     )
+    include_inside = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text=(
+            "Only on a folder with `actions` null: also remove every own rule of the role "
+            "on the items inside the folder, those the caller cannot view included. An "
+            "item listed on its own keeps its own change."
+        ),
+    )
 
 
 class RoleWriteSerializer(serializers.Serializer):

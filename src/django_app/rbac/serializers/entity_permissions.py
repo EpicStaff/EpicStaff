@@ -98,6 +98,13 @@ class RoleFileEntityPermissionRowSerializer(RoleEntityPermissionRowSerializer):
             "than the folder has."
         )
     )
+    own_rules_inside = serializers.IntegerField(
+        help_text=(
+            "How many own rules the role has on the items inside a folder, those the caller "
+            "cannot view included: what a reset with `include_inside` removes besides the "
+            "folder's own rule. 0 for a file."
+        )
+    )
 
 
 class RoleEntityPermissionListSerializer(serializers.Serializer):

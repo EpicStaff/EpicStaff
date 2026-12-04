@@ -1,5 +1,6 @@
 """The plain lines that say what a save changes in a role, and what that does to items."""
 
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from typing import TYPE_CHECKING
@@ -57,8 +58,30 @@ class _ChangeLines:
         return [
             *map(self._default_actions_line, self._diff.default_actions),
             *map(self._auto_grant_line, self._diff.auto_grant),
-            *map(self._own_rule_line, self._diff.rules),
+            *self._own_rule_lines(),
         ]
+
+    def _own_rule_lines(self) -> list[str]:
+        """One line per rule the save names; the rules a folder's removal takes along are
+        counted in that folder's line, or in a line of their own when the folder had no
+        rule to remove."""
+        inside: dict[tuple[EntityPermissionKind, int], list[_OwnRuleChange]] = defaultdict(list)
+        for change in self._diff.rules:
+            if change.inside_folder is not None:
+                inside[change.kind, change.inside_folder.entity_id].append(change)
+        lines = []
+        for change in self._diff.rules:
+            if change.inside_folder is not None:
+                continue
+            line = self._own_rule_line(change)
+            taken_along = inside.pop((change.kind, change.entity_id), None)
+            if taken_along:
+                line += f", and {_counted_rules(taken_along)}"
+            lines.append(line)
+        for changes in inside.values():
+            folder = _item_line_start(changes[0].kind, changes[0].inside_folder.name)
+            lines.append(f"{folder}: {_counted_rules(changes)} reset to default")
+        return lines
 
     @staticmethod
     def _default_actions_line(change: "_DefaultActionsChange") -> str:
@@ -74,7 +97,7 @@ class _ChangeLines:
 
     @staticmethod
     def _own_rule_line(change: "_OwnRuleChange") -> str:
-        item = f'{_item_noun(change.kind.code).capitalize()} "{change.name}"'
+        item = _item_line_start(change.kind, change.name)
         if change.after is None:
             return f"{item}: reset to default"
         if change.before is None:
@@ -174,6 +197,18 @@ class _ImpactOnItems:
                     f"{label} will be removed from {_counted_items(kind, lost, viewable)}."
                 )
         return lines
+
+
+def _item_line_start(kind: EntityPermissionKind, name: str) -> str:
+    """Return how a line about one item starts: 'Flow "Refund bot"'."""
+    return f'{_item_noun(kind.code).capitalize()} "{name}"'
+
+
+def _counted_rules(changes: Sequence["_OwnRuleChange"]) -> str:
+    """Return "3 rules inside it (1 you can't see)": the rules removed with a folder."""
+    hidden_count = sum(change.hidden for change in changes)
+    hidden = f" ({hidden_count} you can't see)" if hidden_count else ""
+    return f"{len(changes)} {_plural('rule', len(changes))} inside it{hidden}"
 
 
 def _counted_items(

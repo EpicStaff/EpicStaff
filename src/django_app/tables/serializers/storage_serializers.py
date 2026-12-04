@@ -204,6 +204,19 @@ class StorageCopySerializer(_StorageTransferSerializer):
     pass
 
 
+def _entity_actions_allowed_field() -> serializers.ListField:
+    """Documents `entity_actions_allowed` of a storage entry; the views render it."""
+    return serializers.ListField(
+        child=serializers.CharField(),
+        help_text=(
+            "The codes of the caller's actions on the entry, in catalog order: its own rule, "
+            "else the nearest folder rule above it, else the Default Actions. Only a folder "
+            "lists `create`; a folder shown by name only lists `create` when it is upload "
+            "only, else nothing."
+        ),
+    )
+
+
 class AuthorshipResponseFieldsSerializer(LastEditFieldsSerializerMixin, serializers.Serializer):
     """Documents the author and last-edit fields of a storage entry, as every API renders them.
 
@@ -251,6 +264,7 @@ class FileItemSerializer(AuthorshipResponseFieldsSerializer):
             "inside of, their own uploads included."
         ),
     )
+    entity_actions_allowed = _entity_actions_allowed_field()
 
 
 class StorageListResponseSerializer(serializers.Serializer):
@@ -272,6 +286,7 @@ class StorageInfoResponseSerializer(AuthorshipResponseFieldsSerializer):
         child=serializers.CharField(),
         help_text="List of all graph names",
     )
+    entity_actions_allowed = _entity_actions_allowed_field()
 
 
 class StorageFromToResponseSerializer(serializers.Serializer):
@@ -390,6 +405,7 @@ class TreeNodeSerializer(AuthorshipResponseFieldsSerializer):
             "inside of, their own uploads included."
         ),
     )
+    entity_actions_allowed = _entity_actions_allowed_field()
     children = serializers.ListField(
         child=serializers.DictField(),
         allow_null=True,
@@ -418,6 +434,7 @@ class StorageSearchResultSerializer(AuthorshipResponseFieldsSerializer):
     id = serializers.IntegerField()
     path = serializers.CharField()
     name = serializers.CharField()
+    entity_actions_allowed = _entity_actions_allowed_field()
 
 
 class StorageSearchResponseSerializer(serializers.Serializer):
@@ -471,6 +488,12 @@ class StorageFileSerializer(LastEditFieldsSerializerMixin, serializers.Serialize
     parent_path = serializers.CharField(read_only=True, help_text="Immediate parent directory path")
     created_at = serializers.DateTimeField(read_only=True, help_text="Row creation timestamp")
     updated_at = serializers.DateTimeField(read_only=True, help_text="Row last update timestamp")
+
+
+class _StorageFileWithActionsSerializer(StorageFileSerializer):
+    """Documents a row of GET /api/storage/files/: the row and the caller's actions on it."""
+
+    entity_actions_allowed = _entity_actions_allowed_field()
 
 
 class StorageRecycleBinEntrySerializer(RecycleBinEntrySerializer):
