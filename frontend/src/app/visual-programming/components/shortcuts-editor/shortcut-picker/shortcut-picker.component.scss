@@ -1,3 +1,5 @@
+@use '../../../../../styles/settings-layout' as settings;
+
 :host {
     display: flex;
     flex-direction: column;
@@ -126,11 +128,10 @@
         line-height: var(--text-body-line-height);
     }
 
+    // As the page's group titles (Chat, Editing, ...), so a group reads the same in the list as on the page.
     .shortcut-picker__group-title {
+        @include settings.group-title;
         padding: 8px 12px 4px;
-        font-size: var(--text-body-small-size);
-        font-weight: var(--text-body-small-weight);
-        line-height: var(--text-body-small-line-height);
     }
 
     .shortcut-picker__option,

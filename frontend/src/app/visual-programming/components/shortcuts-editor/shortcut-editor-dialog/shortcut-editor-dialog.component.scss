@@ -5,8 +5,8 @@
     flex-direction: column;
     box-sizing: border-box;
     width: 100%;
-    max-height: min(800px, 90vh);
-    overflow: hidden;
+    // Not clipped: a picker's list opens past the dialog's edges, up to the window's.
+    overflow: visible;
     background: var(--color-background-body);
     border: 1px solid var(--color-ks-line);
     border-radius: 10px;
@@ -36,11 +36,9 @@
     line-height: var(--text-h3-line-height);
 }
 
-// A long action list scrolls inside the dialog, not past the window. The bottom padding is the dialog footer's.
+// The bottom padding is the dialog footer's. A picker's list is not clipped here either.
 .shortcut-editor-dialog__body {
-    min-height: 0;
     padding: 20px 20px 16px;
-    overflow-y: auto;
 }
 
 // The dialog is the editor's frame: the box it draws inside the list is left off.

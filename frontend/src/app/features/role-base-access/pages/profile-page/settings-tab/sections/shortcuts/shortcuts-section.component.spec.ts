@@ -145,16 +145,19 @@ describe('ShortcutsSectionComponent', () => {
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     }
 
-    it('shows Enter as the chat send key by default, Shift+Enter adding a line', async () => {
+    it('shows Enter as the chat send key by default, with the hint for both choices', async () => {
         await settleWithFakeSaveTimers();
 
         expect(sendKeyOption('Enter').getAttribute('aria-pressed')).toBe('true');
         expect(sendKeyOption('Ctrl+Enter').getAttribute('aria-pressed')).toBe('false');
-        expect(sendKeyHint()).toBe('Sends a chat message, as Ctrl+Enter does. Shift+Enter adds a new line');
+        expect(sendKeyHint()).toBe(
+            'Ctrl+Enter sends with either choice. A new line: Shift+Enter if Enter sends, otherwise Enter'
+        );
     });
 
-    it('picking Ctrl+Enter saves it in the general section and says Enter now adds a line', async () => {
+    it('picking Ctrl+Enter saves it in the general section and keeps the hint as it was', async () => {
         await settleWithFakeSaveTimers();
+        const hintBefore = sendKeyHint();
 
         sendKeyOption('Ctrl+Enter').click();
         render();
@@ -165,7 +168,7 @@ describe('ShortcutsSectionComponent', () => {
         save.flush({ display_timezone: null, default_timezone: null, chat_send_key: 'ctrl_enter' });
         render();
         expect(sendKeyOption('Ctrl+Enter').getAttribute('aria-pressed')).toBe('true');
-        expect(sendKeyHint()).toBe('Sends a chat message. Enter adds a new line');
+        expect(sendKeyHint()).toBe(hintBefore);
     });
 
     it('picking the send key already in effect saves nothing', async () => {
@@ -344,7 +347,7 @@ describe('ShortcutsSectionComponent on a Mac', () => {
             '⌘Enter',
         ]);
         expect(row.querySelector('.settings-row__hint')!.textContent!.trim()).toBe(
-            'Sends a chat message, as ⌘Enter does. Shift+Enter adds a new line'
+            '⌘Enter sends with either choice. A new line: Shift+Enter if Enter sends, otherwise Enter'
         );
     });
 });

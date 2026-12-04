@@ -15,7 +15,13 @@
     align-items: center;
     column-gap: layout.$row-gap;
     row-gap: 4px;
-    margin-bottom: 16px;
+    // Stays at the top of the scrolling content while the rows scroll under it, with the page's background so they
+    // don't show through. The room above it is the content area's top inset, which the content area leaves to it.
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding: var(--settings-content-inset-top, 0px) 0 16px;
+    background-color: var(--color-background-body);
 }
 
 .settings-section__actions {

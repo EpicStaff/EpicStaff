@@ -57,16 +57,16 @@
                 {{ chordText() ?? 'Click, then press keys' }}
             }
         </button>
-        @if (chordText() !== null && !isRecording()) {
-            <button
-                type="button"
-                class="shortcut-editor__clear"
-                aria-label="Clear keys"
-                (click)="clearKeys()"
-            >
-                Clear
-            </button>
-        }
+        <!-- Always there, disabled while there are no keys to clear, so the field keeps its width. -->
+        <button
+            type="button"
+            class="shortcut-editor__clear"
+            aria-label="Clear keys"
+            [disabled]="chordText() === null"
+            (click)="clearKeys()"
+        >
+            Clear
+        </button>
     </div>
     <span
         class="shortcut-editor__visually-hidden"

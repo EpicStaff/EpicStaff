@@ -4,12 +4,18 @@
     display: block;
 }
 
-// A group under its own title, spaced from the shortcut groups below as they are spaced from each other.
+// A group under its own title, spaced from the shortcut groups below as they are spaced from each other, and from the
+// section description by as much (the header keeps 16px below it).
 .shortcuts-chat {
-    margin-bottom: layout.$group-gap;
+    margin: calc(#{layout.$group-gap} - 16px) 0 layout.$group-gap;
 }
 
 .shortcuts-chat__title {
     @include layout.group-title;
-    margin: 0 0 layout.$group-title-gap;
+    margin: 0;
+}
+
+// Its row has no background to set it off, so the row's text sits close under the title.
+.shortcuts-chat app-settings-row {
+    padding-top: 4px;
 }

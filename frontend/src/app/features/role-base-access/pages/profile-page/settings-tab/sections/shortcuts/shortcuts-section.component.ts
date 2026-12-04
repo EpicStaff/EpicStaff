@@ -52,12 +52,8 @@ export class ShortcutsSectionComponent {
 
     protected readonly sendKey = this.preferencesService.chatSendKey;
 
-    /** Ctrl+Enter sends with either choice; the hint says so, and which key adds a line, as the chat does. */
-    protected readonly sendKeyHint = computed(() =>
-        this.sendKey() === 'enter'
-            ? `Sends a chat message, as ${chatSendKeyLabel('ctrl_enter', this.isMac)} does. Shift+Enter adds a new line`
-            : 'Sends a chat message. Enter adds a new line'
-    );
+    /** One hint for both choices: Ctrl+Enter sends with either, and which key then adds a line, as the chat does. */
+    protected readonly sendKeyHint = `${chatSendKeyLabel('ctrl_enter', this.isMac)} sends with either choice. A new line: Shift+Enter if Enter sends, otherwise Enter`;
 
     protected readonly sendKeyOptions: { value: ChatSendKey; label: string }[] = [
         { value: 'enter', label: chatSendKeyLabel('enter', this.isMac) },

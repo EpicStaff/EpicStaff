@@ -2,20 +2,25 @@
 
 // As wide as the label and filter sidebars of the flows page open by default (`SidebarWidthService`).
 $menu-width: 360px;
-// Room between the tab row and the first rows of the menu and the open section.
+// Room between the tab row and the first rows of the menu and the open section (the open section's header takes it,
+// so the header keeps it while it stays at the top).
 $content-inset-top: 16px;
+// A route tab's own padding before its icon (`route-tabs`).
+$tab-padding-start: 8px;
 // Room between the open section and the scrollbar at the page's right edge, and below the last row.
 $content-inset-right: 40px;
 $content-inset-bottom: 16px;
 
 // The menu starts at the page's left edge, as the flows label sidebar does, so a highlighted row reaches it; its rows
-// are inset by the tab row's inset, so their icons stay under the tab icons. This takes back the tab content's left,
+// are inset so their icons start on the tab icons' left line. This takes back the tab content's left,
 // top, right and bottom insets, so the menu's divider runs from the tab row down to the bottom of the page and the
 // content scrolls up to the right edge. Only the content scrolls: the page header and the profile tabs above stay.
 :host {
     // The menu's width from the page edge: the tab row's inset, then the menu itself.
     --settings-menu-width: calc(#{header.$page-inset-left} + #{$menu-width});
-    --side-section-nav-inset-start: #{header.$page-inset-left};
+    // The menu adds 1rem before its icons; this makes the sum the tab row's inset plus the tab's own padding.
+    --side-section-nav-inset-start: calc(#{header.$page-inset-left} + #{$tab-padding-start} - 1rem);
+    --settings-content-inset-top: #{$content-inset-top};
 
     position: relative;
     flex: 1;
@@ -40,8 +45,12 @@ $content-inset-bottom: 16px;
 .settings-content {
     flex: 1;
     min-width: 0;
-    padding: $content-inset-top $content-inset-right $content-inset-bottom 24px;
+    // No top inset: the open section's header takes it, so its rows scroll away under the header, not above it.
+    padding: 0 $content-inset-right $content-inset-bottom 24px;
     overflow-y: auto;
+    // A row brought into view by focus (Tab, Shift+Tab, focus coming back from a dialog) stops below the section
+    // header that stays at the top, not under it: room for the header with a two-line description.
+    scroll-padding-top: 128px;
 }
 
 // With the code editor expanded over the right part of the content, the content area stops scrolling: its scrollbar
