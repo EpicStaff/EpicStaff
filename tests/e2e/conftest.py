@@ -71,6 +71,7 @@ pytest_plugins = [
     "fixtures.tools",
     "fixtures.control_flows",
     "fixtures.sessions",
+    "fixtures.chat",
 ]
 
 

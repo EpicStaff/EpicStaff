@@ -4,7 +4,7 @@ What the end-to-end suite in `tests/e2e/` covers, by behaviour.
 
 ✅ covered · ◐ partly covered (the cell says which part) · — not covered
 
-111 behaviours: ✅ 82 · ◐ 11 · — 18.
+111 behaviours: ✅ 85 · ◐ 11 · — 15.
 
 ## 1. Auth, organizations, RBAC
 
@@ -139,12 +139,12 @@ What the end-to-end suite in `tests/e2e/` covers, by behaviour.
 
 | # | Behaviour | Covered by |
 |---|---|---|
-| 9.1 | Chat bindings / desks CRUD | ◐ test_chat (a desk is created; opt-in: `run_e2e.py --with-chat`) |
+| 9.1 | Chat bindings / desks CRUD | ✅ test_chat, test_chat_desks, test_ui_conversations (desks: create, update, pause and resume, delete; the Conversations page with take-over; opt-in `--with-chat`) |
 | 9.2 | Visitor public API: message → flow run → reply; stop | ✅ test_chat (opt-in: `--with-chat`) |
-| 9.3 | Operator inbox SSE | — |
-| 9.4 | EpicChat widget embed | — |
-| 9.5 | Realtime voice (`/chats`), Twilio | — |
-| 9.6 | Realtime configs CRUD | — |
+| 9.3 | Operator inbox SSE | ✅ test_chat_operator_sse (opt-in `--with-chat`) |
+| 9.4 | EpicChat widget embed | — (the widget script loads from an external CDN; nothing in the stack serves it) |
+| 9.5 | Realtime voice (`/chats`), Twilio | ◐ test_realtime_service, test_twilio_channels (voice socket refusals; a session reaches the configured provider address with the config's key and ends in error; Twilio channels and settings through the API; no audio round trip, ElevenLabs and Gemini sessions, or Twilio calls) |
+| 9.6 | Realtime configs CRUD | ✅ test_realtime_configs, test_ui_ai_models (OpenAI, ElevenLabs, Gemini) |
 
 ## 10. Import / export, recycle bin, audit, plugins, misc
 
